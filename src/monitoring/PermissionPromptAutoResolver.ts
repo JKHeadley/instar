@@ -1,46 +1,26 @@
 /**
- * PermissionPromptAutoResolver — the always-on, unconditional SAFETY FLOOR that
- * keeps Instar from being silently wedged on an agent-framework approval prompt.
+ * PermissionPromptAutoResolver: sees that a session stands at an open menu, and writes down when it began and ended.
+ *
+ * CLAUDE CODE: it presses nothing. Until January 2027 it could press the focused yes when two known sentences stood on
+ * the screen. Those words do not show what is being allowed, so that part is gone. The hook for permission questions
+ * gives a valid no instead, and writes its own lines (`refused`) into the same log.
+ *
+ * GROK and ANTIGRAVITY: it answers with "yes, this one time" and nothing wider. For Grok the operator decided so on
+ * 2026-08-16; Antigravity did the same before and is left unchanged by our own choice.
+ * The row is chosen by its label, never by its place and never with Enter; an unclear menu gets no key.
+ * NOT YET FOR GROK IN A RUNNING SERVER: the loop's first check (`RESOLVER_PREGATE_RE`) knows neither `1 (●)` nor
+ * `1/3:select`, so a Grok session gets no key and no line. Found in December 2026, true since the check exists.
+ * Teaching it that shape switches the answer on, so it comes together with the next condition and not before.
+ * BEFORE GROK IS SWITCHED ON ANYWHERE: a question about deleting or overwriting must not get that answer by itself, and
+ * the fingerprint must tell two questions apart: today three quick ones in a row count as one menu that no key closes.
+ *
+ * FOR EVERY PROGRAM: one log line when a menu is first seen, one when it still stands a few looks later, and one when it
+ * is gone, with the seconds it stood, also across a server restart. While it stands, the session's record says so
+ * (`openQuestion`), and the next run of a job learns that the last one ended there (JobScheduler). No entry for the owner.
+ *
+ * Privacy: the log holds fixed names and one-way fingerprints, never words of the screen.
  *
  * Spec: docs/specs/framework-permission-prompt-robustness.md
- * Convergence: docs/specs/reports/framework-permission-prompt-robustness-convergence.md
- *
- * The bug it closes (Claude Code 2.1.176–177): a hardcoded Bash safety classifier
- * pauses a session on a terminal Y/N approval prompt (e.g. "Compound command
- * contains cd with output redirection — manual approval required … Do you want to
- * proceed? ❯ 1. Yes / 2. No"). It runs BEFORE all permission rules and hooks, so
- * `--dangerously-skip-permissions` cannot pre-answer it. A remote agent (Telegram /
- * dashboard) cannot press a terminal key, so the session freezes forever while still
- * LOOKING busy — a third liveness state every existing watcher mis-reads.
- *
- * The operator directive that governs the design: a low-level command/tool approval
- * prompt is NEVER a user decision — the agent runs operator-owned sessions with full
- * machine access. So a prompt-parked session is a DEFECT to auto-clear and detect,
- * never a "waiting for operator" state.
- *
- * TWO PURE DETECTORS + a stateful driver:
- *   - Layer 2 (`detectApprovalPrompt`, LOAD-BEARING): matches a registered approval
- *     signature with the ❯ selector cursor sitting on an approve option, at the
- *     genuine bottom of a non-generating pane → the driver sends `Enter` (confirm the
- *     highlighted default). Bar-raising MITIGATION, not closure — a text capture
- *     cannot perfectly tell TUI chrome from displayed content, so the residual is
- *     bounded by Enter-only + re-capture-before-send + a per-episode attempt cap + a
- *     terminal defect.
- *   - Layer 3 (`detectPersistingMenu`, prose-AGNOSTIC observability): matches ANY
- *     persisting glyph-led numbered menu the resolver did NOT auto-clear (❯-not-on-
- *     approve, prose-drift, an open non-approval picker) → after a persistence
- *     threshold it raises the SAME terminal defect. This is what makes "never
- *     silently stranded" TRUE for the cases Layer 2 declines, and doubles as the
- *     prompt-string drift detector.
- *
- * Signal-vs-authority: the detectors are pure. The ONLY actuation is `sendKey(…,
- * 'Enter')` (a benign empty submit on a false match) and `raiseDefect` (an Attention
- * item). No new blocking authority. All I/O is injected (DI), so the detectors +
- * state machine are fully unit-testable.
- *
- * Privacy: the audit logs only the STATIC registry pattern NAMES and a one-way
- * fingerprint — never the raw tail. Layer 3's dedup key is a one-way digest of the
- * option labels — the labels themselves are never logged.
  */
 
 import { createHash } from 'node:crypto';
@@ -48,22 +28,21 @@ import { leadGlyphsOf, stripLineLead } from '../core/paneTail.js';
 import { AGY_APPROVAL_SIGNATURE } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
-// ─── Constants (exported per spec — the bounded-state + anti-hammer dials) ───────
+// ─── Constants ───────────────────────────────────────────────────────────────────
 
-/** Per-episode consecutive un-cleared sends before Layer 2 declares Terminal. */
+/** Keys sent for one menu before it is left alone. */
 export const MAX_ATTEMPTS = 3;
-/** Layer-3 consecutive matched ticks before the persisting-menu Terminal defect. */
+/** Looks in a row that must see the menu before it counts as standing. */
 export const LAYER3_PERSIST_TICKS = 4;
-/** Per-entry staleness TTL — neither state map can grow with uptime (Bounded Accumulation). */
-export const STATE_TTL_MS = 30 * 60 * 1000;
+/** Looks in a row without the menu before it counts as gone: one look can fall into a redraw. */
+export const GONE_TICKS = 2;
 
-/** How many trailing non-empty lines count as "the genuine bottom" of the menu. */
-const MENU_BOTTOM_WINDOW = 6;
+/** The same for a menu that gets an answer: stricter, because a key follows. */
+const ANSWER_BOTTOM_WINDOW = 6;
 /**
- * Layer 3's window. A host menu may draw a description sub-line under each option and a
- * separator row (Claude Code's model-switch menu, live 2026-10-19: four options, two
- * sub-lines, one separator, one footer = the ❯ row sits eight lines above the bottom), so
- * the six-line window Layer 2 uses would never see its ❯ row. Layer 3 only observes.
+ * How many trailing non-empty lines count as "the genuine bottom" of the menu. A host menu may draw a description
+ * sub-line under each option and a separator row (Claude Code's model-switch menu, live 2026-10-19: the ❯ row sits
+ * eight lines above the bottom).
  */
 const LAYER3_MENU_BOTTOM_WINDOW = 12;
 /**
@@ -73,19 +52,15 @@ const LAYER3_MENU_BOTTOM_WINDOW = 12;
  * "⏵⏵ bypass permissions on (shift+tab to cycle)" Claude Code keeps at the bottom of every
  * screen). It is not activity (the session is parked on the menu) and it is not menu
  * structure, so without this rule the menu fails
- * the genuine-bottom test and Layer 3 declines in silence. Layer 3 ignores trailing lines
- * of this shape; Layer 2 (which presses a key) does not.
+ * the genuine-bottom test and is missed in silence.
  */
 const TRANSIENT_TRAILER_RE = /Waiting for API response|will retry in \d|bypass permissions on|shift\+tab to cycle|accept edits on|plan mode on/i;
 /**
  * The monitor loop's cheap pre-gate on the last 5 NON-BLANK rows: a glyph-led numbered
- * option, or a generic blocking affordance. Exported so the shape tested is the shape
+ * option, or a generic blocking affordance. It does not see Grok's menus, see the top of this file. Exported so the shape tested is the shape
  * the loop uses.
  */
 export const RESOLVER_PREGATE_RE = /(?:[>❯●○◉]\s*)?\d+\.\s|Esc to cancel|Do you want to proceed/i;
-
-/** The U+276F selector cursor glyph (❯) Claude Code paints on the focused option. */
-const SELECTOR_GLYPH = '❯';
 
 // ─── Pane-tail line model ────────────────────────────────────────────────────────
 
@@ -93,8 +68,7 @@ const SELECTOR_GLYPH = '❯';
  * One non-empty line of a captured tail, split into the lead-STRIPPED content
  * (`text`, via `stripLineLead`) and the separated leading run (`leadGlyphs`, via
  * `leadGlyphsOf`). `text` lets anchored regexes match the real first token; the
- * separated `leadGlyphs` lets the detector test for the ❯ selector cursor
- * specifically (not merely "some glyph", which `wasGlyphLed` answers).
+ * separated `leadGlyphs` lets the detector test for a selector in front of an option.
  */
 export interface PaneTailLine {
   text: string;
@@ -116,7 +90,7 @@ export function toPaneTailLines(rawTail: string): PaneTailLine[] {
   return out;
 }
 
-// ─── Framework registry (framework-EXTENSIBLE; only claude-code is verified) ─────
+// ─── Which menus are answered, and how ───────────────────────────────────────────
 
 /** A single registered prose pattern carrying its stable symbolic name. */
 export interface ProsePattern {
@@ -127,14 +101,9 @@ export interface ProsePattern {
 /** The registered signature for one framework. */
 export interface ApprovalSignature {
   prosePatterns: ProsePattern[];
-  /** Anchored at the start of the post-`N.` option label — an APPROVE verb. */
-  approveLabels: RegExp;
   /**
-   * OPTIONAL intent-based answering (grok-build and any future TUI whose menu
-   * offers more than one kind of "yes").
-   *
-   * When present the resolver does NOT answer whatever the cursor happens to be
-   * on. It reads the option LABELS, positively identifies the one meaning
+   * The menu offers more than one kind of "yes", so the resolver does NOT answer
+   * whatever the cursor happens to be on. It reads the option LABELS, positively identifies the one meaning
    * "approve THIS call", positively excludes any meaning "stop asking"/"always",
    * and sends that option's DIGIT.
    *
@@ -146,7 +115,7 @@ export interface ApprovalSignature {
    * agent's own account of its menu warns the row order changes when optional
    * rows appear. Only the LABEL carries the meaning, so only the label is read.
    */
-  intent?: {
+  intent: {
     /** Label meaning "allow just this one call". The row we WILL press. */
     approveOnce: RegExp;
     /** Label meaning "always / don't ask again". Never pressed; its presence
@@ -167,31 +136,14 @@ export interface ApprovalSignature {
 }
 
 /**
- * Approval-prompt signatures, keyed by framework. Only `claude-code` is VERIFIED at
- * ship; codex/gemini entries are deliberately OMITTED — off until a live prompt is
- * characterized (Decision 10). The resolver tries EVERY registered signature each
- * tick (it does not depend on a session's framework field, undefined on legacy
- * records); a Claude prompt won't match a Codex pattern, so trying all is safe.
- *
- * `matchedPatternNames` (what the audit + fingerprint use) are these STATIC `name`s —
- * never matched tail text — so neither artifact can ever carry pane-derived bytes.
+ * Keyed by framework. A program that is not listed gets no key: claude-code on purpose (see the top of this file),
+ * codex and gemini because nobody has seen a menu of theirs. Every signature is tried on every look; the session's
+ * framework field may be missing on old records.
  */
 export const APPROVAL_PROMPT_SIGNATURES: Record<string, ApprovalSignature> = {
   // Intent mode, digit on the allow-once row; live-characterized on agy 1.5.21
   // (Helper 2). Reachable only without --dangerously-skip-permissions.
   [ANTIGRAVITY_CLI_FRAMEWORK]: AGY_APPROVAL_SIGNATURE,
-  'claude-code': {
-    prosePatterns: [
-      { name: 'manual-approval', pattern: /manual approval required/i },
-      { name: 'path-resolution-bypass', pattern: /path resolution bypass/i },
-      {
-        name: 'compound-cd-redirect',
-        pattern: /Compound command contains cd with output redirection/i,
-      },
-      { name: 'do-you-want-to-proceed', pattern: /Do you want to proceed\?/i },
-    ],
-    approveLabels: /^(yes|proceed|allow|continue)\b/i,
-  },
   // grok-build — VERIFIED against the live wedge captured 2026-08-15, and
   // answered in INTENT mode (see ApprovalSignature.intent).
   //
@@ -236,8 +188,6 @@ export const APPROVAL_PROMPT_SIGNATURES: Record<string, ApprovalSignature> = {
       { name: 'grok-reject-row', pattern: /No,\s*reject\b/i },
       { name: 'grok-select-affordance', pattern: /\b\d+\/\d+:select\b/i },
     ],
-    // Unused in intent mode (kept so the shape stays uniform across signatures).
-    approveLabels: /^(yes|proceed|allow|continue)\b/i,
     intent: {
       // Matches "Yes", "Yes, proceed". The negative lookahead is defence in depth:
       // blanket rows are already excluded by the alwaysApprove pass that runs
@@ -251,26 +201,25 @@ export const APPROVAL_PROMPT_SIGNATURES: Record<string, ApprovalSignature> = {
       optionPrefix: /^\s*\d+\s*\([●○]\)\s*/,
     },
   },
-  // 'codex-cli':  { prosePatterns: [ /* off until a live prompt is characterized */ ], approveLabels: /…/ },
-  // 'gemini-cli': { prosePatterns: [ /* off until a live prompt is characterized */ ], approveLabels: /…/ },
 };
 
-// ─── Detector outputs ────────────────────────────────────────────────────────────
-
-/** A Layer-2 match — an answerable, focused approval menu. */
+/** A menu that may be answered. */
 export interface ApprovalMatch {
   framework: string;
   /** The STATIC registry names that matched, sorted. Never tail text. */
   matchedPatternNames: string[];
-  /** The key the resolver will send: 'Enter' for cursor-on-approve TUIs, or a
-   *  single DIGIT for intent-answered menus (see ApprovalSignature.intent). */
+  /** Every row of the menu by its meaning, e.g. "1:always 2:once 3:no". Never its words. */
+  choices: string;
+  /** The single digit of the row that allows this one time. */
   approveKey: string;
   /** hash(framework + sorted matchedPatternNames) — invariant across redraws,
    *  carries NO tail-derived bytes. */
   stableFingerprint: string;
 }
 
-/** A Layer-3 match — a persisting glyph-led menu the resolver will NOT auto-answer. */
+// ─── Detector output ─────────────────────────────────────────────────────────────
+
+/** An open menu with a selector in front of an option. */
 export interface MenuMatch {
   /** The sorted texts of the numbered option lines (consumed ONLY as hash input). */
   optionLabels: string[];
@@ -288,65 +237,16 @@ const NUMBERED_OPTION_RE = /^\s*\d+\.\s/;
  *     3 (○) No, reject (type to add feedback)
  *     1/3:select │ Tab:next option │ Ctrl+c:cancel │ Esc:scrollback
  *
- * WHY THIS MATTERS MORE THAN A MISSING PATTERN. Every structural detector here
- * missed that shape — no `N. ` options, no `❯` selector, no "Esc to cancel", no
- * "Do you want to proceed". So a grok session sat frozen on its first tool
- * approval and this resolver, which ships as an ALWAYS-ON floor whose stated
- * contract is that it "never freezes silently", emitted nothing at all: no
- * auto-answer AND no attention item. Its escalation fires when it DETECTS a menu
- * it declines to answer — an UNDETECTED menu is indistinguishable from no menu,
- * so the alarm is silent exactly where the floor is blind. Found by deploying a
- * grok agent and driving it, not by reading this file.
- *
- * Deliberately narrow: the radio glyphs make it near-impossible to match ordinary
- * numbered prose, and the caller's conditions (glyph-led, near-bottom, blocking
- * affordance, not generating) still all apply.
- *
- * ─────────────────────────────────────────────────────────────────────────────
- * READ THIS BEFORE WIRING AUTO-ANSWER FOR grok-build.
- *
- * This resolver answers by sending `Enter` (see `approveKey`). On claude-code
- * that presses option 1 = "Yes", approving THE CALL IN FRONT OF IT. On grok,
- * option 1 — the one carrying the `●`, i.e. pre-selected — is "Yes, and don't
- * ask again for ANYTHING (always-approve mode)". The approve-ONCE equivalent is
- * option 2, which is not where the cursor starts.
- *
- * So the same keystroke means two different things. Extending Layer 2 to grok by
- * adding it to the framework list — the obvious completion of this fix — would
- * not auto-approve a tool call; it would silently convert grok to standing
- * approval, from a floor the operator never opted into. That is an authority
- * change wearing the costume of a bug fix, and it is why the answering half is
- * deliberately withheld and routed to the operator instead.
- *
- * SCOPE, CORRECTED — it is worse than "for this session". This comment first
- * said option 1 grants standing approval for the rest of the SESSION. The grok
- * agent, asked directly and answering from its own docs and config, corrected
- * that: the mode is USER-GLOBAL. It is persisted to `~/.grok/config.toml`
- * (`permission_mode = "always-approve"`), so it is not per-session, per-tool or
- * per-directory — it governs every future grok session for that user on that
- * machine. Corroborated independently: that file carries exactly that key, and
- * its mtime sits ~50s after the wedged session started.
- *
- * So a single mistaken `Enter` does not degrade one session's safety posture. It
- * writes a persistent config flag that disables approval prompting for all grok
- * work on the machine, and nothing in this resolver would ever surface that it
- * had happened.
- *
- * NOT MEASURED, and it must be before anything is wired: whether `Enter` commits
- * the `●` option, or whether grok requires the digit (the footer reads
- * `1/3:select │ Tab:next option`). The grok agent says Enter commits the focused
- * option; that is its report, not a measurement of ours. Either way the safe
- * answer is the DIGIT `2`, never `Enter` — an answer whose meaning depends on
- * where a cursor happens to rest is not a safe default, and here the cursor
- * rests on the irreversible one.
- * ─────────────────────────────────────────────────────────────────────────────
+ * Without this shape every structural test here missed it, and a session stood on it without a line in any log.
+ * Deliberately narrow: the radio glyphs make it near-impossible to match ordinary numbered prose, and the
+ * other conditions (near the bottom, blocking affordance, not generating) still apply.
  */
 const RADIO_OPTION_RE = /^\s*\d+\s*\([●○]\)\s/;
 /**
  * antigravity-cli's focused option: an ASCII `>` selector then `N. label`
  * (`> 1. Yes, run command`; probed agy 1.5.21). `>` is not a paneTail lead glyph
  * (it is also agy's input-box prompt), so stripLineLead leaves it in `text`, and
- * without this shape Layer 3 was blind to every agy menu. Only `>` IMMEDIATELY
+ * without this shape every agy menu was missed. Only `>` IMMEDIATELY
  * followed by `N. ` counts — a bare `>` input line never does.
  */
 const ASCII_SELECTOR_OPTION_RE = /^>\s*\d+\.\s/;
@@ -356,34 +256,19 @@ function isOptionLine(text: string): boolean {
 }
 /** grok's footer affordance, e.g. `1/3:select` alongside `Esc:scrollback`. */
 const AFFORDANCE_RADIO_SELECT_RE = /\b\d+\/\d+:select\b/i;
-const OPTION_PREFIX_RE = /^\s*\d+\.\s*/;
 const AFFORDANCE_ESC_RE = /Esc to cancel/i;
 const AFFORDANCE_PROCEED_RE = /Do you want to proceed/i;
 /**
  * codex's blocking-menu footer, e.g. the startup update prompt's `Press enter to
  * continue` sitting under `> 1. Update now / 2. Skip / 3. Skip until next version`.
  *
- * Added for the SAME reason grok's `1/3:select` footer was: this is Layer 3's
- * "genuine bottom" test, and a menu whose LAST line is a footer this predicate does
- * not recognise is declined — silently. Without it the 2026-08-22 codex fix would
- * have traded a loud death for a quiet stall, because the readiness probe now
- * (correctly) refuses to type into that menu and nothing else would report it.
- *
- * Layer 3 is observability only — it raises an Attention defect, it never presses a
- * key. Layer 2 is deliberately NOT taught this shape: its answer is Enter, and on
- * this menu the focused option runs `npm install -g @openai/codex` and exits codex,
- * so an auto-Enter here IS the defect.
+ * A menu whose LAST line is a footer this test does not know is missed, silently.
  */
 const AFFORDANCE_PRESS_ENTER_RE = /Press enter to continue/i;
 const ANSI_SGR_RE = /\x1b\[[0-9;]*m/g;
 
 function sha256(input: string): string {
   return createHash('sha256').update(input, 'utf8').digest('hex');
-}
-
-/** True iff the leadGlyphs run contains the ❯ selector cursor specifically. */
-function hasSelectorGlyph(leadGlyphs: string): boolean {
-  return leadGlyphs.includes(SELECTOR_GLYPH);
 }
 
 /**
@@ -418,41 +303,28 @@ function joinedText(tail: PaneTailLine[]): string {
   return tail.map((l) => l.text).join('\n');
 }
 
-/**
- * "Genuine bottom" gate shared by both detectors: the LAST non-empty line is itself
- * a menu-structure line (so there is no live idle input box rendered BELOW the menu),
- * and the triggering option line sits within the last `MENU_BOTTOM_WINDOW` lines.
- */
+/** The LAST non-empty line is itself a menu-structure line, so no idle input box stands BELOW the menu. */
 function lastLineIsMenuStructure(tail: PaneTailLine[]): boolean {
   const last = tail[tail.length - 1];
   return !!last && isMenuStructureLine(last);
 }
 
-function withinBottomWindow(tail: PaneTailLine[], index: number, window = MENU_BOTTOM_WINDOW): boolean {
+function withinBottomWindow(tail: PaneTailLine[], index: number, window: number): boolean {
   return index >= tail.length - window;
 }
 
-/** Layer 3 only: drop trailing transient status lines (see TRANSIENT_TRAILER_RE), never the whole tail. */
+/** Drop trailing transient status lines (see TRANSIENT_TRAILER_RE), never the whole tail. */
 export function stripTransientTrailer(tail: PaneTailLine[]): PaneTailLine[] {
   let end = tail.length;
   while (end > 1 && TRANSIENT_TRAILER_RE.test(tail[end - 1].text)) end--;
   return end === tail.length ? tail : tail.slice(0, end);
 }
 
-// ─── Layer 2 — load-bearing approval detector ────────────────────────────────────
+// ─── Detector ────────────────────────────────────────────────────────────────────
 
 /**
- * Pure Layer-2 detector. Returns a match ONLY when ALL hold:
- *   1. ≥2 DISTINCT named prose patterns from the framework's registry matched;
- *   2. a line whose `leadGlyphs` contains ❯ AND whose `text` is `N.` followed by an
- *      approve label (the selector cursor is ON an approve option);
- *   3. the menu is at the genuine bottom (no idle input box below, option line within
- *      the bottom window) AND the session is not generating.
- *
- * Honest residual (spec security#1): a tmux text capture cannot perfectly prove a
- * `❯ 1. Yes` is TUI chrome vs displayed content. Requirements 1–3 substantially raise
- * the bar; the residual is bounded by the Enter-only keystroke + re-capture + attempt
- * cap + Terminal defect in the driver, never by this detector pretending closure.
+ * Pure: the row that allows this one time, or null. Two or more known sentences on the screen, exactly one such row by
+ * its label, at the genuine bottom of a session that is not generating. Anything unclear is null.
  */
 export function detectApprovalPrompt(
   tail: PaneTailLine[],
@@ -472,87 +344,60 @@ export function detectApprovalPrompt(
   }
   if (matched.size < 2) return null;
 
-  // (2) Locate the row to answer.
-  let approveIndex = -1;
-  let approveKey = 'Enter';
+  // (2) Read every option row, classify it by LABEL, and answer the allow-once row by its DIGIT. Deliberately ignores which row the
+  // TUI has selected: on grok the selected row is the machine-wide
+  // always-approve grant, so "press the highlighted default" is the one thing
+  // that must never happen here.
+  let onceIndex = -1;
+  let onceDigit = '';
+  let sawAlways = false;
+  let onceCount = 0;
+  const choices: string[] = [];
 
-  if (sig.intent) {
-    // INTENT MODE (grok-build). Read every option row, classify it by LABEL, and
-    // answer the allow-once row by its DIGIT. Deliberately ignores which row the
-    // TUI has selected: on grok the selected row is the machine-wide
-    // always-approve grant, so "press the highlighted default" is the one thing
-    // that must never happen here.
-    let onceIndex = -1;
-    let onceDigit = '';
-    let sawAlways = false;
-    let onceCount = 0;
+  for (let i = 0; i < tail.length; i++) {
+    const m = sig.intent.optionPrefix.exec(tail[i].text);
+    if (!m) continue;
+    const digit = /(\d+)/.exec(m[0])?.[1] ?? '';
+    const label = tail[i].text.slice(m[0].length);
 
-    for (let i = 0; i < tail.length; i++) {
-      const m = sig.intent.optionPrefix.exec(tail[i].text);
-      if (!m) continue;
-      const digit = /(\d+)/.exec(m[0])?.[1] ?? '';
-      const label = tail[i].text.slice(m[0].length);
-
-      // An always/don't-ask-again row is never answerable, and is checked FIRST
-      // so a label that satisfies both readings can never be taken as allow-once.
-      if (sig.intent.alwaysApprove.test(label)) {
-        sawAlways = true;
-        continue;
-      }
-      if (sig.intent.approveOnce.test(label)) {
-        onceCount += 1;
-        if (onceIndex < 0) {
-          onceIndex = i;
-          onceDigit = digit;
-        }
-      }
+    // An always/don't-ask-again row is never answerable, and is checked FIRST
+    // so a label that satisfies both readings can never be taken as allow-once.
+    if (sig.intent.alwaysApprove.test(label)) {
+      sawAlways = true;
+      choices.push(`${digit}:always`);
+      continue;
     }
-
-    // Fail CLOSED on anything unexpected: no allow-once row, an ambiguous menu
-    // with more than one, or a digit we could not read. Layer 3 then reports the
-    // un-cleared menu rather than the resolver guessing at a keystroke.
-    if (onceIndex < 0 || onceCount !== 1 || !/^[1-9]$/.test(onceDigit)) return null;
-    // A menu offering allow-once but NO always row is not the shape this
-    // signature was characterized against; decline rather than extrapolate.
-    if (!sawAlways && sig.intent.answerWithoutAlwaysRow !== true) return null;
-
-    approveIndex = onceIndex;
-    approveKey = onceDigit;
-  } else {
-    // CURSOR MODE (claude-code) — unchanged: ❯ selector sitting on an approve row.
-    for (let i = 0; i < tail.length; i++) {
-      const l = tail[i];
-      if (!hasSelectorGlyph(l.leadGlyphs)) continue;
-      const m = OPTION_PREFIX_RE.exec(l.text);
-      if (!m) continue;
-      const rest = l.text.slice(m[0].length);
-      if (sig.approveLabels.test(rest)) {
-        approveIndex = i;
-        break;
+    const once = sig.intent.approveOnce.test(label);
+    choices.push(`${digit}:${once ? 'once' : /^No\b/i.test(label) ? 'no' : 'other'}`);
+    if (once) {
+      onceCount += 1;
+      if (onceIndex < 0) {
+        onceIndex = i;
+        onceDigit = digit;
       }
     }
   }
-  if (approveIndex < 0) return null;
+
+  // Fail CLOSED on anything unexpected: no allow-once row, an ambiguous menu
+  // with more than one, or a digit we could not read.
+  if (onceIndex < 0 || onceCount !== 1 || !/^[1-9]$/.test(onceDigit)) return null;
+  // A menu offering allow-once but NO always row is not the shape this
+  // signature was characterized against; decline rather than extrapolate.
+  if (!sawAlways && sig.intent.answerWithoutAlwaysRow !== true) return null;
 
   // (3) genuine bottom + not generating (generating handled at the top).
-  if (!withinBottomWindow(tail, approveIndex)) return null;
+  if (!withinBottomWindow(tail, onceIndex, ANSWER_BOTTOM_WINDOW)) return null;
   if (!lastLineIsMenuStructure(tail)) return null;
 
   const matchedPatternNames = [...matched].sort();
   const stableFingerprint = sha256(framework + '|' + matchedPatternNames.join(','));
-  return { framework, matchedPatternNames, approveKey, stableFingerprint };
+  return { framework, matchedPatternNames, choices: choices.join(' '), approveKey: onceDigit, stableFingerprint };
 }
 
-// ─── Layer 3 — prose-AGNOSTIC persisting-menu detector ───────────────────────────
-
 /**
- * Pure Layer-3 detector. Prose-agnostic by design (so it catches drift): matches
- * purely on STRUCTURE — (i) a glyph-led numbered option line, (ii) a generic
- * blocking affordance (`Esc to cancel` / `Do you want to proceed` / ≥2 numbered
- * options), (iii) genuine bottom, (iv) not generating. Deliberately matches the
- * cases Layer 2 declines (❯ not on an approve option, prose-drift) AS WELL AS a
- * genuinely open non-approval picker (an accepted, benign surface — something IS
- * waiting for input the agent cannot self-answer, worth one notice).
+ * Pure detector, on STRUCTURE only: (i) a numbered option line with a selector in front, (ii) a generic blocking
+ * affordance (`Esc to cancel` / `Do you want to proceed` / two or more options), (iii) at the genuine bottom,
+ * (iv) the session is not generating. So it also sees a menu whose words nobody here has met yet.
  */
 export function detectPersistingMenu(
   rawTail: PaneTailLine[],
@@ -604,360 +449,161 @@ export function detectPersistingMenu(
   return { optionLabels };
 }
 
-// ─── Driver DI surface ───────────────────────────────────────────────────────────
+// ─── Driver ──────────────────────────────────────────────────────────────────────
 
-/** A Terminal defect raised to the Attention surface (the wiring owns dedup). */
-export interface ResolverDefect {
-  sessionName: string;
-  layer: 'layer2' | 'layer3';
-  /** sessionName + fingerprint (Layer 2) OR sessionName + menuStructureKey (Layer 3). */
-  dedupKey: string;
-  fingerprint?: string;
-  menuStructureKey?: string;
-  /** STATIC names only (Layer 2). */
-  matchedPatternNames?: string[];
-  reason: string;
-}
+/** `permission`: the program asks whether it may go on. `menu`: any other open menu. Never words of the screen. */
+export type OpenMenuKind = 'permission' | 'menu';
 
-/** The outcome of one Layer-2 action, recorded in the audit. */
 export type ResolverOutcome =
+  /** First seen (one line for each menu). */
+  | 'menu-observed'
+  /** Still there after `LAYER3_PERSIST_TICKS` looks: the session stands. */
+  | 'menu-unanswered-terminal'
+  /** Gone from the screen; `stoodSeconds` counts from the first line, also over a server restart. */
+  | 'menu-gone'
+  /** The session ended while the menu stood. */
+  | 'session-ended'
+  /** A key was sent for the first time, or again. */
   | 'answered'
   | 'retried'
-  | 'cleared'
-  | 'persisted-terminal'
+  /** `MAX_ATTEMPTS` keys did not close it: no more keys. */
+  | 'keys-given-up'
   | 'send-failed'
-  | 'race-aborted'
-  /** Layer 3: a persisting menu this floor will not answer was first seen (one row per episode). */
-  | 'menu-observed'
-  /** Layer 3: that menu persisted to the threshold and the Terminal defect was raised. */
-  | 'menu-unanswered-terminal';
+  /** The menu was another one, or gone, right before the key: no key. */
+  | 'race-aborted';
 
-/** One audit row. NEVER carries raw tail — only the static matched-pattern names. */
 export interface ResolverAuditRow {
   ts: number;
   sessionName: string;
-  framework: string;
-  matchedPatternNames: string[];
-  keySent: string | null;
+  kind: OpenMenuKind;
   fingerprint: string;
-  attempt: number;
   outcome: ResolverOutcome;
+  stoodSeconds?: number;
+  /** Only on lines about a key. */
+  framework?: string;
+  matchedPatternNames?: string[];
+  keySent?: string;
+  /**
+   * The choices by meaning, and why this one was taken: with the session and the time, a case can be found again in the
+   * conversation and judged anew (operator, 2026-07-26).
+   */
+  choices?: string;
+  reason?: string;
 }
 
 export interface PermissionPromptResolverDeps {
-  /** Send a keystroke to the session's pane. Returns/resolves false on failure. */
+  /** Send one key to the session's pane. False: it did not go. */
   sendKey: (session: string, key: string) => boolean | Promise<boolean>;
-  /** Re-capture the live tail for the race-guard. Null/throw → race-aborted. */
+  /** Look again right before a key. Null or a throw: no key. */
   reCaptureTail: (session: string) => Promise<PaneTailLine[] | null>;
   /** Is the session generating right now? (e.g. looksGeneratingNow on the tail.) */
   isGenerating: (rawOrTail: string) => boolean;
-  /** Raise the Terminal Attention defect (the wiring dedups + age-escalates). */
-  raiseDefect: (args: ResolverDefect) => void;
-  /** Append one audit row (size-bounded JSONL in the wiring). Must not throw up. */
+  /** Append one log line. Must not throw. */
   appendAudit: (row: ResolverAuditRow) => void;
-  /** Clock (tests). */
+  /** The end of the log as it was when the server started: a menu that already stood keeps its first time. */
+  earlierRows: () => readonly unknown[];
   now: () => number;
-  /** The emergency off-switch (absent ⇒ false ⇒ floor ON). */
+  /** The emergency off-switch (absent = false = on). */
   emergencyDisabled: () => boolean;
 }
 
-// ─── Per-entry state ─────────────────────────────────────────────────────────────
+/** For the session's own record. `null`: it no longer stands at a menu. */
+export type OpenQuestion = { since: string; kind: OpenMenuKind } | null;
 
-interface Layer2Entry {
-  session: string;
+interface OpenMenu {
   fingerprint: string;
-  framework: string;
-  matchedPatternNames: string[];
-  consecutiveUnclearedSends: number;
-  createdAt: number;
-  lastTick: number;
-  terminalRaised: boolean;
+  kind: OpenMenuKind;
+  since: number;
+  seenTicks: number;
+  missedTicks: number;
+  standing: boolean;
 }
 
-interface Layer3Entry {
-  session: string;
-  menuStructureKey: string;
-  persistTicks: number;
-  createdAt: number;
-  lastTick: number;
-  terminalRaised: boolean;
+/** The menus whose first line has no last line yet, by session. Lines without a kind are from before 2027: they never had a last line. */
+function openInLog(rows: readonly unknown[]): Map<string, OpenMenu> {
+  const open = new Map<string, OpenMenu>();
+  for (const raw of rows) {
+    const row = raw as Partial<ResolverAuditRow> | null;
+    if (!row || typeof row.sessionName !== 'string' || typeof row.fingerprint !== 'string' || !Number.isFinite(row.ts) || (row.kind !== 'permission' && row.kind !== 'menu')) continue;
+    if (row.outcome === 'menu-observed') {
+      open.set(row.sessionName, { fingerprint: row.fingerprint, kind: row.kind, since: row.ts!, seenTicks: 0, missedTicks: 0, standing: false });
+    } else if (row.outcome === 'menu-unanswered-terminal') {
+      const st = open.get(row.sessionName);
+      if (st) st.standing = true;
+    } else if (row.outcome === 'menu-gone' || row.outcome === 'session-ended') {
+      open.delete(row.sessionName);
+    }
+  }
+  return open;
 }
 
-const KEY_SEP = '\u0000';
-
-// ─── The driver ──────────────────────────────────────────────────────────────────
+function answerable(tail: PaneTailLine[], generating: boolean): ApprovalMatch | null {
+  for (const framework of Object.keys(APPROVAL_PROMPT_SIGNATURES)) {
+    const match = detectApprovalPrompt(tail, framework, generating);
+    if (match) return match;
+  }
+  return null;
+}
 
 export class PermissionPromptAutoResolver {
-  /** Layer-2 episode state, keyed (session, stableFingerprint). */
-  private readonly episodes = new Map<string, Layer2Entry>();
-  /** Layer-3 persistence state, keyed (session, menuStructureKey). */
-  private readonly persistMenus = new Map<string, Layer3Entry>();
-  /** Last evaluate/sweep wall-clock — the GuardRegistry liveness read. */
+  /** One open menu for each session at most. */
+  private open: Map<string, OpenMenu> | null = null;
+  /** Keys sent for the menu that stands now, by session. */
+  private readonly keys = new Map<string, { fingerprint: string; sent: number; noted: Set<ResolverOutcome> }>();
+  /** Last look, for the GuardRegistry. */
   private lastTickAt = 0;
 
   constructor(private readonly deps: PermissionPromptResolverDeps) {}
 
   /**
-   * Per-candidate tick logic for one running session. Captures nothing of its own —
-   * the caller passes the already-in-hand fuller tail. Layer 2 owns a tick it
-   * matched (returns before Layer 3), so the two can never double-raise one wedge.
+   * One look at a running session. `tail` null: this look saw no sign of a menu. An unreadable screen is no look.
+   * Returns what the session's record should say, null for no open question, or undefined when that is not known to have changed.
    */
-  async evaluate(session: string, fullTail: PaneTailLine[]): Promise<void> {
-    this.lastTickAt = this.deps.now();
-    if (this.deps.emergencyDisabled()) return;
+  async evaluate(session: string, tail: PaneTailLine[] | null): Promise<OpenQuestion | undefined> {
     const now = this.deps.now();
-    const generating = this.deps.isGenerating(joinedText(fullTail));
-
-    // Layer 2 — try every registered framework signature.
-    let approval: ApprovalMatch | null = null;
-    for (const fw of Object.keys(APPROVAL_PROMPT_SIGNATURES)) {
-      const m = detectApprovalPrompt(fullTail, fw, generating);
-      if (m) {
-        approval = m;
-        break;
-      }
-    }
-
-    if (approval) {
-      const keepL2 = this.l2Key(session, approval.stableFingerprint);
-      this.reconcileSession(session, keepL2, null, now);
-      await this.handleLayer2(session, approval, now);
-      return; // Layer 2 owns this tick.
-    }
-
-    // Layer 3 — prose-agnostic persisting-menu detection.
-    const menu = detectPersistingMenu(fullTail, generating);
-    if (menu) {
-      const mk = this.menuStructureKey(session, menu.optionLabels);
-      const keepL3 = this.l3Key(session, mk);
-      this.reconcileSession(session, null, keepL3, now);
-      this.handleLayer3(session, mk, now);
-      return;
-    }
-
-    // Nothing matched → every prompt for this session cleared.
-    this.reconcileSession(session, null, null, now);
+    this.lastTickAt = now;
+    if (this.deps.emergencyDisabled()) return null; // nobody looks, so the record must not claim a question
+    const generating = tail !== null && this.deps.isGenerating(joinedText(tail));
+    const question = this.watch(session, tail, generating, now);
+    const approval = tail && answerable(tail, generating);
+    if (approval) await this.answer(session, approval, now);
+    else this.keys.delete(session);
+    return question;
   }
 
-  /**
-   * Evict every state entry for `session` EXCEPT the one active this tick (the
-   * reset-on-clear rule). An evicted Layer-2 entry that had un-cleared sends and was
-   * not already terminal audits `cleared` (the episode's prompt was answered/gone).
-   */
-  private reconcileSession(
-    session: string,
-    keepL2Key: string | null,
-    keepL3Key: string | null,
-    now: number,
-  ): void {
-    const sessionPrefix = session + KEY_SEP;
-    for (const [k, st] of this.episodes) {
-      if (!k.startsWith(sessionPrefix)) continue;
-      if (k === keepL2Key) continue;
-      if (st.consecutiveUnclearedSends > 0 && !st.terminalRaised) {
-        this.audit(
-          now,
-          st.session,
-          st.framework,
-          st.matchedPatternNames,
-          null,
-          st.fingerprint,
-          st.consecutiveUnclearedSends,
-          'cleared',
-        );
-      }
-      this.episodes.delete(k);
+  private watch(session: string, tail: PaneTailLine[] | null, generating: boolean, now: number): OpenQuestion | undefined {
+    const menu = tail && detectPersistingMenu(tail, generating);
+    const open = this.menus();
+    const known = open.get(session);
+    if (!menu) {
+      if (!known) return null; // also clears a record whose first line is no longer in the part of the log that was read
+      if (++known.missedTicks < GONE_TICKS) return undefined;
+      this.close(session, known, 'menu-gone', now);
+      return null;
     }
-    for (const [k, st] of this.persistMenus) {
-      if (!k.startsWith(sessionPrefix)) continue;
-      if (k === keepL3Key) continue;
-      this.persistMenus.delete(k);
+    const fingerprint = sha256(session + '|' + menu.optionLabels.join(','));
+    let st = known;
+    if (st?.fingerprint !== fingerprint) {
+      if (st) this.close(session, st, 'menu-gone', now);
+      st = { fingerprint, kind: AFFORDANCE_PROCEED_RE.test(joinedText(tail!)) ? 'permission' : 'menu', since: now, seenTicks: 0, missedTicks: 0, standing: false };
+      open.set(session, st);
+      this.write({ ts: now, sessionName: session, kind: st.kind, fingerprint, outcome: 'menu-observed' });
     }
+    st!.missedTicks = 0;
+    if (st!.standing || ++st!.seenTicks < LAYER3_PERSIST_TICKS) return st === known ? undefined : null;
+    st!.standing = true;
+    this.write({ ts: now, sessionName: session, kind: st!.kind, fingerprint, outcome: 'menu-unanswered-terminal' });
+    return { since: new Date(st!.since).toISOString(), kind: st!.kind };
   }
 
-  private async handleLayer2(session: string, approval: ApprovalMatch, now: number): Promise<void> {
-    const key = this.l2Key(session, approval.stableFingerprint);
-    let st = this.episodes.get(key);
-    if (!st) {
-      st = {
-        session,
-        fingerprint: approval.stableFingerprint,
-        framework: approval.framework,
-        matchedPatternNames: approval.matchedPatternNames,
-        consecutiveUnclearedSends: 0,
-        createdAt: now,
-        lastTick: now,
-        terminalRaised: false,
-      };
-      this.episodes.set(key, st);
-    }
-    st.lastTick = now;
-
-    // Already surfaced as un-clearable → stop sending this episode.
-    if (st.terminalRaised) return;
-
-    // MAX_ATTEMPTS consecutive un-cleared sends and the menu is STILL present → Terminal.
-    if (st.consecutiveUnclearedSends >= MAX_ATTEMPTS) {
-      st.terminalRaised = true;
-      this.deps.raiseDefect({
-        sessionName: session,
-        layer: 'layer2',
-        dedupKey: session + '|' + approval.stableFingerprint,
-        fingerprint: approval.stableFingerprint,
-        matchedPatternNames: approval.matchedPatternNames,
-        reason:
-          `session ${session} is wedged on an approval prompt I could not auto-clear (the host may have changed its prompt UI)`,
-      });
-      this.audit(
-        now,
-        session,
-        approval.framework,
-        approval.matchedPatternNames,
-        null,
-        approval.stableFingerprint,
-        st.consecutiveUnclearedSends,
-        'persisted-terminal',
-      );
-      return;
-    }
-
-    // Re-capture-before-send (closes the capture→send race). Only send if the SAME
-    // fingerprint is still the live focused menu.
-    let recap: PaneTailLine[] | null = null;
-    try {
-      recap = await this.deps.reCaptureTail(session);
-    } catch {
-      // @silent-fallback-ok — a re-capture failure is NOT a silent degradation: the
-      // send is aborted and the outcome is recorded as 'race-aborted' in the resolver
-      // audit (logs/permission-prompt-resolver.jsonl) below, not swallowed.
-      recap = null;
-    }
-    if (!recap) {
-      this.audit(
-        now,
-        session,
-        approval.framework,
-        approval.matchedPatternNames,
-        null,
-        approval.stableFingerprint,
-        st.consecutiveUnclearedSends,
-        'race-aborted',
-      );
-      return;
-    }
-    const reGen = this.deps.isGenerating(joinedText(recap));
-    const reMatch = detectApprovalPrompt(recap, approval.framework, reGen);
-    if (!reMatch || reMatch.stableFingerprint !== approval.stableFingerprint) {
-      this.audit(
-        now,
-        session,
-        approval.framework,
-        approval.matchedPatternNames,
-        null,
-        approval.stableFingerprint,
-        st.consecutiveUnclearedSends,
-        'race-aborted',
-      );
-      return;
-    }
-
-    // Send the (only) approve key.
-    let ok = false;
-    try {
-      ok = await Promise.resolve(this.deps.sendKey(session, approval.approveKey));
-    } catch {
-      ok = false;
-    }
-    if (!ok) {
-      this.audit(
-        now,
-        session,
-        approval.framework,
-        approval.matchedPatternNames,
-        approval.approveKey,
-        approval.stableFingerprint,
-        st.consecutiveUnclearedSends,
-        'send-failed',
-      );
-      return;
-    }
-    st.consecutiveUnclearedSends += 1;
-    const outcome: ResolverOutcome = st.consecutiveUnclearedSends === 1 ? 'answered' : 'retried';
-    this.audit(
-      now,
-      session,
-      approval.framework,
-      approval.matchedPatternNames,
-      approval.approveKey,
-      approval.stableFingerprint,
-      st.consecutiveUnclearedSends,
-      outcome,
-    );
-  }
-
-  private handleLayer3(session: string, menuStructureKey: string, now: number): void {
-    const key = this.l3Key(session, menuStructureKey);
-    let st = this.persistMenus.get(key);
-    if (!st) {
-      st = {
-        session,
-        menuStructureKey,
-        persistTicks: 0,
-        createdAt: now,
-        lastTick: now,
-        terminalRaised: false,
-      };
-      this.persistMenus.set(key, st);
-      // An abstention leaves a record from its first tick: before 2026-10-19 a menu Layer 3
-      // declined (or never reached the threshold) left no row anywhere, so a silent wedge
-      // and a quiet session were indistinguishable in the audit.
-      this.audit(now, session, 'any', ['layer3-menu'], null, menuStructureKey, 0, 'menu-observed');
-    }
-    st.lastTick = now;
-    if (st.terminalRaised) return;
-    st.persistTicks += 1;
-    if (st.persistTicks >= LAYER3_PERSIST_TICKS) {
-      st.terminalRaised = true;
-      this.audit(now, session, 'any', ['layer3-menu'], null, menuStructureKey, st.persistTicks, 'menu-unanswered-terminal');
-      this.deps.raiseDefect({
-        sessionName: session,
-        layer: 'layer3',
-        dedupKey: session + '|' + menuStructureKey,
-        menuStructureKey,
-        // WORDING, deliberately: the old text said "an unrecognized or drifted
-        // prompt", which names only the BROKEN causes. There is a third, and
-        // after grok it is the common one: a menu this floor recognizes fine and
-        // deliberately does not answer, because no auto-answer policy is
-        // registered for that framework. An operator reads these two situations
-        // differently — "the UI changed, investigate" versus "this is expected,
-        // answer it yourself" — so asserting the first when it is the second
-        // sends them looking for a fault that does not exist.
-        reason:
-          `session ${session} is wedged on a menu I did not auto-clear — either the prompt is ` +
-          'unrecognized or drifted, or it is a framework whose menu I deliberately do ' +
-          'not answer.',
-      });
-    }
-  }
-
-  /**
-   * Evict BOTH maps' entries for sessions no longer running, and any entry older
-   * than the per-entry TTL (stale lastTick). Neither map can grow with uptime.
-   * Called each tick.
-   */
+  /** Once a tick: a session that no longer runs has no open menu. Its record keeps the question it ended at. */
   sweep(runningSessions: Set<string>): void {
     const now = this.deps.now();
     this.lastTickAt = now;
-    for (const [k, st] of this.episodes) {
-      if (!runningSessions.has(st.session) || now - st.lastTick > STATE_TTL_MS) {
-        this.episodes.delete(k);
-      }
+    for (const [session, st] of this.menus()) {
+      if (!runningSessions.has(session)) this.close(session, st, 'session-ended', now);
     }
-    for (const [k, st] of this.persistMenus) {
-      if (!runningSessions.has(st.session) || now - st.lastTick > STATE_TTL_MS) {
-        this.persistMenus.delete(k);
-      }
-    }
+    for (const session of this.keys.keys()) if (!runningSessions.has(session)) this.keys.delete(session);
   }
 
   /** Cheap, no-I/O runtime liveness read for the GuardRegistry (GET /guards). */
@@ -965,48 +611,50 @@ export class PermissionPromptAutoResolver {
     return { enabled: !this.deps.emergencyDisabled(), lastTickAt: this.lastTickAt };
   }
 
-  /** Current live state-map sizes (both are provably bounded by the eviction triple). */
-  stateSizes(): { episodes: number; persistMenus: number } {
-    return { episodes: this.episodes.size, persistMenus: this.persistMenus.size };
-  }
-
-  // ─── internals ─────────────────────────────────────────────────────────────────
-
-  private l2Key(session: string, fingerprint: string): string {
-    return session + KEY_SEP + fingerprint;
-  }
-
-  private l3Key(session: string, menuStructureKey: string): string {
-    return session + KEY_SEP + menuStructureKey;
-  }
-
-  private menuStructureKey(session: string, optionLabels: string[]): string {
-    return sha256(session + '|' + optionLabels.join(','));
-  }
-
-  private audit(
-    ts: number,
-    sessionName: string,
-    framework: string,
-    matchedPatternNames: string[],
-    keySent: string | null,
-    fingerprint: string,
-    attempt: number,
-    outcome: ResolverOutcome,
-  ): void {
-    try {
-      this.deps.appendAudit({
-        ts,
-        sessionName,
-        framework,
-        matchedPatternNames,
-        keySent,
-        fingerprint,
-        attempt,
-        outcome,
-      });
-    } catch {
-      // Observability must never throw into the monitor loop.
+  /** At most `MAX_ATTEMPTS` keys for one menu, each only if a second look right before it shows the same menu. */
+  private async answer(session: string, approval: ApprovalMatch, now: number): Promise<void> {
+    let st = this.keys.get(session);
+    if (st?.fingerprint !== approval.stableFingerprint) {
+      st = { fingerprint: approval.stableFingerprint, sent: 0, noted: new Set() };
+      this.keys.set(session, st);
     }
+    // What no key did is written once for each menu, not at every look.
+    const once = (outcome: ResolverOutcome): void => {
+      if (!st!.noted.has(outcome)) line(outcome);
+      st!.noted.add(outcome);
+    };
+    const line = (outcome: ResolverOutcome, keySent?: string): void => this.write({
+      ts: now, sessionName: session, kind: 'permission', fingerprint: approval.stableFingerprint, outcome,
+      framework: approval.framework, matchedPatternNames: approval.matchedPatternNames, choices: approval.choices,
+      ...(keySent ? { keySent, reason: 'the only row that allows this one time and nothing wider' } : {}),
+    });
+    if (st!.sent >= MAX_ATTEMPTS) {
+      once('keys-given-up');
+      return;
+    }
+    const again = await this.deps.reCaptureTail(session).catch(() => null); // @silent-fallback-ok: no second look = no key, and the log says race-aborted
+    const same = again && detectApprovalPrompt(again, approval.framework, this.deps.isGenerating(joinedText(again)));
+    if (!same || same.stableFingerprint !== approval.stableFingerprint || same.approveKey !== approval.approveKey) {
+      once('race-aborted');
+      return;
+    }
+    let ok = false;
+    try { ok = await this.deps.sendKey(session, approval.approveKey); } catch { /* @silent-fallback-ok: logged as send-failed below */ }
+    if (!ok) return once('send-failed');
+    st!.sent += 1;
+    line(st!.sent === 1 ? 'answered' : 'retried', approval.approveKey);
+  }
+
+  private menus(): Map<string, OpenMenu> {
+    return (this.open ??= openInLog(this.deps.earlierRows()));
+  }
+
+  private close(session: string, st: OpenMenu, outcome: 'menu-gone' | 'session-ended', now: number): void {
+    this.menus().delete(session);
+    this.write({ ts: now, sessionName: session, kind: st.kind, fingerprint: st.fingerprint, outcome, stoodSeconds: Math.max(0, Math.round((now - st.since) / 1000)) });
+  }
+
+  private write(row: ResolverAuditRow): void {
+    try { this.deps.appendAudit(row); } catch { /* @silent-fallback-ok: a log that cannot be written must not stop the monitor loop */ }
   }
 }

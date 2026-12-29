@@ -1265,9 +1265,8 @@ export class PresenceProxy {
     }
     if (!stuck) return null;
     if (stuck.kind === 'rate-limited' && !this.confirmUsageLimit(sessionName)) return null;
-    // The framework approval-prompt class is NEVER surfaced to the user — the
-    // PermissionPromptAutoResolver auto-clears it, and only if it genuinely
-    // cannot does it raise a Terminal Attention defect (the sole surface).
+    // The framework approval-prompt class is NEVER surfaced to the user: a question of the
+    // program about its own tool is not theirs to answer. The session's record says since when.
     // Suppress here UNCONDITIONALLY (a consumer policy, not a classifier
     // contract inversion), with no lifecycle gap.
     if (stuck.kind === 'approval-prompt-waiting') {
@@ -1798,12 +1797,12 @@ export class PresenceProxy {
       const stuck = classifyStuckSignature(snapshot);
       if (stuck && (stuck.kind !== 'rate-limited' || this.confirmUsageLimit(state.sessionName))) {
         // Framework approval-prompt: NEVER surfaced to the user, NEVER 'dead'
-        // (so it is not respawned). The PermissionPromptAutoResolver owns
-        // clearing it; the only user-facing surface is its Terminal defect.
+        // (so it is not respawned). The next run
+        // of a job hears that the last one ended there.
         // Unconditional suppression (consumer policy), with no lifecycle gap.
         if (stuck.kind === 'approval-prompt-waiting') {
           state.tier3Assessment = 'waiting';
-          state.tier3Summary = 'approval-prompt (auto-clearing)';
+          state.tier3Summary = 'approval-prompt (stands open)';
           this.config.releaseTriageMutex?.(state.sessionName, 'presence-proxy');
           this.persistState(topicId, state);
           return;

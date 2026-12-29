@@ -10,7 +10,7 @@
  *   2. the 16-row evaluate capture was 15 blanks + that line: nothing for either layer to see;
  *   3. even with the menu in view, Layer 3 declined: the status line was the last line (not menu
  *      structure) and the ❯ row sat 8 lines above the bottom, outside the 6-line window.
- * Layer 2 (the only layer that presses a key) must stay exactly as strict as before.
+ * Such a menu never gets a key.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,6 @@ import {
   toPaneTailLines,
   type PermissionPromptResolverDeps,
   type ResolverAuditRow,
-  type ResolverDefect,
 } from '../../src/monitoring/PermissionPromptAutoResolver.js';
 import { looksGeneratingNow } from '../../src/monitoring/sentinelWiring.js';
 
@@ -35,19 +34,21 @@ const PANE = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.ur
 
 function harness() {
   const audits: ResolverAuditRow[] = [];
-  const defects: ResolverDefect[] = [];
   const keys: string[] = [];
+  const ownerEntries: unknown[] = [];
   let now = 1_000_000;
-  const deps: PermissionPromptResolverDeps = {
+  // The watcher once had a way into the owner's list; handed in here only to see that it is never used.
+  const deps: PermissionPromptResolverDeps & { raiseDefect: (entry: unknown) => void } = {
+    raiseDefect: (entry) => { ownerEntries.push(entry); },
     sendKey: (_s, k) => { keys.push(k); return true; },
     reCaptureTail: async () => null,
     isGenerating: (text) => looksGeneratingNow(text, 'claude-code'),
-    raiseDefect: (d) => defects.push(d),
-    appendAudit: (r) => audits.push(r),
+    appendAudit: (r) => { audits.push(r); },
+    earlierRows: () => [],
     now: () => now,
     emergencyDisabled: () => false,
   };
-  return { resolver: new PermissionPromptAutoResolver(deps), audits, defects, keys, tick: () => { now += 5_000; } };
+  return { resolver: new PermissionPromptAutoResolver(deps), audits, keys, ownerEntries, tick: () => { now += 5_000; } };
 }
 
 describe('the captured pane: blank padding and a status line under a live menu', () => {
@@ -71,7 +72,7 @@ describe('the captured pane: blank padding and a status line under a live menu',
     expect(lines.some((l) => /Switch automatically/.test(l.text) && l.leadGlyphs.includes('❯'))).toBe(true);
   });
 
-  it('link 3: Layer 3 now sees the menu (status line ignored, wider window); Layer 2 still declines', () => {
+  it('link 3: the menu is seen (status line ignored, wider window); no answer is found for it', () => {
     const lines = toPaneTailLines(meaningfulNonBlankTail(PANE, 16));
     const generating = looksGeneratingNow(meaningfulNonBlankTail(PANE, 16), 'claude-code');
     expect(generating).toBe(false); // a retry-wait line is not activity
@@ -89,16 +90,14 @@ describe('the captured pane: blank padding and a status line under a live menu',
     expect(detectPersistingMenu(toPaneTailLines(text), generating)).toBeNull();
   });
 
-  it('the whole chain: pre-gate hit → evaluate → ONE Terminal defect at the threshold, audited from the first tick, no key pressed', async () => {
+  it('the whole chain: pre-gate hit → evaluate → one line at the first look, one when it stands, no key pressed', async () => {
     const h = harness();
     const tail = toPaneTailLines(meaningfulNonBlankTail(PANE, 16));
     for (let i = 0; i < LAYER3_PERSIST_TICKS + 2; i++) { await h.resolver.evaluate('sess', tail); h.tick(); }
+    expect(h.ownerEntries).toHaveLength(0);
     expect(h.keys).toEqual([]);
-    expect(h.defects.map((d) => d.layer)).toEqual(['layer3']);
-    expect(h.defects[0].reason).toContain('session sess is wedged');
-    expect(h.defects[0].reason).not.toMatch(/needs a person/);
     expect(h.audits.map((a) => a.outcome)).toEqual(['menu-observed', 'menu-unanswered-terminal']);
-    expect(h.audits[0].matchedPatternNames).toEqual(['layer3-menu']);
+    expect(h.audits[0].kind).toBe('menu');
     // The audit carries no pane bytes: only the structure digest.
     expect(JSON.stringify(h.audits)).not.toMatch(/Switch automatically|Opus|Fable/);
   });
@@ -130,24 +129,6 @@ describe('stripTransientTrailer', () => {
   it('a bare status bar under an idle prompt is NOT a menu (no false Layer-3 episode)', () => {
     const idle = toPaneTailLines(['⏺ Done.', '❯ ', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n'));
     expect(detectPersistingMenu(idle, false)).toBeNull();
-  });
-});
-
-describe('the entry the server makes for a stuck prompt', () => {
-  it('is quiet by default: agent-health lane, with the reason that names the session', () => {
-    // The block sits in the middle of the server start, so the real text of it is run here against a stand-in.
-    const server = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/commands/server.ts'), 'utf8');
-    const start = server.indexOf('raiseDefect: (d) => {');
-    const end = server.indexOf('appendAudit:', start);
-    expect(start).toBeGreaterThan(0);
-    expect(end).toBeGreaterThan(start);
-    const block = server.slice(start + 'raiseDefect: '.length, end).trim().replace(/,$/, '');
-    const items: Array<Record<string, unknown>> = [];
-    const raise = new Function('telegram', `return ${block}`)({ createAttentionItem: async (item: Record<string, unknown>) => { items.push(item); } });
-    raise({ sessionName: 'sess', layer: 'layer3', reason: 'session sess is wedged', dedupKey: 'k1' });
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ id: 'perm-prompt:k1', summary: 'session sess is wedged', lane: 'agent-health' });
-    expect(items[0]).not.toHaveProperty('needsUser');
   });
 });
 

@@ -12601,14 +12601,14 @@ setTimeout(() => process.exit(0), 2000);
       result.upgraded.push('CLAUDE.md: added Owned-Identities Registry section');
     }
 
-    // Permission-Prompt Floor (spec: framework-permission-prompt-robustness) — Agent
-    // Awareness Standard + Migration Parity: existing agents learn that an always-on
-    // floor auto-answers a framework approval prompt the host can't otherwise clear,
-    // why it has no enable flag, and the two proactive Q&A triggers. Content-sniffed.
-    if (!content.includes('Permission-Prompt Floor')) {
-      content += `\n### Permission-Prompt Floor (you are never blocked by a framework approval prompt)\n\nAn always-on safety floor (\`PermissionPromptAutoResolver\`) auto-answers a framework approval prompt your host cannot otherwise clear — e.g. Claude Code 2.1.176-177's \`cd\`-with-redirect "Do you want to proceed? ❯ 1. Yes / 2. No" prompt, which runs before all permission rules so \`--dangerously-skip-permissions\` does NOT suppress it. It presses the approve key (\`Enter\`) itself, so a remote-driven session is never silently wedged on a terminal Y/N you can't answer from Telegram/dashboard. It is ON in code with NO enable flag — a stale persisted \`false\` could re-disable the very safety it provides (the exact trap that caused this bug), so the only opt-out is \`monitoring.permissionPromptAutoResolver.emergencyDisable\` (absent ⇒ on). If it genuinely cannot clear a prompt (a host UI change / unrecognized menu), it raises ONE Attention item — it never freezes silently. Visible in \`GET /guards\` (\`on-confirmed\`); audit at \`logs/permission-prompt-resolver.jsonl\` (matched-pattern names only, never raw pane text).\n- **When the user asks** (PROACTIVE): "why did my session auto-continue past a Yes/No prompt?" → the floor auto-answered it (a low-level command/tool prompt is never the user's decision; the agent has full machine access). "why did I get a 'wedged on an approval prompt' notice?" → the floor couldn't auto-clear it; the prompt's wording may have changed (a drift signal worth a look).\n`;
+    // Permission-Prompt Floor (spec: framework-permission-prompt-robustness): the old text promised every
+    // program a yes by itself. For Claude Code that is gone, so an agent that has the old text gets the new one.
+    const promptFloor = replaceOrAppendMarkdownSection(content, '### Permission-Prompt Floor (you are never blocked by a framework approval prompt)',
+      '### Permission-Prompt Floor (a session that stands at a question of its own program)', `### Permission-Prompt Floor (a session that stands at a question of its own program)\n\nSometimes the program I run in asks before a step, e.g. "Do you want to proceed?". For Claude Code nobody answers that by machine: the words on a screen do not show what would be allowed. For Antigravity the answer is "yes, this one time", never a lasting yes, and nothing when the menu is unclear. Menus of Grok are not seen yet: nothing is pressed or written down there. My session's record says since when it stands there (\`openQuestion\`), \`logs/permission-prompt-resolver.jsonl\` gets one line when it begins and one when it ends, with the seconds; for an answer also the choices, the answer and why. Never words of the screen: the session and the time lead to the conversation. The next run of a job is told when the last one ended at such a question.\n- **When I am told no**, or read that the last run ended there: I do not repeat that step. I look what is already done, finish the rest of the work, and say plainly what that step was meant to do and on which exact target.\n- **When the user asks** why a session stood still: I read that log and say since when. It is never their job to answer such a question.\n`);
+    if (promptFloor.action !== 'present') {
+      content = promptFloor.content;
       patched = true;
-      result.upgraded.push('CLAUDE.md: added Permission-Prompt Floor section');
+      result.upgraded.push('CLAUDE.md: Permission-Prompt Floor says what is answered by machine and what is not');
     }
 
     // Context-Aware Outbound Review (spec: context-aware-outbound-review.md §4.3)
@@ -30996,7 +30996,18 @@ function finish() {
         message: 'I couldn\\u2019t verify this command, so leave it stopped and describe the intended action and exact target in plain language for review.',
       },
     },
-  }), () => process.exit(0));
+  }), () => { record(r).finally(() => process.exit(0)); });
+}
+// The choices, the answer, why, and where to find the case: the session's id is the name of its transcript. Never the command.
+async function record(r) {
+  try {
+    const { appendFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    appendFileSync(resolve(process.argv[1], '../../../../logs/permission-prompt-resolver.jsonl'), JSON.stringify({
+      ts: Date.now(), sessionId: r.session_id, kind: 'permission', outcome: 'refused',
+      choices: 'once no', answer: 'no', reason: 'a shell command that Claude Code could not read, in a session that skips prompts',
+    }) + '\\n');
+  } catch { /* the answer is out; a log that cannot be written changes nothing */ }
 }
 process.stdin.on('data', chunk => data += chunk);
 process.stdin.on('end', finish);

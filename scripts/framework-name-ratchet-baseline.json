@@ -1,5 +1,5 @@
 {
-  "total": 1092,
+  "total": 1091,
   "perFile": {
     "src/cli.ts": 1,
     "src/commands/init.ts": 35,
@@ -104,7 +104,7 @@
     "src/monitoring/InstructionsVerifier.ts": 4,
     "src/monitoring/LearnedSkillReconciler.ts": 9,
     "src/monitoring/OrphanProcessReaper.ts": 1,
-    "src/monitoring/PermissionPromptAutoResolver.ts": 2,
+    "src/monitoring/PermissionPromptAutoResolver.ts": 1,
     "src/monitoring/PresenceProxy.ts": 1,
     "src/monitoring/QuotaCollector.ts": 3,
     "src/monitoring/QuotaTracker.ts": 11,

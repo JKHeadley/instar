@@ -61,8 +61,8 @@ stall-coverage:
   - class: approval-prompt-wedge
     status: declared-gap
     reason: >-
-      PermissionPromptAutoResolver's approval signatures are claude-code
-      TUI signatures; codex approval prompts (full-auto exceptions) have no
+      PermissionPromptAutoResolver has answers for grok and antigravity only;
+      codex approval prompts (full-auto exceptions) have no
       registered signature and no auto-clear
     issueRef: stallclass::approval-prompt-wedge::codex-cli::gap
     closePath: CMT-890

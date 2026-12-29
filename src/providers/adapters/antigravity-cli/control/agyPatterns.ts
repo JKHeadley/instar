@@ -285,8 +285,6 @@ export const AGY_APPROVAL_SIGNATURE: ApprovalSignature = {
     { name: 'agy-navigate-affordance', pattern: AGY_MENU_NAVIGATE_RE },
     { name: 'agy-cancel-row', pattern: /^\s*>?\s*\d+\.\s+No,\s*(?:cancel|deny)\b/im },
   ],
-  // Unused in intent mode (kept so the shape stays uniform across signatures).
-  approveLabels: /^(yes|proceed|allow|continue)\b/i,
   intent: {
     approveOnce:
       /^Yes,\s*(?:run command|allow creation|allow access|allow tool call|grant permission|accept this change|proceed)\s*$/i,

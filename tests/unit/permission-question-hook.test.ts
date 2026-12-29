@@ -15,7 +15,11 @@ let script: string;
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'permission-hook-'));
   const migrator = new PostUpdateMigrator({ projectDir: dir, stateDir: path.join(dir, '.instar'), port: 4040, hasTelegram: false, projectName: 'demo' });
-  script = path.join(dir, 'hook.js');
+  // Where an agent has it: the hook finds the agent's log from its own place.
+  const hooks = path.join(dir, '.instar', 'hooks', 'instar');
+  fs.mkdirSync(hooks, { recursive: true });
+  fs.mkdirSync(path.join(dir, 'logs'));
+  script = path.join(hooks, 'hook.js');
   fs.writeFileSync(script, migrator.getHookContent('auto-approve-permissions'));
   fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
 });
@@ -34,7 +38,7 @@ function run(input: string, keepOpen = false): Promise<{ out: string; code: numb
   });
 }
 
-const unread = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', permission_mode: 'bypassPermissions', tool_input: { command: 'invented words' }, permission_suggestions: [] as unknown[] };
+const unread = { session_id: 'case-1', hook_event_name: 'PermissionRequest', tool_name: 'Bash', permission_mode: 'bypassPermissions', tool_input: { command: 'invented words' }, permission_suggestions: [] as unknown[] };
 const NO = {
   hookSpecificOutput: {
     hookEventName: 'PermissionRequest',
@@ -50,6 +54,14 @@ describe('the hook for permission questions', () => {
       expect(JSON.parse(out)).toEqual(NO);
       expect(code).toBe(0);
     }
+    // One line for each answer: enough to find the case in the conversation again, and never the command.
+    const file = path.join(dir, 'logs', 'permission-prompt-resolver.jsonl');
+    expect(fs.existsSync(file)).toBe(true);
+    const log = fs.readFileSync(file, 'utf8');
+    const lines = log.trim().split('\n').map((l) => JSON.parse(l));
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(line).toMatchObject({ sessionId: 'case-1', outcome: 'refused', choices: 'once no', answer: 'no', reason: expect.any(String), ts: expect.any(Number) });
+    expect(log).not.toContain('invented words');
   }, 20_000);
 
   it('leaves every other question undecided and never says yes', async () => {
@@ -66,5 +78,9 @@ describe('the hook for permission questions', () => {
     const inputs = [...Object.values(others).map((o) => JSON.stringify(o)), '', 'not json', 'null'];
     const results = await Promise.all([...inputs.map((input) => run(input)), run(JSON.stringify(others['another tool']), true), run('{"tool_name":"Ba', true)]);
     for (const [i, { out, code }] of results.entries()) expect({ i, out, code }).toEqual({ i, out: '', code: 0 });
+    // An undecided question is no answer and leaves no line.
+    const file = path.join(dir, 'logs', 'permission-prompt-resolver.jsonl');
+    expect(fs.existsSync(file)).toBe(true);
+    expect(fs.readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(2);
   }, 20_000);
 });

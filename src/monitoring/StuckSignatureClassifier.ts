@@ -39,7 +39,7 @@ export type StuckKind =
   | 'policy-wedge'      // AUP-rejection loop — needs a fresh session (transcript poisoned)
   | 'context-wedge'     // thinking-block-400 — needs a fresh session (transcript corrupted)
   | 'context-too-long'  // conversation exceeded the context window — needs a fresh session
-  | 'approval-prompt-waiting'; // framework approval prompt on the pane — the PermissionPromptAutoResolver clears it; NEVER surfaced to the user (PresenceProxy suppresses unconditionally)
+  | 'approval-prompt-waiting'; // framework approval prompt on the pane; NEVER surfaced to the user (PresenceProxy suppresses unconditionally)
 
 export interface StuckClassification {
   kind: StuckKind;
@@ -81,8 +81,7 @@ function anyMatch(text: string, patterns: readonly RegExp[]): RegExp | null {
 /** A live, focused framework approval MENU on the pane — a glyph/❯-cursor-led
  *  numbered option line PLUS a generic blocking affordance. PROSE-AGNOSTIC by
  *  design (so a future prompt whose wording DRIFTS is still named). This only
- *  NAMES the state; the PermissionPromptAutoResolver is the authoritative
- *  detector that actually answers the prompt and raises the Terminal defect. */
+ *  NAMES the state; the PermissionPromptAutoResolver writes down since when. */
 const APPROVAL_MENU_OPTION_PATTERN = /(?:^|\n)\s*[❯>●○◉]\s*\d+\.\s/;
 const APPROVAL_MENU_AFFORDANCE_PATTERNS: readonly RegExp[] = [
   /Esc to cancel/i,
@@ -165,15 +164,13 @@ export function classifyStuckSignature(
 
   // Framework approval prompt parked on the pane (a glyph-led focused menu + a
   // blocking affordance). Prose-agnostic, so a drifted/unrecognized prompt is
-  // still NAMED. Purely observability: the PermissionPromptAutoResolver
-  // auto-answers it, and PresenceProxy suppresses this kind unconditionally, so
-  // it is NEVER surfaced to the user (the sole user-facing surface is the
-  // resolver's Terminal Attention defect). Lowest precedence — a real wedge /
+  // still NAMED. Purely observability: PresenceProxy suppresses this kind
+  // unconditionally, so it is NEVER surfaced to the user. Lowest precedence — a real wedge /
   // rate-limit / context-too-long wins if co-present.
   if (APPROVAL_MENU_OPTION_PATTERN.test(tail) && anyMatch(tail, APPROVAL_MENU_AFFORDANCE_PATTERNS)) {
     return {
       kind: 'approval-prompt-waiting',
-      message: 'A framework approval prompt appeared and is being auto-cleared.',
+      message: 'The session stands at a question of its own program.',
     };
   }
 
