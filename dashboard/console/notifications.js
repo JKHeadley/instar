@@ -62,6 +62,32 @@ function noticeBody(text) {
       el('summary', { text: 'Read full notice' }),
       el('p', { class: 'notice-full', text })));
 }
+/** What the agent's own programs report to the agent: folded, with its number, read only when opened. Nothing is left out. */
+function ownReports(count, unread, addCard, silent) {
+  let left = count, cursors, asked = false;
+  const summary = el('summary', { style: 'padding:12px 0;line-height:24px;cursor:pointer' }), cards = el('div', { class: 'detail-card-grid' }), more = el('div', {});
+  const title = () => { summary.textContent = `The agent’s own reports (${left})`; };
+  const load = async () => {
+    setKids(more, note('Loading…'));
+    try {
+      const query = new URLSearchParams({ scope: 'pool', unread: String(unread), category: 'own-reports' });
+      if (cursors) query.set('cursors', JSON.stringify(cursors));
+      const page = await request('/notifications/quiet?' + query);
+      for (const item of page.items) addCard(item, cards, (row, button) => {
+        if (!button.isConnected) return; // pressed twice
+        if (!unread) { button.replaceWith(el('p', { text: 'Read.' })); return; }
+        row.remove(); left = Math.max(0, left - 1); title();
+      });
+      cursors = page.nextCursors;
+      setKids(more, page.unavailable?.length ? silent(page.unavailable) : '', page.hasMore ? el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Older reports', onclick: load }) : '');
+    } catch (error) { setKids(more, notRead('these reports', error), el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Try again', onclick: load })); }
+  };
+  title();
+  return el('details', { class: 'own-reports', ontoggle: (event) => {
+    event.currentTarget.toggleAttribute('data-interaction-open', event.currentTarget.open);
+    if (event.currentTarget.open && !asked) { asked = true; void load(); }
+  } }, summary, note('What its watch programs told the agent. It handles these itself.'), cards, more);
+}
 /** All server/peer text is rendered as text, including stored HTML and quoted notices. */
 let notificationClick = 0;
 let notificationView = { unread: true, cursors: undefined };
@@ -108,7 +134,7 @@ export async function renderNotifications(main, ctx, view) {
     if (feed && !feed.items.length) notices.append(note(notificationView.unread ? 'No unread notices from the machines that answered.' : 'No notices on this page.'));
     const noticeCards = el('div', { class: 'detail-card-grid' });
     notices.append(noticeCards);
-    for (const item of feed?.items || []) {
+    const addCard = (item, noticeCards, done) => {
       const row = el('article', { class: 'need-card' },
         el('strong', { text: status?.categories.find(c => c.id === item.category)?.description || 'Automated notice' }),
         // Names, not ids: humanize once, then retain the same safe text in the disclosure.
@@ -117,16 +143,19 @@ export async function renderNotifications(main, ctx, view) {
         const computer = verifiedDisplayName(machineNames[item.machineId], item.machineId) || 'another computer';
         row.append(el('p', { text: item.read ? `Read on ${computer}.` : `Unread on ${computer}. Mark it as read there.` }));
       }
-      if (item.canMarkRead !== false) row.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Mark read', onclick: async () => {
-        try { await request(`/notifications/quiet/${encodeURIComponent(item.id)}?machineId=${encodeURIComponent(item.machineId)}`, { method: 'PATCH', body: '{}' }); await refresh(); }
+      if (item.canMarkRead !== false) row.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Mark read', onclick: async (event) => {
+        const button = event.currentTarget;
+        try { await request(`/notifications/quiet/${encodeURIComponent(item.id)}?machineId=${encodeURIComponent(item.machineId)}`, { method: 'PATCH', body: '{}' }); await done(row, button); }
         catch (error) { feedback.textContent = error.message; }
       } }));
       noticeCards.append(row);
       const open = noticeLink(item.topicId, shownTopics, topicNames);
       if (open) row.querySelector(':scope > small').after(open);
-    }
+    };
+    for (const item of feed?.items || []) addCard(item, noticeCards, refresh);
     if (feed?.hasMore) notices.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Older notices', onclick: () => renderNotifications(main, ctx, { unread: notificationView.unread, cursors: feed.nextCursors }) }));
     if (notificationView.cursors) notices.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Newest notices', onclick: refresh }));
+    if (feed?.ownReports > 0) notices.append(ownReports(feed.ownReports, notificationView.unread, addCard, (ids) => el('div', {}, note('Some machines did not answer. Their reports are unknown until they return.'), computerLinks(ids, listed, machineNames))));
     if (status?.preferences?.pending) notices.append(note(`Your preference is saved here. ${status.preferences.pending} update(s) are waiting for other machines.`));
     const preferences = el('section', {}, el('h2', { text: 'Choose what reaches you' }), note('Replies and critical recovery notices remain automatic.'));
     if (!status) preferences.append(notRead('your choices', choicesRead.error));

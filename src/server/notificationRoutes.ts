@@ -1,5 +1,6 @@
 import { poolList } from './poolListRead.js';
 import { storageErrorResponse } from '../core/storageMachineName.js';
+import { OWN_REPORTS } from '../messaging/ownReports.js';
 import { readPeerJobs, readPeerNotifications } from './notificationPoolRead.js';
 import { poolPeerFetch } from './poolPeerFetch.js';
 import { isPeerUrlAllowedForCredentials } from './peerUrlGuard.js';
@@ -53,19 +54,23 @@ export function mountNotificationRoutes(router: Router, ctx: RouteContext, verif
       catch { res.status(400).json({ error: 'Invalid notification page' }); return; }
     }
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
-    let items = gate.store.list({ category: typeof req.query.category === 'string' ? req.query.category : undefined,
+    // The plain feed leaves the agent's own reports folded; a question for one category or conversation gets all of it.
+    const category = typeof req.query.category === 'string' ? req.query.category : undefined, ownOnly = category === OWN_REPORTS;
+    let items = gate.store.list({ category: ownOnly ? undefined : category, own: ownOnly ? true : category || topicId !== undefined ? undefined : false,
       unread: req.query.unread === 'true', topicId, limit: Number(req.query.limit) || 50,
       before: cursors[gate.machineId] ?? (typeof req.query.before === 'string' ? req.query.before : undefined) });
-    let unavailable: string[] = []; let unread = gate.store.counters().unread;
+    let unavailable: string[] = []; const { ownReportsAll, ...counted } = gate.store.counters(); let unread = counted.unread;
+    // The number on the fold counts what the fold will list: the unread ones, or all of them.
+    let ownReports = req.query.unread === 'true' ? counted.ownReports : ownReportsAll;
     if (req.query.scope === 'pool') {
       const query = new URLSearchParams({ limit: String(Math.min(200, Number(req.query.limit) || 50)) });
       for (const key of ['category', 'unread', 'topicId', 'before']) if (typeof req.query[key] === 'string') query.set(key, req.query[key] as string);
-      const pool = await readPeerNotifications(ctx, query, cursors); unavailable = pool.unavailable; unread += pool.unread;
+      const pool = await readPeerNotifications(ctx, query, cursors); unavailable = pool.unavailable; unread += pool.unread; ownReports += pool.ownReports;
       items = [...items, ...pool.items].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     }
     const hasMore = items.length >= limit; items = items.slice(0, limit);
     const nextCursors = { ...cursors }; for (const row of items) nextCursors[row.machineId] = `${row.createdAt}|${row.id}`;
-    res.json({ items, unavailable, nextCursors, hasMore, nextCursor: items.length ? `${items.at(-1)!.createdAt}|${items.at(-1)!.id}` : null, ...gate.store.counters(), unread, scope: req.query.scope === 'pool' ? 'pool' : 'this-machine', machineId: gate.machineId });
+    res.json({ items, unavailable, nextCursors, hasMore, nextCursor: items.length ? `${items.at(-1)!.createdAt}|${items.at(-1)!.id}` : null, ...counted, unread, ownReports, scope: req.query.scope === 'pool' ? 'pool' : 'this-machine', machineId: gate.machineId });
   });
   router.patch('/notifications/quiet/:id', async (req, res) => {
     const gate = ctx.telegram?.selectivity;

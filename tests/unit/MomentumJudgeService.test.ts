@@ -393,3 +393,38 @@ describe('S12b: the inventory, the owner answers and the fix recheck, in the sam
     expect(asked.filter((k) => k === 'wait').length).toBe(n + 1);
   });
 });
+
+it('requires independent publication judgments and refuses page evidence for a measured step', async () => {
+  const body = nodeBody({ check: { type: 'doc-published', spec: '22222222-3333-4444-8555-666666666666#2' }, result: 'Publish the report' });
+  const hash = acceptanceHash(validateNodeRevision(body));
+  const entries = [rec('milestone-node', body)];
+  const deps = { lastPass: () => null, publicationOnly: () => true, readDocument: () => ({ ok: true as const, fingerprint: 'version-2', state: 'published' }) };
+  const first = setup(deps, entries);
+  await first.svc.runPass();
+  expect(first.asked).toEqual(['accept']);
+  const missing = setup({ ...deps, publicationOnly: () => null }, entries);
+  expect((await missing.svc.runPass())!.skipped).toContainEqual(expect.objectContaining({ why: 'measured-steps-unknown' }));
+  expect(missing.asked).toEqual([]);
+  const measured = setup({ ...deps, publicationOnly: () => false }, entries);
+  await measured.svc.runPass();
+  expect(measured.asked).toEqual([]);
+  entries.push(rec('done-judgment', { kind: 'accept-check', nodeId: 'n1', acceptanceHash: hash, verdict: 'accepted' }, 'judge'),
+    rec('check-result', { nodeId: 'n1', acceptanceHash: hash, passed: true, artifactHash: 'version-2' }, 'server'));
+  // On restart either the recorded version or a newer publication satisfies minimum 2.
+  for (const versions of [[2, 2], [3, 3], [2, 3], [2, null]]) {
+    const [before, after] = versions;
+    const done = setup({ ...deps, readDocument: (_key, spec) => {
+      expect(spec).toBe('22222222-3333-4444-8555-666666666666#2');
+      const v = versions.shift();
+      return v ? { ok: true, state: 'published', fingerprint: 'version-' + v } : { ok: false, reason: 'document-unavailable' };
+    }, judge: async () => '{"verdict":"done","reason":"published","delayReview":"on time"}' }, entries);
+    await done.svc.runPass();
+    expect(versions).toHaveLength(0);
+    expect(done.written.some(r => r.body.verdict === 'done')).toBe(Boolean(before && after));
+  }
+  for (const extra of [{ publicationOnly: () => false }, { readDocument: () => ({ ok: false as const, reason: 'document-unavailable' }) }]) {
+    const denied = setup({ ...deps, ...extra }, entries);
+    await denied.svc.runPass();
+    expect(denied.asked).toEqual([]);
+  }
+});

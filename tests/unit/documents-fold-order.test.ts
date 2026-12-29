@@ -87,4 +87,29 @@ describe('orderRows', () => {
       expect(keys(orderRows(arrived))).toEqual(keys(referenceOrder(arrived)));
     }
   });
+
+  it('keeps the first duplicate and orders gaps numerically even across the tie key width', () => {
+    const first = row('m_a', 9, { 'm_b/i1': 42 });
+    const rows = [row('m_a', 1e15), first, row('m_a', 9), row('m_b', 42), row('m_a', 9e14)];
+    expect(orderRows(rows)).toEqual(referenceOrder(rows));
+    expect(orderRows(rows)[1]).toBe(first);
+  });
+
+  it('checks dependencies in proportion to rows times streams on long documents', () => {
+    let reads = 0;
+    const rows: DocRow[] = [];
+    const expected: DocRow[] = [];
+    for (let i = 1; i <= 1024; i++) {
+      const a = row('m_a', i * 3, { 'm_b/i1': i });
+      const b = row('m_b', i, { 'm_a/i1': (i - 1) * 3 });
+      rows.push(a, b);
+      expected.push(b, a);
+    }
+    for (const r of rows) {
+      const deps = r.docDeps;
+      Object.defineProperty(r, 'docDeps', { get() { reads++; return deps; } });
+    }
+    expect(keys(orderRows(rows.reverse()))).toEqual(keys(expected));
+    expect(reads).toBeLessThanOrEqual(2 * rows.length * 2);
+  });
 });
