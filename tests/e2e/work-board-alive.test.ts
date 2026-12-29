@@ -188,7 +188,10 @@ describe('Work Board E2E (feature is alive)', () => {
     let running = true;
     const app = server.getApp();
     const port = (server as unknown as { server: { address(): { port: number } } }).server.address().port;
-    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port, projectName: 'e2e', agentName: 'E2E', authToken: AUTH, git: { enabled: true, branch: 'main', remote } }));
+    // The command reads the whole configuration, which wants an agent program: one of its own, so that none has to be installed here.
+    const program = path.join(root, 'claude');
+    fs.writeFileSync(program, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port, projectName: 'e2e', agentName: 'E2E', authToken: AUTH, sessions: { framework: 'claude-code', claudePath: program }, git: { enabled: true, branch: 'main', remote } }));
     let n = 0;
     /** Something new to send, one try, and whether it arrived. */
     const arrives = async (send: () => Promise<unknown>) => {
