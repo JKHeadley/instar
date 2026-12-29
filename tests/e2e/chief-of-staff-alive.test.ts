@@ -26,7 +26,7 @@ import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { ReplicatedRecordEmitter } from '../../src/core/ReplicatedRecordEmitter.js';
 import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
-import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildCheckEvent, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildCheckEvent, buildIntent, buildOutcome, buildBackgroundLiveEvent, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS } from '../../src/core/ChiefOfStaffLoop.js';
 
 const AUTH = 'test-e2e-cos';
@@ -268,6 +268,42 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(st.body.conversationKey).toBe('telegram:900');
     } finally { await server.stop(); journal.close(); }
   });
+  it('shows the same delivered wake deadline on the dashboard and action gate without a failure charge', async () => {
+    const { config, stateDir } = mkConfig();
+    const key = 'telegram:703';
+    const now = Date.parse('2026-12-28T15:49:28Z');
+    const at = '2026-12-28T15:42:56.000Z';
+    const bindingHlc = { physical: now - 900_000, logical: 0, node: 'm1' };
+    const intentKey = key + ':1:1';
+    const builds = [
+      buildBindingPut({ conversationKey: key, goal: 'Plant flowers', doneDefinition: [{ id: 'step', kind: 'judgment', text: 'Check the pots' }],
+        checkCadenceHours: 24, linked: { repos: [], branches: [], domains: [] }, confirmedBy: 'owner', confirmedAt: at } as never),
+      buildCheckEvent({ conversationKey: key, verdict: 'stalled', evidenceHash: 'a'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm1', at }),
+      buildIntent({ conversationKey: key, action: 'restart-inject', leaseEpoch: 1, sequence: 1, claimedAt: at, machine: 'm1', holderSignature: 's' }),
+      buildOutcome({ intentKey, transition: 'executing', writer: 'ownership-machine', machine: 'm1', at, bindingHlc }),
+      buildOutcome({ intentKey, transition: 'started', writer: 'ownership-machine', machine: 'm1', at, injectId: 'sample' }),
+      buildBackgroundLiveEvent(key, bindingHlc, intentKey, false, at),
+    ];
+    const entries = builds.map((build, logical) => ({ data: build({ ...bindingHlc, logical }, 'm1')!, origin: 'm1' }));
+    const observation = { state: 'stalled' as const, at: now, reason: 'No change' };
+    const pacing = () => ({ s10GateOpen: true, observation });
+    const loop = new ChiefOfStaffLoop({
+      now: () => now, enabled: () => true, holdsLease: () => true, machineId: 'm1', config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
+      momentumOwnedLocally: () => true, momentumPacing: pacing, dashboardMomentumPacing: pacing,
+      journal: { loadUnion: () => entries, loadUnionComplete: () => entries, loadMomentumEvidence: () => entries,
+        readDashboard: async () => ({ complete: entries, recent: entries, momentumProjects: [key],
+          localCount: entries.length, observations: new Map([[key, observation]]) }) },
+    } as unknown as ConstructorParameters<typeof ChiefOfStaffLoop>[0]);
+    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), chiefOfStaffLoop: loop });
+    await server.start();
+    try {
+      const nextActionAllowedAt = loop.actionGate(key).nextActionAllowedAt;
+      expect(nextActionAllowedAt).toBe('2026-12-28T16:12:56.000Z');
+      const r = await request(server.getApp()).get('/chief-of-staff').set(auth()).expect(200);
+      expect(r.body.projects).toMatchObject([{ conversationKey: key, nextActionAllowedAt, nextCheckAt: nextActionAllowedAt, restartsWithoutProgress: 0 }]);
+    } finally { await server.stop(); }
+  });
+
   it('measures cold and unchanged-stamp dashboard replies alongside health on a busy fixture', async () => {
     const { config, stateDir } = mkConfig();
     const root = path.join(stateDir, 'state', 'coherence-journal');
