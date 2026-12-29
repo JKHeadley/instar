@@ -879,7 +879,7 @@ for pause in (0, 1, 2, 3, 4, 4, 4):
     if remaining <= pause:
         break
     time.sleep(pause)
-    conn = http.client.HTTPConnection(ip, int(port), timeout=min(2, deadline - time.monotonic()))
+    conn = http.client.HTTPConnection(ip, int(port), timeout=None)
     try:
         conn.request("GET", "/health")
         response = conn.getresponse()

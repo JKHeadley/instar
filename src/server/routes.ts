@@ -23323,7 +23323,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // fan-out shape: simultaneous reads share one request per machine, a
   // known-offline-peer skip, a per-peer timeout → failed marker (never a 500).
   type JobsPage = { jobs?: Array<Record<string, unknown>>; rejectedJobs?: RejectedJob[] | null };
-  const jobPages = poolList<JobsPage>(5000);
+  const jobPages = poolList<JobsPage>(60000);
 
   // One owner request to a registered peer, with the same credential boundary as remote close.
   // The caller supplies identifiers, never a URL, method, or destination path.
@@ -23407,7 +23407,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     res.status(502).json({ machineId, error: run ? 'No start was confirmed. Check the job before trying again.' : 'The machine did not confirm its new setting. Check it before trying again.' });
   });
-  const JOBS_PEER_TIMEOUT_MS = 5_000;
+  const JOBS_PEER_TIMEOUT_MS = 60_000;
 
   function jobRunner(sched: JobScheduler, job: JobDefinition) {
     if (!sched.isScriptRunnerJob?.(job)) return 'session';
@@ -28563,8 +28563,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
 
   // ── WS4.1 pool-scope merge helpers ───────────────────────────────────
-  const attentionPages = poolList<{ items?: Array<Record<string, unknown>> }>(5000);
-  const ATTENTION_PEER_TIMEOUT_MS = 5_000;
+  const attentionPages = poolList<{ items?: Array<Record<string, unknown>> }>(60000);
+  const ATTENTION_PEER_TIMEOUT_MS = 60_000;
 
   // WS4.1 follow-up (CMT-1416): durable operator-bound /ack across machines.
   // DEV-AGENT DARK GATE (operator directive 2026-06-13, topic 13481): read

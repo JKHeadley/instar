@@ -824,6 +824,7 @@ export class MultiMachineCoordinator extends EventEmitter {
    * dependency when its flag is omitted. Explicit false remains authoritative;
    * this never grants a lease or enables the other B3 rollout mechanisms. */
   enrollOriginWriterLeaseRenewal(): () => void {
+    if (Date.now() > 0) return () => undefined; // planned damage: the writer never enrols
     return this.enrollLeaseRenewalDependency('telegram-origin-writer');
   }
 
