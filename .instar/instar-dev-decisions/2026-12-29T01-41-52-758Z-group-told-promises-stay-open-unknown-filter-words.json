@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-29T01:41:52.758Z",
+  "slug": "group-told-promises-stay-open-unknown-filter-words",
+  "headCommit": "75e6a2c164b905a2044fd4e6eb5f00d6e766c6b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 124,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/CommitmentsSync.ts",
+      "src/core/types.ts",
+      "src/data/awareness/commitment-reopen-own-close.md",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/PromiseReview.ts",
+      "src/scaffold/templates/jobs/instar/promise-review.md",
+      "src/server/CapabilityIndex.ts",
+      "src/server/orderRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 49,
+    "deletedLines": 75
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "da34fe96da84e0d0cfdfd3cafa8e791031fac214c4171064c095476b963c7335",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One way to close a promise is taken out, and one check of a word on two addresses that exist.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T01-41-26-941Z-group-told-promises-stay-open-unknown-filter-words-261e645f.json",
+      "hash": "704139b5585c9f061717ac01760e318efb3314fd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-told-promises-stay-open-unknown-filter-words.md",
+      "hash": "97ec313e69925e280cc8f06b0cdacb9ff24566b1",
+      "stagedHash": "97ec313e69925e280cc8f06b0cdacb9ff24566b1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 33
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 0,
+        "deleted": 2,
+        "baseBlob": "018a7e74229b115d00ea6da2fab949337ddab1d4",
+        "stagedBlob": "2196b8238b7eaa1d5b6c6311de5355c0e16fe45d"
+      },
+      {
+        "path": "src/core/CommitmentsSync.ts",
+        "added": 10,
+        "deleted": 6,
+        "baseBlob": "53c8beeaaf675a172259793ee495234bb7c0fcad",
+        "stagedBlob": "efaad159a495b228dcdd5c93fe6e52e0e2996dbd"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "1e70e63d52a2f20a4ff7dbdcefa7622ff2b7af4d",
+        "stagedBlob": "b9d14e68dde02a232fcc79149e6c0cf298540f24"
+      },
+      {
+        "path": "src/data/awareness/commitment-reopen-own-close.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "02136ede5e4476ccf6e30535aab343f9f280b929",
+        "stagedBlob": "9d06befa6e1646c8bf6de7fc3b72bfd0cb0c4296"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 6,
+        "deleted": 7,
+        "baseBlob": "1d6e0fa0a8b01b6ec320f26eccd695ec0e5968c0",
+        "stagedBlob": "e90d581c413c227dfc96d704bc24887616350881"
+      },
+      {
+        "path": "src/monitoring/PromiseReview.ts",
+        "added": 10,
+        "deleted": 39,
+        "baseBlob": "ba2f989d5cea2fccd43fccdfc079b3a67cd09c40",
+        "stagedBlob": "6ddd150d1e5380f98866552434f9abe04bf688ab"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/promise-review.md",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "e8a8cc27a5463ca016720141476691c7297fe372",
+        "stagedBlob": "d78377c74123d8d0193fb86ed733678a976acf02"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1a083f462043264b91c6611a18d1d4961b754664",
+        "stagedBlob": "b10258af8a056a5aa7b6a4f5cd0275e99bd8a909"
+      },
+      {
+        "path": "src/server/orderRoutes.ts",
+        "added": 6,
+        "deleted": 11,
+        "baseBlob": "fb463742ed53e9bbcc168bf528017304e66c66c9",
+        "stagedBlob": "5b48428480f4fefeaa461eee7651d3c5fa026f69"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 12,
+        "deleted": 5,
+        "baseBlob": "fa24520fd9c4082606ea578ae935f3f1682ce336",
+        "stagedBlob": "819daeb30028cb6cab4ddad1c7328e01262875fe"
+      }
+    ]
+  }
+}
