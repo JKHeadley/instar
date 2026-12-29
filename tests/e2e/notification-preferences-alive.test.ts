@@ -72,10 +72,11 @@ describe('notification preferences — production registration', () => {
       peers.push({ machineId: 'sample-peer', url: 'https://example.invalid', kind: 'last-known-url' });
       try {
         const notice = { id: 'example', text: 'Sample notice', category: 'job-status', createdAt: '2026-01-02T12:00:00.000Z' };
-        installPoolRouteGet(async () => ({ ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify({ unread: 1, items: [notice] }) } }));
+        installPoolRouteGet(async () => ({ ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify({ unread: 1, ownReports: 2, items: [notice] }) } }));
         const feed = await auth(request(app).get('/notifications/quiet?scope=pool'));
         expect(feed.body.unavailable).toEqual([]);
         expect(feed.body.unread).toBe(0);
+        expect(feed.body.ownReports).toBe(2); // folded there and shown here, also when they can only be marked on their own computer
         expect(feed.body.items).toContainEqual(expect.objectContaining({ machineId: 'sample-peer', canMarkRead: false }));
         expect((await auth(request(app).patch('/notifications/quiet/example?machineId=sample-peer').send({}))).status).toBe(503);
         installPoolRouteGet(async () => ({ ok: false, status: 503 }));
@@ -107,6 +108,11 @@ describe('notification preferences — production registration', () => {
       expect((await auth(request(app).get('/notifications/selectivity'))).body.jobs[0]).toMatchObject({ slug: 'instar2-checkin', decided: true });
       const floor = await auth(request(app).post('/notifications/categories/command-response/push')).set('X-Instar-Operator-Session', unlock.body.operatorSessionToken).send({ enabled: false, confirmedBy: 'dashboard-pin' });
       expect(floor.status).toBe(400);
+      // The agent's own reports stand folded on the running server: counted apart, all there when asked for.
+      await gate.store.record({ category: 'attention-item', sourceContext: 'evolution-overdue-check', text: 'Evolution actions are overdue\n2 overdue, 3 pending over 48h' });
+      const plain = await auth(request(app).get('/notifications/quiet?unread=true')), own = await auth(request(app).get('/notifications/quiet?unread=true&category=own-reports'));
+      expect(plain.status).toBe(200); expect(plain.body).toMatchObject({ items: [], unread: 0, ownReports: 1 });
+      expect(own.body.items).toHaveLength(1);
     } finally {
       await server.stop(); await gate.close(); await telegram.stop();
       SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'notification preferences alive fixture' });

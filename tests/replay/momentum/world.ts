@@ -89,6 +89,7 @@ export interface WorldOptions {
     resources?: unknown[];
     /** The conversation bound to the Chief of Staff role (null: the agent has none). */
     chiefOfStaff?: () => string | null;
+    diagnosis?: string;
     operator?: () => string | null;
     /** Which session and machine hold each conversation now (the pool session list). */
     sessions?: () => Record<string, { machineId: string; session: string }>;
@@ -274,6 +275,10 @@ export class ReplayWorld {
       resourcesConfig: () => s.resources ?? [],
       limits: () => clampOwnerFixLimits(s.limits ?? null, s.fixWakesPerWeek),
       resolveChiefOfStaff: async () => { const k = (s.chiefOfStaff ? s.chiefOfStaff() : null) ?? (s.operator ? s.operator() : null); return k ? resolve(k) : null; },
+      ...(s.diagnosis ? { resolveAlarm: async (route: 'chief' | 'diagnosis') => {
+        const target = route === 'diagnosis' ? s.diagnosis : s.chiefOfStaff?.();
+        return target ? resolve(target) : null;
+      } } : {}),
       resolveConversation: resolve,
       sendRequest: async (to, msg) => {
         const delivered = s.deliver ? s.deliver(to, msg.subject) : true;

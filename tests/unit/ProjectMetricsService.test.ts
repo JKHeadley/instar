@@ -1,3 +1,4 @@
+import { publicationOnly } from '../../src/server/projectMomentumMetricCheck.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -24,6 +25,71 @@ beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'pmetrics-')); f
 afterEach(() => { SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'tests/unit/ProjectMetricsService.test.ts' }); });
 
 describe('readings', () => {
+  it('uses the source time and the project’s own rising count without running another reader', async () => {
+    define({ metrics: [metric({ better: 'up' }), counter] });
+    const s = make();
+    printed.list = line(15);
+    await s.tick();
+    const wake = now;
+    now += 61 * MIN;
+    printed.list = line(16);
+    await s.tick();
+    expect(s.improvedSince?.(KEY, wake)).toBe(true);
+    expect(s.improvedSince('telegram:900', wake)).toBe(false);
+    expect(s.improvedSince(KEY, now)).toBe(false);
+    expect(ran).toHaveLength(4);
+    now += 60 * MIN;
+    await s.tick();
+    expect(s.improvedSince(KEY, wake)).toBe(true);
+    now += 60 * MIN; // The last usable sample is exactly 120 minutes old.
+    printed.list = line(null);
+    await s.tick();
+    expect(s.improvedSince(KEY, wake)).toBe(true);
+    now += 61 * MIN;
+    printed.list = line(17, 1);
+    await s.tick();
+    expect(s.improvedSince(KEY, wake)).toBe(false); // last usable reading is stale
+  });
+
+  it('compares a falling result to the wake baseline and ignores partial recovery and old samples', async () => {
+    define();
+    const s = make();
+    const wake = now;
+    const read = async (minutes: number, value: number) => {
+      now = wake + minutes * MIN;
+      printed.list = line(value);
+      await s.tick();
+    };
+    await read(0, 1000);
+    await read(180, 1400);
+    await read(241, 1200);
+    expect(s.improvedSince?.(KEY, wake)).toBe(false);
+    expect(s.improvedSince(KEY, wake + 121 * MIN)).toBe(false);
+    expect(s.improvedSince(KEY, wake + 180 * MIN)).toBe(true);
+    await read(302, 900);
+    expect(s.improvedSince(KEY, wake)).toBe(true);
+    expect(s.improvedSince(KEY, wake + 121 * MIN)).toBe(false);
+  });
+
+  it('compares completed results across midnight and ignores a reading older than a day', async () => {
+    define({ metrics: [metric({ freshForMinutes: 48 * 60 }), counter] });
+    now = Date.UTC(2026, 11, 28, 23, 50);
+    const wake = now;
+    const s = make();
+    const source = (at: number, value: number) => ({ key: KEY, id: 'response', at, recordedAt: at, cases: 20, value });
+    await s.tick();
+    const log = path.join(home, 'state/project-metrics/readings.jsonl');
+    const reader = JSON.parse(fs.readFileSync(log, 'utf8').split('\n')[0]).reader;
+    now += 20 * MIN;
+    fs.appendFileSync(log, JSON.stringify({ ...source(now, 1000), reader }) + '\n');
+    expect(make().improvedSince?.(KEY, wake)).toBe(true);
+    for (const hours of [23, 24, 25, 72, 119]) {
+      now = wake + hours * 60 * MIN;
+      fs.appendFileSync(log, JSON.stringify({ ...source(now, 1000), reader }) + '\n');
+      expect(make().improvedSince(KEY, wake)).toBe(hours <= 24);
+    }
+  });
+
   it('one number is answered from its own readings only, however many the other projects have', async () => {
     define(); const s = make(); await s.tick(); const alone = JSON.stringify(s.view(KEY, 'Garden').metrics);
     const other = Array.from({ length: 500 }, (_, i) => JSON.stringify({ key: 'telegram:5678', id: 'response', recordedAt: now, at: now, value: i, cases: 10, reader: 'x' })).join('\n');
@@ -340,4 +406,17 @@ describe('a project measured on another machine', () => {
       expect((await ask(s, one)).body.state).toBe('ok');
     } finally { for (const o of [good, off, odd]) o.close(); }
   });
+});
+
+it('keeps a real measured step out of publication checks even when the primary number reaches its target', async () => {
+  define();
+  printed.list = line(240);
+  printed.missing = line(0, 2);
+  const metrics = make();
+  await metrics.tick();
+  expect(publicationOnly(KEY, 'fast', metrics)).toBe(false);
+  expect(publicationOnly(KEY, 'report', metrics)).toBe(true);
+  expect(publicationOnly(KEY, 'fast', make())).toBe(false);
+  expect(publicationOnly(KEY, 'report', null)).toBeNull();
+  expect(metrics.project(KEY)?.metrics.find(m => m.id === 'response')?.steps[0].reachedAt).toBeNull();
 });

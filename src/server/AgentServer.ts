@@ -12223,6 +12223,11 @@ export class AgentServer {
     } catch { return null; /* @silent-fallback-ok: a document that cannot be read proves nothing; the ask is refused as not found */ }
   }
 
+  publishedProjectDocument(key: string, id: string, minimum: number): string | null {
+    if (!isDocumentsEnabled(this.config)) return null;
+    return this.openDocuments(this.config.stateDir)?.service.publishedVersion(key, id, minimum) ?? null;
+  }
+
   private openDocuments(stateDir: string): { store: DocumentStore; service: DocumentService } | null {
     if (this.documents) return this.documents;
     const signer = loadMachineSigner(stateDir);

@@ -1448,7 +1448,7 @@ export interface ProjectCheckState {
   /** Attempts in the rolling 7-day window ending at `now`, regardless of progress. */
   restartsInWindow: number;
   /** Only for a stalled Momentum project. The third delivered intent identifies this run across ticks and holders. */
-  stalledRetry?: { due: string; thirdIntent?: string; reason: string };
+  stalledRetry?: { due: string; thirdIntent?: string; reason: string; latestWakeAt?: number };
   parked: boolean;
   breakerTripped: boolean;
   nextCheckAt: string | null;
@@ -1700,7 +1700,7 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     const due = nextActionAllowedAt && (!last || Date.parse(nextActionAllowedAt) > checked)
       ? nextActionAllowedAt : new Date(checked + 30 * 60_000).toISOString();
     const reason = observation?.reason || String(last?.note || 'The last check found no verified change in the work.');
-    stalledRetry = { due, reason, ...(active && wakes[2] ? { thirdIntent: wakes[2].intentKey } : {}) };
+    stalledRetry = { due, reason, ...(Number.isFinite(lastWake) ? { latestWakeAt: lastWake } : {}), ...(active && wakes[2] ? { thirdIntent: wakes[2].intentKey } : {}) };
     if (!nextCheckAt || due < nextCheckAt) nextCheckAt = due;
   }
   return {

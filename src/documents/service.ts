@@ -103,6 +103,20 @@ export class DocumentService {
     return f;
   }
 
+  /** Check only the publication in this exact conversation. Never return document text or titles. */
+  publishedVersion(key: string, id: string, minimum: number): string | null {
+    const f = this.facts(id);
+    if (!f || f.primary !== key || f.sharingUnknown || !Number.isSafeInteger(minimum) || minimum < 1) return null;
+    const ownerReach = this.team.ownerOnly(f.primary);
+    const placeKey = ownerReach ? 'owner-reach' : key.replace(/^telegram:/, 'telegram:topic:');
+    const r = this.read(id, {
+      principal: { kind: 'agent', placeKey, ownerReach }, actor: { type: 'agent', placeKey },
+      access: {}, reader: ownerReach ? { kind: 'owner' } : { kind: 'place' },
+    });
+    return r.state.primary === key && r.markdown !== null && r.version && r.version.label >= minimum
+      ? r.version.versionId : null;
+  }
+
   /** Metadata only: what owner-reach callers get for documents they can't read (§3.3). */
   metadata(docId: string, caller: Caller): { id: string; primary: ConversationRef; version: number | null; openComments: number; title: string | null } {
     const f = this.requireAccess(docId, caller, 'read-metadata');
