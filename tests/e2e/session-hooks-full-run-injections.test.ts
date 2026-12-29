@@ -72,6 +72,7 @@ function runHook(name: 'session-start' | 'compaction-recovery', input: string, f
     INSTAR_AGENT_ID: 'full-hook-e2e',
     INSTAR_PORT: String(port),
     INSTAR_TELEGRAM_TOPIC: topic,
+    INSTAR_BIND_TOKEN: 'start-proof',
     ...(scope ? { INSTAR_MEMORY_SCOPE: scope } : {}),
     ...(engine ? { INSTAR_FRAMEWORK: engine } : {}),
   };
@@ -226,8 +227,10 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
     const prefs = path.join(stateDir, 'preferences.json');
     const ask = (scope: string, topic: string = TOPIC) => runHook(name, '{"source":"startup"}', `${name}-${scope}-${topic}`, scope, topic).then((r) => r.stdout);
     const missing = 'The wishes of the operator could not be loaded';
-    new PreferencesManager(stateDir).recordPreference({ learning: 'Label every bag.', dedupeKey: 'user-preference:label', confidence: 0.9 });
+    new PreferencesManager(stateDir).recordPreference({ learning: 'Label every bag.', ownWords: '"Please label each one." (7)', dedupeKey: 'user-preference:label', confidence: 0.9 });
     const app = express();
+    const proofs = new Set<string | undefined>();
+    app.use('/preferences/session-context', (req, _res, next) => { proofs.add(req.get('X-Instar-Bind-Token')); next(); });
     app.use('/', createRoutes({
       config: { projectName: 'full-hook-e2e', projectDir: tmpDir, stateDir, port, authToken: TOKEN, monitoring: { correctionLearning: { enabled: true } }, sessions: {}, scheduler: {} },
       sessionManager: { listRunningSessions: () => [], memoryPrivacyStatus: () => ({ enabled: true, multiPerson: true }) },
@@ -240,10 +243,15 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
       const inTime = await ask('owner');
       expect(inTime).toContain('Label every bag.');
       expect(inTime).not.toContain('did not answer in time');
+      expect([...proofs]).toEqual(['start-proof']); // the start proves whose session it is
+
+      expect(inTime).toContain('are left out here');
 
       real.delayMs = 5_000;
       const [owner, person, elsewhere] = await Promise.all([ask('owner'), ask('person-fern'), ask('owner', '4343')]);
       expect(owner).toContain('Label every bag.');
+      expect(owner).toContain('are left out here');
+      for (const text of [inTime, owner]) expect(text).not.toContain('Please label each one');
       expect(owner).toMatch(/did not answer in time\. This is the list as it stood on \d{4}-\d\d-\d\d at \d\d:\d\d\./);
       for (const other of [person, elsewhere]) {
         expect(other).toContain(missing);
@@ -258,6 +266,14 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
       // A session without a label gets the kept answer only while one person is proven to reach the agent.
       await allAnswered(); // an answer that comes late clears kept answers, so it must be out before one is laid there
       const kept = path.join(stateDir, 'state', 'last-wishes');
+      // Right after an update the copy can still be one from before, with exact words: it is not used.
+      const copy = path.join(kept, `owner-${TOPIC}.json`);
+      const marked = fs.readFileSync(copy, 'utf8');
+      fs.writeFileSync(copy, JSON.stringify({ ...JSON.parse(marked), reworded: undefined, block: '<x>\nPlease label each one.\n</x>' }));
+      const updated = await ask('owner');
+      expect(updated).toContain(missing);
+      expect(updated).not.toContain('Please label each one');
+      fs.writeFileSync(copy, marked);
       const config = path.join(stateDir, 'config.json');
       const plain = fs.readFileSync(config, 'utf8');
       fs.copyFileSync(path.join(kept, `owner-${TOPIC}.json`), path.join(kept, `open-${TOPIC}.json`));
@@ -269,6 +285,9 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
         expect(unlabelled.includes('Label every bag.'), JSON.stringify(people)).toBe(people === one);
         expect(unlabelled.includes(missing)).toBe(people !== one);
       }
+      // Privacy switched off since: the copy still holds no exact words.
+      fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(plain), memoryPrivacy: { enabled: false } }));
+      expect(await ask('')).not.toContain('Please label each one');
       fs.writeFileSync(config, plain);
       real = { app: says({ error: 'correction-learning disabled' }), delayMs: 0 };
       const off = await ask('owner');

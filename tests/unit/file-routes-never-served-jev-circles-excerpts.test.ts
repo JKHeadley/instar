@@ -32,6 +32,11 @@ describe('jev circles excerpts — the deny list (static)', () => {
       expect(isNeverEditable(p), p).toBe(true);
     }
   });
+  it('denies the files that hold the owner\'s exact words', () => {
+    for (const p of ['preferences.json', 'state/last-wishes/owner-7.json', 'state/own-sentences.json', 'state/own-sentences-proven.json']) {
+      expect(isNeverServed(`.instar/${p}`), p).toBe(true);
+    }
+  });
   it('does not deny the content-free main log or other logs', () => {
     expect(isNeverServed('.instar/logs/jev-circles-shadow.jsonl')).toBe(false);
     expect(isNeverServed('logs/jev-circles-shadow.jsonl')).toBe(false);

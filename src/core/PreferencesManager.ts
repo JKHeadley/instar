@@ -52,6 +52,8 @@ export interface PreferenceEntry {
   dedupeCount: number;
   /** The conversation the wish was said in. Absent: general. */
   topicId?: number;
+  /** The wish in the owner's exact words. Shown instead of `learning` only to who may see them (mayShowOwnSentences). */
+  ownWords?: string;
   /**
    * OPTIONAL self-violation pattern (Self-Violation Signal extension). When set,
    * the SelfViolationDetector checks finalized outbound messages against this
@@ -106,6 +108,7 @@ export interface RecordPreferencePayload {
   /** Defaults to 'correction-loop'. */
   provenance?: PreferenceProvenance;
   topicId?: number;
+  ownWords?: string;
   /** Defaults to now (ISO). Injectable for deterministic tests. */
   recordedAt?: string;
   /**
@@ -173,6 +176,7 @@ export function formatPreferencesForSessionStart(
   maxBytes = 4000,
   near?: ReadonlySet<number>,
   now = Date.now(),
+  ownWords = false,
 ): string {
   const active = [...store.preferences].sort(byPriority);
   if (active.length === 0) return '';
@@ -186,7 +190,7 @@ export function formatPreferencesForSessionStart(
   // One line for each entry. The same sentence stored twice is shown once, as its newest entry.
   const entries = new Map<string, { line: string; first: boolean }>();
   for (const pref of active) {
-    const text = pref.learning.replace(/\s*[\r\n]+\s*/g, ' ');
+    const text = ((ownWords && pref.ownWords) || pref.learning).replace(/\s*[\r\n]+\s*/g, ' ');
     // What was said lately stands in the first part wherever it was said: it may take back an older one that is general.
     const first = !near || pref.topicId === undefined || near.has(pref.topicId) || now - Date.parse(pref.recordedAt) <= RECENT_MS;
     const same = entries.get(text);
@@ -299,6 +303,7 @@ export class PreferencesManager {
         entry.violationPattern = p.violationPattern;
       }
       if (Number.isSafeInteger(p.topicId)) entry.topicId = p.topicId;
+      if (typeof p.ownWords === 'string' && p.ownWords) entry.ownWords = p.ownWords;
       // WS2.1: preserve the replication seq; a legacy entry without one is
       // backfilled to 1 so it serves on a from-0 pull.
       entry.lastMutatedSeq =
@@ -373,6 +378,8 @@ export class PreferencesManager {
       existing.recordedAt = now;
       if (payload.topicId !== undefined) existing.topicId = payload.topicId;
       else delete existing.topicId;
+      if (payload.ownWords) existing.ownWords = payload.ownWords;
+      else delete existing.ownWords;
       existing.confidence = Math.max(clampConfidence(existing.confidence), confidence);
       existing.dedupeCount = Math.max(1, existing.dedupeCount || 1) + 1;
       existing.provenance = provenance;
@@ -387,6 +394,7 @@ export class PreferencesManager {
         confidence,
         dedupeCount: 1,
         ...(payload.topicId !== undefined ? { topicId: payload.topicId } : {}),
+        ...(payload.ownWords ? { ownWords: payload.ownWords } : {}),
       };
       if (violationPattern !== undefined) result.violationPattern = violationPattern;
       store.preferences.push(result);
@@ -431,13 +439,13 @@ export class PreferencesManager {
    * any raw extras. `present` is true iff at least one preference would be
    * injected into the (bounded) block.
    */
-  sessionContext(maxBytes = 4000, near?: ReadonlySet<number>): {
+  sessionContext(maxBytes = 4000, near?: ReadonlySet<number>, ownWords = false): {
     present: boolean;
     block: string;
     count: number;
   } {
     const store = this.read();
-    const block = formatPreferencesForSessionStart(store, maxBytes, near);
+    const block = formatPreferencesForSessionStart(store, maxBytes, near, undefined, ownWords);
     return {
       present: block.length > 0,
       block,

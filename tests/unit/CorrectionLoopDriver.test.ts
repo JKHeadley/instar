@@ -165,6 +165,36 @@ describe('CorrectionLoopDriver', () => {
       }));
     });
 
+    it.each([
+      ['a one-time request', { lasting: false }, 'not-lasting'],
+      ['no usable answer', { lasting: null }, 'lasting-unanswered'],
+    ] as const)('%s is not stored and stays recorded', async (_name, words, decision) => {
+      const l = fresh();
+      seedCrossingPreference(l, 'water the fern');
+      const audit = vi.fn();
+      const d = deps({ audit, lastingWords: async () => words });
+      expect((await new CorrectionLoopDriver(l, new CorrectionAnalyzer(l), d.deps).route()).routed).toEqual([]);
+      expect(d.recordPreference).not.toHaveBeenCalled();
+      expect(audit).toHaveBeenCalledWith(expect.objectContaining({ decision }));
+      expect(l.list({})[0].status).toBe('open');
+    });
+
+    it('a lasting wish is stored in the words of its message; words that relax a rule go to a person', async () => {
+      for (const [quote, subject, stored] of [['Always water the fern first', 'the fern', true], ['Skip this from now on', 'the confirmation step', false]] as const) {
+        const l = new CorrectionLedger({ dbPath: ':memory:', machineId: 'test', maxOccurrencesPerKey: 200 });
+        seedCrossingPreference(l, 'water the fern');
+        const d = deps({ lastingWords: async () => ({ lasting: true, quote, messageId: 44, subject }) });
+        await new CorrectionLoopDriver(l, new CorrectionAnalyzer(l), d.deps).route();
+        if (stored) expect(d.recordPreference.mock.calls[0][0].ownWords).toBe(`"${quote}" (about "the fern", 44)`);
+        else {
+          expect(d.recordPreference).not.toHaveBeenCalled();
+          expect(d.attentionRoute.mock.calls[0][0].summary).toMatch(/message 44/);
+        }
+        expect(d.attentionRoute).toHaveBeenCalledTimes(stored ? 0 : 1);
+        l.close();
+      }
+    });
+
     it('policy-relaxation preference → Attention, NEVER recordPreference()', async () => {
       const l = fresh();
       seedCrossingPreference(l, 'from now on skip the safety confirmation guard');

@@ -25,6 +25,7 @@ import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { CorrectionLedger } from '../../src/monitoring/CorrectionLedger.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -124,8 +125,9 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
   });
 
   describe('Phase 2: preference acceptance fixture → recordPreference write on disk', () => {
-    let dir: string, server: AgentServer, dbPath: string, prefsPath: string;
-    beforeAll(() => {
+    let dir: string, server: AgentServer, dbPath: string, prefsPath: string, memory: TopicMemory;
+    const answer = { value: '' };
+    beforeAll(async () => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corr-e2e-pref-'));
       fs.mkdirSync(path.join(dir, '.instar', 'state', 'sessions'), { recursive: true });
       fs.mkdirSync(path.join(dir, '.instar', 'state', 'jobs'), { recursive: true });
@@ -136,10 +138,14 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
         stateDir: path.join(dir, '.instar'), port: 0, authToken: AUTH,
         monitoring: { correctionLearning: { enabled: true } },
       } as InstarConfig;
-      server = new AgentServer({ config, sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(dir, '.instar')) });
+      memory = new TopicMemory(path.join(dir, '.instar'));
+      await memory.open();
+      server = new AgentServer({ config, sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(dir, '.instar')), topicMemory: memory, intelligence: { evaluate: async () => answer.value },
+        telegram: { getLearningOwner: () => 77, sendToTopic: async () => ({ messageId: 1, topicId: 9 }) } as never });
     });
     afterAll(async () => {
       await server.stop();
+      memory.close();
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'corr-e2e:p2' });
     });
 
@@ -193,6 +199,29 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
       expect(res.status).toBe(200);
       const store = JSON.parse(fs.readFileSync(prefsPath, 'utf-8'));
       expect(store.preferences.at(-1).learning).toContain('simple for every person');
+    });
+
+    it('a repeated request becomes lasting only when the question says so, and then word for word', async () => {
+      memory.insertMessage({ topicId: 9, messageId: 71, text: 'Water the fern first, unless it rains.', fromUser: true, telegramUserId: 77, forwarded: false, timestamp: '2026-05-01T10:00:00Z', sessionName: null });
+      const ledger = new CorrectionLedger({ dbPath, machineId: 'e2e' });
+      try {
+        for (const day of [1, 1, 2, 2]) {
+          ledger.record({ kind: 'user-preference', learning: 'always water every plant', scrubbedSummary: 'water plants', deterministicWeight: 3,
+            topicId: 9, messageId: 71, sessionId: `fern-${day}`, detectedAt: `2026-05-0${day}T10:00:00Z` });
+        }
+      } finally { ledger.close(); }
+      const stored = async () => {
+        expect((await request(server.getApp()).post('/corrections/analyze').set(auth())).status).toBe(200);
+        return JSON.parse(fs.readFileSync(prefsPath, 'utf-8')).preferences.flatMap((p: { learning: string; ownWords?: string }) => [p.learning, p.ownWords ?? '']) as string[];
+      };
+      answer.value = '{"lasting":false,"quote":""}';
+      expect((await stored()).join()).not.toMatch(/fern|plant/);
+      const again = new CorrectionLedger({ dbPath, machineId: 'e2e' });
+      memory.insertMessage({ topicId: 9, messageId: 72, text: 'As I said about the fern.', fromUser: true, telegramUserId: 77, forwarded: false, timestamp: '2026-05-03T10:00:00Z', sessionName: null });
+      again.record({ kind: 'user-preference', learning: 'always water every plant', scrubbedSummary: 'water plants', deterministicWeight: 3, topicId: 9, messageId: 72, sessionId: 'fern-3', detectedAt: '2026-05-03T10:00:00Z' });
+      again.close();
+      answer.value = '{"lasting":true,"message":71,"quote":"Water the fern first, unless it rains."}';
+      expect(await stored()).toContain('"Water the fern first, unless it rains." (71)');
     });
   });
 

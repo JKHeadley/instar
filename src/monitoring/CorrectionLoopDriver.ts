@@ -28,6 +28,7 @@
  */
 import type { CorrectionLedger, CorrectionRecord } from './CorrectionLedger.js';
 import type { CorrectionAnalyzer, GateVerdict } from './CorrectionAnalyzer.js';
+import type { LastingWords } from './lastingWords.js';
 import crypto from 'node:crypto';
 
 /**
@@ -81,9 +82,14 @@ export interface CorrectionLoopDeps {
   /** Write an explicit, gate-passed, policy-keyword-clean preference. */
   recordPreference: (payload: {
     learning: string;
+    /** The wish in the owner's exact words; who may see them is decided where they are read. */
+    ownWords?: string;
     dedupeKey: string;
     confidence?: number;
   }) => void;
+  /** The owner's own words for a wish that is about to become lasting. Undefined = no
+   *  message of the owner can be read (older record); the wish is then stored as before. */
+  lastingWords?: (records: readonly CorrectionRecord[]) => Promise<LastingWords | undefined>;
   /** Route a candidate to the Attention queue for human disposition. Resolves to
    *  true on delivery. */
   attentionRoute: (item: {
@@ -213,8 +219,17 @@ export class CorrectionLoopDriver {
         continue;
       }
 
+      // One question before the wish is shown to every session. Held back = the records stay open.
+      const words = rec.kind === 'user-preference' && !policyRecord ? await this.deps.lastingWords?.(verdict.clusterRecords) : undefined;
+      if (words && !words.lasting) {
+        this.deps.audit?.({ decision: words.lasting === false ? 'not-lasting' : 'lasting-unanswered', dedupeKey: rec.dedupeKey });
+        continue;
+      }
+      const wish = words?.lasting ? `"${words.quote}" (${words.subject ? `about "${words.subject}", ` : ''}${words.messageId})` : undefined;
+      const toAttention = policyRecord !== undefined || (wish !== undefined && matchesPolicyRelaxation(wish));
+
       const routedVia = rec.kind === 'user-preference'
-        ? (policyRecord ? 'attention' : 'recordPreference')
+        ? (toAttention ? 'attention' : 'recordPreference')
         : 'feedback';
       const windowDays = rec.kind === 'user-preference'
         ? (this.deps.verifyWindowDaysPreference ?? 7)
@@ -254,13 +269,14 @@ export class CorrectionLoopDriver {
             const ok = await this.deps.attentionRoute({
               id: `correction-policy:${rec.dedupeKey.slice(0, 40)}`,
               title: 'Learned preference needs your approval (policy-relaxation)',
-              summary: policyRecord?.scrubbedSummary ?? preferenceRecord.scrubbedSummary,
+              summary: policyRecord?.scrubbedSummary ?? `${preferenceRecord.scrubbedSummary}${words?.lasting ? ` (his words that relax a rule: message ${words.messageId})` : ''}`,
               priority: 'medium',
             });
             if (ok) result.toAttention++;
           } else {
             this.deps.recordPreference({
               learning: preferenceRecord.learning,
+              ...(wish ? { ownWords: wish } : {}),
               dedupeKey: rec.dedupeKey,
               confidence: preferenceRecord.llmConfidence,
             });

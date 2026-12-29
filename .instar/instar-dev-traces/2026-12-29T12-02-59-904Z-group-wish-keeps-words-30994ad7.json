@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-wish-keeps-words",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T12:02:59.904Z",
+  "artifactPath": "upgrades/side-effects/group-wish-keeps-words.md",
+  "artifactSha256": "81deb5c72d8d377b2637e20f33b67e85e9e6ef76115f90fa53d9758f08843071",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/PreferencesListView.ts",
+    "src/core/PreferencesManager.ts",
+    "src/core/PreferencesReplicatedStore.ts",
+    "src/core/PreferencesSync.ts",
+    "src/core/lastWishes.ts",
+    "src/core/ownSentences.ts",
+    "src/monitoring/CorrectionLedger.ts",
+    "src/monitoring/CorrectionLoopDriver.ts",
+    "src/monitoring/lastingWords.ts",
+    "src/server/fileRoutes.ts",
+    "src/server/middleware.ts",
+    "src/server/routes.ts",
+    "tests/e2e/correction-learning-lifecycle.test.ts",
+    "tests/e2e/session-hooks-full-run-injections.test.ts",
+    "tests/integration/corrections-routes.test.ts",
+    "tests/integration/preferences-routes.test.ts",
+    "tests/unit/CorrectionLoopDriver.test.ts",
+    "tests/unit/PreferencesReplicatedStore.test.ts",
+    "tests/unit/PreferencesSync.test.ts",
+    "tests/unit/file-routes-never-served-jev-circles-excerpts.test.ts",
+    "tests/unit/lastingWords.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more question at a place where a model already works, and one optional field beside a stored wish. Nothing is deleted and no session is started; the exact words are shown to fewer readers, never to more; a revert needs no repair.",
+  "eli16Path": "upgrades/side-effects/wish-keeps-words.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-wish-keeps-words.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67284bdcc15c68eed36bd69e60f1d6e2ae42860db481f2c83af196911d658484",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T12:03:00.819Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer or job is added; one question for each waiting wish in a weekly run that exists."
+  }
+}

@@ -202,7 +202,7 @@ export interface BuildPrefRecordInput {
 /**
  * Build the `pref-record` envelope `data` for emission (§4). recordKey = the
  * preference `dedupeKey` (the natural primary key — the same dedupeKey on two
- * machines is the SAME learned lesson). `violationPattern` is NEVER included (local-
+ * machines is the SAME learned lesson). `violationPattern` and `ownWords` are NEVER included (local-
  * only). `learning` is credential-scrubbed when a scrubber is supplied. The returned
  * object is the journal entry's `data`; the envelope fields are authoritative.
  *
@@ -241,6 +241,11 @@ function topicOf(v: unknown): { topicId?: number } {
   return Number.isSafeInteger(v) ? { topicId: v as number } : {};
 }
 
+/** The owner's exact words of a wish learned here, or nothing: the reader then gets the reworded wish. They never leave this machine. */
+function wordsOf(v: unknown): { ownWords?: string } {
+  return typeof v === 'string' && v.length > 0 && v.length <= MAX_LEARNING_LENGTH ? { ownWords: v } : {};
+}
+
 function clamp01(v: number): number {
   if (typeof v !== 'number' || Number.isNaN(v)) return 0.5;
   return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -270,6 +275,7 @@ export function prefEntryFromOriginRecord(rec: OriginRecord): PreferenceEntry {
     confidence,
     dedupeCount,
     ...topicOf(d.topicId),
+    ...wordsOf(d.ownWords),
   };
 }
 
@@ -297,6 +303,7 @@ export function prefEntryToOriginRecord(entry: PreferenceEntry, origin: string):
     provenance: entry.provenance ?? 'correction-loop',
     recordedAt: entry.recordedAt,
     ...topicOf(entry.topicId),
+    ...wordsOf(entry.ownWords),
   };
   const envelope: ReplicatedEnvelope = {
     recordKey: entry.dedupeKey,
@@ -368,12 +375,15 @@ export function buildUnionSessionContext(
   union: Map<string, UnionResult>,
   maxBytes = 4000,
   near?: ReadonlySet<number>,
+  ownWords = false,
 ): { present: boolean; block: string; count: number; scope: 'mesh' } {
   const preferences = mergeUnionToPreferences(union);
   const block = formatPreferencesForSessionStart(
     { schemaVersion: 1, preferences },
     maxBytes,
     near,
+    undefined,
+    ownWords,
   );
   return { present: block.length > 0, block, count: preferences.length, scope: 'mesh' };
 }
