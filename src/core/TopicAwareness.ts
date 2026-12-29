@@ -257,7 +257,18 @@ function recordArcEvent(
     events.push(event);
   }
   events.sort(compareArcEvents);
-  state.recentArcEvents = events.slice(-MAX_RECENT_ARC_EVENTS);
+  // Agent events never start an arc and only the newest one of a turn shapes a
+  // layer. Keeping them all would push out the user event that began the phase.
+  const kept = events.filter((e, i) => e.speaker === 'user' || events[i + 1]?.turn !== e.turn);
+  // Drop whole turns only: an arc is frozen once its turn is older than the oldest event.
+  // An implicit arc began in two user messages: once the first is dropped, the second goes too.
+  const lostPartner = (from: number) => {
+    const next = kept.slice(from).find((e) => e.speaker === 'user');
+    return state.arcs.some((arc) => arc.boundaryKind === 'implicit' && arc.startedTurn === next?.turn);
+  };
+  let cut = Math.max(0, kept.length - MAX_RECENT_ARC_EVENTS);
+  while (cut > 0 && cut < kept.length - 1 && (kept[cut].turn === kept[cut - 1].turn || lostPartner(cut))) cut++;
+  state.recentArcEvents = kept.slice(cut);
   return true;
 }
 

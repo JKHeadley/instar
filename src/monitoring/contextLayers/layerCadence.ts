@@ -27,6 +27,8 @@ import { redactLiveValues } from '../PostCompactStore.js';
 
 export const LAYER_UPDATE_COMPONENT = 'LayerUpdate';
 export const DEFAULT_TICK_BASE_MS = 10 * 60_000;
+/** After this many base intervals without a tick, a session is due even mid-turn: a busy agent may never be seen idle. */
+export const TICK_OVERDUE_INTERVALS = 3;
 export const DEFAULT_TICK_TOOL_NAMES = 12;
 export const TICK_RESULT_EDGE_CHARS = 500;
 /** With `ownWords`: how many of the agent's last texts a tick carries, each cut to the edge length. */
@@ -184,9 +186,9 @@ function resultText(content: unknown, separator = '\n'): string {
 /**
  * Build a tick digest from transcript JSONL lines (Claude Code shape). Only
  * tool calls and tool results go into `text`; operator and agent prose already
- * reach the layer through the message path. Only with `ownWords` (a conversation
- * without awareness, where tool results alone do not say what the work is) the
- * agent's last sentences stand first. Each result is scrubbed WHOLE
+ * reach the layer through the message path. With `ownWords` (every tick: tool
+ * results alone do not say what the work is) the agent's last sentences stand
+ * first. Each result is scrubbed WHOLE
  * (shape patterns, then the live-value pass) BEFORE it is cut to its edges, so
  * a secret straddling a cut can never survive as a fragment. Newest results
  * first; `sampled` counts exactly the results the digest carries.
