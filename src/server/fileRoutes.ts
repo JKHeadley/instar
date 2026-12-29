@@ -135,6 +135,11 @@ export const NEVER_SERVED_PREFIXES = [
   // text, machine-local only; the HTTP surface is the content-free log + GET /subscription-pool.
   'state/codex-device-limit-provenance/',
   '.instar/state/codex-device-limit-provenance/',
+  // The owner's exact words: the wishes learned here, the copies kept for a slow start, and the sentences the owner wrote.
+  // Read through /preferences, which checks the reader.
+  '.instar/preferences.json',
+  '.instar/state/last-wishes/',
+  '.instar/state/own-sentences',
   // External-hog decision store: grading GROUND TRUTH (llm-decision-quality-
   // meter spec §5.3) — the dashboard file editor must not read or rewrite it
   // (serve-deny implies edit-deny via isNeverEditable).

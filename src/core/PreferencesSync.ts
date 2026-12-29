@@ -128,8 +128,10 @@ export function buildPreferencesSyncPage(
     // never injected into the session block and reveals the operator's security
     // posture, so it MUST NOT replicate to peers (review WS2.1 finding #1).
     // Strip it explicitly rather than spreading the whole record.
-    const { violationPattern: _localOnly, lastMutatedSeq: _seq, ...replicable } = r;
+    // `ownWords` (the owner's exact words) stays here too: another machine may not check its readers yet.
+    const { violationPattern: _localOnly, ownWords: _hisWords, lastMutatedSeq: _seq, ...replicable } = r;
     void _localOnly;
+    void _hisWords;
     void _seq;
     const row: ReplicatedPreference = {
       ...replicable,
@@ -241,7 +243,9 @@ export class PreferenceReplicaStore {
         dropped++; // per-peer bound reached — an existing key may still update
         continue;
       }
-      replica.records[row.dedupeKey] = row;
+      const { ownWords: _hisWords, ...kept } = row; // the owner's exact words belong to the machine that learned them
+      void _hisWords;
+      replica.records[row.dedupeKey] = kept;
       applied++;
     }
     replica.sinceSeq = Math.max(replica.sinceSeq, page.nextSinceSeq);
@@ -285,6 +289,7 @@ export class PreferenceReplicaStore {
     try {
       const parsed = JSON.parse(raw) as ReplicaFileShape;
       if (parsed?.version !== 1 || typeof parsed.records !== 'object') throw new Error('shape');
+      for (const row of Object.values(parsed.records)) delete row?.ownWords; // from a version that still kept them
       this.cache.set(owner, parsed);
       return parsed;
     } catch {

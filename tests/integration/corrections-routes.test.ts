@@ -205,6 +205,36 @@ describe('/corrections routes (integration)', () => {
       expect(JSON.stringify(list.body)).not.toContain('yesterday');
     });
 
+    it('become a lasting wish word for word; only the owner\'s own unshared messages are asked about', async () => {
+      const ctx = ctxFor(stateDir, null);
+      await told();
+      ctx.correctionLedger = ledger;
+      (ctx.config.monitoring as any).correctionLearning = { enabled: true, minDistinctDaysPreference: 1, minDistinctSessionsPreference: 0 };
+      ctx.topicMemory = memory;
+      ctx.telegram = { getLearningOwner: () => OWNER } as any;
+      const answers = [{ lasting: false }, { lasting: true, message: 34, quote: 'list still shows yesterday' }];
+      const asked: string[] = [];
+      ctx.intelligence = { evaluate: async (prompt: string) => { asked.push(prompt); return JSON.stringify(answers[asked.length - 1]); } } as any;
+      const app = appWith(ctx), preferences = () => {
+        const file = path.join(stateDir, 'preferences.json');
+        return fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : '';
+      };
+      const analyze = () => request(app).post('/corrections/analyze').set(auth()).set({ 'X-Instar-Request': '1' }).send({});
+      expect((await analyze()).status).toBe(200);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain('The list still shows');
+      for (const other of ['Somebody else wrote this', 'Another person wrote this', 'Said among others']) expect(asked[0]).not.toContain(other);
+      expect(preferences()).not.toContain('list');
+      // The same messages are not asked about twice; a new one is.
+      expect((await analyze()).status).toBe(200);
+      expect(asked).toHaveLength(1);
+      memory.insertMessage({ topicId: 12, messageId: 37, text: 'Again the old list.', fromUser: true, timestamp: '2026-05-03T10:00:00.000Z', sessionName: null, telegramUserId: OWNER, forwarded: false });
+      ledger!.record({ kind: 'user-preference', learning: 'newest list', scrubbedSummary: 'wants the newest list', deterministicWeight: 3, topicId: 12, messageId: 37 });
+      expect((await analyze()).status).toBe(200);
+      expect(asked).toHaveLength(2);
+      expect(JSON.parse(preferences()).preferences.map((p: any) => [p.learning, p.ownWords])).toEqual([['newest list', '"The list still shows yesterday!" (34)']]);
+    });
+
     it('are read with the sign-in from the owner\'s phone as well, and not once it has ended', async () => {
       const { get } = await told();
       expect((await get({ 'X-Instar-Everyday-Proof': 'phone' })).body.said?.at(-1)).toMatchObject({ messageId: 34, text: words });

@@ -89,6 +89,11 @@ export function mayShowOwnSentences(scope: string, privacy: { enabled: boolean; 
   return privacy?.enabled === true && privacy.multiPerson === false;
 }
 
+/** Stands in place of exact words for a start that could not prove whose session it is. */
+export const OWN_WORDS_LEFT_OUT = ['<operator-own-sentences>',
+  'The exact words of the operator are left out here, because this start could not prove whose session it is. A session that can prove it reads them with GET /preferences/session-context.',
+  '</operator-own-sentences>'].join('\n');
+
 /** The sentence, or null when anything about it is in doubt. `whole` is the complete message. */
 export function sentenceFrom(whole: string, row: Pick<Row, 'beginCodepoint' | 'endExclusive' | 'originalSha256' | 'endElsewhere'>): string | null {
   if (crypto.createHash('sha256').update(whole).digest('hex') !== row.originalSha256) return null;

@@ -258,6 +258,10 @@ const SCHEMA = [
      episode_json TEXT NOT NULL,
      PRIMARY KEY (correction_id, version)
    )`,
+  `CREATE TABLE IF NOT EXISTS correction_not_lasting (
+     messages TEXT PRIMARY KEY,
+     at       TEXT NOT NULL
+   )`,
 ];
 
 // ── CorrectionLedger ──────────────────────────────────────────────────
@@ -543,6 +547,15 @@ export class CorrectionLedger {
       this.onError('messagesOf', err);
       return []; // @silent-fallback-ok: reported above; the record is then shown without the words
     }
+  }
+
+  /** Was a wish that rests on exactly these messages already judged not lasting? A new message asks again. */
+  judgedNotLasting(messages: string): boolean {
+    return this.db.prepare('SELECT 1 FROM correction_not_lasting WHERE messages = ?').get(messages) !== undefined;
+  }
+
+  noteNotLasting(messages: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO correction_not_lasting (messages, at) VALUES (?, ?)').run(messages, new Date().toISOString());
   }
 
   updateFailureCase(id: string, input: unknown, ifMatch: number): CorrectionUpdateResult {

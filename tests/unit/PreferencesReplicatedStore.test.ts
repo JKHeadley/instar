@@ -137,6 +137,15 @@ describe('the conversation of a wish', () => {
     expect('topicId' in sent('seven')).toBe(false);
     expect(prefRecordStoreSchema.knownFields).toContain('topicId');
   });
+
+  it('the exact words of a wish are readable here and never go to another machine or into the journal', () => {
+    const own = { ...entry(), ownWords: '"Water the fern." (7)' } as PreferenceEntry;
+    expect(prefEntryFromOriginRecord(prefEntryToOriginRecord(own, 'A')).ownWords).toBe('"Water the fern." (7)');
+    const data = buildPrefRecordData({ entry: own, hlc: hlc(5, 0, 'A'), op: 'put', origin: 'A' });
+    expect(JSON.stringify(data)).not.toContain('fern');
+    const received = prefRecordStoreSchema.validate({ ...data, ownWords: own.ownWords } as never, {} as Parameters<typeof prefRecordStoreSchema.validate>[1]);
+    expect(JSON.stringify(received)).not.toContain('fern');
+  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────

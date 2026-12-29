@@ -23395,7 +23395,7 @@ exit 0
    */
   private learnedPreferencesFetch(tokenVar: 'TOKEN' | 'AUTH_TOKEN'): string {
     return `if [ -n "\$PORT" ] && [ -n "\$${tokenVar}" ]; then
-  PREFS_RESPONSE=\$(ir_curl "" "Authorization: Bearer \$${tokenVar}" "X-Instar-Memory-Scope: \${INSTAR_MEMORY_SCOPE:-}" "X-Instar-Topic: \${INSTAR_TELEGRAM_TOPIC:-}" -- -s --max-time 4 --connect-timeout 1 -w '\\n%{http_code}' \\
+  PREFS_RESPONSE=\$(ir_curl "" "Authorization: Bearer \$${tokenVar}" "X-Instar-Memory-Scope: \${INSTAR_MEMORY_SCOPE:-}" "X-Instar-Topic: \${INSTAR_TELEGRAM_TOPIC:-}" "X-Instar-Bind-Token: \${INSTAR_BIND_TOKEN:-}" -- -s --max-time 4 --connect-timeout 1 -w '\\n%{http_code}' \\
     "http://localhost:\${PORT}/preferences/session-context" 2>/dev/null)
   PREFS_STATUS=\$?
   PREFS_BLOCK=""
@@ -23433,7 +23433,7 @@ try:
                 raise ValueError
     with open(os.path.join(home, 'state', 'last-wishes', (scope or 'open') + '-' + topic + '.json'), encoding='utf-8') as f:
         kept = json.load(f)
-    if not 0 <= time.time() - kept['at'] < 86400 or not kept['sources'] or any(state(n) != was for n, was in kept['sources'].items()):
+    if kept.get('reworded') is not True or not 0 <= time.time() - kept['at'] < 86400 or not kept['sources'] or any(state(n) != was for n, was in kept['sources'].items()):
         raise ValueError
     lines = kept['block'].splitlines()
     if lines:

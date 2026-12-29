@@ -5,6 +5,7 @@
 import { APP_CONVERSATION_KEY_PATTERN } from '../core/appConversationText.js';
 import { isStorageFailure, storageMachineName, operatorError } from '../core/storageMachineName.js';
 import { memoryReplyChannel, memorySessionAllows } from './memorySessionGuard.js';
+import { LASTING_CALL_TIMEOUT_MS, LASTING_RUN_BUDGET_MS } from '../monitoring/lastingWords.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { SessionTokenRecord } from '../users/MemoryPrivacy.js';
 import { THREADLINE_MCP_DEADLINES } from '../core/threadlineMcpSpawn.js';
@@ -840,9 +841,10 @@ export const MOBILE_SESSION_ACTION_TIMEOUT_MS = 45_000;
  * in JevCorrectionGrouping.ts, plus up to one 60 s referee call already in
  * flight at the deadline) before routing. Under the 30 s default the job's
  * request would 408 while the handler kept routing, and the job could never
- * check what was routed. Budget = run budget + referee + slack.
+ * check what was routed. Budget = run budget + referee + slack, plus the questions
+ * about lasting wishes (LASTING_RUN_BUDGET_MS and one call already in flight).
  */
-export const CORRECTIONS_ANALYZE_TIMEOUT_MS = 330_000;
+export const CORRECTIONS_ANALYZE_TIMEOUT_MS = 330_000 + LASTING_RUN_BUDGET_MS + LASTING_CALL_TIMEOUT_MS;
 
 /**
  * Slack added on top of a configured parity-source TOTAL fetch budget when

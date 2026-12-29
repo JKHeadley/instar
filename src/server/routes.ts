@@ -577,6 +577,7 @@ import { FailureAnalyzer } from '../monitoring/FailureAnalyzer.js';
 import { FailureLoopDriver } from '../monitoring/FailureLoopDriver.js';
 import { CorrectionLedger, FAILURE_NOTICE_LEAD } from '../monitoring/CorrectionLedger.js';
 import { failureInvestigationAdmissionSummary } from '../monitoring/FailureInvestigationAdmission.js';
+import { buildLastingWordsPrompt, LASTING_CALL_TIMEOUT_MS, LASTING_RUN_BUDGET_MS, parseLastingWords } from '../monitoring/lastingWords.js';
 import { scrubSecrets as scrubCorrectionSecrets } from '../monitoring/scrubSecrets.js';
 import { redactSpawnError } from '../core/redactSpawnError.js';
 import { validateTurnEvidence } from '../monitoring/TurnEvidence.js';
@@ -38906,7 +38907,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // The /preferences/session-context answer, shared with the phone's GET /mobile/learned
   // (docs/specs/mobile-native-plans-people.md). Returns status + body; never sends.
-  async function preferencesSessionContext(near?: ReadonlySet<number>): Promise<{ status: number; body: Record<string, unknown> }> {
+  async function preferencesSessionContext(near?: ReadonlySet<number>, ownWords = false): Promise<{ status: number; body: Record<string, unknown> }> {
     try {
       const cfg = ctx.config.monitoring?.correctionLearning;
       if (cfg?.enabled !== true) {
@@ -38943,7 +38944,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (stateSyncPrefEnabled && ctx.preferencesUnionReader) {
         const { buildUnionSessionContext, PREF_STORE_KEY } = await import('../core/PreferencesReplicatedStore.js');
         const union = ctx.preferencesUnionReader.readAll(PREF_STORE_KEY);
-        const out = buildUnionSessionContext(union, maxBytes, near);
+        const out = buildUnionSessionContext(union, maxBytes, near, ownWords);
         return { status: 200, body: out as unknown as Record<string, unknown> };
       }
       // MULTI-MACHINE-SEAMLESSNESS-SPEC §WS2.1 — when the pool flag is ON and we
@@ -38972,10 +38973,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           { schemaVersion: PREFERENCES_SCHEMA_VERSION, preferences: merged },
           maxBytes,
           near,
+          undefined,
+          ownWords,
         );
         return { status: 200, body: { present: block.length > 0, block, count: merged.length, scope: 'mesh' } };
       }
-      const result = manager.sessionContext(maxBytes, near);
+      const result = manager.sessionContext(maxBytes, near, ownWords);
       return { status: 200, body: result as unknown as Record<string, unknown> };
     } catch (err) {
       return { status: 500, body: { error: err instanceof Error ? operatorError(err, ctx.config.stateDir) : 'Failed to read preferences' } };
@@ -38989,22 +38992,31 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const sources = wishSources(ctx.config.stateDir);
     const here = Number(req.get('X-Instar-Topic'));
     const cos = ctx.state?.get?.<number>('chief-of-staff-topic');
-    const r = await preferencesSessionContext(Number.isSafeInteger(here) && here > 0 ? new Set([here, ...(typeof cos === 'number' ? [cos] : [])]) : undefined);
-    const { mayShowOwnSentences, ownSentencesBlock, proveOwnSentences } = await import('../core/ownSentences.js');
+    const { ownSentencesBlock, proveOwnSentences, OWN_WORDS_LEFT_OUT } = await import('../core/ownSentences.js');
     const scope = req.get('X-Instar-Memory-Scope') ?? '';
     const privacy = ctx.sessionManager?.memoryPrivacyStatus?.();
-    if (r.status === 200 && mayShowOwnSentences(scope, privacy)) {
-      // Above the learned ones, and only here: sentences the operator wrote. A sentence that is new in its file is
-      // looked for in the message log meanwhile and stands in the next start.
-      const owner = ctx.telegram?.getLearningOwner?.();
-      const own = ownSentencesBlock(ctx.config.stateDir, owner);
-      if (own) r.body = { ...r.body, present: true, block: [own, r.body.block].filter(Boolean).join('\n') };
-      void proveOwnSentences(ctx.config.stateDir, owner);
+    const mayShow = await mayReadExactWords(req, res);
+    const near = Number.isSafeInteger(here) && here > 0 ? new Set([here, ...(typeof cos === 'number' ? [cos] : [])]) : undefined;
+    const exact = await preferencesSessionContext(near, true);
+    const plain = await preferencesSessionContext(near);
+    const wishes = String(plain.body.block ?? '');
+    // Above the learned ones, and only here: sentences the operator wrote. A sentence that is new in its file is
+    // looked for in the message log meanwhile and stands in the next start.
+    const own = exact.status === 200 ? ownSentencesBlock(ctx.config.stateDir, ctx.telegram?.getLearningOwner?.()) : '';
+    // A start of the owner's or the agent's own work is told when exact words are left out; a stranger learns nothing.
+    const leftOut = (own !== '' || exact.body.block !== plain.body.block) && (mayShow || scope === 'owner' || scope === 'system');
+    const reworded = leftOut ? [OWN_WORDS_LEFT_OUT, wishes].filter(Boolean).join('\n') : wishes;
+    const r = mayShow ? exact : plain;
+    if (r.status === 200) {
+      const block = mayShow ? [own, String(exact.body.block ?? '')].filter(Boolean).join('\n') : reworded;
+      r.body = { ...r.body, present: block.length > 0, block };
+      if (mayShow) void proveOwnSentences(ctx.config.stateDir, ctx.telegram?.getLearningOwner?.());
     }
-    // Kept for a session that starts while the server is too slow to answer. Switched off: nothing stays behind.
+    // Kept for a session that starts while the server is too slow to answer: the reworded wishes, because the start
+    // script cannot prove whose session it is. Switched off: nothing stays behind.
     try {
       const owner = ctx.telegram?.getLearningOwner?.();
-      if (r.status === 200) keepWishes(ctx.config.stateDir, { scope, topic: here, owner, privacy, sources, block: String(r.body.block ?? '') });
+      if (r.status === 200) keepWishes(ctx.config.stateDir, { scope, topic: here, owner, privacy, sources, block: reworded });
       else if (r.status === 503) dropForeignWishes(ctx.config.stateDir, undefined, privacy);
     } catch (err) {
       console.warn(`[wishes] the last answer was not kept: ${err instanceof Error ? err.message : String(err)}`);
@@ -39021,7 +39033,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // `violationPattern` or replication bookkeeping; every `learning` passes the credential
   // scrubber (PreferencesListView). Same bearer auth as every route; a memory-boundary
   // session token is refused by the default-deny memorySessionGuard (not on its allow-list).
-  router.get('/preferences', async (_req, res) => {
+  router.get('/preferences', async (req, res) => {
     try {
       const cfg = ctx.config.monitoring?.correctionLearning;
       if (cfg?.enabled !== true) {
@@ -39029,7 +39041,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return;
       }
       const { PreferencesManager } = await import('../core/PreferencesManager.js');
-      const { buildPreferenceList, unionToPreferenceRows } = await import('../core/PreferencesListView.js');
+      const { buildPreferenceList: buildList, unionToPreferenceRows } = await import('../core/PreferencesListView.js');
+      // The owner's exact words: at the owner's unlocked page, for a session that proves it serves the owner,
+      // and on an agent that surely has one person only. Everyone else reads the reworded wish.
+      const mayShow = pageGate.signedIn(req, 'correction.words') || await mayReadExactWords(req, res);
+      if (mayShow) res.set('Cache-Control', 'no-store');
+      const buildPreferenceList = (rows: Parameters<typeof buildList>[0]) => buildList(rows, undefined, mayShow);
       const selfId = typeof ctx.meshSelfId === 'string' && ctx.meshSelfId.length > 0 ? ctx.meshSelfId : null;
       const stateSyncPrefEnabled = resolveDevAgentGate(
         (ctx.config.multiMachine as { stateSync?: { preferences?: { enabled?: boolean } } } | undefined)
@@ -40768,11 +40785,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   const correctionWordsAccess = async (req: ExpressRequest, res: ExpressResponse): Promise<((topicId: number) => boolean) | null> => {
     if ((req as unknown as { instarPrincipal?: unknown }).instarPrincipal || res.locals.memorySession) return null;
     if (pageGate.signedIn(req, 'correction.words')) return () => true;
-    const token = String(req.header('x-instar-bind-token') ?? '').trim();
-    if (!token) return null;
     try {
-      const who = resolveSessionConversations(token, sessionProof);
-      const session = who.ok ? ctx.sessionManager.listRunningSessions().find(s => s.tmuxSession === who.tmuxSession) : undefined;
+      const session = provenSession(req);
       const { mayShowOwnSentences } = await import('../core/ownSentences.js');
       if (!session || session.memoryScopeDir
         || !mayShowOwnSentences((session.memoryAudience ?? '').split(':')[0]!, ctx.sessionManager.memoryPrivacyStatus?.())) return null;
@@ -40783,6 +40797,33 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       };
     } catch { return null; } // @silent-fallback-ok: a session that cannot be checked gets the answer without the words
   };
+  /** The running session that proves itself with the token it got at its start; a name or an audience it only states counts for nothing. */
+  const provenSession = (req: ExpressRequest) => {
+    const token = String(req.header('x-instar-bind-token') ?? '').trim();
+    const who = token ? resolveSessionConversations(token, sessionProof) : null;
+    return who?.ok ? ctx.sessionManager.listRunningSessions().find(s => s.tmuxSession === who.tmuxSession) : undefined;
+  };
+  /**
+   * May this caller read the owner's exact words? A session is judged by the audience recorded for it here. Without
+   * proof only an agent that surely has one person shows them. A narrower audience the caller states always counts.
+   */
+  const mayReadExactWords = async (req: ExpressRequest, res: ExpressResponse): Promise<boolean> => {
+    if ((req as unknown as { instarPrincipal?: unknown }).instarPrincipal || res.locals.memorySession) return false;
+    if (!['', 'open', 'owner', 'system'].includes(req.get('X-Instar-Memory-Scope') ?? '')) return false;
+    try {
+      const session = provenSession(req);
+      if (session?.memoryScopeDir) return false;
+      const { mayShowOwnSentences } = await import('../core/ownSentences.js');
+      return mayShowOwnSentences((session?.memoryAudience ?? '').split(':')[0]!, ctx.sessionManager?.memoryPrivacyStatus?.());
+    } catch { return false; } // @silent-fallback-ok: a caller that cannot be checked reads the reworded wishes
+  };
+  /** The owner's own message by number: proven not forwarded, and not one that came from another agent or an import. */
+  const ownerMessage = (topicId: number, messageId: number) => {
+    try {
+      const row = ctx.topicMemory?.getMessageByNumber(topicId, messageId) ?? null;
+      return row && isOwnersOwnWords(row, ctx.telegram?.getLearningOwner?.()) && row.forwarded === false && !row.origin ? row : null;
+    } catch { return null; } // @silent-fallback-ok: an unreadable store leaves the number and no text
+  };
   router.get('/corrections/:id', async (req, res) => {
     if (await correctionProxy(req, res)) return;
     if (!ctx.correctionLedger) { res.status(503).json({ error: 'correction-learning disabled' }); return; }
@@ -40790,15 +40831,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!rec) { res.status(404).json({ error: 'not found' }); return; }
     const mayRead = await correctionWordsAccess(req, res);
     if (!mayRead) { res.json(CorrectionLedger.toApiView(rec)); return; }
-    const owner = ctx.telegram?.getLearningOwner?.();
-    const storedMessage = (topicId: number, messageId: number) => {
-      try { return ctx.topicMemory?.getMessageByNumber(topicId, messageId) ?? null; } catch { return null; } // @silent-fallback-ok: an unreadable store leaves the number and no text
-    };
     const said = ctx.correctionLedger.messagesOf(rec.dedupeKey).filter(m => mayRead(m.topicId)).map(({ topicId, messageId, detectedAt }) => {
-      const row = storedMessage(topicId, messageId);
-      // Only the owner's own message: proven not forwarded, and not one that came from another agent or an import.
-      const own = row && isOwnersOwnWords(row, owner) && row.forwarded === false && !row.origin;
-      return { topicId, messageId, at: own ? row.timestamp : detectedAt, text: own ? scrubCorrectionSecrets(row.text) : null };
+      const own = ownerMessage(topicId, messageId);
+      return { topicId, messageId, at: own ? own.timestamp : detectedAt, text: own ? scrubCorrectionSecrets(own.text) : null };
     });
     res.set('Cache-Control', 'no-store');
     res.json({ ...CorrectionLedger.toApiView(rec), said });
@@ -41267,6 +41302,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         } catch { /* @silent-fallback-ok — missing attention never changes correction work authority */ return false; }
       };
 
+      let askUntil: number | undefined;
       const driver = new CorrectionLoopDriver(ctx.correctionLedger, analyzer, {
         addAction: (o) => (evo?.addAction ? evo.addAction(o as never) : { id: 'no-evolution' }),
         createInitiative: async (i) => {
@@ -41278,6 +41314,36 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         },
         feedbackLoopbackPost,
         recordPreference: (p) => { prefs.recordPreference(p); },
+        lastingWords: async (records) => {
+          const intelligence = ctx.intelligence, ledger = ctx.correctionLedger;
+          if (!intelligence || !ledger) return undefined;
+          try {
+            // Words said among other people stay in that conversation.
+            const shared = new TeamConfinement(ctx.config.stateDir);
+            const alone = (topicId: number) => {
+              const key = sessionProof.conversationKeyForId(topicId);
+              return key !== null && shared.isConfined(key.startsWith('app:') ? key.slice(4) : key) === false;
+            };
+            const said = [...new Map(records.flatMap((r) => ledger.messagesOf(r.dedupeKey))
+              .sort((a, b) => b.detectedAt.localeCompare(a.detectedAt))
+              .map((m) => [`${m.topicId}:${m.messageId}`, m])).entries()]
+              .filter(([, m]) => alone(m.topicId))
+              .map(([key, m]) => ({ key, messageId: m.messageId, text: scrubCorrectionSecrets(ownerMessage(m.topicId, m.messageId)?.text ?? '') }))
+              .filter((m) => m.text);
+            if (said.length === 0) return undefined;
+            // The same messages are not judged twice: a "no" stays a "no" until something new is said.
+            const messages = said.map((m) => m.key).sort().join(' ');
+            if (ledger.judgedNotLasting(messages)) return { lasting: false };
+            askUntil ??= Date.now() + LASTING_RUN_BUDGET_MS;
+            if (Date.now() >= askUntil) return { lasting: null };
+            const newest = said.slice(0, 8);
+            const words = parseLastingWords(await intelligence.evaluate(buildLastingWordsPrompt(newest), {
+              model: 'balanced', maxTokens: 400, temperature: 0, timeoutMs: LASTING_CALL_TIMEOUT_MS, attribution: { component: 'server:correction-learning/lasting' },
+            }), newest);
+            if (words.lasting === false) ledger.noteNotLasting(messages);
+            return words;
+          } catch { return { lasting: null }; } // @silent-fallback-ok: audited as unanswered; the records stay open for the next run
+        },
         attentionRoute,
         autoFeedback: cl?.autoFeedback === true,
         verifyWindowDaysPreference: cl?.verifyWindowDaysPreference ?? 7,

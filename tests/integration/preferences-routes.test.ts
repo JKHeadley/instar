@@ -29,6 +29,7 @@ import type { RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { PreferencesManager } from '../../src/core/PreferencesManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 
 const AUTH_TOKEN = 'test-prefs-bearer';
 
@@ -52,6 +53,16 @@ function ctxFor(stateDir: string, correctionLearningEnabled: boolean): RouteCont
     watchdog: null, triageNurse: null, topicMemory: null, feedbackAnomalyDetector: null,
     discoveryEvaluator: null, startTime: new Date(),
   } as unknown as RouteContext;
+}
+
+/** One running session with the audience recorded for it, and the header with which it proves itself. */
+function runningAs(ctx: RouteContext, stateDir: string): (memoryAudience: string, more?: object) => Record<string, string> {
+  ctx.conversationBindAuth ??= createConversationBindAuth(stateDir);
+  return (memoryAudience, more = {}) => {
+    const session = { id: 's', name: 'garden', tmuxSession: 'garden', status: 'running', startedAt: new Date().toISOString(), memoryAudience, ...more };
+    (ctx.sessionManager as unknown as Record<string, unknown>).listRunningSessions = () => [session];
+    return { 'X-Instar-Bind-Token': ctx.conversationBindAuth!.mint('garden', [7]) };
+  };
 }
 
 function appWith(stateDir: string, enabled: boolean): express.Express {
@@ -103,6 +114,54 @@ describe('GET /preferences/session-context (integration, real createRoutes + aut
     } finally { await new Promise((r) => server.close(r)); }
   });
 
+  it('the exact words of a learned wish reach only who may see them; everyone else reads the reworded wish, on both routes', async () => {
+    const ctx = ctxFor(stateDir, true);
+    const words = 'Water the fern first, please.', reworded = 'Water plants first.';
+    new PreferencesManager(stateDir).recordPreference({ learning: reworded, ownWords: `"${words}" (7)`, dedupeKey: 'user-preference:fern' });
+    ctx.verifyDashboardOperatorSession = (t) => t === 'unlocked';
+    const app = express();
+    app.use(authMiddleware(AUTH_TOKEN));
+    app.use('/', createRoutes(ctx));
+    const read = async (route: string, headers: Record<string, string> = {}) => {
+      const res = await request(app).get(route).set({ ...auth(), ...headers });
+      expect(res.status).toBe(200);
+      return res.text;
+    };
+    const start = '/preferences/session-context', list = '/preferences', scope = (s: string) => ({ 'X-Instar-Memory-Scope': s });
+    const as = runningAs(ctx, stateDir);
+    const owner = as('owner:one');
+    for (const headers of [{ ...owner, ...scope('owner') }, owner]) {
+      for (const text of [await read(start, headers), await read(list, headers)]) {
+        expect(text).toContain(words);
+        expect(text).not.toContain(reworded);
+      }
+    }
+    expect(await read(list, { 'X-Instar-Operator-Session': 'unlocked' })).toContain(words);
+    const system = as('system');
+    expect(await read(start, { ...system, ...scope('system') })).toContain(words);
+    const hidden = async (headers: Record<string, string>) => {
+      for (const text of [await read(start, headers), await read(list, headers)]) {
+        expect(text, JSON.stringify(Object.keys(headers))).not.toContain('fern first');
+        expect(text).toContain(reworded);
+      }
+    };
+    // Stated only, not proven; proven as another person's; proven as the owner's, but the caller states a narrower audience.
+    for (const s of ['owner', 'system']) await hidden(scope(s));
+    for (const audience of ['person:fern', 'place:telegram:topic:7', 'none']) await hidden({ ...as(audience), ...scope('owner') });
+    await hidden({ ...as('owner:one'), ...scope('person-fern') });
+    await hidden({ ...as('owner:one', { memoryScopeDir: '/scope' }), ...scope('owner') });
+    await hidden({ ...as('owner:one', { startedAt: '2099-01-01T00:00:00.000Z' }), ...scope('owner') });
+    await hidden({ 'X-Instar-Bind-Token': `${as('owner:one')['X-Instar-Bind-Token']}x`, ...scope('owner') });
+    const status = (value: unknown) => { (ctx.sessionManager as unknown as Record<string, unknown>).memoryPrivacyStatus = () => value; };
+    // Another person, and an open session of an agent whose privacy is unknown, off or for several people.
+    for (const value of [undefined, { enabled: false, multiPerson: false }, { enabled: true, multiPerson: true }]) {
+      status(value);
+      for (const headers of [scope('person-fern'), scope('open'), scope('owner'), {}]) await hidden(headers);
+    }
+    status({ enabled: true, multiPerson: false });
+    for (const text of [await read(start), await read(list)]) expect(text).toContain(words);
+  });
+
   it('sentences the operator wrote stand above the learned ones, proven first; another owner, another person or no row: nothing', async () => {
     const text = 'Good morning. Always tell me first what changed in the garden.';
     const sentence = text.slice(14);
@@ -112,7 +171,10 @@ describe('GET /preferences/session-context (integration, real createRoutes + aut
     const app = express();
     app.use(authMiddleware(AUTH_TOKEN));
     app.use('/', createRoutes(ctx));
-    const block = async (scope = 'owner') => (await request(app).get('/preferences/session-context').set({ ...auth(), ...(scope ? { 'X-Instar-Memory-Scope': scope } : {}) })).body as { present: boolean; block: string };
+    const as = runningAs(ctx, stateDir);
+    // The owner's and the system's session prove themselves; every other caller only states who it is.
+    const headers = (scope: string) => ({ ...auth(), ...(scope ? { 'X-Instar-Memory-Scope': scope } : {}), ...(scope === 'owner' ? as('owner:one') : scope === 'system' ? as('system') : {}) });
+    const block = async (scope = 'owner') => (await request(app).get('/preferences/session-context').set(headers(scope))).body as { present: boolean; block: string };
     expect(await block()).toMatchObject({ present: false, block: '' });
 
     fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
@@ -137,11 +199,33 @@ describe('GET /preferences/session-context (integration, real createRoutes + aut
     }
     // The last answer is kept for a slow server: for the operator's own session in one conversation, readable for the agent only.
     const kept = path.join(stateDir, 'state', 'last-wishes');
-    const ask = (scope: string, topic: string) => request(app).get('/preferences/session-context').set({ ...auth(), 'X-Instar-Memory-Scope': scope, 'X-Instar-Topic': topic });
+    const ask = (scope: string, topic: string) => request(app).get('/preferences/session-context').set({ ...headers(scope), 'X-Instar-Topic': topic });
     for (const [scope, topic] of [['owner', '7'], ['system', '7'], ['person-fern', '7'], ['', '7'], ['owner', 'x']]) await ask(scope, topic);
     expect(fs.readdirSync(kept)).toEqual(['owner-7.json']);
     expect(fs.statSync(path.join(kept, 'owner-7.json')).mode & 0o777).toBe(0o600);
-    expect(JSON.parse(fs.readFileSync(path.join(kept, 'owner-7.json'), 'utf8')).block).toContain(sentence);
+    // The start script cannot prove whose session it is: the kept answer holds the learned wishes, never his sentences.
+    const copy = JSON.parse(fs.readFileSync(path.join(kept, 'owner-7.json'), 'utf8'));
+    expect(copy.block).toContain('Label every bag.');
+    expect(copy.block).not.toContain('garden');
+    expect(copy.block).toContain('are left out here');
+    // A copy from before that rule is removed with the next answer.
+    fs.writeFileSync(path.join(kept, 'owner-8.json'), JSON.stringify({ ...copy, reworded: undefined, block: sentence }));
+    await block();
+    expect(fs.readdirSync(kept)).toEqual(['owner-7.json']);
+    // Only his own sentences and nothing learned: the copy still says that something is missing.
+    const wishes = fs.readFileSync(path.join(stateDir, 'preferences.json'), 'utf8');
+    fs.writeFileSync(path.join(stateDir, 'preferences.json'), JSON.stringify({ ...JSON.parse(wishes), preferences: [] }));
+    expect((await ask('owner', '7')).body.block).toContain(sentence);
+    const only = JSON.parse(fs.readFileSync(path.join(kept, 'owner-7.json'), 'utf8')).block;
+    expect(only).toContain('are left out here');
+    expect(only).not.toContain('garden');
+    fs.writeFileSync(path.join(stateDir, 'preferences.json'), wishes);
+    // The agent's own work without proof (a scheduled job) is told so; a stranger learns nothing of it.
+    for (const [scope, told] of [['system', true], ['owner', true], ['person-fern', false], ['open', false], ['', false]] as const) {
+      const text = (await request(app).get('/preferences/session-context').set({ ...auth(), ...(scope ? { 'X-Instar-Memory-Scope': scope } : {}) })).body.block;
+      expect(text.includes('are left out here'), scope).toBe(told);
+      expect(text).not.toContain('garden');
+    }
     owner = 43;
     expect((await block()).block).not.toContain('garden');
     expect(fs.readdirSync(kept)).toEqual([]);

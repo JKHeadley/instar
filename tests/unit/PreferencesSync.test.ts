@@ -82,10 +82,12 @@ describe('buildPreferencesSyncPage — serve side', () => {
       dedupeKey: 'leak',
       lastMutatedSeq: 1,
       learning: 'Use the key sk-AAAABBBBCCCCDDDDEEEEFFFFGGGG when calling.',
+      ownWords: '"Water the fern." (7)',
     });
     const page = buildPreferencesSyncPage({ sinceSeq: 0 }, { ownMachineId: 'm_a', records: [leak], advert });
     expect(page.records[0].textRedacted).toBe(true);
     expect(page.records[0].learning).not.toContain('sk-AAAABBBBCCCCDDDD');
+    expect(JSON.stringify(page)).not.toContain('Water the fern');
   });
 });
 
@@ -143,6 +145,20 @@ describe('PreferenceReplicaStore — receive side', () => {
     expect(fresh.cursorFor('m_b')).toEqual({ sinceSeq: 0 }); // fresh re-pull
     const quarantined = fs.readdirSync(path.join(dir, 'state', 'preference-replicas')).filter((n) => n.includes('.corrupt-'));
     expect(quarantined.length).toBe(1);
+  });
+
+  it('exact words that a peer sends, or an older replica holds, are neither stored nor read', () => {
+    const file = path.join(dir, 'state', 'preference-replicas', 'm_b.json');
+    const merged = () => JSON.stringify(mergePreferenceViews({ ownMachineId: 'm_a', own: [], replicas: new PreferenceReplicaStore({ stateDir: dir, now: () => new Date(T) }).allReplicas(), now: () => new Date(T) }));
+    store.applyPage('m_b', page({ records: [rep({ ownWords: '"Water the fern." (7)' })], nextSinceSeq: 1 }));
+    expect(fs.readFileSync(file, 'utf-8')).not.toContain('fern');
+    expect(merged()).toContain(pref().learning);
+    expect(merged()).not.toContain('fern');
+    const old = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    old.records[pref().dedupeKey].ownWords = '"Water the fern." (7)';
+    fs.writeFileSync(file, JSON.stringify(old));
+    expect(merged()).toContain(pref().learning);
+    expect(merged()).not.toContain('fern');
   });
 
   it('enforces the per-peer bound on NEW keys but still updates existing ones', () => {

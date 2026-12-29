@@ -52,16 +52,18 @@ export type Scrubber = (input: string) => { text: string; redactedCount: number 
 export function buildPreferenceList(
   rows: PreferenceSourceRow[],
   scrub: Scrubber = redactForLiveTail,
+  ownWords = false,
 ): { entries: PreferenceListEntry[]; total: number; truncated: boolean } {
   const out: PreferenceListEntry[] = [];
   for (const r of rows) {
     const e = r && r.entry;
     if (!e || typeof e.learning !== 'string' || !e.learning.trim() || typeof e.dedupeKey !== 'string') continue;
-    const scan = scrub(e.learning);
+    const text = (ownWords && e.ownWords) || e.learning;
+    const scan = scrub(text);
     const redacted = scan.redactedCount > 0 || r.redacted === true;
     const entry: PreferenceListEntry = {
       dedupeKey: e.dedupeKey,
-      learning: scan.redactedCount > 0 ? scan.text : e.learning,
+      learning: scan.redactedCount > 0 ? scan.text : text,
       recordedAt: typeof e.recordedAt === 'string' ? e.recordedAt : new Date(0).toISOString(),
       confidence: typeof e.confidence === 'number' && Number.isFinite(e.confidence) ? e.confidence : 0.5,
       dedupeCount: typeof e.dedupeCount === 'number' && Number.isFinite(e.dedupeCount) && e.dedupeCount >= 1 ? Math.floor(e.dedupeCount) : 1,
