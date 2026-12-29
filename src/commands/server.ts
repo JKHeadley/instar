@@ -1685,7 +1685,7 @@ let _metricsMomentum: (() => import('../core/ProjectMomentumUnion.js').MomentumU
 let _projectAppCustom: import('../server/ProjectAppCustomSource.js').ProjectAppCustomSource | null = null;
 let _projectAppSandbox: import('../server/ProjectAppSandbox.js').ProjectAppSandbox | null = null;
 /** Late-bound seams the Work Board reads from parts built after it (the shared ledger) or in AgentServer (the team owner). */
-const _workBoardLate: { ledgerNote: ((cardId: string, causeId: string) => void) | null; ownerPersonKey: (() => string | null) | null; displayName: ((personKey: string) => string) | null } = { ledgerNote: null, ownerPersonKey: null, displayName: null };
+const _workBoardLate: { letters?: import('../messaging/MessageRouter.js').MessageRouter; ledgerNote: ((cardId: string, causeId: string) => void) | null; ownerPersonKey: (() => string | null) | null; displayName: ((personKey: string) => string) | null } = { ledgerNote: null, ownerPersonKey: null, displayName: null };
 /** The last reason a message-free start refused, per conversation (words for the create answer). */
 const _appStartRefusals = new Map<string, import('../core/appInboundDispatch.js').AppStartRefusal>();
 let _appSessionStarter: ((conversationKey: string, resolved: import('../core/appInboundDispatch.js').AppProfile, opts?: import('../core/appInboundDispatch.js').AppStartOptions) => Promise<import('../core/appInboundDispatch.js').AppProfile | null>) | null = null;
@@ -11829,7 +11829,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const wbSelf: string = cjOwnMachineId;
           try {
             const wbStore = await import('../core/WorkCardStore.js');
-            const { WorkBoardRuntime } = await import('../core/WorkBoardRuntime.js');
+            const { WorkBoardRuntime, recordingSessionName, RecordingSessionElsewhere } = await import('../core/WorkBoardRuntime.js');
             const { detectOutboundCredential } = await import('../messaging/outbound-credential-guard.js');
             const { derivedEventId } = await import('../core/appConversationText.js');
             const { createAppFollowUpInjector } = await import('../core/appInboundDispatch.js');
@@ -11838,6 +11838,27 @@ export async function startServer(options: StartOptions): Promise<void> {
             const wbEmitter = replicatedRecordEmitter;
             const wbStreams = replicatedPeerStreamReader;
             const wbInjectLive = createAppFollowUpInjector({ sessions: sessionManager as unknown as Parameters<typeof createAppFollowUpInjector>[0]['sessions'], channels: appSvc.channels });
+            const recordingElsewhere = new RecordingSessionElsewhere(async (machineId) => {
+              const peer = _resolvePeerUrls?.().find((p) => p.machineId === machineId);
+              if (!peer) return null;
+              const { poolPeerFetch } = await import('../server/poolPeerFetch.js');
+              const r = await poolPeerFetch(_recordRopeResult ?? undefined, peer, '/sessions', { headers: { Authorization: `Bearer ${config.authToken}` }, signal: AbortSignal.timeout(5_000) });
+              return r.ok ? r.json() : null;
+            }, () => Date.now());
+            /** The running session of a conversation: here, or on the paired machine that owns the conversation. */
+            const findRecordingSession = (conversationKey: string): { live: boolean | null | 'asking'; session?: string; machine?: string } => {
+              const here = recordingSessionName(conversationKey, sessionManager.listRunningSessions(), {
+                topicOf: (tmuxSession) => telegram?.getTopicForSession(tmuxSession), appSessionOf: (key) => appSvc.sessionFor(key),
+              });
+              if (here) return { live: true, session: here };
+              if (here === undefined) return { live: null };
+              const id = /^telegram:(-?\d+)$/.exec(conversationKey)?.[1] ?? conversationRegistry.appAliasFor(conversationKey);
+              let owner: string | null;
+              try { owner = id == null ? null : sessionOwnershipRegistry?.ownerOf(String(id)) ?? null; }
+              catch { return { live: 'asking' }; } // @silent-fallback-ok: early in the start the record of owners does not exist yet; the next look has it
+              if (!owner || owner === wbSelf) return { live: false };
+              return { ...recordingElsewhere.look(conversationKey, owner), machine: owner };
+            };
             const wbRuntime = new WorkBoardRuntime({
               machineId: wbSelf,
               enabled: () => resolveDevAgentGate(liveConfig.get<boolean | undefined>('workBoard.enabled', undefined), config),
@@ -11944,12 +11965,23 @@ export async function startServer(options: StartOptions): Promise<void> {
                 },
                 // §3 "Pickup hold": is the RECORDING conversation's session live? App through the app alias; a Telegram topic through
                 // the running sessions; Slack cannot be told here yet (null ⇒ treated as live: no second worker on a guess).
-                recordingSessionLive: (conversationKey) => {
-                  const tg = /^telegram:(-?\d+)$/.exec(conversationKey);
-                  if (tg) { const topic = Number(tg[1]); return sessionManager.listRunningSessions().some((x) => (x as { topicId?: number }).topicId === topic); }
-                  if (conversationKey.startsWith('slack:')) return null;
-                  const name = appSvc.sessionFor(conversationKey);
-                  return !!name && sessionManager.listRunningSessions().some((x) => x.tmuxSession === name);
+                // A conversation that another paired machine owns is looked up there.
+                recordingSessionLive: (conversationKey) => findRecordingSession(conversationKey).live,
+                letterToRecordingSession: async (conversationKey, subject, text) => {
+                  const to = findRecordingSession(conversationKey);
+                  if (!to.session || !_workBoardLate.letters) return null;
+                  const sent = await _workBoardLate.letters.send({ agent: config.projectName, session: 'instar-server', machine: wbSelf },
+                    { agent: config.projectName, session: to.session, machine: to.machine ?? 'local' }, 'handoff', 'medium', subject, text);
+                  return sent.phase === 'failed' ? null : sent.messageId;
+                },
+                letterState: async (messageId) => {
+                  const letter = await _workBoardLate.letters?.getMessage(messageId);
+                  const phase = letter?.delivery.phase;
+                  if (phase === 'delivered' || phase === 'read') return 'told';
+                  // Another machine confirms only that it has the letter; when its session cannot take it, it says so soon after.
+                  if (phase === 'received' && letter!.message.to.machine !== wbSelf && letter!.message.to.machine !== 'local'
+                    && Date.now() - Date.parse(letter!.delivery.transitions.at(-1)?.at ?? '') > 10 * 60_000) return 'told';
+                  return !phase || ['failed', 'expired', 'dead-lettered'].includes(phase) ? 'lost' : 'waiting';
                 },
               },
               relayReady: () => (_appRelayReady ? _appRelayReady().ready : false),
@@ -23446,6 +23478,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         return r.phase === 'delivered' || r.phase === 'read';
       },
     });
+    _workBoardLate.letters = messageRouter;
 
     // Pick up any messages received via git-sync while offline (Phase 4: cross-machine)
     const localMachineId = coordinator.identity?.machineId;
