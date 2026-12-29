@@ -789,8 +789,8 @@ INSTAR_MERGE_PY
           *'option '*|--*) reason=option ;;
           *) reason=unrecognized-command ;;
         esac
-        # Compound commands may include unrelated private text.
-        INPUT='' guard_log_refusal "merge:$reason"
+        # The refusal writer discards the command and records only a fixed vocabulary.
+        guard_log_refusal "merge:$reason"
       fi
       dcg_note merge-refused; exit 2
     fi

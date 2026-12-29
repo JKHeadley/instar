@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-29T05:40:37.441Z",
+  "slug": "group-describe-refused-merge-commands",
+  "headCommit": "4891e11116ca9e4ce9c64b35bd4c52dc78ea2fad",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 94,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/dangerousCommandAnchor.ts",
+      "src/core/prMergeGuard.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 92,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "29f8dea31ee616988c022acdb0063e33969f6707ce5e9234398b124abc114177",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This adds a description to an existing local record. It changes no permission, delivery or refusal decision.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T05-40-12-087Z-group-describe-refused-merge-commands-3e0a6990.json",
+      "hash": "9ac3de95acc60da9abe7b0b8b12a3e62a3a34251",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-describe-refused-merge-commands.md",
+      "hash": "eb7408535d56dc2768c600db34d820385272439a",
+      "stagedHash": "eb7408535d56dc2768c600db34d820385272439a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 228
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 163
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 131
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 163
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 104
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 164
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 512
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/dangerousCommandAnchor.ts",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": "50f708776f906053c0d885330ce4664b80aec8cf",
+        "stagedBlob": "187c2415fece0137b5488c56fa6bbfd8d5f99f34"
+      },
+      {
+        "path": "src/core/prMergeGuard.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "4e59130c922644b7bf0092f2a967f0895d33cfc2",
+        "stagedBlob": "3694d1a4059e4fa798f460dc859682fd02652934"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": "73a03b4ce0fad0804df76850a3be9b9bb062c58d",
+        "stagedBlob": "fab45934a491ab8eb671437877c06afabfcec085"
+      }
+    ]
+  }
+}
