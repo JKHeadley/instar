@@ -4,6 +4,7 @@
  * A run that works reports its own news. This component only speaks when the run is still open but no
  * session on this machine serves its conversation any more, a restart had its chance, and nobody was told.
  * It may speak again only after the run was alive in between. Being alive without news is never a message.
+ * A stop in the night is told in the morning, and a session that a person ended themselves is not told at all.
  * Spec: docs/specs/autonomous-progress-heartbeat.md. This component never blocks a run.
  */
 
@@ -11,6 +12,7 @@ import { EventEmitter } from 'node:events';
 import { DegradationReporter } from './DegradationReporter.js';
 import type { ProxyCoordinator } from './ProxyCoordinator.js';
 import { reportableAutonomousJobs } from '../core/AutonomousSessions.js';
+import type { Session } from '../core/types.js';
 import { resolveLocalTopicSessions, type LocalTopicSessionRecord } from './localTopicSessions.js';
 import { MAX_SEPARATE_NOTICES, STOPPED_EARLY_TEXT } from './ReapNotifier.js';
 import { helperReportsTo } from '../messaging/shared/telegramRelayPrompt.js';
@@ -54,17 +56,27 @@ export function openRunsWithSession(stateDir: string, running: readonly LocalTop
   getTopicForSession: (sessionName: string) => number | null;
   getSessionForTopic: (topicId: number) => string | null;
   registerTopicSession: (topicId: number, sessionName: string) => void;
-}): ActiveAutonomousRun[] {
+}, heldStop?: (runId: string) => boolean): ActiveAutonomousRun[] {
   const { sessions } = resolveLocalTopicSessions(running, (name) => topics.getTopicForSession(name),
     (topicId) => topics.getSessionForTopic(topicId), (topicId, name) => topics.registerTopicSession(topicId, name));
   const out: ActiveAutonomousRun[] = [];
-  for (const { job, remainingSeconds } of reportableAutonomousJobs(stateDir)) {
+  for (const { job, remainingSeconds, held } of reportableAutonomousJobs(stateDir, undefined, heldStop)) {
     const topicId = Number(job.topic);
     if (job.topic == null || !Number.isFinite(topicId)) continue;
-    if (job.durationSeconds != null && remainingSeconds <= 0) continue; // its time is over: no work of it was stopped
+    if (job.durationSeconds != null && remainingSeconds <= 0 && !held) continue; // its time is over: no work of it was stopped
     out.push({ topicId, sessionName: sessions.get(topicId) ?? topics.getSessionForTopic(topicId) ?? null, remainingSeconds, paused: job.paused });
   }
   return out;
+}
+
+/**
+ * True when a person ended the newest session of this conversation themselves (`operator-kill`, the same mark by which
+ * the notifier of ended sessions keeps quiet). An older session that a person ended says nothing about a later one.
+ */
+export function endedByAPerson(sessions: readonly Pick<Session, 'tmuxSession' | 'telegramTopicId' | 'startedAt' | 'endedReason' | 'jobSlug'>[],
+  topicId: number, sessionName: string | null): boolean {
+  return sessions.filter((s) => !s.jobSlug && (s.telegramTopicId === topicId || s.tmuxSession === sessionName))
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0]?.endedReason === 'operator-kill';
 }
 
 /** Run-state markers (predicate #2 mid-move + #3 warmup). */
@@ -88,7 +100,7 @@ export interface OutboundHistoryEntry {
 
 export interface AutonomousHeartbeatDeps {
   /** Cheap, in-memory: topics with a live autonomous run (predicate #1). */
-  listActiveAutonomousRuns: () => ActiveAutonomousRun[];
+  listActiveAutonomousRuns: (heldStop: (runId: string) => boolean) => ActiveAutonomousRun[];
   /** True only with confirmed local ownership; null when ownership is unknown. */
   isLocalTopicOwner?: (topicId: number) => boolean | null;
   /**
@@ -101,6 +113,8 @@ export interface AutonomousHeartbeatDeps {
   getRunMarkers: (topicId: number) => RunMarkers | null;
   /** Predicate #4: is the bound session alive? */
   isSessionAlive: (sessionName: string) => boolean;
+  /** True when a person ended the session of this conversation themselves: they know it, so nobody tells them. */
+  endedByPerson: (topicId: number, sessionName: string | null) => boolean;
   /** Predicate #5: the topic's recent outbound history (most-recent first or any order). */
   getTopicHistory: (topicId: number) => OutboundHistoryEntry[];
   /** True while the part that restarts dead runs is still at it for this topic. */
@@ -294,7 +308,7 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
         return;
       }
       const now = (this.deps.now ?? Date.now)();
-      const runs = this.deps.listActiveAutonomousRuns();
+      const runs = this.deps.listActiveAutonomousRuns((runId) => this.isHeld(runId));
       this.topicsConsidered = runs.length;
       const activeRunIds = new Set<string>();
       const due: DueStop[] = [];
@@ -358,12 +372,17 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
     if (sessionAlive && !markers.moveSuspended) {
       this.downSince.delete(markers.runId);
       // Alive again: a later stop is a new one.
-      if (state.count > 0) this.commitRunState({ ...state, count: 0 }, topicId, now);
+      if (state.count > 0 || state.heldForMorning) this.commitRunState({ ...state, count: 0, heldForMorning: undefined }, topicId, now);
       this.recordSuppressed(topicId, now, this.remindQuietRun(run, markers, state, now) ? 'session-reminded' : 'running');
       return null;
     }
     if (state.count > 0) {
       this.recordSuppressed(topicId, now, 'already-told');
+      return null;
+    }
+    // At the first look and written down: the record of an ended session is kept for an hour only.
+    if (this.deps.endedByPerson(topicId, run.sessionName)) {
+      if (this.commitRunState({ ...state, count: state.count + 1, heldForMorning: undefined }, topicId, now)) this.recordSuppressed(topicId, now, 'ended-by-a-person');
       return null;
     }
     const downSince = this.downSince.get(markers.runId) ?? now;
@@ -388,6 +407,13 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
       this.recordSuppressed(topicId, now, 'spoke-recently');
       return null;
     }
+    // Nobody is woken for it. It is written down as held, so that it is told in the morning if the run is still down then,
+    // also when the server started again or the time of the run has ended meanwhile.
+    if (this.isNight(now)) {
+      if (!state.heldForMorning && !this.commitRunState({ ...state, heldForMorning: true }, topicId, now)) return null;
+      this.recordSuppressed(topicId, now, 'waits-for-the-morning');
+      return null;
+    }
     const minutesSilent = Math.max(1, Math.round((now - (lastOutbound?.at ?? markers.startedAtMs ?? downSince)) / 60_000));
     return { topicId, state, text: markers.moveSuspended ? RUN_MOVE_UNFINISHED_NOTICE : RUN_STOPPED_NOTICE, minutesSilent };
   }
@@ -407,7 +433,7 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
 
   /** Written down as told first, so that a restart cannot say it twice; taken back when the send failed. */
   private async tell(stops: DueStop[], now: number): Promise<void> {
-    const reserved = stops.filter(({ topicId, state }) => this.commitRunState({ ...state, lastHeartbeatAt: now, count: state.count + 1 }, topicId, now));
+    const reserved = stops.filter(({ topicId, state }) => this.commitRunState({ ...state, lastHeartbeatAt: now, count: state.count + 1, heldForMorning: undefined }, topicId, now));
     if (reserved.length === 0) return;
     try {
       // A dry run counts once per stop like a live one, so the next tick does not log it again.
@@ -440,16 +466,28 @@ export class AutonomousProgressHeartbeat extends EventEmitter {
     }
   }
 
+  /** A stop of this run waits for the morning. */
+  private isHeld(runId: string): boolean {
+    try {
+      return (this.runState.get(runId) ?? this.deps.runStateStore?.read(runId))?.heldForMorning === true;
+    } catch { return false; /* @silent-fallback-ok: an unreadable record is reported when the run itself is looked at */ }
+  }
+
+  /** Between 21 and 8 h where the agent lives; without a clock it counts as day. */
+  private isNight(now: number): boolean {
+    const hour = this.deps.localHour?.(now);
+    return hour !== undefined && !(hour >= DAY_FROM_HOUR && hour < DAY_TO_HOUR);
+  }
+
   /** Three quiet hours by day: the session is asked to write one real sentence. At most once in three hours. */
   private remindQuietRun(run: ActiveAutonomousRun, markers: RunMarkers, state: RunState, now: number): boolean {
     if (!this.deps.remindSession || !this.deps.localHour || this.cfg.dryRun || !run.sessionName) return false;
     if (helperReportsTo(this.cfg.helperTopics, run.topicId)) return false; // nobody reads along in a helper's conversation
-    const hour = this.deps.localHour(now);
-    if (!(hour >= DAY_FROM_HOUR && hour < DAY_TO_HOUR)) return false;
+    if (this.isNight(now)) return false;
     const heardAt = Math.max(this.mostRecentOutbound(run.topicId)?.at ?? 0, markers.startedAtMs ?? 0, state.lastHeartbeatAt);
     if (heardAt === 0 || now - heardAt < QUIET_BEFORE_REMINDING_MS) return false;
     // Written down first, so that neither a failed notice nor a start of the server repeats it at once.
-    return this.commitRunState({ ...state, count: 0, lastHeartbeatAt: now }, run.topicId, now)
+    return this.commitRunState({ ...state, count: 0, heldForMorning: undefined, lastHeartbeatAt: now }, run.topicId, now)
       && this.deps.remindSession(run.sessionName, QUIET_RUN_REMINDER);
   }
 

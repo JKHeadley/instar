@@ -785,16 +785,34 @@ const EXCLUDED_PATTERNS: Array<string | RegExp> = [
   /<defunct>$/,
 ];
 
-// Commands whose job is to consume stdin from a pipeline. When they appear
-// as a "stuck" child it's almost always because zsh -c "cmd | consumer"
-// exec'd the last pipeline member into place — the consumer is waiting on
-// the upstream producer, which is the real long-running work. Before
-// escalating, check if the consumer has an active pipeline sibling.
-//
-// Regex matches the executable name (first whitespace-delimited token,
-// optionally leading path). Consumers that require a file argument to be
-// meaningful (e.g. `tail FILE`) are still flagged if a file arg is present,
-// because then they aren't reading from a pipe.
+// Darwin exposes reciprocal endpoint addresses (access can be blank).
+// Linux reports the same device and inode for both ends of an anonymous pipe.
+function parsePipeDescriptors(output: string, fd: 0 | 1): { pid: number; key: string }[] {
+  const ends: { pid: number; key: string }[] = [];
+  for (const record of output.split(/^p/m)) {
+    const [processId, descriptor, ...fields] = record.split('\n');
+    const pid = Number(processId);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || descriptor !== 'f' + fd) continue;
+    const field = (prefix: string) => fields.find(value => value.startsWith(prefix))?.slice(1) ?? '';
+    const access = field('a').trim();
+    const direction = fd === 0 ? 'r' : 'w';
+    if (field('t') === 'PIPE' && (!access || access === direction)) {
+      const local = field('d');
+      const remote = /^->(0x[\da-f]+)(?:,|$)/i.exec(field('n'))?.[1];
+      if (remote && /^0x[\da-f]+$/i.test(local) && local !== remote) {
+        ends.push({ pid, key: fd === 0 ? local + ':' + remote : remote + ':' + local });
+      }
+    } else if (field('t') === 'FIFO' && access === direction && field('n') === 'pipe') {
+      const device = field('D');
+      const inode = field('i');
+      if (/^0x[\da-f]+$/i.test(device) && /^[1-9]\d*$/.test(inode)) ends.push({ pid, key: device + ':' + inode });
+    }
+  }
+  return ends;
+}
+
+// These heuristics affect the grace period and ceiling-only verdicts.
+// Only the descriptors below establish whether a writer is present.
 const STDIN_CONSUMER_PATTERNS: Array<{ cmd: RegExp; requiresNoFileArg: boolean }> = [
   { cmd: /^(?:\S*\/)?tail(?:\s|$)/, requiresNoFileArg: true },
   { cmd: /^(?:\S*\/)?head(?:\s|$)/, requiresNoFileArg: true },
@@ -882,6 +900,9 @@ export class SessionWatchdog extends EventEmitter {
   /** Intelligence provider — gates escalation entry with LLM command analysis */
   intelligence: IntelligenceProvider | null = null;
 
+  // Defer readers until their siblings get a turn. On the next sweep a fresh
+  // pipe observation can spare another model call. Never cache permission to signal.
+  private pipelineReaders = new Map<number, 'deferred' | 'recheck'>();
   /** Temporarily exempted commands (LLM confirmed as legitimate long-running) */
   private temporaryExclusions = new Set<number>(); // PIDs
   /**
@@ -1137,6 +1158,9 @@ export class SessionWatchdog extends EventEmitter {
     // alone but NOT pruned, so its other children are still checked: a test run
     // cannot hide an unrelated stuck command, even under a shared parent.
     const protectedSubtrees = new Set<number>();
+    for (const pid of this.pipelineReaders.keys()) {
+      if (!this.isProcessAlive(pid)) this.pipelineReaders.delete(pid);
+    }
     const pushWaits = this.activePushWaits(children);
     const observedAt = Date.now();
     // Observed for every child on every poll, so the comparison is ready by the time a command crosses the threshold.
@@ -1187,7 +1211,7 @@ export class SessionWatchdog extends EventEmitter {
       if (framework === CLAUDE_CODE_FRAMEWORK && (c.parentPid === claudePid
         ? isClaudeHelper(c.command) : isMcpServerChild(c, children, claudePid))) continue;
       if (this.isExcluded(c.command)) continue;
-      if (this.temporaryExclusions.has(c.pid)) continue;
+      if (this.pipelineReaders.get(c.pid) === 'deferred' || this.temporaryExclusions.has(c.pid)) continue;
       if (this.undecidedPids.has(c.pid) && !this.hardCeilingExceeded(c.elapsedMs)) continue;
       // A command that declared itself long-running (INSTAR_LONG_RUN=<minutes>, capped at 6 h) is
       // skipped here like a sleeping poll loop: the search goes on, and its later children are judged.
@@ -1238,20 +1262,6 @@ export class SessionWatchdog extends EventEmitter {
     }
 
     if (stuckChild) {
-      // Pipeline guard: if the stuck child is a pure stdin consumer (tail,
-      // grep, sort, etc.) and its process group or descendants still
-      // contain active sibling producers, the "stuck" process is just
-      // waiting for upstream output from a legitimate long-running
-      // pipeline. Skip escalation.
-      if (await this.hasActivePipelineSibling(stuckChild.pid, stuckChild.command)) {
-        console.log(
-          `[Watchdog] "${tmuxSession}": ${stuckChild.command.slice(0, 60)} ` +
-          `is consuming an active pipeline — skipping escalation`,
-        );
-        this.temporaryExclusions.add(stuckChild.pid);
-        return;
-      }
-
       // LLM gate: check if this command is legitimately long-running before escalating.
       // Pass recent tmux output so the LLM can see what the session is actually doing,
       // not just the (often truncated) child command name.
@@ -1269,6 +1279,9 @@ export class SessionWatchdog extends EventEmitter {
         // Re-evaluate on every poll. A waiter must not gain permanent PID
         // immunity from one historical match if its evidence later changes.
         return;
+      }
+      if (this.pipelineReaders.delete(stuckChild.pid)) {
+        if (await this.liveTransportWait(tmuxSession, stuckChild, true)) return;
       }
       const judged = await this.judgeCommand(stuckChild.command, stuckChild.elapsedMs, recentOutput);
       this.undecidedPids.delete(stuckChild.pid);
@@ -1306,7 +1319,7 @@ export class SessionWatchdog extends EventEmitter {
         return;
       }
 
-      if (await this.liveTransportWait(tmuxSession, stuckChild)) return;
+      if (await this.liveTransportWait(tmuxSession, stuckChild, true)) return;
 
       // Decided here, where the live descendant snapshot is still in hand: an
       // ancestor of a test runner (a shell wrapper, a `git push` running a
@@ -1347,6 +1360,11 @@ export class SessionWatchdog extends EventEmitter {
       this.escalationState.delete(tmuxSession);
     }
 
+    if (!stuckChild) {
+      for (const child of children) {
+        if (this.pipelineReaders.has(child.pid)) this.pipelineReaders.set(child.pid, 'recheck');
+      }
+    }
     // Clean up temporary exclusions for dead processes
     for (const pid of this.temporaryExclusions) {
       if (!this.isProcessAlive(pid)) {
@@ -1577,14 +1595,16 @@ export class SessionWatchdog extends EventEmitter {
       return;
     }
 
-    if (await this.liveTransportWait(tmuxSession, { pid: state.stuckChildPid, command: state.stuckCommand })) {
+    const timeInLevel = now - state.levelEnteredAt;
+    const nextLevel = state.level + 1;
+    const due = nextLevel > EscalationLevel.KillSession ||
+      timeInLevel >= (ESCALATION_DELAYS[nextLevel as EscalationLevel] ?? 15_000);
+    const target = { pid: state.stuckChildPid, command: state.stuckCommand };
+    if (await this.liveTransportWait(tmuxSession, target, due)) {
       this.escalationState.delete(tmuxSession);
       return;
     }
-
-    const timeInLevel = now - state.levelEnteredAt;
-    const nextLevel = state.level + 1;
-
+    if (!due) return;
     if (nextLevel > EscalationLevel.KillSession) {
       if (state.retryCount >= MAX_RETRIES) {
         console.log(`[Watchdog] "${tmuxSession}": max retries reached — giving up`);
@@ -1610,9 +1630,6 @@ export class SessionWatchdog extends EventEmitter {
       }
       return;
     }
-
-    const delayForNext = ESCALATION_DELAYS[nextLevel as EscalationLevel] ?? 15_000;
-    if (timeInLevel < delayForNext) return;
 
     state.level = nextLevel as EscalationLevel;
     state.levelEnteredAt = now;
@@ -1978,12 +1995,21 @@ export class SessionWatchdog extends EventEmitter {
     };
   }
 
-  private async liveTransportWait(session: string, target: Pick<ChildProcessInfo, 'pid' | 'command'>): Promise<boolean> {
+  private async liveTransportWait(
+    session: string, target: Pick<ChildProcessInfo, 'pid' | 'command'>, checkPipe = false,
+  ): Promise<boolean> {
     const root = await this.getClaudePid(session);
     if (!root) return false;
     const rows = await this.getChildProcesses(root);
-    return rows.some(row => row.pid === target.pid && row.command === target.command)
-      && this.activePushWaits(rows).has(target.pid);
+    const child = rows.find(row => row.pid === target.pid && row.command === target.command);
+    if (!child) return false;
+    if (this.activePushWaits(rows).has(target.pid)) return true;
+    if (!checkPipe) return false;
+    // Only a writer we can also inspect for a stall can protect past the ceiling.
+    const required = this.hardCeilingExceeded(child.elapsedMs) ? rows : undefined;
+    if (!await this.hasActivePipelineSibling(child.pid, required)) return false;
+    this.pipelineReaders.set(child.pid, 'deferred');
+    return true;
   }
 
   /**
@@ -2074,69 +2100,30 @@ export class SessionWatchdog extends EventEmitter {
     }
   }
 
-  /**
-   * Detects whether the given process is a pipeline stdin consumer (tail,
-   * grep, sort, etc.) whose process group still contains an active sibling
-   * producer. Such cases are false positives for the stuck-command detector:
-   * `zsh -c "python ... | tail -40"` execs tail into place, so the child
-   * of claude shows up as `tail -40` even though the real work is the
-   * python producer still running in the same pgid.
-   *
-   * Returns true if this PID looks like a waiting consumer in an active
-   * pipeline — in which case escalation should be skipped.
-   */
-  private async hasActivePipelineSibling(pid: number, command: string): Promise<boolean> {
-    // Step 1: is the command a stdin-consuming candidate at all?
-    const consumer = STDIN_CONSUMER_PATTERNS.find(p => p.cmd.test(command));
-    if (!consumer) return false;
+  // The candidate's stdin must be a pipe before we look at anyone's stdout.
+  // Both reads share a deadline. Never request argv or print probe output.
+  private async pipeDescriptors(fd: 0 | 1, pid: number, timeout: number): Promise<string> {
+    const selection = fd === 0 ? ['-a', '-p', String(pid)] : [];
+    const { stdout } = await execFileAsync('lsof', [
+      '-nP', ...selection, '-d', String(fd), '-FpfatDdin',
+    ], { timeout, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024, encoding: 'utf8' });
+    return stdout;
+  }
 
-    // Step 2: if the consumer was given a file arg, it's not reading from
-    // a pipe (e.g. `tail -f /var/log/foo` genuinely tails that file).
-    if (consumer.requiresNoFileArg && this.hasFileArgument(command)) return false;
-
-    // Step 3: find the process group and peers.
+  private async hasActivePipelineSibling(pid: number, required?: readonly ChildProcessInfo[]): Promise<boolean> {
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !this.isProcessAlive(pid)) return false;
+    const budgetMs = 10_000;
+    const deadline = Date.now() + budgetMs;
     try {
-      const pgidStr = (await shellExecAsync(`ps -o pgid= -p ${pid} 2>/dev/null`)).trim();
-      const pgid = parseInt(pgidStr, 10);
-
-      // Check process group peers (pipelines share pgid on macOS/Linux).
-      if (!isNaN(pgid) && pgid > 0) {
-        const peersOutput = (await shellExecAsync(
-          `ps -o pid=,command= -g ${pgid} 2>/dev/null`,
-        )).trim();
-        for (const line of peersOutput.split('\n')) {
-          const match = line.trim().match(/^(\d+)\s+(.+)$/);
-          if (!match) continue;
-          const peerPid = parseInt(match[1], 10);
-          const peerCmd = match[2];
-          if (peerPid === pid) continue; // self
-          if (peerCmd.startsWith('ps ') || peerCmd.startsWith('sh -c')) continue; // our own probe
-          if (this.isExcluded(peerCmd)) continue;
-          return true;
-        }
-      }
-
-      // Fallback: also check direct descendants of the consumer PID. In
-      // some shell exec patterns the producer becomes a CHILD of the
-      // exec'd consumer rather than a pgid sibling.
-      const childPidsStr = (await shellExecAsync(`pgrep -P ${pid} 2>/dev/null`)).trim();
-      if (childPidsStr) {
-        const childPids = childPidsStr.split('\n').filter(Boolean).join(',');
-        if (childPids) {
-          const childOutput = (await shellExecAsync(`ps -o pid=,command= -p ${childPids} 2>/dev/null`)).trim();
-          for (const line of childOutput.split('\n')) {
-            const match = line.trim().match(/^(\d+)\s+(.+)$/);
-            if (!match) continue;
-            const childCmd = match[2];
-            if (this.isExcluded(childCmd)) continue;
-            return true;
-          }
-        }
-      }
-
-      return false;
+      const input = parsePipeDescriptors(await this.pipeDescriptors(0, pid, budgetMs), 0)
+        .find(end => end.pid === pid);
+      const remaining = deadline - Date.now();
+      if (!input || remaining <= 0) return false;
+      const writers = parsePipeDescriptors(await this.pipeDescriptors(1, pid, remaining), 1);
+      return writers.some(end => end.pid !== pid && end.key === input.key
+        && (!required || required.some(row => row.pid === end.pid)) && this.isProcessAlive(end.pid));
     } catch {
-      // @silent-fallback-ok — on error, fall through to normal escalation path
+      // @silent-fallback-ok — missing lsof, a timeout or a vanished process supplies no evidence of a writer.
       return false;
     }
   }

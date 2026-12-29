@@ -738,6 +738,43 @@ it('does not let an older history response overwrite a newer reaction revision',
   expect(m.mergeBubbles([make('👍', 4)], [make('❤️', 3)])[0].reaction).toEqual({ emoji: '👍', revision: 4 });
 });
 
+describe('agent work in the conversation list', () => {
+  it('requires the exact delegated leaf and a complete agent history, never a title or a child role alone', () => {
+    const app = { kind: 'conversation', platform: 'app', conversationKey: UUID };
+    const node = { ref: app, kind: 'conversation', title: 'Trail', role: 'worker', placedBy: 'delegation',
+      source: { platform: 'app', conversationId: UUID }, visibleChildCount: 0, primaryPath: [] };
+    const page = { partial: false, items: [node], nextCursor: null };
+    const key = 'app:' + UUID;
+    const [row] = m.listRows({ conversations: [{ id: UUID, platform: 'app', title: 'Trail', agentWorkOnly: true }] });
+    expect(row.agentWorkOnly).toBe(true);
+    expect(m.delegatedWorkers([page]).has(key)).toBe(true);
+    const tree = m.projectChatTree([row], { complete: true, projects: [] }, null, null, 'recent', '');
+    const split = (workers = m.delegatedWorkers([page]), pins: string[] = [], open = '') =>
+      m.agentWorkRows([row], tree, new Set(pins), workers, [], open, null, null);
+    expect(split()).toEqual([row]);
+    expect(split(new Set<string>())).toEqual([]);
+    expect(split(undefined, [key])).toEqual([]);
+    expect(split(undefined, [], key)).toEqual([]);
+    for (const item of [{ ...node, placedBy: 'owner' }, { ...node, visibleChildCount: 1 }, { ...node, role: 'front-door' },
+      { ...node, ref: { ...app, conversationKey: UUID.replace(/^3/, '7') } }]) {
+      expect(m.delegatedWorkers([{ ...page, items: [item] }]).has(key)).toBe(false);
+    }
+    for (const gap of [{ partial: true }, { nextCursor: 'more' }, { items: [node, node] }]) {
+      expect(m.delegatedWorkers([{ ...page, ...gap }]).has(key)).toBe(false);
+    }
+    expect(m.mergeListPages([row], [{ ...row, agentWorkOnly: undefined }])[0].agentWorkOnly).toBeFalsy();
+  });
+
+  it('keeps an unknown parent unknown even if a project mentions the same card', () => {
+    const [row] = m.listRows({ conversations: [{ id: UUID, platform: 'app', title: 'Trail', hierarchyState: 'unplaced' }] });
+    const tree = m.projectChatTree([row], { complete: true, projects: [
+      { conversationKey: 'telegram:35', title: 'Park', cards: [{ id: 'trail', conversationKey: UUID }] },
+    ] }, null, null, 'name', '');
+    expect(tree.byKey.get(row.key).parent).toBeNull();
+    expect(tree.byKey.get(row.key).parentUnknown).toBe(true);
+  });
+});
+
 describe('conversation inbox', () => {
   it('counts a remote working chat once with an open agent card and ages it out after five minutes', () => {
     const key = 'telegram:73';

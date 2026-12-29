@@ -22,7 +22,7 @@ const HOST = 'hierarchy.example.dev';
 const cleanups: Array<() => void> = [];
 beforeAll(() => { ProcessIntegrity.reset(); ProcessIntegrity.initialize('1.3.1976', null); });
 afterAll(() => { for (const fn of cleanups.splice(0)) fn(); ProcessIntegrity.reset(); });
-function setup() {
+function setup(telegramAgentWork?: () => ((id: number, at: string | null) => boolean | 'human' | 'partial-agent') | null, human = false, leader = true) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'creation-http-'));
   const config = { projectName: 'hierarchy', projectDir: dir, stateDir: dir, port: 0, authToken: 'token', developmentAgent: true, sessions: {}, scheduler: {}, mobilePairing: { multiRoute: { enabled: false } }, threadline: { ownerName: 'Owner' } };
   const registry = new ConversationRegistry({ stateDir: dir, machineId: () => 'm1', isRecordingEnabled: () => true });
@@ -45,7 +45,9 @@ function setup() {
   const app = express();
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
   app.use(authMiddleware(() => 'token', 'hierarchy', undefined, deviceAuthenticator(pairing)));
-  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, listPins: new ConversationListPinStore({ stateDir: dir }), machineId: () => 'm1', creationHierarchySource: sourceReads, creationHierarchyProjection: projection, creationAuthorizationVersion: () => 'auth1', telegramTopics: () => [{ topicId: 7, topicName: 'Project', lastActivity: null, lastPreview: null }] }));
+  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, listPins: new ConversationListPinStore({ stateDir: dir }), machineId: () => 'm1', creationHierarchySource: sourceReads, creationHierarchyProjection: projection, creationAuthorizationVersion: () => 'auth1', telegramAgentWork,
+    telegramLeader: () => leader, telegramHuman: () => human,
+    telegramHumanHistory: { has: () => false, remember: () => {} }, telegramTopics: () => [{ topicId: 7, topicName: 'Project', lastActivity: telegramAgentWork ? '2026-12-28T12:00:00.000Z' : null, lastPreview: null }] }));
   const owner = makeDevice();
   const pending = pairing.devices.createPending({ deviceName: 'Owner device', publicKey: owner.publicKey, host: HOST, label: null });
   if (!pending.ok) throw new Error('setup failed');
@@ -116,13 +118,74 @@ describe('App creation parent metadata HTTP contract', () => {
     expect(events.body.events[0].creationContext).toBeUndefined();
     expect(events.body.events[0].sourceConversationKey).toBeUndefined();
   });
+  it('only shares a human report on the peer read even when the project inventory is unavailable', async () => {
+    const e = setup(() => () => true, true, false);
+    e.setSource({ ...e.source(), complete: false });
+    const path = '/mobile/conversations?limit=50';
+    expect((await e.bearer(path)).body.conversations[0].agentWorkHuman).toBe(true);
+    for (const answer of [await e.sign('GET', path), await e.bearer(path + '&reader=team%3Avisitor'), await e.bearer(path + '&scope=pool')]) {
+      expect(answer.status).toBe(200);
+      expect(JSON.stringify(answer.body)).not.toContain('agentWorkHuman');
+      expect(answer.body.conversations[0].agentWorkOnly).toBeUndefined();
+    }
+  });
+
+  it('marks an independently verified Telegram worker only while the project inventory is complete and excludes it', async () => {
+    const matches = vi.fn((id: number, at: string | null) => id === 7 && at === '2026-12-28T12:00:00.000Z');
+    const evidence = vi.fn(() => matches);
+    const e = setup(evidence);
+    const read = async () => {
+      const result = await e.sign('GET', '/mobile/conversations?scope=pool');
+      expect(result.status).toBe(200);
+      expect(result.body.conversations).toHaveLength(1);
+      return result.body.conversations[0];
+    };
+    expect(await read()).toMatchObject({ id: 7, platform: 'telegram', agentWorkOnly: true });
+    expect(evidence).toHaveBeenCalledOnce();
+    expect(matches).toHaveBeenCalledOnce();
+    const standby = setup(() => () => true, false, false);
+    expect((await standby.sign('GET', '/mobile/conversations?scope=pool')).body.conversations[0].agentWorkOnly).toBeUndefined();
+    const partial = setup(() => () => 'partial-agent');
+    expect((await partial.sign('GET', '/mobile/conversations?scope=pool')).body.conversations[0].agentWorkOnly).toBeUndefined();
+    e.setSource({ ...e.source(), confirmedProjects: new Set(['telegram:7']) });
+    expect((await read()).agentWorkOnly).toBeUndefined();
+    e.setSource({ ...e.source(), complete: false, confirmedProjects: new Set() });
+    expect((await read()).agentWorkOnly).toBeUndefined();
+    e.setSource({ ...e.source(), complete: true });
+    evidence.mockImplementationOnce(() => { throw new Error('topic history unavailable'); });
+    expect((await read()).agentWorkOnly).toBeUndefined();
+  });
+
+  it('projects only independently readable agent histories and withdraws the hint on an older human message or question', async () => {
+    const e = setup();
+    const key = e.add(sessionContext('telegram:7'));
+    const ask = e.add(sessionContext('telegram:7'));
+    const hidden = e.add(sessionContext('telegram:7'));
+    const line = (conversationKey: string, role: 'operator' | 'agent', text: string, at = '2026-12-28T12:00:00.000Z') =>
+      e.svc.store.append({ conversationKey, kind: 'message', eventId: crypto.randomUUID(), messageId: crypto.randomUUID(), role, text, at, machineId: 'm1' });
+    line(key, 'agent', 'The trail is clear.');
+    line(ask, 'agent', 'Which trail?');
+    line(ask, 'agent', 'Checking the map.');
+    line(hidden, 'agent', 'Ready.');
+    e.svc.store.hiddenConversationKeys = () => new Set([hidden]);
+    const read = async () => (await e.sign('GET', '/mobile/conversations')).body.conversations as { id: string; agentWorkOnly?: boolean }[];
+    const rows = await read();
+    expect(rows.find(r => r.id === key)?.agentWorkOnly).toBe(true);
+    expect(rows.find(r => r.id === ask)?.agentWorkOnly).toBeUndefined();
+    expect(rows.find(r => r.id === hidden)).toBeUndefined();
+    line(key, 'operator', 'The river trail.', '2026-12-27T01:00:00.000Z');
+    expect((await read()).find(r => r.id === key)?.agentWorkOnly).toBeUndefined();
+  });
+
   it('member readers receive neither hierarchy refs nor raw created-event metadata and cannot preview', async () => {
     const e = setup(); const key = e.add(sessionContext('telegram:7'), { machineId: 'm1', userId: 'member' });
+    e.svc.store.append({ conversationKey: key, kind: 'message', eventId: crypto.randomUUID(), messageId: crypto.randomUUID(), role: 'agent', text: 'Ready.', at: new Date().toISOString(), machineId: 'm1' });
     const device = makeDevice(); const p = e.pairing.devices.createPending({ deviceName: 'Member', publicKey: device.publicKey, host: HOST, label: null, role: 'msp', userId: 'member' });
     if (!p.ok) throw new Error('setup failed'); e.pairing.devices.applyConfirm(p.device.id, { ok: true });
     const list = await e.sign('GET', '/mobile/conversations', undefined, device, p.device.id);
     expect(list.status).toBe(200);
     const row = list.body.conversations.find((r: { id: string }) => r.id === key);
+    expect(row?.agentWorkOnly).toBeUndefined();
     expect(row).toBeTruthy(); expect(row.creationSource).toBeUndefined(); expect(row.parentConversationKey).toBeUndefined(); expect(row.hierarchyState).toBeUndefined();
     const events = await e.sign('GET', `/mobile/chat/app/${key}/events`, undefined, device, p.device.id);
     expect(events.status).toBe(200); expect(events.body.events[0].creationContext).toBeUndefined();

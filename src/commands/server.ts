@@ -20463,7 +20463,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // A running one reports its own news; being alive without news is no message.
     try {
       if (telegram) {
-        const { AutonomousProgressHeartbeat, openRunsWithSession } = await import('../monitoring/AutonomousProgressHeartbeat.js');
+        const { AutonomousProgressHeartbeat, endedByAPerson, openRunsWithSession } = await import('../monitoring/AutonomousProgressHeartbeat.js');
         const { AutonomousHeartbeatRunStateStore } = await import('../monitoring/AutonomousHeartbeatRunStateStore.js');
         const { readAutonomousRunMarkers } = await import('../core/AutonomousSessions.js');
         const ahRunStateStore = new AutonomousHeartbeatRunStateStore(
@@ -20472,7 +20472,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const localTelegram2 = telegram;
         const autonomousHeartbeat = new AutonomousProgressHeartbeat(
           {
-            listActiveAutonomousRuns: () => openRunsWithSession(config.stateDir, sessionManager.listRunningSessions(), localTelegram2),
+            listActiveAutonomousRuns: (heldStop) => openRunsWithSession(config.stateDir, sessionManager.listRunningSessions(), localTelegram2, heldStop),
             isLocalTopicOwner: (topicId) => {
               try {
                 const owner = sessionOwnershipRegistry?.ownerOf(String(topicId));
@@ -20499,6 +20499,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
             getRunMarkers: (topicId) => readAutonomousRunMarkers(config.stateDir, topicId),
             isSessionAlive: (name) => sessionManager.isSessionAlive(name),
+            endedByPerson: (topicId, name) => endedByAPerson(state.listSessions(), topicId, name),
             getTopicHistory: (topicId) =>
               localTelegram2.getTopicHistory(topicId, 50).map((e) => ({
                 fromUser: e.fromUser,
@@ -36824,7 +36825,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // §5.3(e): a returning peer drains any pending topic-profile pulls
             // that were parked for-protocol or backed-off against it.
             selectivityGate.preferences?.peerReturned(machineId);
-            void _topicProfileCarrier?.onPeerOnline(machineId).then(() => _topicProfileCarrier?.copyAhead([machineId])).catch(() => {});
+            void _topicProfileCarrier?.onPeerOnline(machineId).then(() => _topicProfileCarrier?.copyAheadAfterReturn(machineId)).catch(() => {});
             // Read markers (mobile-unread-messages §3.3): a returning peer's catch-up resumes from its saved cursor.
             _conversationUnreadRef?.onPeerOnline(machineId);
           };

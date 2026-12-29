@@ -16,6 +16,8 @@ export interface AutonomousHeartbeatRunState {
   runStartedAtMs: number;
   lastHeartbeatAt: number;
   count: number;
+  /** Its stop came at night and is told in the morning, also when the time of the run ends before that. */
+  heldForMorning?: boolean;
 }
 
 export interface AutonomousHeartbeatRunStateStoreLike {
@@ -41,6 +43,7 @@ function validState(value: unknown, runId: string): value is AutonomousHeartbeat
     && typeof state.runStartedAtMs === 'number' && Number.isFinite(state.runStartedAtMs)
     && typeof state.lastHeartbeatAt === 'number' && Number.isFinite(state.lastHeartbeatAt) && state.lastHeartbeatAt >= 0
     && typeof state.count === 'number' && Number.isSafeInteger(state.count) && state.count >= 0
+    && (state.heldForMorning === undefined || typeof state.heldForMorning === 'boolean')
     && typeof state.updatedAt === 'number' && Number.isFinite(state.updatedAt) && state.updatedAt >= 0;
 }
 

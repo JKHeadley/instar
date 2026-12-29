@@ -606,4 +606,34 @@ describe('TopicProfileTransferCarrier — the engine is known before the start',
     await carrier.copyAhead(['old']);
     expect(['newer', 'older', 'mine'].map((k) => store.resolve(k)?.framework)).toEqual(['claude-code', 'codex-cli', 'claude-code']);
   });
+
+  it('a peer seen online again and again is asked once, and asked at once after a round it did not answer', async () => {
+    let up = true;
+    let asked = 0;
+    const { carrier, store } = newCarrier({
+      ownerOf: () => ({ owner: 'old' }),
+      copyAheadTopics: () => ['1'],
+      copyAheadPeers: () => ['self', 'old'],
+      sendPull: async (_peer, topics) => {
+        asked += 1;
+        return up ? { kind: 'ok', entries: topics.map((t) => entryFor(t, profile())) } : { kind: 'unreachable' };
+      },
+    });
+    for (let i = 0; i < 5; i += 1) await carrier.copyAheadAfterReturn('old');
+    expect(asked).toBe(1);
+    expect(store.resolve('1')?.framework).toBe('codex-cli');
+    await carrier.copyAhead();
+    expect(asked).toBe(2); // the regular round asks as before
+    up = false;
+    await carrier.copyAhead();
+    up = true;
+    for (let i = 0; i < 5; i += 1) await carrier.copyAheadAfterReturn('old');
+    expect(asked).toBe(4);
+    // Online, but its answers never arrive: one question for each missed round, also with sightings side by side.
+    up = false;
+    await carrier.copyAhead();
+    await Promise.all(Array.from({ length: 5 }, () => carrier.copyAheadAfterReturn('old')));
+    await carrier.copyAheadAfterReturn('old');
+    expect(asked).toBe(6);
+  });
 });

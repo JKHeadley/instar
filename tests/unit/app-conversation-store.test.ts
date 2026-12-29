@@ -34,6 +34,41 @@ const dl = (id: string, state: 'delivered' | 'refused' | 'intercepted' | 'unknow
 const fileOf = (dir: string) => path.join(dir, 'app-conversations', `${crypto.createHash('sha256').update(`app:${KEY}`).digest('hex')}.jsonl`);
 
 describe('AppConversationStore', () => {
+  it('keeps owner-facing Work Board lines visible between agent progress notes', async () => {
+    const { store } = mk();
+    store.append(created());
+    const line = (n: number, systemSource: 'work-board' | 'work-board-note') => store.append({
+      eventId: 'ev-' + n, kind: 'message', conversationKey: KEY, messageId: 'msg-' + n,
+      at: at(n), machineId: 'm1', role: 'agent', text: 'Trail work.', systemSource,
+    });
+    line(1, 'work-board-note');
+    expect(await store.onlyAgentMessages?.(KEY)).toBe(true);
+    line(2, 'work-board');
+    line(3, 'work-board-note');
+    expect(await store.onlyAgentMessages(KEY)).toBe(false);
+    store.close();
+  });
+
+  it('requires complete indexed agent evidence and stops on a gap, an unindexed append or a long conversation', async () => {
+    const { dir, store } = mk();
+    store.append(created());
+    store.append(msg('agent', 1, 'Working.', 'agent'));
+    expect(await store.onlyAgentMessages?.(KEY)).toBe(true);
+    fs.appendFileSync(fileOf(dir), '{broken}\n');
+    expect(await store.onlyAgentMessages(KEY)).toBe(false);
+    store.catchUp();
+    expect(await store.onlyAgentMessages(KEY)).toBe(false);
+    const second = mk();
+    second.store.append(created());
+    const lines = Array.from({ length: 256 }, (_, i) => JSON.stringify({ ...msg(String(i), i, 'Working.', 'agent'), ingestSeq: i + 2 }));
+    fs.appendFileSync(fileOf(second.dir), lines.slice(0, 255).join('\n') + '\n');
+    second.store.catchUp();
+    expect(await second.store.onlyAgentMessages(KEY)).toBe(true);
+    fs.appendFileSync(fileOf(second.dir), lines[255] + '\n');
+    second.store.catchUp();
+    expect(await second.store.onlyAgentMessages(KEY)).toBe(false);
+  });
+
   it('bounds attachment index candidates and advances by the exact tuple', () => {
     const { store } = mk();
     store.append(created());

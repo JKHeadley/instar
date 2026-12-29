@@ -4,6 +4,43 @@ import { SessionWatchdog } from '../../src/monitoring/SessionWatchdog.js';
 describe('SessionWatchdog targeted interruption lifecycle', () => {
   afterEach(() => vi.useRealTimers());
 
+  it('spares a pattern reader until its writer disappears and rechecks before escalation', async () => {
+    vi.useFakeTimers();
+    const wd = new SessionWatchdog({
+      stateDir: '/tmp/watchdog-continuation-e2e', sessions: { tmuxPath: 'tmux' },
+      monitoring: { watchdog: { enabled: true, stuckCommandSec: 180 } },
+    } as any, { listRunningSessions: () => [], captureOutput: () => '', isSessionAlive: () => true } as any, {} as any) as any;
+    wd.getClaudePid = async () => 20;
+    wd.getChildProcesses = async () => [
+      { pid: 900001, parentPid: 20, command: 'grep sample', elapsedMs: 1_800_000 },
+    ];
+    const evaluate = vi.fn(async () => 'stuck');
+    wd.intelligence = { evaluate };
+    wd.isProcessAlive = () => true;
+    let live = true;
+    wd.pipeDescriptors = async (fd: number) => fd === 0
+      ? 'p900001\nf0\na \ntPIPE\nd0x123\nn->0x456\n'
+      : live ? 'p900002\nf1\na \ntPIPE\nd0x456\nn->0x123\n' : '';
+    wd.signalIfIdentityMatches = vi.fn(async () => true);
+    for (let round = 0; round < 6; round++) await wd.checkSession('reader');
+    expect(wd.signalIfIdentityMatches).not.toHaveBeenCalled();
+    expect(evaluate).toHaveBeenCalledTimes(1);
+    live = false;
+    await wd.checkSession('reader');
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(wd.signalIfIdentityMatches).toHaveBeenCalledWith(expect.objectContaining({ pid: 900001 }), 'SIGINT');
+    live = true;
+    vi.advanceTimersByTime(120_000);
+    await wd.checkSession('reader');
+    expect(wd.signalIfIdentityMatches).toHaveBeenCalledTimes(1);
+    expect(wd.escalationState.has('reader')).toBe(false);
+    wd.isProcessAlive = () => false;
+    wd.getChildProcesses = async () => [];
+    await wd.checkSession('reader');
+    expect(wd.pipelineReaders.has(900001)).toBe(false);
+    wd.stop();
+  });
+
   it('attributes its targeted SIGINT without creating an independent continuation writer', async () => {
     vi.useFakeTimers();
     const sm = {

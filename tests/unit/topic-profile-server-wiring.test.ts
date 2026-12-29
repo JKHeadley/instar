@@ -280,6 +280,8 @@ describe('server-boot wiring: Topic Profile orchestrator + carrier (TOPIC-PROFIL
       expect(src).toContain('_topicProfileCarrier?.onTopicAcquired(wsTopic)');
       expect(src).toContain('_topicProfileCarrier?.onLocalWriteDurable(topicKey, origin)');
       expect(src).toContain('void _topicProfileCarrier?.tick()');
+      // Reported at every presence check: it must not ask for all settings each time.
+      expect(src).toContain('_topicProfileCarrier?.copyAheadAfterReturn(machineId)');
     });
   });
 });

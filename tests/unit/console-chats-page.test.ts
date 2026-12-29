@@ -936,6 +936,92 @@ describe('Conversations page', () => {
     primaryPath: [{ ref: effort, title: '<b>App work</b>' }], visibleChildCount: 0, source: { platform: 'telegram', conversationId: topicId, title: `T${topicId}` } });
   const GRAPH = { items: [worker(2), worker(4)], partial: false, nextCursor: null };
 
+  it('folds through a missing laptop but protects returned requests and unreadable or cut needs lists', async () => {
+    const { idb } = await seeded();
+    const partial = { schemaVersion: 2, complete: false, couldNotCheck: ['the attention queue on Laptop'],
+      notes: ['One computer did not answer.'], count: 0, items: [] };
+    let response: { status: number; body?: unknown } = { status: 200, body: partial };
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: {
+        listCoverageComplete: false, nextCursor: null, conversations: [7, 8].map(id => ({
+          id, platform: 'telegram', title: 'Trail ' + id, lastActivity: at(), agentWorkOnly: true,
+        })),
+      } };
+      if (c.url.startsWith('/mobile/conversation-graph/roots')) return { status: 200, body: { items: [], partial: false, nextCursor: null } };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [] } };
+      if (c.url.split('?')[0] === '/needs') return response;
+    }, '#/work/chats', idb);
+    const strip = doc.querySelector<HTMLElement>('#needsStrip')!;
+    const toggle = () => doc.querySelector('[data-section="agent-work"]');
+    const chat = (id: number) => doc.querySelector('a.chat-row[href="#/work/chats?c=telegram%3A' + id + '"]');
+    await vi.waitFor(() => expect(toggle()?.textContent).toContain('2 conversations'));
+    expect(strip.dataset.incomplete).toBe('1');
+    const { setInboxMode } = await import('../../dashboard/console/needs-strip.js');
+    let inbox = false;
+    const read = async (body: unknown, status = 200) => {
+      response = { status, body };
+      inbox = !inbox;
+      setInboxMode(strip, inbox);
+      await vi.waitFor(() => expect(strip.dataset.state).not.toBe('loading'));
+    };
+    const signIn = { title: 'Sign in', source: 'accounts', action: { kind: 'instructions' } };
+    const topic = { title: 'Which trail?', legacy: true, parser: 'legacy-v1', action: { kind: 'topic', topicId: 7 } };
+    await read({ ...partial, count: 2, items: [signIn, topic] });
+    expect(chat(7)).toBeTruthy();
+    expect(chat(8)).toBeNull();
+    expect(toggle()?.textContent).toContain('1 conversation');
+    await read({ ...partial, count: 1, items: [signIn] });
+    expect(toggle()?.textContent).toContain('2 conversations');
+    for (const body of [
+      { ...partial, items: null },
+      { ...partial, count: 1, items: [{ ...topic, action: { kind: 'topic' } }] },
+      { ...partial, truncated: true },
+      { ...partial, count: 2, items: [signIn], continuation: { start: 0, previousCursor: null, nextCursor: 'more' } },
+      null,
+    ]) {
+      await read(body, body ? 200 : 503);
+      expect(toggle()).toBeNull();
+      expect(chat(7)).toBeTruthy();
+      expect(chat(8)).toBeTruthy();
+    }
+  });
+
+  it('folds only proven agent work last, keeping questions, projects, ordinary chats and incomplete answers visible', async () => {
+    const { idb } = await seeded();
+    const link = (id: number) => '#/work/chats?c=telegram%3A' + id;
+    const list = { listCoverageComplete: true, nextCursor: null, conversations: [7, 8, 9, 10].map(id => ({
+      id, platform: 'telegram', title: 'Trail ' + id, lastActivity: at(), unreadCount: id === 7 ? 2 : 0, agentWorkOnly: id !== 10,
+    })) };
+    const { doc, page } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: list };
+      if (c.url.startsWith('/mobile/conversation-graph/roots')) return { status: 200, body: { items: [], partial: false, nextCursor: null } };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [{ conversationKey: 'telegram:9', title: 'Park' }] } };
+      if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 1,
+        items: [{ title: 'Which trail?', action: { kind: 'href', href: link(8) } }] } };
+    }, '#/work/chats', idb);
+    const toggle = () => doc.querySelector<HTMLButtonElement>('[data-section="agent-work"]');
+    const chat = (id: number) => doc.querySelector('a.chat-row[href="' + link(id) + '"]');
+    await vi.waitFor(() => expect(toggle()?.getAttribute('aria-expanded')).toBe('false'));
+    expect(toggle()?.textContent).toContain('Agent work');
+    expect(toggle()?.querySelector('.chat-unread')?.textContent).toBe('2');
+    expect(toggle()?.nextElementSibling).toBeNull();
+    expect(chat(7)).toBeNull();
+    for (const id of [8, 9, 10]) expect(chat(id)).toBeTruthy();
+    toggle()!.click();
+    expect(chat(7)?.textContent).toContain('Parent unknown');
+    toggle()!.click();
+    page.applyList({ ...list, listCoverageComplete: false, pool: { failed: [{ machineId: 'peer', reason: 'unreachable' }] } }, false);
+    expect(toggle()?.textContent).toContain('1 conversation');
+    expect(chat(7)).toBeNull();
+    expect(page.failedEl.hidden).toBe(false);
+    page.inboxProjects = { ...page.inboxProjects, complete: false };
+    page.paintList();
+    expect(toggle()).toBeNull();
+    expect(chat(7)).toBeTruthy();
+  });
+
   async function questionPage(ids: number[], post: () => Promise<string>, history?: () => Promise<unknown[]>) {
     const { idb } = await seeded();
     const link = (id: number) => '#/work/chats?c=telegram%3A' + id;

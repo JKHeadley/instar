@@ -43,6 +43,7 @@ function makeHeartbeat(): AutonomousProgressHeartbeat {
     listActiveAutonomousRuns: () => [],
     getRunMarkers: () => null,
     isSessionAlive: () => false,
+    endedByPerson: () => false,
     getTopicHistory: () => [],
     proxyCoordinator: new ProxyCoordinator(),
     sendMessage: async () => {},

@@ -8875,6 +8875,33 @@ export class AgentServer {
           current: this.state.get<number>('agent-attention-topic'),
           earlier: this.state.get<unknown>('agent-attention-history'),
         }) : undefined,
+        // Check system topics and the Work registry once per list, never per preview.
+        telegramLeader: () => this.mobilePairing?.holdsLease() === true,
+        telegramHumanHistory: options.telegram?.humanTopicHistory,
+        telegramHuman: (id) => options.telegram?.topicHasHuman?.(id) === true,
+        telegramAgentWork: options.telegram ? () => {
+          try {
+            const tg = options.telegram!;
+            const chief = this.state.get<number>('chief-of-staff-topic');
+            const reserved = new Set([chief, this.state.get<number>('agent-attention-topic'),
+              this.state.get<number>('agent-updates-topic'), tg.getLifelineTopicId?.()]);
+            const earlier = this.state.get<unknown>('agent-attention-history');
+            if (earlier != null && !Array.isArray(earlier)) return null;
+            if (Array.isArray(earlier)) for (const item of earlier) {
+              if (!Number.isSafeInteger(item?.topicId)) return null;
+              reserved.add(item.topicId);
+            }
+            const registry = readRegistryTopics({ tracker: options.initiativeTracker ?? null,
+              topicName: () => null, otherMachine: () => false,
+              chiefOfStaffTopicId: typeof chief === 'number' ? chief : null, closedProjects: () => new Map() });
+            if (registry.couldNotCheck.length || typeof tg.topicWorkEvidence !== 'function') return null;
+            const projects = new Set(registry.topics.map(row => row.conversationKey));
+            return (id, at) => id > 1 && !reserved.has(id) && !projects.has(`telegram:${id}`) && tg.topicWorkEvidence(id, at);
+          } catch {
+            // @silent-fallback-ok: an unavailable exclusion list keeps all Telegram chats visible.
+            return null;
+          }
+        } : undefined,
         telegramTopics: options.telegram ? () => {
           const mappings = options.telegram!.getAllTopicMappings();
           // Previews read only the tail cache or the background index, never the log itself: a

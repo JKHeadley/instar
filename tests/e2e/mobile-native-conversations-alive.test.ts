@@ -68,6 +68,34 @@ async function boot(developmentAgent: boolean, telegram?: object) {
 }
 
 describe('native app conversations — production wiring', () => {
+  it('keeps the original app conversation reachable when an owner joins a worker after an index rebuild', async () => {
+    const { server } = await boot(true);
+    const store = server.appConversations!.store;
+    const key = crypto.randomUUID();
+    const base = { conversationKey: key, at: new Date().toISOString(), machineId: 'm1' };
+    store.append({ ...base, kind: 'created', eventId: crypto.randomUUID(), title: 'Check the trail' });
+    const add = (role: 'agent' | 'operator') => store.append({ ...base, kind: 'message', eventId: crypto.randomUUID(), messageId: crypto.randomUUID(), role, text: 'Checking the gate.' });
+    const read = async () => {
+      const answer = await request(server.getApp()).get('/mobile/conversations')
+        .set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+      expect(answer.status).toBe(200);
+      return answer.body.conversations.find((r: { id: string }) => r.id === key);
+    };
+    add('agent');
+    store.rebuildIndex();
+    expect(await read()).toMatchObject({ id: key, agentWorkOnly: true });
+    const search = await request(server.getApp()).get('/mobile/conversations/search?q=gate')
+      .set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+    expect(search.status).toBe(200);
+    expect(search.body.results).toContainEqual(expect.objectContaining({ ref: 'app:' + key }));
+    add('operator');
+    add('agent');
+    const ordinary = await read();
+    expect(ordinary.id).toBe(key);
+    expect(ordinary.agentWorkOnly).toBeUndefined();
+    expect(store.browseMessages(key, null).messages).toHaveLength(3);
+  });
+
   it('is alive on a development agent with no Telegram and no Slack: create, send, session tag, reply, history', async () => {
     const { server, stateDir, spawned } = await boot(true);
     const app = server.getApp();

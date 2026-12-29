@@ -253,6 +253,8 @@ export class TopicProfileTransferCarrier {
   private episodeSeq = 0;
   /** Durable ledger cache (loaded lazily, kept in sync with every write). */
   private pulls: PendingPullRecord[] | null = null;
+  /** Peers that wait for the regular `copyAhead` round: their last one was answered, or was made up for once. */
+  private waitsForRound = new Set<string>();
 
   constructor(deps: TopicProfileTransferCarrierDeps) {
     this.d = deps;
@@ -351,10 +353,14 @@ export class TopicProfileTransferCarrier {
     for (const peer of peers) {
       if (peer === this.d.selfMachineId || this.d.peerSupportsPull?.(peer) === false) continue;
       const topics = this.d.copyAheadTopics?.() ?? [];
+      let answered = true;
       for (let i = 0; i < topics.length; i += MAX_TOPICS_PER_PULL) {
         const outcome = await this.d.sendPull(peer, topics.slice(i, i + MAX_TOPICS_PER_PULL))
           .catch((): SendPullOutcome => ({ kind: 'unreachable' }));
-        if (outcome.kind !== 'ok') break; // the next tick, or the peer coming back, asks again
+        if (outcome.kind !== 'ok') { // the next tick, or the peer coming back, asks again
+          answered = false;
+          break;
+        }
         for (const { topicKey, current } of outcome.entries) {
           if (!current || typeof current.updatedAt !== 'string' || current.updatedAt > this.now().toISOString()) continue;
           if (this.d.ownerOf(topicKey).owner === this.d.selfMachineId || this.hasPendingPull(topicKey)) continue;
@@ -366,6 +372,23 @@ export class TopicProfileTransferCarrier {
           if (delta) this.d.audit?.({ kind: 'copied-ahead', topic: topicKey, origin: `copy:${peer}` });
         }
       }
+      if (answered) this.waitsForRound.add(peer);
+      else this.waitsForRound.delete(peer);
+    }
+  }
+
+  /**
+   * A peer was just seen online. That is reported at every presence check, so
+   * only a peer whose last round was not answered is asked, once: if that
+   * fails too, the regular round is next.
+   */
+  async copyAheadAfterReturn(peer: string): Promise<void> {
+    if (this.waitsForRound.has(peer)) return;
+    this.waitsForRound.add(peer);
+    try {
+      await this.copyAhead([peer]);
+    } finally {
+      this.waitsForRound.add(peer);
     }
   }
 

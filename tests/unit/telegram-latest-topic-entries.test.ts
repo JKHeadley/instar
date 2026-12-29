@@ -24,6 +24,87 @@ describe('latest topic entries for list previews', () => {
   const line = (o: Record<string, unknown>) => JSON.stringify(o) + '\n';
   const ts = (m: number) => new Date(Date.UTC(2026, 10, 27, 0, 0, m)).toISOString();
 
+  const work = (id: number, at = ts(5)) => {
+    const answer = adapter.topicWorkEvidence?.(id, at);
+    return answer === undefined ? undefined : answer === true;
+  };
+  const outgoing = (id: number, messageId: number) => ({
+    topicId: id, messageId, text: 'The run finished.', timestamp: ts(5), fromUser: false, provenance: 'agent',
+  });
+
+  it('guards system topics and Work projects before consulting Telegram history', () => {
+    setup(() => {});
+    const source = fs.readFileSync('src/server/AgentServer.ts', 'utf8');
+    const wiring = source.slice(source.indexOf('telegramLeader:'), source.indexOf('telegramTopics: options.telegram'));
+    for (const field of ['agent-attention-topic', 'agent-attention-history', 'agent-updates-topic',
+      'chief-of-staff-topic', 'getLifelineTopicId', 'readRegistryTopics', 'couldNotCheck', 'tg.topicWorkEvidence', 'telegramHumanHistory', 'topicHasHuman', 'holdsLease']) {
+      expect(wiring).toContain(field);
+    }
+  });
+
+  it('keeps the peer human veto across a restart without saving messages', async () => {
+    setup(fd => fs.writeSync(fd, line(outgoing(2, 9)) + line(outgoing(12, 20))));
+    expect(adapter.humanTopicHistory?.has(12)).toBe(false);
+    adapter.humanTopicHistory.remember([{ id: 12, machine: 'peer' }, { id: 12, machine: 'peer' }]);
+    const file = path.join(dir, 'telegram-human-topics.json');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual([{ id: 12, machine: 'peer' }]);
+    await adapter.stop();
+    adapter = new TelegramAdapter({ token: 't', chatId: '-100123', pollIntervalMs: 100 }, dir);
+    expect(adapter.humanTopicHistory.has(12)).toBe(true);
+    expect(adapter.humanTopicHistory.has(13)).toBe(false);
+    await adapter.stop();
+    fs.writeFileSync(file, 'broken');
+    adapter = new TelegramAdapter({ token: 't', chatId: '-100123', pollIntervalMs: 100 }, dir);
+    expect(adapter.humanTopicHistory.has(13)).toBe(true);
+  });
+
+  it('distinguishes shorter automation history from a human line and a question', async () => {
+    const automatic = (id: number) => ({ ...outgoing(id, id + 10), provenance: 'automation' });
+    setup(fd => fs.writeSync(fd, [automatic(2), automatic(15), { ...automatic(16), text: 'Ready?' },
+      { ...automatic(17), via: 'mobile-device', fromUser: true, provenance: 'user' }, automatic(17)].map(line).join('')));
+    await adapter.buildLatestEntryIndex();
+    expect(adapter.topicWorkEvidence?.(2, ts(5))).toBe('partial-agent');
+    expect(adapter.topicWorkEvidence(15, ts(5))).toBe(true);
+    expect(adapter.topicWorkEvidence(16, ts(5))).toBe(false);
+    expect(adapter.topicWorkEvidence(17, ts(5))).toBe('human');
+  });
+
+  it('requires an unbroken agent history with a retained prefix before the topic', async () => {
+    setup(fd => {
+      fs.writeSync(fd, line(outgoing(2, 9)));
+      fs.writeSync(fd, line({ ...outgoing(11, 20), fromUser: true, provenance: 'user' }));
+      for (let n = 21; n < 1030; n++) fs.writeSync(fd, line(outgoing(11, n)));
+      fs.writeSync(fd, line({ ...outgoing(12, 1030), answers: ['Yes'] }));
+      fs.writeSync(fd, line({ ...outgoing(13, 1031), text: 'Which day?' }));
+      fs.writeSync(fd, line({ ...outgoing(14, 1032), provenance: undefined }));
+      fs.writeSync(fd, line(outgoing(15, 1033)));
+    });
+    expect(work(15)).toBeFalsy();
+    await adapter.buildLatestEntryIndex();
+    expect(work(15)).toBe(true);
+    for (const id of [2, 11, 12, 13, 14, 16]) expect(work(id)).toBe(false);
+    expect(work(15, ts(6))).toBe(false);
+  });
+
+  it('revokes agent-only evidence on a human append during or after indexing', async () => {
+    setup(fd => fs.writeSync(fd, [outgoing(2, 9), outgoing(11, 20), outgoing(12, 21)].map(line).join('')));
+    const build = adapter.buildLatestEntryIndex();
+    const remember = (adapter as unknown as { rememberLoggedEntry(e: unknown, k: string): void }).rememberLoggedEntry.bind(adapter);
+    remember({ ...outgoing(11, 22), fromUser: true }, 'in:11:22');
+    await build;
+    expect(work(11)).toBe(false);
+    expect(work(12)).toBe(true);
+    remember({ ...outgoing(12, 23), fromUser: true }, 'in:12:23');
+    remember(outgoing(12, 24), 'out:12:24');
+    expect(work(12)).toBe(false);
+  });
+
+  it('keeps topics visible when a line in the retained history is unreadable', async () => {
+    setup(fd => fs.writeSync(fd, line(outgoing(2, 9)) + 'broken\n' + line(outgoing(12, 20))));
+    await adapter.buildLatestEntryIndex();
+    expect(work(12)).toBe(false);
+  });
+
   it('answers unknown before the build and the newest entry per topic after it, without reading the log on the request', async () => {
     setup((fd) => {
       fs.writeSync(fd, line({ topicId: 1, messageId: 1, text: 'old one', timestamp: ts(1), fromUser: true }));

@@ -70,6 +70,7 @@ import {
   recordFormatLintIssue,
   recordFormatFallbackPlainRetry,
 } from './telegramFormatMetrics.js';
+import { TelegramHumanHistory } from './TelegramHumanHistory.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { transcribeAudioFile, transcriptionFailureReason } from '../core/VoiceTranscription.js';
 import { stopAutonomousTopic, type AutonomousJournalSeam } from '../core/AutonomousSessions.js';
@@ -1764,6 +1765,35 @@ export class TelegramAdapter implements MessagingAdapter {
    * GET /mobile/conversations scanned the whole 30 MB log once per cold topic). null until built.
    */
   private latestEntryIndex: Map<number, LogEntry> | null = null;
+  // Built in the same pass as previews. A later agent message never cancels a veto.
+  readonly humanTopicHistory: TelegramHumanHistory;
+  private readonly humanTopics = new Set<number>();
+  private readonly ordinaryTopics = new Set<number>();
+  private retainedGroupMessage: number | null = null;
+  private uncertainTopicHistory = false;
+
+  private observeTopicAuthor(id: number, entry: LogEntry): void {
+    if (entry.fromUser === true || entry.provenance === 'user' || entry.via || entry.teamPhone || entry.senderRole)
+      this.humanTopics.add(id);
+    if (entry.fromUser !== false || (entry.provenance !== 'agent' && entry.provenance !== 'automation') || entry.via || entry.forwarded ||
+        entry.senderRole || entry.teamPhone || entry.rowOrigin || entry.answers?.length ||
+        typeof entry.text !== 'string' || !entry.text.trim() || /[?？؟]/u.test(entry.text) ||
+        !Number.isSafeInteger(entry.messageId) || entry.messageId <= id) this.ordinaryTopics.add(id);
+  }
+
+  /** An already observed person is conclusive even if indexing is still underway. */
+  topicHasHuman(id: number): boolean {
+    return this.humanTopics.has(id);
+  }
+
+  /** Forum topic ids are message numbers. A retained message before creation rules out a cut-off prefix. */
+  topicWorkEvidence(id: number, at: string | null): boolean | 'partial-agent' | 'human' {
+    if (this.topicHasHuman(id)) return 'human';
+    if (!this.latestEntryIndex) { void this.buildLatestEntryIndex(); return false; }
+    if (this.uncertainTopicHistory || this.ordinaryTopics.has(id) || !at ||
+        !Number.isFinite(Date.parse(at)) || this.latestEntryIndex.get(id)?.timestamp !== at) return false;
+    return this.retainedGroupMessage !== null && this.retainedGroupMessage < id ? true : 'partial-agent';
+  }
   /** Entries logged while the index was being built; applied over it when the build finishes. */
   private latestEntryPending: Map<number, LogEntry> | null = null;
   private latestEntryBuild: Promise<void> | null = null;
@@ -1837,6 +1867,7 @@ export class TelegramAdapter implements MessagingAdapter {
     }
     this.registryPath = path.join(this.botStateDir, 'topic-session-registry.json');
     this.messageLogPath = path.join(this.botStateDir, 'telegram-messages.jsonl');
+    this.humanTopicHistory = new TelegramHumanHistory(path.join(this.botStateDir, 'telegram-human-topics.json'));
     this.offsetPath = path.join(this.botStateDir, 'telegram-poll-offset.json');
     this.attentionFilePath = path.join(this.botStateDir, 'state', 'attention-items.json');
     this.attentionSuppressedLogPath = path.join(this.botStateDir, 'state', 'attention-suppressed.jsonl');
@@ -5414,6 +5445,7 @@ export class TelegramAdapter implements MessagingAdapter {
           let carry = Buffer.alloc(0);
           for (let pos = 0; pos < size; pos += CHUNK) {
             const { bytesRead } = await handle.read(buf, 0, Math.min(CHUNK, size - pos), pos);
+            if (bytesRead < Math.min(CHUNK, size - pos)) this.uncertainTopicHistory = true;
             if (bytesRead <= 0) break;
             const joined = Buffer.concat([carry, buf.subarray(0, bytesRead)]);
             const nl = joined.lastIndexOf(0x0a);
@@ -5447,10 +5479,15 @@ export class TelegramAdapter implements MessagingAdapter {
       const entry: LogEntry = JSON.parse(line);
       const topicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
       if (typeof topicId === 'number') {
+        this.observeTopicAuthor(topicId, entry);
+        if (this.retainedGroupMessage === null && topicId > 0 && !entry.via && !entry.rowOrigin &&
+            Number.isSafeInteger(entry.messageId) && entry.messageId > topicId) this.retainedGroupMessage = entry.messageId;
         index.set(topicId, entry);
         counts.set(topicId, (counts.get(topicId) ?? 0) + 1);
-      }
-    } catch { /* @silent-fallback-ok — a malformed log line is skipped, as every log reader here does */ }
+      } else if (topicId != null) this.uncertainTopicHistory = true;
+    } catch { /* @silent-fallback-ok — malformed history disables folding without losing readable previews */
+      this.uncertainTopicHistory = true;
+    }
   }
 
   /**
@@ -5879,7 +5916,7 @@ export class TelegramAdapter implements MessagingAdapter {
         ...(entry.rowOrigin ? { rowOrigin: entry.rowOrigin } : {}),
         ...(entry.answers ? { answers: entry.answers } : {}),
       });
-      if (!persisted) return;
+      if (!persisted) { this.uncertainTopicHistory = true; return; }
       this.rememberLoggedEntry(entry, dedupeKey);
       // Also notify the Telegram-specific callback for backward compatibility
       if (this.onMessageLogged) {
@@ -5918,6 +5955,7 @@ export class TelegramAdapter implements MessagingAdapter {
       fs.appendFileSync(this.messageLogPath, JSON.stringify(entry) + '\n');
       this.maybeRotateLog();
     } catch (err) {
+      this.uncertainTopicHistory = true;
       console.error(`[telegram] Failed to append to message log: ${err}`);
       DegradationReporter.getInstance().report({
         feature: 'Telegram.messageLog',
@@ -5993,6 +6031,7 @@ export class TelegramAdapter implements MessagingAdapter {
   private rememberLoggedEntry(entry: LogEntry, dedupeKey: string): void {
     this.loggedMessageKeys.add(dedupeKey);
     if (typeof entry.topicId !== 'number') return;
+    this.observeTopicAuthor(entry.topicId, entry);
     if (this.latestEntryIndex) this.latestEntryIndex.set(entry.topicId, entry);
     else if (this.latestEntryPending) this.latestEntryPending.set(entry.topicId, entry);
     const counts = this.topicRowCounts ?? this.topicRowCountsPending;
