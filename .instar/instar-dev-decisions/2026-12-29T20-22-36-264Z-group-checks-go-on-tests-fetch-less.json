@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-29T20:22:36.264Z",
+  "slug": "group-checks-go-on-tests-fetch-less",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 203,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AutoDispatcher.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/OrgPackUpdater.ts",
+      "src/core/runTimer.ts",
+      "src/email/EmailService.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/GoalRealignment.ts",
+      "src/monitoring/SessionWatchdog.ts"
+    ],
+    "addedLines": 163,
+    "deletedLines": 40
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1ec16e0b0cf17a3da699fd1c43566076fd7110948b88667e974561753560ea94",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections in places that exist; none of them gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T20-22-11-571Z-group-checks-go-on-tests-fetch-less-663a05eb.json",
+      "hash": "8aaea583196133e3aa32a9a142c4faaf1a38cc48",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-checks-go-on-tests-fetch-less.md",
+      "hash": "b8a5fc3fefc5462ab5dd57458ec2d3255f2e45da",
+      "stagedHash": "b8a5fc3fefc5462ab5dd57458ec2d3255f2e45da"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 69
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AutoDispatcher.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "38f57112488904d32a7581c8d0f7a6a4b469b870",
+        "stagedBlob": "ec6818a6597fd6977425ba2b7d53e4455fd409e6"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 54,
+        "deleted": 17,
+        "baseBlob": "9a45475f084b59584ec081e752504377a84276c1",
+        "stagedBlob": "5179ba6f47f020f5fe27cc043e20ad29db3615bb"
+      },
+      {
+        "path": "src/core/OrgPackUpdater.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "bb64d060a07857966e3a559dcfc498733084ead3",
+        "stagedBlob": "eaed08c2dd35859e801af4fc610dc3f2ba0fda4f"
+      },
+      {
+        "path": "src/core/runTimer.ts",
+        "added": 34,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "16fd2f546ebd24b139c4c2f44bb72b2c7d2f7f31"
+      },
+      {
+        "path": "src/email/EmailService.ts",
+        "added": 54,
+        "deleted": 11,
+        "baseBlob": "56172df3347779f00f7141534b8d2cd54c42c3ac",
+        "stagedBlob": "ba3123daabf0fd90db05f3fccee43450dccc035c"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "2fb0da13e5f7de990cc3ddf4a6861fba6e43fa9b",
+        "stagedBlob": "ae7b963765515893faa285103eb99b7bf9de3d25"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c6a5b370c2999014d52d135c052a3f7ebccb244c",
+        "stagedBlob": "37cc0095f50de5255b740bda23bcf6fc8ccf5664"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "e90d581c413c227dfc96d704bc24887616350881",
+        "stagedBlob": "c9c3d876cfbcb9e34e6e47c4242e5a100ab372db"
+      },
+      {
+        "path": "src/monitoring/GoalRealignment.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "5241465358475942d8e07c1ce0993371aa5d7b3c",
+        "stagedBlob": "ced0a1c996f8a2fc0636f542a225fb6c19faec59"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "f9f1ddedf88ae2842a9387302a54b48ddc00cb7e",
+        "stagedBlob": "889b53002e2f1504af81b184f36ea51e1cadffb6"
+      }
+    ]
+  }
+}

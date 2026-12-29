@@ -13,6 +13,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { runTimer } from './runTimer.js';
 import crypto from 'node:crypto';
 import { INDEPENDENCE_TO_PROFILE, validateBundle, type OrgBundle } from './OrgPack.js';
 import { OrgPackStore, type ApplyEffects } from './OrgPackStore.js';
@@ -75,9 +76,9 @@ export class OrgPackUpdater {
   }
 
   start(): void {
-    void this.tick();
+    runTimer('OrgPackUpdater.tick', () => this.tick());
     // Check hourly whether a check is due; the due time itself carries the daily cadence and jitter.
-    this.timer = setInterval(() => { void this.tick(); }, 60 * 60_000);
+    this.timer = setInterval(() => runTimer('OrgPackUpdater.tick', () => this.tick()), 60 * 60_000);
     this.timer.unref?.();
   }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }

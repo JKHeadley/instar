@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-checks-go-on-tests-fetch-less",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T20:22:11.571Z",
+  "artifactPath": "upgrades/side-effects/group-checks-go-on-tests-fetch-less.md",
+  "artifactSha256": "e182f979bfa1b0ae40d0b8dd0a6db3ac202703a5b5833f79a15a418fbffae19c",
+  "coveredFiles": [
+    "site/src/content/docs/architecture/under-the-hood.md",
+    "src/core/AutoDispatcher.ts",
+    "src/core/AutoUpdater.ts",
+    "src/core/OrgPackUpdater.ts",
+    "src/core/runTimer.ts",
+    "src/email/EmailService.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/monitoring/GoalRealignment.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/setup/browserLane.ts",
+    "tests/unit/runTimer.test.ts",
+    "tests/unit/test-chrome-mock-keychain.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections in places that exist; none of them gains authority.",
+  "eli16Path": "upgrades/side-effects/checks-go-on-tests-fetch-less.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-checks-go-on-tests-fetch-less.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1ec16e0b0cf17a3da699fd1c43566076fd7110948b88667e974561753560ea94",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T20:22:12.236Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

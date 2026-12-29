@@ -18,6 +18,7 @@ import { promisify } from 'node:util';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runTimer } from '../core/runTimer.js';
 import { CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
 import crypto from 'node:crypto';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
@@ -1008,8 +1009,8 @@ export class SessionWatchdog extends EventEmitter {
   start(): void {
     if (this.interval) return;
     console.log(`[Watchdog] Starting (poll: ${this.pollIntervalMs / 1000}s, threshold: ${this.stuckThresholdMs / 1000}s)`);
-    this.interval = setInterval(() => this.poll(), this.pollIntervalMs);
-    setTimeout(() => this.poll(), 5000);
+    this.interval = setInterval(() => runTimer('SessionWatchdog.poll', () => this.poll()), this.pollIntervalMs);
+    setTimeout(() => runTimer('SessionWatchdog.poll', () => this.poll()), 5000);
     const runProvenanceCanary = () => {
       const canary = this.frameworkProvenance.runCanary();
       if (canary.alert) {

@@ -50,17 +50,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll } from 'vitest';
+import { PASSKEY_SESSION_CHROME_ARGS } from '../../src/core/PasskeyBrowserPolicy.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const OP = 'tests/setup/browserLane.ts';
+
+// Chrome uses the last feature list. Test arguments follow the passkey policy
+// in pipe launches, so carry its exclusions into the shared test list.
+const passkeyExclusions = PASSKEY_SESSION_CHROME_ARGS.find(arg => arg.startsWith('--disable-features='));
 
 /**
  * Switches every test-launched Chrome gets, so it never touches the macOS system keychain.
  * On 10 Dec 2026 a headless test Chrome found no keychain under the run's temporary home and
  * macOS put a "Keychain Not Found" dialog (with "Reset To Defaults") in front of the person
  * at the Laptop. The same pair puppeteer and playwright pass by default.
+ * The last two switches keep fresh test profiles from fetching Chrome's optimization model.
  */
-export const TEST_CHROME_ARGS: readonly string[] = Object.freeze(['--use-mock-keychain', '--password-store=basic']);
+export const TEST_CHROME_ARGS: readonly string[] = Object.freeze(['--use-mock-keychain', '--password-store=basic',
+  '--disable-background-networking', passkeyExclusions ? passkeyExclusions + ',OptimizationHints' : '--disable-features=OptimizationHints']);
 
 /** How long a file waits for another file's Chrome to finish before failing. */
 export const BROWSER_LANE_WAIT_MS = 15 * 60_000;
