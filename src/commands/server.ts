@@ -7483,9 +7483,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     let escrowEnabled = false;
     let observedEnabled = false;
     let identityMutationCoherenceAllowed = true;
-    let startIdentityReannounceRuntime: (() => Promise<void>) | undefined;
+    let startIdentityReannounceRuntime: ((over?: () => boolean) => Promise<void>) | undefined;
     let bindIdentityRecoveryRuntime: (() => void) | undefined;
-    let onIdentityActivationAllowed: (() => Promise<void>) | undefined;
+    // `over`: only a presence round passes it. Once that round was given up, a late step commits nothing.
+    let onIdentityActivationAllowed: ((over?: () => boolean) => Promise<void>) | undefined;
     let liveTailBuffer: LiveTailBuffer | undefined;
     let liveTailSendTransport: HttpLiveTailTransport | undefined;
     let handoffWireTransport: HandoffWireTransport | undefined;
@@ -30765,7 +30766,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // every other machine pulls it over incumbent machine-auth, encrypted
         // to its registered X25519 key. This avoids independently minting
         // divergent "shared" tokens during a rolling update.
-        const tryEstablishIdentityRecoveryBearer = async (): Promise<boolean> => {
+        const tryEstablishIdentityRecoveryBearer = async (over?: () => boolean): Promise<boolean> => {
           const configuredToken = config.multiMachine?.identityReannounce?.sharedBearerToken;
           const registry = meshIdMgr.loadRegistry();
           const activeIds = Object.entries(registry.machines ?? {})
@@ -30825,7 +30826,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   responderSigningPublicKeyPem: rootPublicKey,
                   recipientEncryptionPrivateKey: createPrivateKey(meshIdMgr.loadEncryptionKey()),
                 });
-                if (!candidate) return false;
+                if (!candidate || over?.()) return false;
                 if (!identityRecoveryBearerAuthority.confirm(channelRoot, candidate)) return false;
                 const authority = identityRecoveryBearerAuthority.snapshot();
                 identityRecoveryBearerToken = authority.token;
@@ -30833,6 +30834,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               } catch { /* @silent-fallback-ok — upgraded canonical peer may not be up yet; remain dark, never mint a competing token */ }
             }
           }
+          if (over?.()) return false;
           if (identityRecoveryBearerToken && identityRecoveryBearerToken !== configuredToken) {
             liveConfig.set('multiMachine.identityReannounce.sharedBearerToken', identityRecoveryBearerToken);
             const multiMachineConfig = (config.multiMachine ??= {} as NonNullable<typeof config.multiMachine>);
@@ -30847,11 +30849,12 @@ export async function startServer(options: StartOptions): Promise<void> {
           && identityMutationCoherenceAllowed) await tryEstablishIdentityRecoveryBearer();
 
         let recoveryEscrowInitialized = false;
-        const initializeMachineRecoveryEscrow = async (): Promise<void> => {
+        const initializeMachineRecoveryEscrow = async (over?: () => boolean): Promise<void> => {
           if (recoveryEscrowInitialized || !escrowEnabled
             || config.multiMachine?.recoveryKeyEscrow?.dryRun !== false) return;
           if (!machineRecoveryKey) {
             const secretStoreMod = await import('../core/SecretStore.js');
+            if (recoveryEscrowInitialized || over?.()) return;
             const recoverySecretStore = new secretStoreMod.SecretStore({
               stateDir: config.stateDir,
               forceFileKey: config.secrets?.forceFileKey,
@@ -30913,9 +30916,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           });
         }
 
-        startIdentityReannounceRuntime = async () => {
+        startIdentityReannounceRuntime = async (over) => {
           const own = meshIdMgr.loadIdentity();
           const claimantMod = await import('../core/IdentityReannounceClaimant.js');
+          if (over?.()) return;
           // A persisted bearer is loaded before root re-confirmation ONLY as a
           // carrier for an automatic-recovery claim whose escrow matches the
           // identity's pinned root. The helper returns null for every ordinary
@@ -37025,17 +37029,18 @@ export async function startServer(options: StartOptions): Promise<void> {
               return url ? peerPresencePuller.pullKindFrom(sender, url, 'topic-placement') : false;
             };
           }
-          let identityActivationInFlight: Promise<void> | null = null;
+          const runIdentityActivationRound = activationGateMod.createActivationRounds();
           let identityActivationHeldText = '';
           const reconcileIdentityActivation = (): Promise<void> => {
-            if (identityActivationInFlight) return identityActivationInFlight;
-            identityActivationInFlight = (async () => {
+            return runIdentityActivationRound(async (round) => {
+              round.step('presence');
               if (!liveIdentityMutationRequested) {
-                await peerPresencePuller.pullOnce();
+                await peerPresencePuller.pullOnce(round);
                 return;
               }
               const activation = await activationGateMod.activateMachineIdentityAfterAuthenticatedPull({
-                pullAuthenticatedPresence: () => peerPresencePuller.pullOnce(),
+                // The verdict and its saved proof come after this: a round that was given up stops here.
+                pullAuthenticatedPresence: async () => { await peerPresencePuller.pullOnce(round); round.step('verdict'); },
                 selfMachineId: meshSelfId,
                 capacities: () => machinePoolRegistry?.getCapacities() ?? [],
                 localModes: localIdentityModes,
@@ -37051,15 +37056,19 @@ export async function startServer(options: StartOptions): Promise<void> {
                 return;
               }
               identityActivationHeldText = '';
-              await initializeMachineRecoveryEscrow();
+              round.step('recovery-escrow');
+              await initializeMachineRecoveryEscrow(round.over);
               if (reannounceEnabled && config.multiMachine?.identityReannounce?.dryRun === false) {
-                await tryEstablishIdentityRecoveryBearer();
-                await startIdentityReannounceRuntime?.();
+                round.step('recovery-bearer');
+                await tryEstablishIdentityRecoveryBearer(round.over);
+                round.step('reannounce');
+                await startIdentityReannounceRuntime?.(round.over);
+                round.step('reannounce-bind');
                 bindIdentityRecoveryRuntime?.();
               }
-              await onIdentityActivationAllowed?.();
-            })().finally(() => { identityActivationInFlight = null; });
-            return identityActivationInFlight;
+              round.step('propagation');
+              await onIdentityActivationAllowed?.(round.over);
+            });
           };
           const activationFailedLater = (err: unknown): void => {
             console.warn(`[identity-recovery] periodic activation reconciliation failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -40211,8 +40220,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           console.warn(`[identity-recovery-root] boot propagation failed: ${err instanceof Error ? err.message : String(err)}`);
         });
       }
-      onIdentityActivationAllowed = async () => {
+      onIdentityActivationAllowed = async (over) => {
         await identityAckPropagation?.tick();
+        if (over?.()) return;
         await reconcileIdentityRootPropagation();
       };
     } else {

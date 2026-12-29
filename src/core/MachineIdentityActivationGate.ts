@@ -169,3 +169,51 @@ export function waitForActivationAtStart(
     );
   });
 }
+
+/** The longest one round of hearing the other machines may take. */
+export const ACTIVATION_ROUND_LIMIT_MS = 120_000;
+
+/** One round: it names what it is doing, and learns when its time is over. */
+export interface ActivationRound {
+  /** True once the round was given up: it must change nothing any more. */
+  over: () => boolean;
+  /** What is being waited for now, per machine. For the log line only. */
+  waiting: Map<string, string>;
+  /** Names the next step. Throws in a round that was given up, so that its late end does nothing more. */
+  step: (name: string) => void;
+}
+
+/**
+ * Runs one round at a time, and none for ever: after `limitMs` the round fails with one error that names the step and
+ * the machines it was waiting for, and the next call starts a new one. A call during a round waits for that round; its
+ * error goes only to the caller that started it.
+ */
+export function createActivationRounds(limitMs: number = ACTIVATION_ROUND_LIMIT_MS): (run: (round: ActivationRound) => Promise<void>) => Promise<void> {
+  let current: Promise<void> | null = null;
+  return (run) => {
+    if (current) return current.catch(() => { /* @silent-fallback-ok — the caller that started the round reports it */ });
+    let over = false;
+    let at = 'start';
+    const waiting = new Map<string, string>();
+    const round: ActivationRound = {
+      over: () => over,
+      waiting,
+      step: (name) => {
+        if (over) throw new Error(`a round that was given up ended late, before: ${name}`);
+        at = name;
+      },
+    };
+    const mine = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        over = true;
+        const forWhom = [...waiting].map(([machineId, what]) => `${machineId} (${what})`).join(', ');
+        reject(new Error(`round given up after ${limitMs / 1000} s at step ${at}${forWhom ? `, still waiting for ${forWhom}` : ''}`));
+      }, limitMs);
+      timer.unref?.();
+      // After the limit both calls do nothing: a promise settles once.
+      run(round).then(() => { clearTimeout(timer); resolve(); }, (err: unknown) => { clearTimeout(timer); reject(err); });
+    }).finally(() => { if (current === mine) current = null; });
+    current = mine;
+    return mine;
+  };
+}
