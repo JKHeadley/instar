@@ -1,7 +1,7 @@
 /**
  * Project Momentum spend blocks (docs/specs/project-momentum-registry-additions.md §1 `momentum-spend`, §4.2).
  *
- * Spend is reserved in fenced 10-cent blocks before the calls that use it:
+ * Spend is reserved in fenced blocks of up to 10 cents before the calls that use it:
  * - A block is written as a `momentum-spend` record, and a call may use it only once the write
  *   is accepted by the journal (`emitted`). Any other outcome means no spend.
  * - A block is settled (its used amount written) when it runs out, or at the end of the pass.
@@ -105,30 +105,41 @@ export class MomentumSpendLedger {
     if (cur && cur.remaining >= cents) return true;
     if (cur) this.settle(component);
     const spent = this.spent.get(component) ?? 0;
-    if (spent + this.blockCents > this.d.capCents(component)) return false;
+    const reservedCents = Math.min(this.blockCents, this.d.capCents(component) - spent);
+    if (!Number.isFinite(reservedCents) || reservedCents < cents) return false;
     const day = this.day as string;
-    const body: SpendBlockBody = { day, blockId: crypto.randomUUID(), holder: this.d.holder, component, reservedCents: this.blockCents, usedCents: null, settled: false };
+    const body: SpendBlockBody = { day, blockId: crypto.randomUUID(), holder: this.d.holder, component, reservedCents, usedCents: null, settled: false };
     let outcome = 'error';
     try { outcome = this.d.emit(spendRecordKey(day, body.blockId), body).outcome; } catch (err) {
       momentumDegradationReporter.report({ feature: 'ProjectMomentum.spend.reserve', primary: 'Write a spend-block reservation to the momentum journal', fallback: 'Refuse the reservation', reason: `spend-block write threw: ${err instanceof Error ? err.message : String(err)}`, impact: 'The judge call that needed this budget is skipped (no-spend-block) until a reservation can be written.' });
       outcome = 'error';
     }
     if (outcome !== 'emitted') return false;
-    this.spent.set(component, spent + this.blockCents);
-    this.open.set(component, { body, remaining: this.blockCents });
+    this.spent.set(component, spent + reservedCents);
+    this.open.set(component, { body, remaining: reservedCents });
     return true;
   }
 
+  /** A failed journal write or incomplete read is not evidence of an exhausted allowance. */
+  nextAllowanceAt(component: MomentumSpendComponent, cents: number): string | undefined {
+    const now = this.now();
+    if (this.day !== spendDay(now) || this.d.capCents(component) - (this.spent.get(component) ?? 0) >= cents) return undefined;
+    return new Date(Date.parse(this.day + 'T00:00:00Z') + 86_400_000).toISOString();
+  }
+
+  /** Capture this before awaiting the provider. A late answer cannot debit a replacement block. */
+  blockId(component: MomentumSpendComponent): string | undefined { return this.open.get(component)?.body.blockId; }
+
   /** Record a call's cost against the open block. Call only after reserve() returned true. */
-  charge(component: MomentumSpendComponent, cents: number): void {
+  charge(component: MomentumSpendComponent, cents: number, blockId?: string): void {
     const cur = this.open.get(component);
-    if (cur) cur.remaining = Math.max(0, cur.remaining - Math.max(0, cents));
+    if (cur && (blockId === undefined || cur.body.blockId === blockId)) cur.remaining = Math.max(0, cur.remaining - Math.max(0, cents));
   }
 
   /** Settle a component's open block: write what was used, and count only that as spent. */
-  settle(component: MomentumSpendComponent): void {
+  settle(component: MomentumSpendComponent, blockId?: string): void {
     const cur = this.open.get(component);
-    if (!cur) return;
+    if (!cur || (blockId !== undefined && cur.body.blockId !== blockId)) return;
     this.open.delete(component);
     const used = cur.body.reservedCents - cur.remaining;
     const body: SpendBlockBody = { ...cur.body, usedCents: used, settled: true };

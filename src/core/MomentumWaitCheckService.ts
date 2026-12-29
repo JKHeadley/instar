@@ -14,6 +14,7 @@
  * That is the project's own audience. Any other reference is couldn't-check, because no
  * project-audience check exists for foreign conversations.
  */
+import { createHash } from 'node:crypto';
 import { SessionWaits } from './SessionWaits.js';
 import { runWaitCheckPass, newWaitCheckState, sourceId, type EvidenceReaders, type WaitCheckOutcome, type SourceReading } from './MomentumWaitCheck.js';
 import { foldProjectMomentum } from './ProjectMomentumFold.js';
@@ -40,7 +41,7 @@ export interface MomentumWaitCheckServiceDeps {
   /** The metered small-model call (Momentum's own LlmQueue component), or null when unavailable. */
   smallModel: ((prompt: string) => Promise<string>) | null;
   /** Fenced spend blocks (§4.2). A call runs only after its block is durable; no ledger means no small-model calls. */
-  spend: Pick<MomentumSpendLedger, 'reserve' | 'charge' | 'settleAll' | 'reset'> | null;
+  spend: Pick<MomentumSpendLedger, 'reserve' | 'charge' | 'settle' | 'reset'> & Partial<Pick<MomentumSpendLedger, 'blockId'>> | null;
   cfg?: WaitCheckConfig;
   maxSourcesPerPass?: number;
   now?: () => number;
@@ -97,7 +98,7 @@ export class MomentumWaitCheckService {
   getStatus(): MomentumWaitCheckStatus { return this.status; }
 
   /** What the judge is shown for each piece of a wait's evidence: the last state read, and whether it changed in the last pass. */
-  evidenceFor(conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>): Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean; readAttempted: boolean }> {
+  evidenceFor(conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>): Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean; fingerprint?: string; readAttempted: boolean }> {
     const passAt = this.status.lastPassAt;
     return evidence.map((e) => {
       const id = sourceId(e as never, conversationKey);
@@ -106,7 +107,7 @@ export class MomentumWaitCheckService {
       // never read is "not looked at yet", never "unreadable" (§5: the floor applies only to a read that failed).
       const src = this.state.sources.get(id);
       const readAttempted = !!s || (!!src && src.lastReadAt !== null);
-      return { type: e.type, ref: e.ref, state: s?.state ?? null, changedSinceLastLook: !!s && s.changedAt !== null && s.changedAt === passAt, readAttempted };
+      return { type: e.type, ref: e.ref, state: s?.state ?? null, fingerprint: this.state.fingerprints.get(id), changedSinceLastLook: !!s && s.changedAt !== null && s.changedAt === passAt, readAttempted };
     });
   }
 
@@ -156,12 +157,13 @@ export class MomentumWaitCheckService {
         }) : view.waits;
         return { conversationKey: key, waits, ownerPaused: paused };
       });
-      const readers: EvidenceReaders = { deterministic: this.d.deterministicReaders, smallModel: (input) => this.readMessageRef(input.ref, input.conversationKey) };
+      let readerBlock: string | undefined;
+      const readers: EvidenceReaders = { deterministic: this.d.deterministicReaders, smallModel: (input) => this.readMessageRef(input.ref, input.conversationKey, input.lastFingerprint, (id) => { readerBlock = id; }) };
       let passResult: Awaited<ReturnType<typeof runWaitCheckPass>>;
       try {
         passResult = await runWaitCheckPass({ projects, readers, state: this.state, now, cfg: this.d.cfg, maxSources: this.d.maxSourcesPerPass ?? 50 });
       } finally {
-        this.d.spend?.settleAll(); // settle open blocks at the end of every pass
+        if (readerBlock || !this.d.spend?.blockId) this.d.spend?.settle('momentum-wait-check', readerBlock);
       }
       const { outcomes, outageNotes } = passResult;
       // s12 §5: only the lease holder probes, and it records what each read showed, per wait lineage.
@@ -206,7 +208,7 @@ export class MomentumWaitCheckService {
     }
   }
 
-  private async readMessageRef(ref: string, conversationKey: string): Promise<SourceReading> {
+  private async readMessageRef(ref: string, conversationKey: string, previous: string | null, reserved: (id: string | undefined) => void): Promise<SourceReading> {
     const m = MSG_REF_RE.exec(ref);
     const objective = this.refObjective.get(`${conversationKey}\u0000${ref}`);
     if (!m || objective === undefined) return { ok: false, reason: 'bad-ref' };
@@ -214,16 +216,21 @@ export class MomentumWaitCheckService {
     const thread = this.d.readTelegramThread(Number(m[1]), Number(m[2]));
     if (!thread || thread.length === 0) return { ok: false, reason: 'message-not-found' };
     if (!this.d.smallModel) return { ok: false, reason: 'no-small-model' };
-    if (!this.d.spend || !this.d.spend.reserve('momentum-wait-check', WAIT_CHECK_CALL_CENTS)) return { ok: false, reason: 'no-spend-block' };
     const evidence = { messages: thread.map((x) => ({ author: x.fromUser ? 'person' : 'agent', at: x.timestamp, text: x.text })) };
+    const fingerprint = createHash('sha256').update(JSON.stringify([objective, fingerprintOf(evidence)])).digest('hex');
+    if (previous === fingerprint) return { ok: true, fingerprint, state: 'still-waiting' };
+    if (previous === fingerprint + ':resolved') return { ok: true, fingerprint: previous, state: 'resolved', terminal: true };
+    if (!this.d.spend || !this.d.spend.reserve('momentum-wait-check', WAIT_CHECK_CALL_CENTS)) return { ok: false, reason: 'no-spend-block' };
+    const block = this.d.spend.blockId?.('momentum-wait-check');
+    reserved(block);
     const { prompt } = buildChangePrompt(objective, evidence);
     try {
       const raw = await this.d.smallModel(prompt);
-      this.d.spend.charge('momentum-wait-check', WAIT_CHECK_CALL_CENTS);
-      return parseChangeAnswer(raw, fingerprintOf(evidence));
+      this.d.spend.charge('momentum-wait-check', WAIT_CHECK_CALL_CENTS, block);
+      return parseChangeAnswer(raw, fingerprint);
     } catch (e) {
       // A call the queue refused never ran and costs nothing; any other failure may have cost something, so count it.
-      if (!(e instanceof LlmQueueAdmissionError)) this.d.spend.charge('momentum-wait-check', WAIT_CHECK_CALL_CENTS);
+      if (!(e instanceof LlmQueueAdmissionError)) this.d.spend.charge('momentum-wait-check', WAIT_CHECK_CALL_CENTS, block);
       return { ok: false, reason: 'small-model-failed' }; // admission refusals and provider errors are couldn't-check
     }
   }

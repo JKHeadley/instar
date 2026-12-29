@@ -26,7 +26,7 @@ function deps(over: Partial<MomentumWaitCheckServiceDeps> = {}): MomentumWaitChe
     deterministicReaders: { pr: async () => ({ ok: true, fingerprint: 'open', state: 'open' }) },
     readTelegramThread: () => [{ text: 'we will reply soon', fromUser: false, timestamp: '2026-11-29T00:00:00Z' }],
     smallModel: async () => '{"answer":"still-waiting","why":"no reply yet"}',
-    spend: { reserve: () => true, charge: () => {}, settleAll: () => {}, reset: () => {} },
+    spend: { reserve: () => true, charge: () => {}, ...{ settleAll: () => {} }, settle: () => {}, reset: () => {} },
     now: () => NOW,
     ...over,
   };
@@ -113,7 +113,7 @@ describe('MomentumWaitCheckService', () => {
     const s = await new MomentumWaitCheckService(deps({
       readUnion: () => ({ complete: true, entries: [waitRec([{ type: 'message-ref', ref: 'telegram:150870/42' }])] }),
       smallModel: async () => { called = true; return '{"answer":"still-waiting","why":"x"}'; },
-      spend: { reserve: () => false, charge: () => {}, settleAll: () => { settled += 1; }, reset: () => {} },
+      spend: { reserve: () => false, charge: () => {}, ...{ settleAll: () => { settled += 1; } }, settle: () => { settled += 1; }, reset: () => {} },
     })).tick();
     expect(called).toBe(false);
     expect(s.outcomes[0].couldNotCheck).toEqual(['telegram:150870|message-ref:telegram:150870/42']);
@@ -123,7 +123,7 @@ describe('MomentumWaitCheckService', () => {
   it('charges a call that ran, not one the queue refused', async () => {
     const { LlmQueueAdmissionError } = await import('../../src/monitoring/LlmQueue.js');
     const charges: number[] = [];
-    const spend = { reserve: () => true, charge: (_c: string, n: number) => { charges.push(n); }, settleAll: () => {}, reset: () => {} };
+    const spend = { reserve: () => true, charge: (_c: string, n: number) => { charges.push(n); }, ...{ settleAll: () => {} }, settle: () => {}, reset: () => {} };
     const entries = [waitRec([{ type: 'message-ref', ref: 'telegram:150870/42' }])];
     await new MomentumWaitCheckService(deps({ readUnion: () => ({ complete: true, entries }), spend: spend as never })).tick();
     await new MomentumWaitCheckService(deps({ readUnion: () => ({ complete: true, entries }), spend: spend as never, smallModel: async () => { throw new LlmQueueAdmissionError('component-budget', 'x'); } })).tick();
@@ -376,4 +376,25 @@ describe('ordinary session waits', () => {
       expect(w.lines).toEqual(told ? [] : ['The result for order ' + orderId + ' is ' + state + '.']);
     }
   });
+});
+
+it('leaves a judge reservation open while checking the same exchange twice', async () => {
+  const { MomentumSpendLedger } = await import('../../src/core/MomentumSpendLedger.js');
+  let now = NOW;
+  const spend = new MomentumSpendLedger({ holder: 'reader', readUnion: () => ({ complete: true, entries: [] }), emit: () => ({ outcome: 'emitted' }), capCents: () => 120, now: () => now });
+  spend.reserve('momentum-judge', 3);
+  let calls = 0;
+  const svc = new MomentumWaitCheckService(deps({
+    spend, now: () => now,
+    readUnion: () => ({ complete: true, entries: [waitRec([{ type: 'message-ref', ref: `${KEY}/42` }])] }),
+    smallModel: async () => { calls++; return '{"answer":"still-waiting"}'; },
+  }));
+  await svc.tick();
+  spend.charge('momentum-judge', 3);
+  spend.settle('momentum-judge');
+  expect(spend.spentToday('momentum-judge')).toBe(3);
+  now += 3_600_000;
+  await svc.tick();
+  expect(calls).toBe(1);
+  expect(spend.spentToday('momentum-wait-check')).toBe(0.25);
 });

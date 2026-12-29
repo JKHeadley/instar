@@ -1619,6 +1619,7 @@ let _transcriptCheckpointSource: { state(sessionId: string): { seq: number; toOf
 let _projectMomentumFreshAt: ((key: string) => number | null) | null = null;
 /** Project Momentum S12 (docs/specs/project-momentum-s12-states.md §1, §7): the wait facet and the repeat-wake floor the Chief of Staff loop reads. */
 let _projectMomentumFacet: ((key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null) | null = null;
+let _dashboardPacing: (() => import('../core/ChiefOfStaffLoop.js').MomentumPacingInput) | null = null;
 let _projectMomentumPacing: ((key: string) => import('../core/ChiefOfStaffLoop.js').MomentumEnrollment) | null = null;
 /** Project Momentum S12b (§2b Admission): does a project have a Momentum owner wait (its legacy wait card closes once)? */
 let _projectMomentumOwnerWait: ((key: string) => boolean) | null = null;
@@ -34187,11 +34188,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const owner = topic === null ? null : sessionOwnershipRegistry?.ownerOf(String(topic)) ?? null;
                   return owner === null ? null : owner === meshSelfId; // null: nobody is known to own it
                 },
-                dashboardMomentumPacing: () => dashboardMomentumEnabled() ? {
-                  repeatWakeFloorHours: liveConfig.get<unknown>('projectMomentum.repeatWakeFloorHours', undefined),
-                  floorWakesPerWeek: liveConfig.get<unknown>('projectMomentum.floorWakesPerWeek', undefined),
-                  fixWakesPerWeek: liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined),
-                } : null,
+                dashboardMomentumPacing: () => liveConfig.get<boolean>('projectMomentum.enabled', false)
+                  ? _dashboardPacing?.() ?? 'unknown' : null,
+                dashboardMachines: () => _meshSelfId ? _listPoolMachines?.() : undefined,
                 momentumPacing: (k) => _projectMomentumPacing ? _projectMomentumPacing(k) : liveConfig.get<boolean>('projectMomentum.enabled', false) ? 'unknown' : null,
                 // This machine's log can miss messages of a conversation another machine serves: then not known.
                 lastMessageAt: (key) => {
@@ -39830,7 +39829,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
       // Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md): the session-layer handles; dark behind the switch and the S10 gate.
       s10Server: _pmS10Server,
-      onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; _projectMomentumOwnerWait = pm.ownerWait; }, deps: {
+      onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; _dashboardPacing = pm.pacingSettings; _projectMomentumOwnerWait = pm.ownerWait; }, deps: {
         sessionWorkState: (tmux: string) => sessionManager.checkSessionWorkState(tmux),
         config, liveConfig, holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop,
         publishedDocument: (key, id, minimum) => server.publishedProjectDocument(key, id, minimum),

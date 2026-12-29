@@ -17,6 +17,7 @@
  * In this slice the records are signals. Acting on them (waking, ending, marking done in the view
  * consumers read) is S6's.
  */
+import { createHash } from 'node:crypto';
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
 import { foldProjectMomentum } from './ProjectMomentumFold.js';
 import { completeMetricRule, buildWaitJudgmentPrompt, parseWaitJudgment, buildAcceptCheckPrompt, parseAcceptCheck, buildDoneJudgmentPrompt, parseDoneJudgment, buildDropJudgmentPrompt, neutralWaitLine, type Disposition } from './MomentumJudgment.js';
@@ -55,11 +56,11 @@ export interface MomentumJudgeServiceDeps {
   /** The latest wait-check pass, or null. */
   lastPass: () => { outcomes: WaitCheckOutcome[]; lastPassComplete: boolean | null; lastPassAt: number | null } | null;
   /** Server-resolved evidence states for a wait, keyed by source id. */
-  evidenceFor: (conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>) => Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean; readAttempted?: boolean }>;
+  evidenceFor: (conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>) => Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean; fingerprint?: string; readAttempted?: boolean }>;
   judge: ((prompt: string, kind: 'wait' | 'accept' | 'done' | 'drop' | 'probe') => Promise<string>) | null;
   /** A verdict released a node (§4.3): the project is re-assessed, and woken through the normal path if it then stalls. */
   onNodeReleased?: (conversationKey: string, candidates: string[]) => void;
-  spend: Pick<MomentumSpendLedger, 'reserve' | 'charge'> | null;
+  spend: Pick<MomentumSpendLedger, 'reserve' | 'charge'> & Partial<Pick<MomentumSpendLedger, 'blockId' | 'settle' | 'nextAllowanceAt'>> | null;
   write: (r: JudgeRecord) => { outcome: string };
   tripwire: () => TripwireState;
   outageSnapshot: OutageSnapshot | null;
@@ -106,7 +107,7 @@ export interface MomentumJudgeServiceDeps {
   metricEvidence?: (n: { conversationKey: string; nodeId: string; spec: string }) => string | null;
 }
 
-export interface JudgePassResult { judged: number; couldNotCheck: number; skipped: Array<{ what: string; why: string }>; outage: OutageSnapshot }
+export interface JudgePassResult { judged: number; couldNotCheck: number; skipped: Array<{ what: string; why: string; nextLookAt?: string }>; outage: OutageSnapshot }
 
 /** The latest persisted judge-outage state in the union, so an outage survives a restart or lease move. */
 /** The newest persisted judge-outage state and when it was written (ms). */
@@ -161,14 +162,18 @@ export function checkResultsFor(entries: ReadonlyArray<{ data: Record<string, un
 }
 
 /** The judge's rulings for one node and acceptance hash, of one kind, oldest first. `couldnt-check` rulings carry a retry time. */
-function rulingsFor(entries: ReadonlyArray<{ data: Record<string, unknown> }>, conversationKey: string, nodeId: string, hash: string, kind: 'accept-check' | 'done' | 'drop'): Array<{ verdict: string; at: number; retryAfter: number | null }> {
-  const out: Array<{ verdict: string; at: number; retryAfter: number | null }> = [];
+function evidenceDigest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function rulingsFor(entries: ReadonlyArray<{ data: Record<string, unknown> }>, conversationKey: string, nodeId: string, hash: string, kind: 'accept-check' | 'done' | 'drop'): Array<{ verdict: string; at: number; retryAfter: number | null; evidenceFingerprint?: string }> {
+  const out: Array<{ verdict: string; at: number; retryAfter: number | null; evidenceFingerprint?: string }> = [];
   for (const e of entries) {
     const d = e.data as { recordType?: string; conversationKey?: string; writerRole?: string; body?: Record<string, unknown>; hlc?: { physical?: number } };
     if (d.recordType !== 'done-judgment' || d.conversationKey !== conversationKey || d.writerRole !== 'judge') continue;
     if (d.body?.kind !== kind || d.body?.nodeId !== nodeId || d.body?.acceptanceHash !== hash) continue;
     const r = typeof d.body.retryAfter === 'string' ? Date.parse(d.body.retryAfter) : NaN;
-    out.push({ verdict: String(d.body.verdict), at: d.hlc?.physical ?? 0, retryAfter: Number.isFinite(r) ? r : null });
+    out.push({ evidenceFingerprint: typeof d.body.evidenceFingerprint === 'string' ? d.body.evidenceFingerprint : undefined, verdict: String(d.body.verdict), at: d.hlc?.physical ?? 0, retryAfter: Number.isFinite(r) ? r : null });
   }
   return out.sort((a, b) => a.at - b.at);
 }
@@ -266,39 +271,55 @@ export class MomentumJudgeService {
   async probe(): Promise<void> {
     if (!this.d.judge) return;
     if (!this.d.spend || !this.d.spend.reserve('momentum-judge', 1)) { this.note('admission-refused', true); return; }
+    const block = this.d.spend.blockId?.('momentum-judge');
     try {
-      await this.d.judge(JUDGE_PROBE_PROMPT, 'probe');
-      this.d.spend.charge('momentum-judge', 1);
-      this.note('answered', true);
-    } catch (e) {
-      const o = classifyJudgeError(e);
-      if (o !== 'admission-refused') this.d.spend.charge('momentum-judge', 1);
-      this.note(o, true);
+      let outcome: Parameters<MomentumOutageRecorder['record']>[0] = 'answered';
+      try {
+        await this.d.judge(JUDGE_PROBE_PROMPT, 'probe');
+      } catch (e) {
+        outcome = classifyJudgeError(e);
+      }
+      if (outcome !== 'admission-refused') this.d.spend.charge('momentum-judge', 1, block);
+      this.note(outcome, true);
+    } finally {
+      this.d.spend.settle?.('momentum-judge', block);
     }
   }
 
   /** One judge call through the spend ledger and the outage recorder. While an outage is open only the probe calls. */
-  private async ask(prompt: string, kind: 'wait' | 'accept' | 'done' | 'drop', maxCents: number): Promise<AskResult> {
+  private async ask(pass: { block?: string }, prompt: string, kind: 'wait' | 'accept' | 'done' | 'drop', maxCents: number): Promise<AskResult> {
     if (!this.d.judge || !this.d.spend) return { kind: 'skipped', why: 'no-judge' };
     if (this.outage.isOpen()) return { kind: 'skipped', why: 'outage-open' };
     if (this.calls >= (this.d.maxCallsPerPass ?? 20)) return { kind: 'skipped', why: 'pass-call-cap' };
     if (!this.d.spend.reserve('momentum-judge', maxCents)) return { kind: 'skipped', why: 'no-spend-block' }; // never an outage
+    const block = this.d.spend.blockId?.('momentum-judge');
+    pass.block = block;
     this.calls += 1;
+    let raw: string;
     try {
-      const raw = await this.d.judge(prompt, kind);
-      this.d.spend.charge('momentum-judge', maxCents);
-      this.note('answered');
-      return { kind: 'answer', raw };
+      raw = await this.d.judge(prompt, kind);
     } catch (e) {
       // @silent-fallback-ok — not silent: the error is classified and fed to the outage recorder (note), which persists a judge-outage record once failures cross its threshold; the caller gets kind 'failed' or 'skipped'
       const outcome = classifyJudgeError(e);
-      if (outcome !== 'admission-refused') this.d.spend.charge('momentum-judge', maxCents);
+      if (outcome !== 'admission-refused') this.d.spend.charge('momentum-judge', maxCents, block);
       this.note(outcome);
       return outcome === 'admission-refused' ? { kind: 'skipped', why: 'admission-refused' } : { kind: 'failed', why: outcome };
     }
+    this.d.spend.charge('momentum-judge', maxCents, block);
+    this.note('answered');
+    return { kind: 'answer', raw };
   }
 
   async runPass(): Promise<JudgePassResult | null> {
+    const budget: { block?: string } = {};
+    try {
+      return await this.judgePass(budget);
+    } finally {
+      if (budget.block) this.d.spend?.settle?.('momentum-judge', budget.block);
+    }
+  }
+
+  private async judgePass(budget: { block?: string }): Promise<JudgePassResult | null> {
     if (!this.d.enabled() || !this.d.holdsLease()) return null;
     this.calls = 0;
     const result: JudgePassResult = { judged: 0, couldNotCheck: 0, skipped: [], outage: this.outage.snapshot() };
@@ -366,12 +387,12 @@ export class MomentumJudgeService {
         const changed = freshPass && !!o?.judgeNow && this.d.evidenceFor(key, evidenceAll).some((e) => e.changedSinceLastLook);
         const deadline = Date.parse(w.reviewDeadline);
         const recheckDue = !!lastJudge && (lastJudge.recheckAt ? now >= Date.parse(lastJudge.recheckAt) : Number.isFinite(deadline) && now >= deadline && lastJudge.hlc.physical < deadline);
-        if (!firstLook && !needsReview && !changed && !recheckDue && !forced) continue;
+        // The first reading on a new holder has no local predecessor. Compare it to
+        // the durable ruling even when the reader did not mark a local change.
+        const compareReading = freshPass && !!lastJudge?.evidenceFingerprint && !lastJudge.couldNotCheck;
+        if (!firstLook && !needsReview && !changed && !recheckDue && !forced && !compareReading) continue;
         if (trip.wait.tripped) { result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: 'tripwire' }); continue; }
         const evidenceNow = this.d.evidenceFor(key, evidenceAll);
-        // s12 §0: the held-access inventory and the structured answers, asked in the same call (only with the gate open).
-        const s12Prompt = s12Open && inventory ? { inventory: inventoryPromptLines(inventory, relevantItems(inventory, [])), askOwner: w.accountableParty === 'owner' } : undefined;
-        const prompt = buildWaitJudgmentPrompt({ wait: w, evidence: evidenceNow, activeNodes: view.nodes.map((n) => ({ nodeId: n.nodeId, title: n.title, result: n.result })), now: new Date(now).toISOString(), truncations: [], ...(s12Prompt ? { s12: s12Prompt } : {}) });
         // Floor (§5: never guess): a wait whose cited evidence can't be read at all gets no verdict and costs no call.
         // A source not read yet in this process (restart, lease move, a new wait before its first pass) is not
         // unreadable: the look waits for the pass, with no record. After 3 unreadable couldn't-checks in a row the judge
@@ -387,10 +408,30 @@ export class MomentumJudgeService {
         const lastObjective = [...judgeRecs].reverse().find((j) => j.objectiveOnly);
         const objectiveAllowed = !judgeRecs.some((j) => !j.couldNotCheck && !j.objectiveOnly) && (!lastObjective || now - lastObjective.hlc.physical >= OBJECTIVE_ONLY_REPEAT_MS);
         const unreadable = noReading && (unreadableStreak < UNREADABLE_LOOKS_BEFORE_OBJECTIVE_ONLY || !objectiveAllowed);
-        const ans: AskResult = unreadable ? { kind: 'failed', why: 'evidence-unreadable' } : await this.ask(prompt, 'wait', WAIT_JUDGMENT_MAX_CENTS);
+        // Only this wait's observations can initiate another paid look. Inventory
+        // ages and unrelated nodes belong to the prompt, never to the change signal.
+        // Keep the last crossed date in the next fingerprint until a new one
+        // comes due. The clock itself is never an input. Only a ruling consumes it.
+        const reviewedBoundary = recheckDue && lastJudge
+          ? (lastJudge.recheckAt ? Date.parse(lastJudge.recheckAt) : deadline)
+          : lastJudge?.reviewedBoundary;
+        const evidenceFingerprint = evidenceDigest([reviewedBoundary, evidenceNow.map(({ type, ref, state, fingerprint }) =>
+          JSON.stringify([type, ref, state, fingerprint])).sort()]);
+        if (!forced && !needsReview && lastJudge?.evidenceFingerprint && !lastJudge.couldNotCheck) {
+          // An untried source on a new holder is not a change. A failed source
+          // cannot veto a real change beside it or suppress free unreadable records.
+          const untried = evidenceNow.length < evidenceAll.length || evidenceNow.some(e => e.state === null && e.readAttempted === false);
+          if (untried || (evidenceNow.some(e => e.state === null) && !changed && !recheckDue)) continue;
+          if (lastJudge.evidenceFingerprint === evidenceFingerprint && !unreadable) continue;
+        }
+        // s12 §0: the held-access inventory and the structured answers, asked in the same call (only with the gate open).
+        const s12Prompt = s12Open && inventory ? { inventory: inventoryPromptLines(inventory, relevantItems(inventory, [])), askOwner: w.accountableParty === 'owner' } : undefined;
+        const prompt = buildWaitJudgmentPrompt({ wait: w, evidence: evidenceNow, activeNodes: view.nodes.map((n) => ({ nodeId: n.nodeId, title: n.title, result: n.result })), now: new Date(now).toISOString(), truncations: [], ...(s12Prompt ? { s12: s12Prompt } : {}) });
+        const ans: AskResult = unreadable ? { kind: 'failed', why: 'evidence-unreadable' } : await this.ask(budget, prompt, 'wait', WAIT_JUDGMENT_MAX_CENTS);
         if (ans.kind !== 'skipped') this.forced.delete(forcedKey);
         if (ans.kind === 'skipped') {
-          result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: ans.why });
+          const nextLookAt = ans.why === 'no-spend-block' ? this.d.spend?.nextAllowanceAt?.('momentum-judge', WAIT_JUDGMENT_MAX_CENTS) : undefined;
+          result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: ans.why, ...(nextLookAt ? { nextLookAt } : {}) });
           // s12 §4: a settled wait left unchecked for budget reasons past its recheckAt shows "not rechecked (budget)".
           // One couldn't-check record (reason budget) per missed recheck; it never counts toward the unknown streak.
           if ((ans.why === 'no-spend-block' || ans.why === 'admission-refused') && recheckDue && lastJudge && !lastJudge.couldNotCheck && !lastJudge.objectiveOnly) {
@@ -437,7 +478,7 @@ export class MomentumJudgeService {
         // s12 §0: the judge's structured answers ride on the same record (validated again by the store on write and receive).
         // S12a does not yet ask for them: buildWaitJudgmentPrompt carries no held-access inventory (S12b), so a judge reply
         // normally has none, and an owner wait never counts toward all-held in S12a (it needs a confirmed ownerConfirm).
-        const wrote = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, String(now)], body: { waitId: w.waitId, waitRevision: revision, dispositions: parsed.dispositions, category: parsed.category, reason: parsed.reason, reasonNeutral: neutralWaitLine({ ...parsed, recheckAt }, w.evidence.map((e) => e.type)), recheckAt, ...(objectiveOnly ? { objectiveOnly: true } : {}), ...(answers ?? {}), ...(provenance ? { inventory: provenance } : {}), ...(dropped.length ? { droppedAnswers: dropped } : {}) } });
+        const wrote = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, String(now)], body: { waitId: w.waitId, waitRevision: revision, evidenceFingerprint, ...(reviewedBoundary !== undefined ? { reviewedBoundary } : {}), dispositions: parsed.dispositions, category: parsed.category, reason: parsed.reason, reasonNeutral: neutralWaitLine({ ...parsed, recheckAt }, w.evidence.map((e) => e.type)), recheckAt, ...(objectiveOnly ? { objectiveOnly: true } : {}), ...(answers ?? {}), ...(provenance ? { inventory: provenance } : {}), ...(dropped.length ? { droppedAnswers: dropped } : {}) } });
         result.judged += 1;
         if (wrote.outcome === 'emitted' && Object.values(parsed.dispositions).includes('not-blocking')) {
           remember(w.holds.filter(id => parsed.dispositions[id] === 'not-blocking'));
@@ -454,10 +495,10 @@ export class MomentumJudgeService {
         const lastR = rs[rs.length - 1];
         if (lastR?.retryAfter !== null && lastR?.retryAfter !== undefined && now < lastR.retryAfter) continue;
         const dependents = view.nodes.filter((m) => m.dependsOn.includes(n.nodeId)).map((m) => m.nodeId);
-        const ans = await this.ask(buildDropJudgmentPrompt({ nodeId: n.nodeId, title: n.title, result: n.result, check: n.check, dependents }), 'drop', DONE_JUDGMENT_MAX_CENTS);
+        const ans = await this.ask(budget, buildDropJudgmentPrompt({ nodeId: n.nodeId, title: n.title, result: n.result, check: n.check, dependents }), 'drop', DONE_JUDGMENT_MAX_CENTS);
         if (ans.kind === 'skipped') { result.skipped.push({ what: `drop ${key}/${n.nodeId}`, why: ans.why }); continue; }
         const p = ans.kind === 'answer' ? parseAcceptCheck(ans.raw) : null; // same answer shape: accepted | rejected | couldnt-check
-        if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, rev, 'drop'], body: { kind: 'drop', nodeId: n.nodeId, acceptanceHash: rev, nodeRevision: rev, verdict: p.verdict, reason: p.reason } }); result.judged += 1; }
+        if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, rev, 'drop'], body: { kind: 'drop', evidenceFingerprint: evidenceDigest([rev, dependents]), nodeId: n.nodeId, acceptanceHash: rev, nodeRevision: rev, verdict: p.verdict, reason: p.reason } }); result.judged += 1; }
         else {
           this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, rev, 'drop', String(now)], body: { kind: 'drop', nodeId: n.nodeId, acceptanceHash: rev, nodeRevision: rev, verdict: 'couldnt-check', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
           result.couldNotCheck += 1;
@@ -497,10 +538,10 @@ export class MomentumJudgeService {
           if (rs.some((r) => r.verdict === 'accepted' || r.verdict === 'rejected')) continue;
           const lastR = rs[rs.length - 1];
           if (lastR?.retryAfter !== null && lastR?.retryAfter !== undefined && now < lastR.retryAfter) continue;
-          const ans = await this.ask(buildAcceptCheckPrompt({ nodeId: n.nodeId, title: n.title, result: n.result, check: n.check }, n.isFix === true, rule), 'accept', DONE_JUDGMENT_MAX_CENTS);
+          const ans = await this.ask(budget, buildAcceptCheckPrompt({ nodeId: n.nodeId, title: n.title, result: n.result, check: n.check }, n.isFix === true, rule), 'accept', DONE_JUDGMENT_MAX_CENTS);
           if (ans.kind === 'skipped') { result.skipped.push({ what: `accept ${key}/${n.nodeId}`, why: ans.why }); continue; }
           const p = ans.kind === 'answer' ? parseAcceptCheck(ans.raw) : null;
-          if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'accept'], body: { kind: 'accept-check', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: p.verdict, reason: p.reason } }); result.judged += 1; }
+          if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'accept'], body: { kind: 'accept-check', evidenceFingerprint: evidenceDigest([n.acceptanceHash, n.isFix, rule]), nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: p.verdict, reason: p.reason } }); result.judged += 1; }
           else {
             this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'accept', String(now)], body: { kind: 'accept-check', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: 'couldnt-check', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
             result.couldNotCheck += 1;
@@ -527,11 +568,13 @@ export class MomentumJudgeService {
           if (n.check.type !== 'metric-reached') return true; try { return latest.artifactHash !== null && this.d.metricEvidence?.({ conversationKey: key, nodeId: n.nodeId, spec: n.check.spec }) === latest.artifactHash; } catch { return false; } }; // @silent-fallback-ok: unreadable evidence keeps the node open
         if (!holds()) { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: n.check.type === 'doc-published' ? 'publication-changed' : 'metric-evidence-changed' }); continue; }
         const checkResult = { passed: latest.passed, exitCode: latest.exitCode, artifactHash: latest.artifactHash, recordedAt: latest.recordedAt, writerRole: latest.writerRole };
-        const ans = await this.ask(buildDoneJudgmentPrompt({ node: { nodeId: n.nodeId, title: n.title, result: n.result, check: n.check }, checkResult, history: [], truncations: [] }, rule), 'done', DONE_JUDGMENT_MAX_CENTS);
+        const evidenceFingerprint = evidenceDigest([latest.passed, latest.exitCode, latest.artifactHash, latest.writerRole, rule]);
+        if (lastR && lastR.verdict !== 'couldnt-check' && lastR.evidenceFingerprint === evidenceFingerprint) continue;
+        const ans = await this.ask(budget, buildDoneJudgmentPrompt({ node: { nodeId: n.nodeId, title: n.title, result: n.result, check: n.check }, checkResult, history: [], truncations: [] }, rule), 'done', DONE_JUDGMENT_MAX_CENTS);
         if (ans.kind === 'skipped') { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: ans.why }); continue; }
         const p = ans.kind === 'answer' ? parseDoneJudgment(ans.raw, checkResult) : null;
         if (!holds()) { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: n.check.type === 'doc-published' ? 'publication-changed' : 'metric-evidence-changed' }); continue; }
-        if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: p.verdict, reason: p.reason, delayReview: p.delayReview } }); result.judged += 1; }
+        if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', evidenceFingerprint, nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: p.verdict, reason: p.reason, delayReview: p.delayReview } }); result.judged += 1; }
         else {
           this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: 'couldnt-check', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
           result.couldNotCheck += 1;

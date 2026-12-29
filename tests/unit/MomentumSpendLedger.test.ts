@@ -57,7 +57,9 @@ describe('MomentumSpendLedger', () => {
   it('stops at the cap', () => {
     const entries = [rec(block({ blockId: 'a', reservedCents: 10 }), 1)];
     const { l } = ledger({ entries, cap: 15 });
-    expect(l.reserve('momentum-wait-check', 0.25)).toBe(false); // 10 spent + a 10-cent block > 15
+    expect(l.reserve('momentum-wait-check', 0.25)).toBe(true);
+    l.charge('momentum-wait-check', 0.25);
+    expect(l.reserve('momentum-wait-check', 5)).toBe(false);
     expect(ledger({ entries, cap: 20 }).l.reserve('momentum-wait-check', 0.25)).toBe(true);
   });
 
@@ -85,4 +87,35 @@ describe('MomentumSpendLedger', () => {
   it('refuses a call larger than one block', () => {
     expect(ledger().l.reserve('momentum-judge', 11)).toBe(false);
   });
+});
+
+it('reserves the last eight cents at 112 of 120 and never crosses the cap', () => {
+  const entries = Array.from({ length: 12 }, (_, i) => rec(block({ blockId: String(i), component: 'momentum-judge', settled: true, usedCents: i === 11 ? 2 : 10 }), i));
+  const { l, written } = ledger({ entries, cap: 120 });
+  expect(l.reserve('momentum-judge', 5)).toBe(true);
+  expect(written[0].reservedCents).toBe(8);
+  l.charge('momentum-judge', 5);
+  expect(l.reserve('momentum-judge', 5)).toBe(false);
+  expect(l.reserve('momentum-judge', 3)).toBe(true);
+  l.charge('momentum-judge', 3);
+  expect(l.reserve('momentum-judge', 1)).toBe(false);
+  expect(l.spentToday('momentum-judge')).toBe(120);
+});
+
+it('does not debit or close a replacement block after midnight or lease loss', () => {
+  for (const rollover of [true, false]) {
+    const { l, setNow } = ledger();
+    l.reserve('momentum-judge', 3);
+    const old = l.blockId?.('momentum-judge');
+    if (rollover) setNow(NOW + 86_400_000);
+    else l.reset();
+    l.reserve('momentum-judge', 2);
+    const current = l.blockId?.('momentum-judge');
+    l.charge('momentum-judge', 3, old);
+    l.settle('momentum-judge', old);
+    expect(l.blockId?.('momentum-judge')).toBe(current);
+    l.charge('momentum-judge', 2, current);
+    l.settle('momentum-judge', current);
+    expect(l.spentToday('momentum-judge')).toBe(2);
+  }
 });

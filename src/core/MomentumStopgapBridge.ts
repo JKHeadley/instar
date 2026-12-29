@@ -12,13 +12,17 @@ import { compareHlc } from './TopicPinReplicatedStore.js';
 import { episodeKey, type StopEpisode } from './MomentumStall.js';
 
 /** Enrolled = has at least one node in its tree. Agent-wide keys are never projects. */
-export function enrolledKeys(entries: ReadonlyArray<MomentumUnionEntry>, now: number): string[] {
+export function enrolledKeys(entries: ReadonlyArray<MomentumUnionEntry>, now: number, visit?: (key: string, nodes: ReturnType<typeof foldProjectMomentum>['nodes']) => void): string[] {
   const keys = new Set<string>();
   for (const e of entries) {
     const d = e.data as { recordType?: string; conversationKey?: string };
     if (d.recordType === 'milestone-node' && typeof d.conversationKey === 'string' && !d.conversationKey.startsWith('momentum:')) keys.add(d.conversationKey);
   }
-  return [...keys].filter((k) => foldProjectMomentum(k, entries, now).nodes.length > 0).sort();
+  return [...keys].filter((key) => {
+    const { nodes } = foldProjectMomentum(key, entries, now);
+    if (nodes.length) visit?.(key, nodes);
+    return nodes.length > 0;
+  }).sort();
 }
 
 /** The newest server heartbeat (ms, the writer's HLC physical time), or null. */
