@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../src/server/routes.js';
+import { buildRequestTimeoutOverrides, requestTimeout } from '../../src/server/middleware.js';
 import { SubscriptionPool } from '../../src/core/SubscriptionPool.js';
 import { QuotaAwareScheduler } from '../../src/core/QuotaAwareScheduler.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -53,10 +54,16 @@ describe('POST /subscription-pool/swap — E2E continuity guarantee', () => {
     noAlternate = [];
     const quotaAwareScheduler = new QuotaAwareScheduler({
       listAccounts: () => pool.list(),
-      refreshFn: async (o) => { refreshCalls.push({ sessionName: o.sessionName, configHome: o.configHome, accountId: o.accountId }); return true; },
+      refreshFn: async (o) => { refreshCalls.push({ sessionName: o.sessionName, configHome: o.configHome, accountId: o.accountId });
+        // The move ends only when the general limit has run out: a later request to a path without its own limit got its 408.
+        return (await fetch(server.url + '/never-answers')).status === 408;
+      },
       onNoAlternate: (s, id) => { noAlternate.push([s, id]); },
     });
     const app = express();
+    // A general limit shorter than the move: only the swap route's own limit lets it answer.
+    app.use(requestTimeout(20, buildRequestTimeoutOverrides()));
+    app.get('/never-answers', () => {});
     app.use(express.json());
     const ctx: any = { config: { authToken: 't', stateDir: dir, port: 0 }, startTime: new Date(), subscriptionPool: pool, quotaAwareScheduler };
     app.use(createRoutes(ctx));
@@ -76,7 +83,7 @@ describe('POST /subscription-pool/swap — E2E continuity guarantee', () => {
   it('FEATURE ALIVE: a quota-walled session resumes on the alternate account (never dies)', async () => {
     server = await boot({ withAlternate: true });
     const r = await swap({ sessionName: 'sess-1', exhaustedAccountId: 'acct-hot' });
-    expect(r.status).toBe(200);
+    expect(r.status).toBe(200); // not 408: the move outlasts the general limit
     expect(r.body).toMatchObject({ enabled: true, swapped: true, toAccountId: 'acct-cool' });
     // The resume was driven under the ALTERNATE account's config home — the swap
     // mechanism; --resume (account-agnostic) preserves the conversation.

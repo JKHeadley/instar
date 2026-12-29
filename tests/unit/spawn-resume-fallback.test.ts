@@ -194,6 +194,37 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
     expect(createdNames).toEqual([registeredName, registeredName]);
   });
 
+  it.each([
+    ['a move leaves a later start that runs alone', true, true, 0],
+    ['a move leaves a later start that has ended too alone', true, false, 0],
+    ['an ordinary start still gives a person\'s message to the later one', false, true, 1],
+  ])('started again under the same name: %s', async (_what, move, runs, texts) => {
+    killStartupAttempts = 1;
+    const failures: unknown[] = [];
+    manager.on('resumeFailed', (info: unknown) => { failures.push(info); });
+    const typed = vi.spyOn(manager as unknown as { injectBootstrap(...a: unknown[]): Promise<void> }, 'injectBootstrap').mockResolvedValue(undefined);
+    // A move resumes only a conversation it finds in the new login; without one it starts fresh.
+    const conversation = '11111111-2222-4333-8444-555555555555';
+    const account = path.join(tmpDir, 'account');
+    const saved = path.join(account, 'projects', 'example');
+    fs.mkdirSync(saved, { recursive: true });
+    fs.writeFileSync(path.join(saved, `${conversation}.jsonl`), JSON.stringify({ type: 'user', cwd: tmpDir, timestamp: new Date().toISOString() }) + '\n');
+    const name = await manager.spawnInteractiveSession('[telegram:42] hello', 'monroe-ai', { telegramTopicId: 42, resumeSessionId: conversation, ...(move ? { configHome: account } : {}) });
+    expect(newSessionInvocations[0].args).toContain('--resume');
+    // Within the 3 s of the first wait the conversation is started again: another record, the same name.
+    const first = state.listSessions({ status: 'running' }).find(s => s.tmuxSession === name)!;
+    state.saveSession({ ...first, status: 'failed', endedAt: new Date().toISOString() });
+    state.saveSession({ ...first, id: 'second-start' });
+    if (runs) mockTmuxSessions.add(name);
+    await vi.advanceTimersByTimeAsync(12_000); // the wait of 3 s and the settle pause of 5 s are over
+
+    expect(typed).toHaveBeenCalledTimes(texts);
+    expect(failures).toEqual([]);
+    expect(mockTmuxSessions.has(name)).toBe(runs);
+    expect(newSessionInvocations).toHaveLength(1);
+    expect(state.listSessions({ status: 'running' }).map(s => s.id)).toEqual(['second-start']);
+  });
+
   it('does not retry when there is no --resume to fall back from', async () => {
     let resumeFailedFired = false;
     manager.on('resumeFailed', () => { resumeFailedFired = true; });
