@@ -1,3 +1,4 @@
+import { unenrolledPacing } from '../core/MomentumEnrollment.js';
 /**
  * Project Momentum runtime wiring (docs/specs/project-momentum-registry-additions.md §4.2, §5).
  *
@@ -115,6 +116,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   /** s12 §1: a project's wait facet for the Chief of Staff loop (null when off, not enrolled or unreadable). */
   facet: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null;
   /** Pacing or a restriction on what the Chief may do with the current view. */
+  pacingSettings: () => import('../core/ChiefOfStaffLoop.js').MomentumPacingInput;
   pacing: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumEnrollment;
   /** s12 S12b: the owner-wait and agent-fixable pass (null when S12b is not wired). */
   ownerFix: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService | null;
@@ -587,16 +589,12 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     if (!r.complete) return 'unknown';
     const now = Date.now();
     if (!enrolledKeys(r.entries, now).includes(key)) {
-      const machines = d.enrollmentMachines?.();
-      if (!machines?.some(m => m.machineId === d.selfMachineId)) return 'unknown';
-      if (machines.length === 1) return null;
-      // A record that did not fold into a tree is not evidence of absence.
-      if (r.entries.some(({ data }) => data.recordType === 'milestone-node' && data.conversationKey === key)) return 'unknown';
-      const ids = new Set(machines.map(m => m.machineId));
-      return ids.size === machines.length && !ids.has('') ? 'inspect-only' : 'unknown';
+      return unenrolledPacing(d.enrollmentMachines?.(), d.selfMachineId,
+        r.entries.some(({ data }) => data.recordType === 'milestone-node' && data.conversationKey === key));
     }
     const observation = momentumRetryObservation(r.entries, key, now);
     return {
+      ...pacingSettings(),
       ...(observation ? { observation } : {}),
       retryEvidence: after => {
         try {
@@ -604,6 +602,10 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
           return actionableStall(r.entries, key, after, now) ? 'actionable' : 'unknown';
         } catch { /* @silent-fallback-ok: no action on an unreadable project */ return 'unknown'; }
       },
+    };
+  };
+  const pacingSettings = (): import('../core/ChiefOfStaffLoop.js').MomentumPacingInput => {
+    return {
       repeatWakeFloorHours: d.liveConfig.get<unknown>('projectMomentum.repeatWakeFloorHours', undefined),
       floorWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.floorWakesPerWeek', undefined),
       fixWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined),
@@ -664,7 +666,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   // inside the lease holder's Momentum pass above.
   _pmPassEntries.push({ name: 'purpose-review', run: () => purpose.service.tick() });
   _pmPurposeSuspended = purpose.suspendedNodes;
-  return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, ownerFix, ownerWait, s10 };
+  return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, pacingSettings, ownerFix, ownerWait, s10 };
 }
 
 /** A temporary exception for Momentum version checks only. Never change the pool or journal readers. */
@@ -725,6 +727,7 @@ export async function startProjectMomentumForServer(args: () => {
     /** s12 §1: the wait facet the Chief of Staff loop reads. */
     facet: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null;
     /** s12 §7: the repeat-wake floor's pacing keys the Chief of Staff loop reads. */
+    pacingSettings: () => import('../core/ChiefOfStaffLoop.js').MomentumPacingInput;
     pacing: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumEnrollment;
     /** s12b §2b Admission: does a project have a Momentum owner wait (its legacy wait card closes once)? */
     ownerWait: (key: string) => boolean;
@@ -783,7 +786,7 @@ export async function startProjectMomentumForServer(args: () => {
   setMetricCheckGate(pool ? () => metricCheckGateOpen(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY] === true }) : null);
   const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, localJudgmentUnion, purposeAdverts, s12bGateOpen, ...(s10GateOpen ? { s10GateOpen } : {}), ...(s10Server ? { s10Server } : {}), ...(s12b ? { s12b } : {}) });
   (await import('./projectMomentumS10Handle.js')).setProjectMomentumS10(rt.s10);
-  a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing, ownerWait: rt.ownerWait, ownerFix: rt.ownerFix });
+  a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing, pacingSettings: rt.pacingSettings, ownerWait: rt.ownerWait, ownerFix: rt.ownerFix });
   return { union, waitCheck: rt.waitCheck, judge: rt.judge, checks: rt.checks, freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, ownerFix: rt.ownerFix, s12bGateOpen: s12bGateOpen ?? null };
 }
 

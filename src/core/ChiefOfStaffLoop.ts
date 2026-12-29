@@ -1,3 +1,4 @@
+import { unenrolledPacing } from './MomentumEnrollment.js';
 import type { ChiefOfStaffDashboardUnion } from './ChiefOfStaffDashboardJournal.js';
 import { activeAgentWait, agentWaitCovers, agentWaitTurnedSince, reasonKey, AGENT_WAIT_EVENT, AGENT_WAIT_MAX_DAYS, AGENT_WAIT_MAX_MS, AGENT_WAIT_REASON_MAX, type AgentWait } from './ChiefOfStaffAgentWait.js';
 import { foldMeasuredProject, MEASURE_TEXT_MAX, PROJECT_SESSION_WRITER, REVIEW_WRITER, CHIEF_SESSION_WRITER, CHIEF_LOOP_WRITER, DEFAULT_FIRST_REPORT_MS, DEFAULT_EXPECTED_MS,
@@ -509,7 +510,8 @@ export interface ChiefOfStaffLoopDeps {
    * or null for ordinary pacing. Both string states block actions. Only inspect-only permits a check.
    */
   momentumPacing?: (conversationKey: string) => MomentumEnrollment;
-  dashboardMomentumPacing?: () => MomentumPacingInput | null;
+  dashboardMomentumPacing?: () => MomentumPacingInput | null | 'unknown';
+  dashboardMachines?: () => ReadonlyArray<{ machineId: string }> | undefined;
   momentumOwnedLocally?: (conversationKey: string) => boolean | null;
   machineId: string;
   enabled: () => boolean;
@@ -661,7 +663,7 @@ export interface ProjectOverviewRow {
 type ProjectSummaryRow = Pick<ProjectOverviewRow,
   'conversationKey' | 'goal' | 'title' | 'lastVerdict' | 'lastCheckAt' | 'nextCheckAt' |
   'restartsWithoutProgress' | 'parked' | 'breakerTripped' | 'pausedBy'
-> & ProjectProgressStatus & { nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true };
+> & ProjectProgressStatus & { timing: 'known' | 'not-known'; nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true };
 
 /**
  * When a project's read evidence last changed (pure): walk its checks oldest first, skip the ones that could not
@@ -1348,17 +1350,25 @@ export class ChiefOfStaffLoop {
     if (existing && Math.abs(at - existing.at) < 10_000) return existing.value;
     const { complete, recent, momentumProjects, momentumObservations } = union;
     const enrolled = new Set(momentumProjects);
-    const pacing = this.d.dashboardMomentumPacing?.() ?? null;
-    // The observation is as old as the journal this list was read from. A stall counts for as long as in the detail view.
-    const pacingFor = (key: string): MomentumPacingInput | null => {
-      const seen = momentumObservations?.[key];
-      if (!pacing || !enrolled.has(key) || !seen) return enrolled.has(key) ? pacing : null;
-      const aged = seen.state === 'stalled' && at - seen.at > FRESH_FOR_WAKE_MS;
-      return { ...pacing, observation: aged ? { ...seen, state: 'other' } : seen };
-    };
+    const pacing = this.safe(() => this.d.dashboardMomentumPacing?.() ?? null, 'unknown' as const);
+    const machines = pacing ? this.safe(() => this.d.dashboardMachines?.(), undefined) : undefined;
+    const unfolded = new Set(union.unfoldedProjects);
+    // The gate reads local evidence and the complete binding. The worker already read both.
+    const local = complete && union.localCount !== undefined
+      ? union.localCount === complete.length ? complete : complete.slice(0, union.localCount)
+      : null;
     const value = {
       ...this.statusFrom(() => recent),
-      projects: this.summarizeProjects(complete ?? recent, pacingFor),
+      projects: this.summarizeProjects(complete ?? recent, (key) => {
+        if (pacing === 'unknown' || (!momentumProjects && (pacing || union.localCount !== undefined))) return 'unknown';
+        if (!enrolled.has(key)) return pacing ? unenrolledPacing(machines, this.d.machineId, unfolded.has(key)) : null;
+        const seen = momentumObservations?.[key];
+        // Keep the replicated observation for the parked status even on a machine that cannot state the local gate time.
+        if (!pacing) return 'unknown';
+        if (!seen) return pacing;
+        const aged = seen.state === 'stalled' && at - seen.at > FRESH_FOR_WAKE_MS;
+        return { ...pacing, observation: aged ? { at: seen.at, state: 'other', reason: seen.reason } : seen };
+      }, undefined, local),
       coverageComplete: complete !== null,
       checkInHours: this.d.config().operatorLeaseHours,
     };
@@ -1387,17 +1397,26 @@ export class ChiefOfStaffLoop {
     return !!ref && !!binding && this.safe(() => this.d.waitCards?.confirmedDone?.(p.conversationKey, ref, binding) === true, false);
   }
 
-  private summarizeProjects(union: UnionEntry[], pacing = (key: string) => this.momentumEnrollment(key), only?: string): ProjectSummaryRow[] {
+  private summarizeProjects(union: UnionEntry[], pacing = (key: string) => this.momentumEnrollment(key), only?: string, local?: UnionEntry[] | null): ProjectSummaryRow[] {
     const cfg = this.d.config(); const now = new Date(this.d.now());
     // Folded once for all projects: per project it cost two whole-union passes on the server's main thread.
     const shared = projectCheckFolds(union);
+    const own = local && local !== union ? projectCheckFolds(local) : shared;
+    const inspected = new Set(local === union ? union.filter(e => e.data.recordType === 'project-inspection').map(e => e.data.conversationKey) : []);
     return boundProjects(union).filter((p) => only === undefined || p.conversationKey === only).map((p) => {
-      const st = foldProjectCheckState(union, p.conversationKey, { ...this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), includeInspections: true }, now, p.binding, shared);
+      const enrollment = pacing(p.conversationKey);
+      const config = this.stateCfg(cfg, p, p.conversationKey, enrollment);
+      const st = foldProjectCheckState(union, p.conversationKey, { ...config, includeInspections: true }, now, p.binding, shared);
+      // Inspections remain visible on the page but never influence the gate.
+      const unknownTime = local !== undefined && (typeof enrollment === 'string' ||
+        (enrollment !== null && (!local || !enrollment.observation || !this.safe(() => this.d.momentumOwnedLocally?.(p.conversationKey), false))));
+      const timing = unknownTime ? null
+        : local && enrollment && (local !== union || inspected.has(p.conversationKey)) ? foldProjectCheckState(local, p.conversationKey, config, now, p.binding, own) : st;
       const waiting = st.lastVerdict === 'waiting-on-user';
       const waitKind = waiting ? waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) : null;
       const ref = waiting ? this.safe(() => currentWaitRef(union, p.conversationKey), null) : null;
       const done = waitKind === 'confirm' && this.confirmationDone(p, ref);
-      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: st.nextCheckAt, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, nextActionAllowedAt: st.nextActionAllowedAt, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
+      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: timing?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
         ...(waitKind ? { waitKind } : {}), ...(ref ? { waitEpisode: waitEpisodeId(ref) } : {}),
         ...(done ? { waitDone: true as const } : {}) };
     });

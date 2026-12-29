@@ -1,0 +1,181 @@
+{
+  "ts": "2026-12-29T19:12:59.131Z",
+  "slug": "group-whole-allowance-true-interval",
+  "headCommit": "15e23521a05f115c1ca2317122605ef91ca2a4e3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 304,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffDashboardJournal.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/MomentumCaptureService.ts",
+      "src/core/MomentumEnrollment.ts",
+      "src/core/MomentumJudgeService.ts",
+      "src/core/MomentumJudgmentFold.ts",
+      "src/core/MomentumSpendLedger.ts",
+      "src/core/MomentumStopgapBridge.ts",
+      "src/core/MomentumWaitCheckService.ts",
+      "src/server/projectMomentumRoutes.ts",
+      "src/server/projectMomentumRuntime.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 212,
+    "deletedLines": 92
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "46401b9ccf3563e13505398d36856ac6a7653bb15a3cd49c23ee228b9b8ef750",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections in the checks and the list of projects; none of them gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T19-12-35-262Z-group-whole-allowance-true-interval-68bc34c6.json",
+      "hash": "c4063d4877727ddf06bef6193a14a054dfdb51b7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-whole-allowance-true-interval.md",
+      "hash": "af7963ad3087fe3d9cbf70e696c1f6cdc6cf4f59",
+      "stagedHash": "af7963ad3087fe3d9cbf70e696c1f6cdc6cf4f59"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 80
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 6,
+        "baseBlob": "a2fd8e13311e3edfe84d9b1555d351d0da37ce42",
+        "stagedBlob": "c578168cf78dc78f3bfa61640a1f8f0484ddb3f4"
+      },
+      {
+        "path": "src/core/ChiefOfStaffDashboardJournal.ts",
+        "added": 23,
+        "deleted": 7,
+        "baseBlob": "f1a19ed618432957ca612e445de6c4e3509e8667",
+        "stagedBlob": "cbe864ef6db3cf8d6d30e2024f912de2ec4919a7"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 33,
+        "deleted": 14,
+        "baseBlob": "b077135ae1ce27330b88ecbcbbdc3606ccc82e74",
+        "stagedBlob": "5bd8a367d1d05697ab080ec4feb6c22d12597a02"
+      },
+      {
+        "path": "src/core/MomentumCaptureService.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "3c52dfe3e715d9c6245b9ef532689d896050940e",
+        "stagedBlob": "6e6c84845df714e98950028c89d20b904971cca7"
+      },
+      {
+        "path": "src/core/MomentumEnrollment.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "11d0305f3bcdd8ca053a9d65b33a67c2a5c24b5c"
+      },
+      {
+        "path": "src/core/MomentumJudgeService.ts",
+        "added": 75,
+        "deleted": 32,
+        "baseBlob": "422548c8a1dcb81a09ba323030abfdf8da1c15f2",
+        "stagedBlob": "23b5c4fbc7ec322db0713f2dcd0265aab3ddf7e4"
+      },
+      {
+        "path": "src/core/MomentumJudgmentFold.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "c950e9c32d69c7daf613d4476fdea9f688f5786e",
+        "stagedBlob": "eae66b0a80e268cdbea0d283c4d43107d67af21b"
+      },
+      {
+        "path": "src/core/MomentumSpendLedger.ts",
+        "added": 20,
+        "deleted": 9,
+        "baseBlob": "d4827953330a5d310f8f50a9f775c416a3a2b38b",
+        "stagedBlob": "232ece14c1c8dd74e054365e459e7627a5c6af56"
+      },
+      {
+        "path": "src/core/MomentumStopgapBridge.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "86333e0cefb4d9437da36c066a2b2fe51dfa696d",
+        "stagedBlob": "245bdbaae0246521b2aaefa660238a7f16ff5919"
+      },
+      {
+        "path": "src/core/MomentumWaitCheckService.ts",
+        "added": 17,
+        "deleted": 10,
+        "baseBlob": "4a2057cf6bc128d36b457356731d03404f0b01c0",
+        "stagedBlob": "0e6862f2cb484679e08fbde472c8938d815424dd"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "0b54b2220c87f8407c4462af65a51105752ff25b",
+        "stagedBlob": "cad38a369e0eafdecae3adeb3227eb91ef746f47"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 12,
+        "deleted": 9,
+        "baseBlob": "c7106646de386006c27e73ee063f02134942d195",
+        "stagedBlob": "06fff045699e1696d5c507a9b1144eb772704593"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "2323b24ffdb1e9d4f76abe4a4e3b6790b4400e23",
+        "stagedBlob": "9cb5c776e086c6a3f91133526ccb2553046ea952"
+      }
+    ]
+  }
+}

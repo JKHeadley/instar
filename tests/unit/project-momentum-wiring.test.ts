@@ -67,7 +67,7 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     const rt = read('src/server/projectMomentumRuntime.ts');
     expect(rt).toContain('? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })');
     expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, localJudgmentUnion, purposeAdverts, s12bGateOpen, ...(s10GateOpen ? { s10GateOpen } : {}), ...(s10Server ? { s10Server } : {}), ...(s12b ? { s12b } : {}) });');
-    expect(rt).toContain('a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing, ownerWait: rt.ownerWait, ownerFix: rt.ownerFix });');
+    expect(rt).toContain('a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing, pacingSettings: rt.pacingSettings, ownerWait: rt.ownerWait, ownerFix: rt.ownerFix });');
     // The advert uses the capability's literal name; it must match the constant every gate reads.
     expect(src).toContain(`if (out.projectMomentum === true) out.${PROJECT_MOMENTUM_S12_CAPABILITY} = true;`);
   });
@@ -76,7 +76,7 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     expect(src).toContain('writeProbe: _pmRecords.gatedMomentumWrite(() => d.s12GateOpen?.() === true,');
     expect(src).toContain('recordLinkedProgress: (k, c, scope) =>');
     expect(src).toContain('cosActivity: (k) =>');
-    expect(src).toContain('return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, ownerFix, ownerWait, s10 };');
+    expect(src).toContain('return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, pacingSettings, ownerFix, ownerWait, s10 };');
   });
   it('every fold of a project\'s pacing in the loop goes through the one CheckStateConfig helper', () => {
     const src = read('src/core/ChiefOfStaffLoop.ts');
@@ -87,8 +87,12 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     // 13: notifyStall verifies the third delivered wake before reserving the notice.
     // 14: a new stall can make a previously parked project eligible for another wake.
     // 15: the first ordinary check after an inspection restores its own progress baseline.
-    expect(folds).toBe(15);
-    expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds);
+    // The dashboard shares one configuration between the status and the local timing calculation.
+    expect(folds).toBe(16);
+    expect(src).toContain('const config = this.stateCfg(cfg, p, p.conversationKey, enrollment);');
+    expect(src).toContain('foldProjectCheckState(union, p.conversationKey, { ...config, includeInspections: true }, now, p.binding, shared)');
+    expect(src).toContain('foldProjectCheckState(local, p.conversationKey, config, now, p.binding, own)');
+    expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds - 2);
   });
   it('the config migration carries the new pacing keys (clamped in code)', () => {
     const src = read('src/core/PostUpdateMigrator.ts');
@@ -241,7 +245,7 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     expect(rt).toContain('union: d.localJudgmentUnion ?? union,');
     const s = read('src/commands/server.ts');
     expect(s).toContain('subscribeStop: (cb) => wireMomentumStop(hookEventReceiver, cb)');
-    expect(s).toContain('onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; _projectMomentumOwnerWait = pm.ownerWait; }');
+    expect(s).toContain('onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; _dashboardPacing = pm.pacingSettings; _projectMomentumOwnerWait = pm.ownerWait; }');
     expect(s).toContain('projectMomentumApplyWake: _projectMomentumApplyWake');
     // The Chief of Staff inject executor runs the shared receiving-side gate (dedupe + mid-turn drop), the real one.
     expect(s).toContain('const { MomentumWakeLedger, gateInject } = await import(\'../core/MomentumWakeLedger.js\');');

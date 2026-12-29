@@ -85,6 +85,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
   setup?.(tracker, stateDir);
   const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: tracker,
     projectMomentumWaitCheck: waitCheck,
+    projectMomentumJudge: { getLast: () => ({ skipped: [{ what: 'wait ' + KEY + '/w1', why: 'no-spend-block', nextLookAt: '2026-11-30T00:00:00.000Z' }] }) },
     projectMomentumUnion: union, projectMomentumApplyWake: rt.applyWakeRequest, conversationBindAuth: bindAuth,
     ...(routed ? { messageRouter: { send: async (_from: unknown, _to: unknown, _type: string, _priority: string, _subject: string, body: string) => { routed.push(body); return { phase: 'delivered' }; } } } : {}),
     ...(ownerFix ? { projectMomentumOwnerFix: ownerFix, projectMomentumS12bGateOpen: () => true } : {}),
@@ -360,4 +361,16 @@ it('the running server retains an acknowledged delivery alarm when another repai
   expect(routed.filter(text => text.includes('delivery-stuck'))).toHaveLength(1);
   expect(entries.some(e => e.data.recordType === 'cos-request' &&
     (e.data.body as Record<string, unknown>).alarmId === 'alarm1' && (e.data.body as Record<string, unknown>).step === 'respawn')).toBe(true);
+});
+
+it('carries the judge allowance through the running server to the wait status', async () => {
+  const { MomentumWaitCheckService } = await import('../../src/core/MomentumWaitCheckService.js');
+  const service = new MomentumWaitCheckService({
+    enabled: () => true, holdsLease: () => true, readUnion: () => ({ complete: true, entries: [] }),
+    isOwnerPaused: () => false, deterministicReaders: {}, readTelegramThread: () => null, smallModel: null, spend: null,
+  });
+  const { app } = boot(true, true, false, undefined, undefined, service);
+  const r = await request(app).get('/work/projects/momentum/wait-check').set(auth);
+  expect(r.status).toBe(200);
+  expect(r.body.allowanceWaits).toMatchObject([{ wait: KEY + '/w1', nextLookAt: '2026-11-30T00:00:00.000Z' }]);
 });

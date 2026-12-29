@@ -341,7 +341,7 @@ export class ReplayWorld {
       deterministicReaders: readers as never,
       readTelegramThread: () => [],
       smallModel: async (p) => (this.opts.smallModel ? this.opts.smallModel(p) : '{"answer":"still-waiting","why":"no reply"}'),
-      spend: { reserve: () => true, charge: () => {}, settleAll: () => {}, reset: () => {} },
+      spend: { reserve: () => true, charge: () => {}, settle: () => {}, reset: () => {} },
       now: () => this.now,
       // S12 §5: probe records, an S12 type, through the real version gate.
       writeProbe: gatedMomentumWrite(() => (this.opts.s12Gate ? this.opts.s12Gate() : true), (r: { type: 'source-probe'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => write(r)),

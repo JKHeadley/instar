@@ -1,3 +1,4 @@
+import { PROJECT_MOMENTUM_RECORD_KIND } from '../../src/core/ProjectMomentumRecords.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -112,7 +113,7 @@ describe('Chief of Staff dashboard journal', () => {
     if (loaded.unchanged) throw new Error('first read must produce a snapshot');
     expect([...loaded.union.momentumProjects ?? []].sort()).toEqual(['telegram:901', 'telegram:902', 'telegram:903']);
     expect(loaded.union.momentumObservations?.['telegram:901']).toMatchObject({ at, state: 'stalled' });
-    expect(loaded.union.momentumObservations?.['telegram:901']?.reason).toContain('Review sample');
+    expect(loaded.union.momentumObservations?.['telegram:901']?.reason).toBe('');
     expect(loaded.union.momentumObservations?.['telegram:902']).toMatchObject({ at, state: 'other' });
     expect(loaded.union.momentumObservations).not.toHaveProperty(['telegram:903']);
 
@@ -133,4 +134,26 @@ describe('Chief of Staff dashboard journal', () => {
     if (partial.unchanged) throw new Error('new peer stream must invalidate the snapshot');
     expect(partial.union.complete).toBeNull();
   });
+});
+
+it('carries a project observation from the complete worker journal without sending its reason', () => {
+  const key = 'telegram:20123';
+  const at = Date.now();
+  const records = [
+    { recordType: 'milestone-node', writerRole: 'project-session', body: {
+      conversationKey: key, nodeId: 'review', parentId: null, title: 'Private review', result: 'Published',
+      check: { type: 'pr-merged', spec: '7' }, target: new Date(at + 86400000).toISOString(),
+      forecast: 'soon', status: 'active', confidence: 'medium', dependsOn: [],
+    } },
+    { recordType: 'momentum-freshness', writerRole: 'server', body: { at, verdict: 'stalled', stalledNodes: [] } },
+  ];
+  fs.writeFileSync(path.join(root, 'own.' + CHIEF_OF_STAFF_RECORD_KIND + '.jsonl'), row(1));
+  fs.writeFileSync(path.join(root, 'own.' + PROJECT_MOMENTUM_RECORD_KIND + '.jsonl'), records.map((record, i) => JSON.stringify({
+    seq: i + 1, kind: PROJECT_MOMENTUM_RECORD_KIND, machine: machineId,
+    data: { ...record, conversationKey: key, recordKey: 'entry' + i, hlc: { physical: at + i, logical: 0, node: machineId }, op: 'put', origin: machineId },
+  }) + '\n').join(''));
+  const result = readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVersion: null, includeMomentum: true });
+  if (result.unchanged) throw new Error('Expected a fresh read');
+  expect(result.union.momentumObservations?.[key]).toEqual({ state: 'waiting', at, reason: '' });
+  expect(result.union.localCount).toBe(1);
 });

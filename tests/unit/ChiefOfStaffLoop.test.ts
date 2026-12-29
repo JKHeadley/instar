@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, buildOwnerNeedsCompletion, ownerNeedsCompletionRecordKey, buildOwnerNeedsWithdrawal, buildRenewal, foldIntentState, type UnionEntry, buildLastTick, buildIntent, buildOutcome, buildNoteSent, deliveredNoteCount, buildLifecycleEvent, buildOwnerPauseEvent } from '../../src/core/ChiefOfStaffStore.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, buildBackgroundLiveEvent, backgroundLiveRecordKey, buildOwnerNeedsCompletion, ownerNeedsCompletionRecordKey, buildOwnerNeedsWithdrawal, buildRenewal, foldIntentState, type UnionEntry, buildLastTick, buildIntent, buildOutcome, buildNoteSent, deliveredNoteCount, buildLifecycleEvent, buildOwnerPauseEvent } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, applyVerdictFloors, detectProgress, planDue, composeNote, boundProjects, evidenceHash, type ChiefOfStaffLoopDeps, type EvidenceBundle, type JudgeOutput, type NoteItem, outcomeStarted, rejectionReason } from '../../src/core/ChiefOfStaffLoop.js';
 
 import { resolveOwnerNeedsWaitIdentity } from '../../src/core/ChiefOfStaffWaitCards.js';
@@ -440,6 +440,94 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
     expect(sent[0]).toContain('Water garden');
   });
 
+  it('shows the gate time after two wakes with an unknown verdict and respects a filed wait', async () => {
+    const { w, deps, check, wake, at, bindingHlc } = stalledWorld();
+    wake(2, 0.5);
+    check(0.6, false, 'unknown');
+    w.now = T0 + 0.65 * H;
+    for (const state of ['stalled', 'waiting'] as const) {
+      const observation = { state, at: w.now, reason: '' };
+      const entries = w.j.entries;
+      const snapshot = { complete: entries, recent: entries, momentumProjects: [CK], localCount: entries.length, momentumObservations: { [CK]: observation } };
+      const l = loop(w, {}, { ...deps, momentumPacing: () => ({ observation }), dashboardMomentumPacing: () => ({}),
+        journal: { ...deps.journal!, readDashboard: async () => snapshot } });
+      const gate = l.actionGate(CK);
+      expect(gate.nextActionAllowedAt).toBe(at(state === 'stalled' ? 1.5 : 24.5));
+      expect((await l.dashboardSnapshot()).projects[0].nextActionAllowedAt).toBe(gate.nextActionAllowedAt);
+    }
+
+    // Background work excuses the second attempt, but its delivery still sets
+    // a minimum pause once the observation of a released step expires.
+    const attempt = CK + ':1:2';
+    w.j.emit('m_a')(backgroundLiveRecordKey(CK, attempt, false),
+      buildBackgroundLiveEvent(CK, bindingHlc, attempt, false, at(0.55)));
+    const seen = { state: 'stalled' as const, at: w.now, reason: '', released: true };
+    const entries = w.j.entries;
+    for (const offset of [0, 1]) {
+      w.now = seen.at + 15 * 60_000 + offset;
+      const observation = offset === 0 ? seen : { state: 'other' as const, at: seen.at, reason: '' };
+      const snapshot = { complete: entries, recent: entries, momentumProjects: [CK], localCount: entries.length, momentumObservations: { [CK]: seen } };
+      const l = loop(w, {}, { ...deps, momentumPacing: () => ({ observation, s10GateOpen: true }),
+        dashboardMomentumPacing: () => ({ s10GateOpen: true }), journal: { ...deps.journal!, readDashboard: async () => snapshot } });
+      const gate = l.actionGate(CK);
+      expect(gate.nextActionAllowedAt).toBe(at(offset === 0 ? 0.5 : 1));
+      expect((await l.dashboardSnapshot()).projects[0].nextActionAllowedAt).toBe(gate.nextActionAllowedAt);
+    }
+    expect(w.claims).toEqual([]);
+  });
+
+  it('leaves times unknown when the dashboard cannot establish local evidence or an observation', async () => {
+    const { w, deps } = stalledWorld();
+    const entries = w.j.entries;
+    for (const missing of ['observation', 'local', 'owner', 'coverage']) {
+      const snapshot = {
+        complete: missing === 'local' ? null : entries, recent: entries, localCount: entries.length,
+        momentumProjects: missing === 'coverage' ? undefined : [CK],
+        momentumObservations: missing === 'observation' ? {} : { [CK]: { at: w.now, state: 'stalled' as const, reason: '' } },
+      };
+      const l = loop(w, {}, { ...deps, dashboardMomentumPacing: () => ({}), momentumOwnedLocally: () => missing !== 'owner',
+        journal: { ...deps.journal!, readDashboard: async () => snapshot } });
+      expect((await l.dashboardSnapshot()).projects[0]).toMatchObject({ timing: 'not-known', nextActionAllowedAt: null, nextCheckAt: null });
+    }
+  });
+
+  it('projects thirty dashboard rows with no per-project evidence reads', async () => {
+    const { w, deps } = stalledWorld();
+    const keys = [CK];
+    for (let i = 1; i < 30; i++) {
+      const key = 'telegram:' + (20000 + i);
+      keys.push(key);
+      w.j.emit('m_a')('binding:' + key, buildBindingPut({ conversationKey: key, goal: 'Project ' + i, checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR' }], linked: {}, confirmedBy: 'owner', confirmedAt: new Date(T0 - H).toISOString() }));
+    }
+    const entries = w.j.entries;
+    const momentumObservations = Object.fromEntries(keys.map(k => [k, { at: w.now, state: 'stalled' as const, reason: '' }]));
+    const snapshot = { complete: entries, recent: entries, localCount: entries.length, momentumProjects: keys, momentumObservations };
+    let reads = 0;
+    const l = loop(w, {}, { ...deps, dashboardMomentumPacing: () => ({}), momentumPacing: () => { reads++; return null; },
+      journal: { ...deps.journal!, readDashboard: async () => ({ ...snapshot }), loadMomentumEvidence: () => { reads++; return null; } } });
+    expect((await l.dashboardSnapshot()).projects).toHaveLength(30);
+    expect(reads).toBe(0);
+    expect(w.claims).toEqual([]);
+  });
+
+  it('matches the gate for an unenrolled project with two machines and distinguishes unbounded time', async () => {
+    const { w, deps } = stalledWorld();
+    const entries = w.j.entries;
+    const snapshot = { complete: entries, recent: entries, localCount: entries.length, momentumProjects: [] };
+    const l = loop(w, {}, { ...deps, momentumPacing: () => 'inspect-only', dashboardMomentumPacing: () => ({}),
+      dashboardMachines: () => [{ machineId: 'm_a' }, { machineId: 'm_b' }],
+      journal: { ...deps.journal!, readDashboard: async () => snapshot } });
+    expect(l.actionGate(CK).nextActionAllowedAt).toBeNull();
+    expect((await l.dashboardSnapshot()).projects[0]).toMatchObject({ timing: 'not-known', nextActionAllowedAt: l.actionGate(CK).nextActionAllowedAt });
+    const startup = loop(w, {}, { ...deps, dashboardMomentumPacing: () => 'unknown',
+      journal: { ...deps.journal!, readDashboard: async () => snapshot } });
+    expect((await startup.dashboardSnapshot()).projects[0].timing).toBe('not-known');
+    const fresh = live();
+    const complete = fresh.j.entries;
+    const single = loop(fresh, {}, { dashboardMomentumPacing: () => ({}), dashboardMachines: () => [{ machineId: 'm_a' }],
+      journal: { ...deps.journal!, readDashboard: async () => ({ complete, recent: complete, momentumProjects: [], localCount: complete.length }) } });
+    expect((await single.dashboardSnapshot()).projects[0]).toMatchObject({ timing: 'known', nextActionAllowedAt: null });
+  });
   it('actually attempts a fourth wake on the two hour boundary without waiting for a daily check', async () => {
     const { w, deps, wake } = stalledWorld();
     wake(2, 0.5); wake(3, 1.5);

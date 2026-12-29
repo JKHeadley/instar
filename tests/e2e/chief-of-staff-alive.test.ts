@@ -100,6 +100,42 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     } finally { await server.stop(); }
   });
 
+  it('returns unknown wake timing through the real dashboard worker for an unenrolled project in a pool', async () => {
+    const { config, stateDir } = mkConfig();
+    const reg = new ReplicatedKindRegistry(); reg.register(CHIEF_OF_STAFF_KIND_REGISTRATION);
+    const journal = new CoherenceJournal({ stateDir, machineId: 'm1', flushIntervalMs: 1_000_000 }); journal.open(); journal.setReplicatedKindRegistry(reg);
+    let t = Date.parse('2026-11-09T12:00:00Z');
+    const emitter = new ReplicatedRecordEmitter({ journal, clock: new HybridLogicalClock({ node: 'm1', now: () => (t += 1000) }), registry: reg, origin: 'm1', stores: () => ({ [CHIEF_OF_STAFF_STORE_KEY]: { enabled: true } }), loadWitness: () => undefined });
+    const loadUnion = (): UnionEntry[] => journal.readTail(CHIEF_OF_STAFF_RECORD_KIND, 10_000).entries.map((e) => ({ data: e.data as Record<string, unknown>, origin: 'm1' }));
+    const { ChiefOfStaffDashboardJournal } = await import('../../dist/core/ChiefOfStaffDashboardJournal.js');
+    const dashboardJournal = new ChiefOfStaffDashboardJournal({ stateDir, machineId: 'm1' });
+    const loop = new ChiefOfStaffLoop({
+      now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
+      momentumPacing: () => 'inspect-only', dashboardMomentumPacing: () => ({}),
+      dashboardMachines: () => [{ machineId: 'm1' }, { machineId: 'm2' }],
+      journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionCompleteReadOnly: loadUnion, readDashboard: () => dashboardJournal.read(true) },
+      verifyRenewal: () => true,
+      gather: async () => { throw new Error('not exercised here'); },
+      judge: async () => null,
+      protocol: { claim: async () => ({ outcome: 'rejected', reason: 'e2e' }), standDown: () => false, settleOpenIntent: async () => undefined, operatorLeaseLive: () => false } as never,
+      mirrorInitiativeStatus: () => {}, sendNote: async () => {}, sendImmediate: async () => {}, statusUrl: () => 'http://localhost/chief-of-staff', localHour: () => 8,
+    });
+    // One confirmed binding, written through the real emitter.
+    emitter.emit(CHIEF_OF_STAFF_STORE_KEY, `binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Ship the thing', doneDefinition: [{ id: 'd1', kind: 'judgment', text: 'owner says done' }], checkCadenceHours: 24, linked: { repos: [], branches: [], domains: [] }, confirmedBy: 'owner', confirmedAt: new Date().toISOString() } as never));
+    journal.flush();
+    config.developmentAgent = true;
+    config.dashboardPin = '424242';
+    config.chiefOfStaff = { bindingBatchPreview: true };
+    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), chiefOfStaffLoop: loop });
+    await server.start();
+    try {
+      const r = await request(server.getApp()).get('/chief-of-staff').set(auth());
+      expect(r.status).toBe(200); expect(r.body.error).toBeUndefined();
+      expect(loop.actionGate(CK).nextActionAllowedAt).toBeNull();
+      expect(r.body.projects[0]).toMatchObject({ timing: 'not-known', nextActionAllowedAt: null, nextCheckAt: null });
+      expect(loadUnion()).toHaveLength(1);
+    } finally { await server.stop(); journal.close(); }
+  });
   it('with a real loop over a real journal the routes are alive (200) with the real shape', async () => {
     const { config, stateDir } = mkConfig();
     const reg = new ReplicatedKindRegistry(); reg.register(CHIEF_OF_STAFF_KIND_REGISTRATION);

@@ -35,6 +35,7 @@ export interface ProjectMomentumRouteDeps {
   writtenChoice?: (key: string) => Promise<import('../core/WrittenProjectChoice.js').WrittenChoice | null>;
   ownerScreen?: (req: Request) => boolean;
   /** The wait-check service's last pass, or null when the service isn't running. */
+  lastJudgmentSkips?: () => import('../core/MomentumJudgeService.js').JudgePassResult['skipped'];
   waitCheckStatus?: () => import('../core/MomentumWaitCheckService.js').MomentumWaitCheckStatus | null;
   /**
    * s12 S12b: the owner-wait and agent-fixable pass, for the Chief of Staff's and the owning sessions' acknowledgement
@@ -142,7 +143,10 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
     if (needsViewer(req, deps.bearerOk) !== 'owner') { res.status(403).json({ error: 'momentum-not-permitted' }); return; }
     const s = deps.waitCheckStatus ? deps.waitCheckStatus() : null;
     if (!s) { res.status(503).json({ error: 'wait-check-not-running', detail: 'The wait-check service runs on the Chief of Staff lease holder once the feature is on.' }); return; }
-    res.json({ ...s, lastPassAt: s.lastPassAt ? new Date(s.lastPassAt).toISOString() : null });
+    const allowanceWaits = (deps.lastJudgmentSkips?.() ?? []).flatMap(({ what, why, nextLookAt }) =>
+      why === 'no-spend-block' && nextLookAt && what.startsWith('wait ')
+        ? [{ wait: what.slice(5), reason: 'The daily allowance cannot cover this check.', nextLookAt }] : []);
+    res.json({ ...s, allowanceWaits, lastPassAt: s.lastPassAt ? new Date(s.lastPassAt).toISOString() : null });
   });
   router.get('/work/projects/:key/momentum', async (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');

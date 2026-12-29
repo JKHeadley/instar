@@ -133,8 +133,11 @@ describe('MomentumJudgeService', () => {
   });
 
   it('three transport failures open an outage, persisted under the agent-wide key; an answer closes it', async () => {
-    const fail = setup({ judge: async () => { throw new Error('ECONNRESET'); }, lastPass: () => ({ lastPassComplete: true, lastPassAt: NOW, outcomes: [] }) });
-    for (let i = 0; i < 3; i++) await (fail.svc as unknown as { ask: (p: string, k: string, c: number) => Promise<string | null> }).ask('p', 'wait', 3);
+    // Exercise the public pass with one unaccepted node and no waits. Each pass gets one transport failure.
+    let calls = 0;
+    const fail = setup({ judge: async () => { calls++; throw new Error('ECONNRESET'); }, lastPass: () => null }, [rec('milestone-node', nodeBody())]);
+    for (let i = 0; i < 3; i++) await fail.svc.runPass();
+    expect(calls).toBe(3);
     expect(fail.svc.outage.isOpen()).toBe(true);
     const states = fail.written.filter((w) => w.type === 'momentum-state');
     // Every change is persisted (the streak too), and an opened outage also gets its own record.
@@ -142,7 +145,8 @@ describe('MomentumJudgeService', () => {
     expect(states.at(-1)).toMatchObject({ conversationKey: 'momentum:agent', recordKeyParts: ['judge-outage-opened', '1'], body: { kind: 'judge-outage', event: 'opened', outageId: 1 } });
     // While the outage is open, no call goes out except the probe.
     const before = fail.written.length;
-    expect(await (fail.svc as unknown as { ask: (p: string, k: string, c: number) => Promise<{ kind: string; why?: string }> }).ask('p', 'wait', 3)).toEqual({ kind: 'skipped', why: 'outage-open' });
+    expect((await fail.svc.runPass())?.skipped).toEqual([{ what: `accept ${KEY}/n1`, why: 'outage-open' }]);
+    expect(calls).toBe(3);
     expect(fail.written.length).toBe(before);
   });
 
@@ -427,4 +431,172 @@ it('requires independent publication judgments and refuses page evidence for a m
     await denied.svc.runPass();
     expect(denied.asked).toEqual([]);
   }
+});
+
+it('uses the journal on a new holder and allows changed evidence and explicit requests', async () => {
+  const entries = [rec('milestone-node', nodeBody()), rec('momentum-wait', waitBody())];
+  const first = setup({}, entries);
+  await first.svc.runPass();
+  const ruling = first.written.find(w => w.type === 'wait-judgment')!;
+  entries.push(rec('wait-judgment', ruling.body, 'judge'));
+  const next = setup({}, entries);
+  await next.svc.runPass();
+  expect(next.asked).not.toContain('wait');
+  expect(ruling.body.evidenceFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  next.svc.requestLook(KEY, 'w1');
+  await next.svc.runPass();
+  expect(next.asked.filter(k => k === 'wait')).toHaveLength(1);
+  const changed = setup({ evidenceFor: () => [{ type: 'pr', ref: '4078', state: 'merged', changedSinceLastLook: false }] }, entries);
+  await changed.svc.runPass();
+  expect(changed.asked).toContain('wait');
+});
+
+it('settles a failed judge call without closing the reader block', async () => {
+  const { MomentumSpendLedger } = await import('../../src/core/MomentumSpendLedger.js');
+  const spend = new MomentumSpendLedger({ holder: 'judge', readUnion: () => ({ complete: true, entries: [] }), emit: () => ({ outcome: 'emitted' }), capCents: () => 120, now: () => NOW });
+  spend.reserve('momentum-wait-check', 1);
+  const { svc } = setup({ spend, judge: async () => { throw new Error('provider failed'); } }, []);
+  await svc.probe();
+  expect(spend.spentToday('momentum-judge')).toBe(1);
+  expect(spend.spentToday('momentum-wait-check')).toBe(10);
+});
+
+it('reports the next UTC allowance only when the cap prevents the wait check', async () => {
+  const { MomentumSpendLedger } = await import('../../src/core/MomentumSpendLedger.js');
+  const spend = new MomentumSpendLedger({ holder: 'judge', readUnion: () => ({ complete: true, entries: [] }), emit: () => ({ outcome: 'emitted' }), capCents: () => 0, now: () => NOW });
+  const { svc } = setup({ spend });
+  expect((await svc.tick())?.skipped).toContainEqual({ what: 'wait ' + KEY + '/w1', why: 'no-spend-block', nextLookAt: '2026-11-30T00:00:00.000Z' });
+});
+
+it('reuses a conclusive step ruling until the artifact changes', async () => {
+  const body = nodeBody();
+  const hash = acceptanceHash(validateNodeRevision(body));
+  const check = (artifactHash: string) => rec('check-result', { nodeId: 'n1', acceptanceHash: hash, passed: true, exitCode: 0, artifactHash }, 'server');
+  const entries = [rec('milestone-node', body), rec('done-judgment', { kind: 'accept-check', nodeId: 'n1', acceptanceHash: hash, verdict: 'accepted' }, 'judge'), check('a')];
+  // A done verdict closes the node. Keep it open so the digest is what suppresses the second call.
+  const first = setup({ judge: async () => '{"verdict":"not-done","reason":"the merge was reverted","delayReview":"late"}' }, entries);
+  await first.svc.runPass();
+  const ruling = first.written.find(r => r.type === 'done-judgment')!.body;
+  expect(ruling).toMatchObject({ kind: 'done', verdict: 'not-done' });
+  entries.push(rec('done-judgment', ruling, 'judge'), check('a'));
+  const second = setup({}, entries);
+  await second.svc.runPass();
+  expect(second.asked).toEqual([]);
+  entries.push(check('b'));
+  await second.svc.runPass();
+  expect(second.asked).toEqual(['done']);
+});
+
+it('ignores inventory age and another step while the wait evidence stays unchanged', async () => {
+  const entries = [rec('milestone-node', nodeBody()), rec('momentum-wait', waitBody())];
+  const options = (ageMs: number): Partial<MomentumJudgeServiceDeps> => ({
+    s12GateOpen: () => true, s12bGateOpen: () => true,
+    s12: {
+      inventory: async () => ({ at: NOW, items: [], machines: [{ machineId: 'away', ok: false, ageMs, lead: true, services: [], joinedAt: null }], couldNotRead: [] }),
+      awayHold: () => ({ held: false, machines: [], expired: [] }),
+    },
+  });
+  const initial = setup(options(60_000), entries);
+  await initial.svc.runPass();
+  entries.push(rec('wait-judgment', initial.written.find(w => w.type === 'wait-judgment')!.body, 'judge'));
+  for (const age of [660_000, 1_260_000]) {
+    const later = setup(options(age), entries);
+    await later.svc.runPass();
+    expect(later.asked).not.toContain('wait');
+    entries.push(rec('milestone-node', nodeBody({ nodeId: 'another', title: 'Independent step' })));
+  }
+});
+
+it('waits for both sources after a lease move before comparing a settled ruling', async () => {
+  const evidence = [{ type: 'pr', ref: '4078' }, { type: 'pr', ref: '4079' }];
+  const entries = [rec('milestone-node', nodeBody()), rec('momentum-wait', { ...waitBody(), evidence })];
+  const read = (state: string | null) => setup({ evidenceFor: () => evidence.map((e, i) =>
+    ({ ...e, state: i ? state : 'open', readAttempted: !i || state !== null, changedSinceLastLook: true })) }, entries);
+  const first = read('open');
+  await first.svc.runPass();
+  entries.push(rec('wait-judgment', first.written.find(w => w.type === 'wait-judgment')!.body, 'judge'));
+  const partial = read(null);
+  await partial.svc.runPass();
+  expect(partial.asked).not.toContain('wait');
+  const complete = read('merged');
+  await complete.svc.runPass();
+  expect(complete.asked).toContain('wait');
+});
+
+it('renews a dependency once when its rolling deadline is reached', async () => {
+  let now = NOW;
+  const entries = [rec('milestone-node', nodeBody({ dependsOn: ['telegram:999:upstream'] }))];
+  const { svc, asked } = setup({
+    now: () => now, evidenceFor: () => [],
+    write: row => {
+      if (row.type === 'wait-judgment') {
+        const r = rec(row.type, row.body, 'judge');
+        entries.push({ ...r, data: { ...r.data, hlc: { physical: now, logical: 0, node: 'm1' } } });
+      }
+      return { outcome: 'emitted' };
+    },
+  }, entries);
+  for (const [offset, count] of [[0, 1], [86_399_999, 1], [86_400_000, 2], [86_400_001, 2]]) {
+    now = NOW + offset;
+    await svc.runPass();
+    expect(asked.filter(k => k === 'wait')).toHaveLength(count);
+  }
+});
+
+it('a failed source cannot veto a changed live source', async () => {
+  const evidence = [{ type: 'pr', ref: '4078' }, { type: 'pr', ref: '4079' }];
+  const entries = [rec('milestone-node', nodeBody()), rec('momentum-wait', { ...waitBody(), evidence })];
+  const read = (state: string) => setup({ evidenceFor: () => evidence.map((e, i) =>
+    ({ ...e, state: i ? null : state, readAttempted: true, changedSinceLastLook: !i })) }, entries);
+  const first = read('open');
+  await first.svc.runPass();
+  entries.push(rec('wait-judgment', first.written.find(w => w.type === 'wait-judgment')!.body, 'judge'));
+  const next = read('merged');
+  await next.svc.runPass();
+  expect(next.asked.filter(k => k === 'wait')).toHaveLength(1);
+});
+
+it('keeps three free unreadable looks after a settled ruling', async () => {
+  let now = NOW;
+  const entries = [rec('milestone-node', nodeBody()), rec('momentum-wait', waitBody())];
+  const first = setup({ judge: async () => '{"dispositions":{"n1":"blocks"},"category":"internal-turn","reason":"running","recheckAt":"2026-11-29T01:01:00Z"}' }, entries);
+  await first.svc.runPass();
+  entries.push(rec('wait-judgment', first.written.find(w => w.type === 'wait-judgment')!.body, 'judge'));
+  const next = setup({ now: () => now, evidenceFor: () => [{ type: 'pr', ref: '4078', state: null, changedSinceLastLook: false, readAttempted: true }] }, entries);
+  for (let i = 0; i < 3; i++) {
+    now += 1_800_000;
+    await next.svc.runPass();
+    const w = next.written.filter(r => r.type === 'wait-judgment')[i];
+    expect(w.body.couldNotCheck).toBe('evidence-unreadable');
+    entries.push(rec('wait-judgment', w.body, 'judge'));
+  }
+  expect(next.asked).not.toContain('wait');
+});
+
+it('a scheduled crossing changes the question just once and survives a refused reservation', async () => {
+  let now = NOW;
+  let funds = true;
+  const entries = [rec('milestone-node', nodeBody()), rec('momentum-wait', waitBody())];
+  const { svc, asked, written } = setup({
+    spend: { reserve: () => funds, charge: () => {} },
+    now: () => now,
+    lastPass: () => null,
+  }, entries);
+  await svc.runPass();
+  const first = written.find(r => r.type === 'wait-judgment')!;
+  entries.push(rec('wait-judgment', { ...first.body, recheckAt: new Date(NOW + 60_000).toISOString() }, 'judge'));
+  now += 59_999;
+  await svc.runPass();
+  funds = false;
+  now += 1;
+  await svc.runPass();
+  expect(asked.filter(k => k === 'wait')).toHaveLength(1);
+  funds = true;
+  await svc.runPass();
+  const second = written.filter(r => r.type === 'wait-judgment')[1];
+  expect(second.body.evidenceFingerprint).not.toBe(first.body.evidenceFingerprint);
+  entries.push(rec('wait-judgment', second.body, 'judge'));
+  now += 1;
+  await svc.runPass();
+  expect(asked.filter(k => k === 'wait')).toHaveLength(2);
 });

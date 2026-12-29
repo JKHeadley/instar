@@ -8,7 +8,7 @@ import {
 import { journalSourceSnapshot } from './CreationPlacementSnapshot.js';
 import { PROJECT_MOMENTUM_KIND_REGISTRATION, PROJECT_MOMENTUM_RECORD_KIND, PROJECT_MOMENTUM_STORE_KEY } from './ProjectMomentumRecords.js';
 import { createMomentumUnionReader } from './ProjectMomentumUnion.js';
-import { momentumRetryObservation } from './MomentumCaptureService.js';
+import { FRESH_FOR_WAKE_MS, momentumRetryObservation } from './MomentumCaptureService.js';
 import { enrolledKeys } from './MomentumStopgapBridge.js';
 import { ReplicatedKindRegistry } from './ReplicatedRecordEnvelope.js';
 import { ReplicatedPeerStreamReader } from './ReplicatedPeerStreamReader.js';
@@ -19,6 +19,10 @@ export interface ChiefOfStaffDashboardUnion {
   momentumProjects?: string[];
   /** What Momentum last found for each of these projects, from the same read: the detail view uses it too. */
   momentumObservations?: Record<string, NonNullable<ReturnType<typeof momentumRetryObservation>>>;
+  // Complete always starts with this machine's entries. The prefix gives the gate's local evidence.
+  localCount?: number;
+  unfoldedProjects?: string[];
+  refreshAt?: number;
 }
 
 interface ReadOptions {
@@ -73,6 +77,8 @@ export function readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVer
     ? [...asUnion(ownComplete.entries), ...peers]
     : null;
 
+  let refreshAt = Infinity;
+  const unfolded = new Set<string>();
   let momentumProjects: string[] | undefined;
   const momentumObservations: ChiefOfStaffDashboardUnion['momentumObservations'] = {};
   if (momentumBefore && momentumBefore.bytes <= DASHBOARD_SOURCE_MAX_BYTES) {
@@ -87,18 +93,27 @@ export function readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVer
       selfMachineId: machineId,
     })();
     if (union.complete && momentumBefore.version === momentumSource()?.version) {
-      const now = Date.now();
-      momentumProjects = enrolledKeys(union.entries, now);
-      for (const key of momentumProjects) {
-        const observation = momentumRetryObservation(union.entries, key, now);
-        if (observation) momentumObservations[key] = observation;
+      for (const { data } of union.entries) {
+        if (data.recordType === 'milestone-node' && typeof data.conversationKey === 'string') unfolded.add(data.conversationKey);
       }
+      const now = Date.now();
+      momentumProjects = enrolledKeys(union.entries, now, (key, nodes) => {
+        // Reuse the enrollment fold. No per-project journal reads and no evidence text crosses the worker boundary.
+        unfolded.delete(key);
+        const observation = momentumRetryObservation(union.entries, key, now, nodes);
+        if (!observation || !Number.isFinite(observation.at)) return;
+        momentumObservations[key] = { ...observation, reason: '' };
+        if (observation.state === 'stalled') refreshAt = Math.min(refreshAt, observation.at + FRESH_FOR_WAKE_MS + 1);
+        if (observation.at > now) refreshAt = Math.min(refreshAt, observation.at);
+      });
     }
   }
   return {
     unchanged: false,
     version: complete && !ownRecent.ioFailed && (!includeMomentum || momentumProjects !== undefined) ? before : null,
-    union: { complete, recent, momentumProjects, ...(momentumProjects ? { momentumObservations } : {}) },
+    union: { complete, recent, momentumProjects,
+      ...(momentumProjects ? { momentumObservations } : {}),
+      ...(includeMomentum ? { refreshAt, unfoldedProjects: [...unfolded], localCount: ownComplete.entries.length } : {}) },
   };
 }
 
@@ -144,6 +159,7 @@ export class ChiefOfStaffDashboardJournal {
   }
 
   private async readInWorker(includeMomentum: boolean): Promise<ChiefOfStaffDashboardUnion> {
+    if (Date.now() >= (this.cached?.union.refreshAt ?? Infinity)) this.cached = null;
     const result = await new Promise<ReadResult>((resolve, reject) => {
       const worker = new Worker(new URL('./chiefOfStaffDashboardWorker.js', import.meta.url), {
         workerData: { ...this.source, includeMomentum, knownVersion: this.cached?.version ?? null },

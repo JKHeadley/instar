@@ -4049,6 +4049,7 @@ export function createRoutes(ctx: RouteContext): Router {
     syncOn: () => (ctx.config as { multiMachine?: { stateSync?: { projectMomentum?: { enabled?: boolean } } } }).multiMachine?.stateSync?.projectMomentum?.enabled !== false,
     readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
     waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null,
+    lastJudgmentSkips: () => ctx.projectMomentumJudge?.getLast()?.skipped ?? [],
     // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
     bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
     ownerScreen: (req) => { const token = req.headers['x-instar-operator-session']; return typeof token === 'string' && ctx.verifyDashboardOperatorSession?.(token) === true; },

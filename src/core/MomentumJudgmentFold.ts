@@ -34,6 +34,8 @@ export interface FoldedJudgment {
   recheckAt: string | null;
   /** Ruled on the objective alone (the evidence unreadable): provisional, never counted as settled. */
   objectiveOnly?: boolean;
+  evidenceFingerprint?: string;
+  reviewedBoundary?: number;
   outageId: number | null;
   hlc: HlcTimestamp;
   /** Set on the standing judgment by `latestJudgments`: whether any look at this revision settled something (§4.1 `unjudged`). */
@@ -99,6 +101,8 @@ export function judgmentsFor(entries: ReadonlyArray<MomentumUnionEntry>, convers
       couldNotCheckReason: typeof b.couldNotCheck === 'string' ? b.couldNotCheck : null,
       expiresAt: typeof b.expiresAt === 'string' ? b.expiresAt : null,
       recheckAt: typeof b.recheckAt === 'string' ? b.recheckAt : null,
+      ...(role === 'judge' && typeof b.reviewedBoundary === 'number' ? { reviewedBoundary: b.reviewedBoundary } : {}),
+      ...(role === 'judge' && typeof b.evidenceFingerprint === 'string' ? { evidenceFingerprint: b.evidenceFingerprint } : {}),
       objectiveOnly: b.objectiveOnly === true && role === 'judge',
       outageId, hlc: hlcOf(e),
       ...(role === 'judge' ? judgeAnswers(b) : {}),

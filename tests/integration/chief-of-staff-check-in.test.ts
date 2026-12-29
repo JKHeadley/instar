@@ -33,18 +33,21 @@ function keypair() {
 }
 const ctxV = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
 
-function app(opts: { loop: boolean; progress?: boolean; anchor?: boolean; preview?: boolean; incomplete?: boolean; dashboardUnavailable?: boolean }) {
+function app(opts: { loop: boolean; progress?: boolean; anchor?: boolean; preview?: boolean; incomplete?: boolean; dashboardUnavailable?: boolean; waitingForEvidence?: boolean }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-checkin-')); dirs.push(dir);
   const keys = keypair();
   const tracker = new InitiativeTracker(dir);
   const entries: UnionEntry[] = []; let clock = 1; let seq = 0;
   const loop = new ChiefOfStaffLoop({
     now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
+    dashboardMomentumPacing: () => opts.waitingForEvidence ? {} : null,
     journal: {
       emit: (recordKey, build) => { const hlc: HlcTimestamp = { physical: ++clock, logical: 0, node: 'm1' }; const data = build(hlc, 'm1'); if (!data) return { outcome: 'dropped' }; const v = chiefOfStaffRecordStoreSchema.validate(data, ctxV()); if (!v) return { outcome: 'dropped:schema' }; entries.push({ data: { ...v, recordKey, hlc, op: 'put', origin: 'm1' }, origin: 'm1' }); return { outcome: 'emitted', seq: ++seq }; },
       loadUnion: () => entries.slice(),
       readDashboard: async () => {
         if (opts.dashboardUnavailable) throw new Error('test dashboard worker unavailable');
+        if (opts.waitingForEvidence) return { complete: entries.slice(), recent: entries.slice(), localCount: entries.length,
+          momentumProjects: ['telegram:1'], momentumObservations: {} };
         return { complete: opts.incomplete ? null : entries.slice(), recent: entries.slice() };
       },
       loadUnionCompleteReadOnly: () => opts.incomplete ? null : entries.slice(),
@@ -228,4 +231,16 @@ describe('source-backed project purpose', () => {
     await request(a).put(route).set(operator).send({ ...body, expectedVersion: saved.version })
       .expect(409, { error: 'project-anchor-already-exists' });
   });
+});
+
+it('distinguishes missing wake evidence from a known empty time on the HTTP response without writing', async () => {
+  for (const waitingForEvidence of [false, true]) {
+    const { a, entries } = app({ loop: true, waitingForEvidence });
+    await request(a).post('/chief-of-staff/projects').set(auth).send({ pin: '424242', conversationKey: 'telegram:1',
+      goal: 'Ship the thing', doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: ['o/r'] } }).expect(201);
+    const before = entries.length;
+    const result = await request(a).get('/chief-of-staff').set(auth).expect(200);
+    expect(result.body.projects[0]).toMatchObject({ timing: waitingForEvidence ? 'not-known' : 'known', nextActionAllowedAt: null });
+    expect(entries).toHaveLength(before);
+  }
 });

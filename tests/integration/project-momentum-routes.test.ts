@@ -19,7 +19,7 @@ import type { MomentumUnionRead } from '../../src/core/ProjectMomentumUnion.js';
 const KEY = 'telegram:150870';
 const TOKEN = 'test-token';
 
-function app(opts: { enabled: boolean; read: MomentumUnionRead; syncOn?: boolean; dashboard?: boolean; waitCheck?: unknown; proof?: string; phone?: boolean }) {
+function app(opts: { enabled: boolean; read: MomentumUnionRead; syncOn?: boolean; dashboard?: boolean; waitCheck?: unknown; skips?: Array<{ what: string; why: string; nextLookAt?: string }>; proof?: string; phone?: boolean }) {
   const a = express();
   if (opts.dashboard) a.use((_req, res, next) => { res.locals.dashboardScopedSession = true; next(); });
   if (opts.phone) a.use((req, _res, next) => { Object.assign(req, { instarPrincipal: { kind: 'device' }, instarDevicePerson: { ok: true, role: 'owner' } }); next(); });
@@ -30,6 +30,7 @@ function app(opts: { enabled: boolean; read: MomentumUnionRead; syncOn?: boolean
     syncOn: () => opts.syncOn ?? true,
     readUnion: () => opts.read,
     bearerOk: (req) => req.header('authorization') === `Bearer ${TOKEN}`,
+    lastJudgmentSkips: () => opts.skips ?? [],
     waitCheckStatus: () => (opts.waitCheck ?? null) as never,
   });
   a.use(router);
@@ -166,4 +167,13 @@ it('an authenticated acknowledgment does not close an alarm or send another aler
     expect(view.body.alarmCauses).toContainEqual({ cause: 'delivery-stuck', state: 'pending' });
     expect(foldCosRequests(entries).get('again')?.fields.alarmId).toBe('first');
   } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/project-momentum-routes.test.ts' }); }
+});
+
+it('shows when the daily allowance returns without treating journal failures as exhaustion', async () => {
+  const nextLookAt = '2026-11-30T00:00:00.000Z';
+  const api = app({ enabled: true, read: { complete: true, entries: [] }, waitCheck: { lastPassAt: null },
+    skips: [{ what: 'wait project/a', why: 'no-spend-block', nextLookAt }, { what: 'wait project/b', why: 'no-spend-block' }] });
+  const r = await request(api).get('/work/projects/momentum/wait-check').set('Authorization', `Bearer ${TOKEN}`);
+  expect(r.status).toBe(200);
+  expect(r.body.allowanceWaits).toEqual([{ wait: 'project/a', reason: 'The daily allowance cannot cover this check.', nextLookAt }]);
 });
