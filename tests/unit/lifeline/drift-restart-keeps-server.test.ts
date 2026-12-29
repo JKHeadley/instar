@@ -11,10 +11,16 @@
  * TelegramLifeline is not cleanly unit-instantiable (see standby-no-poll-wiring), so
  * the lifeline half is pinned against source; ServerSupervisor.detach() runs for real.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { ServerSupervisor } from '../../../src/lifeline/ServerSupervisor.js';
+import { TelegramLifeline } from '../../../src/lifeline/TelegramLifeline.js';
+import { RestartOrchestrator } from '../../../src/lifeline/RestartOrchestrator.js';
+import { readRateLimitState, writeRateLimitState } from '../../../src/lifeline/rateLimitState.js';
+import { getInstarVersion } from '../../../src/core/Config.js';
+import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const lifelineSrc = fs.readFileSync(path.join(repoRoot, 'src', 'lifeline', 'TelegramLifeline.ts'), 'utf-8');
@@ -160,5 +166,129 @@ describe('TelegramLifeline wiring — drift auto-promote keeps the server', () =
 
   it('only the drift path sets the flag explicitly (version-skew and planned-upgrade get it from the orchestrator bucket default; watchdog never)', () => {
     expect(lifelineSrc.match(/keepServer:\s*true/g)).toHaveLength(1);
+  });
+});
+
+describe('a reader older than the installed version renews itself', () => {
+  const MIN = 60_000;
+  const T0 = Date.parse('2030-01-01T00:00:00Z');
+  type Reader = { renewAfterUpdate(now: number): void; consumeDriftRestartPendingMarker(): void } & Record<string, any>;
+  let dir: string;
+  let supervised: string | undefined;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'renew-'));
+    fs.mkdirSync(path.join(dir, 'state'));
+    supervised = process.env.INSTAR_SUPERVISED;
+    process.env.INSTAR_SUPERVISED = '1'; // something would start it again
+  });
+  afterEach(() => {
+    if (supervised === undefined) delete process.env.INSTAR_SUPERVISED; else process.env.INSTAR_SUPERVISED = supervised;
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/lifeline/drift-restart-keeps-server.test.ts:renew' });
+  });
+  /** The real method on a reader that started before the update; only the server and the exit are stand-ins. */
+  function reader(over: Record<string, unknown> = {}): Reader {
+    return Object.assign(Object.create(TelegramLifeline.prototype), {
+      projectConfig: { stateDir: dir }, lifelineVersion: '0.0.1', newerInstalled: null, updateInHand: false, driftPromoter: {},
+      supervisor: { getStatus: () => ({ healthy: true, inMaintenanceWait: false, inWakeTransition: false }) },
+      queue: { messageCount: 0 }, consecutiveForwardFailures: 0, lastForwardSuccessAt: 0,
+      orchestrator: { requestRestart: vi.fn(async () => 'proceeded') }, sendFixedNotice: vi.fn(async () => {}), ...over,
+    }) as Reader;
+  }
+  const run = (r: Reader, from: number, to: number) => { for (let t = from; t <= to; t += MIN / 2) r.renewAfterUpdate?.(T0 + t); };
+
+  it('asks once, after five quiet minutes, by the way that leaves the server running', () => {
+    const r = reader();
+    run(r, 0, 4.5 * MIN);
+    expect(r.orchestrator.requestRestart).not.toHaveBeenCalled();
+    run(r, 5 * MIN, 9.5 * MIN);
+    expect(r.orchestrator.requestRestart).toHaveBeenCalledTimes(1);
+    expect(r.orchestrator.requestRestart.mock.calls[0][0].bucket).toBe('plannedUpgrade');
+  });
+
+  it('a server that restarts, or is asked to, starts the five minutes anew', () => {
+    let healthy = true;
+    const r = reader({ supervisor: { getStatus: () => ({ healthy, inMaintenanceWait: false, inWakeTransition: false }) } });
+    run(r, 0, 4 * MIN);
+    healthy = false; run(r, 4.5 * MIN, 4.5 * MIN); healthy = true;
+    run(r, 5 * MIN, 7 * MIN);
+    const asked = path.join(dir, 'state', 'restart-requested.json');
+    fs.writeFileSync(asked, '{}');
+    fs.utimesSync(asked, new Date(T0), new Date(T0));
+    run(r, 7.5 * MIN, 10 * MIN);
+    expect(r.orchestrator.requestRestart).not.toHaveBeenCalled();
+    run(r, 60 * MIN, 64 * MIN); // an hour later that request is only a leftover
+    expect(r.orchestrator.requestRestart).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a message is being taken', { updateInHand: true }],
+    ['a message waits', { queue: { messageCount: 1 } }],
+    ['a message was just handed on', { lastForwardSuccessAt: Date.now() }],
+    ['the owner has switched it off', { driftPromoter: null }],
+  ])('never while %s', (_when, over) => {
+    const r = reader(over);
+    run(r, 0, 20 * MIN);
+    expect(r.orchestrator.requestRestart).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when it already runs the installed version', () => {
+    const r = reader({ lifelineVersion: getInstarVersion() });
+    run(r, 0, 20 * MIN);
+    expect(r.orchestrator.requestRestart).not.toHaveBeenCalled();
+  });
+
+  it('a server that is far behind never makes an up-to-date reader start anew with every message', () => {
+    const noteDrift = vi.fn();
+    const answer = { headers: { get: () => '74' } } as unknown as Response;
+    reader({ driftPromoter: { noteDrift }, lifelineVersion: getInstarVersion() }).observeForwardResponseDriftHeader(answer);
+    expect(noteDrift).not.toHaveBeenCalled();
+    reader({ driftPromoter: { noteDrift } }).observeForwardResponseDriftHeader(answer); // an older reader hears it as before
+    expect(noteDrift).toHaveBeenCalledWith(74);
+  });
+
+  it('a message that comes in after the decision is left for the next reader, and one before it is taken once', async () => {
+    const taken: number[] = [];
+    const orchestrator = { state: 'idle' };
+    const r = reader({
+      orchestrator, polling: true, pollLoopId: 1, lastUpdateId: 6, config: { pollIntervalMs: 60_000, token: 'invented' }, saveOffset: vi.fn(),
+      getUpdates: async () => { orchestrator.state = next; return [{ update_id: 7 }]; }, // the decision falls while Telegram answers
+      processUpdate: async (u: { update_id: number }) => { taken.push(u.update_id); },
+    });
+    let next = 'quiescing';
+    await r.poll(1); clearTimeout(r.pollTimeout);
+    expect([taken, r.lastUpdateId]).toEqual([[], 6]);
+    expect(r.saveOffset).not.toHaveBeenCalled();
+    next = 'idle'; // the restart was put off: the same message comes again
+    await r.poll(1); clearTimeout(r.pollTimeout);
+    expect([taken, r.lastUpdateId]).toEqual([[7], 7]);
+  });
+
+  it('files no fault report and uses up no restart of the watchdog, which still does both', async () => {
+    const report = vi.fn(async () => {});
+    writeRateLimitState(dir, 'noForwardStuck', 'watchdog', null);
+    const exited = () => { const s = readRateLimitState(dir); return s.kind === 'ok' && s.state.history.at(-1)?.exited === true; };
+    expect(exited()).toBe(false); // an attempt that was put off and never exited
+    for (const [reason, bucket, reports, counts] of [['installed-version-changed', 'plannedUpgrade', 0, false], ['noForwardStuck', 'watchdog', 1, true]] as const) {
+      const r = reader({ watchdog: null });
+      r.installOrchestratorAndWatchdog();
+      r.watchdog?.stop();
+      const made = r.orchestrator as unknown as { deps: Record<string, any> };
+      await new RestartOrchestrator({ ...made.deps, quiesce: async () => {}, persistAll: async () => {}, exitFn: () => {}, isSupervised: true, reporter: { report } } as never).requestRestart({ reason, bucket, context: { targetVersion: bucket === 'plannedUpgrade' ? '9.9.9' : undefined } });
+      expect(report).toHaveBeenCalledTimes(reports);
+      expect(exited()).toBe(counts);
+    }
+  });
+
+  it('a catch-up is one line in the log and no message to anybody', () => {
+    const marker = path.join(dir, 'lifeline-drift-restart-pending.json');
+    fs.writeFileSync(marker, JSON.stringify({ observedDiff: 21, previousVersion: '0.0.1' }));
+    const r = reader();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    r.consumeDriftRestartPendingMarker();
+    const lines = log.mock.calls.map((c) => String(c[0]));
+    log.mockRestore();
+    expect(r.sendFixedNotice).not.toHaveBeenCalled();
+    expect(lines.filter((l) => l.includes('21 patches behind'))).toHaveLength(1);
+    expect(fs.existsSync(marker)).toBe(false);
   });
 });

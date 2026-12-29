@@ -1,0 +1,129 @@
+{
+  "ts": "2026-12-29T12:02:18.855Z",
+  "slug": "group-telegram-reader-restarts",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 188,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/lifeline/LifelineDriftPromoter.ts",
+      "src/lifeline/MessageQueue.ts",
+      "src/lifeline/RestartOrchestrator.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 150,
+    "deletedLines": 38
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "27a704da374cf1d40c0e62a6be548e151d1aa84c69a437bf8f682451ad74b791",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two more fields in an existing file, and one more reason for an existing restart.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T12-01-57-660Z-group-telegram-reader-restarts-6796127d.json",
+      "hash": "65c8865e585d3e9602721c70c55c6d219a8365a2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-telegram-reader-restarts.md",
+      "hash": "4515094d350b086a4b44305bcd89bf1f0e5f4ded",
+      "stagedHash": "4515094d350b086a4b44305bcd89bf1f0e5f4ded"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 47
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4079424463c977cfd3886b276df760dc5c4a0d4d",
+        "stagedBlob": "1558a3e9ea161c7c659c5af6bc15bde81b9fe199"
+      },
+      {
+        "path": "src/lifeline/LifelineDriftPromoter.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "7878302016189a823dfc83bd1a52c9115133314f",
+        "stagedBlob": "719587339c0ee7f58fcd45a1bfcad579b3bdf7ff"
+      },
+      {
+        "path": "src/lifeline/MessageQueue.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "590b58d9799e3e204955fd0f4afc05ad62680b66",
+        "stagedBlob": "622c95a62bafd471a19e0480b9430af1b23c62cb"
+      },
+      {
+        "path": "src/lifeline/RestartOrchestrator.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "78ee8e669f04fb05dda3fb8cea772448e28a0fbe",
+        "stagedBlob": "a191476643055cdea4b935d51617331fdb58311d"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 129,
+        "deleted": 30,
+        "baseBlob": "068a393b8705a0563a60cab075ed2dc203af7264",
+        "stagedBlob": "74fcee21957f885745977c1949fe4635524c4afa"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "90c0a13c5fac93829c06fa428bd86df5af520dce",
+        "stagedBlob": "43d4e7756935e754f8973d310aabab74f9906cfb"
+      }
+    ]
+  }
+}

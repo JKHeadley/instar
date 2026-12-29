@@ -25,7 +25,7 @@
  * Own-the-lifecycle (feedback_own_the_lifecycle_pattern):
  *   detect (noteDrift) → defer (start, tick) → verify (isCleanWindow) →
  *   request (deps.requestSelfRestart) → finalize (deps.recordPendingNotice
- *   writes a marker file for the post-restart Telegram note).
+ *   writes a marker file for the post-restart log line).
  */
 
 export interface LifelineDriftPromoterDeps {
@@ -51,9 +51,8 @@ export interface LifelineDriftPromoterDeps {
   requestSelfRestart: (reason: string) => Promise<void>;
 
   /**
-   * Persists a marker that, on the next boot, lets the lifeline send a
-   * one-shot user-facing note like:
-   *   "Lifeline self-restarted: was N patches behind, now in sync at vX.Y.Z."
+   * Persists a marker that, on the next boot, lets the lifeline log why it
+   * started anew.
    *
    * Called BEFORE requestSelfRestart so the marker survives even if the
    * restart races the in-process logger.

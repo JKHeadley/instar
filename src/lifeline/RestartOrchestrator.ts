@@ -155,8 +155,9 @@ export class RestartOrchestrator {
     this.stopServerOverride = false;
     this.exitOutcome = { reason: req.reason, bucket: req.bucket, serverOutcome: 'unknown', overrideReason: null };
 
-    // Fire-and-forget degradation event (best-effort, budget 500ms).
-    try {
+    // Fire-and-forget degradation event (best-effort, budget 500ms). A planned move onto the installed
+    // version is no fault: it leaves its log line and its row in the restart record, and nothing waits here.
+    if (req.bucket !== 'plannedUpgrade' || !req.context?.targetVersion) try {
       await Promise.race([
         Promise.resolve(
           this.reporter.report({
