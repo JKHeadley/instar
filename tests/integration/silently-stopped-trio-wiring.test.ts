@@ -45,8 +45,8 @@ describe('silently-stopped trio — end-to-end through SentinelNotifier', () => 
     return { notifier, log, sent };
   }
 
-  it('SocketDisconnectSentinel: routine recovery → audit log only, Telegram silent (default)', async () => {
-    const { notifier, log, sent } = makeRig();
+  it('SocketDisconnectSentinel: a session without a conversation is recorded, never told in the common topic', async () => {
+    const { notifier, log, sent } = makeRig({ telegramEscalation: true });
     const surface: SentinelSessionSurface = {
       // Stays stuck on the disconnect string — recovery never clears it.
       captureOutput: () => 'socket connection closed unexpectedly',
@@ -57,18 +57,19 @@ describe('silently-stopped trio — end-to-end through SentinelNotifier', () => 
     const sentinel = new SocketDisconnectSentinel(
       buildSocketDisconnectDeps({
         sessions: surface,
-        escalate: (name, text) => notifier.escalate('socket-disconnect', name, text),
       }),
       { maxAttempts: 1, backoffScheduleMs: [5], verifyWindowMs: 5 },
     );
 
+    sentinel.on('escalated', (name) => notifier.record('escalated', 'socket-disconnect', name));
+    sentinel.on('not-told', (name) => notifier.record('notify-error', 'socket-disconnect', name));
     sentinel.report('agent-1');
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(100);
+    sentinel.scanSession('agent-1'); // the next look at the screen tells it
+    await vi.advanceTimersByTimeAsync(0);
     await notifier.flushNow();
 
-    // Escalation was recorded but never reached Telegram (default = off).
-    expect(log.some(e => e.kind === 'escalated' && e.sessionName === 'agent-1')).toBe(true);
-    expect(log.some(e => e.kind === 'escalation-suppressed')).toBe(true);
+    expect(log.map(e => `${e.kind} ${e.sessionName}`)).toEqual(['escalated agent-1', 'notify-error agent-1']);
     expect(sent.length).toBe(0);
   });
 
