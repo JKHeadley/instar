@@ -113,6 +113,7 @@ describe('overdue promise follow-through (feature is alive)', () => {
     await until(() => !!running.tracker.get(late.id)?.lateNoticeFor, 6 * TICK_MS);
     const toTopic = sends.filter((s) => s.thread === 4242);
     expect(toTopic).toHaveLength(1);
+    expect(toTopic[0].text).toContain('https://t.me/c/1/4242');
     expect(toTopic[0].text).toContain("That time has passed and it isn't marked done");
     expect(toTopic[0].text).toContain('Trial the Mac Mini');
 
