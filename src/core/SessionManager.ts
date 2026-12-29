@@ -7967,10 +7967,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
           // confined-write-allowed: the D2 startup driver itself, which holds this session in confinedStartupHolders; the line is instar-built from a validated path
           withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(`=${tmuxSession}:`, line), { encoding: 'utf-8', timeout: 5000 }));
         } catch { failNow('fixed-line-not-typed', 'ready'); break; }
-        await sleep(300);
-        const echoed = capture();
-        if (classifyConfinedStartupPane(echoed, workspace) !== 'ready' || !squash(echoed).includes(squash(line.slice(0, 60)))) {
-          failNow('fixed-line-not-confirmed-at-ready-prompt', classifyConfinedStartupPane(echoed, workspace));
+        // A busy machine can draw the line later than one look: look every 300 ms, for about 5 s at
+        // most. A dialog or another mode ends it at the first look; the line is never typed again.
+        let shown = false;
+        let seen: ConfinedStartupObservation = 'starting';
+        for (let look = 0; look < 17 && !shown; look++) {
+          await sleep(300);
+          const echoed = capture();
+          seen = classifyConfinedStartupPane(echoed, workspace);
+          if (seen !== 'ready' && seen !== 'starting') break;
+          shown = seen === 'ready' && squash(echoed).includes(squash(line.slice(0, 60)));
+        }
+        if (!shown) {
+          failNow('fixed-line-not-confirmed-at-ready-prompt', seen);
           break;
         }
         this.sendKey(tmuxSession, 'Enter');

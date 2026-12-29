@@ -67,6 +67,69 @@ describe('recommended services: re-offers after a real problem', () => {
 
   const refuse = () => { ledger.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'first-offer' }); clock += 1000; };
 
+  it('watches a lost backup after restart without sending or changing a refusal', async () => {
+    let peers = 1;
+    const service = 'github-state-backup';
+    const file = path.join(dir, 'state', 'recommended-service-setup', 'offer-watch.json');
+    const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+    build({ otherMachineCount: () => peers });
+    ledger.recordNo({ service, shutdown: 'none', reason: 'have-another', origin: 'owner-surface' });
+    await tick!();
+    clock += 400 * 86400000;
+    await tick!();
+    expect(read().reviews).toEqual([]);
+    build({ otherMachineCount: () => peers });
+    peers = 0;
+    await tick!();
+    await tick!();
+    expect(read().reviews).toEqual([expect.objectContaining({ service, change: 'last-peer-lost', reason: 'lost-alternative', wouldOffer: true })]);
+    expect(ledger.effective(service).choice).toBe('no');
+    expect(ledger.reofferRows()).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('preserves a damaged watch and records one gap without treating network loss as a change', async () => {
+    let address: string | null = 'https://demo.example';
+    build({ linkBase: () => address });
+    const file = path.join(dir, 'state', 'recommended-service-setup', 'offer-watch.json');
+    const record = vi.spyOn(featureEvidence, 'record').mockReturnValue(null);
+    try {
+      ledger.recordNo({ service: 'tailscale', shutdown: 'none', reason: 'have-another', origin: 'owner-surface' });
+      await tick!();
+      address = null;
+      await tick!();
+      expect(JSON.parse(fs.readFileSync(file, 'utf8')).reviews).toEqual([]);
+      for (const damaged of ['{', '{"reviews":[null]}']) {
+        fs.writeFileSync(file, damaged);
+        await tick!();
+        expect(fs.readFileSync(file + '.damaged', 'utf8')).toBe(damaged);
+      }
+      expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({
+        startedAt: new Date(clock).toISOString(), gapAt: new Date(clock).toISOString(), displaced: 0, reviews: [],
+      });
+      expect(record.mock.calls.filter(([key]) => key === 'recommendedServices.offerWatch')).toEqual([
+        ['recommendedServices.offerWatch', { kind: 'error', reason: 'damaged' }],
+      ]);
+      expect(sent).toEqual([]);
+    } finally { record.mockRestore(); }
+  });
+
+  it('leaves an unreadable watch in place and reports the cause once', async () => {
+    build();
+    const file = path.join(dir, 'state', 'recommended-service-setup', 'offer-watch.json');
+    fs.mkdirSync(file, { recursive: true });
+    const record = vi.spyOn(featureEvidence, 'record').mockReturnValue(null);
+    try {
+      await tick!();
+      await tick!();
+      expect(fs.statSync(file).isDirectory()).toBe(true);
+      expect(fs.existsSync(file + '.damaged')).toBe(false);
+      expect(record.mock.calls.filter(([key]) => key === 'recommendedServices.offerWatch')).toEqual([
+        ['recommendedServices.offerWatch', { kind: 'error', reason: 'read' }],
+      ]);
+    } finally { record.mockRestore(); }
+  });
+
   it('switched off, a problem records nothing and sends nothing', async () => {
     enabled = false;
     build();

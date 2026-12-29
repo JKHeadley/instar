@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-29T21:58:09.712Z",
+  "slug": "group-design-review-asks-claude-a-late-line-and-a-note-after-a-no",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 243,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ClaudeCliIntelligenceProvider.ts",
+      "src/core/SessionManager.ts",
+      "src/core/crossModelReviewer.ts",
+      "src/core/designReviewRun.ts",
+      "src/core/types.ts",
+      "src/data/awareness/design-review-models.md",
+      "src/recommended/catalog.ts",
+      "src/recommended/reoffers.ts",
+      "src/server/recommendedServiceRoutes.ts"
+    ],
+    "addedLines": 199,
+    "deletedLines": 44
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f28b618d0a3e2e8e944d810a7d65d90acaf6fbc91079682e2b27f0a57fd7ab2a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One default in the choice of readers, one repeated look at the screen and one local record that nothing else reads; nothing gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T21-57-08-103Z-group-design-review-asks-claude-a-late-line-and-a-note-after-a-no-1dab40f5.json",
+      "hash": "b8938f12c151c17031290d4a11548574330e0931",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-design-review-asks-claude-a-late-line-and-a-note-after-a-no.md",
+      "hash": "267aea3f60d9f8fb9d33390fa028852494c2b884",
+      "stagedHash": "267aea3f60d9f8fb9d33390fa028852494c2b884"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 105
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ClaudeCliIntelligenceProvider.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "dc0eb547d821fd153093cbdb3d40f07f668c651e",
+        "stagedBlob": "f4f48c9746507d15de760f5dbf5343224f7541cf"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "92d026a5024b2efb9fa64f567d106941638bbc4e",
+        "stagedBlob": "f5e3cc56250b5147d0d0ec7aea0a96d34c8966e7"
+      },
+      {
+        "path": "src/core/crossModelReviewer.ts",
+        "added": 26,
+        "deleted": 28,
+        "baseBlob": "bd6939018c7aef1e6b015d5a1432b3c672992daf",
+        "stagedBlob": "278462d17ed6834ead2b4a19fc8af1fe9fa6c32e"
+      },
+      {
+        "path": "src/core/designReviewRun.ts",
+        "added": 13,
+        "deleted": 7,
+        "baseBlob": "2b3d4e723cb6475a743bd816982dabd1f8eacc1e",
+        "stagedBlob": "a77d77080d1f0d09056919609c27c7ba565ff7ef"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e20f4dcee8dd9169dfdd87164e68d032d77d143f",
+        "stagedBlob": "1f478ed487fdc889949aca96711b5ea77cd7fd41"
+      },
+      {
+        "path": "src/data/awareness/design-review-models.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5a3ee6ab4db8f322e3e42aa0b9269bd00712c592"
+      },
+      {
+        "path": "src/recommended/catalog.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "2bd087d96b286d31c9c8122d686286187e359970",
+        "stagedBlob": "68842d38e02c47b9fdb93f36996050897d24461c"
+      },
+      {
+        "path": "src/recommended/reoffers.ts",
+        "added": 78,
+        "deleted": 0,
+        "baseBlob": "51fdcd540cb41881e530fc88e8bd1bee52227a3f",
+        "stagedBlob": "2ae65263ba3c11436a8bd1edd80e0e3b84123c89"
+      },
+      {
+        "path": "src/server/recommendedServiceRoutes.ts",
+        "added": 54,
+        "deleted": 0,
+        "baseBlob": "866ab70c3caa9d23b192194cfd5c8204cb012550",
+        "stagedBlob": "015441e57d4387ed9b370345be16168d617a128b"
+      }
+    ]
+  }
+}

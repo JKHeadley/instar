@@ -9,6 +9,7 @@
 import type { TapAnswer } from '../messaging/settledCard.js';
 import { storageErrorResponse } from '../core/storageMachineName.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { parseOfferWatch, reviewDeclines, type OfferWatch } from '../recommended/reoffers.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, Router } from 'express';
@@ -274,6 +275,54 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       reason: err instanceof Error ? err.message : String(err), impact,
     });
     if (feature === 'RecommendedServices.reoffer') featureEvidence.record('recommendedServices.reoffers', { kind: 'error', reason: primary });
+  };
+  // This file is separate from the signed offering ledger. In particular, the sender cannot
+  // resume these observations as pending offers, even after a restart or lease transfer.
+  const watchErrors = new Set<string>();
+  let gapAt: string | undefined;
+  const watchError = (cause: 'read' | 'damaged' | 'write'): void => {
+    gapAt ??= nowIso();
+    if (watchErrors.has(cause)) return;
+    watchErrors.add(cause);
+    featureEvidence.record('recommendedServices.offerWatch', { kind: 'error', reason: cause });
+  };
+  const watchDeclines = (ledger: RecommendedServicesLedger): void => {
+    try {
+      if (!reoffersOn()) return;
+      const file = path.join(deps.stateDir, 'state', 'recommended-service-setup', 'offer-watch.json');
+      let raw: string | undefined;
+      try { raw = fs.readFileSync(file, 'utf8'); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { watchError('read'); return; }
+      }
+      const parsed = raw === undefined ? null : parseOfferWatch(raw);
+      if (raw !== undefined && !parsed) {
+        watchError('damaged');
+        fs.renameSync(file, file + '.damaged');
+      }
+      const prior: OfferWatch = parsed ?? { baseline: {}, reviews: [] };
+      if (gapAt) prior.gapAt = gapAt;
+      else if (!parsed && fs.existsSync(file + '.damaged')) prior.gapAt = nowIso();
+      const next = reviewDeclines(prior, catalog, id => ledger.effective(id), id => {
+        if (id === 'github-state-backup') {
+          const peers = deps.otherMachineCount?.();
+          return peers !== undefined && Number.isFinite(peers) && peers >= 0 ? peers > 0 : null;
+        }
+        if (id === 'second-ai-door') {
+          const enabled = deps.aiDoors?.enabled();
+          return enabled?.length ? new Set(enabled).size > 1 : null;
+        }
+        return null;
+      }, deps.now?.() ?? Date.now());
+      const data = JSON.stringify(next);
+      if (data === raw) return;
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file + '.tmp', data);
+      fs.renameSync(file + '.tmp', file);
+      gapAt = undefined;
+    } catch {
+      // @silent-fallback-ok — observation cannot interrupt setup, a refusal or an ordinary offer.
+      watchError('write');
+    }
   };
   const hasGrant = (service: string): boolean => {
     const ledger = deps.ledger();
@@ -617,6 +666,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       if (!taps.consume(nonce)) return 'Already answered.';
       try {
         ledger.recordNo({ service: row.id, reason: 'none', shutdown: 'none', origin: 'first-offer', offerTextHash: offerTextHash(row) });
+        watchDeclines(ledger);
       } catch {
         return 'That choice could not be saved. Nothing changed.';
       }
@@ -890,6 +940,8 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   };
   const reconcileAndOffer = async (): Promise<void> => {
     await reconcile();
+    const watched = deps.ledger();
+    if (watched) watchDeclines(watched);
     admitExistingOwner();
     checkSecretsOnce();
     checkRestoreOnce();
@@ -962,6 +1014,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     if (!deps.checkPin(req, res)) return;
     try {
       ledger.recordNo({ service: req.params.id, reason: reason as NoReason, shutdown: shutdown ? 'authorized' : 'none', origin: 'owner-surface' });
+      watchDeclines(ledger);
     } catch {
       res.status(503).json(storageErrorResponse({ error: 'recommended-services-unavailable', detail: 'That choice could not be saved. Nothing changed.' }, deps.stateDir));
       return;
@@ -1143,6 +1196,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     if (answer === 'no') {
       try {
         ledger.recordNo({ service: row.id, reason: reason as NoReason, shutdown: shutdown ? 'authorized' : 'none', origin: 'owner-surface', offerTextHash: binding.offerTextHash });
+        watchDeclines(ledger);
       } catch {
         res.status(503).json(storageErrorResponse({ error: 'recommended-services-unavailable', detail: 'That choice could not be saved. Nothing changed.' }, deps.stateDir));
         return;
