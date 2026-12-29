@@ -3838,6 +3838,69 @@ describe('a main verify on whichever host is free', () => {
         expect(mainRuns()).toBe(1);
       });
 
+      it('by day starts on no machine: GitHub\'s next green run over it takes it off the list', async () => {
+        const { c, trust, land, wait, mainRuns } = await landed();
+        c.svc.setMainCheckByClock(() => true);
+        const day = new Date(c.now()); day.setDate(day.getDate() + 1); day.setHours(10, 0, 0, 0);
+        const seen = (trust as { notLocallyVerifiedAt?: number | null });
+        c.advance(day.getTime() - c.now());
+        let run = { id: 1, sha: sha('3'), red: false, at: c.now() }; // the newest full answer is about an older commit
+        c.seams.hostMainRun = async () => run;
+        trust.openSurvivors = [];
+        seen.notLocallyVerifiedAt = c.now();
+        await wait(0); // GitHub is read every five minutes
+        land();
+        c.setForeignHolders([]);
+        const before = [c.peer.runs().length, c.spawned.length];
+        await wait(11);
+        await wait(30);
+        expect(mainRuns()).toBe(1);
+        expect([c.peer.runs().length, c.spawned.length]).toEqual(before);
+        expect(trust.openSurvivors).toEqual([7]);
+        run = { id: 2, sha: HEAD, red: false, at: c.now() };
+        await wait(5);
+        await wait(1);
+        expect(trust.openSurvivors).toEqual([]);
+        expect(c.svc.snapshot().queue.filter((e) => e.kind === 'main')).toEqual([]);
+        expect([c.peer.runs().length, c.spawned.length]).toEqual(before);
+      });
+
+      it('by day a third landing meanwhile: a green run over the pair settles the pair, and the proof of the third goes on waiting', async () => {
+        const { c, trust, land, wait, mainRuns } = await landed();
+        c.svc.setMainCheckByClock(() => true);
+        const day = new Date(c.now()); day.setDate(day.getDate() + 1); day.setHours(10, 0, 0, 0);
+        c.advance(day.getTime() - c.now());
+        const third = sha('9');
+        let run = { id: 1, sha: sha('3'), red: false, at: c.now() };
+        c.seams.hostMainRun = async () => run;
+        c.seams.compareMainHeads = async (from, to) => from === to || (from === HEAD && to === third);
+        trust.openSurvivors = [];
+        (trust as { notLocallyVerifiedAt?: number | null }).notLocallyVerifiedAt = c.now();
+        await wait(0);
+        land();
+        c.setForeignHolders([]);
+        const before = [c.peer.runs().length, c.spawned.length];
+        await wait(11);
+        expect(mainRuns()).toBe(1);
+        const p = c.svc as unknown as { enqueueMain(sha: string, why: 'head-changed'): void; mainObs: { head: string | null } };
+        p.mainObs.head = third;
+        p.enqueueMain(third, 'head-changed');
+        const waiting = () => c.svc.snapshot().queue.filter((e) => e.kind === 'main').map((e) => e.headSha);
+        expect(waiting()).toEqual([third]);
+        expect(trust.openSurvivors).toEqual([7]);
+        run = { id: 2, sha: HEAD, red: false, at: c.now() };
+        await wait(5);
+        await wait(1);
+        expect(trust.openSurvivors).toEqual([]);
+        expect(waiting()).toEqual([third]);
+        expect(c.svc.mainHealth().lastGreenHead).toBe(HEAD); // the third landing counts as seen by nobody
+        run = { id: 3, sha: third, red: false, at: c.now() };
+        await wait(5);
+        await wait(1);
+        expect(waiting()).toEqual([]);
+        expect([c.peer.runs().length, c.spawned.length]).toEqual(before);
+      });
+
       it.each([['answers', false], ['is away', true]] as const)('goes to the machine changes are kept for although both are free, also with main\'s own check two hours old; that machine %s', async (_what, away) => {
         const { c, trust, wait, mainRuns } = await landed();
         c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
