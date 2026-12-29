@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-29T04:44:25.958Z",
+  "slug": "group-projects-list-one-read-and-empty-sorting-run",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 30,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/feedback-factory/drain/FeedbackDrainService.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 25,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6b6be73e5822d13fb3b9f928c5be6f02e1d6f0938fd54258e3f53251631f1670",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read shared within one build, and a note instead of a reason.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T04-43-59-813Z-group-projects-list-one-read-and-empty-sorting-run-24cb7268.json",
+      "hash": "eb77a6e86c94eefc63af02ff5d1cf7a249ba4c2d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-projects-list-one-read-and-empty-sorting-run.md",
+      "hash": "c377878477c77a2591fa8ab359b552622904b590",
+      "stagedHash": "c377878477c77a2591fa8ab359b552622904b590"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 66
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "1b7c5b08e4f6d791c8ad9d6b7df2bba1788b5e11",
+        "stagedBlob": "41ec69e38152b2ef924ffdef0d2cec50c7f2287c"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackDrainService.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "c6a89f298e8b11278a0bc6b626231ee403e11742",
+        "stagedBlob": "e87057e04954771dd7896ee0a61fc212c643acec"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 20,
+        "deleted": 2,
+        "baseBlob": "24d29ae70338789238b1c879eb12aad28b327dce",
+        "stagedBlob": "8b5f12bb365bd8e627884da33c63c4dc1a700811"
+      }
+    ]
+  }
+}

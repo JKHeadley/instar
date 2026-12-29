@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
+import * as work from '../../src/server/workProjectsRoutes.js';
+import type { MomentumUnionRead } from '../../src/core/ProjectMomentumUnion.js';
 import request from 'supertest';
 import { metricsProjects, settlementOptions, composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_UNKNOWN_WORDS, UNTRACKED_WHY, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow, type ProjectRow } from '../../src/server/workProjectsRoutes.js';
 
@@ -9,6 +11,38 @@ const proj = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
   doneDefinition: [{ id: 'a', text: 'Pairs end to end' }, { id: 'b', text: 'On a Play testing track' }], doneItems: { a: 'pass', b: 'unknown' }, ...over,
 });
 const board = (cards: Array<Record<string, unknown>>, lane = 'waiting-on-you') => ({ status: 200, body: { lanes: [{ lane, cards }, { lane: 'archived', cards: [{ id: 'wc_arch', title: 'old', projectKey: 'telegram:142909' }] }] } });
+
+describe('progress journal for the projects list', () => {
+  it('shares even an incomplete read across rows, isolates readers and drops it on invalidation', async () => {
+    const app = express();
+    const router = express.Router();
+    app.use(router);
+    let calls = 0;
+    const read = (): MomentumUnionRead => ({ entries: [], complete: ++calls > 1 });
+    const other = (): MomentumUnionRead => ({ entries: [], complete: true });
+    const seen: MomentumUnionRead[] = [];
+    const separate: MomentumUnionRead[] = [];
+    const load = 'readListMomentum' in work ? work.readListMomentum as (fn: typeof read) => MomentumUnionRead : (fn: typeof read) => fn();
+    const route = mountProjectsRoutes(router, {
+      projects: () => [proj({ conversationKey: 'telegram:21' }), proj({ conversationKey: 'telegram:22' })],
+      boardFor: () => board([]), bearerOk: () => true,
+      appsFor: () => { seen.push(load(read)); separate.push(load(other)); return null; },
+    });
+    await request(app).get('/work/projects').expect(200);
+    expect(calls).toBe(1);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(seen[0]);
+    expect(seen[0].complete).toBe(false);
+    expect(separate[0]).not.toBe(seen[0]);
+    expect(separate[1]).toBe(separate[0]);
+    route.invalidate();
+    await request(app).get('/work/projects').expect(200);
+    expect(calls).toBe(2);
+    expect(seen[2].complete).toBe(true);
+    expect(load(read)).not.toBe(load(read));
+    expect(calls).toBe(4);
+  });
+});
 
 describe('projectState', () => {
   it('maps every Chief of Staff verdict to one plain state', () => {

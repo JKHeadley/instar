@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-projects-list-one-read-and-empty-sorting-run",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T04:43:59.813Z",
+  "artifactPath": "upgrades/side-effects/group-projects-list-one-read-and-empty-sorting-run.md",
+  "artifactSha256": "6b8abdaf0b5afcb42b1a871c651f4d6b125e2f1ee8b98fb9714007bbf39080fb",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/feedback-factory/drain/FeedbackDrainService.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-apps-alive.test.ts",
+    "tests/integration/project-list-journal.test.ts",
+    "tests/unit/feedback-factory/drain-readiness-chunking.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read shared within one build, and a note instead of a reason.",
+  "eli16Path": "upgrades/side-effects/projects-list-one-read-and-empty-sorting-run.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-projects-list-one-read-and-empty-sorting-run.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6b6be73e5822d13fb3b9f928c5be6f02e1d6f0938fd54258e3f53251631f1670",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T04:44:00.249Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

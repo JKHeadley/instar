@@ -9,6 +9,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import * as work from '../../src/server/workProjectsRoutes.js';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import type { MomentumUnionRead } from '../../src/core/ProjectMomentumUnion.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { createMockSessionManager } from '../helpers/setup.js';
@@ -55,14 +58,40 @@ function boot(extra: Record<string, unknown> = {}, deps: Partial<ConstructorPara
   });
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), projectAppsRuntime: () => runtime } as any);
+  const initiativeTracker = new InitiativeTracker(stateDir);
+  const server = new AgentServer({ config, sessionManager, initiativeTracker, state: new StateManager(stateDir), projectAppsRuntime: () => runtime } as any);
   servers.push(server);
-  return { app: server.getApp(), stateDir };
+  return { app: server.getApp(), stateDir, initiativeTracker, runtime };
 }
 
 const enc = encodeURIComponent;
 
 describe('project apps — production wiring', () => {
+  it('reads progress once for two metric summaries and reads again after an app change', async () => {
+    let calls = 0;
+    const read = (): MomentumUnionRead => { calls++; return { complete: true, entries: [] }; };
+    const load = 'readListMomentum' in work ? work.readListMomentum as (fn: typeof read) => MomentumUnionRead : (fn: typeof read) => fn();
+    const seen: string[] = [];
+    const { app, initiativeTracker, runtime } = boot({}, {
+      builtinSummary: (id, key) => {
+        if (id === 'project-metrics') { seen.push(key); load(read); }
+        return { state: 'pending' };
+      },
+    });
+    for (const [id, topic] of [['garden', '21'], ['pond', '22']]) {
+      await initiativeTracker.create({ id, title: id, description: '', phases: [{ id: 'a', name: 'A' }], kind: 'project', telegramTopicId: topic });
+    }
+    const list = () => request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'project-apps-e2e').expect(200);
+    await list();
+    expect(seen.sort()).toEqual(['telegram:21', 'telegram:22']);
+    expect(calls).toBe(1);
+    runtime.invalidateWork();
+    await list();
+    expect(calls).toBe(2);
+    expect(seen).toHaveLength(4);
+    expect(fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf8')).toContain('foldProjectMomentum(ck, readListMomentum(_metricsMomentum).entries)');
+  }, 60_000);
+
   it('carries the attached app identity to the matching topic before pinning', async () => {
     const pins: string[] = [];
     const { app } = boot({}, {

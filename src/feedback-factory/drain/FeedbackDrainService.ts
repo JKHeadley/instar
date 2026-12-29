@@ -367,7 +367,9 @@ export class FeedbackDrainService {
         for (const row of due.filter((r) => byId.has(r.clusterId) && !agreed.has(r.clusterId))) this.opts.store.recordCollectingEvaluation(row.clusterId, { reason: 'no-agreed-report', nextReviewAt: now + 24 * 60 * 60 * 1000 });
         for (const stale of due.filter((row) => !byId.has(row.clusterId))) this.opts.store.holdReadiness(stale.clusterId, 'source-cluster-missing');
         if (liveDue.length === 0) {
-          out.reason = due.some((row) => byId.has(row.clusterId)) ? 'no-agreed-report' : 'readiness-source-missing';
+          // Nobody has agreed to have these read: that is an empty run, and a reason would make it a failure.
+          if (due.every((row) => byId.has(row.clusterId))) out.note = 'no-agreed-report';
+          else out.reason = 'readiness-source-missing';
         } else {
           await this.reviewReadinessInChunks(authority, liveDue, agreed, now, runStartedAt, stopIfCancelled, out);
         }
