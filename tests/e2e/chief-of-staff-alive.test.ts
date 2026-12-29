@@ -200,6 +200,13 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect((await request(server.getApp()).get('/chief-of-staff/placements').set(auth())).body).toEqual({ batches: [{ batch: 'garden', placed: 1 }] });
       expect((await placements('/undo', { batch: 'garden' })).body).toEqual({ ok: true, rows: [{ chat: 'telegram:77', result: 'taken-back' }], more: false });
       expect((await placements('', { batch: 'garden', rows: [{ chat: 'telegram:77' }] })).status).toBe(400);
+      // A machine that answers with an older version is named and holds nothing up; one that does not answer is not named.
+      const pool = server as unknown as { docPoolRegistry: unknown }, before = pool.docPoolRegistry;
+      pool.docPoolRegistry = { getCapacities: () => [{ machineId: 'm2', nickname: 'Attic computer', online: true, seamlessnessFlags: {} },
+        { machineId: 'm3', nickname: 'Shed computer', online: false }, { machineId: 'm4', nickname: 'Hall computer', online: true, seamlessnessFlags: { chatPlacements: true } }] };
+      expect((await placements('', { batch: 'attic', rows: [{ ...rows[0], chat: 'telegram:79' }], preview: true })).body)
+        .toEqual({ ok: true, rows: [{ chat: 'telegram:79', result: 'would-place' }], olderMachines: ['Attic computer'] });
+      pool.docPoolRegistry = before;
       // A project's own chat: refused until the running server's registry names that parent.
       const phases = [{ id: 'first', name: 'First' }], own = [{ chat: 'telegram:78', parent: CK, kind: 'project', basis: 'content' }];
       await tracker.create({ id: 'big-garden', kind: 'project', title: 'Big garden', description: 'Holds the small one', phases, telegramTopicId: CK.slice('telegram:'.length) });
