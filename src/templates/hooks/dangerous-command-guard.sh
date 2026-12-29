@@ -91,6 +91,49 @@ IFS= read -r -d '' GUARD_LOG_PY <<'INSTAR_GUARD_LOG_PY' || true
 import json, os, re, stat, sys, time
 raw = sys.stdin.read()
 rule, base = sys.argv[1], sys.argv[2]
+def merge_form(text):
+    # Labels describe words present, including quoted examples. They do not prove execution.
+    text = text[:65536].encode('utf-8')[:65536].decode('utf-8', 'ignore')
+    verbs = 'pr run api issue release repo workflow'.split()
+    actions = 'merge create view checks list diff comment edit close ready review'.split()
+    names = ['gh-' + v + '-' + a for v in verbs for a in actions]
+    pairs = set()
+    for m in re.finditer(r'(?<![\w-])gh\s+([\w-]+)(?=\s+([\w-]+))', text, re.I | re.ASCII):
+        pairs.add('gh-' + m[1].lower() + '-' + (m[2] or '').lower())
+    labels = [name for name in names if name in pairs]
+    for label, pattern in (
+        ('gh-api', r'(?<![\w-])gh\s+api(?![\w-])'),
+        ('merge-endpoint', r'/pulls/[^/\s]+/merge(?![\w-])'),
+        ('merge-mutation', r'\b(?:mergePullRequest|(?:enable|disable)?PullRequestAutoMerge)\b'),
+        ('git-merge', r'(?<![\w-])git\s+merge(?![\w-])'),
+        ('merge-reading', r'(?<![\w-])git\s+merge-(?:tree|base)(?![\w-])'),
+        ('merge-field', r'\b(?:mergeable|merged|mergedAt|mergeCommit)\b'),
+        ('admin', r'(?<![\w-])--admin(?![\w-])'),
+        ('auto', r'(?<![\w-])--auto(?![\w-])'),
+        ('substitution', r'\$\(|\x60'),
+        ('heredoc', r'<<'),
+        ('pipe', r'(?<!\|)\|(?!\|)'),
+        ('loop', r'\b(?:for|while|until)\b'),
+        ('several-commands', r';|&&|\|\||\n'),
+    ):
+        if re.search(pattern, text, re.I | re.ASCII):
+            labels.append(label)
+    result = ''
+    for label in labels:
+        candidate = (result + ' ' + label).strip()
+        if len(candidate) > 160:
+            break
+        result = candidate
+    return result or 'none'
+
+form = ''
+if rule.startswith('merge:'):
+    original, raw = raw, ''
+    try:
+        form = merge_form(original)
+    except Exception:
+        pass  # Keep the old empty command even if the description fails.
+
 try:
     command = raw
     try:
@@ -108,6 +151,8 @@ try:
     command = re.sub(r'(?i)((?:token|secret|password|passwd|pass|pwd|api[_-]?key|apikey|auth|key|credential|cookie)[A-Za-z_]*["' + chr(39) + r']?\s*[=:]\s*["' + chr(39) + r']?|(?:--(?:password|token|secret|api-key|auth)|-p|-u)[ =]|authorization:\s*(?:basic|bearer)\s+|bearer\s+)("[^"]*"|' + chr(39) + r'[^' + chr(39) + r']*' + chr(39) + r'|\S+)', lambda m: m.group(1) + '[REDACTED]', command)
     row = {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'session': os.environ.get('INSTAR_SESSION_NAME', ''),
            'rule': rule, 'command': command[:500]}
+    if form:
+        row['form'] = form
     folder = os.path.join(base, 'logs')
     os.makedirs(folder, mode=0o700, exist_ok=True)
     target = os.path.join(folder, 'dangerous-command-refusals.jsonl')

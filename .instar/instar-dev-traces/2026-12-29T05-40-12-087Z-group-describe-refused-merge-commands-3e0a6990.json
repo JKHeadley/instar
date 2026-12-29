@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-describe-refused-merge-commands",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T05:40:12.087Z",
+  "artifactPath": "upgrades/side-effects/group-describe-refused-merge-commands.md",
+  "artifactSha256": "87f9a10ad876950379dd4aaeb1601f87698d3605568fb9683657406b52ce7e4e",
+  "coveredFiles": [
+    "src/core/dangerousCommandAnchor.ts",
+    "src/core/prMergeGuard.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This adds a description to an existing local record. It changes no permission, delivery or refusal decision.",
+  "eli16Path": "upgrades/side-effects/describe-refused-merge-commands.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-describe-refused-merge-commands.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "29f8dea31ee616988c022acdb0063e33969f6707ce5e9234398b124abc114177",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T05:40:12.418Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
