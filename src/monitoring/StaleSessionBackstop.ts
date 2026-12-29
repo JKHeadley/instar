@@ -153,7 +153,12 @@ export class StaleSessionBackstop {
 
   start(): void {
     if (this.timer || !this.opts.enabled) return;
-    this.timer = setInterval(() => { void this.tick(); }, this.opts.tickIntervalSec * 1000);
+    this.timer = setInterval(() => {
+      this.tick().catch((err) => {
+        // @silent-fallback-ok: nothing is replaced by a guess; the failed look is written to the log and the next one comes by itself
+        console.warn(`[StaleSessionBackstop] tick failed, the next one runs as usual: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    }, this.opts.tickIntervalSec * 1000);
     if (typeof this.timer.unref === 'function') this.timer.unref();
   }
 
@@ -265,6 +270,11 @@ export class StaleSessionBackstop {
         o.lastProgressAt = this.now();
         close(session.id, 'The session made progress again.');
         o.episodeActive = false; // recovered — a future stall is a new episode
+        continue;
+      }
+      if (cur.isJobSession && !Number.isFinite(cur.descendantCpuSeconds)) {
+        // The process list could not be read: whether the job works is unknown, so its time standing still starts anew.
+        o.lastProgressAt = this.now();
         continue;
       }
       const stalledMs = this.now() - o.lastProgressAt;

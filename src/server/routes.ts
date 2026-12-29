@@ -44842,7 +44842,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // (own rows only); a dark replica layer degrades mesh scope to own
     // rows too (200, never 503 — single-machine agents answer normally).
     if (req.query.scope === 'mesh') {
-      res.json({ enabled: true, scope: 'mesh', commitments: byStatus(byPriority(await commitmentsMeshRows(status === 'active'))).map(projectCommitmentDeadlines) });
+      res.json({ enabled: true, scope: 'mesh', withdrawnMachinesLeftOut: ctx.commitmentReplicaStore?.withdrawnLeftOut?.() ?? 0, commitments: byStatus(byPriority(await commitmentsMeshRows(status === 'active'))).map(projectCommitmentDeadlines) });
       return;
     }
     // agent-work-cards-default §3 Detectors: the requests whose card is not written yet (a retryable gap), never zero by omission.

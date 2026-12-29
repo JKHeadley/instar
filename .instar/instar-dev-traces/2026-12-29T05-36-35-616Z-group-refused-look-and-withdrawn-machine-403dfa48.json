@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-refused-look-and-withdrawn-machine",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T05:36:35.616Z",
+  "artifactPath": "upgrades/side-effects/group-refused-look-and-withdrawn-machine.md",
+  "artifactSha256": "d75fc54c2f58233b7a764180a5561755a67cc7a1065a9446f3d414fda13a896a",
+  "coveredFiles": [
+    "src/core/CommitmentsSync.ts",
+    "src/core/SessionManager.ts",
+    "src/monitoring/SessionReaper.ts",
+    "src/monitoring/StaleSessionBackstop.ts",
+    "src/server/routes.ts",
+    "tests/e2e/commitments-deliver-same-origin-lifecycle.test.ts",
+    "tests/unit/CommitmentsSync.test.ts",
+    "tests/unit/session-manager-hotpath-helpers-async.test.ts",
+    "tests/unit/session-reaper.test.ts",
+    "tests/unit/stale-session-backstop.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three more catches where a look is started, and one filter in the one function that hands out the copies.",
+  "eli16Path": "upgrades/side-effects/refused-look-and-withdrawn-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-refused-look-and-withdrawn-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7c1cd844d849f795c138436db336bbcdf3b9090a5ee68e78f8ec484a87be5006",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T05:36:36.234Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
