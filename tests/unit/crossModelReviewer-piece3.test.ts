@@ -167,6 +167,7 @@ describe('detectAllCrossModelReviewers (family-diverse collection)', () => {
     const authPath = writeCodexAuth();
     const credsPath = writeGeminiCreds({ access_token: 'ya29.token' });
     const all = detectAllCrossModelReviewers({
+      claudePathDetected: null,
       codexPathDetected: '/usr/bin/codex',
       authJsonPath: authPath,
       geminiPathDetected: '/usr/bin/gemini',
@@ -181,6 +182,7 @@ describe('detectAllCrossModelReviewers (family-diverse collection)', () => {
   it('returns ONE entry when only one framework is available', () => {
     const credsPath = writeGeminiCreds({ access_token: 'ya29.token' });
     const all = detectAllCrossModelReviewers({
+      claudePathDetected: null,
       codexPathDetected: null,
       geminiPathDetected: '/usr/bin/gemini',
       geminiOauthCredsPath: credsPath,
@@ -192,6 +194,7 @@ describe('detectAllCrossModelReviewers (family-diverse collection)', () => {
 
   it('returns an EMPTY array when none is available (never throws)', () => {
     const all = detectAllCrossModelReviewers({
+      claudePathDetected: null,
       codexPathDetected: null,
       geminiPathDetected: null,
       env: {},
@@ -368,10 +371,7 @@ describe('TRUSTED_REVIEWER_FRAMEWORKS (no spec egress to untrusted endpoints)', 
 
 describe('geminiReviewer registry entry', () => {
   it('is the second registry entry (codex stays the preference leader)', () => {
-    // claude-code is the third entry (REVIEWER-DOOR-REWIRING §1), config-gated
-    // out of the ACTIVE set on the fleet.
-    // gemini-api (gemini-payg §2) is last and active only where the agent's door is
-    // configured, so the fleet's active set is unchanged.
+    // Claude is eligible by default. The Gemini API still requires explicit configuration.
     // antigravity-cli is last (first-match order unchanged); FAMILY_DOOR_ORDER puts it first in the gemini family.
     expect(SUPPORTED_REVIEWER_FRAMEWORKS.map((f) => f.id)).toEqual(['codex-cli', 'gemini-cli', 'grok-build', 'claude-code', 'gemini-api', 'antigravity-cli']);
   });
