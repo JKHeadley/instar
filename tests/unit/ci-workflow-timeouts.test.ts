@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import yaml from 'js-yaml';
 
 type Job = { 'timeout-minutes'?: unknown; 'runs-on'?: unknown; steps?: Array<{ run?: string; uses?: string; env?: Record<string, unknown>; with?: Record<string, unknown> }> };
-type Workflow = { on?: Record<string, unknown>; jobs?: Record<string, Job> };
+type Workflow = { on?: Record<string, unknown>; env?: Record<string, unknown>; jobs?: Record<string, Job> };
 
 function load(file: string): Workflow {
   const parsed = yaml.load(readFileSync(join(process.cwd(), '.github/workflows', file), 'utf8'));
@@ -82,11 +82,14 @@ describe('ci.yml and main-tests.yml: installing packages needs no graphics-card 
 });
 
 describe('ci.yml and main-tests.yml: a download that hangs does not use up the job', () => {
-  it('every checkout of the full history gives up on a transfer that is too slow', () => {
-    const full = bothJobs()
-      .flatMap(([id, job]) => (job.steps ?? []).filter((step) => step.with?.['fetch-depth'] === 0).map((step) => ({ id, step })));
-    expect(full.length).toBeGreaterThan(0);
-    expect(full.filter(({ step }) => !(Number(step.env?.GIT_HTTP_LOW_SPEED_LIMIT) > 0 && Number(step.env?.GIT_HTTP_LOW_SPEED_TIME) > 0)).map(({ id }) => id)).toEqual([]);
+  it('every checkout gives up on a transfer that is too slow', () => {
+    const checkouts = ['ci.yml', 'main-tests.yml'].flatMap((file) => {
+      const { env, jobs } = load(file);
+      return Object.entries(jobs ?? {}).flatMap(([id, job]) => (job.steps ?? [])
+        .filter((step) => step.uses?.startsWith('actions/checkout@')).map((step) => ({ id, env: { ...env, ...step.env } })));
+    });
+    expect(checkouts.length).toBeGreaterThan(0);
+    expect(checkouts.filter(({ env }) => !(Number(env.GIT_HTTP_LOW_SPEED_LIMIT) > 0 && Number(env.GIT_HTTP_LOW_SPEED_TIME) > 0)).map(({ id }) => id)).toEqual([]);
   });
 });
 

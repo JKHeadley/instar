@@ -65,6 +65,8 @@ concurrency:
 # other gate 2.3), so slow work still finishes and a hang fails within the hour.
 # Raise a limit when the job genuinely grows; tests/unit/ci-workflow-timeouts
 # fails if a job is added without one.
+# EVERY CHECKOUT ENDS A DOWNLOAD THAT HANGS: under 1 MB a second for a minute, then it tries again. It stands in each job,
+# because the guard of the Standards job allows no variables for the whole file. The same test fails without it.
 jobs:
   desktop-windows-package:
     name: Desktop Windows package
@@ -74,6 +76,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -174,6 +179,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -192,6 +200,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -204,6 +215,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -226,6 +240,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -477,6 +494,9 @@ jobs:
       contains(github.event.pull_request.changed_files_names || '', 'src/messaging/')
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -502,6 +522,9 @@ jobs:
     needs: lint
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20

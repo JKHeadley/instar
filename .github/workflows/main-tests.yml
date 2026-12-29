@@ -23,6 +23,11 @@ concurrency:
   group: main-tests-${{ github.event_name == 'workflow_dispatch' && 'by-hand' || 'due' }}-${{ github.ref }}
   cancel-in-progress: false
 
+# A download that hangs is ended after a minute and tried again, in every job.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+
 jobs:
   due:
     name: Is a test due
@@ -61,9 +66,6 @@ jobs:
           # in the migrator's prior-shipped set. A shallow clone (default
           # depth=1) defeats that — and silently rubber-stamps the assertion.
           fetch-depth: 0
-        env:
-          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
-          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -141,9 +143,6 @@ jobs:
           # The compiled preflight E2E runs lint, whose deferral-carrier ratchet
           # needs origin/main and its merge base to inspect the actual PR diff.
           fetch-depth: 0
-        env:
-          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
-          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
