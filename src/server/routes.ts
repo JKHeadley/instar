@@ -38953,9 +38953,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // health above) — both are self-knowledge surfaces; this one is the
   // deterministic boot inventory.
   //
-  // Availability rides the developmentAgent gate (`enabled ?? !!developmentAgent`
-  // — dark fleet / live dev-agent; the live-fleet flip is a tracked follow-up,
-  // spec §Availability). Flags + facts are read FRESH from disk per request
+  // Available by default on every agent; an explicit false remains off.
+  // Flags + facts are read FRESH from disk per request
   // (BootSelfKnowledge re-reads config.json) so enable/disable + fact edits
   // take effect without a server restart.
   //
@@ -38968,7 +38967,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const configPath = path.join(ctx.config.projectDir, '.instar', 'config.json');
       const { BootSelfKnowledge, DEFAULT_MAX_BYTES } = await import('../core/BootSelfKnowledge.js');
       const freshFlags = readSelfKnowledgeFlags(configPath);
-      const enabled = resolveDevAgentGate(freshFlags.enabled, ctx.config);
+      const enabled = freshFlags.enabled;
       if (!enabled) {
         res.status(503).json({ error: 'self-knowledge session-context disabled' });
         return;
@@ -48332,7 +48331,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       keys: async () => {
         const configPath = path.join(ctx.config.projectDir, '.instar', 'config.json');
         return resolveMobileKeys({
-          inventoryOn: resolveDevAgentGate(readSelfKnowledgeFlags(configPath).enabled, ctx.config),
+          inventoryOn: readSelfKnowledgeFlags(configPath).enabled,
           inventory: async () => {
             const { BootSelfKnowledge, DEFAULT_MAX_BYTES } = await import('../core/BootSelfKnowledge.js');
             return new BootSelfKnowledge({ stateDir: ctx.config.stateDir, configPath }).sessionContext(DEFAULT_MAX_BYTES, { full: true });

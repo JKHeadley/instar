@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-ordinary-session-startup-context",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T12:07:43.361Z",
+  "artifactPath": "upgrades/side-effects/group-ordinary-session-startup-context.md",
+  "artifactSha256": "be1d0e0af1e7223b32e8c136060d7c6b27a54dfd10e34722409e5566aac6b272",
+  "coveredFiles": [
+    "src/config/ConfigDefaults.ts",
+    "src/core/BootSelfKnowledge.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/scaffold/templates.ts",
+    "src/server/routes.ts",
+    "tests/e2e/mobile-native-secrets-alive.test.ts",
+    "tests/e2e/self-knowledge-session-context-lifecycle.test.ts",
+    "tests/integration/self-knowledge-session-context-routes.test.ts",
+    "tests/unit/ConfigDefaults.test.ts",
+    "tests/unit/PostUpdateMigrator-bootSelfKnowledge.test.ts",
+    "tests/unit/boot-self-knowledge.test.ts",
+    "tests/unit/devGatedFeatures-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This changes the default visibility of an existing local feature and preserves its access boundaries.",
+  "eli16Path": "upgrades/side-effects/ordinary-session-startup-context.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-ordinary-session-startup-context.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e39b722997a2ebb909f000a0d32952e46dfb141759321fa02ac13e671f9b9c4d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T12:07:44.070Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -17,6 +17,11 @@ function buildConfig(developmentAgent: boolean): Record<string, unknown> {
 }
 
 describe('DEV_GATED_FEATURES — both-sides wiring (live on dev, dark on fleet)', () => {
+  it('the graduated boot inventory stays available on ordinary agents rather than the dev-only registry', () => {
+    expect(DEV_GATED_FEATURES.some(f => f.configPath === 'selfKnowledge.sessionContext.enabled')).toBe(false);
+    expect(getConfigByPath(buildConfig(false), 'selfKnowledge.sessionContext.enabled')).toBe(true);
+  });
+
   it('the registry is non-empty (guards against an accidentally-emptied registry)', () => {
     expect(DEV_GATED_FEATURES.length).toBeGreaterThan(0);
   });

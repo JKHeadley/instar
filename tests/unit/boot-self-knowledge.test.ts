@@ -28,6 +28,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import {
   BootSelfKnowledge,
+  readSelfKnowledgeFlags,
   clearBootSelfKnowledgeCache,
   collapseToDepth2,
   sanitizeForBlock,
@@ -36,6 +37,7 @@ import {
 } from '../../src/core/BootSelfKnowledge.js';
 import { SecretStore, MasterKeyManager } from '../../src/core/SecretStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 
 describe('BootSelfKnowledge (unit)', () => {
   let tmpDir: string;
@@ -53,6 +55,31 @@ describe('BootSelfKnowledge (unit)', () => {
 
   afterEach(() => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/boot-self-knowledge.test.ts:afterEach' });
+  });
+
+  it('updates the shipped availability sentence once while preserving the installed section', () => {
+    const original = '**Session Boot Self-Knowledge** — Names only. (Rides the developmentAgent gate until the fleet flip.)\nCustom fixture guidance stays.\n';
+    const migrator = new PostUpdateMigrator({ projectDir: tmpDir, stateDir, port: 4042, hasTelegram: false, projectName: 'fixture' });
+    const run = (text: string) => (migrator as any).patchClaudeMdContent(text, { upgraded: [], skipped: [], errors: [] }).content as string;
+    const first = run(original);
+    expect(first).toContain('Available by default on every agent; an explicit off setting is preserved on update.');
+    expect(first).not.toContain('Rides the developmentAgent gate until the fleet flip');
+    expect(first).toContain('Custom fixture guidance stays.');
+    expect(first.split('**Session Boot Self-Knowledge**')).toHaveLength(2);
+    expect(run(first)).toBe(first);
+  });
+
+  it('distinguishes a valid unset setting from failed or malformed settings reads', () => {
+    expect(readSelfKnowledgeFlags(configPath).enabled).toBe(true);
+    for (const raw of ['{"selfKnowledge":{"sessionContext":{"enabled":false}}}', '{', 'null', '[]', '{"selfKnowledge":{"sessionContext":{"enabled":"false"}}}']) {
+      fs.writeFileSync(configPath, raw);
+      expect(readSelfKnowledgeFlags(configPath).enabled).toBe(false);
+    }
+    const held = configPath + '.held';
+    fs.renameSync(configPath, held);
+    expect(readSelfKnowledgeFlags(configPath).enabled).toBe(false);
+    fs.writeFileSync(configPath, '{}');
+    expect(readSelfKnowledgeFlags(configPath).enabled).toBe(true);
   });
 
   const bsk = () => new BootSelfKnowledge({ stateDir, configPath });

@@ -6,14 +6,14 @@
  * Tests the complete PRODUCTION path, mirroring the preferences E2E precedent:
  *   Phase 1 — Feature is alive: the route is wired into AgentServer the same
  *             way production wires it. 200 + the names block on a dev-agent
- *             config with a REAL seeded vault; 503 on a fleet-default config
+ *             config with a REAL seeded vault; 200 on a fleet-default config
  *             (flag unset, developmentAgent false). The single most important
  *             assertion for any feature with API routes.
  *   Phase 2 — The generated session-start hook's boot-self-knowledge fetch
  *             (the SAME bash + python PostUpdateMigrator.getSessionStartHook()
  *             installs) runs against a LIVE server and emits the
  *             <session-self-knowledge> block when enabled — and emits NOTHING
- *             on the dark/503 path (fail-open, silent).
+ *             when explicitly disabled or the fetch fails (fail-open, silent).
  *
  * All SecretStores ride the VITEST constructor guard (file-key only) — the OS
  * keychain is structurally unreachable from this test.
@@ -103,7 +103,7 @@ describe('Session Boot Self-Knowledge E2E lifecycle', () => {
     });
   });
 
-  describe('Phase 1b: 503 on the same boot path with the fleet-default config (dark)', () => {
+  describe('Phase 1b: boot context on the ordinary fleet-default config', () => {
     let tmpDir: string;
     let stateDir: string;
     let server: AgentServer;
@@ -124,7 +124,7 @@ describe('Session Boot Self-Knowledge E2E lifecycle', () => {
         stateDir,
         port: 0,
         authToken: AUTH_TOKEN,
-        // fleet default: no selfKnowledge config, developmentAgent unset → dark
+        // fleet default: no selfKnowledge config and no developmentAgent setting
       } as InstarConfig;
 
       server = new AgentServer({ config, sessionManager: createMockSessionManager() as any, state: new StateManager(stateDir) });
@@ -136,9 +136,10 @@ describe('Session Boot Self-Knowledge E2E lifecycle', () => {
       SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'self-knowledge-session-context-lifecycle:phase1b' });
     });
 
-    it('returns 503 — dark on the fleet by default', async () => {
+    it('serves the boot context on an ordinary agent by default', async () => {
       const res = await request(app).get('/self-knowledge/session-context').set(auth());
-      expect(res.status).toBe(503);
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveProperty('block');
     });
   });
 
@@ -231,7 +232,7 @@ describe('Session Boot Self-Knowledge E2E lifecycle', () => {
     it('emits the <session-self-knowledge> block against a live enabled server', async () => {
       new SecretStore({ stateDir }).write({ github_token: 'ghp_HOOKSECRET' });
       clearBootSelfKnowledgeCache();
-      await startServer(true);
+      await startServer(false);
       const out = await runBootSkBlock();
       expect(out).toContain("<session-self-knowledge src='boot'");
       expect(out).toContain('github_token');
@@ -239,12 +240,93 @@ describe('Session Boot Self-Knowledge E2E lifecycle', () => {
       await stopServer();
     });
 
-    it('emits NOTHING on the dark/503 path (fail-open, silent)', async () => {
+    it('emits nothing when explicitly disabled and lets the hook finish', async () => {
+      fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ selfKnowledge: { sessionContext: { enabled: false } } }));
       await startServer(false);
       const out = await runBootSkBlock();
       expect(out.trim()).toBe('');
       await stopServer();
     });
+
+    it('measures ordinary hook characters before and after enabling with invented names only', async () => {
+      const file = path.join(stateDir, 'config.json');
+      fs.writeFileSync(file, JSON.stringify({ selfKnowledge: { sessionContext: { enabled: false } } }));
+      new SecretStore({ stateDir }).write({ fixture_key: 'fixture-private-value' });
+      clearBootSelfKnowledgeCache();
+      await startServer(false);
+      try {
+        const before = await runBootSkBlock();
+        fs.writeFileSync(file, '{}');
+        const after = await runBootSkBlock();
+        expect(before).toBe('');
+        expect(after).toContain('fixture_key');
+        expect(after).not.toContain('fixture-private-value');
+        expect(after.length).toBeGreaterThan(0);
+        console.log(`BOOT_CONTEXT_CHARACTERS before=${before.length} after=${after.length}`);
+      } finally {
+        await stopServer();
+      }
+    });
+
+    it('an unreadable vault keeps the hook running without values or raw failure details', async () => {
+      fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+      new SecretStore({ stateDir }).write({ fixture_key: 'fixture-private-value' });
+      const keyPath = path.join(stateDir, 'machine', 'secrets-master.key');
+      const originalKey = fs.readFileSync(keyPath);
+      try {
+        fs.writeFileSync(keyPath, Buffer.alloc(32, 9).toString('hex'));
+        clearBootSelfKnowledgeCache();
+        await startServer(false);
+        const out = await runBootSkBlock();
+        expect(out).toContain('DECRYPT-FAILED');
+        expect(out).not.toContain('fixture-private-value');
+        expect(out).not.toContain(stateDir);
+        expect(out).not.toContain('Error:');
+      } finally {
+        fs.writeFileSync(keyPath, originalKey);
+        clearBootSelfKnowledgeCache();
+        await stopServer();
+      }
+    });
+
+    it('keeps ordinary startup silent while settings are broken or missing and restores inventory with valid settings', async () => {
+      const file = path.join(stateDir, 'config.json');
+      new SecretStore({ stateDir }).write({ fixture_key: 'fixture-private-value' });
+      clearBootSelfKnowledgeCache();
+      fs.writeFileSync(file, JSON.stringify({ selfKnowledge: { sessionContext: { enabled: false } } }));
+      await startServer(false);
+      try {
+        expect((await runBootSkBlock()).trim()).toBe('');
+        fs.writeFileSync(file, '{');
+        expect((await runBootSkBlock()).trim()).toBe('');
+        fs.renameSync(file, file + '.held');
+        expect((await runBootSkBlock()).trim()).toBe('');
+        fs.writeFileSync(file, '{}');
+        const restored = await runBootSkBlock();
+        expect(restored).toContain('fixture_key');
+        expect(restored).not.toContain('fixture-private-value');
+      } finally {
+        await stopServer();
+      }
+    });
+
+    it('a failed context fetch emits nothing and does not stop the session-start script', async () => {
+      const failedApp = express();
+      failedApp.get('/self-knowledge/session-context', (_req, res) => res.status(500).json({ error: 'fixture-private-error' }));
+      await new Promise<void>((resolve) => {
+        server = failedApp.listen(0, () => { port = (server.address() as { port: number }).port; resolve(); });
+      });
+      try {
+        const block = extractBootSkBlock();
+        const script = path.join(tmpDir, 'failed-fetch.sh');
+        fs.writeFileSync(script, `#!/bin/bash\nPORT=${port}\nTOKEN="${AUTH_TOKEN}"\n${block}\nprintf 'START_CONTINUED'\n`);
+        const { stdout } = await execFileAsync('bash', [script], { encoding: 'utf8' });
+        expect(stdout).toBe('START_CONTINUED');
+      } finally {
+        await stopServer();
+      }
+    });
+
   });
 
   // ── Phase 3: compaction re-injection (long-session survival) ──
