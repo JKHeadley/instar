@@ -236,6 +236,9 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     expect(rt).toContain('latestRolloutPath: d.codexRolloutFor ?? ((lookup) =>');
     expect(rt).toContain('new MomentumRolloutLookup(d.config.stateDir)');
     expect(rt).toContain('applyWakeRequest: cap.applyWakeRequest');
+    // Unreadable projects are timed on the replicated view; the ordinary looks keep the local one.
+    expect(rt).toContain('unread: { union, ownerOf: d.ownerOf, readable: (keys) =>');
+    expect(rt).toContain('union: d.localJudgmentUnion ?? union,');
     const s = read('src/commands/server.ts');
     expect(s).toContain('subscribeStop: (cb) => wireMomentumStop(hookEventReceiver, cb)');
     expect(s).toContain('onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; _projectMomentumOwnerWait = pm.ownerWait; }');

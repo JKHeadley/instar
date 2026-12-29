@@ -22,8 +22,9 @@ import { isPeerUrlAllowedForCredentials, type PeerEndpointSelection } from './pe
 export interface S12bRuntimeDeps {
   inventoryReaders: HeldAccessReaders;
   resolveChiefOfStaff: () => Promise<Recipient | null>;
+  resolveAlarm?: (route: 'chief' | 'diagnosis', diagnosticsKey?: string | null) => Promise<Recipient | null>;
   resolveConversation: (conversationKey: string) => Promise<Recipient | null>;
-  sendRequest: (to: Recipient, msg: { subject: string; body: string }) => Promise<{ delivered: boolean; messageId?: string; reason?: string }>;
+  sendRequest: (to: Recipient, msg: { subject: string; body: string }) => Promise<{ delivered: boolean; uncertain?: boolean; messageId?: string; reason?: string }>;
   wake: (conversationKey: string, text: string, kind: 'fix-wake' | 'release-wake', maySend?: () => boolean) => Promise<{ sent: boolean; reason?: string }>;
   /** A registered resource's typed probe (`resource:<id>` evidence); absent: couldn't-check. */
   readResource?: (resourceId: string) => Promise<SourceReading>;
@@ -145,6 +146,14 @@ export function buildS12bDeps(h: S12bServerHandles): S12bRuntimeDeps {
       },
     },
     resolveConversation,
+    // These are internal requests. In particular a missing Chief never selects the lifeline.
+    resolveAlarm: async (route, diagnosticsKey) => {
+      const chief = h.chiefOfStaffConversation();
+      const operator = h.operatorConversation();
+      const key = route === 'chief' ? chief : diagnosticsKey;
+      if (typeof key !== 'string' || !key || key === operator || (route === 'diagnosis' && key === chief)) return null;
+      return resolveConversation(key);
+    },
     resolveChiefOfStaff: async () => {
       // By role, at send time: the conversation bound to the Chief of Staff role, else the operator-facing one.
       const key = h.chiefOfStaffConversation() ?? h.operatorConversation();
@@ -155,7 +164,10 @@ export function buildS12bDeps(h: S12bServerHandles): S12bRuntimeDeps {
         const r = await h.routerSend({ agent: h.projectName, session: 'project-momentum', machine: h.selfMachineId }, { agent: h.projectName, session: to.session, machine: to.machineId === h.selfMachineId ? 'local' : to.machineId }, 'request', 'high', msg.subject, msg.body);
         const delivered = r.delivered !== false && r.phase !== 'failed';
         return { delivered, ...(r.messageId ? { messageId: r.messageId } : {}), ...(delivered ? {} : { reason: r.failureReason ?? 'not-delivered' }) };
-      } catch (e) { return { delivered: false, reason: (e as Error)?.message ?? 'send-failed' }; } // @silent-fallback-ok: a failed send is retried by the pass, then escalated
+      } catch {
+        // The router may already have accepted this letter before the connection failed.
+        return { delivered: false, uncertain: true, reason: 'delivery-unknown' };
+      }
     },
     wake: async (conversationKey, text, _kind, maySend = () => true) => {
       const m = /^telegram:(\d+)$/.exec(conversationKey);

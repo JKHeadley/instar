@@ -284,7 +284,7 @@ export interface CosRequestState {
 }
 
 // s10 §4.1: a `delivery-stuck` repair request also carries its sub-cause, the step reached and the delivery id.
-const REQ_FIELDS = ['service', 'operation', 'amountCents', 'termsRef', 'ownerDecisionRequired', 'episodeId', 'fixKind', 'resourceId', 'recipient', 'corrected', 'subCause', 'step', 'deliveryId'] as const;
+const REQ_FIELDS = ['alarmId', 'alarmSource', 'alarmWait', 'alarmRevision', 'alarmStale', 'alarmRoute', 'alarmSending', 'service', 'operation', 'amountCents', 'termsRef', 'ownerDecisionRequired', 'episodeId', 'fixKind', 'resourceId', 'recipient', 'corrected', 'subCause', 'step', 'deliveryId'] as const;
 
 export function foldCosRequests(entries: ReadonlyArray<MomentumUnionEntry>): Map<string, CosRequestState> {
   const out = new Map<string, CosRequestState>();
@@ -732,6 +732,8 @@ export function cosRequestMessage(r: { requestId: string; kind: CosRequestKind; 
     ...(typeof f.resourceId === 'string' ? [`resource=${f.resourceId}`] : []),
     ...(r.correctedAccountableParty ? [`accountableParty=${r.correctedAccountableParty}`] : []),
     ...(f.ownerDecisionRequired === 'security-trade-off' ? ['owner-decision-required: security-trade-off'] : []),
+    ...(typeof f.deliveryId === 'string' ? [`deliveryId=${f.deliveryId}`] : []),
+    ...(typeof f.episodeId === 'string' ? [`episodeId=${f.episodeId}`] : []),
     ...(typeof f.subCause === 'string' ? [`subCause=${f.subCause}`] : []),
     ...(typeof f.step === 'string' ? [`step=${f.step}`] : []),
   ];
