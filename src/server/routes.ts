@@ -1,6 +1,7 @@
 import { poolAddresses, fetchPoolAddress, type PoolAddress } from './poolAddresses.js';
 import { poolList, ListFailure } from './poolListRead.js';
 import { hostname } from 'node:os';
+import { isOwnReminder, isReminderCreate, noteReminder, reminderToPause } from '../core/trustJourney/ownReminders.js';
 import { digestOf, parseTaskStepRequest, publishSignedOnce, signerOf } from '../core/trustJourney/taskStep.js';
 import { tappedCard } from '../messaging/settledCard.js';
 import { unixSocketPath } from '../core/unixSocketPath.js';
@@ -9393,6 +9394,12 @@ export function createRoutes(ctx: RouteContext): Router {
     if (scopedSession) for (const field of ['transcript_path', 'agent_transcript_path', 'cwd']) delete (payload as Record<string, unknown>)[field];
     // Native-path bounds + the payload's instar session id (2026-11-21).
     const sid = boundCommandReporterPayload(payload as Record<string, unknown>, instarSid);
+    const reminder = (payload as Record<string, unknown>).created_reminder_id;
+    delete (payload as Record<string, unknown>).created_reminder_id; // noted, never stored with the events
+    if (reminder !== undefined && payload.event === 'PostToolUse' && isReminderCreate(payload.tool_name)) {
+      try { noteReminder(ctx.config.stateDir, reminder, { thread: payload.session_id, account: ctx.sessionManager.getSessionById(sid)?.subscriptionAccountId }); }
+      catch { console.warn('[trust] a new reminder could not be noted; pausing it will ask as before'); } // @silent-fallback-ok: said in the log, and the later call is asked about
+    }
     const stored = dispatchHookEvent(hookEventDispatchDeps(), payload, sid);
     if (!stored) {
       res.status(500).json(storageErrorResponse({ error: 'Failed to store event' }, ctx.config.stateDir));
@@ -42585,8 +42592,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const resolveConversation = typeof req.body.sessionId === 'string'
           ? async () => (await callerSession(req, res, { sessionId: req.body.sessionId, sessionName: req.body.sessionName }))?.placeKey ?? undefined
           : undefined;
+        // Judged where the session runs, because the note lies there; the lead is told only the outcome.
+        const pausing = forwardedAdmission ? null : reminderToPause(req.body.tool_name, req.body.tool_input);
+        const ownReminderPause = forwardedAdmission ? req.body.ownReminderPause === true
+          : !!pausing && !!boundCaller && isOwnReminder(ctx.config.stateDir, pausing, { thread: req.body.nativeSessionId, account: ctx.sessionManager.getSessionById(req.body.sessionId)?.subscriptionAccountId });
         const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {}, {
           raisedBy: boundCaller,
+          ownReminderPause,
           ...(resolveConversation ? { resolveConversation } : {}),
           deadlineMs: forwardedAdmission ? PR_ADMISSION_DEADLINE_FORWARDED_MS : PR_ADMISSION_DEADLINE_LOCAL_MS,
           startedAt: evaluateStartedAt,
@@ -42611,7 +42623,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               const fr = await fetch(`${holderUrl.replace(/\/$/, '')}/operations/evaluate`, {
                 method: 'POST', signal: ac.signal,
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ctx.config.authToken ?? ''}`, [TRUST_ADMISSION_FORWARDED_HEADER]: '1' },
-                body: JSON.stringify(req.body),
+                body: JSON.stringify({ ...req.body, ownReminderPause }),
               }).finally(() => clearTimeout(t));
               const body = await fr.json() as Record<string, unknown>;
               if (fr.ok && typeof body.action === 'string') return res.json({ ...body, ...(unverified && (body.approval as { status?: unknown } | undefined)?.status === 'not-opened' ? { reason: unverified } : {}), handledBy: 'holder-proxy' });

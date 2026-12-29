@@ -176,6 +176,39 @@ describe('command hook reporter → /hooks/events (real script, real server)', (
     expect(events.some((e) => e.event === 'Unknown')).toBe(false);
   });
 
+  describe('a reminder made in the ChatGPT app', () => {
+    const made = (over: Record<string, unknown> = {}, tool = 'mcp__codex_apps__automations__create') => ({ hook_event_name: 'PostToolUse', session_id: CS, cwd: '/home/u/proj', tool_name: tool,
+      tool_input: { title: 'Water the plants', prompt: 'Look after the garden' },
+      tool_response: { content: [], structuredContent: { structuredContent: { success: true, automation_id: 'reminder-7', automation: { id: 'reminder-7', title: 'Water the plants' } } }, ...over } });
+    const notes = () => { try { return JSON.parse(fs.readFileSync(path.join(rig.stateDir, 'state', 'own-reminders.json'), 'utf-8')) as unknown[]; } catch { return []; } };
+    const stored = () => rig.receiver.getSessionEvents(CS);
+    beforeEach(() => { rig.state.saveSession({ id: 'inc-1', name: TMUX, status: 'running', tmuxSession: TMUX, startedAt: new Date().toISOString(), subscriptionAccountId: 'account-a' } as Session); });
+
+    it.each([['update', () => script], ['new-agent', () => { fs.writeFileSync(script, initReporterScript()); return script; }]])(
+      'is noted with its conversation and account, and nothing of its text leaves the hook (%s copy)', async (_copy, file) => {
+        await runReporter(file(), port, 'inc-1', made());
+        await until(() => stored().length > 0);
+        expect(notes()).toEqual([{ id: 'reminder-7', thread: CS, account: 'account-a', at: expect.any(String) }]);
+        expect(JSON.stringify(stored())).not.toMatch(/reminder-7|plants|garden/);
+      });
+
+    it('is not noted when it failed or was only looked at', async () => {
+      await runReporter(script, port, 'inc-1', made({ isError: true }));
+      await runReporter(script, port, 'inc-1', made({ structuredContent: { structuredContent: { success: false, automation_id: 'reminder-7' } } }));
+      await runReporter(script, port, 'inc-1', made({}, 'mcp__codex_apps__automations__peek'));
+      await until(() => stored().length > 2);
+      expect(stored()).toHaveLength(3);
+      expect(notes()).toEqual([]);
+    });
+
+    it('is reported as before when the note cannot be written', async () => {
+      fs.mkdirSync(path.join(rig.stateDir, 'state', 'own-reminders.json'));
+      await runReporter(script, port, 'inc-1', made());
+      await until(() => stored().length > 0);
+      expect(stored()).toHaveLength(1);
+    });
+  });
+
   it('the Stop event reaches a Stop listener with the session id (the practice-fold trigger)', async () => {
     const seen: Array<Record<string, unknown>> = [];
     rig.receiver.on('Stop', (p: Record<string, unknown>) => seen.push(p));

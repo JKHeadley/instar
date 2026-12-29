@@ -24,6 +24,7 @@ import { AccountPathService, proofSubject, type DeviceDirectory, type DirectChat
 import { baselineClaimKey, LocalFileTrustSink, TrustJourneyStore, TRUST_JOURNEY_STORE_KEY, TRUST_GRANT_RECORD_KIND, recordConversation, type TrustChange, type TrustRecord, type TrustRecordSink } from './TrustJourneyStore.js';
 import { checkTrustProfileAgainstLog, TrustChangeLogWriter, type Narrowed } from './proofCheck.js';
 import { decideAdmission, type AdmissionDecision } from './admission.js';
+import { isReminderCreate, reminderToPause } from './ownReminders.js';
 import { TrustOutcomeLog } from './TrustOutcomeLog.js';
 import { planLegacyImport, writeLegacyKindsFile } from './legacyImport.js';
 import { actionIdentityOf, deriveEffect, pairedThreadlineApprovalScope, POOLED_THREADLINE_SEND_SERVICE, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
@@ -169,6 +170,8 @@ export interface AdmitOptions {
   raisedBy?: string;
   /** Durable conversation key that owns the request, when the server verified one. */
   originConversation?: string;
+  /** The machine the session runs on found its own note: this conversation made the reminder it now pauses. */
+  ownReminderPause?: boolean;
   /** Resolve the conversation only when this admission needs to store a request or deferred record. */
   resolveConversation?: () => Promise<string | undefined>;
 }
@@ -1217,10 +1220,11 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       if (decision.verdict !== 'not-gated' && (decision.verdict !== 'legacy' || effect?.standingRepository) && !d.holdsLease()) {
         return { decision: { verdict: 'ask', why: 'holder-unreachable' }, effect };
       }
-      // Only create has no existing target. The connector cannot prove who owns a task ID.
-      if ((toolName === 'mcp__codex_apps__automations_create' || toolName === 'mcp__codex_apps__automations__create')
-        && decision.verdict === 'ask' && (decision.why === 'no-grant' || decision.why === 'unknown-scope')) {
-        return { decision: { verdict: 'not-gated', why: 'session-schedule' }, effect };
+      // Create has no existing target. The connector cannot prove who owns a task ID, so of the calls on an existing
+      // one only the plain pause of a reminder this very conversation made is let through.
+      if (decision.verdict === 'ask' && (decision.why === 'no-grant' || decision.why === 'unknown-scope')) {
+        if (isReminderCreate(toolName)) return { decision: { verdict: 'not-gated', why: 'session-schedule' }, effect };
+        if (opts.ownReminderPause === true && reminderToPause(toolName, toolInput)) return { decision: { verdict: 'not-gated', why: 'own-schedule-pause' }, effect };
       }
       if (decision.verdict === 'proceed-once' && effect && edit && pending && live?.ok) {
         // The read was asynchronous: a lease lost meanwhile writes nothing. The re-check reads the holder and its
