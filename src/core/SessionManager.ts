@@ -10969,6 +10969,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
      * actually been injected. Used for framework handoffs so a newly mapped
      * session cannot receive a user turn before its continuation context. */
     awaitInitialInjection?: boolean; answerTap?: boolean;
+    onBootstrapHandoff?: () => void;
     /** Memory privacy: a place with no topic or channel argument (WhatsApp, iMessage, app). */
     memoryPlaceKey?: string;
     /** Memory privacy: set by callers that are not a conversation (dashboard, agent-to-agent). */
@@ -11044,7 +11045,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
         const conversationId = options?.bootstrapConversationIds?.[0];
         if (options?.awaitInitialInjection) {
-          await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true });
+          await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true, onHandedOff: options.onBootstrapHandoff });
         } else {
           this.injectMessage(tmuxSession, initialMessage, {
             firstParty: { source: 'session-bootstrap' },
@@ -11970,6 +11971,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     readyTimeout: number,
     options?: {
       telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean; answerTap?: boolean;
+      onBootstrapHandoff?: () => void;
       // Carried into the single fresh-spawn retry so it relaunches the same session shape (spec §3.2).
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
       /** The account the conversation just ended on; the retry avoids it too. */
@@ -11998,7 +12000,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       this.recordResumedCodexId(tmuxSession, options?.resumeSessionId);
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
-        { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
+        { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => { this.pendingInjects.clear(tmuxSession); options?.onBootstrapHandoff?.(); } });
       console.log(`[SessionManager] Injected initial message into "${tmuxSession}" (${initialMessage.length} chars${stabilizationMs ? ', after stabilization delay' : ''})`);
       return;
     }
@@ -12075,6 +12077,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           slackThreadTs: options.slackThreadTs,
           bootstrapConversationIds: options.bootstrapConversationIds,
           awaitInitialInjection: true,
+          onBootstrapHandoff: options.onBootstrapHandoff,
           ...(options.answerTap ? { answerTap: true } : {}),
           // Relaunch the same session shape; a caller-pinned login is kept, a
           // pool-resolved one is chosen again by the resolver (spec §3.2).
@@ -12144,7 +12147,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       this.recordResumedCodexId(tmuxSession, options?.resumeSessionId);
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
-        { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
+        { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => { this.pendingInjects.clear(tmuxSession); options?.onBootstrapHandoff?.(); } });
       return;
     }
 

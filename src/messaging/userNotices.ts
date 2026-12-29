@@ -81,13 +81,6 @@ export const RUN_STOPPED_NOTICE =
 export const RUN_MOVE_UNFINISHED_NOTICE =
   `My work here is on hold: moving it to another computer did not finish, so nothing is being done on it right now. Write anything here and I'll pick it up again.`;
 
-/** A run ended although work it had begun is still open. Said once, in place of the run's usual last line. */
-export function openWorkNotice(open: number, timeUp: boolean): string {
-  const one = open === 1;
-  return `My long task here has ${timeUp ? 'reached its time limit' : 'ended'}, but not everything in it is finished: ` +
-    `${one ? 'one piece is' : `${open} pieces are`} still open. Ask me which ${one ? 'one' : 'ones'}, or write "finish ${one ? 'it' : 'them'}" and I'll continue.`;
-}
-
 /** No longer sent: the answer itself shows that a restarted session is back. Kept to recognise it in older history. */
 export const SESSION_BACK_NOTICE = `I've restarted my session for this conversation and I'm ready.`;
 
@@ -224,8 +217,6 @@ export const USER_NOTICE_CATALOG: ReadonlyArray<{ id: string; render: () => stri
   { id: 'session-restarting', render: () => SESSION_RESTARTING_NOTICE },
   { id: 'run-stopped', render: () => RUN_STOPPED_NOTICE },
   { id: 'run-move-unfinished', render: () => RUN_MOVE_UNFINISHED_NOTICE },
-  { id: 'open-work', render: () => openWorkNotice(3, false) },
-  { id: 'open-work:one-time-up', render: () => openWorkNotice(1, true) },
   { id: 'all-accounts-full', render: () => allAccountsFullNotice('Tue 3:40 PM PST') },
   { id: 'all-accounts-full:unknown', render: () => allAccountsFullNotice(null) },
   { id: 'limit-may-still-hold', render: () => LIMIT_MAY_STILL_HOLD_NOTICE },

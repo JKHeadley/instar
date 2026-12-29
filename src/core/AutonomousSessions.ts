@@ -280,6 +280,7 @@ export interface AutonomousRunMarkers {
   moveSuspended: boolean;
   /** Explicit stop takes precedence over stale pause or move markers. */
   stopped: boolean;
+  stoppedAtMs?: number | null;
   /** started_at parsed to epoch ms, or null when absent/unparseable. */
   startedAtMs: number | null;
   /** Stable run identity shared with the autonomous-run journal scanner. */
@@ -301,6 +302,7 @@ export function readAutonomousRunMarkers(
     // as the conservative path (the heartbeat suppresses), so this is fail-safe, not silent.
     return null;
   }
+  const stoppedAtMs = Date.parse(readField(content, 'stopped_at') ?? '');
   const movedTo = readField(content, 'moved_to');
   const startedAt = readField(content, 'started_at');
   const startedMs = startedAt ? new Date(startedAt).getTime() : NaN;
@@ -308,6 +310,7 @@ export function readAutonomousRunMarkers(
     movedTo: movedTo && movedTo.length > 0 ? movedTo : null,
     moveSuspended: /^move_suspended_at:/m.test(content),
     stopped: /^stopped_at:/m.test(content),
+    stoppedAtMs: Number.isFinite(stoppedAtMs) ? stoppedAtMs : null,
     startedAtMs: Number.isFinite(startedMs) ? startedMs : null,
     runId: startedAt && Number.isFinite(startedMs)
       ? autonomousRunId(startedAt, String(topic))

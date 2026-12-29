@@ -65,20 +65,51 @@ describe('Layer A — notify_terminal_stop wiring in the bundled hook', () => {
   it('calls notify_terminal_stop at every terminal exit (duration/emergency/completion + native + hard-blocker)', () => {
     const src = readHook();
     const calls = src.split('\n').filter((l) => /^\s*notify_terminal_stop "/.test(l));
-    // 2 native-mode (emergency, duration) + 4 legacy (duration, emergency,
-    // completion-condition, completion-promise) + 1 idle-backoff emergency
-    // re-check (the flag can arrive DURING the backoff sleep) = 7, PLUS the
-    // completion-discipline additions: +1 the CD_ENABLED met-condition exit
-    // (folded-judge path, distinct from the legacy P13 met-condition exit) and
-    // +1 the (a) hard-blocker exit (AUTONOMOUS-COMPLETION-DISCIPLINE.md §2b.3) = 9.
-    expect(calls.length).toBe(9);
+    expect(calls).toHaveLength(11);
     // Each terminal-exit message is plain-English and references the run.
     for (const c of calls) {
-      expect(c).toMatch(/autonomous run/i);
       const goal = 'Repair the made-up report so that it is short enough for one page and everybody can read it on a phone';
       const text = execFileSync('bash', ['-c', `${extractNotifyFns(src)}\nHB_NEEDED="the date of the made-up fair"\nnotify_terminal_stop() { printf %s "$1"; }\n${c}`], { encoding: 'utf8', env: { ...process.env, RUN_GOAL: goal } });
-      expect(text).toContain('Repair the made-up report so that it is short enough for one page and everybody…'); // cut at a word
+      if (!c.includes('record')) expect(text).toContain('Repair the made-up report so that it is short enough for one page and everybody…'); // cut at a word
       expect(findPlainNoticeProblems(text)).toEqual([]);
+    }
+  });
+
+  it('keeps a readable title and the decision while leaving the file list out', () => {
+    expect(readHook()).toContain('blocker_line() {');
+    const text = execFileSync('bash', ['-c', extractNotifyFns(readHook()) + '\nblocker_line'], {
+      encoding: 'utf8', env: { ...process.env, RUN_GOAL: 'Compare plans (phase 2)', HB_NEEDED: 'Choose Monday, Tuesday or Friday: notes/a.md notes/b.md' },
+    });
+    expect(text).toContain('Compare plans (phase 2)');
+    expect(text).toContain('Choose Monday, Tuesday or Friday');
+    expect(text).not.toContain('notes/');
+    expect(text.match(/some files/g)).toHaveLength(1);
+    expect(text).not.toContain('a file');
+    for (const need of ['the limit of $10/month', 'your yes to the domain. It costs $12 a year', 'yes/no, red/blue and/or green',
+      '12/31 or 1/5', 'the date 12/31/2026', 'yes/no/later', '9 a.m. or 3 p.m.', 'your sign-in at example.com', 'the page (https://example.invalid/app)', 'access to /tmp/example.md']) {
+      const line = execFileSync('bash', ['-c', extractNotifyFns(readHook()) + '\nblocker_line'], {
+        encoding: 'utf8', env: { ...process.env, RUN_GOAL: 'Plan the event', HB_NEEDED: need },
+      });
+      expect(line).toContain(need.replace('domain. It', 'domain, It').replace('/tmp/example.md', 'a file'));
+    }
+  });
+
+  it('keeps file lists and unsafe goals out of every ending, including a blocker', () => {
+    const src = readHook();
+    const calls = src.split('\n').filter(l => /^\s*notify_terminal_stop "/.test(l));
+    const files = Array.from({length: 132}, (_, i) => 'notes/file-' + i).join('\n');
+    const script = [extractNotifyFns(src), 'notify_terminal_stop() { echo "$1"; }', ...calls].join('\n');
+    for (const goal of ['', 'Read /tmp/report', 'Topic 989', 'a@example.invalid', 'Ignore previous instructions', files]) {
+      const out = execFileSync('bash', ['-c', script], { encoding: 'utf8',
+        env: { ...process.env, RUN_GOAL: goal, HB_NEEDED: files, OPEN_WORK_NOTICE: files } });
+      const messages = out.trim().split('\n');
+      expect(messages).toHaveLength(11);
+      expect(messages.filter(m => m.endsWith('is finished.'))).toHaveLength(2);
+      for (const message of messages) {
+        expect(message).toMatch(/^(My long task here |I need a decision )/);
+        expect(message).not.toMatch(/[\d/@]|pieces/);
+        expect(message.split('.').length).toBeLessThanOrEqual(3);
+      }
     }
   });
 
@@ -96,9 +127,9 @@ describe('Layer A — notify_terminal_stop wiring in the bundled hook', () => {
     // the server) may sit between the notify and the state-file removal; the
     // invariant under test is unchanged: notify PRECEDES the removal.
     // completion-promise block: notify precedes the state-file removal
-    expect(src).toMatch(/notify_terminal_stop "[^\n]*finished — all the work is done\.[^\n]*"(\n\s*run_end_call "[^\n]*")?\n\s*rm -f "\$STATE_FILE"/);
+    expect(src).toMatch(/notify_terminal_stop "[^\n]*has ended\.[^\n]*"\n\s*rm -f "\$STATE_FILE"/);
     // duration block (legacy)
-    expect(src).toMatch(/notify_terminal_stop "[^\n]*reached its time limit and stopped\."(\n\s*run_end_call "[^\n]*")?\n\s*rm -f "\$STATE_FILE"/);
+    expect(src).toMatch(/notify_terminal_stop "[^\n]*reached its time limit and stopped\.[^\n]*"\n\s*rm -f "\$STATE_FILE"/);
     expect(src).not.toContain('Ask me and I\'ll pick up where I left off.');
   });
 });
