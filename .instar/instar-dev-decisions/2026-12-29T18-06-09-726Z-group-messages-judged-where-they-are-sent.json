@@ -1,0 +1,224 @@
+{
+  "ts": "2026-12-29T18:06:09.726Z",
+  "slug": "group-messages-judged-where-they-are-sent",
+  "headCommit": "5e0f4c8b41017b96734dd79a4ef99190e86da040",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 16,
+  "loc": 1341,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "scripts/generate-builtin-manifest.cjs",
+      "skills/spec-converge/SKILL.md",
+      "src/commands/init.ts",
+      "src/core/MessagingToneGate.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/PreToolLook.ts",
+      "src/core/installCodexHooks.ts",
+      "src/core/instarSettingsHooks.ts",
+      "src/core/unseenLinks.ts",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/settings-template.json",
+      "scripts/check-spec-review-link.mjs",
+      "src/templates/hooks/grounding-before-messaging.sh",
+      "src/templates/scripts/convergence-check.sh"
+    ],
+    "addedLines": 238,
+    "deletedLines": 1103
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e66f99b306c974b5a7b203e896d8458056a80f13755acd1d21e1e9fd3bfe3d62",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It removes one check before every command and adds two hints to the check of finished messages, with an update step for existing agents.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T18-05-35-246Z-group-messages-judged-where-they-are-sent-b5a17900.json",
+      "hash": "cb10c7a4ee6c2fca9473fd61c63bf2b8e97215d6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-messages-judged-where-they-are-sent.md",
+      "hash": "a67b83235c39122f97cca4ad1ba75e710eaf45da",
+      "stagedHash": "a67b83235c39122f97cca4ad1ba75e710eaf45da"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 282
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 121
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 132
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 297
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 112
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 197
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 97
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1948
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 0,
+        "deleted": 8,
+        "baseBlob": "50310e1ff5b6c16776ea58665f4b4fa4426662aa",
+        "stagedBlob": "0ad4f417647079863c11f71c5f302b19af028a57"
+      },
+      {
+        "path": "scripts/check-spec-review-link.mjs",
+        "added": 0,
+        "deleted": 63,
+        "baseBlob": "3ad53f4a79fb57236379131479994a3beeb800fb",
+        "stagedBlob": null
+      },
+      {
+        "path": "scripts/generate-builtin-manifest.cjs",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "424e6f2d3123b5b0f14457f15a2884b64e41e85e",
+        "stagedBlob": "9c602139a6f481db06292e44f6e53cc35bc32a03"
+      },
+      {
+        "path": "skills/spec-converge/SKILL.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a56725dc688aa15ae7f5b5d65c4236fd964a4c00",
+        "stagedBlob": "d798457c9245d5d083d5b37a3ecaf6f49fd2f245"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 0,
+        "deleted": 7,
+        "baseBlob": "24d3a7b833cd090000f64c7e2c96cb898e456134",
+        "stagedBlob": "04cd20cf34fa5d78218c5d15d30ff2e94c320328"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "269f092fe4ccda9b10e5851c0ff6d51feab471ef",
+        "stagedBlob": "7215488d4e0021dcb7ed5d40d8b8b73d97114571"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 33,
+        "deleted": 305,
+        "baseBlob": "501eb032cd3e64aa4c7e0464be48dd018b805a91",
+        "stagedBlob": "c03c78598eca0c32ef0394a3fac6e3d745a66d7d"
+      },
+      {
+        "path": "src/core/PreToolLook.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "7a1f61699fde633738e2e558b1bd8b5069e23409",
+        "stagedBlob": "66a0d21b9be60c3b7c6fb8ff9eef4418ba24bf6f"
+      },
+      {
+        "path": "src/core/installCodexHooks.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "dfe1cb5213f3407152c6b0bafbf334b5915ac4a3",
+        "stagedBlob": "9d881630136f313adaa660944d05f377b83a1575"
+      },
+      {
+        "path": "src/core/instarSettingsHooks.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "5a249182a696c8e73e07a04b3bc6dc4135af6429",
+        "stagedBlob": "7872ab7d851a554cd2412b34056276b749105d30"
+      },
+      {
+        "path": "src/core/unseenLinks.ts",
+        "added": 111,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9b2bec82e7e84b774e2a5f5f9829479853728483"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "2c02b0cc84c205b63f2159455e18b2709d74eec0",
+        "stagedBlob": "d1cd102bf8144ae8fee91bafb5c414c40f6daf60"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 53,
+        "deleted": 2,
+        "baseBlob": "198b97274d8b81e06b69279d5aaad5d75d40aef8",
+        "stagedBlob": "e11b215a122e194aee82b62abb415738d3249733"
+      },
+      {
+        "path": "src/templates/hooks/grounding-before-messaging.sh",
+        "added": 0,
+        "deleted": 107,
+        "baseBlob": "61321bb4029eef4048709a8104bb4cc89e67bdf2",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/templates/hooks/settings-template.json",
+        "added": 0,
+        "deleted": 5,
+        "baseBlob": "b63538c6348e992e927b488ae6aaa2e4b394ac92",
+        "stagedBlob": "2e383e52cf702bf42937884064c3f86a26941a98"
+      },
+      {
+        "path": "src/templates/scripts/convergence-check.sh",
+        "added": 0,
+        "deleted": 592,
+        "baseBlob": "83444a0ecd050c7ac7997712b94f960a2f8c053b",
+        "stagedBlob": null
+      }
+    ]
+  }
+}
