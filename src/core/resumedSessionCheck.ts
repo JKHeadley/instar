@@ -28,17 +28,24 @@ import { classifyPaneReadiness } from './claudeReadinessProbe.js';
 export const RESUME_CHECK_SETTLE_MS = 45_000;
 export const RESUME_CHECK_MAX_WAIT_MS = 90_000;
 export const RESUME_CHECK_POLL_MS = 3_000;
+/**
+ * Pause before each of the two further looks at a session that read as ended. Both fall well
+ * inside the 3 s after which SessionManager may start a fresh session under the same name.
+ */
+export const RESUME_CHECK_END_LOOK_MS = 500;
 
 export interface ResumedSessionProbes {
   /** Tri-state liveness: true alive, false gone/exited, 'indeterminate' could not tell. */
   alive: () => Promise<boolean | 'indeterminate'>;
   /** Captured pane text, or null when it could not be read. */
   pane: () => string | null;
+  /** How a session called ended looks, in words for the log. Decides nothing. */
+  ended?: () => Promise<string>;
 }
 
 export type ResumedSessionVerdict =
   | { ok: true; evidence: 'answering' | 'ready-prompt' }
-  | { ok: false; detail: 'exited' | 'never-ready' | 'liveness-unknown' };
+  | { ok: false; detail: 'exited' | 'never-ready' | 'liveness-unknown'; reading?: string };
 
 /** Joined last six non-blank lines: the tail the readiness classifier expects. */
 function paneTail(pane: string): string {
@@ -60,6 +67,9 @@ export async function checkResumedSession(
   const pollMs = Math.max(1, opts.pollMs ?? RESUME_CHECK_POLL_MS);
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const look = async (): Promise<boolean | 'indeterminate'> => {
+    try { return await probes.alive(); } catch { return 'indeterminate'; } // @silent-fallback-ok: an unreadable probe is not evidence of life or death; the deadline decides
+  };
   const start = now();
   let sawAnswering = false;
   let sawReady = false;
@@ -67,9 +77,14 @@ export async function checkResumedSession(
   // Bounded by elapsed time AND by a poll count, so a frozen clock cannot spin.
   const maxPolls = Math.ceil(maxWaitMs / pollMs) + 2;
   for (let i = 0; i < maxPolls; i++) {
-    let alive: boolean | 'indeterminate';
-    try { alive = await probes.alive(); } catch { alive = 'indeterminate'; } // @silent-fallback-ok: an unreadable probe is not evidence of life or death; the deadline decides
-    if (alive === false) return { ok: false, detail: 'exited' };
+    let alive = await look();
+    // Ended only when three looks in a row say so: a program that was slow to appear keeps running.
+    for (let again = 0; alive === false && again < 2; again++) { await sleep(RESUME_CHECK_END_LOOK_MS); alive = await look(); }
+    if (alive === false) {
+      let reading: string | undefined;
+      try { reading = await probes.ended?.(); } catch { reading = 'not readable'; } // @silent-fallback-ok: only words for the log; the verdict stands without them
+      return { ok: false, detail: 'exited', ...(reading ? { reading } : {}) };
+    }
     lastAlive = alive;
     if (alive === true) {
       let pane: string | null = null;

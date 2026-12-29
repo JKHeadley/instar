@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-moved-session-keeps-its-conversation",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T21:03:48.845Z",
+  "artifactPath": "upgrades/side-effects/group-moved-session-keeps-its-conversation.md",
+  "artifactSha256": "18b25c61e84c64123dea2cd28bc408d079dc5dfd30c2bdf52c04dadcf58cf01a",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SessionRefresh.ts",
+    "src/core/resumedSessionCheck.ts",
+    "src/server/middleware.ts",
+    "tests/e2e/subscription-swap-lifecycle.test.ts",
+    "tests/unit/spawn-resume-fallback.test.ts",
+    "tests/unit/swap-verify-resume.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One bounded extra try inside an existing recovery path; no new route, no setting, no new authority over accounts.",
+  "eli16Path": "upgrades/side-effects/moved-session-keeps-its-conversation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-moved-session-keeps-its-conversation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2b0b0c61156a162b357e140deaab82ab03a162fbc325ea3a4afc5b64af70218f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T21:03:49.380Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
