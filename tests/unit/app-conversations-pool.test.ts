@@ -1111,6 +1111,18 @@ describe('the move (§2.5)', () => {
     expect(wrong.cas).toEqual([]);
   });
 
+  it('an owner that is asked in vain is asked once more; only then the person hears that it cannot be reached', async () => {
+    let asks = 0;
+    const late = moveDeps({ autonomousRun: async () => { if (++asks === 1) throw new Error('no answer'); return null; } });
+    expect((await runAppMove(late.d, moveInput)).status).toBe(200);
+    expect(asks).toBe(2);
+    const silent = moveDeps({ autonomousRun: async () => { throw new Error('no answer'); } });
+    const asked = await runAppMove(silent.d, moveInput);
+    expect(asked).toMatchObject({ status: 409, body: { needsConfirmation: true, detail: 'run-state-unknown' } });
+    expect(String(asked.body.prompt)).not.toMatch(/autonomous run/i);
+    expect(silent.cas).toEqual([]);
+  });
+
   it('the rate limit applies per key, in memory', async () => {
     const { d, cas } = moveDeps({ lastMoveAt: () => 99_000 });
     expect(await runAppMove(d, moveInput)).toMatchObject({ status: 409, body: { rejectReason: 'rate-limited' } });

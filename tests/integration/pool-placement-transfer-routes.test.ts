@@ -428,7 +428,17 @@ describe('Pool placement + transfer routes (multi-machine robustness)', () => {
       const r = await api('/pool/transfer', { method: 'POST', body: JSON.stringify({ topic: 310, to: 'Mac Mini' }) });
       expect(r.status).toBe(409);
       expect(r.body.needsConfirmation).toBe(true);
+      expect(r.body.detail).toBe('run-state-unknown');
       expect(sendDrainCalls).toHaveLength(0);
+    });
+
+    it('REMOTE owner that misses the first ask and then reports no run is moved from without a question', async () => {
+      own('317', PEER);
+      let asks = 0;
+      remoteProbeImpl = async () => { if (++asks === 1) throw new Error('no answer'); return null; };
+      const r = await api('/pool/transfer', { method: 'POST', body: JSON.stringify({ topic: 317, to: 'Mac Mini' }) });
+      expect(r.status).toBe(200);
+      expect(asks).toBe(2);
     });
 
     it('owner/epoch change during remote run probe returns retry-required before drain', async () => {

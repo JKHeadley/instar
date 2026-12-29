@@ -158,6 +158,15 @@ describe('planTransferByNickname — duplicate-move idempotency', () => {
       expect(p.confirmationPrompt).not.toMatch(/offline/i);
     });
 
+    it('an owner that gives no answer is named as that, never as a run', () => {
+      const p = planTransferByNickname(CMD, state({
+        autonomousRunActive: () => ({ goal: null, remainingMinutes: null, unknown: true }),
+      }), 's1');
+      expect(p).toMatchObject({ action: 'confirm-required', detail: 'run-state-unknown' });
+      expect(p.confirmationPrompt).toContain('is not answering just now');
+      expect(p.confirmationPrompt).not.toMatch(/autonomous run/i);
+    });
+
     it('never fires on an already-there noop (idempotency stays ahead of the veto)', () => {
       const p = planTransferByNickname(CMD, state({
         currentOwnerOf: () => 'm_mini',

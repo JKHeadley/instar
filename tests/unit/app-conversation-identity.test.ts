@@ -9,7 +9,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
+import { appAliasStart, ConversationRegistry } from '../../src/core/ConversationRegistry.js';
 import { appInjectionTag } from '../../src/core/appInboundDispatch.js';
 import {
   cleanConversationTitle, isAppConversationKey, newAppConversationKey, removeAuthorityTokens,
@@ -59,6 +59,7 @@ describe('ConversationRegistry app aliases', () => {
     expect(m.ok).toBe(true);
     const id = (m as { id: number }).id;
     expect(id).toBeLessThan(-(2 ** 33) + 1);
+    expect(appAliasStart(KEY)).toBe(id); // what another machine asks for without ever having held the conversation
     expect(reg.mintAppAlias(KEY)).toEqual({ ok: true, id, created: false });
     expect(reg.bindApp(id)).toBe(true);
     expect(reg.resolve(id)).toMatchObject({ platform: 'app', conversationKey: KEY, bound: true });

@@ -8,6 +8,7 @@ import { planTransferByNickname } from './TransferByNickname.js';
 import type { OwnershipAction, SessionOwnershipRecord } from './SessionOwnership.js';
 import { BRING_BACK_EPOCH_MARGIN, MEMORY_STARTS_EMPTY, NEEDS_UPDATE, NO_PRIVATE_MEMORY, appRecordKey } from './appConversationPool.js';
 import type { MachineCapacity } from './types.js';
+import { ownerRunOrUnknown, type OwnerRun, type OwnerRunProbe } from './ownerRun.js';
 import { READINESS_CONTACT_MAX_AGE_MS } from './poolReadiness.js';
 
 export interface AppMoveAnswer { status: number; body: Record<string, unknown> }
@@ -37,8 +38,8 @@ export interface AppMoveDeps {
   awaitTargetRecord?(target: string, recordKey: string, epoch: number): Promise<boolean>;
   /** The source owner's view of the record, its copy being ahead of this machine's by up to 15 s. Null: it can't be asked. */
   askOwner(owner: string, recordKey: string): Promise<{ owner: string; status: string; epoch: number } | null>;
-  /** A live autonomous run on the machine the conversation is leaving. */
-  autonomousRun(owner: string, conversationKey: string): Promise<{ goal: string | null; remainingMinutes: number | null; runKey?: string | null } | null>;
+  /** A live autonomous run on the machine the conversation is leaving. Throws when that machine gives no answer. */
+  autonomousRun(owner: string, conversationKey: string, timeoutMs?: number): Promise<OwnerRun | null>;
   setMoveInFlight(recordKey: string, inFlight: boolean): void;
   /** Files and notes that stay behind on the old owner when this machine is it. */
   leftBehindHere(conversationKey: string): { files: number; notes: number };
@@ -79,9 +80,8 @@ export async function runAppMove(d: AppMoveDeps, input: { conversationKey: strin
   // §2.5 memory privacy: a support person's conversation goes only to a machine that keeps private memory.
   if (target !== null && conv.ownerPerson && d.capacity(target)?.seamlessnessFlags?.memoryPrivacyEnforced !== true) return refused(409, 'memory-privacy', NO_PRIVATE_MEMORY);
 
-  let run: Awaited<ReturnType<AppMoveDeps['autonomousRun']>> = null;
-  try { run = await d.autonomousRun(currentOwner, input.conversationKey); }
-  catch { run = { goal: 'owner run state could not be verified', remainingMinutes: null, runKey: 'unverified' }; } // Fail closed: an owner that can't answer can't prove there is no run. // @silent-fallback-ok — fail closed: asks for consent
+  // An owner that can't answer can't prove there is no run: the person is asked, and told just that.
+  const run = await ownerRunOrUnknown((ms) => d.autonomousRun(currentOwner, input.conversationKey, ms));
   const after = d.read(recordKey);
   if (after?.ownerMachineId !== before?.ownerMachineId || after?.ownershipEpoch !== before?.ownershipEpoch) {
     return { status: 409, body: { retryRequired: true, error: 'This conversation moved while checking. Try again.' } };
@@ -266,10 +266,9 @@ export function setAppPoolMoves(m: AppPoolMoves | null): void { appPoolMoves = m
 export function getAppPoolMoves(): AppPoolMoves | null { return appPoolMoves; }
 
 /** The remote half of the autonomous-run consent check: asks the owner, wired where the transfer route gets it. */
-type AutonomousProbe = (machineId: string, topic: string) => Promise<{ goal: string | null; remainingMinutes: number | null; runKey?: string | null } | null>;
-let autonomousRunProbe: AutonomousProbe | null = null;
-export function setAutonomousRunProbe(p: AutonomousProbe | null): void { autonomousRunProbe = p; }
-export function getAutonomousRunProbe(): AutonomousProbe | null { return autonomousRunProbe; }
+let autonomousRunProbe: OwnerRunProbe | null = null;
+export function setAutonomousRunProbe(p: OwnerRunProbe | null): void { autonomousRunProbe = p; }
+export function getAutonomousRunProbe(): OwnerRunProbe | null { return autonomousRunProbe; }
 
 /** The phone's read of a conversation's placement: "Bring it back here" is offered only when it would be taken. */
 export function appPlacement(d: Pick<AppBringBackDeps, 'selfId' | 'holdsLease' | 'read' | 'ownerOnline' | 'nicknameOf'>, conversationKey: string): Record<string, unknown> {
