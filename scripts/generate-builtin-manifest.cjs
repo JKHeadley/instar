@@ -56,7 +56,6 @@ function scanHooks() {
   const builtinHooks = [
     { file: 'session-start.sh', domain: 'identity' },
     { file: 'dangerous-command-guard.sh', domain: 'safety' },
-    { file: 'grounding-before-messaging.sh', domain: 'safety' },
     { file: 'compaction-recovery.sh', domain: 'identity' },
     { file: 'external-operation-gate.js', domain: 'safety' },
     { file: 'deferral-detector.js', domain: 'safety' },
