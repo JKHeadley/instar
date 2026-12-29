@@ -435,7 +435,7 @@ export class AdmissionTicket {
   /** True when this admission wrote a row (a no-op ticket records nothing). */
   get hasRow(): boolean { return this.recorded; }
 
-  /** Register a hook run only when a handoff-failed/refused write SUCCEEDED (relay-agent forget). */
+  /** Release the content reservation after a successful failure/refusal write unless the router accepted the work. */
   onReleased(fn: () => void): void { this.releasedHooks.push(fn); }
 
   recordHandoff(p: HandoffPath): void {
@@ -453,7 +453,13 @@ export class AdmissionTicket {
    * recorded as handed off once the session has proved that it was typed.
    */
   recordRouterResult(result: unknown): void {
-    this.recordOutcome(outcomeFromRouterResult(result));
+    const outcome = outcomeFromRouterResult(result);
+    // A queued start or busy topic has accepted the work without proving delivery.
+    // Keep the relay's short content window, but never promote the ledger outcome.
+    if (outcome.kind === 'handoff-failed' && (result as { accepted?: unknown } | null)?.accepted === true) {
+      this.releasedHooks.length = 0;
+    }
+    this.recordOutcome(outcome);
     const pending = (result as { deliveryPending?: Promise<{ delivered: boolean }> } | null | undefined)?.deliveryPending;
     const { ledger, senderKey, messageId, attempt } = this;
     if (!pending || this.final.disposition !== 'handoff-failed' || !this.recorded || !ledger || !senderKey || !messageId || !attempt) return;
@@ -1196,11 +1202,10 @@ export class InboundIdLedgerController {
 export interface InboundIdLedgerConfigBlock { enabled?: boolean; retentionDays?: number }
 
 /**
- * `threadline.inboundIdLedger.enabled` omitted ⇒ the development-agent gate
- * (live on a dev agent, dark on the fleet). Mirrors resolveDevAgentGate.
+ * Enabled unless explicitly disabled. Keep the second argument for older callers.
  */
-export function resolveInboundIdLedgerEnabled(block: InboundIdLedgerConfigBlock | undefined | null, developmentAgent: boolean | undefined): boolean {
-  return block?.enabled ?? !!developmentAgent;
+export function resolveInboundIdLedgerEnabled(block: InboundIdLedgerConfigBlock | undefined | null, _developmentAgent: boolean | undefined): boolean {
+  return block?.enabled ?? true;
 }
 
 /**
