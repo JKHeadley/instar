@@ -58,7 +58,7 @@ export interface MomentumJudgeServiceDeps {
   evidenceFor: (conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>) => Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean; readAttempted?: boolean }>;
   judge: ((prompt: string, kind: 'wait' | 'accept' | 'done' | 'drop' | 'probe') => Promise<string>) | null;
   /** A verdict released a node (§4.3): the project is re-assessed, and woken through the normal path if it then stalls. */
-  onNodeReleased?: (conversationKey: string) => void;
+  onNodeReleased?: (conversationKey: string, candidates: string[]) => void;
   spend: Pick<MomentumSpendLedger, 'reserve' | 'charge'> | null;
   write: (r: JudgeRecord) => { outcome: string };
   tripwire: () => TripwireState;
@@ -321,9 +321,17 @@ export class MomentumJudgeService {
     let inventory: InventorySnapshot | null = null;
     if (s12Open) { try { inventory = await this.d.s12!.inventory(); } catch { inventory = null; } } // @silent-fallback-ok: no inventory means no owner answers asked; the look runs as the parent's
     const keys = [...new Set(read.entries.filter((e) => e.data.recordType === 'momentum-wait' || e.data.recordType === 'milestone-node').map((e) => String(e.data.conversationKey)))];
-    const released = new Set<string>();
+    const released = new Map<string, Set<string>>();
     for (const key of keys) {
       const view = foldProjectMomentum(key, read.entries, now);
+      // A repeated judgment on an already runnable step is not news.
+      const remember = (nodes: string[]) => {
+        const ids = released.get(key) ?? new Set<string>();
+        for (const n of view.nodes) {
+          if (nodes.includes(n.nodeId) && (n.heldByWait || n.heldUnjudged)) ids.add(n.nodeId);
+        }
+        released.set(key, ids);
+      };
       for (const w of view.waits) {
         const o = flagged.get(`${key}\u0000${w.waitId}`);
         const revision = w.revision;
@@ -333,7 +341,7 @@ export class MomentumJudgeService {
             const dispositions = Object.fromEntries(w.holds.map((n) => [n, 'not-blocking' as Disposition]));
             const qw = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, 'quota'], body: { waitId: w.waitId, waitRevision: revision, dispositions, category: 'quota-throttle', deterministic: 'quota-reading', reasonNeutral: 'quota usable again (authoritative reading)', recheckAt: null } });
             result.judged += 1;
-            if (qw.outcome === 'emitted') released.add(key); // the release wakes the project like any other (§4.3)
+            if (qw.outcome === 'emitted') remember(w.holds); // the release wakes the project like any other (§4.3)
           }
           continue;
         }
@@ -429,7 +437,9 @@ export class MomentumJudgeService {
         // normally has none, and an owner wait never counts toward all-held in S12a (it needs a confirmed ownerConfirm).
         const wrote = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, String(now)], body: { waitId: w.waitId, waitRevision: revision, dispositions: parsed.dispositions, category: parsed.category, reason: parsed.reason, reasonNeutral: neutralWaitLine({ ...parsed, recheckAt }, w.evidence.map((e) => e.type)), recheckAt, ...(objectiveOnly ? { objectiveOnly: true } : {}), ...(answers ?? {}), ...(provenance ? { inventory: provenance } : {}), ...(dropped.length ? { droppedAnswers: dropped } : {}) } });
         result.judged += 1;
-        if (wrote.outcome === 'emitted' && Object.values(parsed.dispositions).includes('not-blocking')) released.add(key);
+        if (wrote.outcome === 'emitted' && Object.values(parsed.dispositions).includes('not-blocking')) {
+          remember(w.holds.filter(id => parsed.dispositions[id] === 'not-blocking'));
+        }
       }
 
       // Proposed drops (§3), ruled even under a tripped done tripwire (a drop is not a done): once per node content; couldn't-check backs off; the node stays open meanwhile.
@@ -511,7 +521,7 @@ export class MomentumJudgeService {
     }
     if (freshPass) this.consumedPassAt = pass!.lastPassAt;
     result.outage = this.outage.snapshot();
-    for (const k of released) { try { this.d.onNodeReleased?.(k); } catch { /* @silent-fallback-ok: the next turn end or scheduled assessment still re-assesses */ } }
+    for (const [k, ids] of released) { try { this.d.onNodeReleased?.(k, [...ids]); } catch { /* @silent-fallback-ok: the next turn end or scheduled assessment still re-assesses */ } }
     if (this.d.afterPass) { try { await this.d.afterPass(); } catch { /* @silent-fallback-ok: the S12b pass runs again on its own timer */ } }
     return result;
   }
