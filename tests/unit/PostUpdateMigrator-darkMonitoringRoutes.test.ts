@@ -67,6 +67,22 @@ describe('PostUpdateMigrator — dark monitoring route awareness', () => {
     expect(second.upgraded.some((entry) => entry.includes('Missing-Login Session Guard'))).toBe(false);
   });
 
+  it('corrects what an installed failover-gap section says it watches, and leaves the rest of the file alone', () => {
+    const now = SINGLE_MACHINE_FAILOVER_GAP_CLAUDEMD_SECTION(4042);
+    const asks = now.split('\n').find((l) => l.startsWith('On the machine that leads'))!;
+    const before = 'This signal-only guard notices the narrow risk state where autonomous work is active but no online peer is available as a failover target.';
+    const own = '\n### My own notes\n\nKeep me.\n';
+    fs.writeFileSync(claudeMdPath, `# CLAUDE.md\n${now.replace(asks.slice(0, asks.indexOf(' It never creates')), () => before)}${own}`);
+
+    const first = runClaudeMdMigration(newMigrator());
+    const after = fs.readFileSync(claudeMdPath, 'utf8');
+    expect(after).toContain(now.trim());
+    expect(after).not.toContain(before);
+    expect(after).toContain(own.trim());
+    expect(first.upgraded).toContain('CLAUDE.md: the failover-gap guard section says what it asks now');
+    expect(runClaudeMdMigration(newMigrator()).upgraded.some((entry) => entry.includes('failover-gap guard section says'))).toBe(false);
+  });
+
   it('uses the exact shared sections in fresh-agent generation', () => {
     const generated = generateClaudeMd('test', 'TestAgent', 4042, false);
     expect(generated).toContain(SINGLE_MACHINE_FAILOVER_GAP_CLAUDEMD_SECTION(4042));
