@@ -188,8 +188,53 @@ const REPLICATED_TYPE: Record<string, ContextLayerRecordType | null> = {
   anchor: 'anchor', 'ledger-entry': 'ledger-entry', u: null, 'u-mark': null,
 };
 
+// Bound both the number of decoded records and their input size. A large
+// file can still be read normally without displacing other records.
+const MAX_LIST_BYTES = 32 * 1024 * 1024;
+const MAX_LIST_RECORD_BYTES = 16 * 1024;
+
 export class LayerStore {
+  private readonly listed = new Map<string, { stamp: string; size: number; record: StoredRecord }>();
+
+  private listedBytes = 0;
+
+  private forgetListed(file: string): void {
+    const entry = this.listed.get(file);
+    if (!entry) return;
+    this.listedBytes -= entry.size;
+    this.listed.delete(file);
+  }
+
+  private listedRecord(file: string): StoredRecord {
+    const stamp = () => {
+      const st = fs.statSync(file, { bigint: true });
+      return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':');
+    };
+    const cached = this.listed.get(file);
+    this.forgetListed(file); // a failed stat, read or parse must discard the old copy
+    const before = stamp();
+    if (cached && cached.stamp === before) {
+      this.listed.set(file, cached);
+      this.listedBytes += cached.size;
+      return structuredClone(cached.record);
+    }
+    const bytes = fs.readFileSync(file);
+    const record = JSON.parse(bytes.toString('utf8')) as StoredRecord;
+    // Charge at least 1 KiB for keys and very small records. This bounds
+    // entry count too. The budget measures input bytes, not V8 heap size.
+    const size = Math.max(1024, bytes.length);
+    const limit = Math.min(MAX_LIST_BYTES, this.o.listBudgetBytes ?? MAX_LIST_BYTES);
+    if (bytes.length <= MAX_LIST_RECORD_BYTES && size <= limit && before === stamp()) {
+      while (this.listedBytes + size > limit) this.forgetListed(this.listed.keys().next().value!);
+      this.listed.set(file, { stamp: before, size, record });
+      this.listedBytes += size;
+      return structuredClone(record);
+    }
+    return record;
+  }
+
   constructor(private readonly o: {
+    listBudgetBytes?: number;
     stateDir: string;
     liveSecrets: () => readonly string[];
     now?: () => number;
@@ -242,6 +287,7 @@ export class LayerStore {
     const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(record), { mode: 0o600 });
     fs.renameSync(tmp, file);
+    this.forgetListed(path.resolve(file));
     return file;
   }
 
@@ -349,7 +395,7 @@ export class LayerStore {
     try { names = fs.readdirSync(dir).filter((f) => f.endsWith('.json')); } catch { return []; }
     const out: StoredRecord[] = [];
     for (const f of names) {
-      try { out.push(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')) as StoredRecord); } catch { /* @silent-fallback-ok — a torn record is skipped; its writer rewrites it */ }
+      try { out.push(this.listedRecord(path.resolve(dir, f))); } catch { /* @silent-fallback-ok — a torn record is skipped; its writer rewrites it */ }
     }
     return out.sort((a, b) => b.writtenAt - a.writtenAt);
   }
@@ -357,6 +403,7 @@ export class LayerStore {
   remove(topicKey: string, recordType: string, entryKey: string): boolean {
     if (!SAFE_TOPIC.test(topicKey) || !SAFE_ENTRY.test(entryKey) || !/^[a-z0-9-]{1,32}$/.test(recordType)) return false;
     const file = path.join(this.dirFor(topicKey, recordType), `${entryKey}.json`);
+    this.forgetListed(path.resolve(file));
     if (!fs.existsSync(file)) return false;
     SafeFsExecutor.safeRmSync(file, { force: true, operation: 'src/monitoring/contextLayers/LayerStore.ts:remove' });
     return true;

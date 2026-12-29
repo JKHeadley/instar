@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
 import {
-  assembleStandingPacket, verifyStandingPacket, renderKeepInstructions, StandingPacketStager,
+  stageStandingPacket, recoveryDir, assembleStandingPacket, verifyStandingPacket, renderKeepInstructions, StandingPacketStager,
   readStandingPacketPointer, clearStagedStandingPackets, fullPacketPathFor, standingPacketDir,
   LONG_VIEW_MIN_CHARS, STANDING_PACKET_FULL_TARGET_CHARS, STANDING_PACKET_DELIVERED_MAX_CHARS, SECTION, PACKET_END, neutralizeDerived, type PacketRowSource,
 } from '../../src/monitoring/contextLayers/standingPacket.js';
@@ -691,4 +691,30 @@ describe('StandingPacketStager', () => {
     expect(readKeepInstructionsPointer(t.stateDir, 'sess-live')).toBeNull();
     expect(readKeepInstructionsPointer(t.stateDir, 'sess-fold')).not.toBeNull();
   });
+});
+
+it('sweeps each recovery directory once an hour and keeps files exactly seven days old', () => {
+  const hour = 3_600_000;
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const a = topic(), b = topic();
+  const seed = (t: Topic, age: number) => {
+    const dir = recoveryDir(t.stateDir);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'previous.txt');
+    fs.writeFileSync(file, 'old');
+    const time = new Date(now - age);
+    fs.utimesSync(file, time, time);
+    return file;
+  };
+  const oldA = seed(a, 7 * 24 * hour);
+  const oldB = seed(b, 8 * 24 * hour);
+  const packet = build(a);
+  stageStandingPacket(a.stateDir, packet, now);
+  expect(fs.existsSync(oldA)).toBe(true);
+  stageStandingPacket(b.stateDir, build(b), now + 100);
+  expect(fs.existsSync(oldB)).toBe(false);
+  stageStandingPacket(a.stateDir, packet, now + hour - 1);
+  expect(fs.existsSync(oldA)).toBe(true);
+  stageStandingPacket(a.stateDir, packet, now + hour);
+  expect(fs.existsSync(oldA)).toBe(false);
 });
