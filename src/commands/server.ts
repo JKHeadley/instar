@@ -319,7 +319,7 @@ import { SessionMonitor, isForeignTopicOwner } from '../monitoring/SessionMonito
 import { SessionRecovery } from '../monitoring/SessionRecovery.js';
 import { isSystemOrProxyMessage as isSystemOrProxyMessageForMonitor } from '../messaging/shared/isSystemOrProxyMessage.js';
 import { MultiMachineCoordinator } from '../core/MultiMachineCoordinator.js';
-import { MachineIdentityManager } from '../core/MachineIdentity.js';
+import { isRegistryEntryActive, MachineIdentityManager } from '../core/MachineIdentity.js';
 import { isRemotelyHandled } from '../core/SessionRouter.js';
 import { confirmLocalPlacementAfterDelivery } from '../core/SessionPoolLocalClaim.js';
 import { isSlackSessionKey, isSlackConversationKey, reconstructSlackMessage } from '../core/SlackForwardBridge.js';
@@ -5522,6 +5522,25 @@ function setupServerLog(stateDir: string): void {
     origError(...args);
     logStream.write(scrubbed(`${timestamp()} [ERROR] ${args.map(String).join(' ')}\n`));
   };
+}
+
+/** An identity alone does not mean another machine needs this lease holder.
+ * Read the registry on each sample so a new pairing is seen without a restart. */
+export function sleepLease(coordinator: MultiMachineCoordinator) {
+  if (!coordinator.enabled) return { leaseActive: false, holdsLease: false };
+  const holdsLease = coordinator.holdsLease();
+  const self = coordinator.identity?.machineId;
+  if (holdsLease && self) {
+    try {
+      const { machines } = coordinator.managers.identityManager.loadRegistry();
+      const local = machines[self];
+      if (local && isRegistryEntryActive(local) &&
+          Object.entries(machines).every(([id, entry]) => id === self || entry.status === 'revoked')) {
+        return { leaseActive: false, holdsLease };
+      }
+    } catch { /* @silent-fallback-ok — keep the lease guard when the registry cannot prove single-machine use */ }
+  }
+  return { leaseActive: true, holdsLease };
 }
 
 export async function startServer(options: StartOptions): Promise<void> {
@@ -28733,9 +28752,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             runningSessions: sessionManager.listRunningSessions().length,
             lastInboundAt: act.lastInboundAt,
             lastActivityAt: act.lastActivityAt,
-            // Lease guard: only relevant when multi-machine coordination is active.
-            leaseActive: coordinator.enabled,
-            holdsLease: coordinator.enabled ? coordinator.holdsLease() : false,
+            ...sleepLease(coordinator),
             inflightWork: (currentInboundByTopic?.size ?? 0) > 0,
             ...sleepWork({
               now, runs: activeAutonomousJobs(config.stateDir), commitments, selfMachineId: _meshSelfId,
