@@ -90,6 +90,15 @@ describe('SessionWatchdog compaction-idle detection', () => {
 
   // ─── Positive cases: should detect compaction-idle ───
 
+  it('only a direct confirmation can turn an observed compaction into an idle event', async () => {
+    sessionManager.captureOutput.mockReturnValue('work resumed');
+    await watchdog.checkCompactionIdle('test-session', () => 'busy');
+    expect(sessionManager.captureOutput).not.toHaveBeenCalled();
+    await watchdog.checkCompactionIdle('test-session', () => COMPACTED_AT_PROMPT);
+    expect(sessionManager.captureOutput).toHaveBeenCalledWith('test-session', 10);
+    expect(emittedEvents).toEqual([]);
+  });
+
   it('emits compaction-idle when session shows compaction markers and bare > prompt', async () => {
     sessionManager.captureOutput.mockReturnValue(COMPACTED_AT_PROMPT);
     await watchdog.checkCompactionIdle('test-session');

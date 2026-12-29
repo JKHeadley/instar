@@ -374,10 +374,18 @@ describe('practice folds, every branch', () => {
     const r = practiceLines(ok({ ...PRACTICE, lostRate: 0.2, protectedLost: 2 }));
     expect(r.lines.filter((l: any) => l.tone === 'attn').map((l: any) => l.text)).toEqual(['In those, 20% of the quiz answers would have been lost. 1 run would have been undone.', '2 runs would have lost your own words or a decision.']);
   });
-  it('says how many runs the share is read from when older ones were graded another way', () => {
-    const line = (folds: number) => practiceLines(ok({ ...PRACTICE, lostRate: 0.2, wouldRollBack: 0, counted: { grader: 2, folds, answers: 15, ungraded: 0 } })).lines[1].text;
-    expect(line(1)).toBe('In the 1 run graded the present way, 20% of the quiz answers would have been lost.');
-    expect(line(3)).toBe('In those, 20% of the quiz answers would have been lost.');
+  it('counts only runs graded the present way, and says what became of the earlier ones', () => {
+    const lines = (folds: number, over = {}) => practiceLines(ok({ ...PRACTICE, lostRate: 0.2, wouldRollBack: 0, counted: { grader: 3, folds, answers: 15, ungraded: 0 }, ...over })).lines.map((l: { text: string }) => l.text);
+    expect(lines(1).slice(0, 2)).toEqual(['1 practice run graded of the 40 needed before anything goes further. 2 earlier runs from before the quiz was changed do not count.', 'In the runs that count, 20% of the quiz answers would have been lost.']);
+    expect(lines(2)[0]).toContain('1 earlier run from before the quiz was changed does not count.');
+    expect(lines(3)[0]).toBe('3 practice runs graded of the 40 needed before anything goes further.');
+    expect(lines(0, { lostRate: null })[0]).toContain('0 practice runs graded of the 40 needed');
+  });
+  it('shows the loss on questions written without the note apart from the rest', () => {
+    const at = (independent: unknown) => practiceLines(ok({ ...PRACTICE, independent })).lines.find((l: { text: string }) => l.text.includes('without seeing'));
+    expect(at({ answers: 12, lostRate: 0.25 })).toEqual({ tone: 'attn', text: 'Of the 12 answers to questions written without seeing the session’s note, 25% would have been lost.' });
+    expect(at({ answers: 0, lostRate: null })).toBeUndefined();
+    expect(at(undefined)).toBeUndefined();
   });
   it('the exit reached reads ok; no record yet reads 0 of 40', () => {
     expect(practiceLines(ok({ ...PRACTICE, graded: 41, exit: { needed: 40, reached: true } })).lines[0]).toEqual({ tone: 'ok', text: '41 practice runs graded of the 40 needed before anything goes further.' });

@@ -24,6 +24,7 @@ import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 import { withSyncOp } from '../core/InFlightSyncOpMarker.js';
 import { rememberCommands } from '../core/stoppedCommands.js';
 import {
+  detectRateLimited,
   evaluateThrottleSettle,
   evaluateUsageWallSettle,
   detectUsageWall,
@@ -1106,9 +1107,10 @@ export class SessionWatchdog extends EventEmitter {
       }
       this.observedIncarnations.clear();
       for (const incarnation of currentIncarnations) this.observedIncarnations.add(incarnation);
+      const observe = await this.sessionManager.observeScreens?.(sessions.filter(s => !this.isManaging(s.tmuxSession)).map(s => s.tmuxSession));
       for (const session of sessions) {
         try {
-          await this.checkSession(session.tmuxSession);
+          await this.checkSession(session.tmuxSession, observe);
           this.lastStallDecisionAt.set(session.tmuxSession, new Date().toISOString());
         } catch (err) {
           console.error(`[Watchdog] Error checking "${session.tmuxSession}":`, err);
@@ -1124,7 +1126,7 @@ export class SessionWatchdog extends EventEmitter {
     }
   }
 
-  private async checkSession(tmuxSession: string): Promise<void> {
+  private async checkSession(tmuxSession: string, observe?: (name: string, lines: number) => string | undefined): Promise<void> {
     const existing = this.escalationState.get(tmuxSession);
 
     if (existing && existing.level > EscalationLevel.Monitoring) {
@@ -1146,7 +1148,7 @@ export class SessionWatchdog extends EventEmitter {
     // process guard is null-safe).
     const claudePid = await this.getClaudePid(tmuxSession, true);
     if (!claudePid) {
-      await this.checkCompactionIdle(tmuxSession);
+      await this.checkCompactionIdle(tmuxSession, observe);
       return;
     }
 
@@ -1395,16 +1397,20 @@ export class SessionWatchdog extends EventEmitter {
     // sitting at a bare prompt with no one at the terminal to nudge them.
     // This is the polling-based fallback for the PreCompact event path which
     // is unreliable (Claude Code doesn't always fire the event).
-    await this.checkCompactionIdle(tmuxSession);
+    await this.checkCompactionIdle(tmuxSession, observe);
 
     // Server-side throttle detection — catch sessions stopped at a prompt after
     // Anthropic's "temporarily limiting requests" throttle exhausted Claude's
     // own retries. Signal-only: emits 'rate-limited' for the RateLimitSentinel
     // to own recovery (backoff-before-nudge).
     // Off the event loop like the other watchers; narrow embedders have only the direct capture.
-    const pane = typeof this.sessionManager.captureOutputMaybeAsync === 'function'
-      ? await this.sessionManager.captureOutputMaybeAsync(tmuxSession, RATE_LIMIT_SETTLED_CAPTURE_LINES)
-      : undefined;
+    // A limit on a sample can lead to a restart, so it is read again directly.
+    const sample = observe?.(tmuxSession, RATE_LIMIT_SETTLED_CAPTURE_LINES);
+    const calm = sample !== undefined && !detectRateLimited(sample, RATE_LIMIT_SETTLED_CAPTURE_LINES) && !paneShowsUsageWallBanner(sample) && !detectUsageWall(sample);
+    const pane = calm ? sample
+      : (typeof this.sessionManager.captureOutputMaybeAsync === 'function'
+        ? await this.sessionManager.captureOutputMaybeAsync(tmuxSession, RATE_LIMIT_SETTLED_CAPTURE_LINES)
+        : undefined);
     this.checkRateLimited(tmuxSession, pane);
   }
 
@@ -1550,7 +1556,7 @@ export class SessionWatchdog extends EventEmitter {
    *   5. server.ts checks message history before activating triage (data-level guard)
    *   6. TriageOrchestrator Pattern 2b re-validates before reinjecting (redundant check)
    */
-  async checkCompactionIdle(tmuxSession: string): Promise<void> {
+  async checkCompactionIdle(tmuxSession: string, observe?: (name: string, lines: number) => string | undefined): Promise<void> {
     // Cooldown — don't re-emit for the same session within 5 minutes
     const lastEmitted = this.compactionIdleCooldowns.get(tmuxSession);
     if (lastEmitted && (Date.now() - lastEmitted) < SessionWatchdog.COMPACTION_IDLE_COOLDOWN_MS) {
@@ -1564,6 +1570,9 @@ export class SessionWatchdog extends EventEmitter {
     // Capture recent tmux output — only last 10 lines to ensure compaction is recent.
     // If the compaction marker has scrolled beyond 10 lines, the session has had
     // enough activity since compaction that it clearly recovered.
+    const sample = observe?.(tmuxSession, 10);
+    if (sample !== undefined && !/Conversation compacted|✱.*compacted/i.test(sample)) return;
+    // Confirm the possible intervention on a direct reading.
     const output = this.sessionManager.captureOutput(tmuxSession, 10);
     if (!output) return;
 

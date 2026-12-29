@@ -286,6 +286,13 @@ describe('tmux Event-Loop Resilience — slow-stub integration (GROUP G)', () =>
       SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tmux-resilience-slow-stub.test.ts' });
     });
 
+    it('reports no screen on a timed out observation and keeps the session running', async () => {
+      expect(sm.observeScreens).toBeTypeOf('function');
+      const read = await sm.observeScreens(['tick-sess']);
+      expect(read('tick-sess', 40)).toBeUndefined();
+      expect(state.getSession('sess-tick-sess')?.status).toBe('running');
+    });
+
     it('keeps the session when the grouped observation times out', async () => {
       expect(sm.watchPanes).toBeTypeOf('function');
       const seen = await sm.watchPanes(['tick-sess', 'second'], 8);

@@ -40,6 +40,27 @@ describe('Agent Robustness', () => {
   });
 
   describe('pickDurableNodePath', () => {
+    it('finds Node under a custom Homebrew prefix without starting brew', async () => {
+      const { ensureStableNodeSymlink } = await import('../../src/commands/setup.js');
+      const prefix = path.join(tmpHome, 'custom brew');
+      const node = path.join(prefix, 'opt', 'node', 'bin', 'node');
+      fs.mkdirSync(path.dirname(node), { recursive: true });
+      fs.writeFileSync(node, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      const marker = path.join(tmpHome, 'brew-started');
+      fs.writeFileSync(path.join(tmpHome, 'brew'), '#!/bin/sh\n: > "$BREW_TEST_MARKER"\nexit 1\n', { mode: 0o755 });
+      try {
+        vi.stubEnv('BREW_TEST_MARKER', marker);
+        vi.stubEnv('HOMEBREW_PREFIX', prefix);
+        vi.stubEnv('PATH', tmpHome + path.delimiter + process.env.PATH);
+        const link = ensureStableNodeSymlink(path.join(tmpHome, 'project'));
+        expect(fs.existsSync(marker)).toBe(false);
+        const file = path.join(path.dirname(link), 'node-candidates.json');
+        expect(JSON.parse(fs.readFileSync(file, 'utf8')).candidates).toContain(node);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     // We need to test the function exported from setup.ts
     // Since it's not exported, we test via ensureStableNodeSymlink behavior
 

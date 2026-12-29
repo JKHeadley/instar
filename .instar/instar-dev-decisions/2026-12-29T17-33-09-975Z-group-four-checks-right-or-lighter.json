@@ -1,0 +1,221 @@
+{
+  "ts": "2026-12-29T17:33:09.975Z",
+  "slug": "group-four-checks-right-or-lighter",
+  "headCommit": "5e0f4c8b41017b96734dd79a4ef99190e86da040",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 18,
+  "loc": 669,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/context-model.js",
+      "src/commands/server.ts",
+      "src/commands/setup.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SigninProfileGuard.ts",
+      "src/core/StuckInputSentinel.ts",
+      "src/monitoring/ContextWedgeSentinel.ts",
+      "src/monitoring/SessionWatchdog.ts",
+      "src/monitoring/SocketDisconnectSentinel.ts",
+      "src/monitoring/contextLayers/layerTicker.ts",
+      "src/monitoring/foldGrade.ts",
+      "src/monitoring/foldPassages.ts",
+      "src/monitoring/foldProbe.ts",
+      "src/monitoring/foldShadowLog.ts",
+      "src/monitoring/foldShadowRunner.ts",
+      "src/monitoring/foldShadowRunnerBoot.ts",
+      "src/monitoring/foldWiringHelpers.ts",
+      "src/monitoring/sentinelWiring.ts"
+    ],
+    "addedLines": 488,
+    "deletedLines": 181
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4dd8d0b56a11b6ec226f90426d2cffdbcabf4b2f05a861957b4276eea430de2c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections in four existing checks; none of them gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T17-32-44-656Z-group-four-checks-right-or-lighter-e48b04c6.json",
+      "hash": "21f1520e273a37a20fbee0cd94f7d3a0fb8f061b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-four-checks-right-or-lighter.md",
+      "hash": "131e19f627ec78d4ce74a6d31d2f355499161928",
+      "stagedHash": "131e19f627ec78d4ce74a6d31d2f355499161928"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 248
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 621
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 762
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/context-model.js",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "1d9c96b9e99bff2c4897757fde71cd3442416a32",
+        "stagedBlob": "759f6dcaa3ded291ee4bc2dc8041fb60aa117442"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "59409ee9f037c33602aed690e50c1fb3c527e605",
+        "stagedBlob": "aec7267c3549ea273699f5b17fd6512b47e18142"
+      },
+      {
+        "path": "src/commands/setup.ts",
+        "added": 5,
+        "deleted": 9,
+        "baseBlob": "30f79b62972326b9f1d8a740cf31930041c1127b",
+        "stagedBlob": "2ff83ada6f523fdb7087ee26d8200ea410fabebc"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 24,
+        "deleted": 1,
+        "baseBlob": "92d026a5024b2efb9fa64f567d106941638bbc4e",
+        "stagedBlob": "818a65d00a56178d4d398d94847cd80750eed57b"
+      },
+      {
+        "path": "src/core/SigninProfileGuard.ts",
+        "added": 58,
+        "deleted": 14,
+        "baseBlob": "cb34220ca6f2d54532e7bafed04f7ed1ae987b37",
+        "stagedBlob": "a2033614f6e2f682907597fc2d41a6f9dd2ce59c"
+      },
+      {
+        "path": "src/core/StuckInputSentinel.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "5e2d79da5b065b047f94beb93f3e9cc4714b6904",
+        "stagedBlob": "350523fee3a07186a6064c7852963ac3aea79c2b"
+      },
+      {
+        "path": "src/monitoring/ContextWedgeSentinel.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "8e8d3c2d0ba34fbfc42dcad582b55a4835ed6855",
+        "stagedBlob": "03e752ffaca73466cab5f6490866e184a389860d"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 17,
+        "deleted": 8,
+        "baseBlob": "f9f1ddedf88ae2842a9387302a54b48ddc00cb7e",
+        "stagedBlob": "5da2dcc0c6887957a09ede6004cf61baa28cf9bf"
+      },
+      {
+        "path": "src/monitoring/SocketDisconnectSentinel.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "9576701d43f6d858add47c81fb5a2ed5b02b18f6",
+        "stagedBlob": "b726d1be7ce95d3826fa0fed11f188134ef16b2d"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerTicker.ts",
+        "added": 16,
+        "deleted": 14,
+        "baseBlob": "327fbf37625fc5ebd5cfe72f3e5a588eb6ec01e3",
+        "stagedBlob": "5d78f61d1d508eb2e7766bbf733bba7bd38d8703"
+      },
+      {
+        "path": "src/monitoring/foldGrade.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fd845ba5c99c0637369bca043c49154a97d5dcd7",
+        "stagedBlob": "9f105fa496a7d08ccb97f928a523c6fea4c12103"
+      },
+      {
+        "path": "src/monitoring/foldPassages.ts",
+        "added": 121,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a20e6f48cddb19b21d4e4fe5d2ab16d152f35401"
+      },
+      {
+        "path": "src/monitoring/foldProbe.ts",
+        "added": 134,
+        "deleted": 57,
+        "baseBlob": "b6d64c4b0ea55e2ddd6fca136b3f32fc5e8a1658",
+        "stagedBlob": "45fdf09c09a22ab21e541353737aaab91b949c1f"
+      },
+      {
+        "path": "src/monitoring/foldShadowLog.ts",
+        "added": 15,
+        "deleted": 7,
+        "baseBlob": "f98fd133b8bb3a4d985490f1141b7b2ec2c3cd9c",
+        "stagedBlob": "40fefec7d2000225ea210ad5ec1de6ca5489b2ad"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunner.ts",
+        "added": 30,
+        "deleted": 15,
+        "baseBlob": "0630c6c2f51bb9e3c359ecd3082808d564a31ad1",
+        "stagedBlob": "0f1e3f039f42d7b46ff0a8e27168147c0caf1312"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunnerBoot.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "468c54341fc1e4a490a1a50244ca5315401c804f",
+        "stagedBlob": "810cbd31987d83f5a91579deab90feabec2e6422"
+      },
+      {
+        "path": "src/monitoring/foldWiringHelpers.ts",
+        "added": 2,
+        "deleted": 39,
+        "baseBlob": "2adc348c56d72a831429d0e061eab9ad7e29e531",
+        "stagedBlob": "8a21056a930b65514415004096e5eab0821bb6d2"
+      },
+      {
+        "path": "src/monitoring/sentinelWiring.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "998781ff4f7a77324dc3e3cbec3198d2b23801c0",
+        "stagedBlob": "e2a8280436f70969c37185d0c3b7e29c12368408"
+      }
+    ]
+  }
+}

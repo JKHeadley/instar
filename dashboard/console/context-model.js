@@ -229,6 +229,8 @@ const PRACTICE_REASON_WORDS = [
   [/^fold-declined/, 'the check of the note turned it down'],
   [/^fold-skipped/, 'a practice run could not start here'],
   [/^no-judge/, 'no model was available to check it'],
+  [/^(transcript-unread|no-passages)/, 'the conversation could not be read for the quiz'],
+  [/^too-many-points/, 'there was more to ask about than one quiz holds'],
   [/^(packet-refused|probe-|answerer-|audit-invalid|step-threw|terminal-refused|reconciled-stale)/, 'a step failed and was recorded'],
 ];
 function practiceReasonWords(code) {
@@ -247,13 +249,17 @@ export function practiceLines(res) {
   const graded = Number(d.graded) || 0;
   const needed = (d.exit && Number(d.exit.needed)) || 40;
   const lines = [];
-  lines.push({ tone: d.exit && d.exit.reached ? 'ok' : 'unknown', text: `${plural(graded, 'practice run')} graded of the ${needed} needed before anything goes further.` });
-  const lost = num(d.lostRate);
-  // Only runs graded the present way are in the share; older ones still count as runs above.
+  // Only runs graded the present way count; a run from before the last change of the quiz measured something else.
   const counted = d.counted ? num(d.counted.folds) : null;
-  const ofRuns = counted === null || counted === graded ? 'In those' : `In the ${plural(counted, 'run')} graded the present way`;
+  const counts = counted === null ? graded : counted;
+  const older = graded - counts;
+  lines.push({ tone: d.exit && d.exit.reached ? 'ok' : 'unknown', text: `${plural(counts, 'practice run')} graded of the ${needed} needed before anything goes further.${older > 0 ? ` ${plural(older, 'earlier run')} from before the quiz was changed ${older === 1 ? 'does' : 'do'} not count.` : ''}` });
+  const lost = num(d.lostRate);
   // warning-exempt: a Phase 2 measurement the rung review reads (spec §16); there is nothing for the operator to do about one practice run
-  if (lost !== null) lines.push({ tone: lost > 0.05 ? 'attn' : 'ok', text: `${ofRuns}, ${pct(lost)} of the quiz answers would have been lost.${d.wouldRollBack ? ` ${plural(d.wouldRollBack, 'run')} would have been undone.` : ''}` });
+  if (lost !== null) lines.push({ tone: lost > 0.05 ? 'attn' : 'ok', text: `${older > 0 ? 'In the runs that count' : 'In those'}, ${pct(lost)} of the quiz answers would have been lost.${d.wouldRollBack ? ` ${plural(d.wouldRollBack, 'run')} would have been undone.` : ''}` });
+  const apart = d.independent && num(d.independent.lostRate);
+  // warning-exempt: the same measurement, for the questions the note could not help with
+  if (typeof apart === 'number') lines.push({ tone: apart > 0.05 ? 'attn' : 'ok', text: `Of the ${plural(d.independent.answers, 'answer')} to questions written without seeing the session’s note, ${pct(apart)} would have been lost.` });
   // warning-exempt: a Phase 2 measurement the rung review reads (spec §16); no live conversation lost anything, the run was practice
   if (d.protectedLost) lines.push({ tone: 'attn', text: `${plural(d.protectedLost, 'run')} would have lost your own words or a decision.` });
   const reasons = d.reasons && typeof d.reasons === 'object' ? d.reasons : {};

@@ -14,6 +14,7 @@ import { FoldRecordStore, readLockWindows } from '../../src/monitoring/FoldCoord
 import { writeFoldMarker, removeFoldMarkerFor, foldMarkerPath } from '../../src/monitoring/foldMarker.js';
 import { foldSuppression } from '../../src/monitoring/contextLayers/promptContext.js';
 import { appendShadowFold, readShadowFolds, summarizeShadowFolds, PHASE2_EXIT_FOLDS, FOLD_SHADOW_LOG_MAX_BYTES } from '../../src/monitoring/foldShadowLog.js';
+import { GRADER_VERSION } from '../../src/monitoring/foldGrade.js';
 import { buildHandoffRequest, parseHandoff, HANDOFF_INDEX_MAX } from '../../src/monitoring/foldHandoff.js';
 import { DEV_GATED_FEATURES } from '../../src/core/devGatedFeatures.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -121,7 +122,7 @@ describe('foldSuppression and shadow-probing', () => {
 describe('the shadow-fold log', () => {
   const row = (outcome: 'graded' | 'skipped' | 'declined' | 'aborted', over: Record<string, unknown> = {}) => ({
     at: 1, topicKey: T, foldId: 'f', engine: 'claude-code', outcome, reason: outcome === 'graded' ? null : 'not-sampled',
-    ...(outcome === 'graded' ? { grader: 2, grades: { retained: 8, retrievable: 1, lost: 1, ungraded: 0, lostRate: 0.1, wouldBe: 'correct-and-reprobe', protectedLost: false }, durations: { handoff: 1000, probe: 2000 } } : {}),
+    ...(outcome === 'graded' ? { grader: GRADER_VERSION, grades: { retained: 8, retrievable: 1, lost: 1, ungraded: 0, lostRate: 0.1, wouldBe: 'correct-and-reprobe', protectedLost: false }, durations: { handoff: 1000, probe: 2000 } } : {}),
     ...over,
   });
 
@@ -137,13 +138,31 @@ describe('the shadow-fold log', () => {
     expect(fs.statSync(path.join(dir, 'state', 'context-layers', '_fold-shadow', 'folds.jsonl')).mode & 0o777).toBe(0o600);
   });
 
+  it('rates the independent questions apart, so recited answers cannot hide a loss there', () => {
+    const dir = stateDir();
+    const q = (grade: string, sample?: string) => ({ type: 'constraint', grade, basis: 'raw', lookup: false, ...(sample ? { sample } : {}) });
+    const grades = { retained: 18, retrievable: 0, lost: 2, ungraded: 0, lostRate: 0.1, wouldBe: 'pass', protectedLost: false };
+    appendShadowFold(dir, row('graded', { grades, questions: [...Array.from({ length: 16 }, () => q('retained', 'named')), q('lost', 'independent'), q('lost', 'independent'), q('retained', 'independent'), q('retained', 'independent')] }));
+    expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ lostRate: 0.1, independent: { answers: 4, lostRate: 0.5 } });
+    appendShadowFold(dir, row('graded', { questions: [q('ungraded', 'independent')] }));
+    expect(summarizeShadowFolds(readShadowFolds(dir)).independent).toEqual({ answers: 5, lostRate: null });
+  });
+
+  it('only runs graded the present way count toward the 40', () => {
+    const dir = stateDir();
+    for (let i = 0; i < PHASE2_EXIT_FOLDS; i++) appendShadowFold(dir, row('graded', { grader: GRADER_VERSION - 1 }));
+    expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ graded: PHASE2_EXIT_FOLDS, exit: { reached: false } });
+    for (let i = 0; i < PHASE2_EXIT_FOLDS; i++) appendShadowFold(dir, row('graded'));
+    expect(summarizeShadowFolds(readShadowFolds(dir)).exit.reached).toBe(true);
+  });
+
   it('rates only the folds graded the present way, and those with original words apart', () => {
     const dir = stateDir();
     const q = (grade: string, basis: string) => ({ type: 'constraint', grade, basis, lookup: false });
     const g = (retained: number, lost: number, ungraded = 0, over = {}) => ({ grades: { retained, retrievable: 0, lost, ungraded, lostRate: null, wouldBe: lost ? 'rollback' : 'pass', protectedLost: lost > 0 }, ...over });
     appendShadowFold(dir, row('graded', g(0, 10, 0, { grader: undefined }))); // the first way of grading
     appendShadowFold(dir, row('graded', g(0, 10, 0, { grader: 1 })));
-    expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ graded: 2, counted: { grader: 2, folds: 0, answers: 0, ungraded: 0 }, lostRate: null, lostRateRaw: null, wouldRollBack: 0, protectedLost: 0 });
+    expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ graded: 2, counted: { grader: GRADER_VERSION, folds: 0, answers: 0, ungraded: 0 }, lostRate: null, lostRateRaw: null, wouldRollBack: 0, protectedLost: 0 });
     appendShadowFold(dir, row('graded', g(3, 1, 0, { questions: [q('retained', 'raw'), q('lost', 'raw'), q('retained', 'note'), q('retained', 'expected')] })));
     expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ graded: 3, counted: { folds: 1, answers: 4, ungraded: 0 }, lostRate: 0.25, lostRateRaw: 0.5, wouldRollBack: 1, protectedLost: 1 });
   });

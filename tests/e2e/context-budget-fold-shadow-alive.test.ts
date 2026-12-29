@@ -45,6 +45,9 @@ const ts = (i: number) => new Date(Date.UTC(2026, 10, 20, 10, i)).toISOString();
 
 const SESSION: LiveTopicSession = { topicKey: T, tmuxSession: 'echo-141133', instarSessionId: 'live-sess-1', claudeSessionId: 'c-1', framework: 'claude-code', model: 'opus' };
 
+/** An entry of the live context, as the transcript reader returns it. */
+const passage = (entryId: string, text: string, timestamp: string | null) => ({ entryId, kind: 'agent-prose' as const, text, messageIds: [], isError: false, hasFilePath: false, timestamp, toolName: null });
+
 function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: boolean; estimateOk?: boolean } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-')); dirs.push(root);
   const stateDir = path.join(root, '.instar');
@@ -89,7 +92,7 @@ function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: b
     estimate: () => (o.estimateOk === false ? { status: 'unknown', reason: 'the live context size is behind the ledger poller' } : { status: 'ok', cost: 100, savingPerTurn: 50, breakEvenTurns: 2, expectedRemainingTurns: 20, margin: 1.5, worthAsking: true, belowFloor: false, terms: { handoff: 1, sendBacks: 0, packetWrite: 1, fixed: 1 } }),
     messages: () => [...rows].map(([messageId, r]) => ({ messageId, fromUser: r.fromUser, text: r.text, at: ts(messageId) })),
     archivedEntryIds: () => new Set(['e1']),
-    foldedSpans: () => [{ index: 0, outcome: 'Built the store.', entries: [{ entryId: 'e1', kind: 'user-message', text: 'Never cut an operator quote.', messageIds: [3], isError: false, hasFilePath: false, timestamp: null, toolName: null }] }],
+    livePassages: async () => ({ entries: [passage('e1', 'Never cut an operator quote.', ts(3))], leftOut: 0 }),
     artifactSignals: () => ({ signals: [], mergedNotMentioned: [] }),
     packetInputs: () => ({ store, rows: { getRow: (_t, id) => { const r = rows.get(id); return r ? { text: r.text, timestamp: ts(id) } : null; }, countMessagesAfter: () => ({ total: 0, fromUser: 0 }), lastAgentMessage: () => ({ messageId: 6, timestamp: ts(6) }) }, intent: null, anchorText: 'Build the context budget.', ledgerText: '', ledgerItems: [], ledgerDecisions: [] }),
     intelligence: o.noJudge ? null : model,
@@ -119,7 +122,7 @@ describe('the shadow fold runner on the production trigger path', () => {
     const d = h.d as ShadowRunnerDeps;
     const transcript = path.join(h.stateDir, 'live-transcript.jsonl');
     // A large conversation with a steady pace, as its transcript tells it, while the token ledger is behind.
-    for (let i = 0; i < 20; i++) fs.appendFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: i === 19 ? 'e-last' : `e-${i}`, requestId: `r-${i}`, timestamp: new Date(Date.now() - (20 - i) * 60_000).toISOString(), message: { content: [], usage: { input_tokens: 5, cache_read_input_tokens: 399_000, cache_creation_input_tokens: 995 } } })}\n`);
+    for (let i = 0; i < 20; i++) fs.appendFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: i === 19 ? 'e-last' : i === 18 ? 'e1' : `e-${i}`, requestId: `r-${i}`, timestamp: i === 18 ? ts(3) : new Date(Date.now() - (20 - i) * 60_000).toISOString(), message: { content: i === 18 ? [{ type: 'text', text: 'Never cut an operator quote.' }] : [], usage: { input_tokens: 5, cache_read_input_tokens: 399_000, cache_creation_input_tokens: 995 } } })}\n`);
     const runner = startShadowFoldRunner({
       stateDir: h.stateDir, enabled: () => true, sessions: () => [raw], transcriptPath: () => transcript, restMs: 0,
       onStop: (cb) => { hooks.on('Stop', cb); return () => { hooks.off('Stop', cb); }; },
@@ -131,8 +134,8 @@ describe('the shadow fold runner on the production trigger path', () => {
           fs.appendFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: 'e-reply', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text: HANDOFF_REPLY }] } })}\n`);
           hooks.emit('Stop', projectNativeHookEvent({ hook_event_name: 'Stop', session_id: 'c-1', last_assistant_message: HANDOFF_REPLY }, { instarSessionId: SESSION.instarSessionId }).event);
         }, 5); return true; } },
-        archive: { spansForMessage: () => ['span-a'], readSpan: () => [{ entryId: 'e1', messageIds: [3], fields: { text: 'Never cut an operator quote.' }, meta: { kind: 'user-message' } }] },
-        ledger: { liveContextTokens: () => null, lagging: () => true, turnsLastHour: () => null },
+        // As on a real machine: the archive knows none of the messages.
+        archive: { spansForMessage: () => [], readSpan: () => null },
         packetTokens: () => 2_000,
         answerer: d.answerer,
       } as unknown as ShadowRunnerBootDeps['base'],
@@ -146,7 +149,10 @@ describe('the shadow fold runner on the production trigger path', () => {
     runner.stop();
     const rows = readShadowFolds(h.stateDir);
     expect(rows.map((r) => [r.outcome, r.reason])).toEqual([['graded', null]]);
-    expect(summarizeShadowFolds(rows)).toMatchObject({ graded: 1, lostRate: 0, lostRateRaw: 0, counted: { grader: 2, folds: 1, ungraded: 0 } });
+    expect(summarizeShadowFolds(rows)).toMatchObject({ graded: 1, lostRate: 0, lostRateRaw: 0, counted: { grader: 3, folds: 1, ungraded: 0 } });
+    // The quiz drew on the conversation's own transcript.
+    expect(rows[0].probe).toMatchObject({ coverage: { entries: 1 } });
+    expect(rows[0].questions!.map((q) => q.basis)).toContain('raw');
     // What a person needs to check a grade is kept beside the log, one line for each question.
     expect(fs.readFileSync(foldAnswersFile(h.stateDir), 'utf-8').trim().split('\n')).toHaveLength(rows[0].questions!.length);
     expect(new FoldRecordStore(h.stateDir).list(T).map((r) => [r.state, r.reason])).toEqual([['aborted', 'shadow-graded']]);
