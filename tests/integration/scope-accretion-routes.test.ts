@@ -21,6 +21,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { AutonomousRunStore } from '../../src/core/AutonomousRunStore.js';
+import { stopAutonomousTopic } from '../../src/core/AutonomousSessions.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { CompletionEvaluator } from '../../src/core/CompletionEvaluator.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
@@ -89,13 +91,14 @@ interface AppBundle {
   typed: Array<{ session: string; text: string }>;
 }
 
-function makeApp(opts: { reply?: string; breakerK?: number; sessions?: Record<string, number>; operatorUid?: string } = {}): AppBundle {
+function makeApp(opts: { reply?: string; breakerK?: number; sessions?: Record<string, number>; operatorUid?: string; review?: ReturnType<typeof vi.fn> } = {}): AppBundle {
   const telegram = fakeTelegram();
   const { provider, prompts } = capturingProvider(opts.reply);
   const typed: AppBundle['typed'] = [];
   const ctx = {
     completionEvaluator: new CompletionEvaluator({ intelligence: provider }),
-    telegram,
+    telegram: opts.review ? { ...telegram, getSessionForTopic: (topic: number) => topic === 9984 ? 'same-chat' : null } : telegram,
+    messageRouter: opts.review ? { forceLocalSender: (from: unknown) => from, send: opts.review } : undefined,
     topicOperatorStore: opts.operatorUid ? { getOperator: () => ({ uid: opts.operatorUid }) } : null,
     hookEventReceiver: { receive: () => true },
     sessionManager: {
@@ -351,8 +354,7 @@ describe('POST /autonomous/:topic/run-end (R40/R44 — every exit loud)', () => 
     const res = await request(app).post('/autonomous/9984/run-end').send({ reason: 'duration-expiry', runId: reg.body.runId });
     expect(res.status).toBe(200);
     expect(res.body.unbuiltEnumerated).toBe(1);
-    // The stop hook says this one sentence in place of its own last line: a number, no list.
-    expect(res.body.openWorkNotice).toBe('My long task here has reached its time limit, but not everything in it is finished: one piece is still open. Ask me which one, or write "finish it" and I\'ll continue.');
+    expect(res.body.openWorkNotice).toBeUndefined();
     const logged = log.mock.calls.flat().join('\n');
     expect([...telegram.sends, ...telegram.attention]).toEqual([]);
     expect(logged).toContain('docs/specs/foo.md');
@@ -377,8 +379,57 @@ describe('POST /autonomous/:topic/run-end (R40/R44 — every exit loud)', () => 
     expect(await end('met', false)).toEqual([false, undefined]);
     expect(await end('hard-blocker', true)).toEqual([true, undefined]);
     expect(await end('emergency-stop', true)).toEqual([true, undefined]);
-    expect(await end('met', true)).toEqual([true, expect.stringContaining('My long task here has ended, but not everything in it is finished: ')]);
+    expect(await end('met', true)).toEqual([true, undefined]);
     log.mockRestore();
+  });
+
+  it('hands open files only to the bound session once, never waking it after a stop', async () => {
+    const review = vi.fn().mockResolvedValue({ phase: 'delivered', messageId: 'example' });
+    const { app } = makeApp({ review });
+    const reg = await register(app);
+    heredocSpec();
+    const end = (reason: string) => request(app).post('/autonomous/9984/run-end').send({ reason, runId: reg.body.runId });
+    await end('duration-expiry');
+    await end('duration-expiry');
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(review.mock.calls[0][1].session).toBe('same-chat');
+    expect(review.mock.calls[0][5]).toContain('the feature is verifiably shipped');
+  });
+
+  it.each([true, false])('daily sweep respects a preserved stop record (stopped=%s)', async stopped => {
+    const review = vi.fn().mockResolvedValue({ phase: 'delivered', messageId: 'example' });
+    const { app } = makeApp();
+    const reg = await register(app);
+    const store = new AutonomousRunStore(tmp);
+    store.update('9984', reg.body.runId, rec => {
+      rec.endAt = new Date(Date.now() - 48 * 3600000).toISOString();
+      rec.lastUnbuilt = [{ path: 'report.md', cls: 'buildable', firstSeenAt: rec.startedAt, deleted: false }];
+    });
+    if (stopped) {
+      fs.mkdirSync(path.join(tmp, 'autonomous'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'autonomous', '9984.local.md'), '---\nactive: true\n---\n');
+      expect(stopAutonomousTopic(tmp, '9984')).toBe(true);
+    }
+    await register(makeApp({ review }).app, '9985');
+    expect(review).toHaveBeenCalledTimes(stopped ? 0 : 1);
+    if (stopped) {
+      const saved = store as unknown as { reviewForStart?: (topic: string, lookup: () => Promise<undefined>, person: boolean) => Promise<{ text: string }> };
+      expect(saved.reviewForStart).toBeTypeOf('function');
+      expect((await saved.reviewForStart!('9984', async () => undefined, false)).text).toBe('');
+      const person = await saved.reviewForStart!('9984', async () => undefined, true);
+      expect(person.text).toContain('reference only');
+      expect(person.text).not.toContain('Finish small');
+    }
+  });
+
+  it('keeps a stopped run for the next session without a letter', async () => {
+    const review = vi.fn();
+    const { app } = makeApp({ review });
+    const reg = await register(app);
+    heredocSpec();
+    const res = await request(app).post('/autonomous/9984/run-end').send({ reason: 'emergency-stop', runId: reg.body.runId });
+    expect(res.body.unbuiltEnumerated).toBe(1);
+    expect(review).not.toHaveBeenCalled();
   });
 
   it('404s for an unregistered topic and 409s on a runId mismatch', async () => {
