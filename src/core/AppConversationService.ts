@@ -1107,6 +1107,19 @@ export class AppConversationService {
     } catch (err) { this.report('expired forward', err); } // @silent-fallback-ok — reported; the message stays stored
   }
 
+  /** The inbound queue is done with a message the app sent into a Telegram conversation: its `waiting` ends here. */
+  settleQueuedChat(inboundId: string, state: 'delivered' | 'refused' | 'unknown', words: string = MAY_NOT_BE_DELIVERED): void {
+    const rec = this.deps.requests.findWaitingByInbound(inboundId);
+    const x = rec?.extra;
+    if (!rec || !x?.conversationKey || !x.messageId) return;
+    if (state !== 'delivered') { this.finishExpiredForward(x.conversationKey, x.messageId, words, state); return; }
+    try { this.appendDelivery(x.conversationKey, x.messageId, state, `${rec.deviceId}\u0000${rec.requestId}`); }
+    catch (err) { this.report('queued chat', err); } // @silent-fallback-ok — reported; the request below still gets its answer
+    const eventId = rec.result?.body.eventId;
+    try { this.deps.requests.finish(rec.deviceId, rec.requestId, { status: 200, body: { ok: true, outcome: 'delivered', ...(eventId ? { eventId } : {}), messageId: x.messageId } }); }
+    catch (err) { this.report('queued chat', err); } // @silent-fallback-ok — reported; the history shows the delivery
+  }
+
   /**
    * A send still reading `waiting` past the queue's limits has lost its row some way the queue never
    * reported: a quarantined store, an engine that never started (app-conversations-in-the-pool §2.2). It

@@ -118,7 +118,16 @@ export interface PairingTunnelView {
 /** Another machine of this agent, from the machine registry. */
 export interface PairingSiblingView { machineId: string; name?: string; status?: string; lastKnownUrl?: string }
 
+/** How long a send waits for its outcome. The app gives a request up after 30 seconds. */
+const CHAT_ANSWER_MS = 20_000;
+const NOT_DELIVERED_WORDS = 'This message did not reach the agent. Send it again if you still want it.';
+const NOT_TAKEN_WORDS = 'The agent did not take this message.';
+const WAITING_WORDS = 'Your message is saved. It will arrive as soon as the agent can take it.';
+const ON_ITS_WAY_WORDS = 'Your message is on its way. It will arrive when the agent is ready.';
+
 export interface MobilePairingDeps {
+  /** Tests shorten the wait for a send's outcome. */
+  chatAnswerMs?: number;
   config: InstarConfig;
   /** Whether team phones may work right now (§3.6, §4.1). Absent refuses them. */
   teamGate?: () => 'ok' | 'memory-privacy-required';
@@ -2505,8 +2514,9 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     }
 
     // Reserve (synchronous with the decisive lookup).
+    const inboundId = 2 ** 52 + crypto.randomInt(0, 2 ** 47);
     let r: ReturnType<MobileChatRequestStore['reserve']>;
-    try { r = store.reserve(p.deviceId, requestId, hash, topicId, app ? { op: 'send', conversationKey: storeKey, messageId: storeMessageId } : undefined); } catch (err) {
+    try { r = store.reserve(p.deviceId, requestId, hash, topicId, app ? { op: 'send', conversationKey: storeKey, messageId: storeMessageId, inboundId: `tg-${inboundId}` } : undefined); } catch (err) {
       deps.reportDegradation?.('MobileChat.requestStore', err);
       res.status(503).json(storageErrorResponse({ error: 'chat-unavailable', detail: 'The message could not be recorded, so it was not sent. Try again.' }, svc.deps.stateDir));
       return;
@@ -2557,86 +2567,132 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     const fakeReq = {
       headers: {},
       body: {
-        topicId, text: delivered, media, messageId: 2 ** 52 + crypto.randomInt(0, 2 ** 47), timestamp: new Date(t).toISOString(),
+        topicId, text: delivered, media, messageId: inboundId, timestamp: new Date(t).toISOString(),
         ...(sender.role === 'owner' ? { fromUserId: ownerId } : {}), fromFirstName: senderName, forwarded: false,
         // SEC-164 §4.5: the text was masked above, so the inbound core is told, and sends the notice.
         ...(appCredKinds.length > 0 ? { credentialRemovedKinds: appCredKinds } : {}),
       },
     };
-    try {
-      await ingest(fakeReq, fakeRes, { deviceId: p.deviceId, eventId, sender: senderTrust });
-    } catch (err) {
-      delivery('unknown');
-      store.markUnknown(p.deviceId, requestId);
-      deps.reportDegradation?.('MobileChat.deliver', err);
-      res.status(409).json({ error: 'outcome-unknown', eventId, detail: 'This message may or may not have reached the agent. Check the conversation.' });
-      return;
-    }
-    const b = captured.body;
-    // Only the core's early refusals (missing fields, the app refusal, the boot window) come before
-    // any effect; those release the id. Any other failure answer is uncertain, never a refusal.
-    const earlyRefusal = captured.status === 400 || captured.status === 422 || (captured.status === 503 && b.reason === 'server-boot-incomplete');
-    if (earlyRefusal) {
-      delivery('refused');
-      store.release(p.deviceId, requestId);
-      res.status(captured.status).json(b);
-      return;
-    }
-    if (captured.status >= 400 || b.ok === false) {
-      delivery('unknown');
-      store.markUnknown(p.deviceId, requestId);
-      deps.reportDegradation?.('MobileChat.deliver', new Error(`inbound core answered ${captured.status} ${String(b.error ?? b.reason ?? '')}`));
-      res.status(409).json({ error: 'outcome-unknown', eventId, detail: 'This message may or may not have reached the agent. Check the conversation.' });
-      return;
-    }
-    const outcome = b.sentinel === 'emergency-stop' ? 'sentinel-kill'
-      : b.sentinel === 'pause' ? 'sentinel-pause'
-      : b.deduped ? 'deduped'
-      : b.agentMessage ? 'a2a-handled'
-      : 'delivered';
-    delivery(outcome === 'sentinel-kill' || outcome === 'sentinel-pause' ? 'intercepted' : 'delivered');
-
-    // Mirror: best-effort, never decides delivery.
-    let mirrored = false;
-    let mirrorRecorded: { quietId: string; deliveredParts: number } | undefined;
-    try {
-      // The mirror is a copy for people reading the topic: credential-shaped spans always show
-      // as "[credential hidden]", even when the operator sent them as written (§4.9).
-      const mirrorText = svc.nativeOn ? hideCredentialSpans(delivered) : text;
-      // Only this authenticated, accepted ingress creates these closures. The shared helper
-      // keeps its routine default; each physical mirror call gets this verified conversation scope.
-      const sendMirrorText: TelegramMediaMirrorTarget['sendToTopic'] = (id, value, options) =>
-        withNotificationEnvelope(verifiedInboundMirrorEnvelope('verified-mobile-ingress-mirror'), () => tg.sendToTopic(id, value, options));
-      const mirrorTarget: TelegramMediaMirrorTarget = {
-        sendToTopic: sendMirrorText,
-        sendMediaToTopic: (id, files, value, options) => withNotificationEnvelope(verifiedInboundMirrorEnvelope('verified-mobile-ingress-mirror'),
-          () => (tg as unknown as TelegramMediaMirrorTarget).sendMediaToTopic(id, files, value, options)),
-      };
-      if (app && stored.length > 0) {
-        const result = await mirrorMediaToTelegram(mirrorTarget, topicId, senderName, stored, mirrorText, (sha) => app.media.locateBlob(sha), requestDeviceClient(req));
-        if (result.delivery.outcome === 'recorded') mirrorRecorded = { quietId: result.delivery.receipt.quietId, deliveredParts: result.delivery.deliveredParts };
-        else mirrored = true;
-      } else {
-        // 💻 "(from the dashboard)" for a browser device (dashboard-conversations-browser-device §4.7).
-        const result = await sendMirrorText(topicId, `${mirrorPrefix(requestDeviceClient(req), senderName)}: ${mirrorText}`, { silent: true, skipStallClear: true, operatorMirror: true });
-        if (isQuietReceipt(result)) mirrorRecorded = { quietId: result.quietId, deliveredParts: 0 };
-        else mirrored = true;
-      }
-    } catch (err) {
-      if (err instanceof QuietRecordedError) mirrorRecorded = { quietId: err.receipt.quietId, deliveredParts: 0 };
-      else deps.reportDegradation?.('MobileChat.mirror', err);
-    }
-    const response = {
-      ok: true, outcome, eventId, mirrored,
-      ...(mirrorRecorded ? { mirror: 'recorded', mirrorQuietId: mirrorRecorded.quietId, partiallyMirrored: mirrorRecorded.deliveredParts > 0 } : {}),
-      ...(stored.length > 0 ? { ...(mirrorRecorded ? {} : { mirror: mirrored ? 'sent' : 'failed' }), messageId: storeMessageId } : {}), ...extras,
-      ...(b.killed !== undefined ? { stopped: b.killed } : {}),
-      ...(b.paused !== undefined ? { paused: b.paused } : {}),
+    type Answer = { status: number; body: Record<string, unknown> };
+    const unclear: Answer = { status: 409, body: { error: 'outcome-unknown', eventId, detail: 'This message may or may not have reached the agent. Check the conversation.' } };
+    const keep = (a: Answer): Answer => {
+      if (!store.finish(p.deviceId, requestId, a)) deps.reportDegradation?.('MobileChat.requestStore', new Error('could not record the finished request'));
+      return a;
     };
-    if (!store.finish(p.deviceId, requestId, { status: 200, body: response })) {
-      deps.reportDegradation?.('MobileChat.requestStore', new Error('could not record the finished request'));
-    }
-    res.json(response);
+    let decided: Answer | undefined;
+    const recorded = (): Answer | undefined => {
+      const l = store.lookup(p.deviceId, requestId, hash);
+      return l.kind === 'done' ? { status: l.status, body: l.body } : undefined;
+    };
+    const handOver = async (): Promise<Answer> => {
+      try {
+        await ingest(fakeReq, fakeRes, { deviceId: p.deviceId, eventId, sender: senderTrust });
+      } catch (err) {
+        delivery('unknown');
+        store.markUnknown(p.deviceId, requestId);
+        deps.reportDegradation?.('MobileChat.deliver', err);
+        return unclear;
+      }
+      const b = captured.body;
+      // Only the core's early refusals (missing fields, the app refusal, the boot window) come before
+      // any effect; those release the id. Any other failure answer is uncertain, never a refusal.
+      const earlyRefusal = captured.status === 400 || captured.status === 422 || (captured.status === 503 && b.reason === 'server-boot-incomplete');
+      if (earlyRefusal) {
+        delivery('refused');
+        store.release(p.deviceId, requestId);
+        return { status: captured.status, body: b };
+      }
+      if (captured.status >= 400 || b.ok === false) {
+        delivery('unknown');
+        store.markUnknown(p.deviceId, requestId);
+        deps.reportDegradation?.('MobileChat.deliver', new Error(`inbound core answered ${captured.status} ${String(b.error ?? b.reason ?? '')}`));
+        return unclear;
+      }
+      // The conversation's own word. Absent where nobody says it (a stop, a repeat): as before.
+      const told = b.outcome;
+      // Kept for later without the app's own store: nothing would ever tell the app how it ended.
+      if (told === 'unknown' || (told === 'queued' && !app)) {
+        delivery('unknown');
+        store.markUnknown(p.deviceId, requestId);
+        return unclear;
+      }
+      if (told === 'failed' || told === 'refused') {
+        delivery('refused');
+        return keep({ status: 409, body: {
+          error: 'not-delivered', outcome: 'refused', deliveryState: 'refused', eventId,
+          detail: told === 'failed' ? NOT_DELIVERED_WORDS : NOT_TAKEN_WORDS, ...extras,
+        } });
+      }
+      // Kept for later: the queue settles it (AppConversationService.settleQueuedChat).
+      const waiting = told === 'queued' && !!app;
+      const outcome = waiting ? 'waiting' : b.sentinel === 'emergency-stop' ? 'sentinel-kill'
+        : b.sentinel === 'pause' ? 'sentinel-pause'
+        : b.deduped ? 'deduped'
+        : b.agentMessage ? 'a2a-handled'
+        : 'delivered';
+      const waitingStatus = requestDeviceClient(req) === 'browser' ? 200 : 202; // the dashboard asks again on a 202
+      if (!waiting) delivery(outcome === 'sentinel-kill' || outcome === 'sentinel-pause' ? 'intercepted' : 'delivered');
+
+      // Decided and recorded before the mirror goes out: a slow mirror does not hide it from the app, and a queue
+      // that is done sooner finds the waiting record and settles it.
+      decided = keep({ status: waiting ? waitingStatus : 200, body: {
+        ok: true, outcome, eventId, ...(waiting ? { deliveryState: 'pending', detail: WAITING_WORDS } : {}), ...extras,
+        ...(b.killed !== undefined ? { stopped: b.killed } : {}), ...(b.paused !== undefined ? { paused: b.paused } : {}),
+      } });
+
+      // Mirror: best-effort, never decides delivery.
+      let mirrored = false;
+      let mirrorRecorded: { quietId: string; deliveredParts: number } | undefined;
+      try {
+        // The mirror is a copy for people reading the topic: credential-shaped spans always show
+        // as "[credential hidden]", even when the operator sent them as written (§4.9).
+        const mirrorText = svc.nativeOn ? hideCredentialSpans(delivered) : text;
+        // Only this authenticated, accepted ingress creates these closures. The shared helper
+        // keeps its routine default; each physical mirror call gets this verified conversation scope.
+        const sendMirrorText: TelegramMediaMirrorTarget['sendToTopic'] = (id, value, options) =>
+          withNotificationEnvelope(verifiedInboundMirrorEnvelope('verified-mobile-ingress-mirror'), () => tg.sendToTopic(id, value, options));
+        const mirrorTarget: TelegramMediaMirrorTarget = {
+          sendToTopic: sendMirrorText,
+          sendMediaToTopic: (id, files, value, options) => withNotificationEnvelope(verifiedInboundMirrorEnvelope('verified-mobile-ingress-mirror'),
+            () => (tg as unknown as TelegramMediaMirrorTarget).sendMediaToTopic(id, files, value, options)),
+        };
+        if (app && stored.length > 0) {
+          const result = await mirrorMediaToTelegram(mirrorTarget, topicId, senderName, stored, mirrorText, (sha) => app.media.locateBlob(sha), requestDeviceClient(req));
+          if (result.delivery.outcome === 'recorded') mirrorRecorded = { quietId: result.delivery.receipt.quietId, deliveredParts: result.delivery.deliveredParts };
+          else mirrored = true;
+        } else {
+          // 💻 "(from the dashboard)" for a browser device (dashboard-conversations-browser-device §4.7).
+          const result = await sendMirrorText(topicId, `${mirrorPrefix(requestDeviceClient(req), senderName)}: ${mirrorText}`, { silent: true, skipStallClear: true, operatorMirror: true });
+          if (isQuietReceipt(result)) mirrorRecorded = { quietId: result.quietId, deliveredParts: 0 };
+          else mirrored = true;
+        }
+      } catch (err) {
+        if (err instanceof QuietRecordedError) mirrorRecorded = { quietId: err.receipt.quietId, deliveredParts: 0 };
+        else deps.reportDegradation?.('MobileChat.mirror', err);
+      }
+      const response = {
+        ok: true, outcome, eventId, mirrored, ...(waiting ? { deliveryState: 'pending', detail: WAITING_WORDS } : {}),
+        ...(mirrorRecorded ? { mirror: 'recorded', mirrorQuietId: mirrorRecorded.quietId, partiallyMirrored: mirrorRecorded.deliveredParts > 0 } : {}),
+        ...(stored.length > 0 ? { ...(mirrorRecorded ? {} : { mirror: mirrored ? 'sent' : 'failed' }), messageId: storeMessageId } : {}), ...extras,
+        ...(b.killed !== undefined ? { stopped: b.killed } : {}),
+        ...(b.paused !== undefined ? { paused: b.paused } : {}),
+      };
+      const answer = { status: waiting ? waitingStatus : 200, body: response };
+      // Settled by the queue while the mirror was on its way: that result stays.
+      return waiting && !store.findWaitingByInbound(`tg-${inboundId}`) ? recorded() ?? answer : keep(answer);
+    };
+    // A session that starts first, or a message in line behind others, can take longer than the app waits. The app then hears "on its way";
+    // the hand-over runs to its end, and the history and a repeat of this request carry the result.
+    const work = handOver();
+    const limit = deps.chatAnswerMs ?? CHAT_ANSWER_MS;
+    let timer: NodeJS.Timeout | undefined;
+    const first = await Promise.race([work, new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), Math.max(Math.min(2_000, limit), (deviceAdmittedAt(req) ?? t) + limit - Date.now()));
+    })]).finally(() => clearTimeout(timer));
+    if (!first) void work.catch((err) => { deps.reportDegradation?.('MobileChat.deliver', err); }); // @silent-fallback-ok — reported; the request stays `entered`, which reads as unclear
+    const now = first ?? (decided && (recorded() ?? decided));
+    if (now) { res.status(now.status).json(now.body); return; }
+    res.status(202).json(app ? { ok: true, outcome: 'waiting', deliveryState: 'pending', eventId, detail: ON_ITS_WAY_WORDS, ...extras } : { state: 'in-progress' });
   });
 
   return router;

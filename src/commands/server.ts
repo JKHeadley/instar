@@ -227,7 +227,7 @@ import { liveCopyInList, probeLiveCopyOnPeer } from '../core/sessionLiveProbe.js
 import type { IdleReading } from '../core/classifyProfileChange.js';
 import { closeAllSqlite } from '../core/SqliteRegistry.js';
 import { DP_SUBSCRIPTION_RELOGIN_ACTION } from '../data/provenanceCoverage.js';
-import { SessionManager, type SessionTerminateAuthority, IDLE_PROMPT_PATTERNS } from '../core/SessionManager.js';
+import { SessionManager, type SessionTerminateAuthority, IDLE_PROMPT_PATTERNS, INITIAL_MESSAGE_UNSETTLED } from '../core/SessionManager.js';
 import { restartRefusalText } from '../core/restartRefusalText.js';
 import type { AgyTopicEntry } from '../core/AgyTopicSessions.js';
 import {
@@ -1640,6 +1640,7 @@ function settleAppQueueLoss<T extends { sessionKey: string; messageId: string }>
   if (!_appConversationService) return items;
   for (const it of items) {
     if (it.sessionKey.startsWith('app:')) _appConversationService?.finishExpiredForward(it.sessionKey.slice('app:'.length), it.messageId, appLossWords(reason), appLossState(reason));
+    else _appConversationService?.settleQueuedChat(it.messageId, appLossState(reason), appLossWords(reason));
   }
   return items.filter((it) => !it.sessionKey.startsWith('app:'));
 }
@@ -1647,7 +1648,7 @@ function settleAppQueueLoss<T extends { sessionKey: string; messageId: string }>
 function settleAppNotInjected<T extends { sessionKey: string; messageId: string }>(items: T[]): T[] {
   if (!_appConversationService) return items;
   for (const it of items) {
-    if (!it.sessionKey.startsWith('app:')) continue;
+    if (!it.sessionKey.startsWith('app:')) { _appConversationService?.settleQueuedChat(it.messageId, 'unknown'); continue; }
     try { _appConversationService?.appendDelivery(it.sessionKey.slice('app:'.length), it.messageId, 'unknown', `recovered\u0000${it.messageId}`); }
     catch { /* @silent-fallback-ok — the receipt stays reported; the message itself is stored */ }
   }
@@ -1885,6 +1886,7 @@ export async function spawnSessionForTopic(
     cwd?: string;
     awaitInitialInjection?: boolean;
     answerTap?: boolean;
+    onFirstMessage?: (settled: Promise<void>) => void;
     /** The account the replaced session ended on at its usage limit: another one with room is chosen first. */
     avoidAccountId?: string;
     /** dashboard-door-model-controls §3.3 step 4 — a dashboard-created topic
@@ -2332,6 +2334,7 @@ export async function spawnSessionForTopic(
     ...(spawnOpts?.cwd ? { cwd: spawnOpts.cwd } : {}),
     ...(spawnOpts?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
     ...(spawnOpts?.answerTap ? { answerTap: true } : {}),
+    ...(spawnOpts?.onFirstMessage ? { onFirstMessage: spawnOpts.onFirstMessage } : {}),
   });
 
   // Clear the resume entry after successful spawn to prevent stale reuse
@@ -2424,7 +2427,7 @@ async function respawnSessionForTopic(
   topicMemory?: TopicMemory,
   userProfile?: UserProfile,
   recoveryPrompt?: string,
-  options?: { configHome?: string; accountId?: string; awaitInitialInjection?: boolean; answerTap?: boolean;
+  options?: { configHome?: string; accountId?: string; awaitInitialInjection?: boolean; answerTap?: boolean; onFirstMessage?: (settled: Promise<void>) => void;
     /** The account the replaced session ended on at its usage limit: another one with room is chosen first. */
     avoidAccountId?: string;
     /** Orders follow-through: hand the new session this internal notice instead of a latest message. */
@@ -2496,11 +2499,12 @@ async function respawnSessionForTopic(
     userProfile,
     undefined,
     (options?.configHome || options?.accountId) ? { configHome: options?.configHome, accountId: options?.accountId } : undefined,
-    (options?.awaitInitialInjection || labelled || options?.internalNotice || options?.avoidAccountId)
+    (options?.awaitInitialInjection || options?.onFirstMessage || labelled || options?.internalNotice || options?.avoidAccountId)
       ? {
         ...(options?.avoidAccountId ? { avoidAccountId: options.avoidAccountId } : {}),
         ...(options?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
         ...(options?.answerTap ? { answerTap: true } : {}),
+        ...(options?.onFirstMessage ? { onFirstMessage: options.onFirstMessage } : {}),
         ...(options?.internalNotice ? { internalNotice: recoveryPrompt && !(typeof latestMessage === 'string' && latestMessage.length > 0) ? `${recoveryPrompt}\n\n${options.internalNotice}` : options.internalNotice } : {}),
         ...(labelled ? { firstMessageLabel: options!.firstMessageLabel, ...(recoveryPrompt ? { recoveryPreamble: recoveryPrompt } : {}) } : {}),
       }
@@ -3405,8 +3409,24 @@ export function wireTelegramRouting(
   // (standby proxy, the lifeline's "✓ Delivered"): a message the gate refuses is never called delivered.
   telegram.isInboundRefused = (topicId, senderId) => !!_cosOwnerOnlyTopicId
     && chiefOfStaffRefusesInbound({ topicId, cosTopicId: _cosOwnerOnlyTopicId(), senderId, owner: telegram.getVerifiedOwner() });
-  telegram.onTopicMessage = async (msg: Message, tap = false): Promise<void | AnswerTapOutcome> => {
+  // `tap`: a tapped answer waits for its outcome and stays quiet. 'app': a message from the app waits for it
+  // too, and the notices in the chat stay as they are for a Telegram message.
+  telegram.onTopicMessage = async (msg: Message, tap: boolean | 'app' = false): Promise<void | AnswerTapOutcome> => {
     let queuedAtAdmission = false;
+    const quiet = tap === true;
+    let firstMessage: Promise<void> | undefined;
+    /** A tap holds the conversation until its answer is typed. An app message does not: the start ends as it does for a
+     *  Telegram message, so the next message finds the session, and only the app's own answer follows the first message. */
+    const startOptions = quiet ? { awaitInitialInjection: true, answerTap: true }
+      : tap ? { answerTap: true, onFirstMessage: (settled: Promise<void>) => { firstMessage = settled; settled.catch(() => { /* @silent-fallback-ok: read in afterStart */ }); } } : {};
+    const afterStart = async (started: Promise<void | AnswerTapOutcome>): Promise<void | AnswerTapOutcome> => {
+      const outcome = await started;
+      if (outcome !== 'delivered' || !firstMessage) return outcome;
+      try { await firstMessage; return outcome; } catch (err) { return failedStart(err); } // @silent-fallback-ok: the app is told; SessionManager logged it
+    };
+    /** A failed start: `failed` only where nothing was typed. */
+    const failedStart = (err: unknown): AnswerTapOutcome =>
+      tap === 'app' && (err as { code?: string } | null)?.code === INITIAL_MESSAGE_UNSETTLED ? 'unknown' : 'failed';
     const handler = async (msg: Message): Promise<void | AnswerTapOutcome> => {
     const topicId = (msg.metadata?.messageThreadId as number) ?? null;
     if (!topicId) return;
@@ -3464,7 +3484,7 @@ export function wireTelegramRouting(
           _cosDropNoticeAt.set(key, nowMs);
           void withNotificationEnvelope(stampNotification(), async () => telegram.sendToTopic(topicId, line)).catch(() => { /* @silent-fallback-ok: the refusal is already logged; the notice is a courtesy */ });
         }
-        return;
+        return tap === 'app' ? 'refused' : undefined;
       }
     }
     const resolvedUser = telegramUserId && userManager
@@ -3505,7 +3525,7 @@ export function wireTelegramRouting(
           if (!telegramUserId || telegram.getOwnerUserId() !== telegramUserId) return false;
           return (await telegram.sendToOwnerDM(text)) !== null;
         })));
-        return;
+        return tap === 'app' ? 'refused' : undefined;
       }
     }
     for (const file of [msg.metadata?.documentPath, msg.metadata?.photoPath]) {
@@ -3702,7 +3722,7 @@ export function wireTelegramRouting(
           await withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId, 'Couldn\'t create the topic. Try again in a moment.')).catch(() => {});
         }
       })();
-      return;
+      return tap ? 'handled' : undefined;
     }
 
     // ── Threadline hub commands: "open this" / "tie this to <topic>" (CMT-529) ──
@@ -3800,7 +3820,7 @@ export function wireTelegramRouting(
                     : `Couldn't open that — ${bindResult.error}`)).catch(() => { });
                 }
                 // On success bindHubConversation already posted the hub confirmation.
-                return; // structural: never inject the command into a session
+                return tap ? 'handled' : undefined; // structural: never inject the command into a session
               }
             }
           }
@@ -3844,7 +3864,7 @@ export function wireTelegramRouting(
           )).catch(() => {});
         }
       })();
-      return;
+      return tap ? 'handled' : undefined;
     }
 
     // ── Pipeline-typed routing ──────────────────────────────────────
@@ -3942,7 +3962,7 @@ export function wireTelegramRouting(
               )).catch(() => {});
             }
           }
-          return;
+          return tap === 'app' ? 'refused' : undefined;
         }
         // Short-circuit local dispatch whenever the session ended up on ANOTHER machine
         // (forward/duplicate, OR a fresh remote 'spawned'/'owner-dead-replaced'). Before
@@ -4041,10 +4061,8 @@ export function wireTelegramRouting(
           console.warn(`[spawn-admission] topic ${topicId} owner-alive refusal without custody — failing OPEN to local spawn (reachability wins)`);
           return true;
         }
-        if (tap) {
-          queuedAtAdmission = custody;
-          return false;
-        }
+        queuedAtAdmission = custody;
+        if (quiet) return false;
         if ((d.refusalAction === 'owner-dark-ladder' || d.refusalAction === 'rung3-notice') && _ownerDarkLadder) {
           void _ownerDarkLadder.handleOwnerDark({
             sessionKey: String(topicId),
@@ -4070,7 +4088,8 @@ export function wireTelegramRouting(
         toldOfLimit.delete(topicId); // running again, however it was started
         // Use toInjection() — types guarantee sender identity is included in the tag
         const injection = toInjection(pipeline, targetSession);
-        console.log(`[telegram→session] Injecting into ${targetSession}: "${text.slice(0, 80)}"`);
+        console.log(`[telegram→session] Injecting into ${targetSession} (${text.length} characters)`);
+        let submitted = false;
         const sessionText = await sessionTextFor();
         await interruptMaybeStop(msg, targetSession, sessionManager);
         const injected = sessionManager.injectTelegramMessage(
@@ -4082,17 +4101,21 @@ export function wireTelegramRouting(
           // metadata, never from `content` — content cannot forge it.
           {
             ...(tap ? { answerTap: true } : {}),
+            ...(tap === 'app' ? { onSubmitted: () => { submitted = true; } } : {}),
             reDelivered: msg.metadata?.replay === true,
             receiptMessageId: msg.metadata?.viaMobileDevice === true ? null : inboundMessageId,
             signedByAgent: framingLabel(signedLabelSource, isReplay ? 'F' : 'live', { topicId, messageId: inboundMessageId ?? undefined }),
           },
         );
         if (injected === false) {
-          if (tap) return 'failed';
+          if (quiet) return 'failed';
+          const nothingTyped = tap === 'app' && sessionManager.consumeRefusedBeforeTyping(targetSession);
           console.error(`[telegram→session] Injection FAILED for topic ${topicId} into ${targetSession}; not sending delivery confirmation`);
           withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId, `❌ Message could not be delivered to the session. Try sending it again in a moment.`)).catch(() => {});
-          return;
+          return !tap ? undefined : nothingTyped ? 'failed' : 'unknown';
         }
+        // Asked at once: a later message to this session would answer for itself. "Accepted" may still mean "in line".
+        const settled = tap === 'app' ? sessionManager.followAcceptedMessage(targetSession, () => submitted) : undefined;
         if (injected) confirmLocalSessionPoolClaim();
         // A paste attempt does not establish exact session receipt. The polling owner
         // acknowledges receipt by Instar, and the lifeline handles its own polling.
@@ -4101,6 +4124,7 @@ export function wireTelegramRouting(
         }
         // Track for stall detection
         telegram.trackMessageInjection(topicId, targetSession, text);
+        if (settled) return (await settled) === 'submitted' ? 'delivered' : 'unknown';
         if (tap) return injected ? 'delivered' : 'failed';
       } else {
         if (generationlessCodex) {
@@ -4136,41 +4160,42 @@ export function wireTelegramRouting(
           // history as context, giving the new session continuity.
           if (!admitLocalSpawn('telegram-respawn-context-exhausted')) return;
           if (spawningTopics.has(topicId)) {
-            if (tap) return 'failed';
+            if (quiet) return 'failed';
             console.log(`[telegram→session] Spawn already in progress for topic ${topicId} — skipping duplicate respawn`);
             void sendRespawnCollisionNotice((topic, text) => sendDeterministicTelegramNotice(telegram, 'respawn-collision', topic, text), topicId).catch((err) => {
               console.error(`[telegram→session] Failed to send respawn-collision loss notice for topic ${topicId}:`, err);
             });
-            return;
+            return tap ? 'failed' : undefined;
           }
           const _spawnTokA = spawningTopics.add(topicId);
           // Remove the resume UUID so respawnSessionForTopic doesn't try --resume
           if (_topicResumeMap) {
             _topicResumeMap.remove(topicId);
           }
-          const restart = sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { ...liveFirstMessageLabel(), ...(tap ? { awaitInitialInjection: true, answerTap: true } : {}) }))
+          const restart = sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { ...liveFirstMessageLabel(), ...startOptions }))
             .then(() => confirmLocalSessionPoolClaim())
             .catch(err => {
-              if (tap) return 'failed' as const;
+              if (quiet) return 'failed' as const;
               console.error(`[telegram→session] Context exhaustion respawn failed:`, err);
               withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId, `❌ Fresh session restart failed. Try sending your message again.`)).catch(() => {});
+              return failedStart(err);
             })
             .finally(() => {
               spawningTopics.clear(topicId, _spawnTokA);
             });
-          if (tap) return restart;
+          if (tap) return afterStart(restart);
         } else {
           if (!admitLocalSpawn('telegram-respawn-dead')) return;
           // Guard: skip respawn if one is already in progress for this topic.
           // Prevents the infinite respawn loop: dead session + rapid messages → each
           // message triggers a new respawn → multiple concurrent spawns → chaos.
           if (spawningTopics.has(topicId)) {
-            if (tap) return 'failed';
+            if (quiet) return 'failed';
             console.log(`[telegram→session] Spawn already in progress for topic ${topicId} — skipping duplicate respawn`);
             void sendRespawnCollisionNotice((topic, text) => sendDeterministicTelegramNotice(telegram, 'respawn-collision', topic, text), topicId).catch((err) => {
               console.error(`[telegram→session] Failed to send respawn-collision loss notice for topic ${topicId}:`, err);
             });
-            return;
+            return tap ? 'failed' : undefined;
           }
           // Ended at a usage limit: start on another account. With every account full by its own reading
           // nothing is started. Where neither is known, the person is told once, and the next message starts it.
@@ -4193,7 +4218,7 @@ export function wireTelegramRouting(
               console.warn(`[telegram→session] Could not read the accounts for topic ${topicId}:`, err);
             }
             if (full || (!another && !toldOfLimit.has(topicId))) {
-              if (tap) return 'failed';
+              if (quiet) return 'failed';
               toldOfLimit.add(topicId);
               const when = !full || full.nextResetMs === null ? null
                 : `${formatAgyResetTime(full.nextResetMs, Date.now())} ${localTzAbbreviation(new Date(full.nextResetMs))}`.trim();
@@ -4201,12 +4226,12 @@ export function wireTelegramRouting(
               sendDeterministicTelegramNotice(telegram, 'session-lifecycle', topicId, full ? allAccountsFullNotice(when) : LIMIT_MAY_STILL_HOLD_NOTICE).catch((err) => {
                 console.error(`[telegram→session] Failed to send the usage-limit notice for topic ${topicId}:`, err);
               });
-              return;
+              return tap ? 'failed' : undefined;
             }
           }
           toldOfLimit.delete(topicId);
           const _spawnTokB = spawningTopics.add(topicId);
-          if (!tap) sendDeterministicTelegramNotice(telegram, 'session-lifecycle', topicId, SESSION_RESTARTING_NOTICE).catch(() => {
+          if (!quiet) sendDeterministicTelegramNotice(telegram, 'session-lifecycle', topicId, SESSION_RESTARTING_NOTICE).catch(() => {
             DegradationReporter.getInstance().report({
               feature: 'telegram-session-lifecycle-notice',
               primary: 'Confirm delivery of the recorded session lifecycle notice',
@@ -4215,11 +4240,11 @@ export function wireTelegramRouting(
               impact: 'The notice may be held or uncertain; no replacement send is authorized',
             });
           });
-          const restart = sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { ...(avoidAccountId ? { avoidAccountId } : {}), ...liveFirstMessageLabel(), ...(tap ? { awaitInitialInjection: true, answerTap: true } : {}) }))
+          const restart = sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { ...(avoidAccountId ? { avoidAccountId } : {}), ...liveFirstMessageLabel(), ...startOptions }))
             .then(() => confirmLocalSessionPoolClaim())
             .catch(async (err) => {
               if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] ${topicRef(topicId)}`)) return tap ? 'queued' as const : undefined;
-              if (tap) return 'failed' as const;
+              if (quiet) return 'failed' as const;
               console.error(`[telegram→session] Respawn failed:`, err);
               // G1 "Agent Is Always Reachable" corollary (2): no silent resource
               // rejection. On a restart failure, hand the user WHY + a pointer to the
@@ -4241,11 +4266,12 @@ export function wireTelegramRouting(
                   impact: 'The notice may be held or uncertain; no replacement send is authorized',
                 });
               });
+              return failedStart(err);
             })
             .finally(() => {
               spawningTopics.clear(topicId, _spawnTokB);
             });
-          if (tap) return restart;
+          if (tap) return afterStart(restart);
         }
       }
     } else {
@@ -4255,10 +4281,10 @@ export function wireTelegramRouting(
 
       // Guard: skip spawn if one is already in progress for this topic.
       if (spawningTopics.has(topicId)) {
-        if (tap) return 'failed';
+        if (quiet) return 'failed';
         withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId, `Session is still starting up — please wait a moment.`)).catch(() => {});
         console.log(`[telegram→session] Spawn already in progress for topic ${topicId} — skipping duplicate`);
-        return;
+        return tap ? 'failed' : undefined;
       }
 
       // The binding-verdict seam (ownership-gated-spawn §3.1) — the cold-spawn
@@ -4293,11 +4319,11 @@ export function wireTelegramRouting(
           } catch { movedContext = INCOMPLETE_TOPIC_HISTORY_WARNING; }
         }
         return spawnSessionForTopic(sessionManager, telegram, spawnName, topicId, await sessionTextFor(), topicMemory, resolvedUser ?? undefined, movedContext,
-          undefined, (() => { const o = liveFirstMessageLabel(); return tap ? { ...o, awaitInitialInjection: true, answerTap: true } : o.firstMessageLabel ? o : undefined; })());
+          undefined, (() => { const o = liveFirstMessageLabel(); return tap ? { ...o, ...startOptions } : o.firstMessageLabel ? o : undefined; })());
       })().then((newSessionName) => {
         telegram.registerTopicSession(topicId, newSessionName, spawnName);
         confirmLocalSessionPoolClaim();
-        if (tap) return 'delivered' as const;
+        if (quiet) return 'delivered' as const;
         sendDeterministicTelegramNotice(telegram, 'session-lifecycle', topicId, `Session starting up — reading your message now. One moment.`).catch(() => {
           DegradationReporter.getInstance().report({
             feature: 'telegram-session-lifecycle-notice',
@@ -4308,6 +4334,7 @@ export function wireTelegramRouting(
           });
         });
         console.log(`[telegram→session] Auto-spawned "${newSessionName}" for topic ${topicId}`);
+        return 'delivered' as const;
       }).catch(async (err) => {
         // D92: held in an Antigravity capacity wait = no custody copy and no cold-start reply.
         // @silent-fallback-ok: not silent: the wait is logged by agyHeldInCapacityWait; every other error is logged here and gets custody or the cold-start reply below.
@@ -4331,19 +4358,19 @@ export function wireTelegramRouting(
             custody = q.result === 'queued' || q.result === 'already-queued';
           } catch { /* @silent-fallback-ok: custody is best-effort — no custody ⇒ the honest fallback reply below */ }
           if (custody) {
-            if (tap) return 'queued' as const;
+            if (quiet) return 'queued' as const;
             console.log(`[work-admission] topic ${topicId} msg ${msg.id} in durable custody (admission refused: ${(err as Error).message}) — drain will deliver`);
             sendDeterministicTelegramNotice(telegram, 'cold-start-fallback', topicId,
               'Your message is saved. This machine is overloaded right now and is not starting new work; it will be picked up when the machine has room. If that takes too long I will tell you.',
             ).catch(() => {});
-            return;
+            return 'queued' as const;
           }
         }
         // G1 "Agent Is Always Reachable" corollary (2): no silent resource rejection.
         // On a cold-start failure, hand the user WHY + a pointer to the always-alive
         // Lifeline topic + a copy-paste debug message — on the deterministic delivery
         // path (sendToTopic, never the LLM tone gate that can fail closed under load).
-        if (tap) return 'failed' as const;
+        if (quiet) return 'failed' as const;
         const { userMessage } = buildColdStartFallbackReply({
           error: err,
           topicId,
@@ -4360,10 +4387,11 @@ export function wireTelegramRouting(
             impact: 'The notice may be held or uncertain; no replacement send is authorized',
           });
         });
+        return failedStart(err);
       }).finally(() => {
         spawningTopics.clear(topicId, _spawnTokC);
       });
-      if (tap) return start;
+      if (tap) return afterStart(start);
     }
   };
     const inboundId = msg.id.replace(/^tg-/, '');
@@ -36096,7 +36124,14 @@ export async function startServer(options: StartOptions): Promise<void> {
                   // defaults true (the single-router topology).
                   holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
                   // App rows reach the app tail whether or not Telegram wired the local tail.
-                  dispatchInbound: (msg, handover) => dispatchQueuedInbound(msg, handover, { app: _appDrainDeliver, local: _drainLocalDeliver }),
+                  dispatchInbound: async (msg, handover) => {
+                    const r = await dispatchQueuedInbound(msg, handover, { app: _appDrainDeliver, local: _drainLocalDeliver });
+                    // A message sent from the app into a Telegram conversation reads "waiting" on the phone until here.
+                    if (r.kind === 'remote-delivered' || r.kind === 'local-delivered') {
+                      _appConversationService?.settleQueuedChat(msg.messageId, r.kind === 'local-delivered' && r.injectError ? 'unknown' : 'delivered');
+                    }
+                    return r;
+                  },
                   forceReplace: async (msg) => {
                     // At stage 'dark' no forced cross-machine re-place (CMT-1117):
                     // false ⇒ attempts-exhausted + the loss notice, never a

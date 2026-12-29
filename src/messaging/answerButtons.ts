@@ -17,8 +17,9 @@ export const ANSWER_MAX_CHARS = 40;
 export const ANSWER_HISTORY_ROWS = 1000;
 /** After this the pop-up says that the answer is on its way; the lifeline waits 10 seconds for the route. */
 export const ANSWER_TAP_WAIT_MS = 5000;
-/** What became of a tap. `refused`: it does not count, or the conversation turned it away. */
-export type AnswerTapOutcome = 'delivered' | 'refused' | 'failed' | 'queued' | 'handled' | 'forwarded';
+/** What became of a tap or an app message. `refused`: it does not count, or the conversation turned it away.
+ *  `failed`: certainly nothing was typed. `unknown` (app messages only): it may have arrived. */
+export type AnswerTapOutcome = 'delivered' | 'refused' | 'failed' | 'queued' | 'handled' | 'forwarded' | 'unknown';
 
 export function acceptedTap(outcome: unknown): outcome is 'delivered' | 'queued' | 'forwarded' | 'handled' {
   return outcome === 'delivered' || outcome === 'queued' || outcome === 'forwarded' || outcome === 'handled';
