@@ -211,10 +211,12 @@ export function signinProfileGuardHook(): string {
   if (!automated) return;
   const project = process.env.INSTAR_AGENT_HOME || process.env.INSTAR_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || event.cwd || process.cwd();
   let profiles = [];
+  let registryRead = false; // stays false for a missing file too, which the other checks take as an empty registry
   try {
     const store = JSON.parse(fs.readFileSync(path.join(project, '.instar/state/playwright-profiles.json'), 'utf8'));
     if (!Array.isArray(store.profiles)) throw new Error('invalid registry');
     profiles = store.profiles.filter(p => p && Array.isArray(p.accounts));
+    registryRead = true;
   } catch (error) {
     if (error.code !== 'ENOENT') profiles = null; /* An unreadable registry cannot name the profile; the kept refusals and the record still apply. */
   }
@@ -283,9 +285,44 @@ export function signinProfileGuardHook(): string {
     record('refused:presence-check');
     deny('site-human-presence-check-refused', 'A site check that a person is present (a CAPTCHA, or a passkey or code on their device) is the owner\'s to answer; automating it would tell the site a person was there when none was (owner decision, 11 Dec 2026). Ask the owner to do that one step.'); return;
   }
+  // A command whose visible addresses are all invented (.invalid, .test, .example never exist) may name the word.
+  // This reads the visible text only; it does not prove that the program is cut off from the network.
+  // Every address has to be written out whole; whatever is missing, mixed, put together or unclear stays refused.
+  const inventedPagesOnly = () => {
+    if (!shell || browser || !registryRead || hit) return false;
+    // A way into an existing browser, a payment site, this computer or another network, a decoded text, code of its own that is not in view.
+    if (/\bconnect(?:_?over_?cdp)?\s*\(|wsEndpoint|debuggerAddress|remote-debugging|user[-_]?data[-_]?dir|launch_?persistent_?context|storage_?state/i.test(text)) return false;
+    if (/\b(?:stripe|paypal|pay\.google|payments\.google)\b|\blocalhost\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9a-f]*::/i.test(text)) return false;
+    if (/\batob\b|b64decode|fromCharCode|["']base64["']\s*\)|(?:\bfrom|\brequire\s*\(|\bimport\s*\(?)\s*["'\x60](?:\.{1,2}|\/)(?![^"'\x60\n]*node_modules\/)/.test(text)) return false;
+    // Three names of markup languages look like addresses. Where one is declared (xmlns in a tag, createElementNS) nothing is asked for: neither real nor invented.
+    const rest = text.replace(/(?<=<[a-z][^<>]{0,300}\sxmlns(?::[a-z]+)?=\\?["']|\bcreateElementNS\(\s*\\?["'\x60])http:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xhtml|1999\/xlink)(?=\\?["'\x60])/g, '');
+    // An address in parts: the scheme alone, one without a scheme, a real site named without one (state.store is a property).
+    if (/\bhttps?\b(?!:\/\/|-equiv)|["'\x60(=]\s*\/\/[a-z0-9]/i.test(rest)) return false;
+    if (/(?<![\w@.-])(?:[a-z0-9-]+\.)+(?:com|net|org)(?![\w-])|["'\x60\/](?:[a-z0-9-]+\.)+(?:io|app|dev|co|ai|me|shop|store)(?![\w-])/i.test(rest)) return false;
+    let seen = 0;
+    for (const at of rest.matchAll(/:\/\//g)) {
+      const scheme = rest.slice(Math.max(0, at.index - 12), at.index).match(/(?<![a-z0-9+.-])https?$/i);
+      // The host ends at / ? #, at a space, comma, semicolon or closing bracket, at the end of the text, or at a closing quote that nothing is added to.
+      const place = rest.slice(at.index + 3).match(/^((?:[a-z0-9-]+\.)+(?:invalid|test|example)(?::\d{1,5})?)(?=[/?#]|[\s),;<>\]}]|$|\\?["'\x60](?!\s*[+"'\x60])(?![\w.$%@:\\-]))/i);
+      if (!scheme || !place) return false;
+      try { if (!/\.(?:invalid|test|example)$/.test(new URL('https://' + place[1]).hostname)) return false; }
+      catch { /* @silent-fallback-ok: an address that cannot be parsed is not a known invented one, so the refusal stays */ return false; }
+      seen++;
+    }
+    // Where a page is opened, its address stands there or in one fixed name.
+    for (const open of rest.matchAll(/\b(?:goto|navigate|driver\.get|window\.open)\s*\(\s*/g)) {
+      const first = rest.slice(open.index + open[0].length, open.index + open[0].length + 80);
+      if (/^\\?["'\x60](?:https?:\/\/|\/(?!\/)|about:blank)/i.test(first)) continue;
+      const id = first.match(/^([A-Za-z_]\w*)\s*[,)]/);
+      const set = id ? [...rest.matchAll(new RegExp('(?<![\\w.$])' + id[1] + '\\s*=(?![=>])\\s*(\\\\?["\'\x60]https?://)?', 'g'))] : [];
+      if (set.length !== 1 || !set[0][1]) return false;
+    }
+    return seen > 0;
+  };
   // Kept refusal: spending money is the owner's decision. This scan of the command text is a backstop, not
   // a guarantee (a generic click can charge money); the rule every session follows is to ask the owner first.
   if (/(?<!git\s)\bcheck[-_ ]?out\b|\bpurchase\b|\bbuy[-_ ]?now\b|\bplace[-_ ]?order\b|\bpay[-_ ]?now\b|\bconfirm[-_ ]?(?:payment|purchase|order)\b|\bupgrade[-_ ]?(?:plan|subscription)\b|\b(?:buy|add)[-_ ]?credits?\b|checkout\.stripe\.com|buy\.stripe\.com|pay\.google\.com|payments\.google\.com|paypal\.com/i.test(text)) {
+    if (inventedPagesOnly()) { record('allowed:isolated-fixture'); return; }
     record('refused:spending');
     deny('spending-needs-owner-yes', 'This looks like it spends money, which stays the owner\'s decision (owner decision, 11 Dec 2026). Ask the owner one yes or no that names the amount, then run it on their yes. This check reads only the command text, so it is a backstop: anything that may charge money goes to the owner first even when this check is silent.'); return;
   }

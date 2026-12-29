@@ -208,6 +208,123 @@ describe('ordinary Threadline messages through the operation gate', () => {
     });
   });
 
+  describe('the short address of an agent', () => {
+    const short = fp.slice(0, 8);
+    const same = short + '0'.repeat(24);
+    const list = (...fingerprints: string[]) => {
+      fs.mkdirSync(path.join(stateDir, 'threadline'), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, 'threadline', 'known-agents.json'),
+        JSON.stringify({ agents: fingerprints.map((fingerprint, i) => ({ name: `Example ${i}`, fingerprint })) }));
+    };
+    const to = async (agentId: string, more = {}, tool = sendTool) => (await check(tool, { agentId, message: 'Hello', ...more })).body;
+    const door = (body: Record<string, unknown>) => request(app).post('/threadline/relay-send').auth(AUTH, { type: 'bearer' }).send(body);
+    const relay = () => {
+      const sends: Array<[string, string]> = [];
+      const send = (agent: string, text: string, threadId?: string, messageId?: string) => { sends.push([agent, text]); return { messageId: messageId ?? 'relay-message', threadId: threadId ?? 'relay-thread' }; };
+      routeContext.threadlineRelayClient = { connectionState: 'connected', resolveAgent: async (id: string) => (id === short ? stranger : id),
+        sendAuto: send, sendAutoWithThread: send, sendOrdinaryToPinned: send, awaitRelayAck: async () => null, banSuspected: false, noteUnconfirmedSettled() {} } as never;
+      return sends;
+    };
+    beforeEach(() => list(stranger));
+
+    it.each([sendTool, 'threadline_send'])('of a paired agent opens or continues a conversation through %s, judged by the full fingerprint', async tool => {
+      for (const agentId of [short, short.toUpperCase(), fp.slice(0, 20)]) {
+        expect(await to(agentId, {}, tool)).toMatchObject({ action: 'proceed', recipientFingerprint: fp });
+        expect(await to(agentId, { threadId: 'review-thread' }, tool)).toMatchObject({ action: 'proceed', recipientFingerprint: fp });
+        expect(await to(agentId, { threadId: 'other-thread' }, tool)).toMatchObject({ action: 'block', reason: 'thread-of-another-peer' });
+      }
+      expect(sent).toEqual([]);
+      expect(runtime.store.openRequests()).toEqual([]);
+    });
+
+    it('is sent to exactly the agent that was judged, with and without the fingerprint the hook adds', async () => {
+      const sends = relay();
+      for (const targetAgent of [short, `${short}:${fp}`]) expect((await door({ targetAgent, message: 'Hello' })).status).toBe(200);
+      expect(sends).toEqual([[fp, 'Hello'], [fp, 'Hello']]);
+      expect((await door({ targetAgent: `${short}:${stranger}`, message: 'Hello' })).status).toBe(409);
+      list(stranger, same); // a second agent with this beginning came in between
+      const late = await door({ targetAgent: `${short}:${fp}`, message: 'Hello' });
+      expect([late.status, late.body.error]).toEqual([409, 'threadline-recipient-changed']);
+      expect(sends).toHaveLength(2);
+    });
+
+    it('goes to a paired agent on this machine only when that agent proves the full fingerprint', async () => {
+      const sends = relay();
+      fs.writeFileSync(path.join(stateDir, 'threadline', 'known-agents.json'), JSON.stringify({ agents: [{ name: 'Example 0', fingerprint: fp, port: 4321 }] }));
+      const asked = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ fingerprint: stranger, relay: { connected: true } }), { status: 200 }));
+      (routeContext.config as { threadline?: unknown }).threadline = { backupRoutes: { enabled: true } };
+      expect((await door({ targetAgent: short, message: 'Hello' })).status).toBe(200);
+      expect(asked.mock.calls.map(([url]) => String(url))).toEqual(['http://localhost:4321/threadline/health']);
+      expect(sends).toEqual([[fp, 'Hello']]);
+    });
+
+    it('that nobody has, that two agents share, or of an agent out of sight or without a pairing gets one and the same answer', async () => {
+      const manager = routeContext.unifiedTrust!.trustManager;
+      const unlike = (...taken: string[]) => { for (;;) { const f = computeFingerprint(generateIdentityKeyPair().publicKey); if (!taken.some(t => t.slice(0, 8) === f.slice(0, 8))) return f; } };
+      const hidden = unlike(fp, stranger);
+      const nobody = unlike(fp, stranger, hidden);
+      manager.getOrCreateProfileByFingerprint(hidden, 'Hidden Example');
+      manager.flush();
+      const plain = async (agentId: string) => { const { evaluatedAt: _at, trust: verdict, ...rest } = await to(agentId); return { ...rest, verdict: verdict?.verdict }; };
+      const unknown = await plain(nobody.slice(0, 8));
+      expect(unknown).toMatchObject({ verdict: 'ask' });
+      expect(await plain(hidden.slice(0, 8))).toEqual(unknown);
+      expect(await plain(stranger.slice(0, 8))).toEqual(unknown); // known here, never paired
+      manager.getOrCreateProfileByFingerprint(stranger, undefined, { relayFirstContact: true });
+      manager.recordMessageReceivedByFingerprint(stranger);
+      expect((await to(stranger)).action).toBe('proceed'); // met and written with: by its full address as before
+      expect(await plain(stranger.slice(0, 8))).toEqual(unknown); // but no pairing by its beginning
+      const sends = relay();
+      expect((await door({ targetAgent: `${stranger.slice(0, 8)}:${stranger}`, message: 'Hello' })).status).toBe(409);
+      expect(sends).toEqual([]);
+      expect((await to(short)).action).toBe('proceed');
+      list(stranger, same);
+      expect(await plain(short)).toEqual(unknown);
+      list(stranger, fp);
+      expect((await to(short)).action).toBe('proceed'); // the same agent in two lists is one agent
+      manager.setTrustLevelByFingerprint(fp, 'untrusted', 'user-granted');
+      expect(await plain(short)).toEqual(unknown); // withdrawn
+    });
+
+    it('is not changed by a name that only the trust records know', async () => {
+      const manager = routeContext.unifiedTrust!.trustManager;
+      const sends = relay();
+      const look = async (agentId: string) => { const { evaluatedAt: _at, ...body } = await to(agentId); return body; };
+      const before = await look(short);
+      expect(before).toMatchObject({ action: 'proceed', recipientFingerprint: fp });
+      for (const [fingerprint, name] of [['ab'.repeat(16), short], ['cd'.repeat(16), stranger.slice(0, 8)], ['ef'.repeat(16), '0badcafe']]) {
+        manager.getOrCreateProfileByFingerprint(fingerprint, name, { relayFirstContact: true });
+        manager.recordMessageReceivedByFingerprint(fingerprint);
+      }
+      expect(await look(short)).toEqual(before);
+      expect((await door({ targetAgent: short, message: 'Hello' })).status).toBe(200);
+      expect(sends).toEqual([[fp, 'Hello']]);
+      for (const agentId of [stranger.slice(0, 8), '0badcafe']) expect((await to(agentId)).trust).toMatchObject({ verdict: 'ask' }); // the hidden name is not tried instead
+    });
+
+    it('is no way around a list that cannot be read, nor around a name that is spelled like it', async () => {
+      expect((await to(short)).action).toBe('proceed');
+      fs.writeFileSync(path.join(stateDir, 'threadline', 'known-agents.json'), '{ damaged');
+      expect((await to(short)).trust).toMatchObject({ verdict: 'ask' });
+      list(stranger);
+      new ThreadlineNicknames({ stateDir }).set(stranger, short);
+      expect((await to(short)).trust).toMatchObject({ verdict: 'ask' });
+    });
+
+    it('changes nothing for a secret, a purchase or a message to a person', async () => {
+      fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ security: { credentialScrub: { enabled: true } } }));
+      const secret = `my key is ${'gh' + 'p_' + 'Ab1'.repeat(12)}`;
+      const sends = relay();
+      for (const targetAgent of [fp, short]) expect((await door({ targetAgent, message: secret })).status).toBe(200);
+      expect(sends[1]).toEqual(sends[0]);
+      expect(sends[1][1]).not.toContain('Ab1Ab1');
+      for (const more of [{ credentialShare: true }, { kind: 'credential-share' }]) expect((await to(short, more)).trust).toMatchObject({ verdict: 'ask' });
+      for (const tool of ['mcp__shop__create_order', 'mcp__mail__send_message']) {
+        expect((await evaluate(tool, { agentId: short, to: short, message: 'Hello', amount: 5 })).body.action).not.toBe('proceed');
+      }
+    });
+  });
+
   describe('a reply to an unpaired neighbour, read from the thread log', () => {
     const threadId = '338952fb-9a55-4b29-9f06-a3f8f34c8903';
     const answer = { agentId: 'bob', message: 'Thanks, noted.', threadId, inReplyTo: 'msg-in-1' };

@@ -907,7 +907,7 @@ import { detectCommitmentClass, commitmentNudge } from '../threadline/ContentCla
 import type { UnifiedTrustSystem } from '../threadline/UnifiedTrustWiring.js';
 import { DEFAULT_RELAY_URL } from '../threadline/constants.js';
 import { ThreadlineNicknames } from '../threadline/ThreadlineNicknames.js';
-import { readLocalPeerAddresses, resolvePeerFingerprint, resolvePeerFingerprintByName } from '../threadline/peerFingerprint.js';
+import { agentsAtShortAddress, readLocalPeerAddresses, resolvePeerFingerprint, resolvePeerFingerprintByName } from '../threadline/peerFingerprint.js';
 import { askMissingNeighbour } from '../threadline/AgentDiscovery.js';
 import { createAttributionRoutes } from './attributionRoutes.js';
 import {
@@ -42359,6 +42359,30 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return null;
   };
 
+  // A short address, alone or with the full fingerprint the tool hook put behind it, names the one paired agent whose
+  // fingerprint begins like that. Only contacts a session can read here take part, by address and by name: nicknames, known
+  // agents and pairings. A name of theirs that is spelled like an address stays a name (undefined). No agent, several, one
+  // without a proven pairing or a list that cannot be read whole: null, and no name is tried in its place.
+  const shortAddress = (address: string): string | null | undefined => {
+    const [, short, full] = /^([a-f0-9]{4,31})(?::([a-f0-9]{32}))?$/i.exec(address) ?? [];
+    const trust = ctx.unifiedTrust?.trustManager;
+    if (!short || !trust) return undefined;
+    const nicknames = new ThreadlineNicknames({ stateDir: ctx.config.stateDir });
+    // Without a list no agent has been met on this machine yet, and the pairings still count.
+    const known = fs.existsSync(path.join(ctx.config.stateDir, 'threadline', 'known-agents.json'))
+      ? readLocalPeerAddresses(ctx.config.stateDir, true) : [];
+    if (!known || nicknames.incomplete()) return null;
+    const paired = trust.listProfiles().filter(p => p.pairingState === 'mutual-verified');
+    if (nicknames.resolveByName(short)
+      || [...known.map(p => p.name), ...paired.map(p => p.agent)].some(name => name.toLowerCase() === short.toLowerCase())) return undefined;
+    const visible = new Set([...Object.keys(nicknames.all()), ...known.map(p => p.fingerprint), ...paired.map(p => p.fingerprint)]
+      .flatMap(fp => fp ? [fp.toLowerCase()] : []));
+    const [only, another] = agentsAtShortAddress(visible, fp => fp, short);
+    const profile = only ? trust.getProfileByFingerprint(only) : null;
+    return only && !another && (!full || only === full.toLowerCase()) && standingPeerEligibility(only, profile).ok
+      && (!profile?.allowedOperations?.length || profile.allowedOperations.includes('message')) ? only : null;
+  };
+
   // Match the relay's curated nickname and optional fingerprint suffix. Never trust
   // a peer identity supplied in the request or pick the first ambiguous name.
   // `assumedWriter` only serves messageUnverified: the verdict if that agent had written the answered message here.
@@ -42368,7 +42392,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     let directory: ReturnType<typeof readLocalPeerAddresses> | undefined;
     const localPeers = () => directory === undefined ? (directory = readLocalPeerAddresses(ctx.config.stateDir)) : directory;
     let fingerprint: string | undefined;
+    let short: string | null | undefined;
     const verdict = ordinaryPairedSend(tool, input, {
+      resolveShortAddress: address => (short = shortAddress(address)),
       knownLocal: fp => localPeers()?.some(p => p.fingerprint === fp) ?? false,
       profileOf(fp) {
         fingerprint = fp;
@@ -42407,7 +42433,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       : ctx.trustAccountPath?.store.hasUnreadableHistory('threadline.modify') ? 'unreadable-history'
       : ctx.adaptiveTrust?.getTrustLevel('threadline', 'modify').level === 'blocked' ? 'threadline-operation-restricted'
       : ctx.operationGate ? standingThreadlineHardRestriction(ctx.operationGate) : null;
-    return { reason, fingerprint };
+    return { reason, fingerprint, short: short as string | null | undefined };
   };
 
   // A new message to a name that the contacts a session can read here do not hold: no approval could give it a
@@ -52643,7 +52669,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       relaySendCloseCancels.add(cancel);
     };
     const {
-      targetAgent,
+      targetAgent: givenTarget,
       message: rawMessage,
       inReplyTo: suppliedReference,
       threadId,
@@ -52661,14 +52687,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Both transports enter this handler. Resolve again from local pairing records,
     // preserving the original address for local delivery, reply claims and routing.
     const chat = !isStandingRequest(req.body) && !req.body?.kind && !req.body?.credentialShare
-      ? pairedChat('threadline_send', { agentId: targetAgent, message: rawMessage, threadId, inReplyTo }) : null;
+      ? pairedChat('threadline_send', { agentId: givenTarget, message: rawMessage, threadId, inReplyTo }) : null;
     if (chat?.reason) return respond({ success: false, error: chat.reason }, 403);
     const recipientChanged = () => respond({ success: false, error: 'threadline-recipient-changed' }, 409);
     // The tool hook qualifies the original name with the complete fingerprint.
     // If that binding disappeared, never fall through to an unpinned name send.
     const pinned = !isStandingRequest(req.body) && !req.body?.kind && !req.body?.credentialShare
-      && typeof targetAgent === 'string' ? /^.+:([a-f0-9]{32})$/i.exec(targetAgent) : null;
+      && typeof givenTarget === 'string' ? /^.+:([a-f0-9]{32})$/i.exec(givenTarget) : null;
     if (pinned && chat?.fingerprint !== pinned[1].toLowerCase()) return recipientChanged();
+    // The agent that was judged behind a short address is the agent every later step sends to, on each transport.
+    const targetAgent = chat?.short ?? givenTarget;
     if (!targetAgent || !rawMessage) {
       respond({ success: false, error: 'Missing required fields: targetAgent, message' }, 400);
       return answerResult;

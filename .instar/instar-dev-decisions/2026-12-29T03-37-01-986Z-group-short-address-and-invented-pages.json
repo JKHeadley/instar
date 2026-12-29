@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-29T03:37:01.986Z",
+  "slug": "group-short-address-and-invented-pages",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 111,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SigninProfileGuard.ts",
+      "src/server/routes.ts",
+      "src/threadline/StandingPeerSend.ts",
+      "src/threadline/client/ThreadlineClient.ts",
+      "src/threadline/peerFingerprint.ts"
+    ],
+    "addedLines": 94,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f3b98affa4ac92c9a952eab6b6c3f8ba4f849b5ed058464da1aeac76e56a158f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One narrow allowance inside an existing refusal, and one shared rule for an address.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T03-36-38-919Z-group-short-address-and-invented-pages-5dca12a8.json",
+      "hash": "3ca5c6e638229c8993d09c329c5c44e4b54523d3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-short-address-and-invented-pages.md",
+      "hash": "98bacae0baa81ea3da63ad8503784d63e3cbe346",
+      "stagedHash": "98bacae0baa81ea3da63ad8503784d63e3cbe346"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 33
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SigninProfileGuard.ts",
+        "added": 37,
+        "deleted": 0,
+        "baseBlob": "74dafcf94038e9be751c6af96aa6790612f88975",
+        "stagedBlob": "cb34220ca6f2d54532e7bafed04f7ed1ae987b37"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 33,
+        "deleted": 5,
+        "baseBlob": "1a3eb01f005d65d30b3aa0e51059aa529c47f08a",
+        "stagedBlob": "89a54746ebeceb820006ebd53abe6335c98aa2d1"
+      },
+      {
+        "path": "src/threadline/StandingPeerSend.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "c82a00a3698ace9ced12e3c3d3a5e99902f32bed",
+        "stagedBlob": "efd81547316d314096f26ca7458245847543344d"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 4,
+        "deleted": 10,
+        "baseBlob": "96ca0860b21c80a1cb615ecf74761916d8842bdf",
+        "stagedBlob": "9f9ff2604c7a3b03875ecc320d15271d4784e2c4"
+      },
+      {
+        "path": "src/threadline/peerFingerprint.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "de60178a44d0b437e63ef1ec09c641e7f899d107",
+        "stagedBlob": "6015f7de060aab1fca943a0cf9ec35f61c92f1fa"
+      }
+    ]
+  }
+}

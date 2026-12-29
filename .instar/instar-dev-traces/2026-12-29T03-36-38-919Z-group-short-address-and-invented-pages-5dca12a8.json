@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-short-address-and-invented-pages",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T03:36:38.919Z",
+  "artifactPath": "upgrades/side-effects/group-short-address-and-invented-pages.md",
+  "artifactSha256": "805db4db3c82b3e844b72b1db585bc90fef7be09b171cb590080d69e65167f78",
+  "coveredFiles": [
+    "src/core/SigninProfileGuard.ts",
+    "src/server/routes.ts",
+    "src/threadline/StandingPeerSend.ts",
+    "src/threadline/client/ThreadlineClient.ts",
+    "src/threadline/peerFingerprint.ts",
+    "tests/e2e/threadline/relay-send-exact-name-alive.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/signin-profile-guard.test.ts",
+    "tests/unit/threadline-standing-peer-send.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One narrow allowance inside an existing refusal, and one shared rule for an address.",
+  "eli16Path": "upgrades/side-effects/short-address-and-invented-pages.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-short-address-and-invented-pages.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f3b98affa4ac92c9a952eab6b6c3f8ba4f849b5ed058464da1aeac76e56a158f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T03:36:39.403Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

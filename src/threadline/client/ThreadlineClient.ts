@@ -25,6 +25,7 @@ import { reportUnheardRelayError } from './relayErrorReport.js';
 import { derivePairingIdV2, edPublicToX25519, isX25519BoundToIdentity } from '../ThreadlineCrypto.js';
 import { buildPairVerifyReceipt, PAIR_VERIFY_OP } from '../PairVerifyReceipt.js';
 import type { PeerPresenceRead } from '../peerDark.js';
+import { agentsAtShortAddress } from '../peerFingerprint.js';
 import { DEFAULT_RELAY_URL } from '../constants.js';
 import {
   clampRelayReason, mapRelayReason, relayRetryAfterSec, RELAY_BANNED_CODE,
@@ -1107,16 +1108,9 @@ export class ThreadlineClient extends EventEmitter {
    * this falls through and the name path resolves it as before.
    */
   private findAgentByFingerprintPrefix(input: string): KnownAgent | undefined {
-    // 4 hex chars is the same floor parseAgentAddress already accepts for the
-    // "name:prefix" form — enough entropy to read as a deliberate address.
-    if (!/^[0-9a-f]{4,64}$/i.test(input)) return undefined;
-    const prefix = input.toLowerCase();
-
-    const matches: KnownAgent[] = [];
-    for (const agent of this.knownAgents.values()) {
-      if (agent.agentId.toLowerCase().startsWith(prefix)) matches.push(agent);
-    }
-
+    // The operation gate and the send route read a short address by the same rule. 4 hex chars is the
+    // floor parseAgentAddress already accepts for the "name:prefix" form.
+    const matches = agentsAtShortAddress(this.knownAgents.values(), agent => agent.agentId, input);
     if (matches.length === 0) return undefined;
     if (matches.length === 1) return matches[0];
 

@@ -115,6 +115,27 @@ describe('ordinary chat with a verified agent', () => {
     })).toBe('ordinary');
   });
 
+  it('judges the agent behind a short address by its full fingerprint, and leaves the reply rule alone', () => {
+    const short = FP.slice(0, 8);
+    const seen: string[] = [];
+    const resolved = { ...deps, resolveShortAddress: (address: string) => (address === short ? FP : address === '0123abcd' ? null : undefined),
+      profileOf: (fp: string) => { seen.push(fp); return deps.profileOf(fp); } };
+    expect(ordinaryPairedSend(send, { ...message, agentId: short }, resolved)).toBe('ordinary');
+    expect(ordinaryPairedSend(send, { ...message, agentId: short, threadId: 'known' }, resolved)).toBe('ordinary');
+    expect(ordinaryPairedSend(send, { ...message, agentId: short, threadId: 'other' }, resolved)).toBe('mismatch');
+    expect(new Set(seen)).toEqual(new Set([FP]));
+    expect(ordinaryPairedSend(send, { ...message, agentId: '0123abcd' }, resolved)).toBe('governed');
+    const named = { ...resolved, resolveName: () => FP };
+    expect(ordinaryPairedSend(send, { ...message, agentId: '0123abcd' }, named)).toBe('governed'); // no name is tried instead
+    const contact = { agent: FP, fingerprint: FP, level: 'verified', source: 'setup-default', allowedOperations: ['message'],
+      history: { messagesReceived: 1 } } as unknown as AgentTrustProfile;
+    const met = { ...resolved, profileOf: () => contact };
+    expect(ordinaryPairedSend(send, message, met)).toBe('ordinary');
+    expect(ordinaryPairedSend(send, { ...message, agentId: short }, met)).toBe('governed'); // met before, never paired
+    const unpaired = { ...resolved, profileOf: () => null, latestInboundPeer: () => FP };
+    expect(ordinaryPairedSend(send, { ...message, agentId: short, threadId: 'known', inReplyTo: 'm1' }, unpaired)).toBe('governed');
+  });
+
   it.each([FP, 'peer'])('detects a reply addressed to %s on a different peer’s thread', (agentId) => {
     expect(ordinaryPairedSend(send, { ...message, agentId, threadId: 'other', inReplyTo: 'm2' }, deps)).toBe('mismatch');
   });
