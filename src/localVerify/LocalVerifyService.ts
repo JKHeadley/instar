@@ -992,6 +992,8 @@ export function decideMergeHandoff(
 
 /** After silence outside nothing is sent there for so long. */
 const OUTSIDE_PAUSE_MS = 60 * 60_000;
+/** When the file was put at its place; null: it is not there. */
+const placedAt = (file: string): number | null => fs.lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null;
 
 export type VerifyRetryAction = 're-run' | 'requeue' | 'stop';
 
@@ -7641,18 +7643,33 @@ export class LocalVerifyService {
   private readonly outsideRuns: Array<{ pr: number; headSha: string; red: boolean; false?: true }> = [];
   /** Until when nothing is sent outside: after silence out there, or too many false reds. In memory; a restart asks again. */
   private outsidePausedUntil = 0;
+  /** Silence out there: how often in a row, and of which placing of the program. A program put there anew has a new server and ends that pause. */
+  private outsideSilence: { times: number; placed: number | null } | null = null;
   /** The change was given outside once: its next run is the first lane's. By change and head. */
   private readonly triedOutside = new Map<number, string>();
-  /** The program that starts the outside part, while the setting is on and no pause runs. This machine is the second lane then. */
+  /**
+   * The program that starts the outside part, while the setting is on, the program is there and no pause runs. This machine
+   * is the second lane then. Whoever rents a server puts the program there when it is ready and takes it away before
+   * its end: without a server every change goes to the first lane at once, and nothing is paused.
+   */
   private outsideProgram(): string | null {
-    return this.now() >= this.outsidePausedUntil ? this.readRoutineMainDispatch()?.secondLaneOutside ?? null : null;
+    const program = this.readRoutineMainDispatch()?.secondLaneOutside;
+    const placed = program ? placedAt(program) : null;
+    if (placed === null) return null;
+    return this.now() >= this.outsidePausedUntil || (this.outsideSilence && this.outsideSilence.placed !== placed) ? program! : null;
   }
   private outsideWaiting(): number { return this.readRoutineMainDispatch()?.secondLaneOutsideWaiting ?? 2; }
 
-  /** What came of a run outside. Silence pauses the lane for an hour; more than two false reds in the last ten for a day. */
+  /** What came of a run outside. Silence pauses the lane for an hour, a second one in a row for a day; so do more than two false reds in the last ten. */
   private noteOutside(entry: { pr: number; headSha: string }, reason: string | null): void {
-    if (reason === 'outside-incomplete') this.pauseOutside(OUTSIDE_PAUSE_MS, reason);
-    else if (reason === null || reason === 'outside-red') {
+    if (reason === 'outside-incomplete') {
+      const program = this.readRoutineMainDispatch()?.secondLaneOutside;
+      const placed = program ? placedAt(program) : null;
+      const times = this.outsideSilence?.placed === placed ? this.outsideSilence.times + 1 : 1;
+      this.pauseOutside((times > 1 ? 24 : 1) * OUTSIDE_PAUSE_MS, reason);
+      this.outsideSilence = { times, placed };
+    } else if (reason === null || reason === 'outside-red') {
+      this.outsideSilence = null;
       this.outsideRuns.push({ pr: entry.pr, headSha: entry.headSha, red: reason !== null });
       if (this.outsideRuns.length > 10) this.outsideRuns.shift();
     }
@@ -7664,6 +7681,7 @@ export class LocalVerifyService {
     if (this.outsideRuns.filter((r) => r.false).length > 2) { this.outsideRuns.length = 0; this.pauseOutside(24 * OUTSIDE_PAUSE_MS, 'false-reds'); }
   }
   private pauseOutside(ms: number, reason: string): void {
+    this.outsideSilence = null;
     this.outsidePausedUntil = this.now() + ms;
     this.audit({ event: 'outside-paused', reason, untilMs: this.outsidePausedUntil });
   }
@@ -7682,7 +7700,7 @@ export class LocalVerifyService {
       const now = this.now();
       const waiting = this.queue.filter((e) => e.kind !== 'main' && !e.remote && !e.stack && !(e.notBefore && e.notBefore > now)
         && !this.operatorHeld(e.pr) && !this.markHolds(e));
-      if (outside && !this.outsideProgram()) reason = 'outside-paused';
+      if (outside && !this.outsideProgram()) reason = this.now() < this.outsidePausedUntil ? 'outside-paused' : 'no-outside-program';
       else if (this.pairs.active) reason = 'pair-credit-loaded';
       else if (!this.mergeLineOn()) reason = 'merge-line-off';
       else if (!this.mainIsHealthy()) reason = 'main-not-healthy';
