@@ -44,11 +44,6 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/grounding-before-messaging.sh\" \"$TOOL_INPUT\"",
-            "blocking": true
-          },
-          {
-            "type": "command",
             "command": "node \"${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/deferral-detector.js\"",
             "timeout": 5000
           },

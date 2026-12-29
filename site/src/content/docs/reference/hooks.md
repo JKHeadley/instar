@@ -23,7 +23,6 @@ Hooks ship from two install paths. The static scripts under `src/templates/hooks
 | Hook | Type | What it does |
 |------|------|-------------|
 | `dangerous-command-guard.sh` | PreToolUse (blocking) | Blocks destructive operations: `rm -rf`, force push, database drops |
-| `grounding-before-messaging.sh` | PreToolUse (advisory) | Forces identity re-read before external communication |
 | `free-text-guard.sh` | UserPromptSubmit (advisory) | Catches free-text inputs to multi-choice question flows that should be conversation messages instead |
 | `session-start.sh` | SessionStart | Injects identity, topic context, capabilities, and pending serendipity findings at session start |
 | `compaction-recovery.sh` | SessionStart (compact) | Restores identity, conversation context, and serendipity finding count when context compresses |
