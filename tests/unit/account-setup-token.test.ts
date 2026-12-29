@@ -84,15 +84,24 @@ describe('the call itself', () => {
     expect(log.join('\n')).not.toContain('made-up');
   });
 
-  it('a refused token is asked twice, then not again until the vault holds another one', async () => {
+  it('a refused token is asked twice, then not again until the vault holds another one; a named account starts with a good one', async () => {
     const read = reader(DENIED);
+    expect(read.forSession('garden')).toBeNull();
+    pairs = (pairs as object[]).map((row) => ({ ...row, startsSessions: true }));
+    expect(read.forSession('garden')).toEqual({ token: 'made-up-garden-token', answered: false });
+    expect(read.forSession('meadow')).toBeNull();
     expect(await read('garden')).toEqual({ kind: 'refused' });
     expect(await read('garden')).toEqual({ kind: 'refused' });
     expect(calls()).toHaveLength(2);
     expect(log).toHaveLength(1);
+    expect(read.forSession('garden')).toEqual({ token: null, answered: false });
+    expect(read.forSession('pond')).toEqual({ token: 'made-up-pond-token', answered: false });
+    delete vault.claude_oauth_token_pond;
+    expect(read.forSession('pond')).toEqual({ token: null, answered: false });
     vault.claude_oauth_token_garden = 'made-up-new-token';
     fs.writeFileSync(path.join(dir, 'out'), `${HAIKU}\n${answer()}\n`);
     expect((await read('garden'))?.kind).toBe('level');
+    expect(read.forSession('garden')).toEqual({ token: 'made-up-new-token', answered: true });
     expect(calls().map((c) => c[0])).toEqual(['made-up-garden-token', 'made-up-garden-token', 'made-up-new-token']);
   });
 });

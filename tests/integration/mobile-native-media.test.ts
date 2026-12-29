@@ -52,6 +52,7 @@ async function setup(opts: {
   freeDiskBytes?: number;
   transcribeVoice?: (p: string, t: string) => Promise<string>;
   transcribeDeadlineMs?: number;
+  previewTool?: string | null;
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mmedia-'));
   dirs.push(dir);
@@ -75,6 +76,7 @@ async function setup(opts: {
     mediaDiskSpace: () => ({ free: opts.freeDiskBytes ?? 1e12, total: FIXTURE_VOLUME_BYTES }),
     dispatch: () => async (input) => { dispatched.push(input); svc.channels.register(String(input.alias), 'sess-app'); return 'delivered'; },
     ...(opts.transcribeVoice ? { transcribeVoice: opts.transcribeVoice, voiceProviderName: () => 'groq' } : {}),
+    ...(opts.previewTool !== undefined ? { mediaPreviewTool: opts.previewTool } : {}),
     ...(opts.transcribeDeadlineMs !== undefined ? { transcribeDeadlineMs: opts.transcribeDeadlineMs } : {}),
   });
   // As AgentServer wires it: server transcripts get the pairing service's inbound scan.
@@ -366,6 +368,119 @@ describe('sending media', () => {
     const r = await signed(e, 'POST', `/mobile/chat/app/${key}`, { text: 'stop everything', requestId: rid(), attachments: [{ bad: true }] });
     expect(r.status).toBe(200);
     expect(r.body.outcome).toBe('sentinel-kill');
+  });
+});
+
+describe('small copies of pictures', () => {
+  const SMALL = Buffer.from('a small copy');
+  /** Stands in for the Mac's program: says the size, writes a small copy, and keeps count. */
+  function program(width: number, act = `for last; do :; done; printf 'a small copy' > "$last"`) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'small-')); dirs.push(dir);
+    const at = path.join(dir, 'shrink');
+    fs.writeFileSync(at, `#!/bin/sh\nif [ "$1" = -g ]; then echo "  pixelWidth: ${width}"; echo "  pixelHeight: 10"; exit 0; fi\necho made >> "$0.log"\n${act}\n`, { mode: 0o755 });
+    return { at, made: () => (fs.existsSync(`${at}.log`) ? fs.readFileSync(`${at}.log`, 'utf8').trim().split('\n').length : 0) };
+  }
+  const copies = (e: Env) => { const at = path.join(e.svc.media.root, 'previews'); return fs.existsSync(at) ? fs.readdirSync(at).filter((n) => n.endsWith('.jpg')) : []; };
+  const get = (e: Env, key: string, bytes: Buffer, more = '&preview=1') => signed(e, 'GET', `/mobile/media/${sha(bytes)}?ref=app:${key}${more}`);
+
+  it('a list of messages gets a small copy, made once; without the word for it the picture itself comes', async () => {
+    const tool = program(3000);
+    const e = await setup({ previewTool: tool.at });
+    const key = await newConversation(e);
+    const bytes = png(4000);
+    await sendFile(e, key, bytes);
+    const [a, b] = await Promise.all([get(e, key, bytes), get(e, key, bytes)]);
+    for (const r of [a, b, await get(e, key, bytes).set('Range', 'bytes=0-3')]) {
+      expect(r.status).toBe(200);
+      expect(r.headers).toMatchObject({ 'x-instar-media-variant': 'preview', 'x-instar-media-sha256': sha(SMALL), 'content-type': 'image/jpeg', 'accept-ranges': 'none', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
+      expect(Buffer.from(r.body).equals(SMALL)).toBe(true);
+    }
+    expect(tool.made()).toBe(1);
+    const whole = await get(e, key, bytes, '');
+    expect(whole.headers['x-instar-media-variant']).toBeUndefined();
+    expect(Buffer.from(whole.body).equals(bytes)).toBe(true);
+  });
+
+  it.each([
+    ['this machine has no program for it', () => null, 'image/png'],
+    ['the program fails', () => program(3000, 'exit 1').at, 'image/png'],
+    ['the picture is small already', () => program(800).at, 'image/png'],
+    ['the small copy would not be smaller', () => program(3000, `for last; do :; done; head -c 9000 /dev/zero > "$last"`).at, 'image/png'],
+    ['a moving picture', () => program(3000).at, 'image/gif'],
+  ])('the picture itself comes when %s', async (_why, tool, type) => {
+    const e = await setup({ previewTool: tool() });
+    const key = await newConversation(e);
+    const bytes = type === 'image/gif' ? Buffer.concat([Buffer.from('GIF89a'), crypto.randomBytes(4000)]) : png(4000);
+    await sendFile(e, key, bytes, {}, { declaredType: type });
+    const r = await get(e, key, bytes);
+    expect(r.status).toBe(200);
+    expect(r.headers).toMatchObject({ 'content-type': type, 'accept-ranges': 'bytes' });
+    expect(r.headers['x-instar-media-variant']).toBeUndefined();
+    expect(Buffer.from(r.body).equals(bytes)).toBe(true);
+  });
+
+  it('a program that took too long is asked again later, not only after a restart', async () => {
+    const tool = program(3000, `[ -e "$0.later" ] || { : > "$0.later"; exec sleep 30; }; for last; do :; done; printf 'a small copy' > "$last"`);
+    const e = await setup({ previewTool: tool.at });
+    const times = Object.assign(e.svc.media.previews?.times ?? {}, { tool: 2000, patience: 30_000 });
+    const key = await newConversation(e);
+    const bytes = png(4000);
+    await sendFile(e, key, bytes);
+    expect(Buffer.from((await get(e, key, bytes)).body).equals(bytes)).toBe(true);
+    expect((await get(e, key, bytes)).headers['x-instar-media-variant']).toBeUndefined();
+    expect(tool.made()).toBe(1); // within the pause it is not asked at all
+    // The next picture has no pause after its own time limit.
+    SafeFsExecutor.safeRmSync(`${tool.at}.later`, { force: true, operation: 'tests/integration/mobile-native-media.test.ts' });
+    times.again = 0;
+    const next = png(4000);
+    await sendFile(e, key, next);
+    expect(Buffer.from((await get(e, key, next)).body).equals(next)).toBe(true);
+    expect((await get(e, key, next)).headers['x-instar-media-variant']).toBe('preview');
+  }, 20_000);
+
+  it('after one reader waited in vain nobody waits, until a copy was made in time again', async () => {
+    const tool = program(3000, `while [ ! -e "$0.go" ]; do sleep 0.05; done; for last; do :; done; printf 'a small copy' > "$last"`);
+    const e = await setup({ previewTool: tool.at });
+    const times = Object.assign(e.svc.media.previews?.times ?? {}, { tool: 60_000, patience: 50 });
+    const key = await newConversation(e);
+    const [one, two, three] = [png(4000), png(4000), png(4000)];
+    for (const b of [one, two, three]) await sendFile(e, key, b);
+    expect(Buffer.from((await get(e, key, one)).body).equals(one)).toBe(true);
+    // The program still hangs. A reader who waited now would wait longer than this case may run.
+    times.patience = 60_000;
+    expect(Buffer.from((await get(e, key, two)).body).equals(two)).toBe(true);
+    fs.writeFileSync(`${tool.at}.go`, '');
+    await vi.waitFor(() => expect(copies(e)).toHaveLength(2), { timeout: 10_000 });
+    expect((await get(e, key, three)).headers['x-instar-media-variant']).toBe('preview');
+  }, 20_000);
+
+  it('with the disk nearly full no new copy is made, and those that are there still come', async () => {
+    const tool = program(3000);
+    const e = await setup({ previewTool: tool.at });
+    const key = await newConversation(e);
+    const [had, fresh] = [png(4000), png(4000)];
+    for (const b of [had, fresh]) await sendFile(e, key, b);
+    expect((await get(e, key, had)).headers['x-instar-media-variant']).toBe('preview');
+    vi.spyOn(e.svc.media, 'belowDiskFloor').mockReturnValue(true);
+    expect((await get(e, key, had)).headers['x-instar-media-variant']).toBe('preview');
+    expect(Buffer.from((await get(e, key, fresh)).body).equals(fresh)).toBe(true);
+    expect(tool.made()).toBe(1);
+  });
+
+  it('a small copy follows the rights of its picture and goes with it', async () => {
+    const e = await setup({ previewTool: program(3000).at });
+    const [key, other] = [await newConversation(e), await newConversation(e)];
+    const bytes = png(4000);
+    await sendFile(e, key, bytes);
+    expect((await get(e, key, bytes)).headers['x-instar-media-variant']).toBe('preview');
+    const held = await get(e, other, bytes);
+    expect(held.status).toBe(404);
+    expect(held.body).toEqual((await get(e, other, png())).body);
+    expect(copies(e)).toEqual([`${sha(bytes)}.jpg`]);
+    e.svc.applyDelete(e.deviceId, rid(), key);
+    expect((await get(e, key, bytes)).status).toBe(404);
+    expect((await signed(e, 'POST', '/mobile/media/purge', { conversationKeys: [key], requestId: rid() })).body).toMatchObject({ purged: 1 });
+    expect(copies(e)).toEqual([]);
   });
 });
 

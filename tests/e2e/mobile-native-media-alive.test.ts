@@ -28,6 +28,7 @@ import { createConversationBindAuth } from '../../src/core/conversationBindToken
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { AppMediaStore } from '../../src/core/AppMediaStore.js';
+import zlib from 'node:zlib';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { SlackAdapter } from '../../src/messaging/slack/SlackAdapter.js';
 import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
@@ -86,6 +87,27 @@ async function boot(developmentAgent: boolean, telegramFactory?: (stateDir: stri
   // A fleet agent deliberately has none (the tests below assert that), so the helper is skipped there.
   if (developmentAgent) useHermeticMediaDisk(server);
   return { server, stateDir, dir, spawned, telegram, slack, conversationRegistry, config };
+}
+
+/** A real PNG with some noise in it, so that it does not pack down to nothing. */
+function drawnPng(width: number, height: number): Buffer {
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width * 3; x++) rows[y * (width * 3 + 1) + 1 + x] = (x * 7 + y * 13 + ((x * y) % 97)) & 0xff;
+  const chunk = (type: string, data: Buffer) => {
+    const named = Buffer.concat([Buffer.from(type), data]);
+    const [length, crc] = [Buffer.alloc(4), Buffer.alloc(4)];
+    length.writeUInt32BE(data.length); crc.writeUInt32BE(zlib.crc32(named));
+    return Buffer.concat([length, named, crc]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+/** Width and height from a JPEG's frame header. */
+function jpegSize(b: Buffer): [number, number] {
+  let i = 2;
+  while (b[i + 1]! < 0xc0 || b[i + 1]! > 0xc2) i += 2 + b.readUInt16BE(i + 2);
+  return [b.readUInt16BE(i + 7), b.readUInt16BE(i + 5)];
 }
 
 describe('media in app conversations — production wiring', () => {
@@ -327,13 +349,13 @@ describe('media in app conversations — production wiring', () => {
     vi.unstubAllEnvs();
   });
 
-  it('Telegram media (§4.9): a photo a Telegram topic receives is recorded on the production path and served to the paired phone', async () => {
+  it('Telegram media (§4.9): a photo a Telegram topic receives is recorded on the production path and served to the paired phone, small when it asks for that', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => ({ ok: true, json: async () => ({ ok: true, result: { message_id: 1 } }) })));
     const { server, telegram } = await boot(true, (stateDir) => new TelegramAdapter({ token: 'test-token-123', chatId: '-100123', pollIntervalMs: 100 }, stateDir));
     const app = server.getApp();
     // Wiring integrity: the hook is set on the real adapter and delegates to the real store.
     expect((telegram as unknown as { inboundMediaHook: unknown }).inboundMediaHook).toBeTypeOf('function');
-    const photo = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), crypto.randomBytes(2000)]);
+    const photo = drawnPng(1600, 900);
     (telegram as unknown as { downloadFile: (id: string, dest: string) => Promise<void> }).downloadFile = async (_id, dest) => { fs.writeFileSync(dest, photo); };
     await (telegram as unknown as { handlePhotoMessage: (m: unknown, t: number) => Promise<void> }).handlePhotoMessage({
       message_id: 9001, date: Math.floor(Date.now() / 1000), from: { id: 5, first_name: 'J', is_bot: false }, chat: { id: -100123, type: 'supergroup' },
@@ -374,6 +396,15 @@ describe('media in app conversations — production wiring', () => {
     const dl = await send('GET', `/mobile/media/${sha(photo)}?ref=telegram:42`);
     expect(dl.status).toBe(200);
     expect(Buffer.from(dl.body as Buffer).equals(photo)).toBe(true);
+    // The small copy comes from the program this Mac has for it; any other machine sends the picture itself.
+    const small = await send('GET', `/mobile/media/${sha(photo)}?ref=telegram:42&preview=1`);
+    expect(small.status).toBe(200);
+    expect(small.headers['x-instar-media-variant']).toBe(process.platform === 'darwin' ? 'preview' : undefined);
+    const bytes = Buffer.from(small.body as Buffer);
+    if (process.platform === 'darwin') {
+      expect(bytes.length).toBeLessThan(photo.length);
+      expect(jpegSize(bytes)).toEqual([800, 450]);
+    } else expect(bytes.equals(photo)).toBe(true);
     vi.unstubAllGlobals();
   });
 

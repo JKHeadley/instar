@@ -3,7 +3,7 @@
  * Unit — the context layer store, transcript archive, archive retention and
  * backup posture (context-budget-layered-summaries §9.7, §6, §12, §14).
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -415,5 +415,83 @@ describe('buildContextLayers', () => {
     layers.store.writeDerived('t', 'h1', 'current', { text: 'tok-0123456789abcdef leaked' }, META);
     expect(layers.store.read('t', 'h1', 'current')?.data.text).toBe('[REDACTED:live-secret] leaked');
     expect(layers.status().topics).toBe(1);
+  });
+});
+
+describe('LayerStore listing', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('reads an unchanged file once and returns independent nested records within each scope', () => {
+    const store = new LayerStore({ stateDir: tmp(), liveSecrets: () => [] });
+    const other = new LayerStore({ stateDir: tmp(), liveSecrets: () => [] });
+    store.writeDerived('t1', 'h1', 'current', { notes: ['one'] }, META);
+    store.writeDerived('t2', 'h1', 'current', { notes: ['two'] }, META);
+    other.writeDerived('t1', 'h1', 'current', { notes: ['three'] }, META);
+    const read = vi.spyOn(fs, 'readFileSync');
+    const first = store.list('t1', 'h1')[0];
+    (first.data.notes as string[])[0] = 'changed';
+    expect(store.list('t1', 'h1')[0].data.notes).toEqual(['one']);
+    expect(store.list('t2', 'h1')[0].data.notes).toEqual(['two']);
+    expect(other.list('t1', 'h1')[0].data.notes).toEqual(['three']);
+    expect(read.mock.calls.filter(([p]) => String(p).endsWith('/current.json'))).toHaveLength(3);
+  });
+
+  it('sees equal-size replacements and deletion, skips unreadable records and preserves the last successful write', () => {
+    const stateDir = tmp();
+    const store = new LayerStore({ stateDir, liveSecrets: () => [], now: () => 12345 });
+    const write = (text: string) => store.writeDerived('t1', 'h1', 'current', { text }, META);
+    const first = write('one');
+    if (!first.written) throw new Error('fixture failed');
+    const list = () => store.list('t1', 'h1').map(r => r.data.text);
+    expect(list()).toEqual(['one']);
+    const original = fs.readFileSync(first.file, 'utf8');
+    const next = first.file + '.next';
+    fs.writeFileSync(next, original.replace('"one"', '"two"'));
+    fs.renameSync(next, first.file);
+    expect(list()).toEqual(['two']);
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('unavailable'); });
+    expect(write('bad').written).toBe(false);
+    expect(list()).toEqual(['two']);
+    fs.writeFileSync(first.file, '{');
+    expect(list()).toEqual([]);
+    expect(write('new').written).toBe(true);
+    expect(list()).toEqual(['new']);
+    fs.renameSync(first.file, next);
+    expect(list()).toEqual([]);
+    fs.renameSync(next, first.file);
+    expect(list()).toEqual(['new']);
+    expect(store.remove('t1', 'h1', 'current')).toBe(true);
+    expect(list()).toEqual([]);
+  });
+
+  it('reads a large list twice without opening any unchanged file twice', () => {
+    const store = new LayerStore({ stateDir: tmp(), liveSecrets: () => [] });
+    const first = store.writeDerived('t1', 'h1', 'current', { text: 'one' }, META);
+    if (!first.written) throw new Error('fixture failed');
+    const dir = path.join(path.dirname(path.dirname(first.file)), 'chunk');
+    fs.mkdirSync(dir);
+    const data = fs.readFileSync(first.file);
+    for (let i = 0; i < 678; i++) fs.writeFileSync(path.join(dir, i + '.json'), data);
+    const reads = vi.spyOn(fs, 'readFileSync');
+    expect(store.list('t1', 'chunk')).toHaveLength(678);
+    reads.mockClear();
+    expect(store.list('t1', 'chunk')).toHaveLength(678);
+    expect(reads.mock.calls.filter(([p]) => String(p).startsWith(dir))).toHaveLength(0);
+  });
+
+  it('evicts the oldest listed item when the store reaches its byte budget', () => {
+    const store = new LayerStore({ stateDir: tmp(), listBudgetBytes: 4096, liveSecrets: () => [] });
+    const first = store.writeDerived('t1', 'h1', 'current', { text: 'one' }, META);
+    if (!first.written) throw new Error('fixture failed');
+    const dir = path.join(path.dirname(path.dirname(first.file)), 'chunk');
+    fs.mkdirSync(dir);
+    const data = fs.readFileSync(first.file);
+    for (let i = 0; i < 4; i++) fs.writeFileSync(path.join(dir, i + '.json'), data);
+    const reads = vi.spyOn(fs, 'readFileSync');
+    store.list('t1', 'h1');
+    store.list('t1', 'h1');
+    expect(store.list('t1', 'chunk')).toHaveLength(4);
+    store.list('t1', 'h1');
+    expect(reads.mock.calls.filter(([p]) => p === first.file)).toHaveLength(2);
   });
 });

@@ -1,0 +1,209 @@
+{
+  "ts": "2026-12-29T12:35:04.218Z",
+  "slug": "group-faster-conversations-own-token",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/CredentialEnvTokenGate.ts matches token handling",
+    "safety-invariant proximity: src/core/accountSetupToken.ts matches token handling",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 16,
+  "loc": 511,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "src/commands/server.ts",
+      "src/core/AppConversationService.ts",
+      "src/core/AppMediaPreviews.ts",
+      "src/core/AppMediaStore.ts",
+      "src/core/ClaudeKeyHealth.ts",
+      "src/core/CredentialEnvTokenGate.ts",
+      "src/core/QuotaPoller.ts",
+      "src/core/SessionManager.ts",
+      "src/core/accountSetupToken.ts",
+      "src/core/types.ts",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/contextLayers/LayerStore.ts",
+      "src/monitoring/contextLayers/standingPacket.ts",
+      "src/server/mobileMediaRoutes.ts"
+    ],
+    "addedLines": 422,
+    "deletedLines": 89
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d1ff87d91c2e514d42b3a96ea6098bff701c7e355305e58428a6b5ea28a25e35",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Records and small copies kept near the reader, and one optional word in the setup that is off by default.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T12-34-32-800Z-group-faster-conversations-own-token-d8d518bc.json",
+      "hash": "817f025f197618227e870b3af0f9282d7886ab36",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-faster-conversations-own-token.md",
+      "hash": "20fc1a5fbef2f6cd8c0230ab4792e40f48c254f5",
+      "stagedHash": "20fc1a5fbef2f6cd8c0230ab4792e40f48c254f5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 135
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1031
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1125
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 29,
+        "deleted": 11,
+        "baseBlob": "d54be419314cbf1fd69653e840377a3d88a47f21",
+        "stagedBlob": "5a439279de90ef457b7524d25f81897aaf812a4b"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "a8bfa820d0233165880a779781772679ac9accd1",
+        "stagedBlob": "b64efa436b251e3d92e098e68e26ef4a5ca3b867"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 13,
+        "deleted": 6,
+        "baseBlob": "352c7f2eb9326e04cb6c17cc45e7d0bc4ec85cd4",
+        "stagedBlob": "f003dcb08a60baf708c65b12d688220d9bf23e62"
+      },
+      {
+        "path": "src/core/AppConversationService.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "cc4df4d5cf3a78f9d1eb9f8820d26614997584e3",
+        "stagedBlob": "deabbf23626679df0cf0e6a438541ea1c5f83f4b"
+      },
+      {
+        "path": "src/core/AppMediaPreviews.ts",
+        "added": 113,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ec9ae0d36580bde1508ce167aa2d1e2e80ce4065"
+      },
+      {
+        "path": "src/core/AppMediaStore.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "572f4afbf9753baeb088943acfefd24ff73f04fd",
+        "stagedBlob": "a9b01c1d1f0ad0dc096e354c6becebd0fc46b8d6"
+      },
+      {
+        "path": "src/core/ClaudeKeyHealth.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "e950480264c1c8e787cd48b3b0b5d0706a75fe3d",
+        "stagedBlob": "6fa45e449fe900171b7b5e8fbf1319f24def7c47"
+      },
+      {
+        "path": "src/core/CredentialEnvTokenGate.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "c32fc2d85f20e32cae2687104f80840cdf944c35",
+        "stagedBlob": "eeb8953fb94af5287686e9bcdaadfa2d58177254"
+      },
+      {
+        "path": "src/core/QuotaPoller.ts",
+        "added": 79,
+        "deleted": 23,
+        "baseBlob": "95e2b02ffec0b0a5b4917f2790230afd18125a39",
+        "stagedBlob": "f92686d81b12636bd42eafa0a82575979ed02a84"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 58,
+        "deleted": 38,
+        "baseBlob": "0351e450f6f197261707fad9e11ac368eafc60a9",
+        "stagedBlob": "e09263201bc26da3f55da4664c5cfb32c685a4dd"
+      },
+      {
+        "path": "src/core/accountSetupToken.ts",
+        "added": 31,
+        "deleted": 4,
+        "baseBlob": "369167aba956a90eadf34b875a89d3eecfde0e9e",
+        "stagedBlob": "40879d0952163c443a6389f7ba1fb12e4f010151"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "0478d81917b5068230ebb93f316221805355a8b4",
+        "stagedBlob": "10bdd96299fd08318dd34c9202e8a8ca405b10e4"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "f5a322dc2f3ab78e72c36ea0be4285e1ce9e6a8a",
+        "stagedBlob": "56e5e5bdf4a361e4a5665ff9a8413a1b9a5b0e19"
+      },
+      {
+        "path": "src/monitoring/contextLayers/LayerStore.ts",
+        "added": 48,
+        "deleted": 1,
+        "baseBlob": "783a327f81c63499a9bdad448b6c31634ca11c7f",
+        "stagedBlob": "1329f390df7bbe874894c8401c1fb31abe4c0e3c"
+      },
+      {
+        "path": "src/monitoring/contextLayers/standingPacket.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "1cbe17678ca766470dfd8bd7c51e6ac2cbaf1363",
+        "stagedBlob": "bf8197c47b4845f5c2972a98316c877fb5355a5c"
+      },
+      {
+        "path": "src/server/mobileMediaRoutes.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "bf8fb8b1b192309d505a2939497af4d6599141d4",
+        "stagedBlob": "039e623b9db1ae1c1b5491bf6ed471c15120e882"
+      }
+    ]
+  }
+}
