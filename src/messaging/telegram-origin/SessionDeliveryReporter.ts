@@ -1,6 +1,7 @@
 import type { TelegramAdapter } from '../TelegramAdapter.js';
 import type { TelegramOriginRuntimeOptions } from './TelegramOriginRuntime.js';
-import { conversationWords, sessionDeliveryNotice } from './SessionDeliveryNotice.js';
+import { sessionDeliveryNotice } from './SessionDeliveryNotice.js';
+import { conversationWords, entryWords, LATE_ENTRY_AFTER_MS, type ReplyTrouble as Trouble } from './ReplyEntryWords.js';
 import { topicNameFor } from '../shared/topicRef.js';
 
 type DeliveryEvent = Parameters<NonNullable<TelegramOriginRuntimeOptions['onSessionDeliveryHeld']>>[0];
@@ -13,23 +14,16 @@ async function failedWhile<T>(step: string, work: () => Promise<T>): Promise<T> 
   catch (error) { if (error instanceof Error) Reflect.defineProperty(error, Symbol.for('instar.delivery-notice-step'), { value: step }); throw error; }
 }
 
-/** What the entry tells the person. The words stand here and not beside the lines for the conversation, for the reason above. */
-type Trouble = 'lost' | 'uncertain' | 'late';
+/** What the entry tells the person. */
 function entryFor(entry: DeliveryEvent, topicId: number | null, timeZone?: string): { trouble: Trouble; title: string; summary: string } {
-  const { where, when } = conversationWords(topicNameFor(topicId), entry.firstPreparedAt ?? entry.preparedAt, timeZone);
-  if (entry.uncertain || entry.state === 'outcome-unknown') return { trouble: 'uncertain', title: `An answer in ${where} may be missing${when}`,
-    summary: "We can't tell whether it arrived, so we didn't send it twice. If something is missing there, just write." };
-  if (entry.state === 'known-failed' || entry.state === 'expired' || entry.state === 'suppressed') return { trouble: 'lost', title: `An answer in ${where} was lost${when}`,
-    summary: entry.told ? "It didn't arrive. The session that wrote it knows and sends it again if it's still needed."
-      : "It didn't arrive. If you still need it, write there again." };
-  return { trouble: 'late', title: `An answer in ${where} is late${when}`, summary: "It hasn't arrived yet. We're still trying." };
+  const trouble: Trouble = entry.uncertain || entry.state === 'outcome-unknown' ? 'uncertain'
+    : entry.state === 'known-failed' || entry.state === 'expired' || entry.state === 'suppressed' ? 'lost' : 'late';
+  return { trouble, ...entryWords(trouble, { ...conversationWords(topicNameFor(topicId), entry.firstPreparedAt ?? entry.preparedAt, timeZone), told: entry.told }) };
 }
 /** Which of the three an entry told of, also in the words used before. */
 function troubleOf(summary: string): Trouble {
   return /^(It didn't arrive|A reply did not reach)/.test(summary) ? 'lost' : /^(We can't tell|A reply may have been lost)/.test(summary) ? 'uncertain' : 'late';
 }
-/** A reply still under way is no news for the person before this. */
-const LATE_ENTRY_AFTER_MS = 30 * 60_000;
 
 /** Tell the person of a reply that did not arrive, unless a newer one did: the live line goes to the conversation, the entry to the list. */
 export async function reportSessionDelivery(entry: DeliveryEvent, topicId: number | null, deps: {

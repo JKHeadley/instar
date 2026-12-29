@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-plain-words-and-notes-that-go-on",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T19:02:07.851Z",
+  "artifactPath": "upgrades/side-effects/group-plain-words-and-notes-that-go-on.md",
+  "artifactSha256": "c97161eb4350f3634eb202c78bf50519980cb3b2bf4428472c648479e369026e",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/eventLoopSpans.ts",
+    "src/core/frameworkFacts.ts",
+    "src/data/awareness/event-loop-freeze-attribution.md",
+    "src/messaging/telegram-origin/OriginForwardToHolder.ts",
+    "src/messaging/telegram-origin/ReplyEntryWords.ts",
+    "src/messaging/telegram-origin/SessionDeliveryNotice.ts",
+    "src/messaging/telegram-origin/SessionDeliveryReporter.ts",
+    "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+    "src/monitoring/SyncCallRecorder.ts",
+    "src/monitoring/quotaBrake.ts",
+    "tests/e2e/context-layer-topic-intent-alive.test.ts",
+    "tests/integration/telegram-origin-held-replies.test.ts",
+    "tests/unit/event-loop-freeze-attribution.test.ts",
+    "tests/unit/held-notice-honesty.test.ts",
+    "tests/unit/quota-brake.test.ts",
+    "tests/unit/telegram-origin-forward-on-standby.test.ts",
+    "tests/unit/telegram-origin/held-reply-causal-retire.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections in places that exist; none of them gains authority.",
+  "eli16Path": "upgrades/side-effects/plain-words-and-notes-that-go-on.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-plain-words-and-notes-that-go-on.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3deb50692c2cf40f16fde416bbbc8bdf422e0a928eaa65eea908b477155a111b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T19:02:08.865Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

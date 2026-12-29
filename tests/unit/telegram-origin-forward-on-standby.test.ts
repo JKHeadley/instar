@@ -13,7 +13,7 @@ import path from 'node:path';
 import { generateKeyPairSync } from 'node:crypto';
 import {
   classifyLeaseRoute, decideHolderForward, settleLeaseRoute, forwardReplyToHolder, recoverForwardedHold, submitOriginToHolder, nextLadderState, FORWARD_SETTLE_TIMEOUT_MS,
-  HeldForwardItemCollapser, heldExpiryItem, heldExpiryItemId, expiredForwardWording, heldForwardNoticeText, HOLD_REASON_LEASE_NOT_HELD, UNRESOLVED_LEASE_HOLDER,
+  HeldForwardItemCollapser, handBackItem, heldExpiryItemId, heldLateWords, heldForwardNoticeText, HOLD_REASON_LEASE_NOT_HELD, UNRESOLVED_LEASE_HOLDER,
   recoveredForwardProvenance,
 } from '../../src/messaging/telegram-origin/OriginForwardToHolder.js';
 import type { ForwardDeps, ForwardLeaseView, HolderSubmitResult, HeldForwardDetail } from '../../src/messaging/telegram-origin/OriginForwardToHolder.js';
@@ -348,7 +348,7 @@ describe('recoverForwardedHold — re-forward the SAME operation, supersede on a
     const h = rdeps({ lease: lease({ holdsLease: () => true }) });
     expect(await recoverForwardedHold(h.d, row({ lastAttempt: 'local-sent', machineId: 'standby' }), fakeOperation('holder', 'op-1'))).toBe('retained');
     expect(h.sendLocal).not.toHaveBeenCalled(); expect(h.submit).not.toHaveBeenCalled();
-    expect(expiredForwardWording({ ...row({ lastAttempt: 'local-sent' }), preparedAt: 0, deadlineAt: 6 * 3_600_000 })).toContain('may or may not');
+    expect(handBackItem(row({ lastAttempt: 'local-sent' })).title).toContain('may be missing');
   });
   it('a still-settling lease retains; a refused re-forward re-records the detail (outcome-unknown stays sticky)', async () => {
     const settling = rdeps({ lease: lease({ leaseHolder: () => null }) });
@@ -448,19 +448,22 @@ describe('item collapse + wording + notice', () => {
   it('expiries for one topic share a condition, so they land on one open row', () => {
     const base: HeldOperationRow = { operationId: 'op-1', originId: 'o', state: 'expired', holdReason: HOLD_REASON_LEASE_NOT_HELD, holdDetail: null, preparedAt: 0, deadlineAt: 6 * 3_600_000,
       executionOwnerMachineId: 'h', destination: { accountId: '1', chatId: '-1', topicId: '42' }, recovery: null, expiryReportedAt: null };
-    const a = heldExpiryItem(base); const b = heldExpiryItem({ ...base, operationId: 'op-2' });
+    const a = handBackItem(base); const b = handBackItem({ ...base, operationId: 'op-2' });
     expect(a.id).not.toBe(b.id);
     expect(a.conditionKey).toBe('telegram-origin-held:42:expired');
     expect(b.conditionKey).toBe(a.conditionKey);
-    expect(heldExpiryItem({ ...base, destination: { ...base.destination, topicId: '43' } }).conditionKey).not.toBe(a.conditionKey);
-    expect(heldExpiryItem({ ...base, destination: { accountId: '1', chatId: '-1' } as HeldOperationRow['destination'] }).conditionKey).toBe('telegram-origin-held:unknown:expired');
-    expect(a).toMatchObject({ category: 'telegram-origin', priority: 'HIGH', title: 'Held reply to topic 42 (name unresolved) expired', summary: 'I could not deliver my reply to topic 42 (name unresolved) within 6 h.', sourceContext: 'telegram-origin-forward-to-holder' });
+    expect(handBackItem({ ...base, destination: { ...base.destination, topicId: '43' } }).conditionKey).not.toBe(a.conditionKey);
+    expect(handBackItem({ ...base, destination: { accountId: '1', chatId: '-1' } as HeldOperationRow['destination'] }).conditionKey).toBe('telegram-origin-held:unknown:expired');
+    expect(a).toMatchObject({ category: 'telegram-origin', priority: 'HIGH', title: 'An answer in one of our conversations was lost', summary: "It didn't arrive. If you still need it, write there again.", sourceContext: 'telegram-origin-forward-to-holder' });
   });
   it('expiry wording is honest about what is known', () => {
     const base: HeldOperationRow = { operationId: 'o', originId: 'o', state: 'expired', holdReason: HOLD_REASON_LEASE_NOT_HELD, holdDetail: null, preparedAt: 0, deadlineAt: 6 * 3_600_000,
       executionOwnerMachineId: 'h', destination: { accountId: '1', chatId: '-1', topicId: '42' }, recovery: null, expiryReportedAt: null };
-    expect(expiredForwardWording(base)).toBe('I could not deliver my reply to topic 42 (name unresolved) within 6 h.');
-    expect(expiredForwardWording({ ...base, holdDetail: { lastAttempt: 'outcome-unknown' } })).toBe('My reply to topic 42 (name unresolved) may or may not have been delivered; the sending machine did not confirm within 6 h.');
+    expect(handBackItem(base, true).summary).toBe("It didn't arrive. The session that wrote it knows and sends it again if it's still needed.");
+    expect(handBackItem({ ...base, holdDetail: { lastAttempt: 'outcome-unknown' } })).toMatchObject({ title: 'An answer in one of our conversations may be missing',
+      summary: "We can't tell whether it arrived, so we didn't send it twice. If something is missing there, just write." });
+    expect(handBackItem({ ...base, producerKind: 'server-automation' })).toMatchObject({ title: 'An automatic message in one of our conversations was lost', summary: "It didn't arrive." });
+    expect(handBackItem({ ...base, preparedAt: Date.parse('2026-12-28T22:40:00Z') }, false, 'America/Los_Angeles').title).toBe('An answer in one of our conversations was lost (December 28, 2:40 PM)');
     expect(heldForwardNoticeText('the Mini')).toBe('I have your message; my reply is delayed while it is routed through the Mini.');
   });
 });
