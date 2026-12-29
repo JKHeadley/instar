@@ -106,6 +106,64 @@ describe('subscription-pool session pinning (integration)', () => {
     expect(newSessionArgs().some((a) => typeof a === 'string' && a.startsWith('CLAUDE_CONFIG_DIR='))).toBe(false);
   });
 
+  // ── What a start signs in with, and what its record says (one decision for all three lanes) ──
+
+  describe.each(['headless', 'rerouted', 'interactive'] as const)('the sign-in of a %s start', (lane) => {
+    const KEY = 'sk-ant-oat01-made-up';
+    const lanes = (over: Partial<SessionManagerConfig> = {}) => {
+      manager.stopMonitoring();
+      manager = new SessionManager({
+        tmuxPath: '/usr/bin/tmux', claudePath: '/usr/local/bin/claude', projectDir: dir, maxSessions: 9, protectedSessions: [],
+        completionPatterns: ['done'], framework: 'claude-code', subscriptionPathMode: lane === 'rerouted' ? 'force' : 'off', ...over,
+      } as SessionManagerConfig, state);
+      // As in headless-spawn-reroute.test.ts: no wait for a screen, no look at this machine's memory.
+      Object.assign(manager, { waitForClaudeReadyWithRetry: async () => true, currentMemoryPressure: () => 'normal' });
+      manager.setSpawnAccountResolver(() => ({ configHome: '/h/garden', accountId: 'garden' }));
+      manager.setAccountTokenSource((id) => (id === 'garden' ? { token: 'made-up-garden-token' } : null));
+    };
+    const tmuxNow = () => newSessionArgs()[newSessionArgs().indexOf('-s') + 1];
+    const start = async (name: string, options: Record<string, unknown> = {}) => {
+      vi.mocked(execFileSync).mockClear();
+      const tmux = lane === 'interactive' ? await manager.spawnInteractiveSession(undefined, name, options) : (await manager.spawnSession({ name, prompt: 'p', ...options })).tmuxSession;
+      const env = new Map(newSessionArgs().flatMap((a, i, all) => (all[i - 1] === '-e' ? [[a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] as const] : [])));
+      const rec = state.listSessions().find((r) => r.tmuxSession === tmux);
+      return [env.get('CLAUDE_CODE_OAUTH_TOKEN'), env.get('ANTHROPIC_API_KEY'), env.get('ANTHROPIC_BASE_URL'), rec?.credentialSource];
+    };
+
+    it('the own token of the account, without the paid key and without another address; the next account without one keeps nothing', async () => {
+      lanes({ anthropicApiKey: 'made-up-paid-key', anthropicBaseUrl: 'https://proxy.example' });
+      expect(await start('own')).toEqual(['made-up-garden-token', '', '', 'account-token']);
+      expect(manager.onAccountSignIn(tmuxNow())).toBe(true);
+      manager.setSpawnAccountResolver(() => ({ configHome: '/h/pond', accountId: 'pond' }));
+      expect(await start('next')).toEqual(['', 'made-up-paid-key', 'https://proxy.example', 'env']);
+      expect(manager.onAccountSignIn(tmuxNow())).toBe(false);
+    });
+
+    it.each([KEY, 'made-up-paid-key'])('an own token that cannot be used: only the stored sign-in of this account, never the configured %s', async (anthropicApiKey) => {
+      for (const [name, source] of [['gone', () => ({ token: null })], ['fault', () => { throw new Error('made-up fault'); }]] as const) {
+        lanes({ anthropicApiKey, anthropicBaseUrl: 'https://proxy.example' });
+        manager.setAccountTokenSource(source);
+        expect(await start(name)).toEqual(['', '', '', 'store']);
+        expect(manager.onAccountSignIn(tmuxNow())).toBe(true);
+      }
+    });
+
+    it('nothing set for the account: the configured key, else the stored sign-in, as before', async () => {
+      lanes({ anthropicApiKey: KEY });
+      manager.setAccountTokenSource(() => null);
+      expect(await start('key')).toEqual([KEY, '', '', 'env']);
+      lanes();
+      manager.setAccountTokenSource(null);
+      expect(await start('stored')).toEqual(['', '', '', 'store']);
+    });
+
+    if (lane !== 'interactive') it('a start without the agent\'s authority never gets the own token', async () => {
+      lanes();
+      expect((await start('confined', { omitAuthEnv: true }))[3]).toBe('store');
+      expect(newSessionArgs().join('\n')).not.toContain('made-up-garden-token');
+    });
+  });
+
   // ── Onboarding-safe pinning (2026-06-09 incident) ─────────────────
   // Pool homes are enrolled via headless `claude auth login` — tokens present,
   // interactive first-launch flags absent. A launch pinned/swapped onto such a

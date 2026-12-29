@@ -144,9 +144,10 @@ export class CredentialEnvTokenGate {
    * On a §2.10 refusal the balancer STOPS feeding attribution for env-token sessions so an env
    * session's usage is never mis-attributed to a slot tenant (spec §2.10 requirement 3). A session
    * with `credentialSource: 'env'` never reads the store, so its usage does not belong to any slot
-   * tenant — it is attributed to its own account directly (enrollment-home behavior).
+   * tenant — it is attributed to its own account directly (enrollment-home behavior). The same holds for
+   * 'account-token': its usage belongs to the account it is tagged with, wherever that login lies.
    */
   static shouldAttributeSlotTenant(session: Pick<Session, 'credentialSource'>): boolean {
-    return session.credentialSource !== 'env';
+    return session.credentialSource !== 'env' && session.credentialSource !== 'account-token';
   }
 }
