@@ -31,7 +31,7 @@ describe('ChatPlacements', () => {
       },
       loadComplete: () => (readable ? [...own, ...seen] : null),
     });
-    placements.connect({ ownerChoices: async () => new Set(), machinesWithout: () => [], registryProjects: () => new Set([PROJECT]), mayShow: () => true, ...server });
+    placements.connect({ ownerChoices: async () => new Set(), machinesWithout: () => [], registryProjects: () => new Set([PROJECT]), projectParents: () => new Map(), mayShow: () => true, ...server });
     return { placements, own, all: () => [...own, ...seen], tree: () => foldTreeState([...own, ...seen]), breakRead: () => { readable = false; }, hear: (from: { own: UnionEntry[] }) => { seen.push(...from.own); } };
   }
   const row = (chat: string, parent: string | null = PROJECT, kind: 'project' | 'helper' | 'test' = 'project') => ({ chat, parent, kind, basis: 'content' as const });
@@ -69,11 +69,34 @@ describe('ChatPlacements', () => {
     expect(m.tree().get('telegram:6')).toEqual({ conversationKey: 'telegram:6', parentConversationKey: null, importBatch: 'garden', importKind: 'test', madeByAgent: true, lastMessage: last, goneInTelegram: gone });
   });
 
+  it('puts a project under the parent the registry names, keeps it a project, and only there', async () => {
+    const CHILD = 'telegram:50', LOOSE = 'telegram:51', projects = new Set([PROJECT, CHILD, LOOSE, 'telegram:52', 'telegram:53']);
+    const server = { registryProjects: () => projects, projectParents: () => new Map([[CHILD, PROJECT], ['telegram:52', 'telegram:53']]) };
+    const m = machine('m_a', server);
+    await m.placements.ownerMoved('telegram:53', 'telegram:52', 'move-one', new Date(clock).toISOString());
+    const rows = [row('telegram:6', CHILD), row(CHILD), row(LOOSE), row('telegram:52', 'telegram:53')];
+    expect(said(await m.placements.place('garden', [row(CHILD, LOOSE), row(LOOSE, null)], false))).toEqual(['is-project', 'is-project']);
+    expect(said(await m.placements.place('garden', rows, false))).toEqual(['placed', 'placed', 'is-project', 'loop']);
+    expect([...m.tree().values()].filter((n) => n.importBatch).map((n) => [n.conversationKey, n.parentConversationKey, n.role])).toEqual([['telegram:6', CHILD, undefined], [CHILD, PROJECT, undefined]]);
+    // Taken back it stands where it stood; its own chats stay with it.
+    expect(said(await m.placements.undo('garden', CHILD))).toEqual(['taken-back']);
+    expect([...m.tree().keys()].sort()).toEqual(['telegram:53', 'telegram:6']);
+    expect(said(await m.placements.place('orchard', [row(CHILD)], false))).toEqual(['taken-back-before']);
+    // A removal the owner made before, on a machine that was away, wins when it arrives.
+    const here = machine('m_a', server), away = machine('m_b', server);
+    await away.placements.ownerMoved(CHILD, null, 'move-two', new Date(clock).toISOString());
+    expect(said(await here.placements.place('garden', [row(CHILD)], false))).toEqual(['placed']);
+    here.hear(away);
+    expect(here.tree().get(CHILD)).toEqual({ conversationKey: CHILD, parentConversationKey: null });
+    expect(said(await here.placements.place('orchard', [row(CHILD)], false))).toEqual(['owner-decided']);
+  });
+
   it('writes nothing while something it needs cannot be read, a machine is too old, or an owner change waits', async () => {
     const rows = [row('telegram:1')];
     for (const [server, answer] of [
       [{ ownerChoices: async () => null }, 'owner-changes-unreadable'],
       [{ registryProjects: () => null }, 'projects-unreadable'],
+      [{ projectParents: () => null }, 'projects-unreadable'],
       [{ machinesWithout: () => null }, 'waiting-for-machines'],
       [{ mayShow: () => { throw new Error('unreadable'); } }, 'visibility-unreadable'],
       [{ ownerChoices: async () => new Set(['telegram:1']) }, ['owner-change-waiting']],

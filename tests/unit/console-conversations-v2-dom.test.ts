@@ -89,6 +89,29 @@ describe('owned-custody v2 mounted dashboard',()=>{
   await f.render();f.button('Show intended placement').click();await settle();expect(f.main.textContent).toContain('Pending move: Project path / Source effort → Project path / Target effort');expect(f.main.querySelector('.conversation-rows')?.textContent).not.toContain('Source effort');
  });
 
+ it('lets the owner choose another place while a move waits, and says when the list of projects shows it',async()=>{
+  const chat={kind:'conversation',platform:'telegram',chatId:'-1001',topicId:21},garden={...chat,topicId:42},kitchen={...chat,topicId:43},sent:any[]=[];let waits:any=null;
+  const tree={basis:'chief-of-staff-tree',partial:true,partialReasons:[{reason:'graph-pending'}],replicationState:'pending',capabilities:{ownerCorrections:true}};
+  const f=await boot((path,body)=>{
+   if(path.includes('/pending'))return{data:{items:[],total:0,nextOffset:null}};
+   if(path.endsWith('/preview'))return{data:{eligible:true}};
+   if(path.endsWith('/changes')){sent.push(body);waits={...pending(sent.length),requestId:body.requestId,shownInProjects:true,localIntent:{v:1,change:body.change}};return{status:202,data:waits};}
+   if(path.includes('/changes/'))return{status:202,data:waits};
+   if(path.includes('/destinations'))return{data:{...tree,items:[{ref:garden,title:'Garden'},{ref:kitchen,title:'Kitchen'}],nextCursor:null}};
+   return{data:{...tree,node:{ref:chat,title:'Seed list',kind:'conversation'},path:[],children:{items:[],nextCursor:null},links:[],provenance:[],digest:null,correction:{moveEligible:true,replacesPlacementEventIds:[]}}};
+  });
+  const {correctionControls}=await import('../../dashboard/console/conversation-corrections.js');const {encodeNodeRef,nodeModel}=await import('../../dashboard/console/conversations-model.js');
+  const key=encodeNodeRef(chat),send=async(path:string,body?:any)=>{const raw=await (globalThis.fetch as any)(path,body?{body:JSON.stringify(body)}:{});return{ok:raw.ok,status:raw.status,data:await raw.json()};};
+  const page=nodeModel((await send(`/conversation-graph/nodes/${key}`)).data);expect(page).toMatchObject({ok:true,fromTree:true});expect(page.sync).toContain('Shown from your projects');
+  f.main.append(correctionControls({node:page.node,correction:page.correction,current:()=>true,unlock:()=>{},refresh:()=>{},send})!);
+  f.button('Move').click();await settle();f.button('Garden').click();await settle();f.button('Confirm move').click();await settle();
+  const words=()=>document.querySelector('[role=dialog]')?.textContent;
+  expect(words()).toContain('your list of projects shows it now');expect(words()).toContain('waiting to sync');
+  f.button('Choose another place').click();await settle();f.button('Unassigned').click();await settle();f.button('Confirm move').click();await settle();
+  expect(sent.map(body=>body.change.parent)).toEqual([garden,null]);expect(sent[0].requestId).not.toBe(sent[1].requestId);
+  waits={...waits,shownInProjects:undefined};f.button('Check status').click();await settle();expect(words()).not.toContain('shows it now');
+ });
+
  it('retains Move continuity for a matching UUID on status404 not-recorded',async()=>{
   const id='move-still-unknown-01';const f=await boot(()=>({status:404,data:{requestId:id,requestState:'not-recorded'}}));
   const c=await import('../../dashboard/console/conversation-write-continuity.js');const {encodeNodeRef}=await import('../../dashboard/console/conversations-model.js');const {correctionControls}=await import('../../dashboard/console/conversation-corrections.js');const key=encodeNodeRef(effort);c.track(key,{body:{requestId:id}});

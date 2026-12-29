@@ -128,7 +128,8 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     config.developmentAgent = true;
     config.dashboardPin = '424242';
     config.chiefOfStaff = { bindingBatchPreview: true };
-    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), chiefOfStaffLoop: loop });
+    const tracker = new InitiativeTracker(stateDir);
+    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), chiefOfStaffLoop: loop, initiativeTracker: tracker });
     await server.start();
     try {
       const r = await request(server.getApp()).get('/chief-of-staff').set(auth());
@@ -199,6 +200,17 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect((await request(server.getApp()).get('/chief-of-staff/placements').set(auth())).body).toEqual({ batches: [{ batch: 'garden', placed: 1 }] });
       expect((await placements('/undo', { batch: 'garden' })).body).toEqual({ ok: true, rows: [{ chat: 'telegram:77', result: 'taken-back' }], more: false });
       expect((await placements('', { batch: 'garden', rows: [{ chat: 'telegram:77' }] })).status).toBe(400);
+      // A project's own chat: refused until the running server's registry names that parent.
+      const phases = [{ id: 'first', name: 'First' }], own = [{ chat: 'telegram:78', parent: CK, kind: 'project', basis: 'content' }];
+      await tracker.create({ id: 'big-garden', kind: 'project', title: 'Big garden', description: 'Holds the small one', phases, telegramTopicId: CK.slice('telegram:'.length) });
+      const small = await tracker.create({ id: 'small-garden', kind: 'project', title: 'Small garden', description: 'A part of it', phases, telegramTopicId: '78' });
+      expect((await placements('', { batch: 'beds', rows: own })).body.rows).toEqual([{ chat: 'telegram:78', result: 'skipped', reason: 'is-project' }]);
+      const part = await tracker.create({ id: 'small-part', kind: 'project', title: 'Small garden', description: 'A part of it', phases, telegramTopicId: '78', parentProjectId: 'big-garden' });
+      await tracker.update(small.id, { status: 'archived', ifMatch: small.version });
+      expect((await placements('', { batch: 'beds', rows: own })).body.rows).toEqual([{ chat: 'telegram:78', result: 'placed' }]);
+      expect(loop.tree().get('telegram:78')).toMatchObject({ parentConversationKey: CK, importBatch: 'beds' });
+      expect((await placements('/undo', { batch: 'beds' })).body.rows).toEqual([{ chat: 'telegram:78', result: 'taken-back' }]);
+      for (const id of ['big-garden', part.id]) await tracker.update(id, { status: 'archived', ifMatch: tracker.get(id)!.version });
 
       const nf = await request(server.getApp()).get('/chief-of-staff/projects/telegram:1').set(auth());
       expect(nf.status).toBe(404);

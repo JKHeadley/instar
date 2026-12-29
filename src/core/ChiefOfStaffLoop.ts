@@ -3,7 +3,7 @@ import { activeAgentWait, agentWaitCovers, agentWaitTurnedSince, reasonKey, AGEN
 import { foldMeasuredProject, MEASURE_TEXT_MAX, PROJECT_SESSION_WRITER, REVIEW_WRITER, CHIEF_SESSION_WRITER, CHIEF_LOOP_WRITER, DEFAULT_FIRST_REPORT_MS, DEFAULT_EXPECTED_MS,
   conditionHash, classificationOf, reviewMatches, receiptMatches, restoreToken, hlcId, remeasureStep, REMEASURE_TAKEOVER_WAIT_MS, type RemeasureSender, type RemeasureState, type ItemState, type MeasuredProject, type MeasureRecordEvent, type MoveVerifier, type NoticeReceipt } from './ChiefOfStaffMeasuredItems.js';
 import { projectProgressStatus, type VerifiedProgress, type ProjectProgressStatus, type ProjectProgressEvidence } from './ChiefOfStaffProjectProgress.js';
-import { CreationPlacementSnapshot, type CreationPlacementView } from './CreationPlacementSnapshot.js';
+import { CreationPlacementSnapshot, placementsIn, type CreationPlacementView } from './CreationPlacementSnapshot.js';
 import { ChatPlacements } from './ChatPlacements.js';
 /**
  * ChiefOfStaffLoop — the check-in loop of docs/specs/chief-of-staff-topic.md (§2.1–§2.9, §3, §4).
@@ -810,6 +810,16 @@ export class ChiefOfStaffLoop {
   }
 
   creationPlacementSnapshot(): CreationPlacementView { return this.creationPlacement.get(); }
+
+  /** The same view for an act of the owner, who must not be told to wait for the next complete read: read now when the held one is behind.
+   *  'off' when the Chief of Staff is off; null when the records could not be read completely. */
+  placementsNow(): Pick<CreationPlacementView, 'parents' | 'confirmedProjects'> | 'off' | null {
+    if (!this.d.enabled()) return 'off';
+    const held = this.creationPlacement.get();
+    if (held.complete) return held;
+    try { const union = this.d.journal.loadUnionComplete?.() ?? null; return union && placementsIn(union); }
+    catch { return null; } // @silent-fallback-ok: null is the reported answer; the caller answers that it cannot be read now
+  }
 
   start(): void {
     if (this.timer) return;

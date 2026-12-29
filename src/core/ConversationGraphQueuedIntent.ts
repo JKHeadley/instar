@@ -18,7 +18,7 @@ import {canonicalHash,canonicalJson,exactFields,signGraphRecord,verifyGraphRecor
 
 const fields=(value:unknown,required:string[],optional:string[]=[]):boolean=>!!value&&typeof value==='object'&&!Array.isArray(value)&&exactFields(value,[...required,...optional.filter(key=>Object.prototype.hasOwnProperty.call(value,key))]);
 const ENROLLED_DOMAIN='graph-enrolled-queued-owner-intent-v2';
-const DOMAIN='graph-queued-owner-intent-v1',TERMINAL_DOMAIN='graph-queued-owner-outcome-v1';
+const DOMAIN='graph-queued-owner-intent-v1',TERMINAL_DOMAIN='graph-queued-owner-outcome-v1',REPLACED_DOMAIN='graph-queued-owner-replaced-v1';
 const MAX_ITEMS=20000,MAX_FILE_BYTES=256*1024,MAX_BODY_BYTES=32*1024,MAX_DISK_BYTES=32*1024*1024;
 const hash=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const text=(x:unknown,max=300):x is string=>typeof x==='string'&&x.length>0&&x.length<=max&&!/[\x00-\x1f]/.test(x);
@@ -42,6 +42,10 @@ interface Control {
 }
 export interface GraphQueuedIntentTransfer {control:unknown;bundle:GraphEncryptedBundle;rewrap:GraphBundleRewrap;membership:GraphMembershipEpoch}
 export interface GraphQueuedIntentPromotion {eventId:string;packetHash:string}
+/** An earlier move of the same chat has left this queue and is not decided yet; a second one would compete with it. */
+export class GraphEarlierMovePending extends Error {constructor(readonly operationKey:string){super('graph-queued-earlier-move-pending');}}
+/** Written on an earlier move before the newer one that takes its place is saved; it counts only once that one is. */
+interface Replaced {v:1;key:string;controlHash:string;by:string;machineId:string;recordedAt:string;signature:string}
 interface Outcome {
  v:1;controlHash:string;state:'promoted'|'canceled-local'|'refused-local';
  machineId:string;recordedAt:string;membership?:GraphMembershipEpoch;promotion?:GraphQueuedIntentPromotion;refusalCode?:GraphQueuedRefusal;signature:string;
@@ -94,12 +98,17 @@ export class ConversationGraphQueuedIntentSpool {
  }
  /** Replaying a readable prior slot is not proof its earlier fsync completed. */
  private async retainedBarrier(key:string):Promise<void>{
-  for(const suffix of ['control','bundle','rewrap','outcome','forward','visibility']){const file=this.file(key,suffix),raw=await this.read(file);if(raw===null)continue;const hash=canonicalHash(raw);if(this.durableFiles.get(file)===hash)continue;
+  for(const suffix of ['control','bundle','rewrap','outcome','forward','visibility','replaced']){const file=this.file(key,suffix),raw=await this.read(file);if(raw===null)continue;const hash=canonicalHash(raw);if(this.durableFiles.get(file)===hash)continue;
    assertGraphLocalPath(this.stateRoot,file);const before=await fs.lstat(file),fd=await fs.open(file,'r');try{const opened=await fd.stat();if(!opened.isFile()||opened.ino!==before.ino||opened.dev!==before.dev)throw new Error('graph-queued-retained-file-changed');await fd.sync();}finally{await fd.close();}
    await this.sync();if(!this.ancestrySynced){for(let parent=this.directory;;parent=path.dirname(parent)){const dir=await fs.open(parent,'r');try{await dir.sync();}finally{await dir.close();}if(parent===this.stateRoot)break;}this.ancestrySynced=true;}
    if(canonicalHash(await this.read(file))!==hash)throw new Error('graph-queued-retained-readback-changed');this.durableFiles.set(file,hash);
   }
+  await this.saved(key);
  }
+ /** Stopped between its two files: named as being saved, and the sealed body never arrived. A change without that name which lacks its body is damaged, not new. */
+ private async unfinished(key:string):Promise<boolean>{return await this.read(this.file(key,'saving'))!==null&&await this.read(this.file(key,'bundle'))===null;}
+ /** Both files are durable: only now does a missing body mean damage. */
+ private async saved(key:string):Promise<void>{const file=this.file(key,'saving');if(await this.read(file)===null)return;await SafeFsExecutor.safeUnlink(file,{operation:'graph-queued-intent:saved'});await this.sync();}
  private targets(key:string,body:GraphLocalOwnerIntent):GraphErasureIdentity[]{
   const targets:GraphErasureIdentity[]=[{sourceKind:'graph-intent',sourceId:`queued:${canonicalHash(key)}`}];
   const change=body.change;
@@ -143,10 +152,11 @@ export class ConversationGraphQueuedIntentSpool {
   if(!member||!verifyGraphRecord(c.v===1?DOMAIN:ENROLLED_DOMAIN,unsigned(c),c.signature,member.signingPublicKey))throw new Error('graph-queued-signature-invalid');return c;
  }
  private denied(control:Control):boolean{const promoted=this.options.promotionTarget?.(control.idempotencyKey);return control.erasureTargets.some(target=>this.options.isErased(target))||!!promoted&&this.options.isErased(promoted);}
- private async load(key:string):Promise<{control:Control;body:GraphLocalOwnerIntent;outcome:Outcome|null}|null>{
+ private async load(key:string):Promise<{control:Control;body:GraphLocalOwnerIntent;outcome:Outcome|null;replaced:boolean}|null>{
   const raw=await this.read(this.file(key,'control'));if(raw===null)return null;const control=this.control(raw,key);
   if(this.denied(control))throw new Error('graph-queued-intent-erased');
   const bundle=await this.read(this.file(key,'bundle')) as GraphEncryptedBundle|null;
+  if(!bundle&&await this.unfinished(key))return null;
   if(!bundle||canonicalHash(bundle)!==control.bundleHash||!verifyEncryptedBundle(bundle,{members:this.members(control)}))throw new Error('graph-queued-bundle-unavailable');
   const sidecar=await this.read(this.file(key,'rewrap')) as {membership:GraphMembershipEpoch;rewrap:GraphBundleRewrap}|null;
   if(sidecar&&(!exactFields(sidecar,['membership','rewrap'])||!this.options.ownerPublicKey||!verifyMembershipEpoch(sidecar.membership,this.options.ownerPublicKey)||sidecar.membership.agentId!==control.agentId||sidecar.rewrap.writerId!==control.recorderMachineId||!verifyBundleRewrap(sidecar.rewrap,bundle,sidecar.membership)))throw new Error('graph-queued-forward-rewrap-invalid');
@@ -160,15 +170,53 @@ export class ConversationGraphQueuedIntentSpool {
    if(!fields(outcome,['v','controlHash','state','machineId','recordedAt','signature'],['promotion','refusalCode','membership'])||outcome.v!==1||outcome.controlHash!==canonicalHash(control)||!member||!iso(outcome.recordedAt)||!verifyGraphRecord(TERMINAL_DOMAIN,unsigned(outcome),outcome.signature,member.signingPublicKey)||!['promoted','canceled-local','refused-local'].includes(outcome.state))throw new Error('graph-queued-outcome-invalid');
    if(outcome.state==='promoted'?(!outcome.promotion||!exactFields(outcome.promotion,['eventId','packetHash'])||!text(outcome.promotion.eventId,300)||!hash(outcome.promotion.packetHash)||outcome.refusalCode!==undefined):outcome.promotion!==undefined)throw new Error('graph-queued-promotion-invalid');
    if(outcome.state==='refused-local'?!REFUSALS.includes(outcome.refusalCode??''):outcome.refusalCode!==undefined)throw new Error('graph-queued-refusal-invalid');
-  }return {control,body,outcome};
+  }return {control,body,outcome,replaced:!outcome&&await this.isReplaced(key,control)};
  }
  private readonly forwardedKeys=new Set<string>();
- private view(item:{control:Control;body:GraphLocalOwnerIntent;outcome:Outcome|null}):GraphQueuedIntentView{
+ private view(item:{control:Control;body:GraphLocalOwnerIntent;outcome:Outcome|null;replaced:boolean}):GraphQueuedIntentView{
   const key=item.control.idempotencyKey,mayServeDetails=()=>!this.denied(item.control)&&!this.privateBlocked.has(key)&&(this.visibleHere.has(key)||this.options.canServePrivate?.()===true),available=mayServeDetails();
   const change=item.body.change;const refs:NodeRef[]=change.kind==='set-primary-placement'?[change.subject,...(change.parent?[change.parent]:[])]:change.kind==='set-front-door'?[change.effort,...(change.conversation?[change.conversation]:[])]:change.kind==='set-effort-title'?[change.effort]:item.body.createdEffort?[item.body.createdEffort.ref]:[];
   const visibleTo=(mayView:(ref:NodeRef)=>boolean)=>refs.every(ref=>mayView(structuredClone(ref)));
-  const view:GraphQueuedIntentView={v:1,operationKey:`queued:${key}`,idempotencyKey:key,requestId:item.body.requestId,state:item.outcome?.state??'recorded-local',recordedMachineId:item.control.recorderMachineId,recordedAt:item.control.recordedAt,cancelEligible:!item.outcome&&!this.forwardedKeys.has(key)&&item.control.recorderMachineId===this.options.machineId,details:available?'available':'quarantined',...(available?{change:structuredClone(item.body.change)}:{}),...(item.body.createdEffort?{createdEffort:structuredClone(item.body.createdEffort)}:{}),...(item.outcome?.promotion?{promotion:{...item.outcome.promotion}}:{}),...(item.outcome?.refusalCode?{refusalCode:item.outcome.refusalCode}:{}),mayServeDetails,visibleTo};
+  const view:GraphQueuedIntentView={v:1,operationKey:`queued:${key}`,idempotencyKey:key,requestId:item.body.requestId,state:item.outcome?.state??(item.replaced?'canceled-local':'recorded-local'),recordedMachineId:item.control.recorderMachineId,recordedAt:item.control.recordedAt,cancelEligible:!item.outcome&&!item.replaced&&!this.forwardedKeys.has(key)&&item.control.recorderMachineId===this.options.machineId,details:available?'available':'quarantined',...(available?{change:structuredClone(item.body.change)}:{}),...(item.body.createdEffort?{createdEffort:structuredClone(item.body.createdEffort)}:{}),...(item.outcome?.promotion?{promotion:{...item.outcome.promotion}}:{}),...(item.outcome?.refusalCode?{refusalCode:item.outcome.refusalCode}:{}),mayServeDetails,visibleTo};
   Object.defineProperty(view,'mayServeDetails',{value:mayServeDetails,enumerable:false,writable:false,configurable:false});Object.defineProperty(view,'visibleTo',{value:visibleTo,enumerable:false,writable:false,configurable:false});return view;
+ }
+ /** Set aside by a newer choice of the same owner. A marker whose newer choice was never saved counts for nothing. */
+ private async isReplaced(key:string,control:Control):Promise<boolean>{
+  const marker=await this.read(this.file(key,'replaced')) as Replaced|null;if(!marker)return false;
+  const recorder=this.members(control).find(member=>member.machineId===control.recorderMachineId);
+  if(!exactFields(marker,['v','key','controlHash','by','machineId','recordedAt','signature'])||marker.v!==1||marker.key!==key||marker.controlHash!==canonicalHash(control)||!text(marker.by,200)||marker.by===key||marker.machineId!==control.recorderMachineId||!iso(marker.recordedAt)||!recorder||!verifyGraphRecord(REPLACED_DOMAIN,unsigned(marker),marker.signature,recorder.signingPublicKey))throw new Error('graph-queued-replaced-invalid');
+  return await this.read(this.file(marker.by,'control'))!==null&&!await this.unfinished(marker.by);
+ }
+ /** Once a change is reserved for the shared graph it has left this queue, also while the graph itself cannot be opened. */
+ private async reserved(key:string):Promise<boolean>{
+  const intake=path.dirname(this.directory),name=crypto.createHash('sha256').update(key).digest('hex')+'.json';
+  for(const file of [name,path.join('.retained-controls',name),path.join('.erased-actions',name),path.join('.local-erased-actions',name)]){
+   try{await fs.lstat(path.join(intake,file));return true;}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+  }return false;
+ }
+ /** The same owner's earlier moves of the same chat that still wait here untouched. While one is on its way, no second one is taken. */
+ private async earlierMoves(input:GraphLocalOwnerIntentInput,names:string[]):Promise<Control[]>{
+  const change=input.change;if(change.kind!=='set-primary-placement'||change.subject.kind!=='conversation')return [];
+  const subject=canonicalHash(change.subject),present=new Set(names),earlier:Control[]=[];
+  for(const name of names.filter(name=>name.endsWith('.control.json'))){
+   if(present.has(name.replace(/control\.json$/,'outcome.json')))continue;
+   const raw=await this.read(path.join(this.directory,name)) as Control,control=this.control(raw,raw.idempotencyKey);
+   if(this.denied(control)||!control.erasureTargets.some(target=>target.sourceKind==='conversation-metadata'&&target.sourceId===subject))continue;
+   const item=await this.load(control.idempotencyKey),prior=item?.body.change;
+   if(!item||item.replaced||item.body.principalKey!==input.principalKey||prior?.kind!=='set-primary-placement'||canonicalHash(prior.subject)!==subject)continue;
+   if(!this.view(item).cancelEligible||await this.reserved(control.idempotencyKey))throw new GraphEarlierMovePending(`queued:${control.idempotencyKey}`);
+   earlier.push(control);
+  }return earlier;
+ }
+ /** Every earlier move this one took the place of, the ones those had replaced included. */
+ async replacedBy(key:string):Promise<string[]>{
+  const by=new Map<string,string[]>();
+  for(const name of (await this.names()).filter(name=>name.endsWith('.replaced.json'))){
+   const marker=await this.read(path.join(this.directory,name)) as Replaced|null,control=marker&&await this.read(this.file(marker.key,'control'));
+   if(marker&&control&&await this.isReplaced(marker.key,this.control(control,marker.key)))by.set(marker.by,[...by.get(marker.by)??[],marker.key]);
+  }
+  const found=new Set<string>();for(const next=[key];next.length;)for(const earlier of by.get(next.pop()!)??[])if(!found.has(earlier)){found.add(earlier);next.push(earlier);}
+  return [...found];
  }
  private logical(input:GraphLocalOwnerIntentInput){return {idempotencyKey:input.idempotencyKey,requestId:input.requestId,principalKey:input.principalKey,change:input.change,...(input.headerId===undefined?{}:{headerId:input.headerId})};}
  private async quarantineInside(key:string):Promise<void>{this.privateBlocked.add(key);this.visibleHere.delete(key);const control=await this.read(this.file(key,'control'));if(control)await this.publish(this.file(key,'visibility'),{v:1,controlHash:canonicalHash(control),details:'quarantined'},false);}
@@ -177,7 +225,7 @@ export class ConversationGraphQueuedIntentSpool {
   const file=this.file(key,'visibility');if(await this.read(file)!==null){await SafeFsExecutor.safeUnlink(file,{operation:'graph-queued-intent:fresh-owner-body-visibility'});await this.sync();}
   this.privateBlocked.delete(key);this.visibleHere.add(key);
  }
- private async authorizedView(key:string,item:{control:Control;body:GraphLocalOwnerIntent;outcome:Outcome|null},authorize:()=>boolean):Promise<GraphQueuedIntentView>{if(!authorize()){await this.quarantineInside(key);throw new Error('graph-queued-current-owner-required');}await this.exposeFresh(key);if(!authorize()){await this.quarantineInside(key);throw new Error('graph-queued-current-owner-required');}return this.view(item);}
+ private async authorizedView(key:string,item:{control:Control;body:GraphLocalOwnerIntent;outcome:Outcome|null;replaced:boolean},authorize:()=>boolean):Promise<GraphQueuedIntentView>{if(!authorize()){await this.quarantineInside(key);throw new Error('graph-queued-current-owner-required');}await this.exposeFresh(key);if(!authorize()){await this.quarantineInside(key);throw new Error('graph-queued-current-owner-required');}return this.view(item);}
  async record(input:GraphLocalOwnerIntentInput,authorize:()=>boolean):Promise<GraphQueuedIntentView>{return this.serial(async()=>{
   if(!authorize())throw new Error('graph-queued-current-owner-required');
   const key=input.idempotencyKey,prior=await this.load(key);
@@ -196,11 +244,19 @@ export class ConversationGraphQueuedIntentSpool {
   // Reserve bounded terminal metadata as well. Existing terminal transitions,
   // exact retries and priority erase never consume a new admission slot.
   if(diskBytes+Buffer.byteLength(canonicalJson(control))+Buffer.byteLength(canonicalJson(bundle))+2048>MAX_DISK_BYTES)throw new Error('graph-queued-disk-capacity');
-  // Attribute every possible body/scratch copy BEFORE publishing private bytes.
-  await this.publish(this.file(key,'control'),control);
+  // Named before the new move is saved: a stop in between leaves the earlier one standing, one right after leaves it set aside.
+  for(const earlier of await this.earlierMoves(input,names)){
+   const marker={v:1 as const,key:earlier.idempotencyKey,controlHash:canonicalHash(earlier),by:key,machineId:this.options.machineId,recordedAt:this.now()};
+   await this.publish(this.file(earlier.idempotencyKey,'replaced'),{...marker,signature:signGraphRecord(REPLACED_DOMAIN,marker,this.options.signingPrivateKey)},false);
+  }
+  // Attribute every possible body/scratch copy BEFORE publishing private bytes. A save that stopped here before is begun again.
+  const stopped=await this.unfinished(key)?await this.read(this.file(key,'control')):null;if(stopped)await this.purgeControl(this.control(stopped,key));
+  await this.publish(this.file(key,'saving'),{v:1,key});
+  await this.publish(this.file(key,'control'),control,!stopped);
   if(this.denied(control))throw new Error('graph-queued-intent-erased');
   await this.publish(this.file(key,'bundle'),bundle);
   if(this.denied(control)){await this.purgeControl(control);throw new Error('graph-queued-intent-erased');}
+  await this.saved(key);
   const durable=await this.load(key);if(!durable)throw new Error('graph-queued-durability-missing');return this.authorizedView(key,durable,authorize);
  });}
  async readIntent(key:string,principalKey:string):Promise<GraphLocalOwnerIntent|null>{const item=await this.load(key);if(!item||item.body.principalKey!==principalKey)return null;return structuredClone(item.body);}
@@ -230,7 +286,7 @@ export class ConversationGraphQueuedIntentSpool {
    const outcome=await this.read(this.file(control.idempotencyKey,'outcome'));
    // load validates every terminal too: malformed metadata cannot suppress an
    // unresolved intent by pretending that promotion already finished.
-   const item=await this.load(control.idempotencyKey);if(item&&!outcome)intents.push(structuredClone(item.body));
+   const item=await this.load(control.idempotencyKey);if(item&&!outcome&&!item.replaced)intents.push(structuredClone(item.body));
   }if(scanned>=128||intents.length>=32)break;}
   return {intents,nextCursor:scanned<names.length?last:null};
  }
@@ -257,7 +313,7 @@ export class ConversationGraphQueuedIntentSpool {
   }
  });}
  async exportForForward(key:string,principalKey:string):Promise<GraphQueuedIntentTransfer>{return this.serial(async()=>{
-  const item=await this.load(key),membership=this.options.membership();if(!item||!this.view(item).mayServeDetails()||item.body.principalKey!==principalKey||item.control.recorderMachineId!==this.options.machineId||item.outcome||!membership||!this.options.ownerPublicKey||!verifyMembershipEpoch(membership,this.options.ownerPublicKey))throw new Error('graph-queued-forward-unavailable');
+  const item=await this.load(key),membership=this.options.membership();if(!item||!this.view(item).mayServeDetails()||item.body.principalKey!==principalKey||item.control.recorderMachineId!==this.options.machineId||item.outcome||item.replaced||!membership||!this.options.ownerPublicKey||!verifyMembershipEpoch(membership,this.options.ownerPublicKey))throw new Error('graph-queued-forward-unavailable');
   const original=this.members(item.control).find(member=>member.machineId===this.options.machineId),current=membership.members.find(member=>member.machineId===this.options.machineId);if(!original||!current||original.signingPublicKey!==current.signingPublicKey||original.sealingPublicKey!==current.sealingPublicKey)throw new Error('graph-queued-recorder-retired');
   const bundle=await this.read(this.file(key,'bundle')) as GraphEncryptedBundle,rewrap=rewrapGraphBundle(bundle,this.options.machineId,this.options.sealingPrivateKey,membership,this.options.machineId,this.options.signingPrivateKey,{agentId:this.options.agentId,eventId:`queued:${key}`});
   const previous=await this.read(this.file(key,'forward'));if(!previous){const value={v:1 as const,controlHash:canonicalHash(item.control),machineId:this.options.machineId,recordedAt:this.now()};await this.publish(this.file(key,'forward'),{...value,signature:signGraphRecord('graph-queued-forward-attempt-v1',value,this.options.signingPrivateKey)});}this.forwardedKeys.add(key);

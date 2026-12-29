@@ -1335,6 +1335,7 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .conversation-correction-sheet .sheet-title,
 .conversation-correction-sheet .need-sub { min-width: 0; overflow-wrap: anywhere; }
 .conversation-correction-sheet .conversation-row { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.conversation-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .conversation-path { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .conversation-transcript { margin: 16px 0; }
 .conversation-message { padding: 14px 0; border-bottom: 1px solid var(--hairline); }

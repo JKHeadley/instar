@@ -32,7 +32,7 @@ export async function mountPending({body,syncLine,baseSync='',send,current,unloc
  };
  const row=item=>{
   const words=el('p',{class:'need-sub',text:item.words});
-  const detail=el('p',{class:'need-sub',text:item.details==='quarantined'?'Private change details are unavailable.':'Pending change · the agreed view stays unchanged.'});
+  const detail=el('p',{class:'need-sub',text:item.details==='quarantined'?'Private change details are unavailable.':item.raw.shownInProjects===true?'Your list of projects shows this move now.':'Pending change · the agreed view stays unchanged.'});
   const actions=el('div',{class:'conversation-corrections'});
   const card=el('article',{class:'conversation-pending-row',style:'min-width:0;max-width:100%'},
    el('strong',{text:item.state==='recorded-local'?'Recorded here':independentlySaved(item.raw)?'Saved independently':item.state==='refused-local'?'Change refused':'Change waiting'}),words,detail,actions);
@@ -54,7 +54,7 @@ export async function mountPending({body,syncLine,baseSync='',send,current,unloc
     const from=intent.subject||intent.effort,to=intent.kind==='set-primary-placement'?intent.parent:intent.conversation;
     const reveal=el('button',{type:'button',class:'btn-quiet btn-inline',text:'Show intended placement',onclick:async()=>{
      reveal.disabled=true;const [source,target]=await Promise.all([names(from),names(to)]);if(!active())return;
-     detail.textContent=source&&target?`${intent.kind==='set-front-door'?'Pending front door':'Pending move'}: ${source} → ${target}. The agreed placement stays unchanged.`:'Placement details could not be checked.';
+     detail.textContent=source&&target?`${intent.kind==='set-front-door'?'Pending front door':'Pending move'}: ${source} → ${target}.${item.raw.shownInProjects===true?'':' The agreed placement stays unchanged.'}`:'Placement details could not be checked.';
     }});actions.prepend(reveal);
    }
   }

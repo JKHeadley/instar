@@ -65,6 +65,14 @@ export function journalSourceSnapshot(stateDir: string, kind: string, ownMachine
   } catch { return null; /* @silent-fallback-ok: metadata failures prevent a complete or reusable view. */ }
 }
 
+/** Where each chat stands, and which conversations are open projects, in one complete set of records. */
+export function placementsIn(union: UnionEntry[]): Pick<CreationPlacementView, 'parents' | 'confirmedProjects'> {
+  return {
+    parents: new Map([...foldTreeState(union)].map(([key, node]) => [key, node.parentConversationKey])),
+    confirmedProjects: new Set([...foldBindingState(union)].filter(([, b]) => !!b.binding && b.confirmed && !b.closed).map(([key]) => key)),
+  };
+}
+
 export class CreationPlacementSnapshot {
   private view: CreationPlacementView | null = null;
   private attempted: string | null | undefined = undefined;
@@ -100,9 +108,7 @@ export class CreationPlacementSnapshot {
         const after = this.deps.version();
         if (!union || after !== before || !this.deps.enabled()) { this.view = null; return; }
         this.tree = union.filter((e) => e.data.recordType === 'tree');
-        const parents = new Map([...foldTreeState(union)].map(([key, node]) => [key, node.parentConversationKey]));
-        const confirmedProjects = new Set([...foldBindingState(union)].filter(([, b]) => !!b.binding && b.confirmed && !b.closed).map(([key]) => key));
-        this.view = { version: before, complete: true, parents, confirmedProjects };
+        this.view = { version: before, complete: true, ...placementsIn(union) };
       } catch { this.view = null; /* @silent-fallback-ok: exposed as incomplete and retried by existing Chief ticks/source changes. */ }
     });
   }

@@ -1,0 +1,232 @@
+{
+  "ts": "2026-12-29T09:00:53.461Z",
+  "slug": "group-move-a-chat-and-nested-projects",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 19,
+  "loc": 479,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "dashboard/console/conversation-corrections.js",
+      "dashboard/console/conversation-pending.js",
+      "dashboard/console/conversations-model.js",
+      "dashboard/console/conversations.js",
+      "src/core/ChatPlacements.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ConversationGraphQueuedIntent.ts",
+      "src/core/CreationPlacementSnapshot.ts",
+      "src/core/ownerTreeProjectMembership.ts",
+      "src/core/workFrontDoorsGraph.ts",
+      "src/data/awareness/chat-placements.md",
+      "src/server/AgentServer.ts",
+      "src/server/ConversationGraphDefaultSurface.ts",
+      "src/server/ConversationGraphOwnerChanges.ts",
+      "src/server/ConversationGraphSurface.ts",
+      "src/server/chatMovePlaces.ts",
+      "src/server/conversationGraphRoutes.ts"
+    ],
+    "addedLines": 423,
+    "deletedLines": 56
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fc97414423d7bc7bdec6d12e7a5806fd84bac64f947a7876ed7c791496ed71f4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more way to answer an existing page, and one more case in an existing placing.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T09-00-20-256Z-group-move-a-chat-and-nested-projects-77b3b39c.json",
+      "hash": "29516a2288ad57dc6173898770194e97659f6af3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-move-a-chat-and-nested-projects.md",
+      "hash": "91ff9b1ba8a2bc305aa70d5bb28bce7c0143485b",
+      "stagedHash": "91ff9b1ba8a2bc305aa70d5bb28bce7c0143485b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 235
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1402
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1085
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "7b64a74ed8c80284afcd4ad65f41841209f1948a",
+        "stagedBlob": "d54be419314cbf1fd69653e840377a3d88a47f21"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "730cdd1c80a9eed27956c4f93c45acd8e608e330",
+        "stagedBlob": "a8bfa820d0233165880a779781772679ac9accd1"
+      },
+      {
+        "path": "dashboard/console/conversation-corrections.js",
+        "added": 19,
+        "deleted": 4,
+        "baseBlob": "4ad11d58e16777d7e9be8d3fe393254a591bec53",
+        "stagedBlob": "7b8c51c5558b684a67383d256c8572b75e2fd25d"
+      },
+      {
+        "path": "dashboard/console/conversation-pending.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "64cdee26bed3be9f31780e2c966015a71ffc5151",
+        "stagedBlob": "25b46ce012da3ca43ece79c4add6bc1bb5dfbb57"
+      },
+      {
+        "path": "dashboard/console/conversations-model.js",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "57108e98404b0c9c6eb80829f8eb3d47191a1bce",
+        "stagedBlob": "134c55696f27b28fd82209d4580660c8e9f296d4"
+      },
+      {
+        "path": "dashboard/console/conversations.js",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "80bc8e81b0848b210773473ac22974b5263f925a",
+        "stagedBlob": "6c027bec4ea81ab4b5ff63db3a042b9178448469"
+      },
+      {
+        "path": "src/core/ChatPlacements.ts",
+        "added": 17,
+        "deleted": 6,
+        "baseBlob": "08da794cd7bd11605c11d11fde7060f55e852628",
+        "stagedBlob": "ee3fcb5a6c9d29051657cae0e4b2416e6cb9bb34"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "8f8750a0e0fe9966d251ed6d779836bfd572194b",
+        "stagedBlob": "c900ce29b423496582f461e6f568d1f9eba0e94c"
+      },
+      {
+        "path": "src/core/ConversationGraphQueuedIntent.ts",
+        "added": 67,
+        "deleted": 11,
+        "baseBlob": "252bccccfdd1f8d5d0b102b5fdd951989e0a7e51",
+        "stagedBlob": "b2d65c2c97cbe7915abff0443f86646437b891cd"
+      },
+      {
+        "path": "src/core/CreationPlacementSnapshot.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "ee714ef9f54d34497673e700d87ae60358b3e7d9",
+        "stagedBlob": "f256735b0654ea405ab7c82fc799f122ce125664"
+      },
+      {
+        "path": "src/core/ownerTreeProjectMembership.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "82b1df6b965c46e1967a141bf64343e87f662695",
+        "stagedBlob": "323debe780aee40910e26edd9a2ba4306abcd60b"
+      },
+      {
+        "path": "src/core/workFrontDoorsGraph.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": "4b4a39039292efaf4196de77670209c19fa3bd5c",
+        "stagedBlob": "6ea4b444fe92c5b35a56ce5bbcfa29c1f7f68bfb"
+      },
+      {
+        "path": "src/data/awareness/chat-placements.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "97ba372d43cfb04d7278c39d0bfb6cbea39d8af1",
+        "stagedBlob": "4035ac6f985d22230c50e761f2b9f39213d0f8d3"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 27,
+        "deleted": 5,
+        "baseBlob": "09e15353868cbd25888990a6a2279b959eb7b37b",
+        "stagedBlob": "aad20d0ede8824b35f47d90a2727a125e04c1c62"
+      },
+      {
+        "path": "src/server/ConversationGraphDefaultSurface.ts",
+        "added": 20,
+        "deleted": 4,
+        "baseBlob": "01ec484efa0432a9408dc2462785c18a3c17a597",
+        "stagedBlob": "f79861571aaa42c9acaeb27ae38857d9512663d8"
+      },
+      {
+        "path": "src/server/ConversationGraphOwnerChanges.ts",
+        "added": 35,
+        "deleted": 7,
+        "baseBlob": "4035b10af2d147be4feae6dbe138decbab536093",
+        "stagedBlob": "763777de32dc276a9d542168c6cd8d6e2565a799"
+      },
+      {
+        "path": "src/server/ConversationGraphSurface.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "98c70989677c1aea7a159cf592d85658b96ab008",
+        "stagedBlob": "5c1882c0c8588bd43da08c3bf15121441f27117f"
+      },
+      {
+        "path": "src/server/chatMovePlaces.ts",
+        "added": 138,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8b6f61b3f105d8fea69274a29f8b9b33dd12b097"
+      },
+      {
+        "path": "src/server/conversationGraphRoutes.ts",
+        "added": 14,
+        "deleted": 4,
+        "baseBlob": "c3f510d43cf6fab26fcae0b3fe75d08d325cd554",
+        "stagedBlob": "971cbf315e87c61c568c647d00e67383895ae403"
+      }
+    ]
+  }
+}

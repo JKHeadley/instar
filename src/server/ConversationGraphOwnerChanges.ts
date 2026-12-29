@@ -17,10 +17,11 @@ import type {ScopeVerifier} from '../core/ScopeVerifier.js';
 import type {GraphViewer} from '../core/conversationGraphRead.js';
 import type {ConversationGraphReplicationRuntime} from './ConversationGraphReplicationRuntime.js';
 import type {ConversationGraphReplicationRecord} from '../core/ConversationGraphReplication.js';
-import type {GraphLocalOwnerIntent,GraphQueuedIntentView,GraphQueuedRefusal} from '../core/ConversationGraphQueuedIntent.js';
+import {GraphEarlierMovePending,type ConversationGraphQueuedIntentSpool,type GraphLocalOwnerIntent,type GraphQueuedIntentView,type GraphQueuedRefusal} from '../core/ConversationGraphQueuedIntent.js';
 import type {GraphCommitOutcome} from '../core/ConversationGraphCommitCoordinator.js';
 import {hasSeparateGraphPendingCopy,graphPendingMemberCopy} from '../core/ConversationGraphPendingCustody.js';
 import {graphCustodyScope} from '../core/GraphCustodyProfile.js';
+import type {ChatMovePlaces} from './chatMovePlaces.js';
 import type {GraphQueuedOwnerAdmission,GraphQueuedOwnerResolution} from './ConversationGraphOwnerAdmission.js';
 import {parseGraphOwnerChange,type GraphOwnerChange} from '../core/ConversationGraphOwnerIntent.js';
 export {parseGraphOwnerChange,type GraphOwnerChange} from '../core/ConversationGraphOwnerIntent.js';
@@ -40,9 +41,21 @@ export interface GraphOwnerChangeDeps {
  resolveQueuedOwner?(intent:GraphLocalOwnerIntent):Promise<GraphQueuedOwnerResolution>;
  /** The owner's saved move or its cancel, for the Chief of Staff tree, which every list reads also while the graph waits. */
  ownerPlaced?:OwnerPlaced;
+ /** The places the Chief of Staff tree offers while the shared graph is not ready. */
+ chatPlaces?:ChatMovePlaces;
 }
 /** `key` is the id of the very change the owner made; `change` is null when he took it back or it was refused. Never throws; false when the tree still says otherwise. */
 export type OwnerPlaced=(key:string,change:GraphOwnerChange|null,madeAt:string)=>Promise<boolean>;
+/** The answer to a second move while the first is already on its way: nothing was saved. */
+export function earlierMovePending(error:unknown):{status:409;body:Record<string,unknown>}|null{
+ return error instanceof GraphEarlierMovePending?{status:409,body:{code:'subject-change-pending',operationKey:error.operationKey,requestState:'not-recorded'}}:null;
+}
+/** Take a change back out of the tree, and first the earlier choices it replaced: none of them may come back with it. */
+export async function takeBackPlaced(ownerPlaced:OwnerPlaced|undefined,queue:Pick<ConversationGraphQueuedIntentSpool,'replacedBy'>,key:string):Promise<boolean>{
+ if(!ownerPlaced)return true;
+ for(const each of [...await queue.replacedBy(key),key])if(!await ownerPlaced(each,null,''))return false;
+ return true;
+}
 const equal=(a:string[],b:string[])=>canonicalHash([...a].sort())===canonicalHash([...b].sort());
 const failure=(status:number,code:string,extra:Record<string,unknown>={}):GraphChangeReply=>({status,body:{code,...extra}});
 /**
@@ -61,7 +74,7 @@ export function ownerObservedHeads(heads:string[],observed:string[],events:Graph
 export class ConversationGraphOwnerChanges {
  constructor(private readonly options:GraphOwnerChangeDeps){
   if(options.resolveQueuedOwner)options.runtime.setQueuedOwnerIntentPromoter((intent,token)=>this.promoteLocal(intent,token),
-   async key=>{if(await options.ownerPlaced?.(key,null,'')===false)throw new Error('graph-queued-refusal-not-shown');});
+   async key=>{if(!await takeBackPlaced(options.ownerPlaced,options.runtime.intake.ownerQueue,key))throw new Error('graph-queued-refusal-not-shown');});
  }
  private async promoteLocal(intent:GraphLocalOwnerIntent,token:symbol):Promise<GraphCommitOutcome|{refused:GraphQueuedRefusal}>{
   const resolve=async()=>{
@@ -87,7 +100,7 @@ export class ConversationGraphOwnerChanges {
    eventId:actual.packet.eventId,waitingMachineIds:this.options.runtime.source.status(actual.packet.eventId).missingMembers,
    phase:committed?'committed':saved?'witnessed':'local'};
  }
- private queuedReply(view:GraphQueuedIntentView,owner:GraphViewer):GraphChangeReply{
+ private queuedReply(view:GraphQueuedIntentView,owner:GraphViewer,stands=this.options.chatPlaces?.standing()):GraphChangeReply{
   if(!view.visibleTo(ref=>owner.mayView(ref)))return failure(404,'not-found');
   const privateMayServe=view.change?()=>view.mayServeDetails()&&view.visibleTo(ref=>owner.mayView(ref)):undefined;
   if(view.state==='promoted'){
@@ -110,7 +123,7 @@ export class ConversationGraphOwnerChanges {
    cancelEligible:view.cancelEligible,sync:{state:'unavailable'},
    waitingMachines:this.options.membership().members.filter(row=>row.machineId!==view.recordedMachineId).map(row=>this.machine(row.machineId)),
    details:view.details,...(view.change?{localIntent:{v:1,change:view.change,...(view.createdEffort?{createdEffort:view.createdEffort}:{})}}:{}),
-   ...(view.refusalCode?{reason:view.refusalCode}:{}),...(view.state==='recorded-local'?this.writerBlock():{})}};
+   ...(view.refusalCode?{reason:view.refusalCode}:{}),...(view.state==='recorded-local'?{...this.writerBlock(),...(stands?.(view.change)?{shownInProjects:true}:{})}:{})}};
  }
  /** Priority local suppression works on followers and during witness outage.
   * The response deliberately does not certify fleet or backup erasure. */
@@ -220,7 +233,18 @@ export class ConversationGraphOwnerChanges {
   }
   return true;
  }
+ /** The page of a chat comes from the shared graph or from the tree; the check and the save must ask the same one.
+  * Between two readiness passes the graph is not ready to write, but its pages are still its own. */
+ private graphServesReads():boolean{
+  try{this.options.runtime.readView();return true;}catch{return false;} // @silent-fallback-ok: false is the answer; the routes report the same as conversation-graph-pending
+ }
+ /** While the shared graph cannot show a chat, the Chief of Staff tree checks its move. */
  preview(req:Request,surface:'dashboard'|'mobile',raw:unknown):GraphChangeReply{
+  const answer=this.graphPreview(req,surface,raw);if(answer.status!==503||!this.options.chatPlaces||this.graphServesReads())return answer;
+  const owner=this.options.resolveViewer(req,surface),change=parseGraphOwnerChange(raw);
+  return owner&&change?.kind==='set-primary-placement'?this.options.chatPlaces.preview(owner,change)??answer:answer;
+ }
+ private graphPreview(req:Request,surface:'dashboard'|'mobile',raw:unknown):GraphChangeReply{
   const owner=this.options.resolveViewer(req,surface);if(!owner)return failure(403,'hierarchy-owner-only');
   const change=parseGraphOwnerChange(raw);if(change?.kind!=='set-primary-placement')return failure(400,'invalid-change');
   try{
@@ -250,6 +274,9 @@ export class ConversationGraphOwnerChanges {
    try{
     const key=this.key(viewer.principalKey,requestId),admission=this.options.captureOwnerIntent(req,surface,key);
     if(!admission)return failure(403,'hierarchy-owner-only');
+    if(this.options.chatPlaces&&!this.options.runtime.isReady()&&!this.graphServesReads()&&!await this.options.runtime.localOwnerIntent(key,viewer.principalKey)){
+     const refused=this.options.chatPlaces.refusal(viewer,change);if(refused)return refused;
+    }
     let headerId=change.kind==='set-effort-title'?this.options.runtime.erasureHeaderId(change.effort):null;
     if(change.kind==='set-effort-title'&&!headerId){
      const local=await this.options.runtime.localOwnerIntents(viewer.principalKey);
@@ -262,7 +289,8 @@ export class ConversationGraphOwnerChanges {
      grantVersion:canonicalHash(admission),admission,surface,change,...(headerId?{headerId}:{})},isCurrent);
     let current=this.options.resolveViewer(req,surface);
     if(!current||current.principalKey!==viewer.principalKey||current.grantVersion!==viewer.grantVersion)return failure(403,'hierarchy-owner-only');
-    if(await this.options.runtime.refreshReadiness()){
+    // The move is saved here by now. A graph that is stopped for the moment answers like one that is not ready.
+    if(await this.options.runtime.refreshReadiness().catch(()=>false)){ // @silent-fallback-ok: a durably recorded local intent stays pending; its exact status is returned below
      try{await this.options.runtime.promoteQueuedOwnerIntent(key,viewer.principalKey,(intent,token)=>this.promoteLocal(intent,token));}
      catch(error){/* @silent-fallback-ok: a durably recorded local intent stays pending when shared promotion is unavailable; its exact status is returned below */this.options.runtime.noteQueuedPromotionFailure(error);}
      queued=await this.options.runtime.localOwnerIntent(key,viewer.principalKey)??queued;
@@ -271,7 +299,7 @@ export class ConversationGraphOwnerChanges {
     if(!current||current.principalKey!==viewer.principalKey||current.grantVersion!==viewer.grantVersion)return failure(403,'hierarchy-owner-only');
     const may=current;if((queued.state==='recorded-local'||queued.state==='promoted')&&queued.visibleTo(ref=>may.mayView(ref)))await this.options.ownerPlaced?.(key,change,queued.recordedAt);
     return this.queuedReply(queued,current);
-   }catch(error){const code=(error as Error).message;return code==='graph-queued-current-owner-required'?failure(403,'hierarchy-owner-only')
+   }catch(error){const earlier=earlierMovePending(error);if(earlier)return earlier;const code=(error as Error).message;return code==='graph-queued-current-owner-required'?failure(403,'hierarchy-owner-only')
     :code==='graph-queued-idempotency-conflict'?failure(409,'idempotency-conflict'):failure(503,'conversation-graph-unavailable');}
   }
   try{
@@ -465,7 +493,7 @@ export class ConversationGraphOwnerChanges {
    try{
     const canceled=await this.options.runtime.cancelLocalOwnerIntent(operationKey.slice('queued:'.length),owner.principalKey,isCurrent);
     // Canceled for good, but still shown: he hears that it did not work, and the same tap again finishes it.
-    if(canceled.state==='canceled-local'&&await this.options.ownerPlaced?.(canceled.idempotencyKey,null,canceled.recordedAt)===false)return failure(503,'conversation-graph-unavailable');
+    if(canceled.state==='canceled-local'&&!await takeBackPlaced(this.options.ownerPlaced,this.options.runtime.intake.ownerQueue,canceled.idempotencyKey))return failure(503,'conversation-graph-unavailable');
     if(!isCurrent())return failure(403,'hierarchy-owner-only');
     return this.queuedReply(canceled,owner);
    }catch(error){return (error as Error).message==='graph-queued-already-admitted'?failure(409,'cancel-unavailable'):failure(503,'conversation-graph-unavailable');}

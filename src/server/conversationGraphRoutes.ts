@@ -24,6 +24,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { decodeRouteRef } from '../core/conversationGraph.js';
 import type { ConversationGraphReadModel, GraphViewer, ReadResult, TreeProject } from '../core/conversationGraphRead.js';
+import type { ChatMovePlaces } from './chatMovePlaces.js';
 
 export interface ConversationGraphRouteDeps {
   model: ConversationGraphReadModel;
@@ -34,6 +35,8 @@ export interface ConversationGraphRouteDeps {
    * throwing, means the tree says `projects: 'unknown'` and labels nothing.
    */
   projects?: () => TreeProject[];
+  /** What the Chief of Staff tree can say about a chat while the graph is not ready. */
+  chatPlaces?: ChatMovePlaces;
 }
 
 function send(res: Response, r: ReadResult): void {
@@ -51,6 +54,11 @@ function param(v: unknown, max: number): string | null | typeof INVALID_QUERY {
   return typeof v === 'string' && v.length <= max ? v : INVALID_QUERY;
 }
 
+/** The graph's own answer, unless it is not ready and the tree has one. */
+function unlessPending(r: ReadResult, fromTree: () => ReadResult | null | undefined): ReadResult {
+  return r.status === 503 && r.body.code === 'conversation-graph-pending' ? fromTree() ?? r : r;
+}
+
 export function createConversationGraphRouter(deps: ConversationGraphRouteDeps): Router {
   const router = Router();
   const authorizedSend = (req: Request, res: Response, surface: 'dashboard' | 'mobile', viewer: GraphViewer, result: ReadResult) => {
@@ -64,6 +72,8 @@ export function createConversationGraphRouter(deps: ConversationGraphRouteDeps):
     }
     send(res, result);
   };
+
+  const refOf = (param: string) => decodeRouteRef(param) ?? deps.chatPlaces?.refOf(param) ?? null;
 
   for (const [prefix, surface] of [['/conversation-graph', 'dashboard'], ['/mobile/conversation-graph', 'mobile']] as const) {
     router.get(`${prefix}/roots`, (req: Request, res: Response) => {
@@ -81,23 +91,23 @@ export function createConversationGraphRouter(deps: ConversationGraphRouteDeps):
     router.get(`${prefix}/nodes/:ref`, (req: Request, res: Response) => {
       const viewer = deps.resolveViewer(req, surface);
       if (!viewer) return void res.status(403).json({ code: 'hierarchy-owner-only' });
-      const ref = decodeRouteRef(req.params.ref);
+      const ref = refOf(req.params.ref);
       if (!ref) return void res.status(404).json({ code: 'not-found' });
       const cursor = param(req.query.cursor, 2048);
       if (cursor === INVALID_QUERY) return void res.status(409).json({ code: 'cursor-stale', reason: 'cursor-invalid' });
-      authorizedSend(req, res, surface, viewer, deps.model.node(viewer, ref, { cursor }));
+      authorizedSend(req, res, surface, viewer, unlessPending(deps.model.node(viewer, ref, { cursor }), () => deps.chatPlaces?.node(viewer, ref, cursor)));
     });
 
     router.get(`${prefix}/nodes/:ref/destinations`, (req: Request, res: Response) => {
       const viewer = deps.resolveViewer(req, surface);
       if (!viewer) return void res.status(403).json({ code: 'hierarchy-owner-only' });
-      const ref = decodeRouteRef(req.params.ref);
+      const ref = refOf(req.params.ref);
       if (!ref) return void res.status(404).json({ code: 'not-found' });
       const q = param(req.query.q, 200);
       if (q === INVALID_QUERY) return void res.status(400).json({ code: 'invalid-query' });
       const cursor = param(req.query.cursor, 2048);
       if (cursor === INVALID_QUERY) return void res.status(409).json({ code: 'cursor-stale', reason: 'cursor-invalid' });
-      authorizedSend(req, res, surface, viewer, deps.model.destinations(viewer, ref, { q, cursor }));
+      authorizedSend(req, res, surface, viewer, unlessPending(deps.model.destinations(viewer, ref, { q, cursor }), () => deps.chatPlaces?.destinations(viewer, ref, q, cursor)));
     });
 
     router.get(`${prefix}/tree`, (req: Request, res: Response) => {

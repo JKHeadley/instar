@@ -120,6 +120,38 @@ export function activeRegistryTopics(rows: readonly RegistryProjectRow[], exclud
   return byTopic;
 }
 
+/**
+ * The projects registry's own word on which project belongs under which: the child's conversation → its parent's.
+ * Only where every open project of the child's conversation names one and the same other conversation, through a
+ * parent that is open itself. A missing or closed parent, two different ones, a parent in the same conversation and
+ * a circle give no entry. It says where the child's chat stands, never whose project it is.
+ */
+export function projectParentChats(rows: readonly RegistryProjectRow[]): Map<string, string> {
+  const open = rows.filter((r) => (r.kind ?? 'project') === 'project' && (r.status === 'active' || r.status === 'paused'));
+  const chatOf = new Map<string, number | null>();
+  // An id that stands twice names no single project.
+  for (const r of open) if (typeof r.id === 'string') chatOf.set(r.id, chatOf.has(r.id) ? null : registryTopicId(r.telegramTopicId));
+  const named = new Map<number, Set<number | null>>();
+  for (const r of open) {
+    const chat = registryTopicId(r.telegramTopicId);
+    if (chat === null) continue;
+    // The child too has to be one project with one chat: an id that stands twice leaves its chats where they are.
+    const known = typeof r.id === 'string' && chatOf.get(r.id) === chat;
+    const parent = known && typeof r.parentProjectId === 'string' ? chatOf.get(r.parentProjectId) ?? null : null;
+    (named.get(chat) ?? named.set(chat, new Set()).get(chat)!).add(parent === chat ? null : parent);
+  }
+  const parents = new Map<number, number>();
+  for (const [chat, of] of named) { const [parent] = of; if (of.size === 1 && parent != null) parents.set(chat, parent); }
+  const out = new Map<string, string>();
+  for (const [chat, parent] of parents) {
+    const seen = new Set([chat]);
+    let at: number | undefined = parent;
+    while (at !== undefined && !seen.has(at)) { seen.add(at); at = parents.get(at); }
+    if (at === undefined) out.set(`telegram:${chat}`, `telegram:${parent}`);
+  }
+  return out;
+}
+
 /** The `ref` of a registry link that says the record's conversation goes on under another project: "now-part-of:<project id>". */
 export const NOW_PART_OF = 'now-part-of:';
 /**

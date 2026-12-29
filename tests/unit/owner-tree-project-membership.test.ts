@@ -53,17 +53,19 @@ it('treats a projects-registry key as a project, with or without Chief of Staff 
   expect(ownerTreeProjectMembership(refs, { ...snapshot, complete: false }, new Set(['telegram:40']))).toBeNull();
 });
 
-it('lets a tracked project up the chain win over a registry project, and withholds what the tracked walk withholds', () => {
-  // 50 tracked; 51 registry under 50; 52 under 51. 60 registry with an unknown parent; 61 under 60.
-  const refs = [topic(50), topic(51), topic(52), topic(60), topic(61)];
+it('lets a tracked project up the chain win, and keeps a registry project under a hidden parent as its own, without a hint', () => {
+  // 50 tracked; 51 registry under 50; 52 under 51. 60 registry under a parent this reader does not see; 61 under 60; 62 no project, same parent.
+  const refs = [topic(50), topic(51), topic(52), topic(60), topic(61), topic(62)];
   const snapshot = { version: 'test', complete: true, confirmedProjects: new Set(['telegram:50']),
     parents: new Map<string, string | null>([['telegram:51', 'telegram:50'], ['telegram:52', 'telegram:51'],
-      ['telegram:60', 'telegram:99'], ['telegram:61', 'telegram:60']]) };
+      ['telegram:60', 'telegram:99'], ['telegram:61', 'telegram:60'], ['telegram:62', 'telegram:99']]) };
   const result = ownerTreeProjectMembership(refs, snapshot, new Set(['telegram:51', 'telegram:60']));
   expect(result?.get(nodeKey(topic(51)))).toEqual({ projectConversationKey: 'telegram:50', parentNodeKey: nodeKey(topic(50)) });
   expect(result?.get(nodeKey(topic(52)))).toEqual({ projectConversationKey: 'telegram:50', parentNodeKey: nodeKey(topic(51)) });
-  expect(result?.has(nodeKey(topic(60)))).toBe(false);
-  expect(result?.has(nodeKey(topic(61)))).toBe(false);
+  expect(result?.get(nodeKey(topic(60)))).toBe('telegram:60');
+  expect(result?.get(nodeKey(topic(61)))).toEqual({ projectConversationKey: 'telegram:60', parentNodeKey: nodeKey(topic(60)) });
+  expect(result?.has(nodeKey(topic(62)))).toBe(false);
+  expect(JSON.stringify([...result!])).not.toContain('99');
 });
 
 it('nests a registry project under the project its own ancestry reaches', () => {

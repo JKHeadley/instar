@@ -18,6 +18,7 @@ import {ConversationGraphOwnerGrantStore} from './ConversationGraphOwnerGrant.js
 import type {ConversationGraphOwnerPolicySnapshot} from '../core/ConversationGraphOwnerPolicy.js';
 import {createConversationGraphRouter} from './conversationGraphRoutes.js';
 import {mergeTreeProjects,registryTreeProjects,treeProjects} from '../core/workFrontDoorsGraph.js';
+import type {ChatMovePlaces} from './chatMovePlaces.js';
 import type {OwnerPlaced} from './ConversationGraphOwnerChanges.js';
 import {createConversationGraphChangeRouter} from './conversationGraphChangeRoutes.js';
 import {createConversationGraphHistoryRoutes,type ConversationGraphHistoryDeps} from './conversationGraphHistoryRoutes.js';
@@ -77,6 +78,8 @@ export function createConversationGraphSurface(options:{
  stateDir:string;agentId:string;runtime:ConversationGraphReplicationRuntime;
  readEnabled?:boolean;correctionsEnabled?:boolean;identity:MachineIdentityManager;
  ownerPlaced?:OwnerPlaced;
+ /** Where a chat can be moved while the graph is not ready (docs/specs/chief-of-staff-topic.md §1.4). Served only with owner corrections. */
+ chatPlaces?:ChatMovePlaces;
  scope:ScopeVerifier|null;telegramChatId:string;pairing:MobilePairingService|null;
  verifyDashboardOwner(token:string|undefined):boolean;
  dashboardLook?(req:Request):{token:string;isCurrent():boolean}|null;
@@ -117,7 +120,7 @@ export function createConversationGraphSurface(options:{
  const projects=suggestedProjects||registryProjects?()=>mergeTreeProjects<import('../core/conversationGraphRead.js').TreeProject>(
   suggestedProjects?treeProjects(suggestedProjects()):[],
   registryProjects?registryTreeProjects(registryProjects(),options.telegramChatId??'',options.chiefOfStaffTopicId?.()??null):[]):undefined;
- router.use(createConversationGraphRouter({model,resolveViewer,...(projects?{projects}:{})}));
+ router.use(createConversationGraphRouter({model,resolveViewer,...(corrections&&options.chatPlaces?{chatPlaces:options.chatPlaces}:{}),...(projects?{projects}:{})}));
  if(options.history)router.use(createConversationGraphHistoryRoutes({...options.history,
   // The same private-serving gate as the owner's read view that showed this conversation (readView), not
   // the 60 s write-readiness proof: history is a read (conversation-graph-suggestions follow-up, 2026-11-17).
@@ -144,7 +147,7 @@ export function createConversationGraphSurface(options:{
    hasConversation:ref=>runtime.inventory().conversations.some(row=>nodeKey(row.ref)===nodeKey(ref)),
    isRootConversation:ref=>model.isRootConversation(ref),
    headerVersion:headerId=>{custody.synchronize();return custody.get(headerId);},
-   ...(options.ownerPlaced?{ownerPlaced:options.ownerPlaced}:{}),
+   ...(options.ownerPlaced?{ownerPlaced:options.ownerPlaced}:{}),...(options.chatPlaces?{chatPlaces:options.chatPlaces}:{}),
    ...(ownerAdmission?{captureOwnerIntent:ownerAdmission.capture,resolveQueuedOwner:ownerAdmission.resolve}:{})});
   router.use(createConversationGraphChangeRouter({changes,resolveViewer}));
   if(options.suggestions)router.use(createConversationGraphSuggestionRouter({model,resolveViewer,changes,

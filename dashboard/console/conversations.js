@@ -3,8 +3,9 @@
 // UI is a projection consumer: no inferred grouping, routing, or decision state.
 import { el, pageHead, setKids, note, askPin, cardProofHeaders, forgetCardProof, operatorSession, forgetOperatorSession, arrivalScrollPosition } from './ui.js';
 import { signInToLook } from './owner-send.js';
-import { listModel, nodeModel, pageQuery, graphHistoryRoute, historyModel, encodeNodeRef, localOnlyEnvelope, localOnlyWords, projectForEffort } from './conversations-model.js';
+import { listModel, nodeModel, pageQuery, graphHistoryRoute, historyModel, encodeNodeRef, localOnlyEnvelope, localOnlyWords, projectForEffort, graphConversationKey } from './conversations-model.js';
 import { trackedProjects, projectHref } from './chats-model.js';
+import { conversationHref } from './projects-model.js';
 import { mountPending } from './conversation-pending.js';
 import { correctionControls } from './conversation-corrections.js';
 import { effortActionControls } from './conversation-effort-actions.js';
@@ -270,7 +271,8 @@ export async function renderConversations(main, ctx) {
           read: path => read(path, controller.signal), current, unlock: () => unlock(main, retry) });
       }
     }
-    if (node.kind === 'conversation' && !node.openUrl && !node.source) body.append(note('The original conversation is not available here yet.'));
+    if (model.fromTree) body.append(nav('Open in Chats', conversationHref(graphConversationKey(node.ref))));
+    else if (node.kind === 'conversation' && !node.openUrl && !node.source) body.append(note('The original conversation is not available here yet.'));
     if (model.children.length || model.nextCursor) {
       const children = [...model.children];
       const seen = new Set(children.map((item) => item.key));
@@ -329,6 +331,8 @@ export async function renderConversations(main, ctx) {
         }))));
     }
     const details = el('details', { class: 'conversation-details' }, el('summary', { text: 'More' }));
+    // "Move" in a chat names the chat by its key: the way to move it stands open.
+    details.open = /^(telegram|app):/.test(state.ref);
     const role = new Map([['effort', project ? 'Project' : project === false ? 'Group' : null], ['front-door', 'Front door'], ['worker', 'Worker conversation'], ['unassigned', 'Unassigned conversation']]).get(node.role);
     if (role) details.append(el('p', { class: 'need-sub', text: role }));
     if (node.openUrl) {

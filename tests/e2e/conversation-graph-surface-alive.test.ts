@@ -18,6 +18,9 @@ import {SafeFsExecutor} from '../../src/core/SafeFsExecutor.js';
 import {ConversationGraphDefault} from '../../src/server/ConversationGraphDefault.js';
 import {StateManager} from '../../src/core/StateManager.js';
 import {InitiativeTracker} from '../../src/core/InitiativeTracker.js';
+import {IdentityStore} from '../../src/core/IdentityStore.js';
+import {ChiefOfStaffLoop,CHIEF_OF_STAFF_LOOP_DEFAULTS} from '../../src/core/ChiefOfStaffLoop.js';
+import type {UnionEntry} from '../../src/core/ChiefOfStaffStore.js';
 import type {InstarConfig} from '../../src/core/types.js';
 import {canonicalString} from '../../src/core/MobileDeviceKeys.js';
 import {encodeRouteRef} from '../../src/core/conversationGraph.js';
@@ -73,6 +76,50 @@ describe('Conversations production AgentServer composition',()=>{
   }finally{
    ensureTrace.mockRestore();await server.stop();await manager.close();lock.release();
    SafeFsExecutor.safeRmSync(stateDir,{recursive:true,force:true,operation:'graph-default-agent-alive-cleanup'});
+  }
+ });
+ it('lets the owner move a chat under a project from the running server while the second machine keeps the graph closed',async()=>{
+  const stateDir=fs.mkdtempSync(path.join(os.tmpdir(),'graph-move-alive-')),otherDir=fs.mkdtempSync(path.join(os.tmpdir(),'graph-move-other-'));
+  const identity=new MachineIdentityManager(stateDir),other=new MachineIdentityManager(otherDir);await identity.generateIdentity();await other.generateIdentity();
+  new IdentityStore({stateDir}).apply({identity:other.loadIdentity(),scope:'remote',actor:'pairing-trust',path:'pair'});identity.registerMachine(other.loadIdentity(),'standby');
+  const lock=new SingleInstanceLock({stateDir});expect((await lock.acquire()).acquired).toBe(true);
+  const manager=new ConversationGraphDefault({stateDir,agentId:'echo',instanceLock:lock,telegramChatId:'-1001',secrets:new SecretStore({stateDir,forceFileKey:true})});
+  const config={projectName:'echo',projectDir:stateDir,stateDir,port:0,authToken:'move-alive-token',dashboardPin:'654321',developmentAgent:true,
+   sessions:{claudePath:'/usr/bin/echo',maxSessions:1,defaultMaxDurationMinutes:30,protectedSessions:[],monitorIntervalMs:5000},
+   scheduler:{enabled:false,jobsFile:'',maxParallelJobs:1},messaging:[{type:'telegram',enabled:true,config:{chatId:'-1001'}}],updates:{},threadline:{ownerName:'Owner'},
+   secrets:{forceFileKey:true},mobilePairing:{multiRoute:{enabled:false}},tunnel:{enabled:true,type:'named',token:'x',hostname:HOST},
+   multiMachine:{enabled:false,conversationGraph:{readEnabled:true,correctionsEnabled:true}},
+  } as unknown as InstarConfig;
+  fs.writeFileSync(path.join(stateDir,'config.json'),JSON.stringify(config));
+  const records:UnionEntry[]=[];let tick=Date.now();
+  const loop=new ChiefOfStaffLoop({now:()=>Date.now(),machineId:'m_a',enabled:()=>true,holdsLease:()=>true,config:()=>CHIEF_OF_STAFF_LOOP_DEFAULTS,
+   journal:{emit:(recordKey,build)=>{const hlc={physical:++tick,logical:0,node:'m_a'},data=build(hlc,'m_a');if(!data)return{outcome:'refused'};records.push({data:{...data,recordKey,hlc},origin:'m_a'});return{outcome:'emitted'};},loadUnion:()=>records,loadUnionComplete:()=>records},
+   verifyRenewal:()=>true,gather:async()=>{throw new Error('not exercised here');},judge:async()=>null,
+   protocol:{claim:async()=>({outcome:'rejected',reason:'e2e'}),standDown:()=>false,settleOpenIntent:async()=>undefined,operatorLeaseLive:()=>false} as never,
+   mirrorInitiativeStatus:()=>{},sendNote:async()=>{},sendImmediate:async()=>{},statusUrl:()=>'http://localhost/chief-of-staff',localHour:()=>8});
+  const tracker=new InitiativeTracker(stateDir);
+  await tracker.create({id:'garden',title:'Garden plan',kind:'project',description:'Fixture',phases:[{id:'first',name:'First'}],telegramTopicId:'42'});
+  const server=new AgentServer({config,sessionManager:createMockSessionManager(),state:new StateManager(stateDir),initiativeTracker:tracker,chiefOfStaffLoop:loop,
+   telegram:{getAllTopicMappings:()=>[{topicId:21,topicName:'Seed list'},{topicId:42,topicName:'Garden'},{topicId:44,topicName:'Garage'}],getTopicHistory:()=>[]} as never,
+   coordinator:{enabled:false,managers:{identityManager:identity}} as never,conversationGraphDefault:manager,
+   tunnel:{lifecycleState:{lastState:'active',activeProvider:'cloudflare-named'},url:`https://${HOST}`,on:()=>undefined} as never});
+  try{
+   const app=server.getApp(),unlocked=await request(app).post('/dashboard/unlock').send({pin:'654321'});
+   const agent=(test:request.Test)=>test.set('Authorization','Bearer move-alive-token').set('X-Instar-AgentId','echo'),owner=(test:request.Test)=>agent(test).set('X-Instar-Operator-Session',unlocked.body.operatorSessionToken);
+   const node='/conversation-graph/nodes/telegram:21',chat={kind:'conversation',platform:'telegram',chatId:'-1001',topicId:21};
+   expect((await owner(request(app).get('/conversation-graph/roots'))).body.code).toBe('conversation-graph-pending');
+   expect((await agent(request(app).get(node))).status).toBe(403);
+   const places=await owner(request(app).get(`${node}/destinations`));
+   expect(places.status,JSON.stringify(places.body)).toBe(200);expect(places.body.items.map((item:{title:string})=>item.title)).toEqual(['Garden']);
+   const change={kind:'set-primary-placement',subject:chat,parent:places.body.items[0].ref,replacesPlacementEventIds:[]};
+   expect((await owner(request(app).post('/conversation-graph/preview')).send(change)).body.eligible).toBe(true);
+   const saved=await owner(request(app).post('/conversation-graph/changes')).send({requestId:'owner-moves-seed-list',change});
+   expect([saved.status,saved.body.state,saved.body.shownInProjects]).toEqual([202,'recorded-local',true]);
+   expect(loop.tree().get('telegram:21')?.parentConversationKey).toBe('telegram:42');
+   expect((await owner(request(app).get(node))).body).toMatchObject({node:{title:'Seed list'},path:[{title:'Garden'}],correction:{moveEligible:true}});
+  }finally{
+   await server.stop();await manager.close();lock.release();
+   for(const directory of [stateDir,otherDir])SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'graph-move-alive-cleanup'});
   }
  });
  it('uses actual PIN owner proof and device signature for a certified read and change',async()=>{

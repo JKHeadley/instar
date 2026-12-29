@@ -15,11 +15,11 @@ export function correctionControls({ node, correction, send, current, unlock, re
     let observedCorrection=correction;
     const active = () => open && current() && Boolean(operatorSession());
     const status = el('p', { class: 'need-sub', role: 'status', 'aria-live': 'polite' });
-    const choices = el('div', { class: 'conversation-list' });
+    const choices = el('div', { class: 'conversation-list conversation-choices' });
     const search = el('input', { type: 'search', class: 'reason-input', placeholder: 'Find a destination', 'aria-label': 'Find a destination' });
     search.disabled = true;
     const preview = el('div');
-    const actions = el('div');
+    const actions = el('div', { class: 'conversation-choices' });
     const more = el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Show more destinations', hidden: true });
     let lockCheck;
     const onLock=()=>{if(open){closeSheet();unlock();}};
@@ -59,7 +59,8 @@ export function correctionControls({ node, correction, send, current, unlock, re
       }
       if (result.status === 409 || absenceCertified) {
         if (absenceCertified && !frozen.witnessed && !frozen.recorded) forget(node.key,frozen?.body.requestId);
-        status.textContent = result.status === 409 ? 'The placement changed elsewhere. Refresh before choosing again.'
+        status.textContent = data.code === 'subject-change-pending' ? 'An earlier move of this conversation is still on its way. Nothing was saved now. Choose again once it is through.'
+          : result.status === 409 ? 'The placement changed elsewhere. Refresh before choosing again.'
           : 'This change was not accepted. Refresh before choosing again.';
         actions.append(el('button', { type: 'button', class: 'btn-primary btn-inline', text: 'Refresh', onclick: done }));
         return;
@@ -73,11 +74,25 @@ export function correctionControls({ node, correction, send, current, unlock, re
       if (data.cancelEligible===true && operationKey) actions.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Cancel change', onclick: async () => {
         await handle(await send(`/conversation-graph/changes/${encodeURIComponent(operationKey)}/cancel`, {}));
       } }));
+      // A move that only waits here can be replaced: the next one the owner confirms takes its place.
+      if (data.state==='recorded-local' && data.cancelEligible===true && data.localIntent?.change?.kind==='set-primary-placement') actions.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Choose another place', onclick: chooseAgain }));
       if ((result.status === 404 || result.status === 0) && frozen.path && !frozen.witnessed && !frozen.recorded) actions.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Retry same request', onclick: submit }));
       if(!frozen.witnessed&&!frozen.recorded&&(result.status===404||result.status===0))actions.append(el('button',{type:'button',class:'btn-quiet btn-inline',text:'Dismiss notice and refresh',onclick:()=>{
         try{dismiss(node.key,frozen.body.requestId);}catch{status.textContent='Request tracking is unavailable. The earlier identity was retained.';return;}
         done();
       }}));
+    };
+    const chooseAgain = async () => {
+      setKids(actions); status.textContent = 'Checking this conversation…';
+      const fresh = await send(`/conversation-graph/nodes/${encodeURIComponent(node.key)}`);
+      if (!active()) return;
+      if (fresh.needsUnlock) { closeSheet(); unlock(); return; }
+      const model = fresh.ok ? nodeModel(fresh.data) : null;
+      if (!model?.ok || model.node.key !== node.key || !model.correction?.moveEligible) { status.textContent = 'This conversation cannot be moved right now. The saved move stays as it is.'; return; }
+      observedCorrection = model.correction; node = model.node;
+      forget(node.key, frozen?.body.requestId); frozen = null; restoredForNewWrite = true; search.disabled = more.disabled = false;
+      status.textContent = 'The place you confirm now replaces the move that waits.';
+      await load(false);
     };
     const submit = async () => {
       if (!active() || !frozen?.path) return;
@@ -114,7 +129,7 @@ export function correctionControls({ node, correction, send, current, unlock, re
       if (result.needsUnlock) { closeSheet(); unlock(); return; }
       const model = result.ok ? listModel(result.data, 'all') : null;
       if (!model?.ok) { status.textContent = 'Destinations could not be loaded. Close and try again.'; return; }
-      for (const item of model.items) choices.append(el('button', { type: 'button', class: 'conversation-row', text: item.title, onclick: () => choose(item) }));
+      for (const item of model.items) choices.append(el('button', { type: 'button', class: 'btn-quiet btn-inline conversation-row', text: item.title, onclick: () => choose(item) }));
       cursor = model.nextCursor; more.hidden = !cursor;
     };
     search.addEventListener('change', () => { if (!frozen) load(false); });
