@@ -11,7 +11,7 @@ import {
   ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, clampMomentumPacing, checkStateConfigFor, progressEvidenceIds, MOMENTUM_PACING_DEFAULTS,
   type ChiefOfStaffLoopDeps, type EvidenceBundle, type JudgeOutput, type MomentumFacetInput,
 } from '../../src/core/ChiefOfStaffLoop.js';
-
+import { readListMomentum } from '../../src/server/projectListMomentum.js';
 import { chiefOfStaffNeedRows } from '../../dashboard/console/needs-model.js';
 const inspections = (w: World) => w.j.entries.filter(e => e.data.recordType === 'project-inspection').map(e => e.data);
 const CK = 'telegram:141014';
@@ -108,6 +108,33 @@ describe('checkStateConfigFor: the one CheckStateConfig builder (§7)', () => {
   it('the cadence is floored at the minimum and falls back to the default', () => {
     expect(checkStateConfigFor(cfg, undefined, CK, null).checkCadenceHours).toBe(cfg.defaultCadenceHours);
     expect(checkStateConfigFor(clampLoopConfig({ minCadenceHours: 6 }), { checkCadenceHours: 2 }, CK, null).checkCadenceHours).toBe(6);
+  });
+});
+
+describe('a round over all projects', () => {
+  it('reads the progress journal as often for eight projects as for two when none of them is due', async () => {
+    const readsOf = async (projects: number) => {
+      const w = world({ judge: { verdict: 'moving', citedIds: ['run'], reason: 'steady' } }); let reads = 0; let synced = 0;
+      const journal = () => { reads++; return { complete: true, entries: [] }; };
+      bind(w);
+      for (let i = 1; i < projects; i++) {
+        w.j.emit('m_a')(`binding:telegram:${900 + i}`, buildBindingPut({ conversationKey: `telegram:${900 + i}`, goal: `Sample ${i}`, checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'Done' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: iso(T0 - H) } as never));
+      }
+      expect([...foldBindingState(w.j.entries).values()].filter((b) => b.confirmed)).toHaveLength(projects);
+      const l = loop(w, {
+        momentumPacing: () => { readListMomentum(journal as never); return {}; },
+        waitCards: { sync: () => { synced++; } } as unknown as ChiefOfStaffLoopDeps['waitCards'],
+      });
+      await l.tick(); // the first round checks them
+      w.now += 60_000; reads = 0; synced = 0; const judged = w.judgeCalls;
+      await l.tick();
+      expect(w.judgeCalls).toBe(judged);
+      expect(synced).toBeGreaterThan(0);
+      return reads;
+    };
+    const two = await readsOf(2);
+    expect(two).toBeGreaterThan(0);
+    expect(await readsOf(8)).toBe(two);
   });
 });
 

@@ -32,6 +32,7 @@ import { FRESH_FOR_WAKE_MS } from './MomentumCaptureService.js';
 import { opensTelegramConversation } from './messageLinks.js';
 import { findGraduation, measureGraduation, type GraduationRecord } from './ChiefOfStaffGraduation.js';
 import crypto from 'node:crypto';
+import { createListReads } from '../server/projectListMomentum.js';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
@@ -902,6 +903,12 @@ export class ChiefOfStaffLoop {
     catch { return 'unknown'; } // @silent-fallback-ok: unknown enrollment withholds restart
   }
 
+  /** The pacing of many projects from one read of the progress journal. For one answer only: the next one reads again. */
+  private pacingOnce(): (conversationKey: string) => MomentumEnrollment {
+    const reads = createListReads();
+    return (key) => reads.run(() => this.momentumEnrollment(key));
+  }
+
   private stateCfg(cfg: ChiefOfStaffLoopConfig, project: { checkCadenceHours?: number; binding?: BindingState } | null | undefined, conversationKey: string, enrollment = this.momentumEnrollment(conversationKey)): CheckStateConfig {
     const state = checkStateConfigFor(cfg, project, conversationKey, typeof enrollment === 'string' ? null : enrollment);
     if (project?.binding && !mayRestart(project.binding, cfg.restartProjects)) state.stalledRetries = false;
@@ -1379,7 +1386,7 @@ export class ChiefOfStaffLoop {
   /** §5: one row per bound project (no evidence text; titles are the owner's). With `only`, that project's row alone:
    *  each row reads Project Momentum's whole journal, so a question about one project must not build them all. */
   projectsSummary(only?: string): ProjectSummaryRow[] {
-    try { return this.summarizeProjects(this.d.journal.loadUnion(), undefined, only); }
+    try { return this.summarizeProjects(this.d.journal.loadUnion(), this.pacingOnce(), only); }
     catch { /* @silent-fallback-ok: an unreadable legacy union shows no projects. */ return []; }
   }
 
@@ -1387,7 +1394,7 @@ export class ChiefOfStaffLoop {
   projectsSummaryComplete(): ProjectSummaryRow[] | null {
     try {
       const union = this.d.journal.loadUnionCompleteReadOnly?.();
-      return union ? this.summarizeProjects(union) : null;
+      return union ? this.summarizeProjects(union, this.pacingOnce()) : null;
     } catch { /* @silent-fallback-ok: the coverage view reports unavailable. */ return null; }
   }
 
@@ -1452,13 +1459,14 @@ export class ChiefOfStaffLoop {
       if (!prev || at > prev.at) into.set(d.conversationKey, { at, note: d.note, verdict: d.recordType === 'project-inspection' && e.data.verdict === 'waiting-on-user' ? 'unknown' : String(e.data.verdict ?? '') });
     }
     const shared = projectCheckFolds(union); // once for all projects, as in summarizeProjects
+    const pacing = this.pacingOnce();
     return boundProjects(union).map((p) => {
       const cadenceHours = Math.max(cfg.minCadenceHours, p.checkCadenceHours || cfg.defaultCadenceHours);
       const ev = evidenceChange(checksBy.get(p.conversationKey) ?? []);
       const may = mayRestart(p.binding, cfg.restartProjects);
       const messageAt = this.safe(() => this.d.lastMessageAt?.(p.conversationKey) ?? null, null);
       // The same per-project jitter tick() uses, so the shown next check is the real one (work-door-project-rows §3.1.4).
-      const st = foldProjectCheckState(union, p.conversationKey, { ...this.stateCfg(cfg, p, p.conversationKey), includeInspections: true }, now, p.binding, shared);
+      const st = foldProjectCheckState(union, p.conversationKey, { ...this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), includeInspections: true }, now, p.binding, shared);
       const report = (ev.newestUnreadable && !st.lastInspection ? unreadNotes.get(p.conversationKey) : undefined) ?? notes.get(p.conversationKey) ?? null;
       const done = (Array.isArray(p.doneDefinition) ? p.doneDefinition : []).map((d: { id?: unknown; text?: unknown; kind?: unknown; certify?: unknown }) => ({ id: String(d.id ?? ''), text: String(d.text ?? ''), kind: d.kind === 'judgment' ? 'judgment' as const : 'deterministic' as const, ...(d.kind === 'judgment' ? { certify: d.certify === 'agent-may-certify' ? 'agent-may-certify' as const : 'owner-confirms' as const } : {}) })).filter((d) => d.id && d.text);
       return {
@@ -1918,8 +1926,8 @@ export class ChiefOfStaffLoop {
       this.memo = null;
       const union = this.d.journal.loadUnion();
       const now = new Date(this.d.now()); const cfg = this.d.config();
-      const projects = boundProjects(union); const shared = projectCheckFolds(union);
-      const states = new Map(projects.map((p) => [p.conversationKey, foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), now, p.binding, shared)] as const));
+      const projects = boundProjects(union); const shared = projectCheckFolds(union); const pacing = this.pacingOnce();
+      const states = new Map(projects.map((p) => [p.conversationKey, foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), now, p.binding, shared)] as const));
       this.d.waitCards.sync({ union, projects: projects.map((p) => ({ conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, doneDefinition: p.doneDefinition, measured: this.waitMeasured(p) })), states });
     } catch (e) { /* @silent-fallback-ok: the next tick syncs the cards again */ this.d.log?.(`[chief-of-staff] card sync after a restore failed: ${(e as Error)?.message}`); }
   }
@@ -2080,7 +2088,8 @@ export class ChiefOfStaffLoop {
       const graceTick = newestTickMachine(union) !== null && newestTickMachine(union) !== this.d.machineId;
       const states = new Map<string, ProjectCheckState>();
       const shared = projectCheckFolds(union); // once for all projects, as in summarizeProjects
-      for (const p of projects) states.set(p.conversationKey, foldProjectCheckState(union, p.conversationKey, { ...this.stateCfg(cfg, p, p.conversationKey), includeInspections: true }, new Date(now), p.binding, shared));
+      const pacing = this.pacingOnce();
+      for (const p of projects) states.set(p.conversationKey, foldProjectCheckState(union, p.conversationKey, { ...this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), includeInspections: true }, new Date(now), p.binding, shared));
       // Settle open intents first (step 4) — a stuck intent blocks everything for its conversation.
       await this.settleOpen(union);
       // One tick less a minute: a tick that fires a little early still honours a request queued one tick ago.
@@ -2106,7 +2115,8 @@ export class ChiefOfStaffLoop {
       const noteUnion = this.unionMemo();
       const noteStates = new Map<string, ProjectCheckState>();
       const noteShared = projectCheckFolds(noteUnion); // from the fresh union, never the folds made before this tick's checks
-      for (const p of projects) noteStates.set(p.conversationKey, foldProjectCheckState(noteUnion, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding, noteShared));
+      const notePacing = this.pacingOnce(); // read again: the checks before this waited for others
+      for (const p of projects) noteStates.set(p.conversationKey, foldProjectCheckState(noteUnion, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, notePacing(p.conversationKey)), new Date(now), p.binding, noteShared));
       if (lease.live && !graceTick && this.d.sendStallToChief) {
         for (const p of projects) {
           if (!noteStates.get(p.conversationKey)?.stalledRetry?.thirdIntent) continue;
