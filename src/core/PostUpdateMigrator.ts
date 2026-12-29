@@ -2271,6 +2271,9 @@ const twoCachesDiskCleanupLine = (port: number | string) => oldDiskCleanupLine(p
 const diskCleanupLine = (port: number | string) => twoCachesDiskCleanupLine(port).replace('It clears only the two caches, on that machine, and posts what it freed.',
   'It clears on that machine what can be fetched or built again (npm cache over its limit, Xcode build files older than a day; on this machine also leftovers of interrupted updates) and posts what it freed. Old transcripts go only on this machine and only with `oldTranscripts` on.');
 
+const OLD_DISK_NOTICE_RULE = 'Every machine watches its own free space (every 15 minutes, inside the agent server, standbys included) and posts in the "Disk space (all machines)" topic when it gets low: under 15% or 100 GiB free (capped at 30% of small disks), more often under 10% or 60 GiB or when it is on track to fill within 3 days, and always when it reaches the 5% line where uploads are refused.';
+const DISK_NOTICE_RULE = 'Every machine, including a standby, checks free space every 15 minutes. Space is low below 15% or 100 GiB free (capped at 30% of small disks). The agent reports low space, blocked uploads and recovery after a full day clear in "Disk space (all machines)". It reports another upload refusal only after a full day above the 5% limit. If uploads are already blocked, one warning covers both. When a public dashboard address is available, the notice opens that computer’s page.';
+
 /** Sentences of the Disk Steward section that stopped being true: what the cleanup clears by itself. */
 const DISK_CLEANUP_SENTENCES: ReadonlyArray<readonly [old: string, now: string]> = [
   ['Before warning it clears two tool caches if its cleanup is on (npm cache over 5 GiB, Xcode build files older than a day) and stays quiet if that fixed it.',
@@ -2287,7 +2290,7 @@ export function DISK_STEWARD_CLAUDEMD_SECTION(port: number | string): string {
   return `
 ## Disk Steward
 
-Every machine watches its own free space (every 15 minutes, inside the agent server, standbys included) and posts in the "Disk space (all machines)" topic when it gets low: under 15% or 100 GiB free (capped at 30% of small disks), more often under 10% or 60 GiB or when it is on track to fill within 3 days, and always when it reaches the 5% line where uploads are refused. ${DISK_CLEANUP_SENTENCES[0][1]} Only the awake machine posts, for every machine; each post names the machine. ${DISK_CLEANUP_SENTENCES[1][1]}
+${DISK_NOTICE_RULE} ${DISK_CLEANUP_SENTENCES[0][1]} Only the awake machine posts, for every machine; each post names the machine. ${DISK_CLEANUP_SENTENCES[1][1]}
 - Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/disk-steward\` (this machine: level, free bytes, forecast, last post, last cleanup, biggest folders, and \`wholeDisk\`: once a day, which agents and home folders use the whole disk, with what was not opened) and \`?scope=pool\` (every machine, read live; an unreachable one is listed with its error).
 - **When to use** (PROACTIVE): someone asks how full a machine is, why an upload was refused, or what is taking the space → read \`/disk-steward?scope=pool\` and answer from it in plain words.
 ${diskCleanupLine(port)}
@@ -17020,6 +17023,11 @@ Every session shutoff — and every REFUSED shutoff (protected, not-lease-holder
       patched = true;
       result.upgraded.push('CLAUDE.md: added Disk Steward section');
     } else {
+      if (content.includes(OLD_DISK_NOTICE_RULE)) {
+        content = content.replace(OLD_DISK_NOTICE_RULE, DISK_NOTICE_RULE);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: corrected when a disk shortage is reported');
+      }
       for (const [was, now] of DISK_CLEANUP_SENTENCES) if (content.includes(was)) {
         content = content.replace(was, () => now);
         patched = true;

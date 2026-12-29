@@ -16,7 +16,7 @@ const STATE_DOT = { ok: 'dot live', attn: 'dot attn', bad: 'dot bad', stale: 'do
 export async function renderMachines(main, ctx) {
   const { get } = ctx;
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Capacity · Machines' }), el('h1', { class: 'page-title skeleton', text: 'Loading machines' })));
-  const [pool, health, guards, sessions, care, resources, attention, skew] = await Promise.all([get('/pool'), get('/health'), get('/guards'), get('/sessions?scope=pool', 8000), get('/machine-maintenance?scope=pool', 8000), get('/mobile/resources', 8000), get('/attention?scope=pool&status=OPEN', 8000), get(BREAKER_READ, 8000)]);
+  const [pool, health, guards, sessions, care, resources, attention, skew, disks] = await Promise.all([get('/pool'), get('/health'), get('/guards'), get('/sessions?scope=pool', 8000), get('/machine-maintenance?scope=pool', 8000), get('/mobile/resources', 8000), get('/attention?scope=pool&status=OPEN', 8000), get(BREAKER_READ, 8000), readDisks(get)]);
   // A machine whose automatic test-line repair stopped until someone acknowledges it: first on the page, with its one button.
   const wantAck = new URLSearchParams((location.hash.split('?')[1] || '')).get('ack');
   const found = openBreakers(skew, poolNames(pool));
@@ -50,7 +50,7 @@ export async function renderMachines(main, ctx) {
       reading ? el('span', { class: 'mc-evidence', text: usingWords(reading.line) }) : null,
       careFor(m) ? el('span', { class: 'mc-evidence', text: `Restart care: ${careFor(m)}` }) : null,
     );
-    card.addEventListener('click', () => openMachine(m, { get, health, guards, names, usage, reading }));
+    card.addEventListener('click', () => openMachine(m, { get, health, guards, names, usage, reading, disks }));
     return card;
   }));
   // A machine whose remote desktop lost its Mac permission: the problem and its one fix, first.
@@ -138,9 +138,42 @@ function rowsList(rows) {
     el('span', { class: 'row-end', text: r.end || '' }))));
 }
 
-async function openMachine(m, { get, health, guards, usage, reading }) {
+async function readDisks(get) {
+  try {
+    const result = await get('/disk-steward?scope=pool', 8000);
+    return result?.ok ? result.data : null;
+  } catch { return null; } // @silent-fallback-ok — the sheet shows no reading
+}
+
+function diskFor(m, disks) {
+  if (m.isSelf) return disks;
+  return Array.isArray(disks?.peers) ? disks.peers.find((peer) => peer?.machineId === m.id)?.status : null;
+}
+
+function gb(bytes) {
+  const value = bytes / 1_000_000_000;
+  return (value < 10 ? value.toFixed(1) : Math.round(value)) + ' GB';
+}
+
+function clearedRecently(run) {
+  const age = Date.now() - run?.at;
+  if (!run || run.dryRun || !Number.isFinite(run.bytesFreed) || run.bytesFreed <= 0 || !(age >= 0 && age < 86400000)) return '';
+  const hours = Math.floor(age / 3600000);
+  return `${gb(run.bytesFreed)} cleared ${hours ? hours + ' h ago' : 'less than an hour ago'}`;
+}
+
+function storageText(disk) {
+  const { freeBytes: free, totalBytes: total } = disk || {};
+  if (!disk?.measured || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free < 0 || free > total) return 'no reading';
+  const parts = [`${gb(free)} of ${gb(total)} free (${Math.round(free / total * 100)}%)`, clearedRecently(disk.prune?.lastRun)];
+  if (free < (disk.thresholds?.floor ?? Math.max(2 * 1024 ** 3, total * 0.05))) parts.push('uploads are refused until there is room');
+  return parts.filter(Boolean).join('; ');
+}
+
+async function openMachine(m, { get, health, guards, usage, reading, disks }) {
   const hw = m.hardware || {};
   const lines = [
+    { label: 'Storage', text: storageText(diskFor(m, disks)) },
     { label: 'State', text: `${m.label}${m.estimated ? ' (estimated from heartbeat age and load)' : ''}` },
     m.absence ? { label: 'Contact', text: m.absence } : { label: 'Last evidence', text: m.age || 'none since the agent last started' },
     { label: 'Load', text: typeof m.perCore === 'number' ? `${m.perCore.toFixed(2)} per core (${m.verdict})` : 'no reading' },
