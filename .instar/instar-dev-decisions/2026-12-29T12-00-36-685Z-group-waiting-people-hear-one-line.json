@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-29T12:00:36.685Z",
+  "slug": "group-waiting-people-hear-one-line",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 301,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+      "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+      "src/messaging/telegram-origin/TelegramOriginService.ts",
+      "src/monitoring/PresenceProxy.ts",
+      "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+      "src/monitoring/neverSilent/NeverSilentStore.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/monitoring/neverSilent/neverSilentWiring.ts"
+    ],
+    "addedLines": 259,
+    "deletedLines": 42
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a4c8f50c78d8ccc907a99635c7f314e3f016b725f61cd97c91bdf5199e88e79e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more check before an existing look, and one more mark in an existing store.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T12-00-00-330Z-group-waiting-people-hear-one-line-316827b7.json",
+      "hash": "a4449c9eac59e92d57b6aa1578a4f5d8d6209449",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-waiting-people-hear-one-line.md",
+      "hash": "1698c8382f84a6f297e83daa9e879adcee5b733f",
+      "stagedHash": "1698c8382f84a6f297e83daa9e879adcee5b733f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 61
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "d0cc429ff551414ad47044ceb66c3cc1fb1b5b6b",
+        "stagedBlob": "0bb816ac5fcea03ee4abf612f0f36883badfc98b"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+        "added": 22,
+        "deleted": 4,
+        "baseBlob": "68126b80056cc73f9bcc0797d389e8722274de0a",
+        "stagedBlob": "7c69537a6947c3950a798fb0ead0ed4540245fd7"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "e27971efa96dcc42f9d8e0a591aed24ffc2dfb36",
+        "stagedBlob": "0cbc103c817e4c859e1fada311b724f84d3c3e19"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginService.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "52b8e113483d3e6b39b3e0f60dc7275c2317f74a",
+        "stagedBlob": "6938fb3e103d0db3b7093e5ba6145e48816016d2"
+      },
+      {
+        "path": "src/monitoring/PresenceProxy.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "bbdfcc23aca1a2d208216da056d40c23e99ba37e",
+        "stagedBlob": "62cf7ccc57f673457833f14701d95a453a8af93b"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "91e4cd37a1d858969caab4a3687638015e98628b",
+        "stagedBlob": "911608fad34e95d179084fb172e0f27b580dcd49"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentStore.ts",
+        "added": 21,
+        "deleted": 2,
+        "baseBlob": "91b24197e6de8b7f130be0e5be1255d350722127",
+        "stagedBlob": "8991878be5d1943d1d289a3ae5b5dabe63291fb9"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 171,
+        "deleted": 21,
+        "baseBlob": "7e1aed87a1fa7264b0876a06c33d590d348771a9",
+        "stagedBlob": "359c943fda8b2d94bc5afec14763c8045dee936b"
+      },
+      {
+        "path": "src/monitoring/neverSilent/neverSilentWiring.ts",
+        "added": 13,
+        "deleted": 7,
+        "baseBlob": "aff22d2fc6668aefe9580a17f98d6036fbf96297",
+        "stagedBlob": "e7817491cfcf81194479cfceb4a4998a654ec8aa"
+      }
+    ]
+  }
+}

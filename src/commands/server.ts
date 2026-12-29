@@ -21762,7 +21762,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const nsCfg = () => neverSilentConfig(liveConfig.get<Record<string, unknown> | undefined>('monitoring.neverSilent',
         (config.monitoring as { neverSilent?: Record<string, unknown> } | undefined)?.neverSilent));
       const { setNeverSilentInstance } = await import('../server/neverSilentRoutes.js');
-      const { sendNeverSilentTelegramNotice } = await import('../messaging/telegram-origin/OriginDeterministicSend.js');
+      const { sendNeverSilentTelegramNotice, readNeverSilentNoticeOutcome } = await import('../messaging/telegram-origin/OriginDeterministicSend.js');
       const { classifyTopicSendError } = await import('../messaging/topicGone.js');
       const { onPlatformSendOk } = await import('../messaging/platformSendOk.js');
       const { SecretStore: NsSecretStore } = await import('../core/SecretStore.js');
@@ -21864,11 +21864,12 @@ export async function startServer(options: StartOptions): Promise<void> {
         },
         refereeFor: nsRefereeFor,
         // A notice that does not go out names why, as a bounded label the watcher logs (CMT-2078).
-        sendTelegramNotice: async (topicId, text, inboundMessageId, button) => {
+        ...(telegramOriginBoot ? { telegramNoticeOutcome: (topicId: number, sendId: string) => readNeverSilentNoticeOutcome(telegramOriginBoot!.runtime, topicId, sendId) } : {}),
+        sendTelegramNotice: async (topicId, text, inboundMessageId, button, sendId) => {
           if (!nsTelegram) return { undelivered: 'no-adapter' };
           let r: { recorded?: boolean; messageId?: number };
           try {
-            r = await sendNeverSilentTelegramNotice(nsTelegram, topicId, text, inboundMessageId, button ? [button] : undefined) as { recorded?: boolean; messageId?: number };
+            r = await sendNeverSilentTelegramNotice(nsTelegram, topicId, text, inboundMessageId, button ? [button] : undefined, sendId) as { recorded?: boolean; messageId?: number };
           } catch (err) {
             // never-silent-notice-delivery §2.2: name a per-chat answer here; anything else stays a thrown error.
             const cls = classifyTopicSendError(err instanceof Error ? err.message : String(err));

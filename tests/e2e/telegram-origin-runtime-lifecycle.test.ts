@@ -19,6 +19,7 @@ import { NotificationBatcher } from '../../src/messaging/NotificationBatcher.js'
 import { originDeliveryConfirmed } from '../../src/messaging/telegram-origin/OriginDeliveryResolution.js';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 import { unixSocketPath } from '../../src/core/unixSocketPath.js';
+import { readNeverSilentNoticeOutcome } from '../../src/messaging/telegram-origin/OriginDeterministicSend.js';
 
 let worker: URL;
 const runtimes: TelegramOriginRuntime[] = [];
@@ -168,6 +169,23 @@ describe('Telegram origin initialization and outage lifecycle', () => {
     await runtime.recoverHeld();
     expect(h.network).toHaveBeenCalledOnce();
   });
+  it('leaves the next try of a never-silent notice to its author, who can read what became of the last one', async () => {
+    const h = await boot();
+    const { runtime } = h, service = runtime.service;
+    service.registerAutomationProducer('never-silent-notice');
+    const outcome = (sendId: string) => readNeverSilentNoticeOutcome(runtime, 42, sendId);
+    const request = { method: 'sendMessage', accountId: 'bot-1', params: { chat_id: '-100123', message_thread_id: 42, text: 'Not answered yet.' } };
+    expect(await outcome('n:1')).toEqual({ state: 'not-sent' }); // never recorded: it never left
+    const held = service.runAsNumberedAutomation('never-silent-notice', 42, 'n:1', () => service.prepareBot(request));
+    await service.admit(held);
+    expect(await outcome('n:1')).toEqual({ state: 'pending' });
+    expect((await runtime.recoverHeld()).recovered).toBe(0);
+    expect(h.network).not.toHaveBeenCalled();
+    expect(await outcome('n:1')).toEqual({ state: 'not-sent' });
+    await service.runAsNumberedAutomation('never-silent-notice', 42, 'n:2', () => h.send());
+    expect(await outcome('n:2')).toEqual({ state: 'delivered', id: '100' });
+  });
+
   it.each(['refused', 'outcome-unknown', 'local-sent'])('withholds an old notice on the forward ladder (%s)', async lastAttempt => {
     const h = await boot();
     h.runtime.service.registerAutomationProducer('reply-delivery-notice');

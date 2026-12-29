@@ -38,6 +38,10 @@ No settings need changing to get this: since 2026-12-26 the notices are on for e
 
 Added later (2026-12-26): while the session is simply still working, Instar now waits ten minutes from your message before it says "It's still being worked on". Most answers arrive before that, so the note was usually needless. If the session stops in the meantime, you hear about it about a minute later. If it runs on but got stuck, you usually hear within a few minutes. If Instar can't tell from the start why there is no answer, it still says so after two minutes.
 
+Added later (2026-12-28): if you have waited five minutes and seen nothing at all, you now get one line: "I haven't answered your last message yet." It comes even if the look at the session is stuck. You don't get it if an answer or a standby line is already there, and the ten-minute note doesn't come on top of it.
+
+Also since 2026-12-28: a mere "Got it, looking into this" no longer ends the watch. If nothing follows and the session shows no work for ten minutes, you get one line that says exactly that. While it is working, you hear nothing extra.
+
 Some agents have only one account, so there is nobody else who could judge why an answer is late. Instar then doesn't guess. If the session is running, it says once, ten minutes after your message: "I haven't answered your last message yet. The session is still running." If the session has stopped, it says that.
 
 Added later (2026-11-15): when an account's saved sign-in has disappeared completely, Instar now asks Claude itself whether that account is signed in, and checks that the Mac's password store is unlocked. Two "signed out" answers at least five minutes apart mark the account as needing sign-in, so the automatic repair starts instead of the account sitting broken while it looks fine.

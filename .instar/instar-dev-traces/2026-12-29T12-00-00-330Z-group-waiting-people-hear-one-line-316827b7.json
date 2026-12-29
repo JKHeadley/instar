@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-waiting-people-hear-one-line",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T12:00:00.330Z",
+  "artifactPath": "upgrades/side-effects/group-waiting-people-hear-one-line.md",
+  "artifactSha256": "dc937ad10599b5ee638bd7930f3511bb9ae56b0612d99be99b4ba3955f1993f3",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+    "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+    "src/messaging/telegram-origin/TelegramOriginService.ts",
+    "src/monitoring/PresenceProxy.ts",
+    "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+    "src/monitoring/neverSilent/NeverSilentStore.ts",
+    "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+    "src/monitoring/neverSilent/neverSilentWiring.ts",
+    "tests/e2e/never-silent-alive.test.ts",
+    "tests/e2e/telegram-origin-runtime-lifecycle.test.ts",
+    "tests/unit/neverSilent-notice-delivery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more check before an existing look, and one more mark in an existing store.",
+  "eli16Path": "upgrades/side-effects/waiting-people-hear-one-line.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-waiting-people-hear-one-line.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a4c8f50c78d8ccc907a99635c7f314e3f016b725f61cd97c91bdf5199e88e79e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T12:00:01.708Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

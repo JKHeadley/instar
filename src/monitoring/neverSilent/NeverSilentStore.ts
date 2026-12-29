@@ -43,6 +43,8 @@ export interface Obligation {
   redrivenAt?: number;
   closedAt?: number;
   closedReason?: string;
+  /** Answered by a mere receipt so far: it counts as answered, and is only watched for a session that then falls silent. */
+  receiptOnly?: true;
 }
 
 export type SilenceClass =
@@ -78,7 +80,7 @@ export interface PendingNoticeRender {
   outcome?: 'started' | 'succeeded' | 'refused' | 'exhausted' | null;
   target?: string | null;
   askReason?: 'pinned' | 'replay';
-  waitingReason?: 'restarting-sign-in' | 'nobody-asked';
+  waitingReason?: 'restarting-sign-in' | 'nobody-asked' | 'not-looked-yet' | 'receipt-only';
 }
 export type PhoneRouteState = 'none' | 'dispatching' | 'accepted' | 'queued' | 'fanned' | 'unconfirmed' | 'suppressed' | 'over-ceiling' | 'unrouted';
 export interface PendingNotice {
@@ -98,6 +100,8 @@ export interface PendingNotice {
     lateSpacingMs?: number;
     /** Parked only because the per-platform brake was set: tried as soon as it clears. */
     parkedByBrake?: boolean;
+    /** The last try's own number, stored before it goes out: its outcome is read before any new try. */
+    sendId?: string;
     /** `gone` because another machine took the conversation (undone when that stops being true). */
     handedOff?: boolean;
   };
@@ -428,8 +432,9 @@ export class NeverSilentStore {
    * obligation accepted before it (§3.1 honest limit — "answered" means a reply went out
    * after the message, not that it addressed every point).
    */
-  recordReply(platform: ConversationPlatform, conversationKey: string, at: number = this.now()): Obligation[] {
+  recordReply(platform: ConversationPlatform, conversationKey: string, at: number = this.now(), receipt = false): Obligation[] {
     const closed: Obligation[] = [];
+    if (!receipt) this.endReceiptWatch(platform, conversationKey); // the result is here
     for (const o of this.data.obligations) {
       if (o.platform !== platform || o.conversationKey !== conversationKey) continue;
       if (o.state !== 'pending' && o.state !== 'told-pending') continue;
@@ -437,12 +442,22 @@ export class NeverSilentStore {
       o.state = 'answered';
       o.closedAt = at;
       o.closedReason = 'reply-delivered';
+      if (receipt) o.receiptOnly = true;
       delete o.replyRejectedAt;
       o.text = null;
       closed.push(o);
     }
     if (closed.length) this.flush();
     return closed;
+  }
+
+  /** Messages that so far got a mere receipt. */
+  receiptsOnly(): Obligation[] { return this.data.obligations.filter((o) => o.receiptOnly); }
+
+  endReceiptWatch(platform: ConversationPlatform, conversationKey: string): void {
+    const rows = this.receiptsOnly().filter((o) => o.platform === platform && o.conversationKey === conversationKey);
+    for (const o of rows) delete o.receiptOnly;
+    if (rows.length) this.flush();
   }
 
   /** A standby line was delivered in the conversation (counts as the waiting notice, §3.4). */
@@ -456,6 +471,7 @@ export class NeverSilentStore {
 
   /** The user or operator deliberately ended the session. */
   release(platform: ConversationPlatform, conversationKey: string, reason: string): void {
+    this.endReceiptWatch(platform, conversationKey);
     let changed = false;
     for (const o of this.openFor(platform, conversationKey)) {
       o.state = 'released'; o.closedAt = this.now(); o.closedReason = reason; o.text = null; changed = true;
@@ -467,6 +483,8 @@ export class NeverSilentStore {
     return this.data.obligations.filter((o) => o.platform === platform && o.conversationKey === conversationKey
       && (o.state === 'pending' || o.state === 'told-pending'));
   }
+
+  byIds(ids: string[]): Obligation[] { return this.data.obligations.filter((o) => ids.includes(o.id)); }
 
   /** Every open obligation past its notice deadline, grouped per conversation. */
   overdueConversations(at: number = this.now()): Array<{ platform: ConversationPlatform; conversationKey: string; obligations: Obligation[] }> {
@@ -486,6 +504,7 @@ export class NeverSilentStore {
     for (const o of this.data.obligations) {
       if (!ids.includes(o.id)) continue;
       if (!o.coveredBy.includes(kind)) o.coveredBy.push(kind);
+      delete o.receiptOnly; // told: not again
       if (o.state === 'pending') o.state = 'told-pending';
     }
     this.flush();
