@@ -90,10 +90,18 @@ describe('HttpLeaseTransport.broadcast — never waits on the slowest peer', () 
 
   it('resolves false at the deadline when every peer hangs (not at the 30s rope timeout)', async () => {
     const t = transport([{ machineId: 'dead', url: DEAD }, { machineId: 'dead2', url: `${DEAD}2` }]);
-    const { v, ms } = await timed(t.broadcast(leaseRec()));
-    expect(v).toBe(false);
-    expect(ms).toBeGreaterThanOrEqual(140);
-    expect(ms).toBeLessThan(2_000);
+    // On a fake clock: a stopwatch started after the call missed the time the call itself took.
+    vi.useFakeTimers();
+    try {
+      let answer: boolean | undefined;
+      void t.broadcast(leaseRec()).then((ok) => { answer = ok; });
+      await vi.advanceTimersByTimeAsync(149);
+      expect(answer).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answer).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('resolves false promptly when every peer refuses (no deadline wait)', async () => {
