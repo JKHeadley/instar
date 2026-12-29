@@ -60,7 +60,7 @@ Today the repo has detectors for rate limits, quota, API errors, hundreds of pat
 4. Capture output; if a new prompt or response line appears within 60s → status `recovered`, clear state.
 5. Otherwise → `attempts++`, wait the next backoff window, retry.
 
-**Escalation.** After 4 attempts fail, status → `escalated`. One final notice names the session, says how long ago the connection was lost and that it is not back. See "Notice text" below.
+**Escalation.** After 4 attempts fail, status → `escalated`. After the last attempt, one notice in the session's own conversation says how long ago the connection was lost and that it is not back. See "Notice text" below.
 
 **Wire-up.** `startServer` instantiates one sentinel per server and starts its tick loop. Stop loop on shutdown. Reset state on `serverUp` event (mirroring how `RateLimitSentinel` integrates).
 
@@ -97,7 +97,8 @@ emit a `silence` event with the session name + idle duration.
 ### Notice text (26 December 2026)
 
 - The exact words live in the sentinel that writes them, not in this spec. A notice says what happened. It asks a question only when a person has something to decide.
-- `SentinelNotifier` sends the notices to the system topic. Those that arrive within five seconds go out together: a heading with the number of sessions, then every notice in its own words, one line each. The notifier adds no cause, no question and no reassurance of its own.
+- **A lost connection:** the notice goes into the conversation of the session that lost it, never into the system topic, whatever `sentinelTelegramEscalation` says. A session without a conversation (a job), or a conversation that did not take the message, leaves a record only. The line goes out between 8:00 and 21:00 local time, at night in the morning if it is still true, and "I'm back." follows when the session works again. A case is told once. It is claimed in `logs/sentinel-events.jsonl` before the line goes out and ends when the error is gone from the session's screen; a restart of the server reads the open cases back from there, and those whose end was not told yet. A claim proves no delivery: "I'm back." comes only after a line that was proven to arrive. When the record cannot be read or written, nobody is told.
+- For the other sentinels, `SentinelNotifier` sends the notices to the system topic. Those that arrive within five seconds go out together: a heading with the number of sessions, then every notice in its own words, one line each. The notifier adds no cause, no question and no reassurance of its own.
 - One notice is kept for each sentinel and session; a newer one from the same sentinel replaces the older one. A batch over 3,500 characters is split between whole notices, and each part records its own outcome.
 
 ## Non-goals

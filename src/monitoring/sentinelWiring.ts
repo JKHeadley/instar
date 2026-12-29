@@ -21,7 +21,7 @@
  */
 
 import { topicRef } from '../messaging/shared/topicRef.js';
-import type { SocketDisconnectSentinelDeps } from './SocketDisconnectSentinel.js';
+import type { LostConnectionsBefore, SocketDisconnectSentinelDeps } from './SocketDisconnectSentinel.js';
 import type {
   ActiveWorkSilenceSentinelDeps,
   SessionRegistryEntry,
@@ -121,9 +121,14 @@ export type EscalateFn = (sessionName: string, text: string) => void | Promise<v
 
 export function buildSocketDisconnectDeps(opts: {
   sessions: SentinelSessionSurface;
-  escalate: EscalateFn;
-}): SocketDisconnectSentinelDeps {
+  getTopicForSession?: (sessionName: string) => number | null | undefined;
+  /** True only when the message is proven to be there. */
+  deliverToTopic?: (topicId: number, text: string) => Promise<boolean>;
+} & Pick<SocketDisconnectSentinelDeps, 'openBefore' | 'mayTell' | 'claim'>): SocketDisconnectSentinelDeps {
   return {
+    openBefore: opts.openBefore,
+    mayTell: opts.mayTell,
+    claim: opts.claim,
     getRecentOutput: (sessionName) =>
       opts.sessions.captureOutput(sessionName, SOCKET_CAPTURE_LINES) ?? '',
     observePass: observationPass(opts.sessions, SOCKET_CAPTURE_LINES),
@@ -137,12 +142,38 @@ export function buildSocketDisconnectDeps(opts: {
       // would cancel a tool call that may still be running).
       return pressEnterUnlessMenu(opts.sessions, sessionName);
     },
-    notifyFn: async (sessionName, text) => {
-      await opts.escalate(sessionName, text);
+    // Only the session's own conversation, never a common one.
+    notifyFn: async (sessionName, text, topic) => {
+      const topicId = topic ?? opts.getTopicForSession?.(sessionName);
+      return topicId != null && await opts.deliverToTopic?.(topicId, text) ? topicId : null;
     },
     listSessionNames: () =>
       opts.sessions.listRunningSessions().map((s) => s.tmuxSession),
   };
+}
+
+/** From the sentinel record: the claimed cases that are not over, and those whose end was not told yet, each with the conversation that has the line. */
+export function openLostConnections(record: string): LostConnectionsBefore {
+  const lost = new Map<string, number | null>();
+  const back = new Map<string, number>();
+  for (const line of record.split('\n')) {
+    if (!line.includes('"socket-disconnect"')) continue;
+    let row: { kind?: string; sentinel?: string; sessionName?: string; detail?: string };
+    try { row = JSON.parse(line); } catch { continue; } // @silent-fallback-ok: a half-written line names no case
+    const name = row.sessionName;
+    if (row.sentinel !== 'socket-disconnect' || !name) continue;
+    if (row.kind === 'telling') lost.set(name, null);
+    else if (row.kind === 'escalation-sent') {
+      const topic = Number(/\d+$/.exec(row.detail ?? '')?.[0]) || null;
+      if (lost.has(name)) lost.set(name, topic);
+      else if (topic !== null) back.set(name, topic); // it came back while the line was on its way
+    } else if (row.kind === 'recovered') {
+      const topic = lost.get(name);
+      lost.delete(name);
+      if (topic) back.set(name, topic);
+    } else if (row.kind === 'telling-end') back.delete(name);
+  }
+  return { lost, back };
 }
 
 /**
