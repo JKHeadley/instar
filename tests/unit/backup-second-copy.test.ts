@@ -84,10 +84,13 @@ describe('the nightly backup copy on another computer', () => {
 
   it('comes back on another computer with every file equal, and names what it never held', async () => {
     const mine = new BackupManager(homes.old.dir).createSnapshot('manual').id;
+    const paper = `documents/blobs/${'a'.repeat(64)}/${'b'.repeat(64)}.json`; // the texts of the documents travel along
+    put(homes.old.dir, paper, '{"salt":"made up","text":"Invented."}');
+    fs.mkdirSync(path.join(homes.old.dir, 'documents/rows'));
     await night();
     const [held] = homes.near.copy.held();
     expect(homes.old.copy.status()).toMatchObject({ last: { id: held.id, to: 'near' }, waiting: false });
-    expect(fs.readdirSync(path.join(homes.old.dir, 'backups'))).toEqual([mine]);
+    expect(fs.readdirSync(path.join(homes.old.dir, 'backups'))).toEqual([mine, 'documents']);
 
     const opened = await homes.near.copy.open('old', held.id);
     expect(opened.notInCopy).toEqual(['config.json', 'madeUp.word', 'other.word']);
@@ -97,6 +100,8 @@ describe('the nightly backup copy on another computer', () => {
     for (const name of ['AGENT.md', 'MEMORY.md', 'relationships/größe und ü.json', 'hooks/custom/look first.sh']) {
       expect(fs.readFileSync(path.join(homes.near.dir, name)).equals(fs.readFileSync(path.join(homes.old.dir, name))), name).toBe(true);
     }
+    expect(fs.readFileSync(path.join(homes.near.dir, 'backups', held.id, paper), 'utf8')).toContain('Invented.');
+    expect(JSON.parse(fs.readFileSync(path.join(homes.near.dir, 'state/documents-restore.json'), 'utf8'))).toEqual({ from: `backups/${held.id}/documents` });
     expect(fs.existsSync(path.join(homes.near.dir, 'hooks/custom/with-word.sh'))).toBe(false);
     expect(fs.existsSync(path.join(homes.near.dir, 'config.json'))).toBe(false);
   });

@@ -32,6 +32,7 @@ import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
 import { installPoolRouteGet, poolPeerFetch } from '../../src/server/poolPeerFetch.js';
 import { generateSigningKeyPair, sign, verify, MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
+import { BackupManager } from '../../src/core/BackupManager.js';
 import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -60,7 +61,7 @@ afterAll(() => {
 });
 
 type Peer = { machineId: string; url: string; kind: 'lan' };
-async function setup(opts: { machine?: string; token?: string; dispatcher?: MeshRpcDispatcher; peers?: () => Peer[]; searchOff?: boolean; meaning?: boolean; meaningOff?: boolean } = {}) {
+async function setup(opts: { machine?: string; token?: string; dispatcher?: MeshRpcDispatcher; peers?: () => Peer[]; searchOff?: boolean; meaning?: boolean; meaningOff?: boolean; restored?: (dir: string) => void } = {}) {
   const machine = opts.machine ?? 'm1';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conv-search-int-'));
   dirs.push(dir);
@@ -87,9 +88,10 @@ async function setup(opts: { machine?: string; token?: string; dispatcher?: Mesh
     killSession: () => true, dispatch: () => async (input) => { svc.channels.register(String(input.alias), 'sess-app'); return 'delivered'; },
   });
   pairing.useAppConversationStore(svc.store);
+  opts.restored?.(dir);
   const tm = new TopicMemory(dir); memories.push(tm);
   await tm.open();
-  tm.insertMessages([
+  if (!opts.restored) tm.insertMessages([
     { messageId: 11, topicId: GRANTED, text: `the rocket launch for topic ${GRANTED}`, fromUser: true, timestamp: '2026-11-09T10:00:00.000Z', sessionName: null },
     { messageId: 12, topicId: OTHER, text: `secret rocket plans in topic ${OTHER}`, fromUser: false, timestamp: '2026-11-09T10:01:00.000Z', sessionName: null },
     // A paraphrase: about the same thing, with none of the same words (meaning search finds it, keyword does not).
@@ -136,7 +138,7 @@ async function setup(opts: { machine?: string; token?: string; dispatcher?: Mesh
   app.use(createMobilePairingRouter(pairing, deps, ctx));
   /** Run the background embedder until it has nothing left to do. */
   const feed = async () => { for (let i = 0; i < 5; i++) await feeder!.tick(); };
-  return { app, pairing, svc, machine, embedder, feed };
+  return { app, pairing, svc, machine, embedder, feed, dir };
 }
 type Env = Awaited<ReturnType<typeof setup>>;
 type Phone = { dev: ReturnType<typeof makeDevice>; id: string };
@@ -226,6 +228,21 @@ describe('a team member', () => {
     // Naming a conversation they were not given is the same 404 a missing one gets.
     expect((await send(e, mia, 'GET', `/mobile/conversations/search?q=rocket&ref=telegram:${OTHER}`)).status).toBe(404);
     expect((await send(e, mia, 'GET', `/mobile/conversations/search?q=rocket&ref=app:${ownerKey}`)).body.error).toBe('unknown-conversation');
+  });
+});
+
+describe('conversations that came back from a backup', () => {
+  it('the owner finds them; a team member finds none without the team records, and then only what they were given', async () => {
+    const old = await setup();
+    const { id } = new BackupManager(old.dir).createSnapshot('manual');
+    const e = await setup({ restored: (dir) => { fs.cpSync(path.join(old.dir, 'backups', id), path.join(dir, 'backups', id), { recursive: true }); new BackupManager(dir).restoreSnapshot(id); } });
+    const search = '/mobile/conversations/search?q=rocket'; const refs = (r: { body: { results?: Array<{ ref: string }> } }) => (r.body.results ?? []).map((h) => h.ref).filter((x) => x.startsWith('telegram:')).sort();
+    expect(refs(await send(e, phone(e), 'GET', search))).toEqual([`telegram:${GRANTED}`, `telegram:${OTHER}`].sort());
+    // Who may see what is no part of a backup: until the owner says it again, nobody else sees anything.
+    const early = await send(e, phone(e, { userId: 'mia', role: 'team' }), 'GET', search);
+    expect(refs(early)).toEqual([]); expect(JSON.stringify(early.body)).not.toContain('launch');
+    const { mia } = await withMember(e);
+    expect(refs(await send(e, mia, 'GET', search))).toEqual([`telegram:${GRANTED}`]);
   });
 });
 

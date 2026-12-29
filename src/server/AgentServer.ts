@@ -278,6 +278,7 @@ import { LinkedDashboard } from './linkedDashboard.js';
 import { setDashboardSessionFamilyLookup } from './ownerPinSource.js';
 import { setDocumentScopedSend, deviceRouteTakesBody } from './mobilePairingRoutes.js';
 import { DocumentPuller, applySyncPage, buildSyncPage } from '../documents/sync.js';
+import { beforeBackup, documentsWanted, restoreDocumentsIfAsked, setDocumentsServer } from '../documents/backup.js';
 import { DocumentStore } from '../documents/store.js';
 import { DocumentService } from '../documents/service.js';
 import type { OwnerCommentRow } from '../core/cosOwnerPauseSource.js';
@@ -8713,6 +8714,8 @@ export class AgentServer {
     }
     // Sync documents between machines whether or not phones are paired (owner-only documents replicate too).
     this.startDocumentPuller(options);
+    // Documents that a restored backup brought wait for the first minute of the store, so it opens now.
+    if (documentsWanted(options.config.stateDir) && isDocumentsEnabled(options.config)) this.openDocuments(options.config.stateDir);
     this.app.use(createMaturationLadderRoutes({
       enabled: () => (this.maturationLadderOn ? this.maturationLadderOn() : isMaturationLadderEnabled(options.config)),
       ladder: () => this.maturationLadder,
@@ -11544,7 +11547,7 @@ export class AgentServer {
     if (this.teamPullTimer) clearInterval(this.teamPullTimer);
     if (this.dashboardSessionPruneTimer) { clearInterval(this.dashboardSessionPruneTimer); this.dashboardSessionPruneTimer = null; }
     if (this.documentPullTimer) clearInterval(this.documentPullTimer);
-    if (this.documentRecheckTimer) { clearInterval(this.documentRecheckTimer); this.documentRecheckTimer = null; }
+    if (this.documentRecheckTimer) { clearInterval(this.documentRecheckTimer); this.documentRecheckTimer = null; setDocumentsServer(null); }
     this.attribution?.stop();
     this.routeContext?.jobCoverageStop?.();
     this.mobilePairing?.push?.stop();
@@ -12150,15 +12153,27 @@ export class AgentServer {
     // Rows waiting for a device binding or a team row are re-checked on a timer, so this works on a
     // one-machine agent too (the puller re-checks after each page on a pool).
     if (!this.documentRecheckTimer) {
-      this.documentRecheckTimer = setInterval(timedTick('AgentServer:documentRecheckTimer', () => {
-        // Bind any newly active device (whatever path approved it), then re-check waiting rows.
-        try { this.mobilePairing?.bindTeamPhones(); } catch { /* @silent-fallback-ok — bound on the next tick */ }
-        try { if (this.mobilePairing) sweepLinkedBrowsers(this.mobilePairing, Date.now()); } catch { /* @silent-fallback-ok — swept on the next tick */ }
-        try { this.documents?.store.recheckPending(); } catch { /* @silent-fallback-ok — retried next tick; GET /docs/health shows what is waiting */ }
-      }), 60_000);
+      setDocumentsServer({ stateDir, side: () => (this.documents ? {
+        store: this.documents.store, places: (id) => this.documents!.service.places(id), audience: (ref) => deps.audience!(ref),
+        machineKey: identityKeyLookup(stateDir), device: (deviceId, keyHash, at) => this.documentDeviceKey(deviceId, keyHash, at),
+      } : null) });
+      this.documentRecheckTimer = setInterval(timedTick('AgentServer:documentRecheckTimer', () => { void this.documentMinute(stateDir); }), 60_000);
       this.documentRecheckTimer.unref();
     }
     return this.documents;
+  }
+
+  private documentMinutes = 0;
+  /** Once a minute while documents are open. */
+  private async documentMinute(stateDir: string): Promise<void> {
+    // Bind any newly active device (whatever path approved it), then re-check waiting rows.
+    try { this.mobilePairing?.bindTeamPhones(); } catch { /* @silent-fallback-ok — bound on the next tick */ }
+    try { if (this.mobilePairing) sweepLinkedBrowsers(this.mobilePairing, Date.now()); } catch { /* @silent-fallback-ok — swept on the next tick */ }
+    try { this.documents?.store.recheckPending(); } catch { /* @silent-fallback-ok — retried next tick; GET /docs/health shows what is waiting */ }
+    // The owner restored a backup before this start.
+    await restoreDocumentsIfAsked(stateDir);
+    // Once an hour, for a backup made from the command line; every other backup asks for it itself.
+    if (this.documentMinutes++ % 60 === 0) await beforeBackup(stateDir);
   }
 
   /** A device key for re-checking a document row: the replicated ledger first, then the local registry. */
