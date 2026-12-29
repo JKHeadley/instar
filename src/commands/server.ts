@@ -257,6 +257,7 @@ import { ClaudeCliIntelligenceProvider } from '../core/ClaudeCliIntelligenceProv
 import { wrapIntelligenceWithCircuitBreaker, getFeatureMetricsRecorder } from '../core/CircuitBreakingIntelligenceProvider.js';
 import { configureLlmCircuitBreaker, isLoginCircuitOpen, llmCircuitAvailable } from '../core/LlmCircuitBreaker.js';
 import { computeSelfQuotaState, computeSignedInUsable } from '../core/selfQuotaState.js';
+import { modelUsable, ownTakeover, type TakeoverAdvert } from '../core/takeoverReadiness.js';
 import { SessionStartFailureTracker } from '../core/startFailureTracker.js';
 import { isClaudeForbidden } from '../core/claudeForbiddenGuard.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
@@ -29499,6 +29500,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Self-attests hardware + records a self-heartbeat so GET /pool + the Machines tab show
     // this machine online with its specs; peer liveness is fed from MachineHeartbeat.
     let machinePoolRegistry: import('../core/MachinePoolRegistry.js').MachinePoolRegistry | undefined;
+    let ownTakeoverReport: (() => TakeoverAdvert) | undefined; // set with the heartbeat, read by the failover-gap detector
     // Ownership Follows Live Work — Part D shared owner-reachability helper (FD/
     // decision-completeness #4 unification). "reachable peer" = the SAME signal the
     // router uses (`machinePoolRegistry.getCapacity(owner)?.online === true`, the
@@ -29692,6 +29694,13 @@ export async function startServer(options: StartOptions): Promise<void> {
               poolMod.captureHardware(ProcessIntegrity.getInstance()?.runningVersion),
             );
           } catch { /* @silent-fallback-ok — best-effort hardware self-attest; registry presence and auth remain unchanged */ }
+          const readSignedIn = (): boolean | undefined => {
+            try {
+              return subscriptionPool.getAvailability().state === 'ready'
+                ? computeSignedInUsable(subscriptionPool.list(), _defaultFramework)
+                : undefined;
+            } catch { return undefined; /* @silent-fallback-ok — an unreadable pool is unknown, which never blocks placement */ }
+          };
           // Quota-aware placement (2026-06-05): self-report whether a NEW
           // session on THIS machine could work right now. Blocked = a provider
           // block is in effect (blockedUntil in the future) or the 5-hour
@@ -29710,18 +29719,21 @@ export async function startServer(options: StartOptions): Promise<void> {
               // Third cause: this machine cannot start a session at all.
               // Fourth cause: no signed-in account for the framework new conversations here
               // run on (CMT-1051). Unknown (no pool / pool not ready) never blocks.
-              let signedInUsable: boolean | undefined;
-              try {
-                signedInUsable = subscriptionPool.getAvailability().state === 'ready'
-                  ? computeSignedInUsable(subscriptionPool.list(), _defaultFramework)
-                  : undefined;
-              } catch { signedInUsable = undefined; /* @silent-fallback-ok — an unreadable pool is unknown, which never blocks placement */ }
+              const signedInUsable = readSignedIn();
               return computeSelfQuotaState(
                 quotaTracker?.getState(), llmCircuitAvailable(), Date.now(),
                 startFailureTracker.state(), { usable: signedInUsable },
               );
             } catch { return undefined; /* unknown ≠ blocked */ }
           };
+          // May this machine lead, and could it answer? Every machine says it about itself (takeoverReadiness).
+          const selfTakeover = (): TakeoverAdvert => ownTakeover({
+            mayLead: () => !coordinator.isLeaseObserveOnly,
+            telegram: () => !telegramConfig || !!telegramBotToken,
+            owner: () => !telegramConfig || ['open', 'owner'].includes(sessionManager.memoryAudienceKind({ telegramTopicId: 1 })),
+            model: () => modelUsable(selfQuotaState(), readSignedIn()),
+          });
+          ownTakeoverReport = selfTakeover;
           // Platform/workspace reachability block riding the capacity heartbeat
           // (spec: placement-platform-workspace-aware). ADAPTER-DERIVED: a slack
           // workspaceId is reported ONLY while the Socket-Mode adapter is genuinely
@@ -29827,7 +29839,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // WS1.1 capability advertisement (spec invariant 5): a bounded
                 // fixed-size summary, never an inventory. Reported live each
                 // heartbeat so a queue going dark withdraws the capability.
-                seamlessnessFlags: { ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), pinBudgetPoolWide: _pinShare?.state().enabled ?? false, pinShare: _pinShare ? _pinShare.state().share : null, documentsDecisionRows: true, agentArchiveReader: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true, chatPlacements: true, signedHelperPlacement: signedPlacementReceiveAdvertised(config as never) },
+                seamlessnessFlags: { takeover: selfTakeover(), ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), pinBudgetPoolWide: _pinShare?.state().enabled ?? false, pinShare: _pinShare ? _pinShare.state().share : null, documentsDecisionRows: true, agentArchiveReader: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true, chatPlacements: true, signedHelperPlacement: signedPlacementReceiveAdvertised(config as never) },
                 // Machine-coherence advert (machine-coherence-guard §3.2).
                 // Emission is UNCONDITIONAL (M3, normative): it ships live with
                 // the code, regardless of the sentinel's dev-gate/enabled/dryRun
@@ -37048,21 +37060,15 @@ export async function startServer(options: StartOptions): Promise<void> {
             console.error('  MachineCoherenceGuard wiring failed (non-fatal):', e instanceof Error ? e.message : String(e));
           }
 
-          // ── Single-Machine Failover-Gap Detector (increment 2 — pure SIGNAL) ──
-          // Surfaces the "no failover target for active autonomous work" gap BEFORE
-          // it bites (the 2026-07-22 Codey overnight loss): single-machine (no online
-          // mesh peer) WHILE active autonomous runs → ONE deduped HIGH attention item.
-          // Rides THIS 30s peerPresenceTick; SIGNAL-ONLY (never blocks/provisions/kills).
-          // Dev-gated dark on the fleet (`enabled` OMITTED → resolveDevAgentGate), dry-
-          // run FIRST even on dev (computes + counts would-raise, raises nothing).
-          // Constructed ONLY when the gate resolves enabled — a dark guard is never
-          // constructed (route 503s, no tick); single-machine-with-no-work is a strict
-          // no-op inside tick(). Own try/catch: a wiring failure is logged non-fatal.
+          // ── Failover-gap detector (pure SIGNAL) ──
+          // The leading machine asks: is there a second machine that may lead AND can answer? If not for
+          // fifteen minutes, one line to the owner. Rides THIS 30s peerPresenceTick; never changes who leads.
+          // Dev-gated dark on the fleet (`enabled` OMITTED → resolveDevAgentGate), dry-run first; built only
+          // when the gate resolves enabled (else the route answers 503). A wiring failure is logged, non-fatal.
           try {
             const smfgMod = await import('../monitoring/singleMachineFailoverGapWiring.js');
             const smfgDetMod = await import('../monitoring/SingleMachineFailoverGapDetector.js');
             const { getByPath: smfgGetByPath } = await import('../core/machineCoherenceManifest.js');
-            const { activeAutonomousJobs: smfgActiveJobs } = await import('../core/AutonomousSessions.js');
             const smfgCfg = smfgDetMod.resolveSingleMachineFailoverGapConfig(
               smfgGetByPath(config, 'monitoring.singleMachineFailoverGap') as
                 | import('../monitoring/SingleMachineFailoverGapDetector.js').SingleMachineFailoverGapConfigBlock
@@ -37073,17 +37079,19 @@ export async function startServer(options: StartOptions): Promise<void> {
               const smfgDetector = smfgMod.makeSingleMachineFailoverGapDetector({
                 enabled: () => smfgCfg.enabled,
                 dryRun: () => smfgCfg.dryRun,
+                leads: () => (coordinator.enabled ? coordinator.holdsLease() : true),
                 getCapacities: () => machinePoolRegistry?.getCapacities() ?? [],
                 selfMachineId: () => meshSelfId ?? null,
-                // "configured" = a multiMachine block exists at all (peer-offline vs
-                // not-configured only changes the message text, never the gap verdict).
-                multiMachineEnabled: () => !!config.multiMachine,
-                getActiveAutonomousRunCount: () =>
-                  config.stateDir ? smfgActiveJobs(config.stateDir).length : 0,
-                createAttentionItem: (item) => {
-                  // fire-and-forget into the real attention queue; a Telegram fault
-                  // must never crash the shared presence tick (fail toward silence).
-                  void telegram?.createAttentionItem(item)?.catch?.(() => {});
+                ownReadiness: () => ownTakeoverReport?.() ?? { mayLead: true, lacks: [], unsure: [] },
+                attention: () => {
+                  const queue = telegram;
+                  return queue ? {
+                    get: (id) => queue.getAttentionItem(id),
+                    unsent: (id) => queue.attentionDelivery(id) === 'pending',
+                    // Fire-and-forget: a Telegram fault must never crash the shared presence tick.
+                    open: (item) => { void queue.upsertAttentionItem(item).catch(() => { /* @silent-fallback-ok: the item is stored before the send, and GET /pool/failover-gap shows the gap */ }); },
+                    close: (id) => { void queue.updateAttentionStatus(id, 'DONE', { silent: true, resolution: 'another computer can take over', closedBy: 'cause-cleared' }).catch(() => { /* @silent-fallback-ok: the state is stored before any send */ }); },
+                  } : null;
                 },
               });
               // expectRuntime:true on the GUARD_MANIFEST entry — register the
@@ -37095,7 +37103,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               _singleMachineFailoverGap = smfgDetector; // expose to GET /pool/failover-gap
               console.log(pc.dim(
-                `  SingleMachineFailoverGap: enabled dryRun=${smfgCfg.dryRun} (no-failover-target detector — pure signal)`,
+                `  SingleMachineFailoverGap: enabled dryRun=${smfgCfg.dryRun} (can another machine take over — pure signal)`,
               ));
             }
           } catch (e) {
