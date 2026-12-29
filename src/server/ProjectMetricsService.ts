@@ -323,6 +323,29 @@ export class ProjectMetricsService {
     return at.length ? Math.max(...at) || null : null;
   }
 
+  /** No observed improvement cannot establish a stall. Readings have no
+   * reset marker, so never infer a reset from a timestamp or metric name. */
+  improvedSince(key: string, after: number): boolean {
+    const now = this.now();
+    return (this.definition(key)?.def?.metrics ?? []).some(m => {
+      if (m.role !== 'result') return false;
+      const limit = Math.min(DAY, m.freshForMinutes * 60_000);
+      if (!Number.isFinite(after) || now < after || now - after > DAY) return false;
+      const reader = this.fingerprint(m);
+      if (!reader) return false;
+      let a: StoredReading | undefined, b: StoredReading | undefined;
+      for (const row of this.of(key, m.id)) {
+        if (row.reader !== reader || !Number.isFinite(row.value) || !(row.cases >= m.minCases) ||
+            !Number.isFinite(row.at) || row.at > now) continue;
+        if (row.at <= after) {
+          if (after - row.at <= limit && (!a || row.at >= a.at)) a = row;
+        } else if (now - row.at <= limit && (!b || row.at >= b.at)) b = row;
+      }
+      if (!a || !b || a.value === null || b.value === null) return false;
+      return m.better === 'up' ? b.value > a.value : b.value < a.value;
+    });
+  }
+
   /** Is this project measured here? */
   here(key: string): boolean { return this.definition(key) !== null; }
 

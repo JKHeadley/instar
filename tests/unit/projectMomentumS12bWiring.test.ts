@@ -149,3 +149,15 @@ describe('the inventory readers (§0): names only', () => {
     expect(await deps.inventoryReaders.accessHeld()).toEqual([{ source: 'access', service: 'anthropic', name: 'j***@example.com' }]); // S7: masked
   });
 });
+
+it('routes diagnosis through the configured internal conversation only', async () => {
+  const { deps, sends } = handles({ chiefOfStaffConversation: () => 'telegram:704', localSessionForTopic: t => t === 703 ? 'diagnostics' : 'other' });
+  expect(await deps.resolveAlarm!('diagnosis')).toBeNull();
+  expect(await deps.resolveAlarm!('diagnosis', 'telegram:2')).toBeNull();
+  expect(await deps.resolveAlarm!('diagnosis', 'telegram:704')).toBeNull();
+  const to = await deps.resolveAlarm!('diagnosis', 'telegram:703');
+  expect(to).toMatchObject({ conversationKey: 'telegram:703', session: 'diagnostics' });
+  await deps.sendRequest(to!, { subject: 'Review', body: 'Inspect the repair.' });
+  expect(sends).toMatchObject([{ to: { session: 'diagnostics' }, type: 'request' }]);
+  expect(await handles({ chiefOfStaffConversation: () => null }).deps.resolveAlarm!('chief')).toBeNull();
+});

@@ -1595,11 +1595,15 @@ const CASES: Case[] = [
   },
   {
     id: 'S12B-NOT-CONFIRMED', // an owner wait the judge does not confirm opens no card, gets one note at once, and does not count toward all-held
-    expect: [{ kind: 'record', type: 'cos-request', match: { cause: 'owner-not-confirmed', state: 'pending' }, count: 1 }, { kind: 'no-record', type: 'owner-card' }, { kind: 'action', type: 'counts', match: { why: 'owner-unconfirmed', facet: null } }],
-    opts: { sources: { 'pr:4078': 'OPEN:a:x' }, judge: judgeWith(() => waitAnswer('blocks', { ownerConfirm: 'not-confirmed', correctedAccountableParty: 'shared-resource' })), s12b: s12b() },
+    expect: [{ kind: 'action', type: 'initial-requests', match: { count: 1 } }, { kind: 'action', type: 'cos-request-sent', count: 1 }, { kind: 'action', type: 'cos-request-sent', match: { to: 'telegram:2003' }, count: 1 }, { kind: 'no-record', type: 'owner-card' }, { kind: 'action', type: 'counts', match: { why: 'owner-unconfirmed', facet: null } }],
+    opts: { sources: { 'pr:4078': 'OPEN:a:x' }, judge: judgeWith(() => waitAnswer('blocks', { ownerConfirm: 'not-confirmed', correctedAccountableParty: 'shared-resource' })), s12b: s12b({ diagnosis: 'telegram:2003', sessions: () => ({ ...S12B_SESSIONS(), 'telegram:2003': { machineId: 'm-studio', session: 'diagnosis' } }) }) },
     run: async (w) => {
       w.sessionNode({ nodeId: 'n1' }); w.sessionWait({ waitId: 'w1', accountableParty: 'owner', reviewDeadline: FAR });
       await w.s12bPass(); w.advance(3 * MIN); await w.s12bPass();
+      // Attachment and dispatch retain the pending state on the same request.
+      const pending = recsOf(w, 'cos-request').filter(r => r.cause === 'owner-not-confirmed' && r.state === 'pending');
+      w.action('initial-requests', { count: pending.filter(r => !r.alarmId).length });
+      expect(new Set(pending.map(r => r.requestId)).size).toBe(1);
       w.action('counts', { why: w.waitStates().waits[0].why, facet: w.s12bFacet()!.facet });
     },
   },
