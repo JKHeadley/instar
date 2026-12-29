@@ -19,6 +19,13 @@
  *   stderr note naming the source. A `{ "secret": true }` placeholder there is
  *   a vault reference and is never returned.
  *
+ * The owner's own sign-ins:
+ *   An entry marked `owner_only` (secret-set.mjs --owner-only) is handed out only
+ *   with the owner's message that allows it, named by conversation and number:
+ *     <keyPath> --owner-message telegram:TOPIC/NUMBER --purpose "WHAT FOR" --run -- <cmd...>
+ *   The local server looks the message up, writes the use down, and answers.
+ *   No answer, or a message it does not know, keeps the entry closed.
+ *
  * Vault access:
  *   Loads the instar SecretStore implementation from the local install and reads
  *   the vault at `.instar/secrets/config.secrets.enc` relative to cwd (run from
@@ -29,7 +36,8 @@
  *   0 — transfer succeeded, the consumer exited successfully, or names listed
  *   1 — key not found, vault absent/undecryptable, or --run command failed
  *   2 — usage error (missing args, cannot resolve the instar dist)
- *   3 — refused: a metered (pay-per-use) key, readable only by its door
+ *   3 — refused: a metered (pay-per-use) key, readable only by its door, or an
+ *       entry of the owner without their message
  */
 
 import * as fs from 'node:fs';
@@ -40,9 +48,14 @@ import { createRequire } from 'node:module';
 const args = process.argv.slice(2);
 const boundary = args.indexOf('--');
 const own = boundary < 0 ? args : args.slice(0, boundary);
+const ownerWord = {};
+for (const [flag, field] of [['--owner-message', 'message'], ['--purpose', 'purpose']]) {
+  const at = own.indexOf(flag);
+  if (at > 0 && at + 1 < own.length) ownerWord[field] = own.splice(at, 2)[1];
+}
 const keyPath = own[0];
 const namesOnly = boundary < 0 && own.length === 1 && keyPath === '--names';
-const runCmd = boundary === 2 && own[1] === '--run' && args.length > 3 ? args.slice(3) : null;
+const runCmd = boundary > 0 && own.length === 2 && own[1] === '--run' && args.length > boundary + 1 ? args.slice(boundary + 1) : null;
 const privatePipe = boundary < 0 && own.length === 2 && own[1] === '--pipe-fd3';
 const matchesPath = typeof keyPath === 'string' && /^[A-Za-z0-9_-]+(?:\[[0-9]+\])*(?:\.[A-Za-z0-9_-]+(?:\[[0-9]+\])*)*$/.test(keyPath);
 
@@ -157,7 +170,8 @@ function leaves(obj, prefix = '') {
   }
   return out;
 }
-const entries = leaves(secrets);
+const { owner_only: vaultMarks, ...unmarkedView } = secrets;
+const entries = leaves(unmarkedView);
 
 if (namesOnly) {
   for (const [name, value] of entries) {
@@ -179,6 +193,61 @@ if (!hit) {
   process.stderr.write(`secret-get: no key "${keyPath}" in the vault or as plain text in .instar/config.json. Known vault keys:\n`);
   for (const [name] of entries) process.stderr.write(`  ${name}\n`);
   process.exit(1);
+}
+// The marks stand beside the entries: in the vault, or in config.json where the entry itself is plain there.
+function ownerMark(key) {
+  let plainMarks;
+  try { plainMarks = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8')).owner_only; } catch { /* @silent-fallback-ok: no plain entry can be read then either */ }
+  const parts = key.match(/[^.\[\]]+/g) ?? [];
+  for (const marks of [vaultMarks, plainMarks]) {
+    for (const [account, group] of Object.entries(marks ?? {})) {
+      for (const [part, tree] of Object.entries(group ?? {})) {
+        let node = tree;
+        for (const step of parts) {
+          if (node === true || !node || typeof node !== 'object') break;
+          node = Object.hasOwn(node, step) ? node[step] : undefined;
+        }
+        if (node === true) return { account, part };
+      }
+    }
+  }
+  return null;
+}
+const OWNER_REFUSALS = {
+  'no-such-message': 'this message is not in the record of the conversation',
+  'not-the-owner': 'this message is not proven to be the owner\'s own',
+  'too-old': 'this message is older than 24 hours',
+  'before-this-machine': 'another machine was in charge when this message came',
+  'already-used': 'this message was already used',
+  invalid: 'the message or the purpose is not in the expected form',
+};
+async function ownerAllows(mark) {
+  const [, conversation, message] = /^((?:telegram|app):[^/]+)\/([^/]+)$/.exec(ownerWord.message ?? '') ?? [];
+  if (!conversation || !ownerWord.purpose) return 'no message of the owner was named';
+  try {
+    let port = 4042;
+    try { port = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8')).port ?? port; } catch { /* @silent-fallback-ok: the usual port; no answer there keeps the entry closed */ }
+    const token = process.env.INSTAR_AUTH_TOKEN || (typeof secrets.authToken === 'string' ? secrets.authToken : plainConfigValue('authToken'));
+    const res = await fetch(`http://127.0.0.1:${port}/secrets/owner-release`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20_000),
+      headers: { 'Content-Type': 'application/json', 'X-Instar-Request': '1', Authorization: `Bearer ${token ?? ''}`, 'X-Instar-Bind-Token': process.env.INSTAR_BIND_TOKEN ?? '' },
+      body: JSON.stringify({ entry: keyPath, ...mark, conversation, message, purpose: ownerWord.purpose }),
+    });
+    const answer = await res.json();
+    if (res.status === 200 && answer?.allowed === true) return null;
+    return OWNER_REFUSALS[answer?.reason] ?? 'the server could not confirm the message';
+  } catch { // @silent-fallback-ok: the entry stays closed and the asker reads why
+    return 'the server could not be asked';
+  }
+}
+const mark = ownerMark(keyPath);
+const closed = mark && await ownerAllows(mark);
+if (closed) {
+  process.stderr.write(`refused: "${keyPath}" is the owner's own sign-in, and ${closed}.\n`
+    + 'Ask the owner in your conversation. Name the account, say what you will do with it, and wait for the answer.\n'
+    + 'Then run this again with --owner-message CONVERSATION/NUMBER --purpose "WHAT FOR" (for example telegram:12/345).\n'
+    + 'One answer opens this sign-in once, for this session and this purpose, for 24 hours.\n');
+  process.exit(3);
 }
 const value = typeof hit[1] === 'string' ? hit[1] : JSON.stringify(hit[1]);
 

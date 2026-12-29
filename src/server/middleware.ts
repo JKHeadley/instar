@@ -1005,6 +1005,7 @@ export function buildRequestTimeoutOverrides(opts?: {
     '/mobile/media/purge': opts?.defaultTimeoutMs ?? 30_000,
     '/spec/conformance-check': SPEC_REVIEW_TIMEOUT_MS,
     '/updates/apply': UPDATE_APPLY_TIMEOUT_MS,
+    '/updates/apply/peer': UPDATE_APPLY_TIMEOUT_MS + 20_000,
     '/updates/apply-exact': UPDATE_APPLY_TIMEOUT_MS,
     '/updates/apply-development': UPDATE_APPLY_TIMEOUT_MS,
     '/topic/import': TOPIC_IMPORT_TIMEOUT_MS,
@@ -1094,7 +1095,9 @@ export function requestTimeout(
   perPathOverrides: Record<string, number> = {},
 ) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const timeoutMs = resolveRequestTimeout(req.path, defaultMs, perPathOverrides, req.method);
+    // The peer waits for the actual installer. All other signed commands keep their own budget.
+    const timeoutMs = req.path === '/mesh/rpc' && req.method === 'POST' && req.body?.command?.type === 'install-exact'
+      ? UPDATE_APPLY_TIMEOUT_MS : resolveRequestTimeout(req.path, defaultMs, perPathOverrides, req.method);
 
     let done = false;
     const timer = setTimeout(() => {

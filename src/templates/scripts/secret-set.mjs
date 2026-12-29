@@ -22,6 +22,12 @@
  * Usage:
  *   <producer> | node .instar/scripts/secret-set.mjs <keyPath>
  *
+ *   node .instar/scripts/secret-set.mjs --owner-only <account> <part> <keyPath>
+ *       Marks an entry as the owner's own. No value is read or typed. <account> names
+ *       one sign-in, <part> one piece of it (password, factor); a second name for the
+ *       same piece gets the same two words. secret-get.mjs then hands the entry out
+ *       only with the owner's message. This script cannot take a mark off.
+ *
  * Vault access:
  *   Loads the instar SecretStore implementation from the local install and writes
  *   the vault at `.instar/secrets/config.secrets.enc` relative to cwd (run from the
@@ -47,12 +53,20 @@ const keyPath = args[0];
 // also land in a transcript through this script's own output).
 const SECRET_SHAPES = /^(AIza|sk-|sk_|ghp_|gho_|github_pat_|xox[abpr]-|ya29\.|AKIA|glpat-|eyJ)/;
 const looksLikeASecret = (k) => SECRET_SHAPES.test(k) || (/^[A-Za-z0-9_-]{32,}$/.test(k) && /[0-9]/.test(k) && /[A-Z]/.test(k) && /[a-z]/.test(k));
-if (!keyPath || args.length !== 1 || keyPath.length > 64 || !/^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$/.test(keyPath) || looksLikeASecret(keyPath)) {
+const marking = keyPath === '--owner-only';
+const [markAccount, markPart, markPath] = args.slice(1);
+const WORD = /^[A-Za-z0-9_-]{1,64}$/;
+if (marking && (args.length !== 4 || !WORD.test(markAccount) || !WORD.test(markPart) || !/^[A-Za-z0-9_-]+(?:\[[0-9]+\])*(?:\.[A-Za-z0-9_-]+(?:\[[0-9]+\])*)*$/.test(markPath) || markPath.split(/[.[]/, 1)[0] === 'owner_only'
+  || [markAccount, markPart, ...markPath.split('.')].some(step => ['__proto__', 'prototype', 'constructor'].includes(step)))) {
+  process.stderr.write('usage: secret-set.mjs --owner-only <account> <part> <keyPath>\n');
+  process.exit(2);
+}
+if (!marking) if (!keyPath || args.length !== 1 || keyPath.split('.')[0] === 'owner_only' || keyPath.length > 64 || !/^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$/.test(keyPath) || looksLikeASecret(keyPath)) {
   process.stderr.write('usage: <producer> | secret-set.mjs <keyPath>   (the value is read from stdin, never argv; the key path is a short name such as gemini_api_key_payg)\n');
   process.exit(2);
 }
 
-if (process.stdin.isTTY) {
+if (!marking) if (process.stdin.isTTY) {
   process.stderr.write('secret-set: refusing to read a secret from a terminal — pipe the value in (e.g. secret-drop-retrieve.mjs <token> <field> --run -- node .instar/scripts/secret-set.mjs <keyPath>)\n');
   process.exit(2);
 }
@@ -78,6 +92,36 @@ for (const c of candidates) {
 if (!SecretStore) {
   process.stderr.write('secret-set: cannot resolve the instar SecretStore module (run from the agent home)\n');
   process.exit(2);
+}
+
+if (marking) {
+  const configFile = path.resolve('.instar/config.json');
+  const steps = ['owner_only', markAccount, markPart, ...markPath.match(/[^.\[\]]+/g)];
+  try {
+    if (fs.existsSync(path.resolve('.instar/secrets/config.secrets.enc'))) {
+      const store = new SecretStore({ stateDir: path.resolve('.instar') });
+      const covered = steps.some((_, i) => i > 2 && store.get(steps.slice(0, i + 1).join('.')) === true);
+      if (!covered) store.set(steps.join('.'), true);
+    } else {
+      // No vault here: the entry itself is a plain value of config.json, so the mark stands there too.
+      const config = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
+      let node = config;
+      for (const step of steps.slice(0, -1)) {
+        if (node === true) break;
+        if (!Object.hasOwn(node, step)) node[step] = {};
+        node = node[step];
+      }
+      if (node !== true) node[steps.at(-1)] = true;
+      const next = `${configFile}.${process.pid}.tmp`;
+      fs.writeFileSync(next, JSON.stringify(config, null, 2) + '\n', { mode: fs.statSync(configFile).mode });
+      fs.renameSync(next, configFile);
+    }
+  } catch (err) {
+    process.stderr.write(`secret-set: the mark could not be written (${err && err.name ? err.name : 'error'})\n`);
+    process.exit(1);
+  }
+  process.stderr.write(`secret-set: ${markPath} now needs the owner's message\n`);
+  process.exit(0);
 }
 
 let raw;

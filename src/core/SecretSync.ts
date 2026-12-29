@@ -86,6 +86,12 @@ export function isLegacyPasskeyPath(keyPath: string): boolean {
  */
 export const MACHINE_LOCAL_DROP_KEY = 'secretDrops';
 
+/**
+ * Marks of the entries that belong to the owner alone (`owner_only.<account>.<part>.<entry path>`: true, see
+ * ownerRelease.ts). They travel with the vault, a receiver only ever adds them, and no list of names shows them.
+ */
+export const OWNER_ONLY_KEY = 'owner_only';
+
 /** True for the root drop namespace, or a top-level dotted key inside it. Root only. */
 export function isMachineLocalDropKey(topLevelKey: string): boolean {
   return topLevelKey === MACHINE_LOCAL_DROP_KEY || topLevelKey.startsWith(`${MACHINE_LOCAL_DROP_KEY}.`);
@@ -151,6 +157,7 @@ export function buildSecretShareCommand(secrets: Secrets, recipient: SecretShare
 export function secretKeyPaths(secrets: Secrets, prefix = ''): string[] {
   const out: string[] = [];
   for (const [key, value] of Object.entries(secrets)) {
+    if (!prefix && key === OWNER_ONLY_KEY) continue;
     const path = prefix ? `${prefix}.${key}` : key;
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       out.push(...secretKeyPaths(value as Secrets, path));
@@ -333,6 +340,12 @@ export class SecretShareHandler {
         continue;
       }
       if (fill) continue;
+      if (keyPath === OWNER_ONLY_KEY) {
+        // Another machine may know fewer marks than this one: add, never replace.
+        if (!this.deps.store.fillMissing) throw new Error('owner marks need a store that can add');
+        this.deps.store.fillMissing({ [OWNER_ONLY_KEY]: value });
+        continue;
+      }
       this.deps.store.set(keyPath, value);
       stored.push(keyPath);
     }

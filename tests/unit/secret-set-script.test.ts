@@ -50,6 +50,30 @@ describe('secret-set.mjs — stdin-only vault write', () => {
     expect(new SecretStore({ stateDir }).get('b')).toBe(`${VALUE}\n`);
   });
 
+  it('marks an entry as the owner\'s own without its value, and never takes a mark off', () => {
+    const vault = new SecretStore({ stateDir });
+    vault.write({ lamp_shop: { login: 'invented-one' }, list: [{ code: 'invented-code' }] });
+    const mark = (...args: string[]) => run(['--owner-only', ...args]);
+    expect(mark('lamp-shop', 'password', 'lamp_shop')).toMatchObject({ status: 0, stdout: '' });
+    expect(mark('lamp-shop', 'password', 'lamp_shop.login').status).toBe(0);
+    expect(mark('lamp-shop', 'factor', 'list[0].code').status).toBe(0);
+    const kept = { lamp_shop: { login: 'invented-one' }, list: [{ code: 'invented-code' }], owner_only: { 'lamp-shop': { password: { lamp_shop: true }, factor: { list: { 0: { code: true } } } } } };
+    expect(vault.read()).toEqual(kept);
+    for (const [args, input] of [[['owner_only.lamp-shop.password.lamp_shop'], 'false'], [['owner_only'], 'x']] as const) expect(run([...args], input).status).toBe(2);
+    for (const args of [['lamp-shop', 'password'], ['lamp shop', 'password', 'a'], ['a', 'b', 'owner_only.a'], ['a', '__proto__', 'c']]) expect(mark(...args).status).toBe(2);
+    expect(vault.read()).toEqual(kept);
+  });
+
+  it('marks a plain entry where there is no vault, and leaves the rest of the settings alone', () => {
+    const file = path.join(stateDir, 'config.json');
+    fs.writeFileSync(file, JSON.stringify({ port: 4042, lamp_shop: 'invented-one' }), { mode: 0o600 });
+    expect(run(['--owner-only', 'lamp-shop', 'password', 'lamp_shop']).status).toBe(0);
+    expect(run(['--owner-only', 'lamp-shop', 'password', 'lamp_shop.deeper']).status).toBe(0);
+    expect(JSON.parse(fs.readFileSync(file, 'utf-8'))).toEqual({ port: 4042, lamp_shop: 'invented-one', owner_only: { 'lamp-shop': { password: { lamp_shop: true } } } });
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    expect(fs.existsSync(path.join(stateDir, 'secrets'))).toBe(false);
+  });
+
   it('keeps the other vault entries and overwrites the named one', () => {
     new SecretStore({ stateDir }).write({ github_token: 'ghp_keep', gemini_api_key_payg: 'old' });
     expect(run(['gemini_api_key_payg'], VALUE).status).toBe(0);

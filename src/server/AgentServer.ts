@@ -167,6 +167,9 @@ import {LiveConfig} from '../config/LiveConfig.js';
 import crypto from 'node:crypto';
 import { payloadHash } from '../core/MobileChatRequests.js';
 import { chatRecordDelivered } from '../documents/decisions.js';
+import { OwnerRelease } from '../core/ownerRelease.js';
+import { ownerMessageReader } from '../core/ownerReleaseMessage.js';
+import { ChannelReaders } from '../core/attribution/channelReaders.js';
 import { secretKeyPaths } from '../core/SecretSync.js';
 import { fileURLToPath } from 'node:url';
 import type { SessionManager, SessionTerminateAuthority } from '../core/SessionManager.js';
@@ -642,6 +645,8 @@ export class AgentServer {
   private attribution: AttributionRuntime | null = null;
   /** For machine care: the owner's messages behind a standing yes, and the app's own conversations. */
   getAttribution(): AttributionRuntime | null { return this.attribution; }
+  /** Opens the owner's own saved sign-ins on their message (ownerRelease.ts). */
+  readonly ownerRelease: OwnerRelease;
   getAppConversationStore() { return this.appConversations?.store ?? null; }
   private readonly dashboardOperatorSessions: DashboardOperatorSessionStore;
   /** SEC-002b: the scoped dashboard session (dst_) token store — the browser's primary bearer in
@@ -2271,6 +2276,25 @@ export class AgentServer {
     this.poolLink = options.poolLink ?? undefined;
     this.poolPollCache = options.poolPollCache ?? undefined;
     this.meshSelfId = options.meshSelfId ?? undefined;
+    {
+      const self = () => options.meshSelfId ?? options.coordinator?.identity?.machineId ?? 'this-machine';
+      const lead = options.coordinator?.enabled ? options.coordinator : null;
+      const readers = new ChannelReaders({ stateDir: options.config.stateDir, appStore: () => this.getAppConversationStore() });
+      this.ownerRelease = new OwnerRelease({
+        stateDir: options.config.stateDir, self,
+        readMessage: ownerMessageReader({ readLocal: readers.readLocal, ownerId: () => options.telegram?.getLearningOwner() }),
+        holder: () => {
+          if (!lead || lead.holdsLease()) return self();
+          const holder = lead.getSyncStatus().leaseHolder ?? null;
+          return holder === self() ? null : holder; // named in the lease and not holding it now: decides nothing
+        },
+        decidesSinceMs: () => (lead ? lead.leaseAcquiredAtMs() ?? Date.now() : null),
+        askHolder: options.meshSignedRead ? async (machineId, request, session) => {
+          const answer = await options.meshSignedRead!(machineId, { type: 'owner-release', request, session }, 10_000);
+          return answer.ok ? answer.result : undefined;
+        } : null,
+      });
+    }
     this.docPoolRegistry = options.machinePoolRegistry ?? null;
     this.deliverA2aToMachine = options.deliverA2aToMachine;
     this.state = options.state;
@@ -7836,6 +7860,7 @@ export class AgentServer {
       leaseHandback: options.leaseHandback ?? null,
       secretSync: options.secretSync ?? null,
       singleEntryProvision: options.singleEntryProvision ?? null,
+      ownerRelease: this.ownerRelease,
       ropeHealthMonitor: options.ropeHealthMonitor ?? null,
       writeAdmission: options.writeAdmission ?? null,
       meshSelfId: options.meshSelfId ?? null,

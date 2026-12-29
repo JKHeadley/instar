@@ -43,6 +43,8 @@ describe('the verb table (§2b)', () => {
     expect(fenceAllowsFrom('claim')).toBe(false);
     expect(fenceAllowsFrom('telegram-origin')).toBe(true); // conversation: the policy allows a submit only for a topic it owns
     expect(fenceAllowsFrom('commitment-mutate')).toBe(false);
+    expect(fenceAllowsFrom('owner-release')).toBe(false);
+    expect(fenceAllowsTo('owner-release')).toBe(false);
     expect(fenceAllowsTo('purposeBrief')).toBe(false);
     expect(fenceAllowsFrom('purposeBrief')).toBe(false);
     for (const read of ['purposeBriefCurrent', 'purposeSpendHeld'] as const) {

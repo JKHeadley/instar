@@ -1389,6 +1389,12 @@ export class MultiMachineCoordinator extends EventEmitter {
     return this.leaseCoordinator?.currentEpoch() ?? 0;
   }
 
+  /** When the current lease was taken. A renewal and a planned restart keep it; null when nobody knows. */
+  leaseAcquiredAtMs(): number | null {
+    const at = Date.parse(this.leaseCoordinator?.currentLease()?.acquiredAt ?? '');
+    return Number.isFinite(at) ? at : null;
+  }
+
   /**
    * machine-coherence-guard §5b — the freshness bound for a peer lease observation
    * to count toward `awakeMachineCount`: 3× the lease-pull interval, floored at

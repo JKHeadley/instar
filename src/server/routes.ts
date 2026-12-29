@@ -1014,7 +1014,8 @@ import { acceptedTap, ANSWER_HINT, ANSWER_TAP_PREFIX, answersFromSection, hasAsk
 import { answerWorkCardTap, namedTasksOffer, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
 import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
 import { callerHasDocumentHome, detectOldViewLink } from '../documents/readablePages.js';
-import { signViewPath } from './middleware.js';
+import { signViewPath, UPDATE_APPLY_TIMEOUT_MS } from './middleware.js';
+import { isExactRelease } from '../core/meshExactInstall.js';
 import { detectOperatorErrand } from '../core/operator-errand.js';
 import { detectUnownedHandoff } from '../core/unowned-handoff.js';
 import { buildAgentReach, withoutSiblings, reachHasSiblings, renderedSiblingIdentities, type AgentReach } from '../core/agent-reach.js';
@@ -2576,6 +2577,8 @@ export interface RouteContext {
   secretSync?: import('../core/SecretSync.js').SecretSyncHandle | null;
   /** Single-entry provision (docs/specs/single-entry-provision.md): one entry to one machine per request. */
   singleEntryProvision?: import('../core/SingleEntryProvision.js').SingleEntryProvision | null;
+  /** The owner's own saved sign-ins: backs POST /secrets/owner-release (ownerRelease.ts). */
+  ownerRelease?: import('../core/ownerRelease.js').OwnerRelease | null;
   /** U4.5 rope-health alerts monitor (u4-5-rope-health-alerts) — backs
    *  GET /mesh/rope-health. Null/absent when the dev gate resolves dark (503). */
   ropeHealthMonitor?: import('../monitoring/RopeHealthMonitor.js').RopeHealthMonitor | null;
@@ -32333,6 +32336,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  // POST /secrets/owner-release — may this session read one saved sign-in of the owner? Asked by secret-get.mjs for a
+  // marked entry. Body: { entry, account, part, conversation, message, purpose }. The session proves itself with its
+  // bind token; the answer is yes or no with a reason, never a value and never the text of the message.
+  // @write-domain:none — machine-local: one line per ask in this machine's own record; another machine's holder keeps its own.
+  router.post('/secrets/owner-release', async (req, res) => {
+    if ((req as unknown as { instarPrincipal?: unknown }).instarPrincipal || req.headers['x-instar-request'] !== '1') { res.status(403).json({ allowed: false, reason: 'invalid' }); return; }
+    if (!ctx.ownerRelease) { res.status(503).json({ allowed: false, reason: 'record-unavailable' }); return; }
+    const who = resolveSessionConversations(String(req.headers['x-instar-bind-token'] ?? ''), sessionProof);
+    if (!who.ok) { res.status(403).json({ allowed: false, reason: 'session-not-proven' }); return; }
+    const answer = await ctx.ownerRelease.ask(req.body, who.tmuxSession);
+    res.set('Cache-Control', 'no-store');
+    res.status(answer.allowed ? 200 : answer.reason === 'invalid' ? 400 : 403).json(answer);
+  });
+
   // GET /secrets/provision-entry/:requestId — the recorded state of one request (names only, never a value).
   router.get('/secrets/provision-entry/:requestId', (req, res) => {
     const sep = ctx.singleEntryProvision;
@@ -33734,6 +33751,50 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
     // updates.enabled false keeps installs off whatever autoApply says; report what governs.
     res.json({ autoApply, effectiveAutoApply: effectiveAutoApply(ctx.config.updates), persisted: true, cancelledQueuedUpdate });
+  });
+
+  // A separate address keeps an older sender from interpreting an order as a local update.
+  // @write-domain:none — machine-local: asks one named machine to install a release locally; no replicated agent state.
+  router.post('/updates/apply/peer', async (req, res) => {
+    if (!sentFromThisMachine(req)) { res.status(403).json({ ok: false, reason: 'loopback-only' }); return; }
+    if (refuseUnsupportedFields(res, req.body, ['machineId', 'version'])) return;
+    const { machineId, version } = req.body ?? {};
+    if (typeof machineId !== 'string' || !machineId.trim() || machineId === ctx.meshSelfId || !isExactRelease(version)) {
+      res.status(400).json({ ok: false, reason: 'bad-target' }); return;
+    }
+    if (!ctx.coordinator?.enabled || !ctx.meshSelfId || !ctx.coordinator.holdsLease()
+        || ctx.coordinator.getSyncStatus().leaseHolder !== ctx.meshSelfId) {
+      res.status(403).json({ ok: false, reason: 'not-router' }); return;
+    }
+    const running = ProcessIntegrity.getInstance()?.runningVersion;
+    if (version !== running || running === '0.0.0') { res.status(409).json({ ok: false, reason: 'version-mismatch' }); return; }
+    if (!ctx.meshSignedRead) { res.status(503).json({ ok: false, reason: 'mesh-unavailable' }); return; }
+    try {
+      const reply = await ctx.meshSignedRead(machineId, { type: 'install-exact', version: running }, UPDATE_APPLY_TIMEOUT_MS + 10_000);
+      if (!reply.ok) {
+        const reason = reply.reason === 'no-handler' ? 'unknown-command' : reply.reason ?? 'peer-refused';
+        res.status(reply.status === 403 ? 403 : 409).json({ ok: false, reason,
+          ...(reason === 'claim-unauthorized' ? { detail: 'The peer refused the order. Older versions may not recognise this command.' } : {}) });
+        return;
+      }
+      const result = reply.result as { ok?: boolean; version?: unknown; reason?: unknown } | null;
+      if (result?.ok === false && typeof result.reason === 'string') {
+        res.status(409).json({ ok: false, reason: result.reason }); return;
+      }
+      if (result?.ok !== true || result.version !== running) {
+        res.status(502).json({ ok: false, reason: 'outcome-unknown' }); return;
+      }
+      if ('unchanged' in result && result.unchanged === true) {
+        res.json({ ok: true, version, unchanged: true });
+      } else if ('restartRequested' in result && typeof result.restartRequested === 'boolean') {
+        res.json({ ok: true, version, restartRequested: result.restartRequested });
+      } else {
+        res.status(502).json({ ok: false, reason: 'outcome-unknown' });
+      }
+    } catch {
+      // @silent-fallback-ok — a dropped connection cannot tell us whether installation happened.
+      res.status(502).json({ ok: false, reason: 'outcome-unknown' });
+    }
   });
 
   router.post('/updates/apply', async (req, res) => {

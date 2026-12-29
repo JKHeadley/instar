@@ -27,7 +27,10 @@ export type MachineId = string;
 
 import { meshFenceRefusesFrom } from './meshVerbFenceClass.js';
 
+export { createExactInstallHandler, observedRelease } from './meshExactInstall.js';
+
 export type MeshCommand =
+  | { type: 'install-exact'; version: string }
   | import('./topicProfileTokenCheck.js').ProfileTokenCheckCommand
   | import('../intentAlignment/SourceKeyExchange.js').IntentSourceKeyCommand
   | { type: 'notification-preference'; intent: import('../messaging/NotificationPreferences.js').NotificationPreferenceIntent }
@@ -350,6 +353,13 @@ export type MeshCommand =
       action: import('./correctionWrite.js').CorrectionWriteAction;
       id: string;
       body: Record<string, unknown>;
+    }
+  | {
+      // owner-release (src/core/ownerRelease.ts). A session of a registered same-operator machine names the owner's
+      // message that allows one saved sign-in. The lease holder looks it up in its own record and answers yes or no.
+      type: 'owner-release';
+      request: import('./ownerRelease.js').OwnerReleaseRequest;
+      session: string;
     }
   | {
       // Commitments-coherence owner-routed MUTATION (COMMITMENTS-COHERENCE-
@@ -773,6 +783,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'purposeSpendHeld':
       // Router-only (the router forwards inbound messages to the session owner — §L4).
       return isRouter ? { ok: true, reason: 'ok' } : { ok: false, reason: 'not-router' };
+    case 'install-exact':
+      return isRouter ? { ok: true, reason: 'ok' } : { ok: false, reason: 'not-router' };
     case 'drain':
       // WS1.2: router-only with its OWN refusal reason (spec: "a NEW mesh verb
       // with its own router-only RBAC case"). Only the transfer planner — the
@@ -860,6 +872,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'commitment-mutate':
     // correction-write: same posture; this machine's own route re-validates every write.
     case 'correction-write':
+    // owner-release: same posture; the holder's own record of the owner's message decides.
+    case 'owner-release':
     // order-write: same posture as commitment-mutate; the order store re-validates every write.
     case 'order-write':
     case 'machine-care-control':

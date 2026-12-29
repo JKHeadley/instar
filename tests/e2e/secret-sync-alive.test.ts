@@ -12,17 +12,20 @@
  * round-trip lands in the peer vault, and that NO secret value ever appears in a response.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { SecretStore } from '../../src/core/SecretStore.js';
 import { SecretShareHandler, SecretProvisioner, secretKeyPaths, type SecretSyncHandle } from '../../src/core/SecretSync.js';
 import { generateEncryptionKeyPair } from '../../src/core/MachineIdentity.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { boundAgentServerBase } from '../helpers/boundAgentServerBase.js';
 
@@ -69,9 +72,13 @@ describe('E2E: secret-sync routes are ALIVE through the real AgentServer', () =>
       authToken: TOKEN,
     } as unknown as InstarConfig;
 
+    const sessionManager = new SessionManager({ projectDir: dir, port: 0 });
+    sessionManager.listRunningSessions = () => [{ id: 's1', name: 'desk', status: 'running', tmuxSession: 'desk', startedAt: new Date().toISOString() }];
     server = new AgentServer({
       config,
-      sessionManager: new SessionManager({ projectDir: dir, port: 0 }),
+      sessionManager,
+      conversationBindAuth: createConversationBindAuth(dir),
+      telegram: new TelegramAdapter({ token: '123:fixture', chatId: '-100123', pollIntervalMs: 60_000, authorizedUserIds: [71] } as never, dir, { suppressLifelineAutoCreate: true }),
       state: new StateManager(dir),
       secretSync: handle,
     });
@@ -121,4 +128,34 @@ describe('E2E: secret-sync routes are ALIVE through the real AgentServer', () =>
     expect((await fetch(base + '/secrets/sync-now', { method: 'POST', headers: auth })).status).toBe(200);
     expect(peerStore.get('telegram.token')).toBe(SECRET);
   });
+
+  it('hands out a marked sign-in through the helper only with the owner\'s own recorded message, and once', async () => {
+    const home = path.join(dir, 'home');
+    fs.mkdirSync(path.join(home, '.instar'), { recursive: true });
+    fs.symlinkSync(path.resolve('dist'), path.join(home, 'dist'));
+    fs.writeFileSync(path.join(home, '.instar', 'config.json'), JSON.stringify({ port: Number(new URL(base).port) }));
+    new SecretStore({ stateDir: path.join(home, '.instar') }).write({ lamp_shop: 'invented-login' });
+    const at = new Date().toISOString();
+    for (const [messageId, telegramUserId] of [[340, 71], [341, 72]]) {
+      fs.appendFileSync(path.join(dir, 'telegram-messages.jsonl'), JSON.stringify({ messageId, topicId: 12, text: 'Yes', fromUser: true, timestamp: at, telegramUserId, forwarded: false, provenance: 'user' }) + '\n');
+      fs.appendFileSync(path.join(dir, 'asp-classifications.jsonl'), JSON.stringify({ ts: at, topicId: 12, messageId, classification: 'human', bodyHash: crypto.createHash('sha256').update('Yes').digest('hex') }) + '\n');
+    }
+    const script = (name: string, args: string[], bind = createConversationBindAuth(dir).mint('desk', [12])) => new Promise<{ status: number | null; value: string; err: string }>((done) => {
+      const child = spawn(process.execPath, [path.resolve('src/templates/scripts', name), ...args], { cwd: home, stdio: ['ignore', 'pipe', 'pipe', 'pipe'], env: { ...process.env, VITEST: '1', INSTAR_AUTH_TOKEN: TOKEN, INSTAR_BIND_TOKEN: bind } });
+      let value = '', err = '';
+      child.stdio[3]!.on('data', d => { value += d; });
+      child.stderr!.on('data', d => { err += d; });
+      child.on('close', status => done({ status, value, err }));
+    });
+    const get = (message: string, bind?: string) => script('secret-get.mjs', ['lamp_shop', '--owner-message', `telegram:12/${message}`, '--purpose', 'Order the lamp', '--pipe-fd3'], bind);
+    expect((await script('secret-set.mjs', ['--owner-only', 'lamp-shop', 'password', 'lamp_shop'])).status).toBe(0);
+    expect(await script('secret-get.mjs', ['lamp_shop', '--pipe-fd3'])).toMatchObject({ status: 3, value: '' });
+    expect(await get('341')).toMatchObject({ status: 3, value: '' });
+    expect(await get('340', 'not-a-token')).toMatchObject({ status: 3, value: '' });
+    expect(await get('340')).toEqual({ status: 0, value: 'invented-login', err: '' });
+    expect(await get('340')).toMatchObject({ status: 3, value: '' });
+    const record = fs.readFileSync(path.join(dir, 'state', 'owner-releases.jsonl'), 'utf-8');
+    expect(record).toContain('"session":"desk"');
+    expect(record).not.toContain('invented-login');
+  }, 60_000);
 });

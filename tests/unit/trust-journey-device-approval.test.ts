@@ -278,7 +278,7 @@ describe('propose without a chat', () => {
     const svc = mkService(mkStore());
     const r = await svc.propose(change);
     expect(r.status).toBe('no-approver');
-    expect((r as { message: string }).message).toContain('Changes to approve');
+    expect((r as { message: string }).message).toMatch(/“Approvals”.*Older versions.*“Changes to approve”/);
   });
 
   it('a current device acceptance: the request is recorded for the device and a push notice is sent', async () => {
@@ -680,9 +680,11 @@ describe('a phone the approver-mark migration kept may take the first acceptance
     const kept = devices.add('kphone', { keptApprover: true });
     // Before: no device accepted, and the set-up words point the kept phone at turning approvals on.
     expect((await svc.approvalDelivery()).state).toBe('setup');
+    expect((await svc.approvalDelivery()).message).toMatch(/“Approvals”.*“Changes to approve”.*older versions/);
     expect((await svc.approvalDelivery()).message).toContain('turn on approvals');
     expect(await svc.recordDeviceAcceptance(input(kept))).toMatchObject({ status: 'recorded', via: 'kept-approver' });
     expect((await svc.approvalDelivery()).state).toBe('accepted');
+    expect((await svc.approvalDelivery()).message).toMatch(/“Approvals”.*“Changes to approve”.*older versions/);
     expect(await svc.propose(change)).toMatchObject({ status: 'sent', via: 'device' });
   });
 

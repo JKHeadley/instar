@@ -22,6 +22,7 @@ import { createRoutes } from '../../src/server/routes.js';
 import { SecretStore } from '../../src/core/SecretStore.js';
 import { SecretShareHandler, SecretProvisioner, secretKeyPaths, type SecretSyncHandle } from '../../src/core/SecretSync.js';
 import { generateEncryptionKeyPair } from '../../src/core/MachineIdentity.js';
+import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 interface Server { url: string; close: () => Promise<void>; }
@@ -173,5 +174,41 @@ describe('Secret-sync routes (cross-machine secret distribution)', () => {
     expect((await fill()).status).toBe(200);
     expect((await api('/secrets/sync-now', { method: 'POST' })).status).toBe(409);
     expect(peerStore.read()).toEqual({ ...held, telegram: { ...held.telegram, extra: 'added' }, fresh: 'here' });
+  });
+
+  it('carries the marks of the owner\'s own entries along, only adds them, and names them nowhere', async () => {
+    localStore.set('owner_only', { 'lamp-shop': { password: { github: true } } });
+    peerStore.write({ owner_only: { 'boat-club': { password: { boat: true } } } });
+    expect((await api('/secrets/sync-now', { method: 'POST' })).status).toBe(200);
+    expect(peerStore.get('owner_only')).toEqual({ 'boat-club': { password: { boat: true } }, 'lamp-shop': { password: { github: true } } });
+    expect((await api('/secrets/sync-status')).raw).not.toContain('owner_only');
+  });
+
+  it('answers only a proven session about the owner\'s message', async () => {
+    const bind = createConversationBindAuth(dir);
+    const asked: unknown[] = [];
+    const ownerRelease = { ask: async (body: { purpose: string }, session: string) => { asked.push([body.purpose, session]);
+      return body.purpose ? { allowed: asked.length === 2, ...(asked.length === 2 ? {} : { reason: 'already-used' }) } : { allowed: false, reason: 'invalid' }; } };
+    const app = express();
+    app.use(express.json());
+    app.use(createRoutes({ config: { authToken: 'test', stateDir: dir, port: 0 }, stateDir: dir, conversationBindAuth: bind, ownerRelease,
+      sessionManager: { listRunningSessions: () => [{ tmuxSession: 'desk', startedAt: new Date().toISOString() }] } } as any));
+    const own = await listen(app);
+    const ask = async (headers: Record<string, string>, over = {}) => {
+      const res = await fetch(own.url + '/secrets/owner-release', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ entry: 'github', account: 'lamp-shop', part: 'password', conversation: 'telegram:12', message: '340', purpose: 'Order the lamp', ...over }) });
+      return { status: res.status, body: await res.json() };
+    };
+    try {
+      const request = { 'X-Instar-Request': '1' };
+      const token = { ...request, 'X-Instar-Bind-Token': bind.mint('desk', [12]) };
+      expect(await ask(request)).toEqual({ status: 403, body: { allowed: false, reason: 'session-not-proven' } });
+      expect(await ask({ ...request, 'X-Instar-Bind-Token': bind.mint('attic', [12]) })).toMatchObject({ status: 403 });
+      expect(await ask({ 'X-Instar-Bind-Token': token['X-Instar-Bind-Token'] })).toMatchObject({ status: 403 });
+      expect(await ask(token, { purpose: '' })).toEqual({ status: 400, body: { allowed: false, reason: 'invalid' } });
+      expect(await ask(token)).toEqual({ status: 200, body: { allowed: true } });
+      expect(await ask(token)).toEqual({ status: 403, body: { allowed: false, reason: 'already-used' } });
+      expect(asked).toEqual([['', 'desk'], ['Order the lamp', 'desk'], ['Order the lamp', 'desk']]);
+    } finally { await own.close(); }
   });
 });
