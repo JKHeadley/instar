@@ -199,13 +199,15 @@ export class OutboxRunner {
     if (entry.files?.length && support.media !== true) return ['media-off', 'Files are switched off here. Your selected files are still saved.'];
     return null;
   }
-  async submit({ record, status, ref, text, files = [], slackHolder = null, mediaRef = null, requestTime, isCurrent = () => true }) {
+  async submit({ record, status, ref, text, files = [], slackHolder = null, mediaRef = null, replyTo = null, requestTime, isCurrent = () => true }) {
     if (!this.active || !this.session || !signInFenceMatches(this.authFence) || !isCurrent()) throw Object.assign(new Error('This sign-in has ended. Your draft was not saved.'), { code: 'outbox-session-ended' });
     const captured = actorOf(record);
     const requestId = newRequestId(Number.isFinite(requestTime) ? requestTime : this.device.clock.now());
-    const path = messagePath(parseConversationRef(ref));
     const match = exactStop(text, status?.outbox);
-    const entry = { requestId, ref, text, actor: captured, slackHolder, mediaRef, path,
+    // A stop is only a stop: which message it was typed under changes nothing.
+    const link = replyTo && match !== true ? { eventId: replyTo } : null;
+    const path = messagePath(parseConversationRef(ref)) + (link ? '/reply' : '');
+    const entry = { requestId, ref, text, actor: captured, slackHolder, mediaRef, path, ...(link ? { replyTo: link } : {}),
       firstSentAt: Number.isFinite(requestTime) ? requestTime : this.now(), recoveryGeneration: status?.outbox?.recoveryGeneration ?? null,
       stopEvidence: match === null ? 'unknown' : match ? 'matched' : 'unmatched',
       phase: match === false ? 'prepared' : 'held', ...(match !== false ? { holdCode: 'stop', reason: 'A saved stop needs a current Send action.' } : {}) };
@@ -240,6 +242,7 @@ export class OutboxRunner {
       declaredKind: f.declaredKind || declaredKindFor(f.declaredType || f.type || 'application/octet-stream'),
       declaredType: f.declaredType || f.type || 'application/octet-stream', filename: f.filename || f.name || 'file' }));
     const body = { text: entry.text || '', requestId: entry.requestId, ...(attachments.length ? { attachments } : {}),
+      ...(entry.replyTo ? { replyTo: entry.replyTo } : {}),
       ...(entry.slackHolder ? { machine: entry.slackHolder } : {}) };
     return this.store.update(this.session, this.record, entry, { finalPath: entry.path, finalBody: JSON.stringify(body), phase: 'ready' });
   }
