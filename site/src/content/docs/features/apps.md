@@ -121,7 +121,7 @@ The apps and the web console connect to the same agent server.
 | Feature | Routes |
 |---|---|
 | Pairing | `POST /mobile/pairing-codes`, `GET /mobile/pairing-approvals`, `GET /mobile/devices`, `POST /mobile/browser-devices` |
-| Conversations | `GET /mobile/conversations`, `POST /mobile/conversations`, `POST /mobile/conversations/pins`, `POST /mobile/chat/app/:key` |
+| Conversations | `GET /mobile/conversations`, `POST /mobile/conversations`, `POST /mobile/conversations/pins`, `POST /mobile/chat/app/:key`, `POST /mobile/chat/app/:key/reply` |
 | Needs you | `GET /needs`, `GET /mobile/needs` |
 | Notifications | `POST /mobile/device/push`, `GET /notifications/quiet`, `GET /notifications/selectivity` |
 | Documents | `GET /docs`, `GET /docs/:id`, `GET /mobile/docs`, `GET /docs/decisions/waiting` |

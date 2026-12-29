@@ -2776,23 +2776,34 @@ describe('signed message actions', () => {
     expect(calls.some(c => /\/(reply|reactions|forward)(\?|$)/.test(c.url))).toBe(false);
   });
 
-  // Decision A for PR 3881 (Dashboard, 2026-11-27): quoted sends are not carried by the durable
-  // outbox yet, so even with the reply capability on, a quoted send keeps the draft and sends nothing.
-  // Quoted sends return with the outbox replyTo work alongside PR 3818.
-  it('keeps a quoted reply draft and sends nothing while quoted sends wait for the durable outbox', async () => {
-    const { doc, menu, click } = await actionsPage({ reply: true });
-    menu();
-    click('Reply');
-    expect(doc.body.textContent).toContain('Replying to: Original text');
+  it('sends an answer with its message, once, and offers the text back when that message is gone', async () => {
+    let gone = false;
+    const { doc, menu, click, publicKey } = await actionsPage({ reply: true }, c => c.url !== sourcePath + '/reply' ? undefined
+      : gone ? { status: 409, body: { error: 'reply-source-unavailable', detail: 'The message you are answering is not available. Your text was not sent.' } }
+        : { status: 200, body: { eventId: 'e2', messageId: 'msg-2', deliveryState: 'delivered' } });
     const input = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
-    input.value = 'Keep this reply';
-    input.dispatchEvent(new dom.window.Event('input'));
-    click('Send');
-    await vi.waitFor(() => expect(doc.body.textContent).toContain('Quoted reply is unavailable. You can keep your draft or remove the quote.'));
-    expect(input.value).toBe('Keep this reply');
-    expect(doc.body.textContent).toContain('Replying to: Original text');
-    expect(calls.some(c => c.url === sourcePath + '/reply')).toBe(false);
-    expect(calls.some(c => c.method === 'POST' && c.url === sourcePath)).toBe(false);
+    const answer = (text: string) => {
+      menu();
+      click('Reply');
+      expect(doc.body.textContent).toContain('Replying to: Original text');
+      input.value = text;
+      input.dispatchEvent(new dom.window.Event('input'));
+      click('Send');
+    };
+    const sent = () => calls.filter(c => c.method === 'POST' && c.url.startsWith(sourcePath) && !c.url.endsWith('/read'));
+    answer('Yes, that one');
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].url).toBe(sourcePath + '/reply');
+    expect(JSON.parse(sent()[0].body!)).toMatchObject({ text: 'Yes, that one', replyTo: { eventId: 'e1' } });
+    expect(verifySigned(sent()[0], publicKey).ok).toBe(true);
+    await vi.waitFor(() => expect(input.value).toBe(''));
+    expect(doc.body.textContent).not.toContain('Replying to:');
+    gone = true;
+    answer('And this one');
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('The message you are answering is not available. Your text was not sent.'));
+    expect(sent().map(c => c.url)).toEqual([sourcePath + '/reply', sourcePath + '/reply']);
+    click('Use text in composer');
+    expect(input.value).toBe('And this one');
   });
 
   it('renders a history quote only after a fresh exact read confirms the preview', async () => {
