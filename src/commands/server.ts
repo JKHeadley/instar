@@ -402,7 +402,7 @@ import { TrustRecovery } from '../core/TrustRecovery.js';
 import { DegradationReporter, reportToAgents } from '../monitoring/DegradationReporter.js';
 import { createGoalRealignmentDeliver } from '../monitoring/goalRealignmentDeliver.js';
 import { pairingPolicyFenceState as pairingPolicyFenceStateForConfig } from '../threadline/pairingPolicyServer.js';
-import { maybeStop, maybeStopText, interruptMaybeStop } from '../core/maybeStop.js';
+import { maybeStop, maybeStopText, interruptMaybeStop, interruptOrigin } from '../core/maybeStop.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { normalizeStopTopicId, withdrawYieldSafetyCommitments, yieldSafetyCommitmentKey } from '../monitoring/operatorStopTopic.js';
 import { classifyLoginExpired } from '../core/LoginExpiredSignature.js';
@@ -3864,6 +3864,10 @@ export function wireTelegramRouting(
     if (topicRoute.rebound && targetSession) {
       console.warn(`[telegram→session] ${topicRef(topicId)} already has a live session under another name (${targetSession}); routing to it instead of starting a second one`);
     }
+
+    // A message that may mean "stop": the session of another machine is interrupted first, whichever way the message then goes.
+    const stopOrigin = interruptOrigin(msg);
+    if (stopOrigin) await telegram.stopElsewhere?.interrupt({ topicId, ...stopOrigin });
 
     // ── Multi-Machine Session Pool (§L4): route through the pool when active ──
     // When the rollout stage is past 'dark', consult the SessionRouter: it may
@@ -33021,6 +33025,17 @@ export async function startServer(options: StartOptions): Promise<void> {
               const k = (cmd as { conversationKey?: unknown }).conversationKey;
               return s10 && typeof k === 'string' ? s10.turnEnd(k) : { ran: false, reason: 'momentum-off' };
             },
+            // A person's stop for a conversation this machine runs; every check is in stopConversationHere.
+            'conversation-stop': async (cmd, sender) => {
+              const { conversationStopHandler } = await import('../server/conversationStopWiring.js');
+              return conversationStopHandler({
+                stateDir: config.stateDir, self: () => _meshSelfId, leaseHolder: () => coordinator.getSyncStatus().leaseHolder ?? null,
+                ownerOf: (topicId) => sessionOwnershipRegistry?.ownerOf(String(topicId)) ?? null,
+                telegram: () => telegram, sessions: sessionManager, recordStop: recordOperatorStop,
+                stopAutonomous: (topicId) => { stopAutonomousTopic(config.stateDir, String(topicId), state.getCoherenceJournal()); },
+                wasKilled: (id) => state.getSession(id)?.status === 'killed',
+              })(cmd as import('../core/ConversationStopElsewhere.js').ConversationStopCommand, sender);
+            },
             // Project Momentum S10 (§6): a stopgap action routed to this machine's intake (the handler is the gate).
             'momentum-stopgap': async (cmd) => {
               const s10 = getProjectMomentumS10();
@@ -33723,6 +33738,15 @@ export async function startServer(options: StartOptions): Promise<void> {
           };
           _agentServerRef?.meteredLaneRuntime?.setSend(_meteredLaneSend);
           _meshSelfId = meshSelfId;
+          // A person's stop for a conversation that another machine runs (src/core/ConversationStopElsewhere.ts).
+          if (telegram) {
+            const { connectConversationStop } = await import('../server/conversationStopWiring.js');
+            connectConversationStop(telegram, {
+              stateDir: config.stateDir, self: () => _meshSelfId, peerUrl, client: meshClient,
+              ownerOf: (topicId) => sessionOwnershipRegistry?.ownerOf(String(topicId)) ?? null,
+              machineName: (id) => verifiedEntityName(id, _listPoolMachines?.().find((m) => m.machineId === id)?.nickname) ?? 'another computer',
+            });
+          }
           // App media copying (mobile-native-chat-media §4.12): the replicator rides this same
           // signed transport. Peers are this agent's registered machines; online comes from the
           // pool registry when it has a capacity row (unknown otherwise).

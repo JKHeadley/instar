@@ -140,6 +140,19 @@ export type MeshCommand =
       conversationKey: string;
     }
   | {
+      // A verified person's stop for a conversation this machine runs (src/core/ConversationStopElsewhere.ts).
+      // Registered-peer class; the handler is the gate: the sender must be the lease holder, the person our
+      // verified owner, the conversation ours, the message under two minutes old. No message text travels.
+      type: 'conversation-stop';
+      topicId: number;
+      chatId: number;
+      messageId: number;
+      fromUserId: number;
+      sentAt: number;
+      mode: 'end' | 'interrupt';
+      ask?: boolean;
+    }
+  | {
       // Project Momentum S10 §6: one stopgap action (a wake, or an Enter / Tab press) routed to the binding's OWNING
       // machine's intake, which picks S7 or S10 behaviour when it executes. Registered-peer class; the handler is the
       // gate (it refuses when the feature is off here, when this machine does not own the session, and every S10 rule).
@@ -924,6 +937,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'a2a-topic-reply-inject':
     case 'cos-action':
     case 'cos-settle':
+    case 'conversation-stop':
     case 'momentum-turn-end':
     case 'momentum-stopgap':
     case 'agent-identity-observe':

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { EmergencyStopClaim } from '../../src/messaging/EmergencyStopOutcomeStore.js';
 import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLedger.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
 import { buildEmergencyStopJudge, messagesBefore } from '../../src/core/emergencyStopJudge.js';
@@ -13,6 +14,9 @@ import { ownerOrderBeforeStop } from '../../src/core/ownerOrderBeforeStop.js';
 import type { IntelligenceOptions } from '../../src/core/types.js';
 import { wireTelegramRouting } from '../../src/commands/server.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
+import type { ConversationStopCommand } from '../../src/core/ConversationStopElsewhere.js';
+import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
+import { connectConversationStop, conversationStopHandler } from '../../src/server/conversationStopWiring.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createRoutes } from '../../src/server/routes.js';
@@ -148,5 +152,116 @@ describe.each(['poll', 'forward'])('%s possible stop', road => {
     // Codex first; Claude as well when Codex gave no yes or no and Jev can be asked at all.
     const noVerdict = backup === '' || backup === 'unreachable';
     expect(engines).toEqual(!enabled || jev === 'yes' || reads || (jev === 'no-key' && noVerdict) ? [] : noVerdict ? ['codex-cli', 'claude-code'] : ['codex-cli']);
+  });
+});
+
+describe('a conversation that runs on another machine, with quiet notifications', () => {
+  let there: TelegramAdapter;
+  afterEach(async () => { await there?.stop(); });
+
+  /** Two real adapters, joined by the functions the server itself uses. Only Telegram, the sessions and the network are made up. */
+  function twoMachines() {
+    const world = { down: false, events: [] as string[], ended: [] as string[], asked: [] as Array<boolean | undefined>, posts: [] as Array<{ thread: unknown; text: string }> };
+    const adapter = (dir: string) => {
+      fs.mkdirSync(dir, { recursive: true });
+      const a = new TelegramAdapter({ token: 'made-up', chatId: '-1001', ownerUserId: 1 } as never, dir, { suppressLifelineAutoCreate: true });
+      vi.spyOn(a as unknown as { apiCall(m: string, p: Record<string, unknown>): Promise<unknown> }, 'apiCall').mockImplementation(async (method, params) => {
+        if (method === 'sendMessage') world.posts.push({ thread: params.message_thread_id, text: String(params.text) });
+        return { message_id: 200 + world.posts.length };
+      });
+      a.selectivity = new NotificationSelectivityGate(dir, path.basename(dir), () => ({ enabled: true, dryRun: false }));
+      return a;
+    };
+    telegram = adapter(path.join(stateDir, 'here'));
+    there = adapter(path.join(stateDir, 'there'));
+    vi.spyOn(there, 'getSessionForTopic').mockReturnValue('remote');
+    there.onSentinelKillSession = (name) => { world.ended.push(name); return true; };
+    there.onSentinelStopCustody = () => true;
+    const handle = conversationStopHandler({
+      stateDir: path.join(stateDir, 'there'), self: () => 'there', leaseHolder: () => 'here', ownerOf: () => 'there', telegram: () => there,
+      sessions: {
+        listRunningSessions: () => [{ id: 'r1', tmuxSession: 'remote', telegramTopicId: topicId, startedAt: '2026-01-01T00:00:00.000Z' }],
+        checkSessionWorkState: async () => 'working', commandsAfterStop: async () => ({ state: 'ended' }),
+        sendKey: (name: string, key: string) => { world.events.push(name + ' ' + key); return true; },
+      } as never,
+      recordStop: () => {}, stopAutonomous: () => {}, wasKilled: () => false,
+    });
+    const connect = () => connectConversationStop(telegram, {
+      stateDir: path.join(stateDir, 'here'), self: () => 'here', ownerOf: () => 'there', machineName: () => 'Garden Mac', peerUrl: () => 'http://there',
+      client: { send: async (_peer, command) => {
+        if (world.down) throw new Error('made-up outage');
+        world.asked.push((command as ConversationStopCommand).ask);
+        return { status: 200, ok: true, result: await handle(command as ConversationStopCommand, 'here') };
+      } },
+    });
+    connect();
+    const write = (id: number, words: string) => (telegram as unknown as { processUpdate(u: unknown): Promise<void> }).processUpdate({
+      update_id: id, message: { message_id: id, message_thread_id: topicId, text: words, date: Math.floor(Date.now() / 1000),
+        from: { id: 1, first_name: 'Sender' }, chat: { id: -1001, type: 'supergroup' } },
+    });
+    return { world, connect, write };
+  }
+
+  it('a stop: the person reads that it is not confirmed, and after a restart the result; other notices stay quiet', async () => {
+    const { world, connect, write } = twoMachines();
+    world.down = true;
+    await write(43, '/stop');
+    await vi.waitFor(() => expect(world.posts).toHaveLength(1));
+    expect(world.posts[0]).toEqual({ thread: topicId, text: expect.stringMatching(/^I could not confirm the stop\./) });
+    world.down = false;
+    connect();
+    await vi.waitFor(() => expect(world.posts).toHaveLength(2));
+    expect(world.posts[1]).toEqual({ thread: topicId, text: expect.stringMatching(/^Session terminated\./) });
+    await telegram.sendToTopic(topicId, 'A made-up notice.');
+    expect([world.ended, world.posts.length]).toEqual([['remote'], 2]);
+  });
+
+  it('a sentence that only reached the quiet list is not told, and the stop is still carried out', async () => {
+    const { world, connect, write } = twoMachines();
+    const sent = vi.spyOn(telegram, 'sendToTopic');
+    for (let i = 0; i < 10; i++) telegram.selectivity!.decide(topicId, { origin: 'automated', category: 'owner-decision', sourceContext: 'made-up' });
+    world.down = true;
+    await write(43, '/stop');
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(await sent.mock.results[0].value).toMatchObject({ delivered: false, recorded: true });
+    await new Promise((r) => setImmediate(r));
+    const waiting = EmergencyStopClaim.waitingElsewhere(path.join(stateDir, 'here'));
+    expect(waiting.map((r) => !!r.elsewhere!.told)).toEqual([false]);
+    world.down = false;
+    connect();
+    await vi.waitFor(() => expect(world.ended).toEqual(['remote']));
+  });
+
+  it.each([
+    ['the person wrote, and the agent said much since', true, 25],
+    ['so much was said that the stop is out of sight', false, 1000],
+  ])('a stop tried again after a restart ends nothing when %s', async (_name, wrote, replies) => {
+    const { world, connect, write } = twoMachines();
+    world.down = true;
+    await write(43, '/stop');
+    await vi.waitFor(() => expect(world.posts).toHaveLength(1));
+    const history = [{ messageId: 43, fromUser: true }, ...(wrote ? [{ messageId: 44, fromUser: true }] : []),
+      ...Array.from({ length: replies }, (_, i) => ({ messageId: 45 + i, fromUser: false }))];
+    vi.spyOn(telegram, 'getTopicHistory').mockImplementation((_topic, limit = 20) => history.slice(-limit) as never);
+    world.down = false;
+    connect();
+    await vi.waitFor(() => expect(world.asked).toHaveLength(1));
+    expect([world.asked, world.ended]).toEqual([[true], []]);
+  });
+
+  it('a message that may mean stop: one Escape there, then the message goes its way', async () => {
+    const { world, write } = twoMachines();
+    vi.spyOn(telegram, 'getSessionForTopic').mockReturnValue('worker');
+    vi.spyOn(telegram, 'trackMessageInjection').mockImplementation(() => {});
+    telegram.onSentinelIntercept = async () => ({ category: 'maybe-stop', action: { type: 'deliver-now' }, reason: 'made up' }) as never;
+    wireTelegramRouting(telegram, {
+      listRunningSessions: () => [], isSessionAlive: () => true, requiresCodexGenerationRespawn: () => false,
+      checkSessionWorkState: async () => 'idle', sendKey: () => true,
+      injectTelegramMessage: (_name: string, _topic: number, payload: string) => { world.events.push(payload); return true; },
+    } as unknown as SessionManager);
+    await write(44, text);
+    await vi.waitFor(() => expect(world.events.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(world.events).toEqual(['remote Escape', warned]));
+    expect(world.ended).toEqual([]);
   });
 });

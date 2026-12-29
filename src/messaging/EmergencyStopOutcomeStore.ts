@@ -56,6 +56,29 @@ export interface EmergencyStopRecord {
   queueCustodyUnconfirmed?: boolean;
   /** Whether the commands of the stopped session have ended too. Kept in the claim, not in the outcome database. */
   commands?: StoppedCommands;
+  /** Another machine runs this conversation: the outcome is open until that machine has answered. Kept in the claim only. */
+  elsewhere?: StopElsewhere;
+}
+
+/** What one machine found when it carried out a stop. */
+export interface StopPart {
+  outcome: StopOutcome;
+  hadSession: boolean;
+  queueCustodyUnconfirmed?: boolean;
+  commands?: StoppedCommands;
+}
+
+export interface StopElsewhere {
+  machineId: string;
+  chatId: number;
+  fromUserId: number;
+  sentAt: number;
+  /** The command may have reached the other machine. */
+  sent: boolean;
+  /** The person has read that no answer came. */
+  told: boolean;
+  /** What the stop ended on this machine. */
+  here: StopPart;
 }
 
 export type StopReservation = Omit<EmergencyStopRecord, 'finishedAt' | 'outcome' | 'acknowledgedAt'>;
@@ -63,6 +86,11 @@ export type StopOutcome = NonNullable<EmergencyStopRecord['outcome']>;
 
 function recoveryOutcome(record: EmergencyStopRecord, wasKilled: (sessionId: string) => boolean): StopOutcome {
   return record.sessionId && wasKilled(record.sessionId) ? 'stopped-custody-unknown' : 'unknown';
+}
+
+/** Not interrupted: the answer of the machine that runs the conversation is still to come. */
+function waitsElsewhere(record: EmergencyStopRecord): boolean {
+  return record.outcome === null && !!record.elsewhere;
 }
 
 export function sessionWasStopped(outcome: EmergencyStopRecord['outcome']): boolean {
@@ -153,6 +181,28 @@ export class EmergencyStopClaim {
     return commands;
   }
 
+  /** The stop is open until the other machine answers. */
+  noteElsewhere(elsewhere: StopElsewhere): void {
+    const record = this.get();
+    if (record && record.outcome === null) this.write({ ...record, elsewhere });
+  }
+
+  static waitingElsewhere(stateDir: string): EmergencyStopRecord[] {
+    const directory = path.join(stateDir, 'emergency-stop-claims');
+    let files: string[];
+    try { files = fs.readdirSync(directory).filter((name) => /^[0-9a-f]{64}$/.test(name)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+    return files.flatMap((name) => {
+      try {
+        const record = JSON.parse(fs.readFileSync(path.join(directory, name), 'utf-8')) as EmergencyStopRecord;
+        return record.outcome === null && record.elsewhere ? [record] : [];
+      } catch { return []; } // @silent-fallback-ok — one unreadable claim never keeps the others waiting
+    });
+  }
+
   private note(commands: StoppedCommands | undefined): void {
     try {
       const record = this.get();
@@ -167,7 +217,7 @@ export class EmergencyStopClaim {
   }
 
   async acknowledge(record: EmergencyStopRecord, send: (text: string) => Promise<unknown>, degraded = false): Promise<void> {
-    if (record.acknowledgedAt !== null || EmergencyStopClaim.sending.has(this.file)) return;
+    if (record.acknowledgedAt !== null || waitsElsewhere(record) || EmergencyStopClaim.sending.has(this.file)) return;
     EmergencyStopClaim.sending.add(this.file);
     try {
       const text = stopReceipt(record) + (degraded ? '\n\nThe stop history is temporarily unavailable.' : '');
@@ -179,7 +229,7 @@ export class EmergencyStopClaim {
   }
 
   recover(record: EmergencyStopRecord, wasKilled: (sessionId: string) => boolean): EmergencyStopRecord {
-    if (record.outcome !== null) return record;
+    if (record.outcome !== null || waitsElsewhere(record)) return record;
     // Interrupted in the middle of the stop: nobody has looked after the session's commands.
     const outcome = recoveryOutcome(record, wasKilled);
     return this.finish(record, outcome, false, sessionWasStopped(outcome) ? { state: 'unknown' } : undefined);

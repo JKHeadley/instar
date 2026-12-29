@@ -155,6 +155,25 @@ describe('origin content reservation authority', () => {
     expect(await policy.reserveContent!(record('channel:123', '77'), { text }, deadline, 'claim')).toEqual({ ok: true });
     expect(await policy.reserveContent!(record('channel:123', '78'), { text }, deadline, 'claim')).toEqual({ ok: true });
   });
+  it.each([
+    ['the answer to a stop on another machine: a second stop gets its own', 'owner-decision', 'src/server/conversationStopWiring.ts', true],
+    ['the fixed notice to an anonymous admin stays one', 'command-response', 'telegram-inbound', 'duplicate-content'],
+    ['another decision notice stays one', 'owner-decision', 'src/server/routes.ts#profile-confirmation', 'duplicate-content'],
+  ] as const)('the same words for two messages: %s', async (_name, category, sourceContext, second) => {
+    const policy = originContentDedup(new OutboundContentDedup({}, Date.now, new SqliteOutboundDedupStore(':memory:')), '-100123'), deadline = Date.now() + 60_000;
+    const answer = (operationId: string, inboundMessageId?: string): TelegramOriginRecord => ({ operationId, originId: operationId, createdAt: Date.now(),
+      destination: { accountId: 'operator', chatId: 'channel:123', topicId: '42', messageId: null },
+      notification: { origin: 'automated', category, sourceContext, ...(inboundMessageId ? { inboundMessageId } : {}) } } as TelegramOriginRecord);
+    const send = async (record: TelegramOriginRecord) => {
+      const got = await policy.reserveContent!(record, { text }, deadline, record.operationId);
+      if (got.ok) await policy.completeContent!(record, { text });
+      return got.ok || got.reason;
+    };
+    expect([await send(answer('a', '7')), await send(answer('b', '8')), await send(answer('c', '7'))]).toEqual([true, second, 'duplicate-content']);
+    // Without the message it answers, the text alone decides, as before.
+    const plain = [await send(answer('d')), await send(answer('e'))];
+    expect(plain[1]).toBe('duplicate-content');
+  });
   it('fails closed on durable-store loss and live capacity, then reuses expired slots without evicting live owners', () => {
     expect(new OutboundContentDedup().reserveOrigin(42, text, 'owner', 'claim', Date.now() + 1000)).toBe('unavailable');
     const store = new SqliteOutboundDedupStore(':memory:'), now = Date.now();

@@ -9,6 +9,8 @@
  * path end-to-end through processUpdate and reads what was sent.
  */
 
+import { joinStopParts } from '../../src/core/ConversationStopElsewhere.js';
+import type { StopPart } from '../../src/messaging/EmergencyStopOutcomeStore.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -350,4 +352,20 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
     expect(sent[0]).toContain('Send plain /stop');
   });
 
+});
+
+describe('a stop that two machines carried out', () => {
+  const part = (outcome: StopPart['outcome'], unsure = false): StopPart => ({ outcome, hadSession: outcome !== 'no-session', ...(unsure ? { queueCustodyUnconfirmed: true } : {}) });
+  it.each([
+    ['ended there, queue unsure here', part('stopped'), part('no-session', true), 'stopped-custody-unknown', true],
+    ['ended here, queue unsure there', part('no-session', true), part('stopped'), 'stopped-custody-unknown', true],
+    ['nothing on either, queue unsure there', part('no-session', true), part('no-session'), 'no-session', true],
+    ['nothing on either, queue unsure here', part('no-session'), part('no-session', true), 'no-session', true],
+    ['nothing on either', part('no-session'), part('no-session'), 'no-session', undefined],
+    ['ended there, all clear', part('stopped'), part('no-session'), 'stopped', undefined],
+    ['ended there, not here', part('stopped'), part('not-stopped'), 'not-stopped', undefined],
+  ])('%s', (_name, there, here, outcome, unsure) => {
+    const joined = joinStopParts(there, here);
+    expect([joined.outcome, joined.queueCustodyUnconfirmed, joined.hadSession]).toEqual([outcome, unsure, outcome !== 'no-session']);
+  });
 });

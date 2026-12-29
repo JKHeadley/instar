@@ -36279,6 +36279,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                 res.json({ ok: true, sentinel: 'emergency-stop', killed: false });
                 return;
               }
+              // Another machine runs this conversation: its word decides, this machine only clears its own part.
+              const elsewhere = stopClaim ? ctx.telegram?.stopElsewhere?.ownerElsewhere(Number(topicId)) ?? null : null;
               const sameSession = sessionName === currentSession()
                 && (!sessionName || !identify || (sessionId !== null && identify(sessionName) === sessionId));
               // Default false: no kill has happened yet at this point, and an
@@ -36410,6 +36412,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               const outcome = !sameSession ? 'unknown'
                 : killOutcome ? (custodyKnown ? 'stopped' : 'stopped-custody-unknown')
                   : sessionName ? 'not-stopped' : 'no-session';
+              if (elsewhere && stopClaim) {
+                const commands = await (killOutcome ? ctx.sessionManager?.commandsAfterStop?.(sessionId ?? sessionName!) : null);
+                ctx.telegram!.stopElsewhere!.handOver(stopClaim, key, { machineId: elsewhere, chatId: sourceChatId, fromUserId: Number(fromUserId), sentAt }, {
+                  // A binding left over from before the move, without a session behind it, is no session.
+                  outcome: !killOutcome && !sessionId ? 'no-session' : outcome, hadSession: !!sessionId,
+                  ...(queueCancelUnconfirmed ? { queueCustodyUnconfirmed: true } : {}), ...(commands ? { commands } : {}) });
+                res.json({ ok: true, sentinel: 'emergency-stop', killed: killOutcome, elsewhere: true });
+                return;
+              }
               stopClaim?.finish(reservation, outcome, queueCancelUnconfirmed);
               store?.finish(key, outcome, Date.now());
               const ending = killOutcome ? ctx.sessionManager?.commandsAfterStop?.(sessionId ?? sessionName!) : null;
@@ -36753,7 +36764,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // "✓ Delivered" for it (Echo Bugs 10000002533).
         let refused = false;
         try { refused = ctx.telegram.isInboundRefused?.(Number(topicId), typeof fromUserId === 'number' && Number.isSafeInteger(fromUserId) && fromUserId > 0 ? fromUserId : 0) === true; } catch { /* @silent-fallback-ok: an unreadable verdict leaves the reply as before; the gate itself still decides */ refused = false; }
-        if (possibleStop) deliverMaybeStop(message);
+        if (possibleStop) deliverMaybeStop(message, verifiedTelegramStopOwner
+          ? { chatId: sourceChatId, messageId: Number(messageId), fromUserId: Number(fromUserId), sentAt: Date.parse(req.body.timestamp) } : null);
         if (tap) {
           const outcome = await ctx.telegram.onTopicMessage(message, true);
           res.json({ ok: true, forwarded: true, outcome, refused });

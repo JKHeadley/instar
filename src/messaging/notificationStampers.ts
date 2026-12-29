@@ -29,6 +29,8 @@ export const EMITTER_CATEGORIES = {
   "src/monitoring/sentinelConsolidatedSend.ts": "sentinel-escalation",
   "src/scheduler/JobScheduler.ts": "job-status",
   "src/server/AgentServer.ts": "uncategorized",
+  // The answer to a person's stop that another machine carried out: asked for by that person, and it may come late.
+  "src/server/conversationStopWiring.ts": "owner-decision",
   "src/server/mobileMediaSend.ts": "uncategorized",
   "src/server/mobilePairingRoutes.ts": "uncategorized",
   "src/server/routes.ts": "uncategorized",
@@ -49,10 +51,13 @@ export const NAMED_EMITTERS: Partial<Record<keyof typeof EMITTER_CATEGORIES, Par
   'src/server/routes.ts': { 'promise-notice': 'promise-notice', 'profile-confirmation': 'owner-decision', 'reports-stopped': 'owner-decision' },
   'src/messaging/telegramSendSideComposition.ts': { 'quota-notifier': 'spend-alert', 'reap-notifier': 'interrupted-work' },
 };
-export function notificationStamper(moduleId: keyof typeof EMITTER_CATEGORIES, producerId?: NamedProducer): () => OutboundEnvelope {
+export function notificationStamper(moduleId: keyof typeof EMITTER_CATEGORIES, producerId?: NamedProducer): (answeredMessageId?: string) => OutboundEnvelope {
   const registered = producerId ? NAMED_EMITTERS[moduleId]?.[producerId] : EMITTER_CATEGORIES[moduleId];
   if (!registered) throw new Error('Unregistered notification producer capability');
-  return () => ({ origin: 'automated', category: registered, sourceContext: producerId ? `${moduleId}#${producerId}` : moduleId });
+  // The message an answer belongs to. Only `owner-decision` takes it: that category passes without it, so it opens nothing
+  // there and only tells two answers apart. In other categories a message number can decide whether a notice goes out.
+  return answeredMessageId => ({ origin: 'automated', category: registered, sourceContext: producerId ? `${moduleId}#${producerId}` : moduleId,
+    ...(answeredMessageId && registered === 'owner-decision' ? { inboundMessageId: answeredMessageId } : {}) });
 }
 
 export function withNotificationEnvelope<T>(envelope: OutboundEnvelope, send: () => T): T {

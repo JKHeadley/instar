@@ -1,0 +1,184 @@
+{
+  "ts": "2026-12-29T16:31:13.500Z",
+  "slug": "group-stop-reaches-another-machine",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 541,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ConversationStopElsewhere.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/maybeStop.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/messaging/EmergencyStopOutcomeStore.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/notificationStampers.ts",
+      "src/messaging/telegram-origin/OriginContentDedup.ts",
+      "src/server/conversationStopWiring.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 529,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a2e05900750a4a3094bc4c1d8cca9fa07bca042c297681544173d29c694eb4e0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It adds one signed command between machines and reuses the existing claim, checks and ending of a local stop; no new switch.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T16-30-44-122Z-group-stop-reaches-another-machine-63985dd7.json",
+      "hash": "12666d3323ee05a5586d6980bffda975e2ad4042",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-stop-reaches-another-machine.md",
+      "hash": "3fe62a5ea2547e5357b02df5465cf9ab4e2143b8",
+      "stagedHash": "3fe62a5ea2547e5357b02df5465cf9ab4e2143b8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 131
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 172
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 159
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 287
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 471
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 128
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 154
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1361
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "d0cc429ff551414ad47044ceb66c3cc1fb1b5b6b",
+        "stagedBlob": "94c07e9d1514eb9f450553afcc09da0d8b684dd5"
+      },
+      {
+        "path": "src/core/ConversationStopElsewhere.ts",
+        "added": 285,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "405c503acd54d981a267210a5938634435df31c1"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "61df8234ef4f037ad98812f373d2fbb6044c1b9d",
+        "stagedBlob": "4e58a5e75ba0258461b5f0b4862a253052d72c15"
+      },
+      {
+        "path": "src/core/maybeStop.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "07be111e648d8a0e7e6001c337cbd7d6d65f2765",
+        "stagedBlob": "d67cb43096eb0aab351695df7567e16c24d57858"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "da0385bcc19d0c9bd2492bc652a2bd7cbae76808",
+        "stagedBlob": "465ef9dc8383185184f54a1f10c48ad31d81c8b6"
+      },
+      {
+        "path": "src/messaging/EmergencyStopOutcomeStore.ts",
+        "added": 52,
+        "deleted": 2,
+        "baseBlob": "8bc3a98f3cc0a26920cea7d6813f4dbc7758b192",
+        "stagedBlob": "5d6372332c528a1f2b64be3815053bc8f801a032"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "92a3e04f7cd9f336c1b2a74c94b0aca3f2ff4096",
+        "stagedBlob": "c0737ee5e4dae878f8382b1cf61e533df5851d44"
+      },
+      {
+        "path": "src/messaging/notificationStampers.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "32604590da6c4af656d5943b28904702a7cb0815",
+        "stagedBlob": "b6e601cdee014b88de57092c089b3a16ea6bd397"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginContentDedup.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "f979880e9c0af1d9acc51506b9ab645cadc6c150",
+        "stagedBlob": "b9fd530f0059bf7090ad9b3e67faf5a9df0e7a99"
+      },
+      {
+        "path": "src/server/conversationStopWiring.ts",
+        "added": 98,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e9064f5a407b33eb78a3b2f3ff40ee0d3bf1266c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "a467d53b55b0c1ddea9dcca6e8f9b4b08533877b",
+        "stagedBlob": "8e0ba6a826c507e0ddfad60851d4f1c9e36eea3f"
+      }
+    ]
+  }
+}
