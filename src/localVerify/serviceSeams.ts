@@ -5,7 +5,7 @@
  * (its own process group) and unref'd.
  */
 
-import { HOST_MAIN, isTestJob, newestHostMainRun, testFileOf } from './hostMain.js';
+import { HOST_MAIN, isTestJob, newestHostMainRun, notTested, testFileOf } from './hostMain.js';
 import { SQUASH_AUDIT_INPUTS } from '../../scripts/local-verify-floor.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { PEER_LIMITS } from './peer.js';
@@ -338,7 +338,7 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
     },
     async hostMainRun() {
       const raw = await readRepositoryResource(`actions/workflows/${HOST_MAIN.workflow}/runs?branch=main&status=completed&per_page=100`,
-        '[.workflow_runs[] | {id, sha: .head_sha, conclusion}]');
+        '[.workflow_runs[] | {id, sha: .head_sha, conclusion, at: .updated_at}]');
       try {
         let rows = raw ? JSON.parse(raw) as Array<{ id: number }> : null;
         // A red whose test jobs never started says nothing about main: the run before it counts.
@@ -360,12 +360,15 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       try {
         const files = new Set<string>();
         const rest: string[] = [];
+        const untested: string[] = [];
         for (const [i, job] of (JSON.parse(raw) as Array<{ id: number; name: string }>).entries()) {
           let named = false;
           if (i < HOST_MAIN.maxJobs && isTestJob(job.name)) {
-            const notes = await readRepositoryResource(`check-runs/${job.id}/annotations?per_page=100`, '[.[] | select(.annotation_level == "failure") | {path, title}]');
+            const notes = await readRepositoryResource(`check-runs/${job.id}/annotations?per_page=100`, '[.[] | select(.annotation_level == "failure") | {path, title, message}]');
             if (!notes) return null;
-            for (const note of JSON.parse(notes) as Array<{ path?: unknown; title?: unknown }>) {
+            const read = JSON.parse(notes) as Array<{ path?: unknown; title?: unknown; message?: unknown }>;
+            if (notTested(read)) { untested.push(job.name); continue; }
+            for (const note of read) {
               const file = testFileOf(note);
               if (file) { files.add(file); named = true; }
             }
@@ -374,7 +377,7 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
         }
         const all = [...files].sort();
         if (all.length > HOST_MAIN.maxFiles) rest.push(`${all.length - HOST_MAIN.maxFiles} more test files`);
-        return { files: all.slice(0, HOST_MAIN.maxFiles), rest: rest.sort() };
+        return { files: all.slice(0, HOST_MAIN.maxFiles), rest: rest.sort(), ...(untested.length ? { untested: untested.sort() } : {}) };
       } catch { return null; } // @silent-fallback-ok: unreadable is no answer; the caller asks again
     },
     completionOpen(pr) {

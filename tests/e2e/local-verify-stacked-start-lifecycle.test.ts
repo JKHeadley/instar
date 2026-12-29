@@ -109,6 +109,7 @@ async function fixture(localParent = false) {
       headRefName: 'echo/change-' + pr, headRefOid: pr === basePr ? baseHead : depHead, baseRefName: 'main', baseRefOid: main });
     seams.baseHead = async () => main;
     seams.isPrOpen = async pr => pr !== basePr || baseOpen;
+    seams.listOpenPrs = async () => new Set(baseOpen ? [basePr, depPr] : [depPr]);
     seams.mergedPr = proof.merged;
     seams.mergedPrOnMain = proof.onMain;
     // The dependent head sits on the base head: admission asks for that as well as main-in-base.
