@@ -486,6 +486,60 @@ describe('TopicMemory', () => {
     });
   });
 
+  // ── A person's messages of a span of days ───────────────────
+
+  describe('getOwnerMessagesBetween', () => {
+    const PERSON = 4242;
+    const INDEX = 'idx_messages_owner_time';
+    const raw = () => (topicMemory as unknown as { db: import('better-sqlite3').Database }).db;
+    const read = () => topicMemory.getOwnerMessagesBetween(PERSON, '2031-03-02T00:00:00.000Z', '2031-03-04T00:00:00.000Z').map((m) => m.messageId);
+    const indexNames = () => (raw().prepare("PRAGMA index_list('messages')").all() as Array<{ name: string }>).map((r) => r.name);
+    const row = (messageId: number, day: number, extra: Partial<TopicMessage> = {}): TopicMessage => ({
+      messageId, topicId: 7, text: `note ${messageId}`, fromUser: true, timestamp: `2031-03-0${day}T09:00:00.000Z`,
+      sessionName: null, telegramUserId: PERSON, forwarded: false, ...extra,
+    });
+
+    const planOf = (ask: () => unknown, values: unknown[]) => {
+      const prepare = vi.spyOn(raw(), 'prepare');
+      ask();
+      const sql = prepare.mock.calls[0][0];
+      prepare.mockRestore();
+      return (raw().prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values) as Array<{ detail: string }>).map((r) => r.detail).join('; ');
+    };
+
+    it('finds them by person and time together, and gives the same rows as without the index', () => {
+      topicMemory.insertMessages([
+        row(15, 3), row(12, 2), row(11, 1), row(16, 4), row(13, 2, { topicId: 8 }),
+        row(21, 3, { fromUser: false }), row(22, 3, { telegramUserId: 4343 }), row(23, 3, { forwarded: true }),
+      ]);
+      const found = read();
+      expect(planOf(read, [PERSON, 'a', 'b'])).toContain(`${INDEX} (telegram_user_id=? AND timestamp>? AND timestamp<?)`);
+      raw().exec(`DROP INDEX ${INDEX}`);
+      expect(read()).toEqual(found);
+      expect(found).toEqual([12, 13, 15]);
+    });
+
+    it('what a person wrote in one topic is still looked for in that topic only', () => {
+      topicMemory.insertMessages([row(12, 2), row(13, 2, { topicId: 8 }), row(15, 3)]);
+      const ask = () => topicMemory.ownerReplies(7, String(PERSON), '2031-03-01T00:00:00.000Z', '2031-03-09T00:00:00.000Z');
+      expect(ask().map((r) => r.messageId)).toEqual([12, 15]);
+      expect(indexNames()).toContain(INDEX);
+      expect(planOf(ask, [7, 'a', 'b', PERSON])).toMatch(/^SEARCH h USING INDEX idx_messages_topic \(topic_id=\?/);
+    });
+
+    it('an older database gets the index once, at the next start, and keeps its rows', async () => {
+      topicMemory.insertMessages([row(12, 2), row(15, 3)]);
+      raw().exec(`DROP INDEX IF EXISTS ${INDEX}`);
+      for (let start = 0; start < 2; start++) {
+        topicMemory.close();
+        topicMemory = new TopicMemory(tmpDir);
+        await topicMemory.open();
+        expect(indexNames().filter((n) => n === INDEX)).toHaveLength(1);
+      }
+      expect(read()).toEqual([12, 15]);
+    });
+  });
+
   // ── WAL Checkpoint ─────────────────────────────────────────
 
   describe('checkpoint', () => {
