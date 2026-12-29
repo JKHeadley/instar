@@ -7,15 +7,16 @@
  */
 import crypto from 'node:crypto';
 import { atLeast, judgeMetric, type MetricReading, type ProjectMetric } from './ProjectMetrics.js';
+import { judgeRun, rowFor, type Period } from './ProjectMetricRuns.js';
 import type { SourceReading } from './MomentumWaitCheck.js';
 
 /** `program`: the fingerprint of the reader program as it stands now; a reading made by an earlier version is no evidence. */
-export interface MilestoneMetric { metric: ProjectMetric & { reader: { program: string; args?: string[] } | null }; readings: ReadonlyArray<MetricReading & { reader: string; recordedAt: number }>; program: string | null }
+export interface MilestoneMetric { metric: ProjectMetric & { reader: { program: string; args?: string[] } | null }; readings: ReadonlyArray<MetricReading & { reader: string; recordedAt: number; periods?: Period[] }>; program: string | null }
 
 const SPEC = /^([a-z0-9-]{1,40})#([a-f0-9]{16})$/;
 export function parseMetricSpec(spec: string): { metricId: string; hash: string } | null { const m = SPEC.exec(spec.trim()); return m ? { metricId: m[1], hash: m[2] } : null; }
 
-const rules = (m: MilestoneMetric['metric']) => [m.id, m.role, m.kind, m.unit, m.better, m.target, m.freshForMinutes, m.minCases, Object.entries(m.steps ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), m.reader ? [m.reader.program, m.reader.args ?? []] : null, ...(m.goalFrom === undefined ? [] : [m.goalFrom])];
+const rules = (m: MilestoneMetric['metric']) => [m.id, m.role, m.kind, m.unit, m.better, m.target, m.freshForMinutes, m.minCases, Object.entries(m.steps ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), m.reader ? [m.reader.program, m.reader.args ?? []] : null, ...(m.goalFrom === undefined ? [] : [m.goalFrom]), ...(m.inARow === undefined ? [] : [['in a row', m.inARow.count, m.inARow.unit, m.inARow.with ?? [], Object.entries(m.inARow.steps ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))]])];
 /** Everything that decides whether the number is reached: its own rules and every counter-number's. Names are left out. */
 export function definitionHash(all: ReadonlyArray<MilestoneMetric['metric']>, metricId: string): string | null {
   const own = all.find((m) => m.id === metricId);
@@ -35,7 +36,8 @@ export function milestoneRule(all: ReadonlyArray<MilestoneMetric['metric']>, nod
   if (!Number.isFinite(step) || [own, ...counters].some(m => 'goalFrom' in m && m.goalFrom !== undefined)) return null;
   const describe = (m: MilestoneMetric['metric'], value: number) =>
     `${m.name}, ${value} ${m.unit} or ${m.better === 'down' ? 'less' : 'more'}, at least ${m.minCases} cases, no older than ${m.freshForMinutes} minutes`;
-  return [describe(own, step), ...counters.map(m => describe(m, m.target))].join('. Also ');
+  const times = rowFor(own, nodeId);
+  return [`${describe(own, step)}${times ? `, held for ${times} ${own.inARow!.unit}${times === 1 ? '' : 's'} in a row` : ''}`, ...counters.map(m => describe(m, m.target))].join('. Also ');
 }
 
 /**
@@ -58,7 +60,10 @@ export function readMilestone(all: ReadonlyArray<MilestoneMetric>, nodeId: strin
     if (m.readings[m.readings.length - 1].reader !== m.program) return { ok: false, reason: `metric-program-changed:${m.metric.id}` };
   }
   const newest = own.readings[own.readings.length - 1];
-  const reached = atLeast(own.metric, newest.value as number, step) && counters.every((m) => judgeMetric(m.metric, m.readings, now, null).colour === 'green');
+  // A step that needs several periods in a row is not reached by one good value.
+  const rule = own.metric.inARow; const times = rowFor(own.metric, nodeId);
+  const held = !times || (judgeRun(all, own.metric.id, { ...rule!, count: times }, now, step)?.n ?? 0) >= times;
+  const reached = held && atLeast(own.metric, newest.value as number, step) && counters.every((m) => judgeMetric(m.metric, m.readings, now, null).colour === 'green');
   const seen = [own, ...counters].map((m) => { const r = m.readings[m.readings.length - 1]; return [m.metric.id, r.recordedAt, r.at, r.value, r.cases, r.reader]; });
-  return { ok: true, state: reached ? 'reached' : 'not-reached', eventAt: newest.at, fingerprint: crypto.createHash('sha256').update(JSON.stringify([nodeId, step, want.hash, seen])).digest('hex') };
+  return { ok: true, state: reached ? 'reached' : 'not-reached', eventAt: newest.at, fingerprint: crypto.createHash('sha256').update(JSON.stringify([nodeId, step, want.hash, seen, ...(times ? [own.readings[own.readings.length - 1].periods ?? null] : [])])).digest('hex') };
 }

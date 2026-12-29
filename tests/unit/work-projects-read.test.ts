@@ -452,13 +452,13 @@ describe('topics with an active registry project that nobody tracks', () => {
     const paused = rows.find((p) => p.key === 'telegram:102')!;
     expect(paused.state).toBe('paused'); expect(paused).not.toHaveProperty('apps');
   });
-  it('the Metrics pages follow the Work list: tracked and registry projects once each, closed, paused and Chief of Staff topics never', () => {
+  it('the Metrics pages follow the Work list: tracked and registry projects once each, a paused one marked, closed and Chief of Staff topics never', () => {
     const tracked = [proj()]; const both = tracked[0].conversationKey.slice('telegram:'.length);
     const rows = [record('101', 'harbour-lights'), record(both, 'boat repair'), record('102', 'balloons', 'paused'), record('103', 'old lights', 'active', '2026-10-01T10:00:00.000Z'), record('104', 'office')];
     const over = { chiefOfStaffTopicId: 104, closedProjects: () => new Map([['telegram:103', Date.parse('2026-11-04T10:00:00.000Z')]]) };
     const listed = metricsProjects(tracked, () => readRegistryTopics(sources(rows, over)));
-    expect(listed).toEqual([{ key: tracked[0].conversationKey, title: tracked[0].title }, { key: 'telegram:101', title: '🌊 Harbour Lights' }]);
-    expect(listed!.map((p) => p.key).sort()).toEqual(compose(rows, tracked, over).projects.filter((p) => p.state !== 'paused').map((p) => p.key).sort());
+    expect(listed).toEqual([{ key: tracked[0].conversationKey, title: tracked[0].title }, { key: 'telegram:101', title: '🌊 Harbour Lights' }, { key: 'telegram:102', title: expect.any(String), paused: true }]);
+    expect(listed!.map((p) => p.key).sort()).toEqual(compose(rows, tracked, over).projects.map((p) => p.key).sort());
     expect(metricsProjects(tracked, () => { throw new Error('locked'); })).toHaveLength(1);
     expect(metricsProjects(null, () => readRegistryTopics(sources(rows)))).toBeNull();
     // The running server hands this list to the pages and to the link.

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — a dashboard module without types
-import { alerts, amountText, beside, casesText, colourOf, confirmedText, facts, goalText, headline, inOrder, measuredValue, projectIn, purposeOf, sentence, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
+import { alerts, amountText, beside, breakText, casesText, colourOf, confirmedText, emptyText, facts, firstText, goalText, groups, headline, inOrder, measuredValue, projectIn, purposeOf, runText, sentence, takenText, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
 
 const NOW = Date.UTC(2026, 11, 28, 20); const DAY = 86_400_000;
 const m = (o: any = {}) => ({ id: 'a', name: 'Gate opening', role: 'result', kind: 'climb', unit: 'ms', better: 'down', target: 300, due: NOW + DAY, days: [], steps: [], ...o, verdict: { colour: 'amber', why: 'too-early', value: 2400, measuredAt: NOW, progress: 0, estimate: null, ...o.verdict } });
@@ -51,6 +51,40 @@ describe('what the metrics page says', () => {
     // Of several, the one that was due first.
     expect(at([{ ...missed, value: 500, due: NOW - DAY }, missed])).toHaveLength(1);
     expect(at([{ ...missed, value: 500, due: NOW - DAY }, missed])[0].text).toContain('1.0 s due');
+  });
+  it('a goal that must be held shows where the row stands, and never that it is reached before', () => {
+    const run = { n: 4, count: 14, unit: 'day', done: null, lastBreak: { end: '2026-12-24', id: 'a', value: 450 } };
+    const at = (r: any) => verdictWords(m({ run: r, verdict: { value: 250, why: 'at-target' } }));
+    expect([at(run), at({ ...run, n: 1, count: 2, unit: 'week' }), at({ ...run, done: '2026-12-27' }), at(null)]).toEqual(['Day 4 of 14 in a row', 'Week 1 of 2 in a row', 'Goal reached', 'Goal reached']);
+    const last = (r: any) => facts(m({ run: r, verdict: { value: 250, why: 'at-target' } })).at(-1).value;
+    expect([last(run), last({ ...run, done: '2026-12-27' }), last(null)]).toEqual(['Within target', 'Reached', 'Reached']);
+    expect(runText({ ...run, n: 20 })).toBe('Day 14 of 14 in a row');
+    expect(breakText(m({ run }))).toBe('Row started again after Dec 24: 450 ms, goal 300 ms or less');
+    const other = m({ id: 'b', name: 'Missed plants', unit: '%', target: 0 });
+    expect(breakText(m({ run: { ...run, unit: 'week', lastBreak: { end: '2026-12-25', id: 'b', value: null, why: 'no list' } } }), [m(), other])).toBe('Row started again after the week to Dec 25: Missed plants, not measured (no list)');
+    expect(breakText(m({ run: { ...run, lastBreak: null } }))).toBeNull();
+  });
+  it('names the day a midnight count belongs to, and never calls it today', () => {
+    const now = new Date(2026, 11, 28, 12, 40).getTime();
+    expect([takenText(new Date(2026, 11, 28).getTime(), now), takenText(new Date(2026, 11, 27).getTime(), now), takenText(null, now)]).toEqual(['Counted through Dec 27', 'Counted through Dec 26', null]);
+    expect(takenText(new Date(2026, 11, 28, 12, 33).getTime(), now)).toMatch(/^Measured today 12:33/);
+    expect(takenText(new Date(2026, 11, 28, 0, 1).getTime(), now)).toMatch(/^Measured today 12:01/);
+    expect(takenText(new Date(2026, 11, 28, 0, 0, 30).getTime(), now)).toMatch(/^Measured today 12:00/); // half a minute into the day is its own time
+  });
+  it('counts every project in exactly one group, and one without numbers never as off its goal', () => {
+    const p = (colour: string, state = 'ok') => ({ colour, state });
+    const all = [p('green'), p('red'), p('red'), p('grey'), p('grey', 'definition-refused'), p('grey', 'not-answering'), p('grey', 'not-measured-yet')];
+    expect(groups(all).map((g: any) => [g.id, g.n])).toEqual([['green', 1], ['red', 2], ['grey', 3], ['none', 1]]);
+    expect(groups(all).reduce((s: number, g: any) => s + g.n, 0)).toBe(all.length);
+    expect(groups([])).toEqual([]);
+  });
+  it('says when the first number comes, only while there is none', () => {
+    const none = { value: null, why: 'never-measured', colour: 'grey' };
+    expect([firstText(m({ firstOn: '2027-01-02', verdict: none })), firstText(m({ verdict: none })), firstText(m({ firstOn: '2027-01-02' })), firstText(m({ firstOn: 'soon', verdict: none })), firstText(m({ firstOn: '2027-02-29', verdict: none })), ...['2027-02-28-old', '2027-2-1', 20270201].map((firstOn) => firstText(m({ firstOn, verdict: none })))]).toEqual(['First number on Jan 2', null, null, null, null, null, null, null]);
+    expect(headline({ state: 'ok', colour: 'grey', decidedBy: 'a', metrics: [m({ verdict: none })] })).toEqual({ words: 'Not measured yet', colour: 'grey', lead: null });
+  });
+  it('says of a project without a list of numbers only what is known', () => {
+    expect(['not-measured-yet', 'definition-refused', 'not-answering'].map((state) => emptyText({ state, metrics: [] }))).toEqual(['This project has not named its numbers yet.', 'This project has no measured number yet.', 'The machine that measures this doesn’t answer.']);
   });
   it('names the cases of a number, one and several, and says nothing when there are none', () => {
     const c = (cases: any, o = {}) => casesText(m({ cases, caseName: ['walk', 'walks'], ...o }));

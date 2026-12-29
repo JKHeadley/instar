@@ -81,6 +81,10 @@ describe('a project', () => {
     expect(judgeMetric(later, [r(200)], NOW, null)).toMatchObject({ colour: 'grey', why: 'goal-follows', value: 200 });
     expect(judgeProject([{ metric: later, readings: [r(200)], due: null }, { metric: missing, readings: [r(0)], due: null }], NOW).colour).toBe('grey');
     expect(checkDefinitions([later, missing])).toEqual([]);
+    expect(checkDefinitions([{ ...speed, firstOn: '2027-01-02' }, missing])).toEqual([]);
+    expect(checkDefinitions([{ ...speed, firstOn: 'soon' }, missing])).toEqual([]); // a slip in a day never takes a project's numbers away
+    expect(checkDefinitions([{ ...speed, steps: { a: 300 }, stepDays: { a: '2027-01-02' } }, missing])).toEqual([]);
+    for (const stepDays of [{ a: 'soon' }, { a: '2027-02-29' }, { b: '2027-01-02' }]) expect(checkDefinitions([{ ...speed, steps: { a: 300 }, stepDays }, missing])).toEqual([expect.stringContaining('stepDays')]);
     expect(checkDefinitions([{ ...speed, goalFrom: 'soon' }, { ...missing, countedBy: ' ', caseName: ['walk'] as any }])).toEqual([expect.stringContaining('goalFrom'), expect.stringContaining('caseName'), expect.stringContaining('countedBy')]);
   });
   it('names the result its colour comes from', () => {

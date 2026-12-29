@@ -9,10 +9,14 @@ I write the reader program, the server runs it and writes the reading itself; th
 
 For a `metric-reached` check, set the node’s value in `steps` and use a spec such as `response#<definitionHash>`, replacing the brackets and their contents with the hash beside that metric in the project response. Set `freshForMinutes` to at least 15 so the server has time to judge a reading.
 
+A dated step without a milestone gets its day in the file: `"steps":{"half":150},"stepDays":{"half":"2026-02-01"}`. The page then shows the day, a missed day, and the date it was reached. A milestone's own date always wins. A paused project keeps its page with its last numbers.
+
+A goal that must be held for a while gets `"inARow":{"count":14,"unit":"day","with":["other-id"],"steps":{"MILESTONE_NODE_ID":2}}`: the page shows "Day 4 of 14 in a row" and when the row last broke. Days are made from the readings themselves, each with its worst value; `with` names other numbers that must hold on the same day, `steps` a milestone that needs fewer in a row. Without a number there, the goal itself needs the whole row, and a value on the way counts once it is reached. A day is one of the computer the server runs on. For `"unit":"week"` the program adds its finished weeks to its line: `"periods":[{"end":"2026-01-09","value":3,"cases":40}]`, always ending on the same weekday. A week nobody measured has `value` null and breaks the row; `"missed":true` only when the known part alone already breaks the goal, with the reason in `why`.
+
 To explain a project on its metrics page, use `.instar/project-metrics/purposes.json`. For example:
 ```json
 {"telegram:1234":{"words":"Open the gate faster.","message":"5678","conversation":"telegram:9","serves":"Shorter waits at the gate","goal":"Under 300 ms","goalYours":"Under one second","goalYoursMessages":[{"message":"5678","conversation":"telegram:9"}]}}
 ```
 Keep message numbers as text. A missing conversation means the project conversation. The page checks the words against the owner's original message and uses its date. If the original is missing, pasted or unverified, only the description in `serves` can replace it. The proposed goal is separate. The owner's goal is a summary, shown only when every listed message is verified locally.
 
-While a goal is undecided, set `goalFrom` to the day it is due in YYYY-MM-DD form and remove it when you set the target. Use `countedBy` to credit a manual count, `caseName` for the singular and plural names of a case, `note` for one sentence on what the number does not show, and `first: true` to show a number beside the lead. A reader can return `leftOut` with the number of excluded cases.
+While a goal is undecided, set `goalFrom` to the day it is due in YYYY-MM-DD form and remove it when you set the target. Set `firstOn` to the day (YYYY-MM-DD) the first number is expected; the page shows it while there is none. Use `countedBy` to credit a manual count, `caseName` for the singular and plural names of a case, `note` for one sentence on what the number does not show, and `first: true` to show a number beside the lead. A reader can return `leftOut` with the number of excluded cases.

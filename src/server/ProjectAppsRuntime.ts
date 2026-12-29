@@ -25,6 +25,8 @@ export interface PinPlatformOps {
   /** Send the link message; resolves to the platform message id, or null when the send was held/quiet. */
   send(conversationKey: string, text: string, appRef: string): Promise<string | null>;
   pin(conversationKey: string, messageId: string, pinned: boolean): Promise<void>;
+  /** The id of the newest message of ours with exactly this text, sent since `sinceMs`; null when there is none. Sends nothing. */
+  findSent?(conversationKey: string, text: string, sinceMs: number): string | null;
   /** Edit a message's text in place. `missing` = the message is gone; other failures throw. */
   edit(conversationKey: string, messageId: string, text: string): Promise<'edited' | 'not-modified' | 'missing'>;
 }
@@ -154,6 +156,8 @@ const refuse = (status: number, error: string, detail?: string): Refusal => ({ o
 
 const isTelegramKey = (k: string) => /^telegram:\d+$/.test(k);
 export const ACT_TTL_MS = 10 * 60_000;
+/** How the sender names a message it keeps and delivers itself later (TelegramAdapter, credential-capacity-unavailable). */
+const HELD_SEND = 'Telegram message held: credential-capacity-unavailable';
 const written = (o: string) => o === 'emitted' || o === 'accepted' || o === 'unconfirmed';
 
 export class ProjectAppsRuntime {
@@ -388,6 +392,7 @@ export class ProjectAppsRuntime {
       // Retry a missed act or a known non-delivery once a day. A pending or ambiguous
       // network send may already have reached Telegram. Never create a second message.
       const last = pins.last;
+      if (last && this.adoptHeld(ck, ref, platform, pins, last)) return true;
       const cutoff = this.d.now() - 86_400_000;
       if (pins.live.length || !last || !(Date.parse(last.at) <= cutoff)) return false;
       // The fold retains the last delivery outcome even after another act. Count
@@ -399,6 +404,25 @@ export class ProjectAppsRuntime {
         (last.reason === 'The link message was held instead of sent.' || last.reason === 'no-public-address'))) return false;
     }
     if (!this.writeAct(ck, ref, platform, 'attach')) return false;
+    this.onCommitted();
+    return true;
+  }
+
+  /**
+   * A link message that was held for lack of sending capacity goes out a little later, by the sender's own recovery. Its
+   * step says "failed" while the message stands in the conversation. Find it, record it and pin it. Nothing is sent.
+   */
+  private adoptHeld(ck: string, ref: string, platform: PinPlatform, pins: PinView, last: NonNullable<PinView['last']>): boolean {
+    if (last.state !== 'failed' || !last.reason?.startsWith(HELD_SEND) || !this.d.isActingMachine(ck)) return false;
+    const base = this.d.publicBase(); const at = Date.parse(last.at);
+    if (!base || !Number.isFinite(at)) return false;
+    const held = pins.live.find((m) => m.baseUrl === base);
+    const id = held?.messageId ?? this.d.platformFor(ck)?.ops.findSent?.(ck, this.linkText(ck, ref, base), at - ACT_TTL_MS) ?? null;
+    if (!id) return false;
+    const opId = crypto.randomBytes(9).toString('base64url');
+    // An already pinned link only has its record put right; a delivered one is posted now, and the next step pins it.
+    const state = held?.state === 'pinned' ? 'pinned' : 'posted';
+    if (!written(this.emit(`apppin-step:${opId}:${state}:held`, buildPinEvent({ conversationKey: ck, appRef: ref, platform, state, opId, at: new Date(this.d.now()).toISOString(), messageId: id, baseUrl: base })).outcome)) return false;
     this.onCommitted();
     return true;
   }

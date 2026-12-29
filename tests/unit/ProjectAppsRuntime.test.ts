@@ -197,6 +197,35 @@ describe('pin steps on the acting machine', () => {
     expect(h.rt.ensureMetricsPin(CK)).toBe(false);
     expect(h.union.filter(e => e.data.state === 'act')).toHaveLength(1);
   });
+  it('a link that was held and delivered later is found and pinned, without a second message', async () => {
+    const M = 'builtin:project-metrics'; const held = 'Telegram message held: credential-capacity-unavailable';
+    const link = `📌 Metrics: ${BASE}/dashboard/console/#/work/metrics?project=${encodeURIComponent(CK)}`;
+    const start = (reason: string, delivered: string | null) => {
+      const x = harness({ builtinAvailable: () => true }); const asked: string[] = []; let tries = 0;
+      const ops: PinPlatformOps = { send: async () => { tries++; throw new Error(reason); }, pin: async (_ck, id, on) => { x.ops.pinned.push([id, on]); }, edit: async () => 'edited', findSent: (_ck, text) => { asked.push(text); return delivered; } };
+      (x.rt as any).d.platformFor = () => ({ platform: 'telegram', ops });
+      return { ...x, asked, tries: () => tries };
+    };
+    const x = start(held, '160'); expect(x.rt.ensureMetricsPin(CK)).toBe(true); await x.settle();
+    expect(x.rt.view(CK).apps.find((a) => a.appRef === M)!.pin).toMatchObject({ state: 'failed', reason: held });
+    x.setActing(false); expect(x.rt.ensureMetricsPin(CK)).toBe(false); x.setActing(true);
+    expect(x.rt.ensureMetricsPin(CK)).toBe(true); await x.settle();
+    expect([x.asked[0], x.ops.pinned, x.tries()]).toEqual([link, [['160', true]], 1]);
+    expect(x.rt.view(CK).apps.find((a) => a.appRef === M)!.pin).toMatchObject({ state: 'pinned' });
+    expect(x.rt.ensureMetricsPin(CK)).toBe(false);
+    // Not delivered yet, or refused for another reason: nothing is recorded and nothing is sent.
+    for (const [reason, id] of [[held, null], ['telegram down', '160']] as const) {
+      const y = start(reason, id); y.rt.ensureMetricsPin(CK); await y.settle();
+      expect(y.rt.ensureMetricsPin(CK)).toBe(false); await y.settle(); expect([y.ops.pinned, y.tries()]).toEqual([[], 1]);
+    }
+    // A pinned link whose later step was held only gets its record put right: no pin call, no message.
+    const z = harness({ builtinAvailable: () => true }); z.rt.ensureMetricsPin(CK); await z.settle();
+    const last = z.union[z.union.length - 1].data; z.union.push({ origin: 'm_b', data: { ...last, state: 'failed', reason: held, recordKey: 'apppin-step:held', hlc: { ...(last.hlc as object), logical: 5 } } }); z.rt.onCommitted();
+    expect(z.rt.view(CK).apps.find((a) => a.appRef === M)!.pin).toMatchObject({ state: 'failed' });
+    expect(z.rt.ensureMetricsPin(CK)).toBe(true); await z.settle();
+    expect(z.rt.view(CK).apps.find((a) => a.appRef === M)!.pin).toMatchObject({ state: 'pinned' });
+    expect([z.ops.sent.length, z.ops.pinned]).toEqual([1, [['100', true]]]);
+  });
   it('retries an expired act or held send after a day but never an uncertain one', () => {
     const ref = 'builtin:project-metrics';
     for (const state of ['act', 'failed', 'pending'] as const) {

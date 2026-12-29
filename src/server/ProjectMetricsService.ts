@@ -8,12 +8,13 @@
  * Colours: src/core/ProjectMetrics.ts. Dates: Project Momentum's milestones.
  */
 import { definitionHash, milestoneRule, parseMetricSpec, readMilestone } from '../core/ProjectMetricMilestone.js';
+import { dayOf, judgeRun, parsePeriods, rowFor, type Period, type Run } from '../core/ProjectMetricRuns.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
 import { ProjectPurposes, type ProjectPurpose, type PurposeStore } from './projectPurposes.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkDefinitions, dailyValues, judgeProject, type MetricColour, type MetricReading, type MetricVerdict, type ProjectMetric } from '../core/ProjectMetrics.js';
+import { atLeast, checkDefinitions, dailyValues, judgeProject, type MetricColour, type MetricReading, type MetricVerdict, type ProjectMetric } from '../core/ProjectMetrics.js';
 import { isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 
 /** The picture a page leads with; a project picks the one that fits its subject. */
@@ -22,7 +23,7 @@ export type MetricPicture = typeof METRIC_PICTURES[number];
 
 export interface MetricDefinition extends ProjectMetric { reader: { program: string; args?: string[] } | null }
 export interface ProjectMetricsDefinition { conversationKey: string; picture: MetricPicture; metrics: MetricDefinition[] }
-export interface StoredReading extends MetricReading { key: string; id: string; recordedAt: number; worst?: number; leftOut?: number; why?: string; reader: string }
+export interface StoredReading extends MetricReading { key: string; id: string; recordedAt: number; worst?: number; leftOut?: number; why?: string; reader: string; periods?: Period[] }
 export interface Milestone { nodeId: string; target: string; status: string; completedAt?: string | null }
 
 export interface PeerMeasurement { machineId: string; view: ProjectMetricsView }
@@ -40,7 +41,8 @@ export interface ProjectMetricsDeps {
   purposeStore?: () => PurposeStore | undefined;
   /** What the agent's other machines measure, and which machines did not answer. Absent: there is no other machine. */
   elsewhere?: () => Promise<PeerRound>;
-  projects: () => Array<{ key: string; title: string }>;
+  /** `paused`: its page and its last numbers stay, nothing is measured, and no list counts it. */
+  projects: () => Array<{ key: string; title: string; paused?: boolean }>;
   milestones: (conversationKey: string) => Milestone[];
   /** Runs one program without a shell; resolves with what it printed, also after a non-zero exit. */
   run: (file: string, args: string[]) => Promise<{ stdout: string; error?: string }>;
@@ -50,7 +52,9 @@ export interface ProjectMetricsDeps {
   report?: (text: string) => void;
 }
 
-export interface MetricView extends Omit<MetricDefinition, 'reader' | 'steps'> {
+export interface MetricView extends Omit<MetricDefinition, 'reader' | 'steps' | 'stepDays' | 'inARow'> {
+  /** Where the row of days or weeks stands that this goal needs; null when it needs none. */
+  run: (Run & { breakName: string | null }) | null;
   definitionHash: string | null;
   verdict: MetricVerdict;
   due: number | null;
@@ -83,6 +87,8 @@ export interface ProjectMetricsView {
 
 const DAY = 86_400_000;
 const KEEP_DAYS = 120;
+/** However long a reading counts, a newer one is looked for at least this often: a daily number shows the new day by the morning. */
+const LONGEST_WAIT = 6 * 3_600_000;
 const ELSEWHERE_EVERY = 5 * 60_000;
 /** A view from another machine is shown this long; then the page says that the machine doesn't answer. */
 const ELSEWHERE_KEPT = 15 * 60_000;
@@ -91,16 +97,18 @@ const FUTURE_SLACK = 5 * 60_000;
 const fileOf = (key: string) => `${key.replace(/[^A-Za-z0-9]+/g, '-')}.json`;
 
 /** The program's last line of JSON as a reading. Anything else is an unreadable reading, never a skipped one. */
-export function parseReaderOutput(stdout: string, now: number): { at: number; value: number | null; cases: number; worst?: number; leftOut?: number; why?: string } {
+export function parseReaderOutput(stdout: string, now: number): { at: number; value: number | null; cases: number; worst?: number; leftOut?: number; why?: string; periods?: Period[] } {
   const line = stdout.trim().split('\n').pop() ?? '';
   let d: Record<string, unknown> | null = null;
   try { const p = JSON.parse(line) as unknown; d = p && typeof p === 'object' && !Array.isArray(p) ? p as Record<string, unknown> : null; } catch { d = null; } // @silent-fallback-ok — recorded below as an unreadable reading, which shows grey
   if (!d) return { at: now, value: null, cases: 0, why: 'no JSON line' };
   const at = typeof d.at === 'string' ? Date.parse(d.at) : NaN;
-  if (Number.isFinite(at) && at > now + FUTURE_SLACK) return { at: now, value: null, cases: 0, why: 'a source time in the future' };
-  if (!Number.isFinite(at)) return { at: now, value: null, cases: 0, why: 'no time of the source' };
+  // Finished periods stay finished: they are kept also when the line has no number for today.
+  const finished = parsePeriods(d.periods); const more = finished ? { periods: finished } : {};
+  if (Number.isFinite(at) && at > now + FUTURE_SLACK) return { at: now, value: null, cases: 0, why: 'a source time in the future', ...more };
+  if (!Number.isFinite(at)) return { at: now, value: null, cases: 0, why: 'no time of the source', ...more };
   return {
-    at, value: typeof d.value === 'number' && Number.isFinite(d.value) ? d.value : null,
+    ...more, at, value: typeof d.value === 'number' && Number.isFinite(d.value) ? d.value : null,
     cases: typeof d.cases === 'number' && Number.isFinite(d.cases) ? d.cases : 0,
     ...(typeof d.worst === 'number' && Number.isFinite(d.worst) ? { worst: d.worst } : {}),
     ...(typeof d.leftOut === 'number' && d.leftOut > 0 && Number.isFinite(d.leftOut) ? { leftOut: d.leftOut } : {}),
@@ -201,7 +209,7 @@ export class ProjectMetricsService {
   }
 
   /**
-   * Runs every program whose number is due: twice within the time a reading counts, sooner after a failed run. One number's trouble is reported and
+   * Runs every program whose number is due: twice within the time a reading counts and at least every six hours, sooner after a failed run. One number's trouble is reported and
    * the next one goes on; the number itself goes grey when its last reading is too old.
    */
   async tick(): Promise<number> {
@@ -210,7 +218,8 @@ export class ProjectMetricsService {
     let ran = 0;
     try {
       await this.lookElsewhere(ELSEWHERE_EVERY);
-      for (const { key } of this.d.projects()) {
+      for (const { key, paused } of this.d.projects()) {
+        if (paused) continue;
         for (const m of this.definition(key)?.def?.metrics ?? []) {
           try { if (await this.measure(key, m)) ran++; } catch (e) { this.trouble(`${key} ${m.id}`, e); } // @silent-fallback-ok — trouble() reports it, and the number goes grey by its age
         }
@@ -226,7 +235,7 @@ export class ProjectMetricsService {
     if (!file) return false;
     const mine = this.of(key, m.id); const id = `${key} ${m.id}`;
     const kept = mine[mine.length - 1]; const last = Math.max(kept?.recordedAt ?? 0, this.tried.get(id) ?? 0);
-    const wait = (m.freshForMinutes * 60_000) / (kept && kept.value !== null && kept.recordedAt >= last ? 2 : 8);
+    const wait = Math.min(LONGEST_WAIT, (m.freshForMinutes * 60_000) / (kept && kept.value !== null && kept.recordedAt >= last ? 2 : 8));
     const args = m.reader!.args ?? []; const reader = this.fingerprint(m);
     if (reader === null) throw new Error('the reader program cannot be read');
     // A changed program is run at once, and once: what its earlier version read is no evidence for this one.
@@ -253,21 +262,43 @@ export class ProjectMetricsService {
     if (!d.def) return { ...none, state: 'definition-refused', problems: d.problems };
     let nodes: Milestone[] = [];
     try { nodes = this.d.milestones(key); } catch { nodes = []; } // @silent-fallback-ok — without milestones a number has no date and cannot be green on its way
-    const when = (id: string): number | null => { const t = Date.parse(nodes.find((n) => n.nodeId === id)?.target ?? ''); return Number.isFinite(t) ? t : null; };
+    const byId = (id: string) => nodes.find((n) => n.nodeId === id);
+    const when = (m: MetricDefinition, id: string): number | null => {
+      const node = byId(id); const on = m.stepDays?.[id];
+      const t = node ? Date.parse(node.target) : on ? Date.parse(`${on}T23:59:59`) : NaN; // the end of that day, here
+      return Number.isFinite(t) ? t : null;
+    };
     const inputs = d.def.metrics.map((m) => {
       const last = Object.entries(m.steps ?? {}).find(([, v]) => v === m.target);
-      return { metric: m, readings: this.of(key, m.id), due: last ? when(last[0]) : null };
+      return { metric: m, readings: this.of(key, m.id), due: last ? when(m, last[0]) : null };
     });
     const j = judgeProject(inputs, this.now()); const sure = this.confirmations(key);
+    /** A step of its own is reached at the first moment at which its value and every counter-number held together, for a step with a row not before the row was complete; that day stays. */
+    const reached = (own: MetricDefinition, node: string, value: number): string | null => {
+      const id = own.id; const times = rowFor(own, node);
+      const complete = times ? judgeRun(inputs, id, { ...own.inARow!, count: times }, this.now(), value)?.done : null;
+      if (times && !complete) return null;
+      const needs = inputs.filter((i) => i.metric.id === id || i.metric.role === 'counter').map((i) => ({ m: i.metric, readings: i.readings, goal: i.metric.id === id ? value : i.metric.target }));
+      const newest = new Map<string, MetricReading>();
+      const all = needs.flatMap((n) => n.readings.map((r) => ({ m: n.m, r }))).sort((a, b) => a.r.at - b.r.at);
+      for (const [i, { m, r }] of all.entries()) {
+        newest.set(m.id, r);
+        if (all[i + 1]?.r.at === r.at) continue; // numbers of one moment are judged together
+        if (complete && dayOf(r.at) < complete) continue;
+        const held = needs.every((n) => { const x = newest.get(n.m.id); return !!x && x.value !== null && x.cases >= n.m.minCases && r.at - x.at <= n.m.freshForMinutes * 60_000 && n.m.goalFrom === undefined && atLeast(n.m, x.value, n.goal); });
+        if (held) return new Date(r.at).toISOString();
+      }
+      return null;
+    };
     return {
       key, title, measuredOn: this.d.machineName?.(), colour: j.colour, decidedBy: j.decidedBy, state: 'ok', picture: d.def.picture, problems: [],
       metrics: inputs.map(({ metric, readings, due }) => {
-        const { reader, steps, ...m } = metric; const newest = readings[readings.length - 1] as StoredReading | undefined; const by = Object.hasOwn(sure, m.id) ? sure[m.id] : undefined;
+        const { reader, steps, stepDays, inARow, ...m } = metric; const run = inARow ? judgeRun(inputs, m.id, inARow, this.now()) : null; const newest = readings[readings.length - 1] as StoredReading | undefined; const by = Object.hasOwn(sure, m.id) ? sure[m.id] : undefined;
         return {
-          ...m, definitionHash: definitionHash(d.def!.metrics, m.id), due, verdict: j.metrics[m.id], measurable: reader !== null, confirmed: newest && by === newest.reader ? 'yes' : by === undefined ? 'no' : 'changed',
+          ...m, run: run && { ...run, breakName: d.def!.metrics.find((x) => x.id === run.lastBreak?.id)?.name ?? null }, definitionHash: definitionHash(d.def!.metrics, m.id), due, verdict: j.metrics[m.id], measurable: reader !== null, confirmed: newest && by === newest.reader ? 'yes' : by === undefined ? 'no' : 'changed',
           worst: newest?.worst ?? null, cases: newest?.cases ?? null, leftOut: newest?.leftOut ?? null,
           days: dailyValues(metric, readings).map((x) => ({ at: x.day * DAY, value: x.value })),
-          steps: Object.entries(steps ?? {}).map(([nodeId, value]) => ({ nodeId, value, due: when(nodeId), reachedAt: nodes.find((n) => n.nodeId === nodeId)?.completedAt ?? null })),
+          steps: Object.entries(steps ?? {}).map(([nodeId, value]) => ({ nodeId, value, due: when(metric, nodeId), reachedAt: byId(nodeId) ? byId(nodeId)!.completedAt ?? null : stepDays?.[nodeId] ? reached(metric, nodeId, value) : null })),
         };
       }),
     };
@@ -370,7 +401,7 @@ export class ProjectMetricsService {
   /** One of the agent's own projects, or null. */
   project(key: string): ProjectMetricsView | null { const p = this.d.projects().find((x) => x.key === key); return p ? this.seen(p.key, p.title) : null; }
 
-  overview(): ProjectMetricsView[] { return this.d.projects().map((p) => this.seen(p.key, p.title)); }
+  overview(): ProjectMetricsView[] { return this.d.projects().filter((p) => !p.paused).map((p) => this.seen(p.key, p.title)); }
 
   /** For another machine: only what is measured here. */
   own(): ProjectMetricsView[] { return this.d.projects().filter((p) => this.here(p.key)).map((p) => this.view(p.key, p.title)); }

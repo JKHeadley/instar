@@ -1,0 +1,189 @@
+{
+  "ts": "2026-12-29T01:23:30.520Z",
+  "slug": "group-metrics-count-fairly-late-link-days-in-a-row",
+  "headCommit": "b6b3e8f258c625cbebe643722c4f5cc23902cc95",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 14,
+  "loc": 358,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/nav-model.js",
+      "dashboard/console/project-metrics-model.js",
+      "dashboard/console/project-metrics.js",
+      "src/commands/server.ts",
+      "src/core/ProjectMetricMilestone.ts",
+      "src/core/ProjectMetricRuns.ts",
+      "src/core/ProjectMetrics.ts",
+      "src/data/awareness/project-apps.md",
+      "src/data/awareness/project-metrics.md",
+      "src/server/ProjectAppsRuntime.ts",
+      "src/server/ProjectMetricsService.ts",
+      "src/server/projectMetricsWiring.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 307,
+    "deletedLines": 51
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "68a4c95fc7873a4512abac094b928c78f054c4ff5729490f3501781abde304eb",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One bar, one look for a message that was already sent, and one row on pages that exist.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T01-23-04-502Z-group-metrics-count-fairly-late-link-days-in-a-row-bc40dd4d.json",
+      "hash": "363a33a751c55ac1fea49afebf0d28599ca9977c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-metrics-count-fairly-late-link-days-in-a-row.md",
+      "hash": "438593c5062152d46213cc3ae15bba6b3db7d7a6",
+      "stagedHash": "438593c5062152d46213cc3ae15bba6b3db7d7a6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 221
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 3441
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3192
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "8e6edf9cc129a7f93e35245daf02fb0ba97ddfe3",
+        "stagedBlob": "8a7ad5b466c23597c88f02eb0115c47ed571be3b"
+      },
+      {
+        "path": "dashboard/console/nav-model.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "a1f1ded578c88d1612df2c48a4c69d053ba2f2b8",
+        "stagedBlob": "56083b36e4cf6a0924b1d1c747522f1a4fa90104"
+      },
+      {
+        "path": "dashboard/console/project-metrics-model.js",
+        "added": 45,
+        "deleted": 6,
+        "baseBlob": "6675fc4a485e741c6c5d3cc3eab99b6c7e475f45",
+        "stagedBlob": "017abe8f896e834ce904bf19e4775fb04240f744"
+      },
+      {
+        "path": "dashboard/console/project-metrics.js",
+        "added": 35,
+        "deleted": 14,
+        "baseBlob": "e4377d3e3858f3d6575d0aea7a7bc2d3df9abeec",
+        "stagedBlob": "b1372e5fa03f736aae16abce7b7baa7281f921e3"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "44757da04b5a6933b3fa8fa4a74813229615322d",
+        "stagedBlob": "5b9f740133c89cc68c288ea24566883b46707e97"
+      },
+      {
+        "path": "src/core/ProjectMetricMilestone.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "1c3bcc69dfd84c984c393ce4c398eda4e89d31db",
+        "stagedBlob": "ae1f37f300441509d4804474e7589dee2164dcf4"
+      },
+      {
+        "path": "src/core/ProjectMetricRuns.ts",
+        "added": 103,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "283ce314fce0d725586cf6781e6e576501f77b2b"
+      },
+      {
+        "path": "src/core/ProjectMetrics.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "1804e518c02c022ffc12f4bf12fd4260438d452b",
+        "stagedBlob": "35f2627e26d65aa5642e304b9c8dd6335f12467e"
+      },
+      {
+        "path": "src/data/awareness/project-apps.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "b8f8f1686665143ab4124e64ced4365af32fd1c4",
+        "stagedBlob": "60bfc3b493c3ab18e6331f1b8b426c15a0fbf8e3"
+      },
+      {
+        "path": "src/data/awareness/project-metrics.md",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "205a3662fe0d63b30d2f3791d605fd00b7403b05",
+        "stagedBlob": "2d27dfcda4e97a15740a9072b4285ac670309028"
+      },
+      {
+        "path": "src/server/ProjectAppsRuntime.ts",
+        "added": 24,
+        "deleted": 0,
+        "baseBlob": "2134603af95bb2268065258b83dab667f122c8f2",
+        "stagedBlob": "45d1fa73abd411287f8f48f28102b19eb55d61de"
+      },
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 48,
+        "deleted": 17,
+        "baseBlob": "103fdaa3eee6eb720587b66ba559e49c0c247e85",
+        "stagedBlob": "763423e3483a34aac59b1a377486128d8ac7be20"
+      },
+      {
+        "path": "src/server/projectMetricsWiring.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "93e7322a9d49042864dc583ff75cb0794173bcad",
+        "stagedBlob": "f062beea154287e4aec7699091c85ed187284b98"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "24d29ae70338789238b1c879eb12aad28b327dce",
+        "stagedBlob": "37c9d1f203deb92ec1eb8176adc182d272619477"
+      }
+    ]
+  }
+}

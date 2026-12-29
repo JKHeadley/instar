@@ -47,6 +47,6 @@ export function startProjectMetrics(d: Omit<ProjectMetricsDeps, 'run'> & { port:
   running = s; // before the first onReading: it reads the summary through getProjectMetrics()
   s.start();
   // Numbers from before a restart: whatever hangs on a good summary (the pin) hears of them once.
-  for (const { key } of deps.projects()) if (s.summary(key).state === 'ok') deps.onReading?.(key);
+  for (const { key, paused } of deps.projects()) if (!paused && s.summary(key).state === 'ok') deps.onReading?.(key);
   return s;
 }
