@@ -975,11 +975,6 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Masks only the agent\'s own log output, with the wall\'s precise provider-prefixed kinds; a false positive costs a few characters of a log line, never a message or a record another program owns. No new writes beyond the log line itself, no LLM, no spend, no outbound messages. The sweeper that rewrites other programs\' files ships later behind its own dry-run setting.',
   },
   {
-    name: 'blockerLifecycleLedger',
-    configPath: 'monitoring.blockerLifecycleLedger.enabled',
-    description: 'Raw blocker lifecycle timing ledger and bounded summary/trend read surfaces.',
-    justification: 'Observe-only and machine-local: records already-persisted commitment lifecycle events into a bounded SQLite ledger; no LLM spend, outbound messages, autonomous action, scalar score, or gating authority. Routes are reads and pool scope only proxies bounded per-origin results.',
-  },  {
     name: 'maturationLadder',
     configPath: 'maturation.ladder.enabled',
     description: 'The measured path to default-on: per-rung thresholds for every switched-off feature, evidence reads, D7 scoring and raising to the review (GET /maturation/ladder).',

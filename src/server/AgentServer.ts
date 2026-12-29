@@ -4735,12 +4735,9 @@ export class AgentServer {
       }
     }
 
-    // Dark, measure-only blocker lifecycle telemetry. The tracker owns state;
-    // this service only observes acknowledged post-commit events.
-    const blockerCfg = (options.config.monitoring as {
-      blockerLifecycleLedger?: { enabled?: boolean };
-    } | undefined)?.blockerLifecycleLedger;
-    if (options.commitmentTracker && options.config.stateDir && resolveDevAgentGate(blockerCfg?.enabled, options.config)) {
+    // The tracker owns state. This service only observes acknowledged post-commit events.
+    const ledgerEnabled = options.config.monitoring?.blockerLifecycleLedger?.enabled ?? true;
+    if (options.commitmentTracker && options.config.stateDir && ledgerEnabled) {
       try {
         const ledger = new BlockerLifecycleLedger({
           dbPath: path.join(options.config.stateDir, 'server-data', 'blocker-lifecycle.db'),
