@@ -26,7 +26,7 @@ const servers: AgentServer[] = [];
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
 
-function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string[]) {
+function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string[], setup?: (tracker: InitiativeTracker, stateDir: string) => void) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'momentum-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -40,6 +40,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
   } as unknown as InstarConfig;
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
+  sessionManager.memoryAudienceKind = () => 'open';
   sessionManager.listRunningSessions = () => [{ id: 'inc-1', tmuxSession: 'echo-project-momentum', telegramTopicId: 150870, framework: 'claude-code', startedAt: new Date(0).toISOString() }];
   sessionManager.checkSessionWorkState = async () => 'idle';
   // The momentum journal union, as the replicated store would serve it: one enrolled project whose newest
@@ -77,11 +78,13 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
     sendRequest: async () => ({ delivered: false }), wake: async () => ({ sent: false }), isOwnerPaused: () => false, isParked: () => false,
   }) : undefined;
   if (s12b) entries.push({ origin: 'm1', data: { recordType: 'cos-request', writerRole: 'server', conversationKey: KEY, recordKey: 'cos-request:e2e', op: 'put', hlc: { physical: now, logical: 1, node: 'm1' }, body: { conversationKey: KEY, requestId: 'req.e2e', kind: 'approval', cause: 'owner-approval', lineage: 'a'.repeat(32), sendAttempts: 1, state: 'sent', sentTo: KEY, at: now } } });
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir),
+  const tracker = new InitiativeTracker(stateDir);
+  setup?.(tracker, stateDir);
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: tracker,
     projectMomentumUnion: union, projectMomentumApplyWake: rt.applyWakeRequest, conversationBindAuth: bindAuth,
     ...(routed ? { messageRouter: { send: async (_from: unknown, _to: unknown, _type: string, _priority: string, _subject: string, body: string) => { routed.push(body); return { phase: 'delivered' }; } } } : {}),
     ...(ownerFix ? { projectMomentumOwnerFix: ownerFix, projectMomentumS12bGateOpen: () => true } : {}),
-    chiefOfStaffLoop: { bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
+    chiefOfStaffLoop: { closedProjectTimes: () => new Map(), bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
     replicatedRecordEmitter: emitter as never } as never);
   servers.push(server);
   return { app: server.getApp() as express.Express, config: config as { dashboardPin?: string }, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
@@ -273,4 +276,27 @@ describe('Project Momentum — production wiring', () => {
     const { app } = boot(true);
     expect((await request(app).get('/work/projects/momentum/enrolled')).status).toBe(401);
   });
+});
+
+it('reads the active registry and the current shared file without writing momentum records', async () => {
+  let tracker!: InitiativeTracker;
+  let stateDir!: string;
+  const { app, entries } = boot(true, true, false, undefined, (store, dir) => { tracker = store; stateDir = dir; });
+  const key = 'telegram:717';
+  await tracker.create({ id: 'beans', kind: 'project', title: 'Beans', description: 'Harvest beans',
+    telegramTopicId: '717', phases: [{ id: 'plant', name: 'Plant' }] });
+  const before = JSON.stringify(entries);
+  const read = async () => (await request(app).get('/work/projects/momentum/coverage').set(auth).expect(200)).body.watch;
+  expect(await read()).toMatchObject({ watched: 0, missing: null, couldNotCheck: ['the shared milestones'] });
+  const dir = path.join(stateDir, 'project-metrics');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'milestones.json');
+  fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, projects: { [key]: {
+    goal: 'Harvest beans', goalOrigin: 'proposed-by-us', origin: 'proposed-by-us', steps: [{ words: 'Plant beans' }],
+  } } }));
+  expect(await read()).toMatchObject({ watched: 1, missing: 0, couldNotCheck: [],
+    projects: [{ key, source: 'shared', step: { words: 'Plant beans', due: null, timing: 'undated' } }] });
+  fs.writeFileSync(file, '{"schemaVersion":2,"projects":{}}');
+  expect(await read()).toMatchObject({ watched: 0, missing: null, couldNotCheck: ['the shared milestones'] });
+  expect(JSON.stringify(entries)).toBe(before);
 });

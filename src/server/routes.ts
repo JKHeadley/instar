@@ -133,6 +133,7 @@ import { MomentumOutageRecorder } from '../core/MomentumOutageRecorder.js';
 import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
 import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
 import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
+import { readSharedMilestones } from './projectMomentumWatch.js';
 import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
 import { metricCheckGateOpen } from './projectMomentumMetricCheck.js';
 import { getProjectMomentumS10, getMomentumMeshSend } from './projectMomentumS10Handle.js';
@@ -3909,6 +3910,19 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   // Project Momentum stopgap routes (§5.3, §7), mounted BEFORE the `:key` routes so `momentum` is never a project key.
   mountProjectMomentumStopgapRoutes(router, {
+    watch: {
+      visible: telegramTopicId => {
+        const audience = ctx.sessionManager.memoryAudienceKind?.({ telegramTopicId });
+        if (audience === 'open' || audience === 'owner') return true;
+        if (audience === 'place' || audience === 'person') return false;
+        return undefined;
+      },
+      registry: () => readRegistryTopics({ ...registryTopicSources(), topicName: () => null }),
+      tracked: () => ctx.chiefOfStaffLoop?.projectsOverview() ?? 'failed',
+      boardFor: req => workBoardReadAs ? workBoardReadAs(req, { full: true }) : { status: 503, body: { error: 'work-board-starting' } },
+      milestones: () => readSharedMilestones(ctx.config.stateDir),
+      measurement: key => getProjectMetrics()?.summary(key),
+    },
     enabled: () => projectMomentumEnabled(ctx.config),
     ready: () => !!ctx.projectMomentumApplyWake,
     bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
