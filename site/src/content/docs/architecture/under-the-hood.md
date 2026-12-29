@@ -89,6 +89,8 @@ When `github.ownerApproval.enabled` is on, `GithubOwnerApproval` checks the phon
 
 ## Health Monitoring
 
+If a background check such as an update check or a session poll fails, the server keeps running. The log names the task and records the first error, then reports the same failure at 10, 100, 1,000 occurrences and so on. Counts start over when the server restarts.
+
 **The self-awareness layer.** The agent continuously checks its own health and tells you when something breaks.
 
 `StudioServingTrace` is an incident recorder for investigating periods when the Studio server stops answering. It stays off during normal operation. In an authorized, time-limited capture, it records timing for named server operations so the operator can compare them with an independent health probe. The file stays on the machine and excludes message contents, command arguments and raw paths. A missing event is inconclusive, since a stall or cutoff can prevent buffered events from reaching disk.
