@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-project-chats-and-quiet-chats-in-their-place",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T18:58:35.208Z",
+  "artifactPath": "upgrades/side-effects/group-project-chats-and-quiet-chats-in-their-place.md",
+  "artifactSha256": "9918147f4fe7ed0b645d177dbbcfad529d8aab9b01050f946a5f33aed2c72fdc",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/console-chats-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Both change only where a row stands in a list; nothing gains authority and nothing is stored.",
+  "eli16Path": "upgrades/side-effects/project-chats-and-quiet-chats-in-their-place.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-project-chats-and-quiet-chats-in-their-place.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f903fd23afb7c653e093cb515b6feb2c1ef09db66c9ae49547d9a465df78d3de",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-29T18:58:35.783Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

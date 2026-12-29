@@ -768,6 +768,72 @@ describe('agent work in the conversation list', () => {
     expect(m.mergeListPages([row], [{ ...row, agentWorkOnly: undefined }])[0].agentWorkOnly).toBeFalsy();
   });
 
+  it('places a grandchild by a visible project marker before its parent arrives and respects a real placement', () => {
+    const data = { complete: true, projects: [3, 4].map(id => ({ conversationKey: 'telegram:' + id, title: 'Park ' + id })) };
+    const child = { platform: 'telegram', id: 6, parentConversationKey: 'telegram:5', projectConversationKey: 'telegram:3' };
+    const tree = (conversations: unknown[], graph: Map<string, { key: string; title: string }> | null = null) =>
+      m.projectChatTree(m.listRows({ conversations }), data, graph, null, 'recent', '');
+    const early = tree([{ ...child, importKind: 'helper', agentWorkOnly: true }]);
+    expect(m.agentWorkRows(early.visible, early, new Set(), null, [], '', null, null)).toEqual([]);
+    expect(early.index.get('telegram:6')).toEqual(early.index.get('telegram:3'));
+    expect(early.byKey.has('telegram:5')).toBe(false);
+    for (const id of [3, 4]) {
+      const full = tree([child, { platform: 'telegram', id: 5, parentConversationKey: 'telegram:' + id }]);
+      expect(full.index.get('telegram:6')).toEqual(full.index.get('telegram:' + id));
+    }
+    const owner = { key: 'chosen', title: 'My group' };
+    expect(tree([child], new Map([['telegram:6', owner]])).index.get('telegram:6')).toEqual(owner);
+    expect(tree([{ ...child, projectConversationKey: 'telegram:99' }]).index.has('telegram:6')).toBe(false);
+  });
+
+  it('folds reviewed loose chats without the graph and drops conflicting evidence across pages', () => {
+    const app = { platform: 'app', id: UUID, importKind: 'helper', agentWorkOnly: true };
+    const topic = { platform: 'telegram', id: 7, importKind: 'old' };
+    const rows = (...conversations: unknown[]) => m.listRows({ conversations });
+    const fold = (list: ReturnType<typeof rows>) => m.agentWorkRows(list,
+      m.projectChatTree(list, { complete: true, projects: [] }, null, null, 'recent', ''), new Set(), null, [], '', null, null);
+    for (const importKind of ['helper', 'handoff', 'test', 'old'])
+      expect(fold(rows({ ...topic, importKind }, app))).toHaveLength(2);
+    for (const change of [{ importKind: 'project' }, { importKind: 'unknown' }, { ownerPerson: true },
+      { agentWorkHuman: true }, { projectConversationKey: 'telegram:3' }, { unreadMore: true }])
+      expect(fold(rows({ ...topic, ...change }))).toEqual([]);
+    expect(fold(rows({ ...app, agentWorkOnly: false }))).toEqual([]);
+    const marked = rows(topic, app);
+    const tree = m.projectChatTree(marked, { complete: true, projects: [] }, null, null, 'recent', '');
+    const question = [{ chat: '#/work/chats?c=telegram%3A7', target: '' }];
+    expect(m.agentWorkRows(marked, tree, new Set(['app:' + UUID]), null, question, '', null, null)).toEqual([]);
+    expect(m.agentWorkRows(marked, tree, new Set(), null, question, 'app:' + UUID, null, null)).toEqual([]);
+    expect(fold(m.mergeListPages(rows(topic), rows({ ...topic, importKind: undefined })))).toEqual([]);
+    expect(fold(m.mergeListPages(rows(app), rows({ ...app, lastActivity: '2026-12-01T00:00:00Z' })))).toEqual([]);
+  });
+
+  it('folds only an explicit quiet hint, never turning it into proof or overriding a visible placement', () => {
+    const topic = { id: 7, platform: 'telegram', quietAgentChat: true };
+    const app = { id: UUID, platform: 'app', quietAgentChat: true };
+    const rows = (...conversations: unknown[]) => m.listRows({ conversations });
+    const fold = (list: ReturnType<typeof rows>, projects: unknown[] = []) => m.agentWorkRows(list,
+      m.projectChatTree(list, { complete: true, projects }, null, null, 'recent', ''), new Set(), null, [], '', null, null);
+    const candidates = rows(topic, app, { ...topic, platform: 'slack', id: '48' });
+    expect(fold(candidates)).toEqual([candidates[0]]);
+    const family = rows({ ...topic, parentConversationKey: 'telegram:6' }, { id: 6, platform: 'telegram' });
+    expect(fold(family)).toEqual([family[0]]);
+    expect(fold(family, [{ conversationKey: 'telegram:6', title: 'Park' }])).toEqual([]);
+    const tree = m.projectChatTree(candidates, { complete: true, projects: [] }, null, null, 'recent', '');
+    expect(m.agentWorkRows(candidates, tree, new Set(), null, [], 'telegram:7', null, null)).toEqual([]);
+    for (const row of candidates) expect(row.agentWorkOnly).toBeUndefined();
+    for (const change of [{ quietAgentChat: undefined }, { quietAgentChat: 'true' }, { quietAgentChat: false },
+      { agentWorkHuman: true }, { ownerPerson: true }, { hasUnread: true }, { unreadMore: true },
+      { unreadCount: 1, importKind: 'old', agentWorkOnly: true }, { projectConversationKey: 'telegram:3' }]) {
+      const other = rows({ ...topic, ...change });
+      expect(fold(other)).toEqual([]);
+      expect(fold(m.mergeListPages(rows(topic), other))).toEqual([]);
+      expect(fold(m.mergeListPages(other, rows(topic)))).toEqual([]);
+    }
+    expect(fold(rows(topic), [{ conversationKey: 'telegram:7', title: 'Park' }])).toEqual([]);
+    expect(fold(m.mergeListPages(rows(topic), rows({ ...topic, lastActivity: '2026-12-01T00:00:00Z' })))).toEqual([]);
+    expect(fold(rows({ ...topic, quietAgentChat: undefined, agentWorkOnly: true }))).toHaveLength(1);
+  });
+
   it('keeps an unknown parent unknown even if a project mentions the same card', () => {
     const [row] = m.listRows({ conversations: [{ id: UUID, platform: 'app', title: 'Trail', hierarchyState: 'unplaced' }] });
     const tree = m.projectChatTree([row], { complete: true, projects: [

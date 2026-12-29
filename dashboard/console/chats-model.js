@@ -52,6 +52,16 @@ export function listRows(body) {
     if (!kind) continue;
     const ref = parseConversationRef(`${kind}:${r.id}`);
     if (!ref) continue;
+    // A reviewed Telegram import can stand alone. App imports also need current
+    // evidence that nobody has written there. Never infer either from a title.
+    const reviewed = ['helper', 'handoff', 'test', 'old'].includes(r.importKind)
+      && (kind === 'telegram' || (kind === 'app' && r.agentWorkOnly === true));
+    // This owner-only display hint is separate from proof of agent-only history.
+    // An unread quiet chat stays visible even if an older marker is also present.
+    const quiet = kind === 'telegram' && r.quietAgentChat === true;
+    const eligible = !quiet && !r.projectConversationKey && !r.ownerPerson && !r.agentWorkHuman && kind !== 'slack'
+      && (r.hasUnread !== true || r.unreadCount > 0) && !r.unreadMore
+      && (!r.creationSource || r.creationSource.kind === 'session');
     out.push({
       ref, key: refString(ref), kind, kindLabel: KIND_LABEL[kind],
       title: kind === 'telegram'
@@ -69,9 +79,13 @@ export function listRows(body) {
       } : {}),
       // Chief of Staff tree (chief-of-staff-topic.md §1.4): the parent conversation key, owner-only; absent ⇒ Unfiled.
       parent: typeof r.parentConversationKey === 'string' ? r.parentConversationKey : null,
-      ...(r.agentWorkOnly === true && !r.projectConversationKey && !r.ownerPerson && kind !== 'slack'
-        && (r.hasUnread !== true || r.unreadCount > 0) && !r.unreadMore
-        && (!r.creationSource || r.creationSource.kind === 'session') ? { agentWorkOnly: true } : {}),
+      ...(typeof r.projectConversationKey === 'string' && r.projectConversationKey
+        ? { projectConversationKey: r.projectConversationKey } : {}),
+      ...(quiet && !r.projectConversationKey && !r.ownerPerson && !r.agentWorkHuman
+        && !r.hasUnread && !r.unreadMore && (r.unreadCount == null || r.unreadCount === 0)
+        ? { quietAgentChat: true } : {}),
+      ...(eligible && reviewed ? { importKind: r.importKind } : {}),
+      ...(eligible && r.agentWorkOnly === true ? { agentWorkOnly: true } : {}),
       ...(r.hierarchyState === 'unplaced' || r.hierarchyState === 'unknown'
         || (r.agentWorkOnly === true && r.parentConversationKey === undefined) ? { parentUnknown: true } : {}),
     });
@@ -159,8 +173,10 @@ export function mergeListPages(prev, next) {
   for (const row of [...prev, ...next]) {
     const first = merged.get(row.key);
     if (!first) merged.set(row.key, row);
-    else if (first.agentWorkOnly && (!row.agentWorkOnly || first.lastActivity !== row.lastActivity))
-      merged.set(row.key, { ...first, agentWorkOnly: false });
+    else if ((first.agentWorkOnly || first.importKind || first.quietAgentChat)
+      && (first.lastActivity !== row.lastActivity || first.quietAgentChat !== row.quietAgentChat
+      || first.importKind !== row.importKind || (first.agentWorkOnly && !row.agentWorkOnly)))
+      merged.set(row.key, { ...first, agentWorkOnly: false, importKind: undefined, quietAgentChat: undefined });
   }
   return [...merged.values()];
 }
@@ -1210,11 +1226,15 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
     }
     const effort = hierarchy?.get(row.key) || hierarchy?.get(root.key);
     const projectKey = projects.has(root.key) ? root.key : chiefChildren.get(root.key);
-    const group = projectKey ? index.get(projectKey) : effortRoots.get(effort?.key) || effort;
+    // A child can arrive before its parent. Use only a visible registered
+    // project, without inventing a parent or overriding a known placement.
+    const marker = root.projectConversationKey || row.projectConversationKey;
+    const fallback = projects.has(marker) ? index.get(marker) : null;
+    const group = projectKey ? index.get(projectKey) : effortRoots.get(effort?.key) || effort || fallback;
     if (group) index.set(row.key, group);
     else if (root !== row && !visited.has(root.key)) {
       const family = { key: 'family/' + root.key, title: root.title };
-      index.set(root.key, family);
+      if (!projects.has(root.projectConversationKey)) index.set(root.key, family);
       index.set(row.key, family);
     }
   }
@@ -1261,8 +1281,10 @@ export function agentWorkRows(rows, tree, pins, workers, links, open, chief, cur
       keep.add(refString(ref));
     }
   }
-  return rows.filter(row => row.agentWorkOnly && !keep.has(row.key)
-    && (row.kind === 'telegram' || (row.kind === 'app' && workers?.has(row.key)))
+  return rows.filter(row => !keep.has(row.key) && !row.projectConversationKey
+    && ((row.quietAgentChat && !row.unread)
+      || (row.kind === 'telegram' && (row.agentWorkOnly || row.importKind))
+      || (row.kind === 'app' && row.agentWorkOnly && (row.importKind || workers?.has(row.key))))
     && !tree.links.has(tree.index.get(row.key)?.key));
 }
 
