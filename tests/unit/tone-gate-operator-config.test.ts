@@ -32,6 +32,7 @@ describe('resolveToneGateOperatorConfig', () => {
       recordCandidateBody: true,
       advisoryMigration: true,
       // No developmentAgent on this config: the replay capture resolves dark.
+      strongCheck: { enabled: false },
       replayInput: { enabled: false },
     });
   });
@@ -69,6 +70,7 @@ describe('resolveToneGateOperatorConfig', () => {
       // A config-less install is a FLEET install by definition: the dev-agent
       // gate resolves the migration dark, never undefined-and-therefore-truthy.
       advisoryMigration: false,
+      strongCheck: { enabled: false },
       replayInput: { enabled: false },
     });
     expect(resolveToneGateOperatorConfig(undefined)).toEqual({
@@ -77,6 +79,7 @@ describe('resolveToneGateOperatorConfig', () => {
       toneTierDryRun: undefined,
       recordCandidateBody: undefined,
       advisoryMigration: false,
+      strongCheck: { enabled: false },
       replayInput: { enabled: false },
     });
   });

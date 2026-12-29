@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-stronger-reply-review",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T11:25:34.174Z",
+  "artifactPath": "upgrades/side-effects/group-stronger-reply-review.md",
+  "artifactSha256": "99a0d0c4a733d64db41177b143b40e8c6736533d307670027329e69315262e9e",
+  "coveredFiles": [
+    "src/core/MessagingToneGate.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/server/routes.ts",
+    "tests/e2e/tone-gate-advisory-migration-alive.test.ts",
+    "tests/integration/tone-gate-interactive-lane.test.ts",
+    "tests/unit/tone-gate-operator-config.test.ts",
+    "tests/unit/tone-gate-strong-check.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Development agents try the feature first so the frequency of incorrect decisions and account usage can be measured before wider use.",
+  "eli16Path": "upgrades/side-effects/stronger-reply-review.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stronger-reply-review.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "399773e510c0b01cff9b08709309a1cdbb3c316a57230b902300e7eb43ef2d35",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T11:25:34.792Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

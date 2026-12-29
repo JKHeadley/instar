@@ -21,6 +21,7 @@
 import { renderSpecApprovalSection } from './specConstitutionCheckLedger.js';
 import crypto from 'node:crypto';
 import { boundedHead, BOUNDED_INPUT_MIN_CHARS } from './boundedInput.js';
+import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { IntelligenceProvider } from './types.js';
 import { isCapacityUnavailable } from './SpawnCapIntelligenceProvider.js';
 import {
@@ -1457,6 +1458,8 @@ export interface ToneReviewSignals {
 }
 
 export interface ToneReviewContext {
+  /** Absolute deadline of this route review, including a shorter confirmation pass. */
+  deadlineAt?: number;
   channel: string;
   /** The Telegram topic the message goes to. Kept with the decision record only: never part of the prompt or the verdict. */
   topicId?: number;
@@ -1565,6 +1568,8 @@ export interface ToneReviewContext {
 
 /** Tune knobs read live from top-level InstarConfig.toneGate (spec §Design 6). */
 export interface ToneGateConfig {
+  /** Try a subscription-only balanced review first. Unset follows development-agent status. */
+  strongCheck?: { enabled?: boolean };
   /**
    * When true (DEFAULT), the provider-exhaustion and route-budget-timeout paths
    * fail CLOSED (hold). Operator kill-switch: set false to revert THOSE two
@@ -1662,6 +1667,7 @@ export function resolveToneGateOperatorConfig(config: unknown): ToneGateConfig {
     failClosedMode: tg?.failClosedMode,
     toneTierDryRun: tg?.toneTierDryRun,
     recordCandidateBody: tg?.recordCandidateBody,
+    strongCheck: { enabled: resolveDevAgentGate(tg?.strongCheck?.enabled, agentConfig) },
     // Dev-gated: absent ⇒ live on a development agent, dark on the fleet.
     advisoryMigration: resolveDevAgentGate(
       tg?.advisoryMigration,
@@ -1776,6 +1782,7 @@ export class MessagingToneGate {
     // external recipients stay background.
     const interactiveLane = context.recipientClass === 'operator' && context.synchronousReply === true;
     const authorship = toneReviewAuthorship(context, text);
+    const strong = cfg.strongCheck?.enabled === true && !cfg.noProvider;
     const opts = {
       model: 'fast' as const,
       maxTokens: 200,
@@ -1843,9 +1850,42 @@ export class MessagingToneGate {
     };
 
     try {
-      // First pass.
+      // The existing retry is also the fallback. A real verdict is final.
+      // Keep at least half of the caller's remaining budget for the fast model.
+      let usedFast = !strong;
+      const firstPass = async (): Promise<string> => {
+        if (!strong) return this.provider.evaluate(prompt, opts);
+        if (!this.provider.singleSubscription) return '';
+        const remaining = (context.deadlineAt ?? start + 20_000) - Date.now();
+        if (remaining < 2) return '';
+        const controller = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let firstRef: string | undefined;
+        try {
+          const deadline = new Promise<string>(resolve => {
+            timer = setTimeout(() => {
+              resolve('');
+              controller.abort();
+            }, Math.min(10_000, Math.floor(remaining / 2)));
+          });
+          const answer = await Promise.race([this.provider.evaluate(prompt, {
+            ...opts, model: 'balanced', singleSubscription: true, signal: controller.signal,
+            attribution: { ...opts.attribution, component: 'MessagingToneGate' },
+            // A late completion must never take ownership of a fallback verdict.
+            provenance: { ...opts.provenance, onCorrelationId: (id: string) => { firstRef = id; } },
+          }), deadline]);
+          decisionRef = firstRef;
+          return answer;
+        } catch (err) {
+          if (isCapacityUnavailable(err)) throw err;
+          // @silent-fallback-ok: no verdict. Use the same bounded fast retry as for empty output.
+          return '';
+        } finally {
+          clearTimeout(timer);
+        }
+      };
       let interp = this.interpret(
-        this.parseResponse(await this.provider.evaluate(prompt, opts)),
+        this.parseResponse(await firstPass()),
         start,
         advisoryMigration,
       );
@@ -1853,12 +1893,25 @@ export class MessagingToneGate {
       // unparseable response, or a contradictory structured verdict) — same
       // candidate + context envelope, no narrowing.
       if (interp.kind === 'retry') {
+        if (strong) {
+          if (context.deadlineAt !== undefined && Date.now() >= context.deadlineAt) {
+            throw new Error('Outbound review deadline reached');
+          }
+          usedFast = true;
+          decisionRef = undefined;
+        }
         interp = this.interpret(
           this.parseResponse(await this.provider.evaluate(prompt, opts)),
           start,
           advisoryMigration,
         );
       }
+      // Associate grading only with the verdict that actually reached the gate.
+      if (strong) featureEvidence.record('toneGate.strongCheck', {
+        kind: interp.kind === 'ok' ? 'fired' : 'error',
+        reason: usedFast ? 'fast-fallback' : 'balanced',
+        context: { decisionRef: interp.kind === 'ok' ? decisionRef ?? null : null },
+      });
       if (interp.kind === 'ok') return withRef(hardSelfStopOverAdvisory(interp.result, text, advisoryMigration));
       // Still a discipline failure after one re-prompt → no usable verdict
       // (availability). Tier for the operator channel; else FAIL-CLOSED (hold).
@@ -1866,6 +1919,7 @@ export class MessagingToneGate {
       dryRunHold('unparseable-after-retry');
       return withRef(this.failClosed(start, interp.reason));
     } catch (err) {
+      if (strong) featureEvidence.record('toneGate.strongCheck', { kind: 'error', reason: 'review-unavailable' });
       // Round-10 D107: no provider at all — its own path, ahead of every outage disposition.
       if (cfg.noProvider === true) {
         return withRef(buildDegradedToneResult(text, Date.now() - start, 'no-provider', true));

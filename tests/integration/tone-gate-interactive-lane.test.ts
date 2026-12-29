@@ -115,6 +115,23 @@ describe('POST /telegram/reply — interactive spawn reserve', () => {
     await server?.close();
   });
 
+  it('keeps both calls interactive and restores ordinary account routing on fallback', async () => {
+    const calls: IntelligenceOptions[] = [];
+    const gate = new MessagingToneGate({ singleSubscription: true, evaluate: async (_, options) => {
+      calls.push(options!);
+      if (options?.model === 'balanced') throw new Error('usage limit');
+      return JSON.stringify({ pass: true, rule: '', issue: '', suggestion: '' });
+    } }, { strongCheck: { enabled: true } });
+    server = await listen(buildApp({ toneGate: gate, sent }));
+    const r = await postReply(server.port, 29723, { text: 'The tulips opened today.' });
+    expect(r.status).toBe(200);
+    expect(calls.map(o => o.model)).toEqual(['balanced','fast']);
+    expect(calls.every(o => o.attribution?.lane === 'interactive')).toBe(true);
+    expect(calls[0].singleSubscription).toBe(true);
+    expect(calls[1]).not.toHaveProperty('singleSubscription');
+    expect(sent).toHaveLength(1);
+  });
+
   it('THE FIX: an operator reply is marked as the interactive lane', async () => {
     const app = buildApp({ toneGate: new MessagingToneGate(capturingProvider(seen)), sent });
     server = await listen(app);

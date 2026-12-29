@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-29T11:25:58.865Z",
+  "slug": "group-stronger-reply-review",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 68,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/MessagingToneGate.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 66,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "399773e510c0b01cff9b08709309a1cdbb3c316a57230b902300e7eb43ef2d35",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Development agents try the feature first so the frequency of incorrect decisions and account usage can be measured before wider use.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T11-25-34-174Z-group-stronger-reply-review-55d420ee.json",
+      "hash": "fa148414ecf90ba883e8b35d0b94083ae90d003c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-stronger-reply-review.md",
+      "hash": "2f9f8d78178e9662d0b7e391ba770374a71f8e92",
+      "stagedHash": "2f9f8d78178e9662d0b7e391ba770374a71f8e92"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 131
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 207
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 146
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 437
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 95
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 86
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 189
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1323
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 56,
+        "deleted": 2,
+        "baseBlob": "a40037903632f345bbc3086f4f70102ab0d1f8dd",
+        "stagedBlob": "269f092fe4ccda9b10e5851c0ff6d51feab471ef"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "3d6cda02da0b0a657cb372004559063b2440d3af",
+        "stagedBlob": "38584f2431d68587036b87e23498da59d0cacb25"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "a793740a42839f4aabcd35396e6a479c4d108fe1",
+        "stagedBlob": "2c15bf8eafcdd6309d4e714af8294e138318bff1"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "a66cb6219580804d79e9d6434309d26fc0c0bf30",
+        "stagedBlob": "ba60259c4a5f5d934a0c570eb72a9e5628e1b7a1"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "1a3eb01f005d65d30b3aa0e51059aa529c47f08a",
+        "stagedBlob": "222c583d53c367ec25541e47cac9d793d8cc6e60"
+      }
+    ]
+  }
+}
