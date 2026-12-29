@@ -1,0 +1,154 @@
+{
+  "ts": "2026-12-29T22:36:55.890Z",
+  "slug": "group-web-search-daily-forecast-and-project-list",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/data/awareness/token-pacing.md matches token handling",
+    "safety-invariant proximity: src/scaffold/templates/jobs/instar/scripts/token-pacing-daily.mjs matches token handling",
+    "safety-invariant proximity: src/scaffold/templates/jobs/instar/token-pacing-daily.md matches token handling",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 302,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chat-search.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/data/awareness/token-pacing.md",
+      "src/data/awareness/web-chat-search.md",
+      "src/scaffold/templates/jobs/instar/scripts/token-pacing-daily.mjs",
+      "src/scaffold/templates/jobs/instar/token-pacing-daily.md",
+      "src/server/projectMomentumRuntime.ts"
+    ],
+    "addedLines": 298,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b1bb11e2f45eaa7936d69270d7fca4335876918cfb83298cecfc22b14f2d151",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One field that asks an existing search, one daily job that only reads and keeps a local record, and one reading instead of many for the list of projects; nothing gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T22-36-11-395Z-group-web-search-daily-forecast-and-project-list-67826c48.json",
+      "hash": "06d856b1ed055d6d52207deebc2d3bba21a92e3e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-web-search-daily-forecast-and-project-list.md",
+      "hash": "040de34a2f257e2e3d5e9f1923888e4942a4d7e5",
+      "stagedHash": "040de34a2f257e2e3d5e9f1923888e4942a4d7e5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 188
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 611
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 751
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chat-search.js",
+        "added": 143,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f511e4c6f296296c5d277daf69d8773df6153ae9"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "5a439279de90ef457b7524d25f81897aaf812a4b",
+        "stagedBlob": "128db4539feb8639226d056cd612455dab5f9597"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "b64efa436b251e3d92e098e68e26ef4a5ca3b867",
+        "stagedBlob": "1bf42a375c051620cbdc77528235d2a36b0cdf2f"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "b077135ae1ce27330b88ecbcbbdc3606ccc82e74",
+        "stagedBlob": "d8e1bd4f162670488891e018b56f6f9265e52c21"
+      },
+      {
+        "path": "src/data/awareness/token-pacing.md",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5eda37455663155990722a2bf617e7c79d62fa63"
+      },
+      {
+        "path": "src/data/awareness/web-chat-search.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2759111c9f3d709b419b11ab0716d5eb079f18bb"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/scripts/token-pacing-daily.mjs",
+        "added": 93,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f0e543044fe4ca7aeb8ba3d63873fbe6d964cf15"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/token-pacing-daily.md",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3a03ae0b5e6e6a52a96a17470d088f363d87c332"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "c7106646de386006c27e73ee063f02134942d195",
+        "stagedBlob": "71adcd1eb0c916388ea16cf326cafc8069b7e2b5"
+      }
+    ]
+  }
+}

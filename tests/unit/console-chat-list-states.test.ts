@@ -16,7 +16,7 @@ async function boot(handler, configure){
  vi.stubGlobal('fetch',vi.fn(async()=>({ok:false,status:404,json:async()=>({})})));
  const device={record:{machineId:'m1',deviceId:'fixture-device',status:'active'},clock:{skewMinutes:()=>0},
   status:async()=>({ok:true,data:{machineId:'m1'}}),load:async()=>device.record,
-  call:vi.fn(async(method,path,opts)=>{calls.push({method,path,opts});return path.startsWith('/mobile/conversations?')?handler(path):{ok:false,status:404,data:{}};})};
+  call:vi.fn(async(method,path,opts)=>{calls.push({method,path,opts});return path.startsWith('/mobile/conversations?')||path.startsWith('/mobile/conversations/search?')?handler(path):{ok:false,status:404,data:{}};})};
  const module=await import('../../dashboard/console/browser-device.js');vi.spyOn(module,'createBrowserDevice').mockReturnValue(device);
  const {renderChats}=await import('../../dashboard/console/chats.js');
  const main=document.querySelector('main');page=renderChats(main,{get:async path=>path==='/pool'?{ok:true,status:200,data:{machines:[{machineId:'m3',nickname:'Fixture Mac'}]}}:{ok:false,status:404}});configure?.(page);
@@ -282,4 +282,67 @@ it('sends widened results using a mode that older dashboard tabs ignore', async 
   await page.runTask(task);
   expect(send).toHaveBeenCalledWith(expect.objectContaining({mode:'list-window',listLimit:100}));
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({mode:'list'}));
+});
+
+describe('Search over all conversations',()=>{
+ const hit=(over={})=>({ref:'telegram:77',platform:'telegram',title:'Garden',messageId:'in:5',at:'2026-11-23T20:00:00Z',fromUser:true,snippet:'the <b>blue</b> gate',marks:[{start:7,length:4}],rank:1,...over});
+ const found=(results,over={})=>({ok:true,status:200,data:{results,failedMachines:[],capped:false,unsearched:[],partial:false,...over}});
+ const isSearch=path=>path.startsWith('/mobile/conversations/search?');
+ const ask=async(main,words)=>{const field=main.querySelector('.chat-search-input');expect(field,'the search field is on the page').not.toBeNull();field.value=words;main.querySelector('.chat-search-form button').click();await vi.advanceTimersByTimeAsync(1);};
+ it('opens a match at its message, keeps message text as text and names the machine that did not answer',async()=>{
+  const {main}=await boot(path=>isSearch(path)?found([hit()],{failedMachines:['m3']}):ok([row]));
+  await ask(main,'blue & gate');
+  const asked=new URL(calls.find(c=>isSearch(c.path)).path,'http://localhost').searchParams;
+  expect([asked.get('q'),asked.get('mode'),asked.get('scope')]).toEqual(['blue & gate','keyword','pool']);
+  const link=main.querySelector('.chat-search-results a');
+  expect(link.getAttribute('href')).toBe('#/work/chats?c=telegram%3A77&m=in%3A5');
+  expect(link.querySelector('.chat-row-preview').textContent).toBe('the <b>blue</b> gate');
+  expect(link.querySelector('mark').textContent).toBe('blue');
+  expect(main.querySelector('.chat-search').textContent).toContain('Could not search Fixture Mac.');
+ });
+ it('keeps the focus on a match when the names of the machines come late',async()=>{
+  const pool=deferred();
+  const away=hit({ref:'slack:m3:-9',platform:'slack',machine:'m3',messageId:'slack:1.2'});
+  const {main,page}=await boot(path=>isSearch(path)?found([hit(),away],{failedMachines:['m3']}):ok([row]));
+  const get=page.ctx.get;page.ctx.get=path=>path==='/pool'?pool.promise:get(path);page.peerNames={};
+  await ask(main,'gate');
+  const area=main.querySelector('.chat-search');expect(area.textContent).toContain('Could not search one machine.');
+  const link=main.querySelector('.chat-search-results a');link.focus();expect(document.activeElement).toBe(link);
+  pool.resolve({ok:true,status:200,data:{machines:[{machineId:'m3',nickname:'Fixture Mac'}]}});await vi.advanceTimersByTimeAsync(1);
+  expect(area.textContent).toContain('Could not search Fixture Mac.');expect(area.textContent).toContain('is on Fixture Mac and');
+  expect(document.activeElement).toBe(link);expect(link.isConnected).toBe(true);
+ });
+ it('shows the answer to the newest question only, and an emptied field brings the list back',async()=>{
+  const slow=deferred();const {main}=await boot(path=>!isSearch(path)?ok([row]):path.includes('q=old')?slow.promise:found([hit({title:'New answer'})]));
+  await ask(main,'old');await ask(main,'new');
+  slow.resolve(found([hit({title:'Old answer'})]));await vi.advanceTimersByTimeAsync(1);
+  const area=main.querySelector('.chat-search');
+  expect(area.textContent).toContain('New answer');expect(area.textContent).not.toContain('Old answer');
+  const field=main.querySelector('.chat-search-input');field.value='';field.dispatchEvent(new dom.window.Event('input'));
+  expect(area.classList.contains('active')).toBe(false);expect(area.textContent).not.toContain('New answer');
+ });
+ it('leaves nothing of a search, shown or still running, for the reader who opens the page next',async()=>{
+  const slow=deferred();const {main,page}=await boot(path=>!isSearch(path)?ok([row]):path.includes('q=late')?slow.promise:found([hit({title:'First reader'})]));
+  await ask(main,'early');expect(main.textContent).toContain('First reader');
+  await ask(main,'late');
+  page.hideSaved(true);expect(main.querySelector('.chat-search')).toBeNull();
+  page.openApp();slow.resolve(found([hit({title:'First reader'})]));await vi.advanceTimersByTimeAsync(1);
+  expect(main.querySelector('.chat-search-input').value).toBe('');
+  expect(main.textContent).not.toContain('First reader');
+ });
+ it('opens a Slack match only on the machine that holds it',async()=>{
+  const slack=machine=>hit({ref:'slack:'+machine+':-9',platform:'slack',machine,title:'On '+machine,messageId:'slack:1.2'});
+  const {main}=await boot(path=>isSearch(path)?found([slack('m1'),slack('m2')]):ok([row]));
+  await ask(main,'gate');
+  const rows=[...main.querySelectorAll('.chat-search-results .chat-row')];
+  expect(rows.map(r=>r.getAttribute('href'))).toEqual(['#/work/chats?c=slack%3A-9&m=slack%3A1.2',null]);
+  expect(rows[1].textContent).toContain('does not open here');
+ });
+ it('says that searching by meaning is not available instead of finding nothing',async()=>{
+  const {main}=await boot(path=>!isSearch(path)?ok([row]):path.includes('mode=meaning')?{ok:false,status:503,data:{error:'meaning-unavailable'}}:found([]));
+  await ask(main,'gate');expect(main.querySelector('.chat-search').textContent).toContain('Nothing found.');
+  [...main.querySelectorAll('.chat-search-modes button')].find(b=>b.textContent==='By meaning').click();await vi.advanceTimersByTimeAsync(1);
+  expect(main.querySelector('.chat-search').textContent).toContain('Search by words instead.');
+  expect(main.querySelector('.chat-search').textContent).not.toContain('Nothing found.');
+ });
 });

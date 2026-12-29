@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-web-search-daily-forecast-and-project-list",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T22:36:11.395Z",
+  "artifactPath": "upgrades/side-effects/group-web-search-daily-forecast-and-project-list.md",
+  "artifactSha256": "58f0cad4559e1e8618718a06d034cabbbf8b486cbba90543bc4d2502d7cd6371",
+  "coveredFiles": [
+    "dashboard/console/chat-search.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "docs/design/screens.json",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/data/awareness/token-pacing.md",
+    "src/data/awareness/web-chat-search.md",
+    "src/scaffold/templates/jobs/instar/scripts/token-pacing-daily.mjs",
+    "src/scaffold/templates/jobs/instar/token-pacing-daily.md",
+    "src/server/projectMomentumRuntime.ts",
+    "tests/e2e/daily-job-upgrade.test.ts",
+    "tests/e2e/momentum-absent-machine-rollback.test.ts",
+    "tests/integration/daily-check-scripts.test.ts",
+    "tests/unit/console-chat-list-states.test.ts",
+    "tests/unit/job-cost-runner/InstallBuiltinJobs-scripts.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One field that asks an existing search, one daily job that only reads and keeps a local record, and one reading instead of many for the list of projects; nothing gains authority.",
+  "eli16Path": "upgrades/side-effects/web-search-daily-forecast-and-project-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-web-search-daily-forecast-and-project-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b1bb11e2f45eaa7936d69270d7fca4335876918cfb83298cecfc22b14f2d151",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-29T22:36:12.412Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
