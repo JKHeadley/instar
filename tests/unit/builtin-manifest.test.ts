@@ -157,7 +157,6 @@ describe('INSTAR_BUILTIN_MANIFEST', () => {
     const expectedHooks = [
       'hook:session-start',
       'hook:dangerous-command-guard',
-      'hook:grounding-before-messaging',
       'hook:compaction-recovery',
       'hook:external-operation-gate',
       'hook:deferral-detector',

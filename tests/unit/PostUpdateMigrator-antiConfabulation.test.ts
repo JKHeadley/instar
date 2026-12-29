@@ -55,6 +55,15 @@ describe('PostUpdateMigrator — anti-confabulation CLAUDE.md section', () => {
     });
   });
 
+  it('puts the sentence on reading the thread first into a section that is already there, once', () => {
+    const sentence = 'Before I write to another agent, I read what was said in this thread and check each statement at its source; what I have not checked I call unchecked.';
+    fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n\n### Cross-Agent Communication Discipline (anti-confabulation)\n\n**Never narrate cross-agent work as if it happened.**\n');
+    runClaudeMdMigration(newMigrator(projectDir)); runClaudeMdMigration(newMigrator(projectDir));
+    const after = fs.readFileSync(claudeMdPath, 'utf8');
+    expect(after.split(sentence)).toHaveLength(2);
+    expect(after).toContain(`(anti-confabulation)\n\n${sentence}\n\n**Never narrate`);
+  });
+
   it('adds the anti-confabulation section when CLAUDE.md does not already contain it', () => {
     fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n\nMy existing CLAUDE.md.\n');
 
