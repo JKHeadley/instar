@@ -255,11 +255,11 @@ export function doorHref(id, { chats = false, board = false, graph = null, prefe
   return '#/agent';
 }
 
-/** Which door a page belongs to. Conversations and the board are front doors; everything else is under Agent. */
+/** Which door a page belongs to. Conversations, the board and the projects' numbers are front doors; everything else is under Agent. */
 export function doorOf(path) {
   const p = String(path || '').replace(/^#?\/?/, '').split('?')[0];
   if (p === 'work/chats' || p === 'work/conversations' || p === 'home' || p === '') return 'conversations';
-  if (p === 'work/board' || p === 'work') return 'work';
+  if (p === 'work/board' || p === 'work' || p === 'work/metrics') return 'work';
   return 'agent';
 }
 

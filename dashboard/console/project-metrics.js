@@ -1,7 +1,7 @@
 // One page per project: is it getting closer, how far, when.
 // #/work/metrics?project=<conversation key>; without a project, all of them. Words and numbers: project-metrics-model.js.
 import { el, cantTell, setKids, firstPaint } from './ui.js';
-import { alerts, amount, amountText, beside, casesText, colourOf, confirmedText, day, deciding, facts, goalText, headline, inOrder, measured, measuredValue, projectIn, purposeOf, sentence, share, trend, underText, verdictWords } from './project-metrics-model.js';
+import { alerts, amount, amountText, beside, breakText, casesText, colourOf, confirmedText, day, deciding, emptyText, facts, firstText, goalText, groups, headline, inOrder, measured, measuredValue, NO_ANSWER, projectIn, purposeOf, runText, sentence, share, takenText, trend, underText, verdictWords } from './project-metrics-model.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}, ...kids) {
@@ -68,6 +68,14 @@ function sparkline(m) {
     el('div', { class: 'pm-span' }, el('span', { text: t.from }), el('span', { class: 'pm-goalkey', text: 'goal' }), el('span', { text: t.to })));
 }
 
+/** The days or weeks in a row as beads: filled ones are held, the rest are still to come. */
+function row(m, all) {
+  const r = m.run; if (!r) return null; const why = breakText(m, all);
+  return el('div', { class: 'pm-row' }, el('strong', { text: r.done ? `Held for ${r.count} ${r.unit}s in a row 🎉` : runText(r) }),
+    el('div', { class: 'pm-beads', 'aria-hidden': 'true' }, Array.from({ length: r.count }, (_, i) => el('i', { class: r.done || i < r.n ? 'held' : null }))),
+    why && !r.done ? el('span', { class: 'pm-tag', text: why }) : null);
+}
+
 const small = (m) => el('div', { class: 'pm-small', 'data-colour': colourOf(m.verdict.colour) },
   el('span', { class: 'pm-name', text: m.name }), el('strong', { class: 'pm-num', text: measuredValue(m) }),
   el('span', { class: 'pm-state', text: m.goalFrom ? verdictWords(m) : `${verdictWords(m)} · goal ${goalText(m)}` }),
@@ -75,6 +83,14 @@ const small = (m) => el('div', { class: 'pm-small', 'data-colour': colourOf(m.ve
   m.caseName && casesText(m) ? el('span', { class: 'pm-tag', text: `From ${casesText(m)}` }) : null);
 /** A number without a goal yet stands alone: no picture, no line, nothing to compare it with. */
 const alone = (m) => el('strong', { class: 'pm-alone', text: measuredValue(m) });
+
+/** What the number is, what it should be and when it was taken: one line above the picture, on every screen. */
+const valueLine = (m, onTheWay) => el('div', { class: 'pm-value' },
+  el('strong', { text: onTheWay || m.goalFrom ? sentence(m) : `${m.name}: ${measuredValue(m)}` }),
+  m.goalFrom ? null : el('span', { class: 'pm-limit', text: `Goal ${goalText(m)}` }),
+  el('span', { class: 'pm-tag', text: underText(m) }));
+/** A number nobody has measured yet: what it will be held against, not once more that it is missing. */
+const waiting = (m) => el('div', { class: 'pm-small', 'data-colour': 'grey' }, el('span', { class: 'pm-name', text: m.name }), el('span', { class: 'pm-state', text: m.goalFrom ? verdictWords(m) : `Goal ${goalText(m)}` }));
 
 const alertList = (v) => { const a = alerts(v); return a.length ? el('ul', { class: 'pm-alerts' }, a.map((x) => el('li', { 'data-colour': x.colour, text: x.text }))) : null; };
 
@@ -84,7 +100,7 @@ function details(v) {
     v.measuredOn ? el('p', { text: 'Measured on ' + v.measuredOn + '.' }) : null,
     v.metrics.map((m) => el('p', {}, el('strong', { text: `${m.name}. ` }),
       document.createTextNode(!m.measurable ? 'No program measures this yet.' : Number.isFinite(m.verdict.measuredAt)
-        ? `Last measured ${new Date(m.verdict.measuredAt).toLocaleString()}${Number.isFinite(m.verdict.start) ? `, started at ${amountText(m.verdict.start, m.unit)}` : ''}${m.worst != null ? `, ${['ms', 's', 'min', 'h', 'hours'].includes(m.unit) ? 'slowest' : 'worst'} case ${amountText(m.worst, m.unit)}` : ''}. A reading counts for ${Math.round(m.freshForMinutes / 6) / 10} hours. ${confirmedText(m)}.${m.note ? ` ${m.note}` : ''}`
+        ? `${takenText(m.verdict.measuredAt)}${Number.isFinite(m.verdict.start) ? `, started at ${amountText(m.verdict.start, m.unit)}` : ''}${m.worst != null ? `, ${['ms', 's', 'min', 'h', 'hours'].includes(m.unit) ? 'slowest' : 'worst'} case ${amountText(m.worst, m.unit)}` : ''}. A reading counts for ${Math.round(m.freshForMinutes / 6) / 10} hours. ${confirmedText(m)}.${m.note ? ` ${m.note}` : ''}`
         : 'Never measured so far.'))),
     el('p', { class: 'pm-note', text: 'The server measures these numbers itself. A missing or old number is grey.' }));
 }
@@ -93,35 +109,40 @@ export function projectPage(v) {
   const why = purposeOf(v);
   const head = (words, colour) => el('header', { class: 'pm-head' }, el('a', { class: 'pm-back', href: '#/work/metrics', text: '‹ All projects' }), el('div', { class: 'eyebrow', text: v.title }),
     why.line ? el('p', { class: 'pm-why' }, why.line, why.by ? el('span', { text: ` ${why.by}` }) : null) : null,
-    el('h1', { class: 'pm-verdict', 'data-colour': colour, text: words }),
-    why.goals.map(([label, text]) => el('details', { class: 'pm-details pm-goal' }, el('summary', { text: label }), el('p', { text }))));
+    el('h1', { class: 'pm-verdict', 'data-colour': colour, text: words }));
+  const goals = why.goals.map(([label, text]) => el('details', { class: 'pm-details pm-goal' }, el('summary', { text: label }), el('p', { text })));
   const { words, colour, lead } = headline(v);
-  if (!lead) return el('article', { class: 'pm', 'data-colour': 'grey' }, head(words, 'grey'), alertList(v), el('p', { class: 'pm-soon', text: 'This project has no measured number yet.' }), v.measuredOn ? details(v) : null);
+  if (!lead) return el('article', { class: 'pm', 'data-colour': 'grey' }, head(words, 'grey'),
+    v.metrics.length ? el('p', { class: 'pm-soon', text: v.metrics.map(firstText).find(Boolean) ?? 'What it will be measured by:' }) : el('p', { class: 'pm-soon', text: emptyText(v) }),
+    v.metrics.length ? el('section', { class: 'pm-rest' }, v.metrics.map(waiting)) : null, goals, v.measuredOn ? details(v) : null);
   const c = colourOf(lead.verdict.colour); const d = deciding(v); const onTheWay = lead !== d; const top = beside(v, lead); const rest = v.metrics.filter((m) => m !== lead && m !== d && !top.includes(m)); const steps = lead.steps.filter((s) => s.reachedAt);
   const pair = top.length ? el('section', { class: 'pm-rest pm-top' }, top.map((m) => small(m))) : null;
-  return el('article', { class: 'pm', 'data-colour': c }, head(words, colour), alertList(v),
-    lead.goalFrom ? null : pair,
+  return el('article', { class: 'pm', 'data-colour': c }, head(words, colour), valueLine(lead, onTheWay), alertList(v),
     el('section', { class: `pm-lead${onTheWay ? ' minor' : ''}` },
-      el('div', { class: 'pm-stage' }, onTheWay ? el('div', { class: 'pm-tag', text: 'Measured on the way there' }) : null, onTheWay ? el('div', { class: 'pm-says', text: sentence(lead) }) : null, lead.goalFrom ? alone(lead) : (PICTURES[v.picture] ?? PICTURES.band)(lead), onTheWay ? null : el('div', { class: 'pm-name', text: lead.name }), el('div', { class: 'pm-tag', text: underText(lead) })),
+      el('div', { class: 'pm-stage' }, lead.goalFrom ? alone(lead) : (PICTURES[v.picture] ?? PICTURES.band)(lead), el('div', { class: 'pm-name', text: lead.name }), onTheWay ? el('div', { class: 'pm-tag', text: 'Measured on the way there' }) : null),
       el('div', { class: 'pm-side' },
-        el('div', { class: 'pm-facts' }, facts(lead).map((f) => el('div', { class: `pm-fact${f.quiet ? ' quiet' : ''}${f.late ? ' late' : ''}` }, el('span', { text: f.label }), el('strong', { text: f.value })))),
+        el('div', { class: 'pm-facts' }, facts(lead).map((f, i) => (onTheWay && i === 2 && ['Reached', 'Within target'].includes(f.value) ? { ...f, label: lead.name } : f)).map((f) => el('div', { class: `pm-fact${f.quiet ? ' quiet' : ''}${f.late ? ' late' : ''}` }, el('span', { text: f.label }), el('strong', { text: f.value })))),
         steps.length ? el('div', { class: 'pm-party', text: `🎉 ${amountText(steps[steps.length - 1].value, lead.unit)} reached ${day(Date.parse(steps[steps.length - 1].reachedAt))}` }) : null,
+        lead.goalFrom ? null : row(lead, v.metrics),
         lead.goalFrom ? null : sparkline(lead))),
-    lead.goalFrom ? pair : null,
+    pair,
     el('section', { class: 'pm-rest' }, rest.map((m) => small(m))),
-    details(v));
+    goals, details(v));
 }
 
 export function overviewPage(projects) {
-  const n = (c) => projects.filter((p) => colourOf(p.colour) === c).length;
-  return el('article', { class: 'pm' }, el('header', { class: 'pm-head' }, el('div', { class: 'eyebrow', text: 'All projects' }), el('h1', { class: 'pm-verdict', text: `${n('green')} of ${projects.length} on course` })),
+  const parts = groups(projects); const green = parts.find((g) => g.id === 'green')?.n ?? 0;
+  return el('article', { class: 'pm' }, el('header', { class: 'pm-head' }, el('div', { class: 'eyebrow', text: `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}` }), el('h1', { class: 'pm-verdict', text: `${green} on course` }),
+    parts.length ? el('div', { class: 'pm-split', 'aria-hidden': 'true' }, parts.map((g) => el('i', { 'data-colour': g.id, style: `flex:${g.n}` }))) : null,
+    el('ul', { class: 'pm-legend' }, parts.map((g) => el('li', { 'data-colour': g.id }, el('strong', { text: String(g.n) }), document.createTextNode(` ${g.words}`))))),
     el('div', { class: 'pm-grid' }, inOrder(projects).map((p) => { const { words, colour: pc, lead } = headline(p); const wrong = alerts(p);
       // Only a result stands in the result's place; a number on the way stays on the project's own page.
       const m = deciding(p); const seen = m && lead === m;
       return el('a', { class: 'pm-card', 'data-colour': pc, href: `#/work/metrics?project=${encodeURIComponent(p.key)}` }, el('span', { class: 'pm-title', text: p.title }),
         p.state === 'not-answering' && p.measuredOn ? el('span', { class: 'pm-tag', text: 'Measured on ' + p.measuredOn }) : null,
         m ? el('span', { class: 'pm-name', text: m.name }) : null, el('strong', { class: 'pm-num', text: seen ? measuredValue(m) : p.state === 'not-answering' ? 'No answer' : 'Not measured' }),
-        p.state === 'not-answering' ? el('span', { class: 'pm-state', text: 'The machine that measures this doesn’t answer.' }) : null,
+        p.state === 'not-answering' ? el('span', { class: 'pm-state', text: NO_ANSWER }) : null,
+        m && firstText(m) ? el('span', { class: 'pm-state', text: firstText(m) }) : null,
         m && !m.goalFrom ? el('span', { class: 'pm-state', text: `Goal ${goalText(m)}` }) : null,
         seen && m.kind === 'climb' && pc !== 'grey' && !wrong.length ? el('span', { class: 'pm-bar' }, el('i', { style: `width:${Math.round(share(m) * 100)}%` })) : null,
         wrong.length ? wrong.map((x) => el('span', { class: 'pm-wrong', 'data-colour': x.colour, text: x.text })) : seen ? el('span', { class: 'pm-state', text: words }) : null); })));

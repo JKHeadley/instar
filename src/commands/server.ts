@@ -34374,6 +34374,10 @@ export async function startServer(options: StartOptions): Promise<void> {
                       return typeof id === 'number' && id > 0 ? String(id) : null;
                     },
                     pin: async (_ck, id, pinned) => { await paTelegram.setTopicMessagePin(t, Number(id), pinned); },
+                    findSent: (_ck, text, since) => {
+                      const m = paTelegram.getTopicHistory(t, 1000).filter((x) => !x.fromUser && x.text === text && Date.parse(x.timestamp) >= since).pop();
+                      return m && m.messageId > 0 ? String(m.messageId) : null;
+                    },
                     edit: async (_ck, id, text) => paTelegram.editTopicLinkMessage(Number(id), text),
                   } };
                 },

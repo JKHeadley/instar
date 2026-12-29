@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-metrics-count-fairly-late-link-days-in-a-row",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T01:23:04.502Z",
+  "artifactPath": "upgrades/side-effects/group-metrics-count-fairly-late-link-days-in-a-row.md",
+  "artifactSha256": "593a4e41bd4d454c198d763da01f35c73ed3508fb673a988a1945322c4083974",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/nav-model.js",
+    "dashboard/console/project-metrics-model.js",
+    "dashboard/console/project-metrics.js",
+    "src/commands/server.ts",
+    "src/core/ProjectMetricMilestone.ts",
+    "src/core/ProjectMetricRuns.ts",
+    "src/core/ProjectMetrics.ts",
+    "src/data/awareness/project-apps.md",
+    "src/data/awareness/project-metrics.md",
+    "src/server/ProjectAppsRuntime.ts",
+    "src/server/ProjectMetricsService.ts",
+    "src/server/projectMetricsWiring.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-metrics-alive.test.ts",
+    "tests/unit/ProjectAppsRuntime.test.ts",
+    "tests/unit/ProjectMetricRuns.test.ts",
+    "tests/unit/ProjectMetrics.test.ts",
+    "tests/unit/ProjectMetricsService.test.ts",
+    "tests/unit/console-nav-model.test.ts",
+    "tests/unit/project-metrics-model.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One bar, one look for a message that was already sent, and one row on pages that exist.",
+  "eli16Path": "upgrades/side-effects/metrics-count-fairly-late-link-days-in-a-row.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-metrics-count-fairly-late-link-days-in-a-row.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "68a4c95fc7873a4512abac094b928c78f054c4ff5729490f3501781abde304eb",
+    "excludedPaths": [],
+    "withheldPathCount": 33,
+    "checkedAt": "2026-12-29T01:23:06.453Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

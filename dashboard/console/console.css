@@ -1767,7 +1767,15 @@ a.needs-row:hover { background: var(--surface-raised); }
 .pm-alerts li { padding: var(--s-3) var(--s-4); border-radius: var(--r-md); font-size: 18px; font-weight: 700; color: var(--text-strong); background: var(--surface-raised); border-left: 5px solid var(--unknown); }
 .pm-alerts li[data-colour="red"] { border-color: var(--bad); background: var(--bad-wash); } .pm-alerts li[data-colour="amber"] { border-color: var(--attn); background: var(--attn-wash); }
 .pm-wrong { font-weight: 700; color: var(--text-strong); } .pm-wrong[data-colour="red"] { color: var(--bad); } .pm-wrong[data-colour="amber"] { color: var(--attn); }
-.pm-says { font-size: 18px; font-weight: 700; color: var(--text-strong); } .pm-lead.minor .pm-pic { width: min(56%, 170px); } .pm-lead.minor { border-top-width: 1px; border-top-color: var(--hairline); }
+/* The number, its limit and its time in one line above the picture; then every project in exactly one group. */
+.pm-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s-3); } .pm-value strong { font-size: 20px; color: var(--text-strong); } .pm-limit { font-weight: 700; color: var(--green-400); } .pm-value .pm-tag { flex-basis: 100%; }
+.pm-row { display: grid; gap: var(--s-2); } .pm-row strong { color: var(--text-strong); } .pm-beads { display: flex; flex-wrap: wrap; gap: 5px; } .pm-beads i { width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box; border: 2px solid var(--hairline-strong); } .pm-beads i.held { border-color: var(--green-400); background: var(--green-400); }
+.pm-split { display: flex; gap: 3px; height: 14px; margin: var(--s-3) 0 var(--s-2); border-radius: 7px; overflow: hidden; }
+.pm-split i, .pm-legend li::before { background: var(--c); } .pm-legend li::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; }
+.pm-split [data-colour], .pm-legend [data-colour] { --c: var(--unknown); } .pm-split [data-colour="green"], .pm-legend [data-colour="green"] { --c: var(--green-400); } .pm-split [data-colour="amber"], .pm-legend [data-colour="amber"] { --c: var(--attn); }
+.pm-split [data-colour="red"], .pm-legend [data-colour="red"] { --c: var(--bad); } .pm-split [data-colour="none"], .pm-legend [data-colour="none"] { --c: var(--hairline-strong); }
+.pm-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); color: var(--text-muted); } .pm-legend strong { color: var(--text-strong); }
+.pm-lead.minor .pm-pic { width: min(56%, 170px); } .pm-lead.minor { border-top-width: 1px; border-top-color: var(--hairline); }
 
 /* ── Paste to a session (work.md: Send content, inside Sessions) ─── */
 .sess-paste { position: static; margin: var(--s-4) 0 var(--s-2); }

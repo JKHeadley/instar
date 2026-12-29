@@ -48,6 +48,43 @@ describe('readings', () => {
     expect(await said(8.02)).toBe('Gate opening: 8.02%, goal 8% (not there yet)');
     expect(await said(12, { goalFrom: '2027-01-01' })).toBe('Gate opening: 12%. The goal is set later.');
   });
+  it('looks for a newer reading at least every six hours, however long one counts', async () => {
+    define({ metrics: [metric({ freshForMinutes: 2880 }), { ...counter, freshForMinutes: 2880 }] }); const s = make(); expect(await s.tick()).toBe(2);
+    now += 359 * MIN; expect(await s.tick()).toBe(0);
+    now += MIN; expect(await s.tick()).toBe(2);
+  });
+  it('a paused project is not measured, keeps its page with its last numbers, and no list counts it', async () => {
+    let paused = false; define(); const s = make({ projects: () => [{ key: KEY, title: 'Garden', ...(paused ? { paused } : {}) }] }); await s.tick();
+    paused = true; now += 26 * 60 * MIN; expect(await s.tick()).toBe(0);
+    expect(s.project(KEY)).toMatchObject({ state: 'ok', colour: 'grey', metrics: [{ verdict: { why: 'stale', value: 2400 } }, {}] });
+    expect(s.overview()).toEqual([]);
+  });
+  it('a step without a milestone carries its own day, and is reached when its value and every counter-number hold together', async () => {
+    const steps = { fast: 300, soon: 1000 }; const stepDays = { soon: '2026-12-27', fast: '2026-12-29' };
+    define({ metrics: [metric({ steps, stepDays }), counter] }); const s = make(); await s.tick();
+    const step = () => s.view(KEY, '').metrics[0].steps.find((x) => x.nodeId === 'soon')!;
+    expect(step()).toEqual({ nodeId: 'soon', value: 1000, due: Date.parse('2026-12-27T23:59:59'), reachedAt: null });
+    // A milestone's date wins over the day in the file.
+    expect(s.view(KEY, '').metrics[0].due).toBe(Date.parse('2026-12-31T00:00:00Z'));
+    expect(s.view(KEY, '').metrics[0]).not.toHaveProperty('stepDays');
+    now += 60 * MIN; printed = { list: line(900), missing: line(4) }; await s.tick(); expect(step().reachedAt).toBeNull();
+    // Not the day of the first good value: a check failed on it. A check that fails later takes nothing back.
+    now += 60 * MIN; const at = new Date(now).toISOString(); printed = { list: line(950), missing: line(0) }; await s.tick(); expect(step().reachedAt).toBe(at);
+    now += 60 * MIN; printed = { list: line(900), missing: line(4) }; await s.tick(); expect(step().reachedAt).toBe(at);
+  });
+  it('a step with a row and a day of its own is reached on the day its row was complete', async () => {
+    define({ metrics: [metric({ target: 100, steps: { soon: 1000 }, stepDays: { soon: '2026-12-31' }, inARow: { count: 5, unit: 'day', steps: { soon: 2 } } }), counter] }); const s = make(); const times: string[] = [];
+    const reached = () => s.view(KEY, '').metrics[0].steps[0].reachedAt;
+    for (let i = 0; i < 2; i++) { printed = { list: line(900), missing: line(0) }; times.push(new Date(now).toISOString()); await s.tick(); expect(reached()).toBeNull(); now += 24 * 60 * MIN; }
+    printed = { list: line(900), missing: line(0) }; await s.tick(); expect(reached()).toBe(times[1]);
+  });
+  it('shows the weeks in a row from the program itself, also when its newest line has no number', async () => {
+    const periods = [{ end: '2026-12-18', value: 200, cases: 9 }, { end: '2026-12-25', value: 250, cases: 9 }];
+    define({ metrics: [metric({ inARow: { count: 3, unit: 'week' } }), counter] }); const s = make(); printed.list = JSON.stringify({ value: 250, at: new Date(now).toISOString(), cases: 9, periods }); await s.tick();
+    expect(s.view(KEY, '').metrics.map((m) => m.run)).toEqual([{ n: 2, count: 3, unit: 'week', done: null, lastBreak: null, breakName: null }, null]);
+    now += 60 * MIN; printed.list = JSON.stringify({ value: null, periods: [...periods, { end: '2026-12-26', value: 900, cases: 9 }].slice(1, 2) }); await s.tick();
+    expect(s.view(KEY, '').metrics[0]).toMatchObject({ run: { n: 1 }, verdict: { colour: 'grey' } });
+  });
   it('keeps how many cases a program left out', async () => {
     define(); const s = make(); printed.list = JSON.stringify({ value: 5, at: new Date(now).toISOString(), cases: 9, leftOut: 2 }); await s.tick();
     expect(s.view(KEY, '').metrics.map((m) => [m.cases, m.leftOut])).toEqual([[9, 2], [10, null]]);
