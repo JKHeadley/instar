@@ -330,6 +330,22 @@ describe('runConfinedStartup (D2 driver) against scripted panes', () => {
     expect(mockTmuxSessions.has(session.tmuxSession)).toBe(false);
   });
 
+  it.each([
+    ['shows late: it is submitted once, and typed once', [READY, '', READY, composer('Your task is in /x/p.md. Read that file with the Read tool and follow it exactly.')], true],
+    ['never shows: nothing is submitted, and the session is ended', Array<string>(60).fill(READY), false],
+  ])('a typed line that %s', async (_name, afterTyping, delivered) => {
+    const { session, start } = driver();
+    screenFrames = [READY];
+    const original = sentKeys.push.bind(sentKeys);
+    sentKeys.push = (...items: string[]) => { const n = original(...items); if (items[0]?.startsWith('literal:')) screenFrames = [...afterTyping]; return n; };
+    try {
+      expect(await start()).toBe(delivered);
+      expect(sentKeys.filter((k) => k.startsWith('literal:'))).toHaveLength(1);
+      expect(sentKeys.filter((k) => k === 'key:Enter')).toHaveLength(delivered ? 1 : 0);
+      expect(mockTmuxSessions.has(session.tmuxSession)).toBe(delivered);
+    } finally { delete (sentKeys as { push?: unknown }).push; }
+  });
+
   it('a dialog that appears after the line is typed never receives the Enter', async () => {
     const { start } = driver();
     screenFrames = [READY];
