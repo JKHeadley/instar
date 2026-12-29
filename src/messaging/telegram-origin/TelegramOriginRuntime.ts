@@ -133,12 +133,15 @@ export interface TelegramOriginRuntimeOptions {
   /** held-and-startup-parked-send-release §4 — the hub item for retired replies whose author
    * could not be told (one per topic per pass, with a count). */
   raiseRetirementItem?: (input: { topicId: string | null; count: number; cause: 'parked-at-startup' | 'queued-unsent' | 'held-lease' | 'overtaken' | null; reason: RetirementReason;
-    uncertain: boolean; operationIds: string[]; mixedCauses?: boolean }) => Promise<void> | void;
+    uncertain: boolean; operationIds: string[]; mixedCauses?: boolean; writtenAt?: number }) => Promise<void> | void;
+  /** Close that item: a newer reply arrived in the conversation. */
+  clearRetirementItem?: (topicId: string | null) => Promise<void> | void;
   /** §4 — every retirement, on every path: clear the held-topic item, resolve token-less debt. */
   onRetired?: (input: { operationId: string; topicId: string | null }) => Promise<void> | void;
   /** §3a item 7 — one record-only item per topic (`telegram-origin-unresolved:<topicId>`) while unresolved rows remain. */
   syncUnresolvedTopics?: (counts: ReadonlyMap<string, number>) => Promise<void> | void;
-  onSessionDeliveryHeld?: (input: { source: 'live' | 'scan'; operationId: string; reason: string; chatId: string | null; threadId: number | null; state?: string; uncertain?: boolean; preparedAt?: number; acceptedAt?: number | null; outOfOrder?: boolean }) => Promise<void> | void;
+  onSessionDeliveryHeld?: (input: { source: 'live' | 'scan'; operationId: string; reason: string; chatId: string | null; threadId: number | null; state?: string; uncertain?: boolean; preparedAt?: number; firstPreparedAt?: number; acceptedAt?: number | null; outOfOrder?: boolean;
+    /** The session that wrote the reply has been told what became of it. */ told?: boolean }) => Promise<void> | void;
   /** Synchronous diagnostics, independent of worker/transport authority. */
   readDetectorHealth?: () => Record<string, unknown>;
 }
@@ -1192,12 +1195,15 @@ export class TelegramOriginRuntime {
         // A reply held for its author's answer is not "delayed by delivery": its own line carries it.
         const foreignPolicyEnding = row.state === 'suppressed' && row.originMachineId !== this.options.identity.originMachineId;
         const awaitingAnswer = row.state === 'held' && readPolicyVerdict(row.policyVerdict ?? null)?.class === 'advisory';
+        // The session first: the entry says whether it knows.
+        let told = false;
+        try { told = await this.scanSessionLine(row); } catch { /* retried on the next scan */ }
         if (!row.ownerUnstated && !foreignPolicyEnding && !awaitingAnswer) {
-          try { await this.options.onSessionDeliveryHeld({ ...row, source: 'scan' }); }
+          try { await this.options.onSessionDeliveryHeld({ ...row, source: 'scan', told }); }
           catch (error) { console.warn('[telegram-origin] session delivery notice retry retained', deliveryNoticeFailure(error)); }
         }
-        try { await this.scanSessionLine(row); } catch { /* retried on the next scan */ }
       }
+      for (const topicId of await this.store.answeredRetirementTopics()) await this.options.clearRetirementItem?.(topicId);
     } catch (error) { console.warn('[telegram-origin] session delivery exception scan unavailable',
       error instanceof Error ? error.name : 'unknown-error'); }
     finally { this.#reportingSessionExceptions = false; }
@@ -1205,18 +1211,19 @@ export class TelegramOriginRuntime {
 
   /** native-conversation-base §3a item 8 — the existing scan is the carrier for a row
    * this machine both wrote and sent (or whose forward the owner settled unknown).
-   * Session lines go only to replies authored here; the arm is never the state alone. */
+   * Session lines go only to replies authored here; the arm is never the state alone.
+   * True when the author has been told. */
   private async scanSessionLine(row: { operationId: string; state: string; uncertain: boolean; preparedAt: number; firstPreparedAt?: number;
     originMachineId?: string | null; sessionId?: string | null; harnessId?: string | null; failure?: DefiniteFailureCause | null; ownerUnstated?: boolean;
-    policyVerdict?: Record<string, unknown> | null; deadlineAt?: number }): Promise<void> {
+    policyVerdict?: Record<string, unknown> | null; deadlineAt?: number }): Promise<boolean> {
     const binding = this.authorBinding({ producerKind: 'session', originMachineId: row.originMachineId ?? null, sessionId: row.sessionId ?? null, harnessId: row.harnessId ?? null });
-    if (!binding) return;
+    if (!binding) return false;
     const policy = readPolicyVerdict(row.policyVerdict ?? null);
     // native-conversation-forwarded-advisory item 4 — a reply written and held here with an advisory.
     if (policy?.class === 'advisory' && row.state === 'held' && row.deadlineAt !== undefined) {
       await this.handAdvisory({ operationId: row.operationId, producerKind: 'session', originMachineId: row.originMachineId ?? null, sessionId: row.sessionId ?? null,
         harnessId: row.harnessId ?? null, deadlineAt: row.deadlineAt, policyVerdict: row.policyVerdict ?? null });
-      return;
+      return false;
     }
     const now = Date.now(), ageMs = now - (row.firstPreparedAt ?? row.preparedAt);
     const shown = row.ownerUnstated || row.uncertain || ['outcome-unknown', 'known-failed', 'expired', 'suppressed'].includes(row.state) ? await this.originalOperationId(row.operationId) : row.operationId;
@@ -1229,9 +1236,10 @@ export class TelegramOriginRuntime {
     else if (row.state === 'suppressed' && row.failure === 'refused' && policy?.class === 'refused') {
       definite = 'refused'; text = definiteSessionLine({ operationId: shown, ageMs, cause: 'refused', policyRule: policy.rule });
     }
-    if (!text) return;
+    if (!text) return false;
     const sent = await this.sessionLine({ operationId: row.operationId, binding, text });
     if (sent === 'no-session' && definite && definite !== 'refused') await this.countOnce(row.operationId, 'definite-no-session');
+    return sent === 'sent' || sent === 'already';
   }
   /** A reply that got stuck before its start is not sent after a newer one of ours: its author decides.
    * An unreadable answer skips this pass rather than send it unchecked. */
@@ -1324,6 +1332,13 @@ export class TelegramOriginRuntime {
           if (await this.store.markRetirementReport({ operationId: row.operationId, outcome: 'session-line', now })) { reported++; await this.notifyRetired(row.operationId, row.topicId); }
           continue;
         }
+        // Stopped on purpose, or followed by a newer reply that arrived: with its session gone the record is
+        // enough; a session that runs but did not take the line is asked again, so its author still hears of it.
+        if (row.reason === 'retired-by-operator' || await this.store.newerReplyArrived(row.operationId)) {
+          if (sent === 'failed') { await this.failRetirementReport(row, now); continue; }
+          if (await this.store.markRetirementReport({ operationId: row.operationId, outcome: 'record-only', now })) { reported++; await this.notifyRetired(row.operationId, row.topicId); }
+          continue;
+        }
         const key = row.topicId ?? 'none';
         const group = hub.get(key) ?? { rows: [], uncertain: false };
         group.rows.push(row); group.uncertain ||= uncertain;
@@ -1335,7 +1350,7 @@ export class TelegramOriginRuntime {
       try {
         const mixed = new Set(group.rows.map(r => `${r.reason}:${r.cause ?? ''}`)).size > 1;
         await this.options.raiseRetirementItem?.({ topicId: topicId === 'none' ? null : topicId, count: group.rows.length, cause: group.rows[0].cause, mixedCauses: mixed,
-          reason: group.rows[0].reason, uncertain: group.uncertain, operationIds: group.rows.map(r => r.operationId) });
+          reason: group.rows[0].reason, uncertain: group.uncertain, operationIds: group.rows.map(r => r.operationId), writtenAt: group.rows[0].retiredAt - group.rows[0].ageMs });
         if (!this.options.raiseRetirementItem) throw new Error('retirement-item-unwired');
         for (const row of group.rows) if (await this.store.markRetirementReport({ operationId: row.operationId, outcome: 'attention-item', now })) { reported++; await this.notifyRetired(row.operationId, row.topicId); }
       } catch { for (const row of group.rows) await this.failRetirementReport(row, now); }

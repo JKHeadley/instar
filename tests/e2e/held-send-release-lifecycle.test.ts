@@ -126,7 +126,7 @@ describe('held and startup-parked sends through the production boot', () => {
     expect(sent).toHaveLength(1);
 
     // A reply that got stuck before its start, and a newer one that arrived meanwhile: the old one is not sent after
-    // it. The session that wrote it is gone, so it is listed with that reason.
+    // it. The session that wrote it is gone, and the person has the newer answer: a record, no entry in the list.
     const reply = (text: string) => ({ method: 'sendMessage', accountId: '123', params: { chat_id: '-100123', message_thread_id: 42, text } });
     const stuck = await runtime.service.runWithSessionToken(credential, async () => {
       const prepared = runtime.service.prepareBot(reply('An answer that got stuck before it was sent.'));
@@ -141,6 +141,7 @@ describe('held and startup-parked sends through the production boot', () => {
     live = false;
     await runtime.recoverHeld(); await runtime.recoverHeld();
     expect(newer).toHaveBeenCalledTimes(1); expect(sent).toHaveLength(1);
-    expect(items).toEqual([expect.objectContaining({ topicId: '42', count: 1, cause: 'overtaken', operationIds: [stuck.record.operationId] })]);
+    expect(items).toEqual([]);
+    expect(await runtime.store.getRetirement(stuck.record.operationId)).toMatchObject({ cause: 'overtaken', reportOutcome: 'record-only' });
   }, 90_000);
 });

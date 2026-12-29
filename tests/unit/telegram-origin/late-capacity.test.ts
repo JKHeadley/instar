@@ -4,7 +4,7 @@ import { OriginCapacityUnavailable, ORIGIN_CAPACITY_TTL_MS } from '../../../src/
 import { ORIGIN_PERMIT_ATTEMPTS, consumeOriginLocalRefusal } from '../../../src/messaging/telegram-origin/OriginBotEgress.js';
 import { classifyOperationOutcome } from '../../../src/messaging/telegram-origin/OriginOperationOutcome.js';
 import { originSendPolicyInput } from '../../../src/messaging/telegram-origin/OriginSendPolicy.js';
-import { retirementItemReason, retirementSessionLine } from '../../../src/messaging/telegram-origin/SessionDeliveryNotice.js';
+import { retirementItem, retirementSessionLine } from '../../../src/messaging/telegram-origin/SessionDeliveryNotice.js';
 import { compileOriginWorker } from '../../helpers/telegramOriginStore.js';
 import { lateCapacityHarness } from '../../helpers/telegramLateCapacity.js';
 
@@ -147,8 +147,28 @@ describe('ordinary capacity acquired at the network boundary', () => {
     expect(await h.runtime.store.getRetirement(operationId)).toMatchObject({ cause: 'overtaken' });
     expect(classifyOperationOutcome(operationId, audit, [])).toMatchObject({ outcome: 'not-delivered', detail: expect.stringContaining('a newer reply arrived first') });
     expect(retirementSessionLine({ operationId, ageMs: 60_000, reason: 'stale-hold-handed-back', cause: 'overtaken' })).toContain('a newer reply reached this conversation first');
-    expect(retirementItemReason({ reason: 'stale-hold-handed-back', cause: 'overtaken' })).toBe('it got stuck before it was sent, and a newer reply reached this conversation before it');
-    expect(retirementItemReason({ reason: 'stale-hold-handed-back', cause: 'queued-unsent' })).toContain('waited too long');
+    // Its session is gone (nothing tells it here), and the person has the newer answer: the record is enough.
+    expect(await h.runtime.store.getRetirement(operationId)).toMatchObject({ reportOutcome: 'record-only' });
+    expect(retirementItem({ conversation: 'Roadmap', more: false, uncertain: false }))
+      .toEqual({ title: 'An answer in \u201cRoadmap\u201d wasn\'t sent', summary: 'It had waited too long.' });
+    const unnamed = { conversation: null, uncertain: false, writtenAt: Date.parse('2026-12-28T22:40:00Z'), timeZone: 'America/Los_Angeles' };
+    expect(retirementItem({ ...unnamed, more: false }).title).toBe("An answer in one of our conversations wasn't sent (December 28, 2:40 PM)");
+    expect(retirementItem({ ...unnamed, more: true })).toEqual({ title: "Answers in one of our conversations weren't sent", summary: 'They had waited too long.' });
+    expect(retirementItem({ ...unnamed, more: false, timeZone: 'Nowhere/Invented' }).title).toBe("An answer in one of our conversations wasn't sent");
+    expect(retirementItem({ conversation: 'Roadmap', more: false, uncertain: true }).title).toBe('An answer in \u201cRoadmap\u201d may be missing');
+  });
+
+  it('asks a running session again when it did not take the line, and makes no entry beside a newer reply', async () => {
+    const h = await harness(); const operationId = await stuckBeforeStart(h, 'An answer that got stuck.');
+    let tries = 0; const line = vi.fn(async () => ++tries > 1), entry = vi.fn();
+    Object.assign((h.runtime as any).options, { injectSessionLine: line, raiseRetirementItem: entry });
+    expect((await h.send()).ok).toBe(true);
+    await h.runtime.recoverHeld();
+    expect(await h.runtime.store.getRetirement(operationId)).toMatchObject({ reportOutcome: null });
+    await h.runtime.reportRetirements(Date.now() + 86_400_000);
+    expect(await h.runtime.store.getRetirement(operationId)).toMatchObject({ reportOutcome: 'session-line' });
+    expect(line).toHaveBeenCalledTimes(2);
+    expect(entry).not.toHaveBeenCalled();
   });
 
   it('does not acquire capacity when durable dispatch marking refuses', async () => {
