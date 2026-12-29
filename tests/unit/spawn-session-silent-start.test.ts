@@ -13,7 +13,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { spawnSessionForTopic } from '../../src/commands/server.js';
+import { spawnSessionForTopic, topicSessionStart } from '../../src/commands/server.js';
+import { InMemorySessionOwnershipStore, SessionOwnershipRegistry } from '../../src/core/SessionOwnershipRegistry.js';
+import { createClaimOwnershipOnSpawn } from '../../src/core/ownershipFollowsLiveWork.js';
 import type { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
 
@@ -74,5 +76,59 @@ describe('spawnSessionForTopic silentStart', () => {
     expect(h.historyReads()).toBe(1);
     // History present ⇒ the history file is written — the side effect silentStart skips.
     expect(fs.readdirSync(fixture.inboundDir).length).toBeGreaterThan(0);
+  });
+});
+
+describe('spawnSessionForTopic takes its conversation back', () => {
+  const HERE = 'm_here';
+  const OTHER = 'm_other';
+  function owned() {
+    const seen = new Set<string>();
+    const reg = new SessionOwnershipRegistry({ store: new InMemorySessionOwnershipStore(), seenNonce: (k) => seen.has(k), recordNonce: (k) => seen.add(k) });
+    let n = 0;
+    const act = (machine: string, action: Parameters<typeof reg.cas>[0], key = '7710') => {
+      expect(reg.cas(action, { sessionKey: key, sender: machine, nonce: `t${++n}` }).ok).toBe(true);
+    };
+    const hold = (machine: string) => { act(machine, { type: 'place', machineId: machine }); act(machine, { type: 'claim', machineId: machine }); };
+    const placed: string[] = [];
+    topicSessionStart.claim = createClaimOwnershipOnSpawn({
+      enabled: true, selfMachineId: HERE, ownReg: reg, emitPlacement: (_key, r, reason) => { if (r.ok) placed.push(reason); },
+    });
+    return { reg, act, hold, placed };
+  }
+  afterEach(() => { topicSessionStart.claim = null; });
+
+  it('a session started again owns the conversation that its predecessor released', async () => {
+    const h = harness(); const o = owned();
+    o.hold(HERE); o.act(HERE, { type: 'release', machineId: HERE });
+    expect(o.reg.ownerOf('7710')).toBeNull();
+    await spawnSessionForTopic(h.sessionManager, h.telegram, 'again', 7710);
+    expect(o.reg.ownerOf('7710')).toBe(HERE);
+  });
+
+  it('leaves a conversation that another machine holds, or that is moving there, as it is', async () => {
+    const h = harness(); const o = owned();
+    o.hold(OTHER);
+    await spawnSessionForTopic(h.sessionManager, h.telegram, 'again', 7710);
+    expect(o.reg.ownerOf('7710')).toBe(OTHER);
+    o.act(OTHER, { type: 'release', machineId: OTHER });
+    o.hold(HERE); o.act(HERE, { type: 'transfer', to: OTHER });
+    const moving = o.reg.read('7710');
+    await spawnSessionForTopic(h.sessionManager, h.telegram, 'again', 7710);
+    expect(o.reg.read('7710')).toEqual(moving);
+  });
+
+  it('a session that never came up claims nothing', async () => {
+    const h = harness(); const o = owned();
+    h.sessionManager.spawnInteractiveSession = async () => { throw new Error('no room'); };
+    await expect(spawnSessionForTopic(h.sessionManager, h.telegram, 'again', 7710)).rejects.toThrow('no room');
+    expect(o.reg.read('7710')).toBeNull();
+  });
+
+  it('two starts at once leave one owner, claimed once', async () => {
+    const h = harness(); const o = owned();
+    await Promise.all([1, 2].map(() => spawnSessionForTopic(h.sessionManager, h.telegram, 'again', 7710)));
+    expect(o.reg.ownerOf('7710')).toBe(HERE);
+    expect(o.placed).toHaveLength(2); // one place and one claim, not two of each
   });
 });
