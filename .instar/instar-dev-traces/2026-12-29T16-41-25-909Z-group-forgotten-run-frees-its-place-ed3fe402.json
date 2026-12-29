@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-forgotten-run-frees-its-place",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T16:41:25.909Z",
+  "artifactPath": "upgrades/side-effects/group-forgotten-run-frees-its-place.md",
+  "artifactSha256": "4ebda8ba64607d8ddc435909dfe8c51282006cd2b0af9f98849c91aad48138d7",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/peer.ts",
+    "tests/helpers/operatorQueueHarness.ts",
+    "tests/integration/local-verify-peer-routes.test.ts",
+    "tests/integration/local-verify-stacked-start.test.ts",
+    "tests/integration/local-verify-stale-preview-route.test.ts",
+    "tests/unit/localVerify/operatorFrontService.test.ts",
+    "tests/unit/localVerify/operatorHoldService.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/peerWorksThroughRestart.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It joins two existing ways of ending a run into one rule, with questions the machines already answer.",
+  "eli16Path": "upgrades/side-effects/forgotten-run-frees-its-place.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-forgotten-run-frees-its-place.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "813420b5e1efb430268c5f387e54eb8fa0d44e99c11b8992492a813ba9a9f12e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T16:41:26.499Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
