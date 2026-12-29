@@ -108,6 +108,18 @@ describe('recommended services: production wiring', () => {
     expect(pageFile.headers['content-security-policy']).toContain("default-src 'none'");
   });
 
+  it('captures the starting facts at a confirmed decline without recording the submitted words', async () => {
+    let dir = '';
+    const { server } = boot(true, { recommendedServices: { reoffers: { enabled: true } } }, d => { dir = d; });
+    const no = await request(server.getApp()).post('/recommended-services/jev/no')
+      .set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Request', '1')
+      .send({ pin: PIN, reason: 'cost', comment: 'fictional private note' });
+    expect(no.status).toBe(200);
+    const raw = fs.readFileSync(path.join(dir, 'state', 'recommended-service-setup', 'offer-watch.json'), 'utf8');
+    expect(JSON.parse(raw)).toMatchObject({ baseline: { jev: { available: true } }, reviews: [] });
+    expect(raw).not.toContain('fictional private note');
+  });
+
   it('answers 503 rather than pretending when this machine has no ledger', async () => {
     const { server } = boot(false);
     const res = await request(server.getApp()).get('/recommended-services').set('Authorization', `Bearer ${AUTH}`);
