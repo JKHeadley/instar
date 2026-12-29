@@ -33822,31 +33822,39 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const running = ProcessIntegrity.getInstance()?.runningVersion;
     if (version !== running || running === '0.0.0') { res.status(409).json({ ok: false, reason: 'version-mismatch' }); return; }
     if (!ctx.meshSignedRead) { res.status(503).json({ ok: false, reason: 'mesh-unavailable' }); return; }
+    const unknownOutcome = () => res.status(502).json({
+      ok: false, reason: 'outcome-unknown',
+      detail: 'The update may still be running. Check the running and installed versions on the other computer before sending the order again.',
+    });
     try {
       const reply = await ctx.meshSignedRead(machineId, { type: 'install-exact', version: running }, UPDATE_APPLY_TIMEOUT_MS + 10_000);
       if (!reply.ok) {
-        const reason = reply.reason === 'no-handler' ? 'unknown-command' : reply.reason ?? 'peer-refused';
+        if ([502, 504, 524].includes(reply.status) || typeof reply.reason !== 'string' || !reply.reason.trim()
+            || reply.reason === 'outcome-unknown') {
+          unknownOutcome(); return;
+        }
+        const reason = reply.reason === 'no-handler' ? 'unknown-command' : reply.reason;
         res.status(reply.status === 403 ? 403 : 409).json({ ok: false, reason,
           ...(reason === 'claim-unauthorized' ? { detail: 'The peer refused the order. Older versions may not recognise this command.' } : {}) });
         return;
       }
       const result = reply.result as { ok?: boolean; version?: unknown; reason?: unknown } | null;
-      if (result?.ok === false && typeof result.reason === 'string') {
+      if (result?.ok === false && typeof result.reason === 'string' && result.reason.trim() && result.reason !== 'outcome-unknown') {
         res.status(409).json({ ok: false, reason: result.reason }); return;
       }
       if (result?.ok !== true || result.version !== running) {
-        res.status(502).json({ ok: false, reason: 'outcome-unknown' }); return;
+        unknownOutcome(); return;
       }
       if ('unchanged' in result && result.unchanged === true) {
         res.json({ ok: true, version, unchanged: true });
       } else if ('restartRequested' in result && typeof result.restartRequested === 'boolean') {
         res.json({ ok: true, version, restartRequested: result.restartRequested });
       } else {
-        res.status(502).json({ ok: false, reason: 'outcome-unknown' });
+        unknownOutcome();
       }
     } catch {
       // @silent-fallback-ok — a dropped connection cannot tell us whether installation happened.
-      res.status(502).json({ ok: false, reason: 'outcome-unknown' });
+      unknownOutcome();
     }
   });
 
