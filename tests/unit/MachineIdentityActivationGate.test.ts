@@ -8,7 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
-const { waitForActivationAtStart } = gate as unknown as {
+type Round = { over: () => boolean; waiting: Map<string, string>; step: (name: string) => void };
+const { waitForActivationAtStart, createActivationRounds } = gate as unknown as {
+  createActivationRounds: (limitMs?: number) => (run: (round: Round) => Promise<void>) => Promise<void>;
   waitForActivationAtStart: (activation: Promise<unknown>, onLateError: (err: unknown) => void, waitMs?: number) => Promise<boolean>;
 };
 
@@ -104,5 +106,51 @@ describe('the wait at the start of the server', () => {
     fail(error);
     await vi.advanceTimersByTimeAsync(0);
     expect(late.mock.calls).toEqual([[error]]);
+  });
+});
+
+describe('one round after the other, and none for ever', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('gives a round up after 120 seconds with one error, and its late end neither goes on nor stops the next round', async () => {
+    expect(createActivationRounds, 'a round has an upper time').toBeTypeOf('function');
+    const next = createActivationRounds();
+    const done: string[] = [];
+    const failed = vi.fn();
+    let endOld!: () => void;
+    const rounds: Round[] = [];
+    const ends = (): boolean[] => rounds.map((round) => round.over());
+    const old = async (round: Round): Promise<void> => {
+      rounds.push(round);
+      round.step('presence');
+      round.waiting.set('m-far', 'journal');
+      await new Promise<void>((resolve) => { endOld = resolve; });
+      round.step('recovery-escrow');
+      done.push('old');
+    };
+    void next(old).catch(failed);
+    const joined = next(async () => { done.push('beside the first'); });
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failed.mock.calls.map(([err]) => (err as Error).message)).toEqual([
+      'round given up after 120 s at step presence, still waiting for m-far (journal)',
+    ]);
+    await expect(joined).resolves.toBeUndefined();
+    expect(ends()).toEqual([true]);
+
+    let endNew!: () => void;
+    const second = next(async (round) => { rounds.push(round); await new Promise<void>((resolve) => { endNew = resolve; }); done.push('second'); });
+    endOld();
+    await vi.advanceTimersByTimeAsync(0);
+    // A slow step asks this before it writes: the old one may not any more, the newer one may.
+    expect(ends()).toEqual([true, false]);
+    const beside = next(async () => { done.push('beside the second'); });
+    endNew();
+    await Promise.all([second, beside]);
+    expect(done).toEqual(['second']);
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
