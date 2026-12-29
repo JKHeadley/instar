@@ -57,7 +57,7 @@ describe('SessionReaper wiring integrity', () => {
     const src = read('src/commands/server.ts');
     // The CPU-progress dep that backs cpuAwareActiveProcessKeep must actually be
     // passed (else the tightening silently never engages — the dead-dep trap).
-    expect(/descendantCpuSeconds:\s*\(s\)\s*=>\s*sessionManager\.descendantCpuSeconds\(s\)/.test(src)).toBe(true);
+    expect(/descendantCpuSeconds:\s*\(s, pid\)\s*=>\s*sessionManager\.descendantCpuSeconds\(s, pid\)/.test(src)).toBe(true);
     // The flag is gated by developmentAgent (dark fleet-wide, live on dev agents);
     // an explicit config value wins. Resolved via the resolveDevAgentGate funnel
     // (DEV-AGENT-DARK-GATE-CONFORMANCE-SPEC) rather than a hand-rolled `?? !!`.

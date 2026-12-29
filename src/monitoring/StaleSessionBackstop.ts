@@ -1,3 +1,4 @@
+import type { WatchPane, WatchRead } from '../core/watchPanes.js';
 /**
  * StaleSessionBackstop — the unkillability backstop (UNIFIED-SESSION-LIFECYCLE §P5).
  *
@@ -71,10 +72,11 @@ export interface StaleBackstopDeps {
   listRunningSessions: () => Session[];
   /** ONE batch probe per tick (mirrors the boot-purge single-snapshot path). */
   probeLiveness: (tmuxSessions: string[]) => Promise<LivenessBatch> | LivenessBatch;
+  watchPanes?: WatchRead;
   /** Awaited before each snapshot: reads the process table without blocking for its probes. Must not throw. */
   warmProcessTable?: () => Promise<void>;
   observeProcesses?: <T>(read: () => T) => T | undefined;
-  snapshot: (session: Session) => ProgressSnapshot;
+  snapshot: (session: Session, pane?: WatchPane) => ProgressSnapshot;
   raiseAttention: AttentionPoster;
   attention?: Pick<TelegramAdapter, 'getAttentionItems' | 'clearAttentionCondition'>;
   /** Existing recovery authority owns diagnosis/treatment; at most once per stale episode. */
@@ -229,7 +231,9 @@ export class StaleSessionBackstop {
     for (const id of open.keys()) {
       if (!liveIds.has(id)) close(id, 'The session ended.');
     }
-    for (const session of running) {
+    let sampled: Awaited<ReturnType<WatchRead>> | undefined;
+    for (const [index, session] of running.entries()) {
+      if (index % 20 === 0) sampled = await this.deps.watchPanes?.(running.slice(index, index + 20).map(s => s.tmuxSession), 8);
       const v = batch.liveness.get(session.tmuxSession) ?? 'indeterminate';
       const o = this.obsFor(session.id);
 
@@ -259,7 +263,7 @@ export class StaleSessionBackstop {
       // server for over a second every two minutes. Let waiting work run before each one.
       await new Promise<void>((resolve) => setImmediate(resolve));
       await this.deps.warmProcessTable?.();
-      const read = () => this.deps.snapshot(session);
+      const read = () => this.deps.snapshot(session, sampled?.(session.tmuxSession));
       const cur = this.deps.observeProcesses ? this.deps.observeProcesses(read) : read();
       if (!cur) continue; // Missing evidence is not a new progress baseline.
       const prev = o.lastSnapshot;

@@ -1,3 +1,4 @@
+import type { WatchPane, WatchRead } from '../core/watchPanes.js';
 /**
  * SessionReaper — pressure-aware, positive-evidence reaper for idle-but-alive
  * sessions. SESSION-REAPER-SPEC.md (v2 CONVERGED).
@@ -336,7 +337,7 @@ export interface SessionReaperDeps {
    *  The reaper samples this across ticks to derive CPU progress for the
    *  `cpuAwareActiveProcessKeep` tightening. Absent ⇒ tightening disabled (the
    *  active-process veto is never relaxed — the conservative default). */
-  descendantCpuSeconds?: (tmuxSession: string) => number;
+  descendantCpuSeconds?: (tmuxSession: string, observedPid?: string) => number;
   /** The session's project is still going: the guard keeps it, and only critically short memory may end it. */
   isActiveProjectSession?: (tmuxSession: string) => boolean;
   frameworkForSession: (tmuxSession: string) => 'claude-code' | 'codex-cli' | undefined;
@@ -350,6 +351,7 @@ export interface SessionReaperDeps {
    *  the transcript path. Used by the fallback probe() to resolve transcripts; absent
    *  ⇒ '' ⇒ transcripts read as unresolved ⇒ KEEP (safe). */
   transcriptProjectDir?: () => string;
+  watchPanes?: WatchRead;
   /** Awaited before each session: reads the process table without blocking for the probes that follow. Must not throw. */
   warmProcessTable?: () => Promise<void>;
   observeProcesses?: <T>(read: () => T) => T | undefined;
@@ -743,7 +745,7 @@ export class SessionReaper extends EventEmitter {
     return this.cfg.enabled && !this.cfg.dryRun && !this.autoDisabled;
   }
 
-  private probe(session: Session): TranscriptProbe {
+  private probe(session: Session, pane?: WatchPane): TranscriptProbe {
     if (this.#deps.probeTranscript) return this.#deps.probeTranscript(session);
     const framework = session.framework ?? this.#deps.frameworkForSession(session.tmuxSession) ?? 'claude-code';
     // Claude uses claudeSessionId; Codex's transcript is globbed by its session
@@ -756,7 +758,7 @@ export class SessionReaper extends EventEmitter {
     // everything (2026-06-06 grounding). Inject it via `transcriptProjectDir`; an
     // absent/wrong value still resolves to unresolved → KEEP (safe).
     const projectDir = this.#deps.transcriptProjectDir?.() ?? '';
-    const configHome = framework === 'claude-code' ? this.#deps.configHomeForSession?.(session.tmuxSession) : undefined;
+    const configHome = framework === 'claude-code' ? (pane ? pane.home : this.#deps.configHomeForSession?.(session.tmuxSession)) : undefined;
     return probeTranscript({ framework, sessionId, projectDir, ...(configHome ? { configHome } : {}) });
   }
 
@@ -807,10 +809,10 @@ export class SessionReaper extends EventEmitter {
    * positive-idle + activeness checks. `opts.tier` is the MEMORY tier (`memoryTier`):
    * a busy processor alone never ends waiting work.
    */
-  evaluate(session: Session, opts?: { cpuFlat?: boolean; tier?: PressureTier }): SessionEvaluation {
+  evaluate(session: Session, opts?: { cpuFlat?: boolean; tier?: PressureTier; pane?: WatchPane }): SessionEvaluation {
     const framework = session.framework ?? this.#deps.frameworkForSession(session.tmuxSession);
-    const frame = safeCapture(this.#deps, session.tmuxSession, this.cfg.paneCaptureLines);
-    const transcript = this.probe(session);
+    const frame = opts?.pane?.frame ?? safeCapture(this.#deps, session.tmuxSession, this.cfg.paneCaptureLines);
+    const transcript = this.probe(session, opts?.pane);
     let cpuTightened = false;
     let busyOrphanSuspect = false;
     let staleIdleRelaxed = false;
@@ -931,7 +933,7 @@ export class SessionReaper extends EventEmitter {
    * Records the current reading for the next tick's delta. Stateful — call once
    * per session per tick (from tick(), never from the observational report()).
    */
-  private cpuProgressFlat(session: Session, tier: PressureTier): boolean | undefined {
+  private cpuProgressFlat(session: Session, tier: PressureTier, pane?: WatchPane): boolean | undefined {
     // Sample when EITHER consumer needs the signal: cpuAwareActiveProcessKeep
     // (uses cpuFlat===true to relax) or busyOrphanDetection (uses cpuFlat===false
     // to flag). Off-pressure / no dep ⇒ undefined (no tighten, no flag).
@@ -940,7 +942,7 @@ export class SessionReaper extends EventEmitter {
       return undefined;
     }
     let sec: number;
-    try { sec = this.#deps.descendantCpuSeconds(session.tmuxSession); }
+    try { sec = this.#deps.descendantCpuSeconds(session.tmuxSession, pane?.pid); }
     catch { return undefined; }
     if (!Number.isFinite(sec)) return undefined;
     const at = this.now();
@@ -1887,8 +1889,12 @@ export class SessionReaper extends EventEmitter {
         });
       }
 
+      let sampled: Awaited<ReturnType<WatchRead>> | undefined;
       let reapedThisTick = 0;
-      for (const session of sessions) {
+      for (const [index, session] of sessions.entries()) {
+        if (index % 20 === 0) sampled = await this.#deps.watchPanes?.(sessions.slice(index, index + 20)
+          .filter(s => !standDownClosed.has(s.id) && this.obs.get(s.id)?.reapPendingSince == null)
+          .map(s => s.tmuxSession), this.cfg.paneCaptureLines);
         // Already retired by this tick's drained close — the captured list is stale.
         if (standDownClosed.has(session.id)) continue;
         // ── Post-transfer closeout (operator-named issue, 2026-06-05) ──────
@@ -1915,11 +1921,13 @@ export class SessionReaper extends EventEmitter {
         // CPU-progress probe for the active-process keep-tightening. Sampled here
         // (once per session per tick) so the cross-tick delta lives in one place;
         // undefined off-pressure / when the feature is off ⇒ evaluate() unchanged.
+        // A pending session may be terminated on this tick. Read it directly.
+        const pane = this.obs.get(session.id)?.reapPendingSince == null ? sampled?.(session.tmuxSession) : undefined;
         let evaln: SessionEvaluation;
         try {
           const read = () => {
-            const cpuFlat = this.cpuProgressFlat(session, pressure.tier);
-            return this.evaluate(session, { cpuFlat, tier: memoryTier(pressure) });
+            const cpuFlat = this.cpuProgressFlat(session, pressure.tier, pane);
+            return this.evaluate(session, { cpuFlat, tier: memoryTier(pressure), pane });
           };
           const result = this.#deps.observeProcesses ? this.#deps.observeProcesses(read) : read();
           if (!result) throw new Error('Process observation unavailable');

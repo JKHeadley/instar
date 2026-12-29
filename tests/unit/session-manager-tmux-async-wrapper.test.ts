@@ -131,6 +131,90 @@ describe('SessionManager tmux async wrapper — tri-state (§A)', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/session-manager-tmux-async-wrapper.test.ts' });
   });
 
+  const names = Array.from({ length: 40 }, (_, i) => 'plant-' + i);
+  const facts = (rows: string[]) => rows.map((n, i) =>
+    n + '||110||node||node||%' + i + '||' + (100 + i) + '||1||80||1||/example/' + i).join('\n');
+  function screens(args: string[]) {
+    return args.map((arg, i) => {
+      if (!arg.includes('#{history_size}')) return '';
+      const name = args[i - 1].slice(1, -1);
+      const index = names.indexOf(name);
+      return arg.split(' ')[0] + ' 0 1 1 ' + (100 + index) + ' %' + index + ' ' + name + '||/room\nhello\n';
+    }).join('');
+  }
+
+  it('shares one facts read for forty sessions and one screen per pane between observers', async () => {
+    script.handler = async ({ args }) => args[0] === 'list-panes' ? facts(names) : screens(args);
+    expect(manager.watchPanes).toBeTypeOf('function');
+    const [a, b] = await Promise.all([manager.watchPanes(names, 8), manager.watchPanes([...names].reverse(), 200)]);
+    expect(recordedCalls.filter(c => c.args[0] === 'list-panes')).toHaveLength(1);
+    expect(recordedCalls.flatMap(c => c.args).filter(x => x === 'capture-pane')).toHaveLength(40);
+    for (const [i, n] of names.entries()) {
+      expect(a(n)).toEqual({ pid: String(100 + i), home: '/example/' + i, frame: 'hello\n' });
+      expect(b(n)).toEqual(a(n));
+    }
+  });
+
+  it('requires a direct read after a rename, a new session, a dead pane or an ambiguous window', async () => {
+    script.handler = async ({ args }) => args[0] === 'list-panes'
+      ? facts(names.slice(0, 3)).replace('||110||', '||111||').replace('||101||1||', '||101||2||')
+      : screens(args);
+    expect(manager.watchPanes).toBeTypeOf('function');
+    const sample = await manager.watchPanes([...names, 'renamed'], 8);
+    for (const n of [names[0], names[1], names[3], 'renamed']) expect(sample(n)).toBeUndefined();
+    expect(sample(names[2])?.pid).toBe('102');
+  });
+
+  it('keeps a failed tmux observation unknown and reads again after restart', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+    try {
+      script.handler = () => ({ rejectWith: timeoutErr() });
+      expect(manager.watchPanes).toBeTypeOf('function');
+      const sample = await manager.watchPanes(names, 8);
+      expect(sample(names[0])).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1001);
+      script.handler = async ({ args }) => args[0] === 'list-panes' ? facts(names) : screens(args);
+      const recovered = await manager.watchPanes(names, 8);
+      expect(recovered(names[0])?.pid).toBe('100');
+      await vi.advanceTimersByTimeAsync(1001);
+      expect(recovered(names[0])).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('asks directly for an inherited folder and when the global folder cannot be checked', async () => {
+    expect(manager.watchPanes).toBeTypeOf('function');
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+    try {
+      for (const global of ['CLAUDE_CONFIG_DIR=/example/0', null]) {
+        script.handler = ({ args }) => args[0] === 'show-environment'
+          ? global === null ? { rejectWith: timeoutErr() } : Promise.resolve(global)
+          : Promise.resolve(args[0] === 'list-panes' ? facts(names) : screens(args));
+        const read = await manager.watchPanes(names, 8);
+        expect(read(names[0])).toBeUndefined();
+        expect(read(names[1])?.home).toBe(global === null ? undefined : '/example/1');
+        await vi.advanceTimersByTimeAsync(1001);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('fits twenty full multibyte panes and keeps eighty history rows for the monitor', async () => {
+    expect(manager.watchPanes).toBeTypeOf('function');
+    const group = names.slice(0, 20);
+    const frame = ('─'.repeat(200) + '\n').repeat(250);
+    script.handler = async ({ args, opts }) => {
+      if (args[0] === 'list-panes') return facts(group);
+      if (args[0] === 'show-environment') return '';
+      const result = screens(args).replaceAll(' 0 1 1 ', ' 200 50 1 ').replaceAll('hello\n', frame);
+      if (Buffer.byteLength(result) > Number(opts.maxBuffer ?? 1024 * 1024)) throw new Error('output too large');
+      return result;
+    };
+    const read = await manager.watchPanes(group, 200);
+    expect(read(group[19])?.frame === frame).toBe(true);
+    const monitor = manager as unknown as { readPanesTogether(names: string[]): Promise<Map<string, unknown>> };
+    expect((await monitor.readPanesTogether(group)).size).toBe(20);
+    expect(recordedCalls.at(-1)?.args).toContain('-80');
+  });
+
   it('maps a successful call to { state:"success", stdout }', async () => {
     script = { handler: async () => 'pane-output\n' };
     const out = (await asFunnel(manager).tmuxExecAsync(['capture-pane'])) as { state: string; stdout?: string };
