@@ -142,6 +142,29 @@ describe('machines page model', () => {
 describe('machines page in a DOM', () => {
   let dom: JSDOM;
   afterEach(() => dom?.window.close());
+  it('shows storage for the selected peer and keeps the sheet when the disk read fails', async () => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/dashboard/console/#/capacity/machines' });
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    const { renderMachines } = await import('../../dashboard/console/machines.js');
+    const pool = { selfMachineId: 'm1', machines: [mach({ nickname: 'Local' }), mach({ machineId: 'm2', nickname: 'Remote' })] };
+    const status = { measured: true, freeBytes: 38 * 2 ** 30, totalBytes: 926 * 2 ** 30,
+      prune: { lastRun: { dryRun: false, bytesFreed: 9e9, at: Date.now() - 7200000 } } };
+    const doc = dom.window.document;
+    for (const failed of [false, true]) {
+      const get = async (url: string) => {
+        if (url === '/pool') return ok(pool);
+        if (url !== '/disk-steward?scope=pool') return { ok: false };
+        if (failed) throw new Error('unavailable');
+        return ok({ ...status, freeBytes: 88e9, peers: [{ machineId: 'm2', status }] });
+      };
+      await renderMachines(doc.querySelector('main'), { get });
+      [...doc.querySelectorAll<HTMLButtonElement>('.machine-card')].find(c => c.querySelector('.mc-name')?.textContent === 'Remote')!.click();
+      const sheet = [...doc.querySelectorAll('.sheet-body')].pop()!;
+      expect(sheet.querySelector('dt')?.textContent).toBe('Storage');
+      expect(sheet.querySelector('dd')?.textContent).toBe(failed ? 'no reading' : '41 GB of 994 GB free (4%); 9.0 GB cleared 2 h ago; uploads are refused until there is room');
+      expect(sheet.textContent).toContain('State');
+    }
+  });
   it.each([false, true])('shows a legacy self reading on the serving card and its sheet (pool enabled: %s)', async (pooled) => {
     dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/capacity/machines' });
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
