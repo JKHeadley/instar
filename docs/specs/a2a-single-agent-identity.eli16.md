@@ -143,5 +143,6 @@ of agent homes on the Studio. Roughly two to three builder days of work, in one 
 
 Yes or no to this shape: a machine with no identity adopts what its reachable siblings agree
 on or stays off the network loudly; an existing identity is only ever replaced by a command
-run on that machine; replies from a machine not in charge are forwarded rather than held;
+run on that machine; replies from a machine not in charge are forwarded rather than held; one that still
+  waits after half an hour, or is lost, is named in plain words, unless a newer one arrived;
 and key files are never served by the Files tab.
