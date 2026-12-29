@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-29T04:25:36.431Z",
+  "slug": "group-board-finds-its-logs-repairs-show-the-rest",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 27,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/feature-ladders.json",
+      "src/feedback-factory/execute/reviewRules.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4b2a35ca4615b854c5371fcc2a769dfe706c46d3b8ce77d64a74fe7882d114ec",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The right folder in one list, and one sentence in existing instructions.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T04-25-04-368Z-group-board-finds-its-logs-repairs-show-the-rest-b46714f3.json",
+      "hash": "9b00cf7045eaf7189287e960b61a305a4f125cf6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-board-finds-its-logs-repairs-show-the-rest.md",
+      "hash": "767d3d14f18fc13ded1aa7565d97ba96bde3207c",
+      "stagedHash": "767d3d14f18fc13ded1aa7565d97ba96bde3207c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 56
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 11,
+        "deleted": 11,
+        "baseBlob": "a66cb6219580804d79e9d6434309d26fc0c0bf30",
+        "stagedBlob": "55ff1575d425deab1f5419f0e78b515cd92a75c3"
+      },
+      {
+        "path": "src/feedback-factory/execute/reviewRules.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "ded26396ceabfa619f53c93095a3fc95fc10adee",
+        "stagedBlob": "83bb3c52d345835d50731618e56a4cc6e3a497d0"
+      }
+    ]
+  }
+}
