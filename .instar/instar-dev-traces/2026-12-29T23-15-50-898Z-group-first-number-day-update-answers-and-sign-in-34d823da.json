@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-first-number-day-update-answers-and-sign-in",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T23:15:50.898Z",
+  "artifactPath": "upgrades/side-effects/group-first-number-day-update-answers-and-sign-in.md",
+  "artifactSha256": "220c5e934ca819b0680ec09ecfb4e0adf2066ad68c4f9036ebb88bc06cba8714",
+  "coveredFiles": [
+    "dashboard/console/project-metrics-model.js",
+    "dashboard/console/project-metrics.js",
+    "src/server/needsRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/e2e/updates-apply-development-alive.test.ts",
+    "tests/unit/project-metrics-model.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Clearer words from facts the server already has, and one small record of a time; nothing gains authority.",
+  "eli16Path": "upgrades/side-effects/first-number-day-update-answers-and-sign-in.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-first-number-day-update-answers-and-sign-in.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0ef3625ad0c84751dbcc138ee7893fe89124311307e03da6a739a287a93cb44d",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-29T23:15:51.636Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -25,7 +25,7 @@
 
 import * as mesh from '../../src/core/MeshRpc.js';
 import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
-import { generateSigningKeyPair, sign, verify } from '../../src/core/MachineIdentity.js';
+import { MachineIdentityManager, generateSigningKeyPair, sign, verify } from '../../src/core/MachineIdentity.js';
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -147,6 +147,46 @@ describe('Pool roll routes E2E: alive through the production wiring', () => {
     autoUpdater.stop();
     ProcessIntegrity.reset();
     rm(tmpDir);
+  });
+
+  it('distinguishes an uncertain peer update from a refusal without repeating the order', async () => {
+    const version = '1.4.0';
+    const send = vi.fn<NonNullable<ConstructorParameters<typeof AgentServer>[0]['meshSignedRead']>>();
+    const leader = new AgentServer({
+      config, sessionManager: createMockSessionManager() as never, state, updateChecker, autoUpdater,
+      meshSelfId: 'lead', meshSignedRead: send,
+      coordinator: { enabled: true, identity: { machineId: 'lead' }, holdsLease: () => true,
+        managers: { identityManager: new MachineIdentityManager(stateDir) },
+        getLeaseEpoch: () => 1, currentLeaseHolder: () => 'lead', isAwake: true,
+        getSyncStatus: () => ({ holdsLease: true, leaseHolder: 'lead' }) } as never,
+    }).getApp();
+    const order = () => request(leader).post('/updates/apply/peer').set(auth()).set('X-Instar-Request', '1')
+      .send({ machineId: 'peer', version });
+    ProcessIntegrity.initialize(version, null);
+    try {
+      for (const reply of [
+        { status: 504, ok: false, reason: 'gateway-timeout' },
+        { status: 403, ok: false },
+        { status: 403, ok: false, reason: '  ' },
+        { status: 502, ok: false, reason: 'bad-gateway' },
+        { status: 524, ok: false, reason: 'timeout' },
+        { status: 200, ok: true, result: { ok: false, reason: ' ' } },
+      ]) {
+        send.mockClear().mockResolvedValueOnce(reply);
+        const response = await order();
+        expect(send).toHaveBeenCalledOnce();
+        expect(response.status).toBe(502);
+        expect(response.body).toMatchObject({ ok: false, reason: 'outcome-unknown',
+          detail: expect.stringMatching(/check.*version.*before.*again/i) });
+      }
+      send.mockClear().mockResolvedValueOnce({ status: 403, ok: false, reason: 'claim-unauthorized' });
+      const refused = await order();
+      expect(send).toHaveBeenCalledOnce();
+      expect(refused.status).toBe(403);
+      expect(refused.body.reason).toBe('claim-unauthorized');
+    } finally {
+      ProcessIntegrity.initialize(RUNNING, null);
+    }
   });
 
   it('keeps the installer custody hold on a signed order with self heal off', async () => {

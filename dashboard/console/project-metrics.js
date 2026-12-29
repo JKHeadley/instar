@@ -1,7 +1,7 @@
 // One page per project: is it getting closer, how far, when.
 // #/work/metrics?project=<conversation key>; without a project, all of them. Words and numbers: project-metrics-model.js.
 import { el, cantTell, setKids, firstPaint } from './ui.js';
-import { alerts, amount, amountText, beside, breakText, casesText, colourOf, confirmedText, day, deciding, emptyText, facts, firstText, goalText, groups, headline, inOrder, measured, measuredValue, NO_ANSWER, projectIn, purposeOf, runText, sentence, share, takenText, trend, underText, verdictWords } from './project-metrics-model.js';
+import { alerts, amount, amountText, beside, breakText, casesText, colourOf, confirmedText, day, deciding, emptyText, facts, firstText, goalText, groups, headline, inOrder, measured, measuredValue, missingText, NO_ANSWER, projectIn, purposeOf, runText, sentence, share, soonText, takenText, trend, underText, verdictWords } from './project-metrics-model.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}, ...kids) {
@@ -99,9 +99,9 @@ function details(v) {
   return el('details', { class: 'pm-details' }, el('summary', { text: 'How this is measured' }),
     v.measuredOn ? el('p', { text: 'Measured on ' + v.measuredOn + '.' }) : null,
     v.metrics.map((m) => el('p', {}, el('strong', { text: `${m.name}. ` }),
-      document.createTextNode(!m.measurable ? 'No program measures this yet.' : Number.isFinite(m.verdict.measuredAt)
+      document.createTextNode(m.measurable && Number.isFinite(m.verdict.measuredAt)
         ? `${takenText(m.verdict.measuredAt)}${Number.isFinite(m.verdict.start) ? `, started at ${amountText(m.verdict.start, m.unit)}` : ''}${m.worst != null ? `, ${['ms', 's', 'min', 'h', 'hours'].includes(m.unit) ? 'slowest' : 'worst'} case ${amountText(m.worst, m.unit)}` : ''}. A reading counts for ${Math.round(m.freshForMinutes / 6) / 10} hours. ${confirmedText(m)}.${m.note ? ` ${m.note}` : ''}`
-        : 'Never measured so far.'))),
+        : missingText(m)))),
     el('p', { class: 'pm-note', text: 'The server measures these numbers itself. A missing or old number is grey.' }));
 }
 
@@ -117,7 +117,7 @@ export function projectPage(v) {
     v.metrics.length ? el('section', { class: 'pm-rest' }, v.metrics.map(waiting)) : null, goals, v.measuredOn ? details(v) : null);
   const c = colourOf(lead.verdict.colour); const d = deciding(v); const onTheWay = lead !== d; const top = beside(v, lead); const rest = v.metrics.filter((m) => m !== lead && m !== d && !top.includes(m)); const steps = lead.steps.filter((s) => s.reachedAt);
   const pair = top.length ? el('section', { class: 'pm-rest pm-top' }, top.map((m) => small(m))) : null;
-  return el('article', { class: 'pm', 'data-colour': c }, head(words, colour), valueLine(lead, onTheWay), alertList(v),
+  return el('article', { class: 'pm', 'data-colour': c }, head(words, colour), soonText(v) ? el('p', { class: 'pm-soon', text: soonText(v) }) : null, valueLine(lead, onTheWay), alertList(v),
     el('section', { class: `pm-lead${onTheWay ? ' minor' : ''}` },
       el('div', { class: 'pm-stage' }, lead.goalFrom ? alone(lead) : (PICTURES[v.picture] ?? PICTURES.band)(lead), el('div', { class: 'pm-name', text: lead.name }), onTheWay ? el('div', { class: 'pm-tag', text: 'Measured on the way there' }) : null),
       el('div', { class: 'pm-side' },
