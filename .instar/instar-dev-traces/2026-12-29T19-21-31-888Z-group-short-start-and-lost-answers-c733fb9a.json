@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-short-start-and-lost-answers",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T19:21:31.888Z",
+  "artifactPath": "upgrades/side-effects/group-short-start-and-lost-answers.md",
+  "artifactSha256": "eada36b8435b20f602f808ad46da5b09950990eb385d05bd3e8dd559208d2ce5",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-main-check-by-clock.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/StatusReconciler.ts",
+    "src/localVerify/hostMain.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/e2e/local-verify-stacked-start-lifecycle.test.ts",
+    "tests/setup/real-embedding-model.globalSetup.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/StatusReconciler.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts",
+    "tests/unit/real-embedding-test-cache.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One limit for a wait, one more answer in a reader, one rule about the hour in the queue of checks, one more question after a miss, and another order of the same steps.",
+  "eli16Path": "upgrades/side-effects/short-start-and-lost-answers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-short-start-and-lost-answers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "23b71b8dea08f5d7eacf691d7df1e973b0ff614c33818a8a326b1a134a40569b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T19:21:32.736Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

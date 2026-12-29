@@ -432,7 +432,7 @@ export const PEER_LIMITS = Object.freeze({
   /**
    * The same poll while the peer keeps answering `running`: the coordinator asks again every 5 s
    * (`fetchRunningResults`), so a finished result is not left on the peer. Just under those 5 s, so a
-   * timer that fires a little early is not skipped. Never after a failed or `unknown` answer.
+   * timer that fires a little early is not skipped. A missing or wrong-slot reply gets one uncounted retry after `running`.
    */
   runningPollMs: 4_000,
   /** "Is this change still open?" for a finished result: as long as that read itself may take (serviceSeams.ts, 45 s). */

@@ -2103,14 +2103,104 @@ describe('coordinator — results', () => {
       expect(c.peer.runs().map((r) => r.pr)).toEqual([2, 3]);
     });
 
-    it('waits the full minute after a failed or unknown answer', async () => {
-      for (const miss of [() => ({ state: 'unknown' as const }), () => null]) {
-        const { c, between } = await counting();
+    it('waits the full minute after an explicit unknown inside grace', async () => {
+      const { c, between } = await counting();
+      c.peer.setResult(() => ({ state: 'running' }));
+      await c.svc.tick();
+      c.peer.setResult(() => ({ state: 'unknown' }));
+      expect(await between()).toBe(1);
+      for (let i = 0; i < 11; i++) expect(await between()).toBe(0);
+    });
+
+    it('takes a finished result five seconds after silence or a wrong slot following a running reply', async () => {
+      for (const miss of [() => ({ state: 'running' as const, slotId: 1 as const }), () => null]) {
+        const { c, req, between } = await counting();
         c.peer.setResult(() => ({ state: 'running' }));
         await c.svc.tick();
+        c.advance(PEER_LIMITS.unknownGraceMs);
         c.peer.setResult(miss);
         expect(await between()).toBe(1);
-        for (let i = 0; i < 11; i++) expect(await between()).toBe(0);
+        c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+        expect(await between(1_000)).toBe(0);
+        expect(await between(4_000)).toBe(1);
+        expect(c.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ outcome: 'success', machineId: 'peer1' });
+        expect(await between()).toBe(0);
+      }
+    });
+
+    it('skips the extra read when an operator holds a running change before or after the miss', async () => {
+      for (const beforeMiss of [true, false]) {
+        const { c, between } = await counting();
+        c.svc.setQueueControlsEnabled(() => true);
+        c.peer.setResult(() => ({ state: 'running' }));
+        await c.svc.tick();
+        const hold = async () => {
+          expect(await c.svc.operatorHold({ pr: 2, by: 'test-operator', reason: 'wait for review' }))
+            .toMatchObject({ ok: true, held: true, running: true });
+        };
+        if (beforeMiss) await hold();
+        c.peer.setResult(() => null);
+        expect(await between()).toBe(1);
+        if (!beforeMiss) await hold();
+        expect(await between()).toBe(0);
+      }
+    });
+
+    it('logs both misses but counts only the first and keeps the minute anchored there', async () => {
+      const { c, req, between, asked } = await counting();
+      const state = c.svc as unknown as {
+        remoteMisses: Map<string, number>;
+        remoteSilence: Map<string, { since: number; lastAt: number }>;
+        peerHealth: Map<string, { consecutiveFailures: number }>;
+      };
+      c.peer.setResult(() => ({ state: 'running' }));
+      await c.svc.tick();
+      c.peer.setResult(() => null);
+      expect(await between()).toBe(1);
+      const first = c.now();
+      const failures = state.peerHealth.get('peer1')!.consecutiveFailures;
+      c.peer.setResult(() => { c.advance(25); return { state: 'unknown' }; });
+      expect(await between()).toBe(1);
+      expect(state.remoteMisses.get(req.attemptId)).toBe(1);
+      expect(state.remoteSilence.get(req.attemptId)).toEqual({ since: first, lastAt: first });
+      expect(state.peerHealth.get('peer1')!.consecutiveFailures).toBe(failures);
+      const log = fs.readFileSync(c.svc.auditPath, 'utf-8');
+      const misses = log.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+        .filter(row => row.event === 'peer-result-miss');
+      expect(misses).toMatchObject([
+        { attemptId: req.attemptId, kind: 'unreachable', waitedMs: 0, extra: false },
+        { attemptId: req.attemptId, kind: 'unknown', waitedMs: 25, extra: true },
+      ]);
+      expect(JSON.stringify(misses)).not.toContain('peer1');
+      expect(await between()).toBe(0);
+      const before = asked();
+      c.advance(first + PEER_LIMITS.pollMs - c.now() - 1);
+      await c.svc.tick();
+      expect(asked()).toBe(before);
+      c.advance(1);
+      await c.svc.tick();
+      expect(asked()).toBe(before + 1);
+    });
+
+    it('does not probe an attempt without a running answer, a stack, an open breaker or an expired run', async () => {
+      for (const mode of ['waiting', 'stack', 'breaker', 'expired']) {
+        const { c, between } = await counting();
+        c.peer.setResult(() => mode === 'waiting' ? null : { state: 'running' });
+        await c.svc.tick();
+        if (mode === 'waiting') {
+          expect(await between()).toBe(0);
+          continue;
+        }
+        if (mode === 'expired') c.advance(PEER_LIMITS.maxRunMs - 7_000);
+        c.peer.setResult(() => null);
+        expect(await between()).toBe(1);
+        const state = c.svc as unknown as {
+          queue: Array<{ pr: number; stack?: unknown }>;
+          peerHealth: Map<string, { openUntil: number | null }>;
+        };
+        if (mode === 'stack') state.queue.find(e => e.pr === 2)!.stack = {};
+        if (mode === 'breaker') state.peerHealth.get('peer1')!.openUntil = c.now() + 60_000;
+        expect(await between()).toBe(0);
       }
     });
 
@@ -3836,6 +3926,69 @@ describe('a main verify on whichever host is free', () => {
         expect(trust.openSurvivors).toEqual([]);
         await wait(60);
         expect(mainRuns()).toBe(1);
+      });
+
+      it('by day starts on no machine: GitHub\'s next green run over it takes it off the list', async () => {
+        const { c, trust, land, wait, mainRuns } = await landed();
+        c.svc.setMainCheckByClock(() => true);
+        const day = new Date(c.now()); day.setDate(day.getDate() + 1); day.setHours(10, 0, 0, 0);
+        const seen = (trust as { notLocallyVerifiedAt?: number | null });
+        c.advance(day.getTime() - c.now());
+        let run = { id: 1, sha: sha('3'), red: false, at: c.now() }; // the newest full answer is about an older commit
+        c.seams.hostMainRun = async () => run;
+        trust.openSurvivors = [];
+        seen.notLocallyVerifiedAt = c.now();
+        await wait(0); // GitHub is read every five minutes
+        land();
+        c.setForeignHolders([]);
+        const before = [c.peer.runs().length, c.spawned.length];
+        await wait(11);
+        await wait(30);
+        expect(mainRuns()).toBe(1);
+        expect([c.peer.runs().length, c.spawned.length]).toEqual(before);
+        expect(trust.openSurvivors).toEqual([7]);
+        run = { id: 2, sha: HEAD, red: false, at: c.now() };
+        await wait(5);
+        await wait(1);
+        expect(trust.openSurvivors).toEqual([]);
+        expect(c.svc.snapshot().queue.filter((e) => e.kind === 'main')).toEqual([]);
+        expect([c.peer.runs().length, c.spawned.length]).toEqual(before);
+      });
+
+      it('by day a third landing meanwhile: a green run over the pair settles the pair, and the proof of the third goes on waiting', async () => {
+        const { c, trust, land, wait, mainRuns } = await landed();
+        c.svc.setMainCheckByClock(() => true);
+        const day = new Date(c.now()); day.setDate(day.getDate() + 1); day.setHours(10, 0, 0, 0);
+        c.advance(day.getTime() - c.now());
+        const third = sha('9');
+        let run = { id: 1, sha: sha('3'), red: false, at: c.now() };
+        c.seams.hostMainRun = async () => run;
+        c.seams.compareMainHeads = async (from, to) => from === to || (from === HEAD && to === third);
+        trust.openSurvivors = [];
+        (trust as { notLocallyVerifiedAt?: number | null }).notLocallyVerifiedAt = c.now();
+        await wait(0);
+        land();
+        c.setForeignHolders([]);
+        const before = [c.peer.runs().length, c.spawned.length];
+        await wait(11);
+        expect(mainRuns()).toBe(1);
+        const p = c.svc as unknown as { enqueueMain(sha: string, why: 'head-changed'): void; mainObs: { head: string | null } };
+        p.mainObs.head = third;
+        p.enqueueMain(third, 'head-changed');
+        const waiting = () => c.svc.snapshot().queue.filter((e) => e.kind === 'main').map((e) => e.headSha);
+        expect(waiting()).toEqual([third]);
+        expect(trust.openSurvivors).toEqual([7]);
+        run = { id: 2, sha: HEAD, red: false, at: c.now() };
+        await wait(5);
+        await wait(1);
+        expect(trust.openSurvivors).toEqual([]);
+        expect(waiting()).toEqual([third]);
+        expect(c.svc.mainHealth().lastGreenHead).toBe(HEAD); // the third landing counts as seen by nobody
+        run = { id: 3, sha: third, red: false, at: c.now() };
+        await wait(5);
+        await wait(1);
+        expect(waiting()).toEqual([]);
+        expect([c.peer.runs().length, c.spawned.length]).toEqual(before);
       });
 
       it.each([['answers', false], ['is away', true]] as const)('goes to the machine changes are kept for although both are free, also with main\'s own check two hours old; that machine %s', async (_what, away) => {
