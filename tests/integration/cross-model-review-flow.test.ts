@@ -329,6 +329,7 @@ describe('cross-model review flow — codex ABSENT', () => {
     const detection = detectCrossModelReviewer({
       codexPathDetected: null,
       geminiPathDetected: null,
+      claudePathDetected: null,
       env: {},
     });
     expect(detection.available).toBe(false);
@@ -336,7 +337,7 @@ describe('cross-model review flow — codex ABSENT', () => {
 
     const result = await runCrossModelReview({
       assembled: { promptText: 'unused', truncated: false, bytes: 6 },
-      detectInputs: { codexPathDetected: null, geminiPathDetected: null, env: {} },
+      detectInputs: { codexPathDetected: null, geminiPathDetected: null, claudePathDetected: null, env: {} },
     });
     expect(result.status).toBe('unavailable');
     expect(result.flag).toBe('cross-model-review: unavailable');
