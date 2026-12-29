@@ -333,6 +333,24 @@ describe('StuckInputSentinel — tick lifecycle', () => {
     expect(sentinel.getRecordForTest('echo-A')).toBeUndefined();
   });
 
+  it('checks a repeated prompt directly before any keypress', async () => {
+    vi.useFakeTimers();
+    try {
+      const mgr = buildStubManager({ 'echo-A': STUCK_PANE_IDLE });
+      const direct = vi.fn(async () => 'already working');
+      const observeScreens = vi.fn(async () => () => STUCK_PANE_IDLE);
+      const sentinel = buildSentinel(Object.assign(mgr, { captureOutputAsync: direct, observeScreens }), { tickMs: 1000, minTicksBeforeFire: 2 });
+      sentinel.start();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(direct).not.toHaveBeenCalled();
+      expect(sentinel.getRecordForTest('echo-A')).toBeDefined();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(direct).toHaveBeenCalledTimes(1);
+      expect(mgr.fireStuckInputRecovery).not.toHaveBeenCalled();
+      sentinel.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('the timer reads panes without a blocking call, one pass at a time, and fires as a tick does', async () => {
     vi.useFakeTimers();
     try {
