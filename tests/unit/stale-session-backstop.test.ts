@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { StaleSessionBackstop, type ProgressSnapshot, type LivenessBatch } from '../../src/monitoring/StaleSessionBackstop.js';
 import type { Session } from '../../src/core/types.js';
 
@@ -256,6 +256,43 @@ describe('StaleSessionBackstop (§P5)', () => {
     h.setSnap('s1', jobSnap(42, true));  // SAME cpu-seconds → no CPU used → stale
     await h.backstop.tick();
     expect(h.raised).toHaveLength(1);    // existence alone no longer counts for a job
+  });
+
+  it('JOB session: a process list that cannot be read is unknown, never stale; once it can be read the full time counts anew', async () => {
+    const h = harness();
+    h.addSession('s1'); h.allAlive();
+    h.setSnap('s1', jobSnap(42));
+    await h.backstop.tick();
+    h.setSnap('s1', jobSnap(Number.NaN));
+    for (let i = 0; i < 3; i++) { h.advanceMin(M + 1); await h.backstop.tick(); }
+    expect(h.raised).toHaveLength(0);
+    h.setSnap('s1', jobSnap(42));
+    h.advanceMin(M - 1); await h.backstop.tick();
+    expect(h.raised).toHaveLength(0);
+    h.advanceMin(1); await h.backstop.tick();
+    expect(h.raised).toHaveLength(1);
+  });
+
+  it('a tick that fails is one line in the log, and the next one runs as usual', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const seen: string[] = [];
+    let fail = true;
+    const backstop = new StaleSessionBackstop({
+      listRunningSessions: () => { if (fail) { fail = false; throw new Error('spawn EPERM'); } return [mkSession('s1')]; },
+      probeLiveness: () => ({ reachable: true, liveness: new Map([['s1', 'alive' as const]]) }),
+      snapshot: (s) => { seen.push(s.id); return idleSnap(); },
+      raiseAttention: async () => true,
+    }, { enabled: true, tickIntervalSec: 120 });
+    try {
+      backstop.start();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringContaining('spawn EPERM')]);
+      expect(seen).toEqual([]);
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect(seen).toEqual(['s1']);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally { backstop.stop(); warn.mockRestore(); vi.useRealTimers(); }
   });
 
   it('JOB session: growing cpu-seconds is forward progress → no escalation', async () => {
