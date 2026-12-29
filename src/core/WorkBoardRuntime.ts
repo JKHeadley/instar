@@ -18,7 +18,23 @@ import { WorkBoardRequestGate, type RequestGateDeps } from './WorkBoardRequestGa
 import { WORK_CARD_RECORD_KIND, cardConversationKey, workCardRecordStoreSchema, isAgentInternalCard, type UnionEntry, type WorkRecordType, type Build } from './WorkCardStore.js';
 import type { AppCreationContext } from './AppCreationContext.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
+import type { Session } from './types.js';
 import { createHash } from 'node:crypto';
+
+/**
+ * Is the session of the conversation that recorded a card running? A Telegram topic by the topic its session carries, or
+ * the topic its terminal is registered for; an app conversation by its alias; Slack cannot be told yet (null).
+ */
+export function isRecordingSessionLive(conversationKey: string, running: readonly Session[], find: {
+  topicOf: (tmuxSession: string) => number | null | undefined;
+  appSessionOf: (conversationKey: string) => string | null | undefined;
+}): boolean | null {
+  const topic = /^telegram:(-?\d+)$/.exec(conversationKey);
+  if (topic) return running.some((s) => s.telegramTopicId === Number(topic[1]) || find.topicOf(s.tmuxSession) === Number(topic[1]));
+  if (conversationKey.startsWith('slack:')) return null;
+  const name = find.appSessionOf(conversationKey);
+  return !!name && running.some((s) => s.tmuxSession === name);
+}
 
 export interface WorkBoardConversationSeam {
   /** Create the card's conversation with a derived key (idempotent). */

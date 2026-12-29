@@ -5,9 +5,14 @@
  * the one automatic re-pickup before the quiet row (and the park that makes the row), and the holder pass being
  * synchronous so a boot tick never swallows the first poke.
  */
-import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it, expect, onTestFinished } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { WorkBoardRuntime, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import { WorkBoardRuntime, isRecordingSessionLive, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
 import { workCardRecordStoreSchema, requestCardId, requestTextHashOf, NOTE_EVENT_PREFIX, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import type { WorkPrincipal } from '../../src/core/WorkBoardService.js';
 
@@ -141,6 +146,33 @@ describe('the pickup hold', () => {
     await m.rt.controller.tick();
     expect(m.rt.svc.view(b)!.card.pickupHeld).toBe(false);
     expect(m.briefs).toHaveLength(2);
+  });
+  it('stays while the stored list of sessions shows the recording conversation running, and is lifted once it does not', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recording-session-'));
+    onTestFinished(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/agent-work-cards-runtime.test.ts' }));
+    const state = new StateManager(dir);
+    const running = () => state.listSessions({ status: 'running' });
+    const topics = new Map<string, number>();
+    const look = (key: string) => isRecordingSessionLive(key, running(), { topicOf: (name) => topics.get(name), appSessionOf: (k) => (k === 'app:garden' ? 'made-up-app' : null) });
+    const session = { id: 'made-up-1', name: 'garden', tmuxSession: 'made-up-garden', status: 'running' as const, startedAt: '2026-11-20T19:00:00Z', telegramTopicId: 42 };
+    state.saveSession(session);
+    const m = machine({ live: () => look('telegram:42'), settings: { quietAfterHours: 24 } });
+    const id = m.ownerCard();
+    m.advance(25 * 3_600_000);
+    await m.rt.controller.tick();
+    expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(true);
+    expect(m.briefs).toHaveLength(0);
+
+    expect([look('telegram:7'), look('slack:C1:2'), look('app:garden')]).toEqual([false, null, false]);
+    topics.set('made-up-garden', 7); // the terminal is registered for a topic its record does not name
+    expect(look('telegram:7')).toBe(true);
+    state.saveSession({ ...session, id: 'made-up-2', tmuxSession: 'made-up-app', telegramTopicId: undefined });
+    expect(look('app:garden')).toBe(true);
+
+    state.saveSession({ ...session, status: 'completed' });
+    await m.rt.controller.tick();
+    expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(false);
+    expect(m.briefs).toHaveLength(1);
   });
   it('a person\'s cause (an approve on a not-started gate card) lifts the hold only when no live session can take it; the agent\'s own records never lift it', async () => {
     let live = true;
