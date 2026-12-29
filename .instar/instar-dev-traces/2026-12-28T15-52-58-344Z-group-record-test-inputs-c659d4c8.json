@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-record-test-inputs",
+  "sessionId": "61e48534-c928-4342-ad6f-e0684735be02",
+  "timestamp": "2026-12-28T15:52:58.344Z",
+  "artifactPath": "upgrades/side-effects/group-record-test-inputs.md",
+  "artifactSha256": "5a9e83420db16a0566d2b848b1bf5495ddf98729abc3372cf0daf3724273a60b",
+  "coveredFiles": [
+    "scripts/compare-test-inputs.mjs",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "tests/setup/record-inputs.cjs",
+    "tests/setup/test-runner-bound.config-eval.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/test-setup-record-inputs.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes no test and no result, and it is loaded only when a run asks for it.",
+  "eli16Path": "upgrades/side-effects/record-test-inputs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-record-test-inputs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3d91d15a9784e87c751e6edc70cdca57a52f75b7231b70ba75e9b61c6cae3116",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-28T15:52:58.775Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

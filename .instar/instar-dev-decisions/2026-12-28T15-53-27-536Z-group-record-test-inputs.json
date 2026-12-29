@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-28T15:53:27.536Z",
+  "slug": "group-record-test-inputs",
+  "headCommit": "656a024709f1485fbd138ed9129737243b63bc2e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 182,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/compare-test-inputs.mjs",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts"
+    ],
+    "addedLines": 180,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3d91d15a9784e87c751e6edc70cdca57a52f75b7231b70ba75e9b61c6cae3116",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It changes no test and no result, and it is loaded only when a run asks for it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-28T15-52-58-344Z-group-record-test-inputs-c659d4c8.json",
+      "hash": "557c743210b6f3fab4d04a6ad598130cebedc374",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-record-test-inputs.md",
+      "hash": "e6565ee65b44343f17a7f399a5750e6853f0834a",
+      "stagedHash": "e6565ee65b44343f17a7f399a5750e6853f0834a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 27
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 133
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 153
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 179
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 87
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 160
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 83
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1154
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/compare-test-inputs.mjs",
+        "added": 160,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c7dc2ff1fc42f7739684aa115e48ef131678909"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "36a9affca034ab635f298f7611a1d47b6971e040",
+        "stagedBlob": "1b5e49569cf4c0adf9e38601276335715363608a"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "9ed7acc59f4e4ffe3b735ff0fd578e7df5176316",
+        "stagedBlob": "58c303444988f5acb138c42e76b591c4e525c1aa"
+      }
+    ]
+  }
+}
