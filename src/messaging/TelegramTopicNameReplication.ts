@@ -254,6 +254,34 @@ export class TelegramTopicNameStore {
   }
 
   /**
+   * A name for a conversation that has none, given by the agent from what the conversation is about.
+   * Telegram is not asked. The row is a `fill` stamped 0: nobody saw this name at Telegram, so every
+   * name learned from Telegram later wins on every machine, a creation name too.
+   * 'filled' only when the name is saved and shown here; 'named': it has a name already; 'unsaved': the name could not be kept.
+   */
+  fillUnnamed(topicId: number, rawName: string): 'filled' | 'named' | 'refused' | 'unsaved' {
+    const name = normalizeTopicName(topicId, rawName);
+    const row: TopicNameRow = { eventId: this.newEventId(), chat: this.chat, topicId, name: name ?? '', atMs: 0, source: 'fill' };
+    if (!this.target || !validateTopicNameRow(row)) return 'refused';
+    if (this.winners.has(topicId) || this.target.getTopicName(topicId) !== null) return 'named';
+    const stored: StoredRow = { row, emitted: false };
+    this.winners.set(topicId, stored);
+    if (!this.flush()) { this.winners.delete(topicId); return 'unsaved'; }
+    // Applied as a peer's fill is, so this machine too remembers that a later name may replace it.
+    if (this.applyWinner(row)) this.persistTarget();
+    this.emitOne(stored);
+    this.flush();
+    for (const fn of this.recordListeners) { try { fn(); } catch { /* @silent-fallback-ok — a listener is an observer only */ } }
+    return this.target.getTopicName(topicId) === name ? 'filled' : 'unsaved';
+  }
+
+  /** The held name was given by `fillUnnamed`, not learned from Telegram. */
+  isStandIn(topicId: number): boolean {
+    const row = this.winners.get(topicId)?.row;
+    return row?.source === 'fill' && row.atMs === 0;
+  }
+
+  /**
    * Names this machine held before replication shipped: one fill row per topic with no row yet. The
    * Telegram lead (`telegramLead`), the one machine that saw renames, also shares its own name where the
    * held winner is a different fill (another machine's pre-upgrade name, often a stale creation name),

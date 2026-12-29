@@ -33,7 +33,7 @@
 import { isPeerUrlAllowedForCredentials, type PeerEndpointSelection } from './peerUrlGuard.js';
 import { isPeerBooting } from './BootReadiness.js';
 import { isAuthRefusal, peerAuthRefusals } from '../core/peerAuthRefusals.js';
-import { classifyPoolRouteGet, POOL_ROUTE_GET_MAX_BYTES, poolRouteMark, poolRouteMayKeep } from '../core/poolRouteGet.js';
+import { classifyPoolRouteGet, LEGACY_DAYS_READ, POOL_ROUTE_GET_MAX_BYTES, poolRouteMark, poolRouteMayKeep } from '../core/poolRouteGet.js';
 
 export type RopeKind = 'tailscale' | 'lan' | 'cloudflare';
 
@@ -209,12 +209,16 @@ export function installPoolRouteGet(read: PoolRouteSignedRead | null): void {
  * signed (no mesh wired here, or a route this verb does not cover), so the caller keeps its old read.
  * Throws when the signed read fails or is refused, or a managed route has a query no caller sends:
  * that machine's failure, and no token is sent after.
+ * LEGACY_DAYS_READ is signed or not at all, so it throws also when no mesh is wired here.
  *
  * The mark of the answer held from the last read goes along; "same" stands only when the machine answers it now
  * for exactly that mark. Every failure is thrown as before: a held answer is never used in its place.
  */
 export async function signedPoolRouteGet(machineId: string, path: string, signal?: AbortSignal | null): Promise<Response | null> {
-  if (!poolRouteSignedRead) return null;
+  if (!poolRouteSignedRead) {
+    if (path === LEGACY_DAYS_READ) throw new Error('signed pool read refused: no signed mesh on this machine');
+    return null;
+  }
   const cls = classifyPoolRouteGet(path);
   if (cls === 'unmanaged') return null;
   // A managed route with a query no caller sends is refused here, and never sent by bearer instead.

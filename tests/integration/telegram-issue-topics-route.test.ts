@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createRoutes } from '../../src/server/routes.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { wireTelegramTopicNames } from '../../src/messaging/TelegramTopicNameReplicationWiring.js';
 import { ISSUES_TOPIC_OFFSET } from '../../src/messaging/telegramTopicSpace.js';
 
 const MAIN = '-100123456';
@@ -177,6 +178,77 @@ describe('PATCH /telegram/topics/:topicId', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 400, text: async () => '{"ok":false,"description":"Bad Request: not enough rights"}' })));
     expect((await rename('Cellar').expect(502)).body.error).toBe('topic-rename-not-confirmed');
     expect(adapters[adapters.length - 1].getTopicName(second.body.topicId)).toBe('Kitchen');
+  });
+});
+
+describe('PATCH /telegram/topics/:topicId with onlyIfUnnamed', () => {
+  /** The shared record of names around the adapter of the newest app, as the server start does it. */
+  const shareNames = () => wireTelegramTopicNames({
+    stateDir: dirs[dirs.length - 1], chat: MAIN, adapter: adapters[adapters.length - 1], emitter: null, peerStreams: null, ownMachineId: 'm_here', report: () => {}, setTimer: () => ({}),
+  });
+  const fill = (app: express.Express, id: number, name: string) => request(app).patch(`/telegram/topics/${id}`).send({ name, onlyIfUnnamed: true });
+  const unnamed = async (app: express.Express) => (await request(app).get('/telegram/topics?scope=pool').expect(200)).body.pool.unresolved;
+
+  it('names a topic that has none, shows it in the list and asks nothing of Telegram', async () => {
+    const { app, calls } = makeApp();
+    shareNames();
+    adapters[adapters.length - 1].registerTopicSession(77, 'echo-topic', 'topic-77');
+    expect(await unnamed(app)).toEqual([77]);
+    expect((await fill(app, 77, ' Garden plans ').expect(200)).body).toEqual({ topicId: 77, name: 'Garden plans', previousName: null, renamed: false, filled: true });
+    const list = await request(app).get('/telegram/topics?scope=pool').expect(200);
+    expect(list.body.topics).toEqual([expect.objectContaining({ topicId: 77, topicName: 'Garden plans' })]);
+    expect(calls).toEqual([]);
+  });
+
+  it('never changes a named topic, gives no name twice, and says when the name cannot be kept', async () => {
+    const { app, calls } = makeApp();
+    const adapter = adapters[adapters.length - 1];
+    adapter.registerTopicSession(41, 'echo-topic', 'Garden');
+    adapter.registerTopicSession(77, 'echo-other', 'topic-77');
+    expect(await unnamed(app)).toEqual([77]);
+    expect((await fill(app, 77, 'Cellar').expect(503)).body.error).toBe('topic-name-not-kept'); // names are not shared here
+    shareNames();
+    // The held name itself is refused like any other: nothing was filled in.
+    for (const name of ['Kitchen', 'Garden']) expect((await fill(app, 41, name).expect(409)).body).toEqual({ error: 'topic-already-named', topicId: 41, name: 'Garden' });
+    expect((await fill(app, 77, 'garden').expect(409)).body).toEqual({ error: 'topic-name-taken', topicId: 41 });
+    // A mistyped switch must not become an ordinary rename.
+    await request(app).patch('/telegram/topics/41').send({ name: 'Kitchen', onlyIfUnnamed: 'true' }).expect(400);
+    const state = path.join(dirs[dirs.length - 1], 'state');
+    SafeFsExecutor.safeRmSync(state, { recursive: true, force: true, operation: 'tests/integration/telegram-issue-topics-route.test.ts' });
+    fs.writeFileSync(state, ''); // the record can no longer be written
+    expect((await fill(app, 77, 'Cellar').expect(503)).body.error).toBe('topic-name-not-kept');
+    expect([adapter.getTopicName(41), adapter.getTopicName(77)]).toEqual(['Garden', null]);
+    expect(calls).toEqual([]);
+  });
+
+  it('names only conversations the whole list shows without a name, those of another machine too, and no issue chat', async () => {
+    const { app } = makeApp(ISSUES, [{ machineId: 'studio', url: 'http://127.0.0.1:4567' }]);
+    shareNames();
+    const adapter = adapters[adapters.length - 1];
+    const issue = ISSUES_TOPIC_OFFSET + 5;
+    adapter.registerTopicSession(issue, 'echo-issue', `topic-${issue}`);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ topics: [{ topicId: 88, sessionName: 'there-topic', topicName: null }, { topicId: 89, topicName: 'Cellar' }] })));
+    expect(await unnamed(app)).toEqual([88, issue]);
+    expect((await fill(app, 88, 'cellar').expect(409)).body).toEqual({ error: 'topic-name-taken', topicId: 89 }); // named on the other machine only
+    expect((await fill(app, 880, 'Garden').expect(404)).body).toMatchObject({ error: 'topic-unknown', topicId: 880 }); // a mistyped number
+    expect((await fill(app, issue, 'Garden').expect(400)).body).toEqual({ error: 'issue-topic-not-filled', topicId: issue });
+    await fill(app, 88, 'Garden').expect(200);
+    expect(adapter.listTopicNames().filter(([, name]) => name === 'Garden')).toEqual([[88, 'Garden']]);
+  });
+
+  it('names a conversation that only the machine serving Telegram lists, and shows it as unresolved before', async () => {
+    const { app } = makeApp(undefined, [{ machineId: 'studio', url: 'http://127.0.0.1:4567' }]);
+    shareNames();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ serving: true, topics: [{ topicId: 88, sessionName: 'there-topic', topicName: 'topic-88' }] })));
+    expect(await unnamed(app)).toEqual([88]);
+    await fill(app, 88, 'Garden').expect(200);
+  });
+
+  it('is taken only by the machine that speaks on Telegram', async () => {
+    const { app } = makeApp(undefined, [], { enabled: true, holdsLease: () => false, getSyncStatus: () => ({ leaseHolder: 'm_other' }) });
+    shareNames();
+    expect((await fill(app, 77, 'Garden').expect(409)).body).toMatchObject({ error: 'not-lease-holder', holderMachineId: 'm_other' });
+    expect(adapters[adapters.length - 1].getTopicName(77)).toBeNull();
   });
 });
 

@@ -93,7 +93,7 @@ import { isRetiredLegacyOffer } from '../recommended/legacyDeclines.js';
 import { appListReceipt, appOfferDestination } from './appServiceOffers.js';
 import { isMigrationComplete, recordDeliveredFirstResult, rememberAppReply } from '../recommended/offerPrerequisites.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
-import { ISSUES_TOPIC_OFFSET } from '../messaging/telegramTopicSpace.js';
+import { ISSUES_TOPIC_OFFSET, isIssuesTopicId } from '../messaging/telegramTopicSpace.js';
 import { SlackOriginLedger, SlackOriginRecordingError } from '../messaging/slack/SlackOriginLedger.js';
 import { slackOriginFooter, currentAgentDisplay, deviceOriginRow, effectiveDisplay, originEvidenceFromProducer, validateDeviceOriginRow, validateMessageOriginEvidence, type DeviceOriginRow } from '../messaging/messageOrigin.js';
 import { REPORTS_STOPPED_TEXT, reportsStoppedNotice } from '../core/reportsStoppedNotice.js';
@@ -25105,11 +25105,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (!row || typeof row !== 'object') continue;
         const candidate = row as { topicId?: unknown; topicName?: unknown; sessionName?: unknown };
         const id = Number(candidate.topicId);
-        if (!Number.isSafeInteger(id) || id <= 0 || !realName(id, candidate.topicName)) continue;
+        if (!Number.isSafeInteger(id) || id <= 0) continue;
+        knownIds.add(id); // a conversation without a name that only the serving machine knows is unresolved, not absent
+        if (!realName(id, candidate.topicName)) continue;
         named.set(id, { topicId: id, topicName: candidate.topicName.trim(), sessionName: typeof candidate.sessionName === 'string' ? candidate.sessionName : null });
       }
     }
     const unresolved = [...knownIds].filter(id => !named.has(id)).sort((a, b) => a - b);
+    unnamedTopicIds = new Set(unresolved);
+    poolMainNames = new Map([...named.values()].filter(t => !isIssuesTopicId(t.topicId)).map(t => [t.topicName.toLowerCase().trim(), t.topicId]));
     res.json({
       topics: filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId),
       pool: { failed, ...(req.query.waiting === '1' ? waitingFields(parts) : {}), unresolved },
@@ -25124,6 +25128,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ topicId: id, provenance: creationProvenance.get(id) });
   });
 
+  // From the newest whole list, those of other machines too: the conversations without a name (only these take a
+  // filled-in one) and the main-group names in use.
+  let unnamedTopicIds: ReadonlySet<number> = new Set();
+  let poolMainNames: ReadonlyMap<string, number> = new Map();
+
   // Give an existing topic another name. Telegram is asked first; the new name reaches the other
   // machines the way every observed rename does (TelegramAdapter.editForumTopic).
   router.patch('/telegram/topics/:topicId', async (req, res) => {
@@ -25132,19 +25141,35 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         detail: 'Another machine speaks for this agent on Telegram. Ask that machine; nothing was renamed here.' });
     }
     if (!ctx.telegram) return void res.status(503).json({ error: 'Telegram not configured' });
-    if (refuseUnsupportedFields(res, req.body, ['name'])) return;
+    if (refuseUnsupportedFields(res, req.body, ['name', 'onlyIfUnnamed'])) return;
+    // Names a conversation that has no name, for our own lists only: Telegram is not asked and a named one is never changed.
+    const fill = req.body?.onlyIfUnnamed;
+    if (fill !== undefined && fill !== true) return void res.status(400).json({ error: '"onlyIfUnnamed" must be true when given' });
     const topicId = Number(req.params.topicId);
     if (!Number.isSafeInteger(topicId) || topicId <= 0) return void res.status(400).json({ error: 'topicId must be a positive integer' });
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     if (!name || name.length > MAX_TOPIC_NAME_CHARS || hasNoVisibleCharacters(name)) {
       return void res.status(400).json({ error: `"name" must be 1 to ${MAX_TOPIC_NAME_CHARS} characters with something visible in it` });
     }
+    // The look for a name already in use covers the main group only, so only its conversations are filled in.
+    if (fill && isIssuesTopicId(topicId)) return void res.status(400).json({ error: 'issue-topic-not-filled', topicId });
     const previousName = ctx.telegram.getTopicName(topicId);
-    if (previousName === null) return void res.status(404).json({ error: 'topic-unknown', topicId });
+    if (previousName === null && !fill) return void res.status(404).json({ error: 'topic-unknown', topicId });
+    if (fill && previousName !== null) return void res.status(409).json({ error: 'topic-already-named', topicId, name: previousName });
+    if (fill && !unnamedTopicIds.has(topicId)) {
+      return void res.status(404).json({ error: 'topic-unknown', topicId, detail: 'Read GET /telegram/topics?scope=pool first: only a conversation it lists in pool.unresolved takes a name.' });
+    }
     if (previousName === name) return void res.json({ topicId, name, previousName, renamed: false });
     // Opening a topic by name reuses the first one that has it, so two topics must not share a name.
-    const holder = ctx.telegram.findTopicIdByName(name);
+    const holder = ctx.telegram.findTopicIdByName(name) ?? (fill ? poolMainNames.get(name.toLowerCase()) : undefined);
     if (holder !== undefined && holder !== topicId) return void res.status(409).json({ error: 'topic-name-taken', topicId: holder });
+    if (fill) {
+      const result = ctx.telegram.fillTopicName(topicId, name);
+      if (result === 'filled') return void res.json({ topicId, name, previousName, renamed: false, filled: true });
+      if (result === 'refused') return void res.status(400).json({ error: 'topic-name-refused', topicId });
+      if (result === 'named') return void res.status(409).json({ error: 'topic-already-named', topicId });
+      return void res.status(503).json({ error: 'topic-name-not-kept', topicId, detail: 'The shared record of names is off or could not be written, so nothing changed here.' });
+    }
     if (!await ctx.telegram.editForumTopic(topicId, name)) {
       return void res.status(502).json({ error: 'topic-rename-not-confirmed', detail: 'Telegram did not confirm the new name, so nothing changed here. The reason is in the server log.' });
     }

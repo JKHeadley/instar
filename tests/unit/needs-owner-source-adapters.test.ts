@@ -9,14 +9,14 @@ import request from 'supertest';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { mountNeedsRoutes, NeedsCanary, NEEDS_CONTRACT_V2, type NeedsContract, createNeedsComposer, foldRepeatedLegacyRows, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
+import { recordOwnerAskPreservation, type ReplayAnswer, mountNeedsRoutes, NeedsCanary, NEEDS_CONTRACT_V2, type NeedsContract, createNeedsComposer, foldRepeatedLegacyRows, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
 import { createOwnerNeedsSourceProvider, OWNER_NEEDS_SOURCE_DISPOSITIONS, ownerNeedsSourceDisposition } from '../../src/server/ownerNeedsSources.js';
 import type { OwnerNeedsCandidate } from '../../src/core/OwnerNeedsCardAdmission.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { FeatureEvidenceLog, setFeatureEvidenceLog } from '../../src/monitoring/FeatureEvidenceLog.js';
+import { featureEvidence, FeatureEvidenceLog, setFeatureEvidenceLog } from '../../src/monitoring/FeatureEvidenceLog.js';
 
 const CONSOLE = path.resolve(__dirname, '../../dashboard/console');
 const NOW = Date.parse('2026-11-30T15:00:00Z');
@@ -584,6 +584,72 @@ describe('ladder evidence: negotiated-owner-read (needsYou.ownerAdmission, Desig
     const f = path.join(dir, 'logs/feature-evidence.jsonl');
     return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   };
+
+  const replay = async (enabled = true): Promise<ReplayAnswer> => {
+    const a = (enabled ? gated : app)(noisy(), { replayCandidate: createOwnerNeedsSourceProvider(noisyTrust) });
+    return (await request(a).get('/needs/owner-admission/replay').expect(200)).body;
+  };
+
+  it('a complete replay records one counts-only sample matching both preservation metrics', async () => {
+    const dir = tmp();
+    setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
+    const { summary } = await replay();
+    // A HEAD reaches the same route, but its caller never sees the answer.
+    await request(gated(noisy(), { replayCandidate: createOwnerNeedsSourceProvider(noisyTrust) })).head('/needs/owner-admission/replay').expect(200);
+    const got = rows(dir);
+    expect(got).toHaveLength(1);
+    expect(got[0].context).toEqual({ rows: summary.rows, hiddenInV1: summary.hiddenInV1, hiddenInV2: summary.hiddenInV2 });
+    const { entries } = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/data/feature-ladders.json'), 'utf8'));
+    const { rungs } = entries.find((entry: { id: string }) => entry.id === 'needsYou.ownerAdmission');
+    for (const step of ['dev-agent-live', 'fleet']) {
+      const metric = rungs[step].metrics.find((m: { id: string }) => m.id === 'owner-ask-preservation');
+      expect(metric).toMatchObject({ direction: 'at-least', threshold: 1, windowDays: 7 });
+      expect(got[0]).toMatchObject(metric.ref.where);
+    }
+  });
+
+  it('a replay with the filter off records no preservation sample', async () => {
+    const dir = tmp();
+    setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
+    expect((await replay(false)).flagOn).toBe(false);
+    expect(rows(dir)).toEqual([]);
+  });
+
+  it('one incomplete projection prevents a preservation sample', async () => {
+    const dir = tmp();
+    setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
+    const a = gated(noisy(), {
+      replayCandidate: createOwnerNeedsSourceProvider(noisyTrust),
+      pendingActionApprovals: () => { throw new Error('approval store unavailable'); },
+    });
+    const { body } = await request(a).get('/needs/owner-admission/replay').expect(200);
+    expect(body.projections).toMatchObject({ today: { complete: true }, v1: { complete: true }, v2: { complete: false } });
+    expect(rows(dir)).toEqual([]);
+  });
+
+  // Inject one fault at a time after composition. The live composer itself prevents hiding a waiting card.
+  it('one unexplained absence or one hidden waiting card in either format prevents a preservation sample', async () => {
+    const answer = await replay();
+    const dir = tmp();
+    setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
+    for (const key of ['unexplainedAbsentV1', 'unexplainedAbsentV2', 'withPersonHiddenV1', 'withPersonHiddenV2'] as const) {
+      const bad = structuredClone(answer);
+      bad.summary[key] = 1;
+      recordOwnerAskPreservation(bad);
+      expect(rows(dir), key).toEqual([]);
+    }
+  });
+
+  it('a failed evidence append leaves the successful replay answer unchanged', async () => {
+    const expected = await replay();
+    const append = vi.spyOn(featureEvidence, 'record').mockImplementation(() => { throw new Error('disk full'); });
+    try {
+      expect(await replay()).toEqual(expected);
+      expect(append).toHaveBeenCalledOnce();
+    } finally {
+      append.mockRestore();
+    }
+  });
 
   it('each in-place-v2 owner read the gate serves as schema 2 records one row, matching the ladder metric', async () => {
     const dir = tmp();

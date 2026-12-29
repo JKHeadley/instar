@@ -231,6 +231,9 @@ function fitsShape(q: Map<string, string>, shape: Shape): boolean {
 }
 
 /**
+/** The daily opening counts of the old dashboard, asked of one machine: read signed or not at all, never with a token. */
+export const LEGACY_DAYS_READ = '/pool?legacyDays=1';
+
 /** Whether a path is already in the form URL normalization leaves unchanged. */
 function isCanonicalPath(pathPart: string): boolean {
   return pathPart.slice(1).split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..' && !/%2e|%2f|%5c/i.test(seg));
@@ -249,6 +252,9 @@ export function classifyPoolRouteGet(target: unknown): PoolRouteGetClass {
   // backslash, an empty segment) could select a local handler outside this list: refused before any
   // dispatch, on both sides, and never sent by bearer instead.
   if (!isCanonicalPath(pathPart)) return 'managed-refused';
+  // The daily opening counts of the old dashboard: this one question exactly. A bare /pool, the general view, is not
+  // covered and stays as it was; /pool with any other query is refused.
+  if (pathPart === '/pool' && q !== -1) return target === LEGACY_DAYS_READ ? 'allowed' : 'managed-refused';
   const rule = ROUTES.find((r) => r.path.test(pathPart));
   // The same route with an id outside its shape (an operator-typed episode id, say) is refused, never bearer.
   if (!rule) return ROUTES.some((r) => r.family?.test(pathPart)) ? 'managed-refused' : 'unmanaged';

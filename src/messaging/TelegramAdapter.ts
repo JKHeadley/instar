@@ -710,6 +710,9 @@ export type TelegramInboundMediaHook = (info: TelegramInboundMedia) => Promise<v
 
 /** docs/specs/topic-name-replication.md: the adapter's publish seam (see setTopicNameReplicationHook). */
 export type TopicNameReplicationHook = (topicId: number, name: string, source: 'rename' | 'fill', evidence: { atMs?: number; api?: boolean; seq?: number }) => string | null;
+/** Names the agent gave to conversations that had none (`holds`: the held name is such a one). */
+export interface TopicNameStandIn { fill(topicId: number, name: string): TopicNameFillResult; holds(topicId: number): boolean }
+export type TopicNameFillResult = 'filled' | 'named' | 'refused' | 'unsaved';
 
 export const TELEGRAM_RETRIED_HOLD_REASONS: readonly string[] = Object.freeze([
   'all-durable-recording-sinks-unavailable', 'execution-admission-unavailable', 'destination-not-authorized', 'lease-not-held',
@@ -1496,9 +1499,17 @@ export class TelegramAdapter implements MessagingAdapter {
    */
   private topicNameReplicationHook: TopicNameReplicationHook | null = null;
 
-  setTopicNameReplicationHook(fn: TopicNameReplicationHook | null, authority?: ((topicId: number) => string | null) | null): void {
+  setTopicNameReplicationHook(fn: TopicNameReplicationHook | null, authority?: ((topicId: number) => string | null) | null, standIn?: TopicNameStandIn | null): void {
     this.topicNameReplicationHook = fn;
     this.topicNameAuthority = authority ?? null;
+    this.topicNameStandIn = standIn ?? null;
+  }
+
+  private topicNameStandIn: TopicNameStandIn | null = null;
+
+  /** Name a conversation that has no name. Telegram is not asked; 'unavailable' where names are not shared between machines. */
+  fillTopicName(topicId: number, name: string): TopicNameFillResult | 'unavailable' {
+    return this.topicNameStandIn?.fill(topicId, name) ?? 'unavailable';
   }
 
   /** The replicated winner's name for a topic, consulted when a session bind supplies a name. */
@@ -4139,14 +4150,14 @@ export class TelegramAdapter implements MessagingAdapter {
    * service message, or the creation message a topic message replies to).
    * Used by the poller here and by the lifeline forward on agents whose
    * lifeline owns polling, where the server never sees those service messages.
-   * A known name is replaced only by a rename.
+   * A known name is replaced only by a rename; one the agent filled in, by any name from Telegram.
    */
   captureTopicName(numericTopicId: number, detectedName: string, isEditEvent: boolean, eventAtMs?: number, eventSeq?: number): void {
     const seq = typeof eventSeq === 'number' && Number.isSafeInteger(eventSeq) && eventSeq >= 0 ? eventSeq : undefined;
     const name = String(detectedName).trim().slice(0, 128); // bounded-input-reviewed: display-name cap (Telegram allows 128), not a model prompt
     if (!name || !Number.isSafeInteger(numericTopicId)) return;
     const currentName = this.topicToName.get(numericTopicId);
-    if (!currentName || /^topic-\d+$/.test(currentName) || isEditEvent) {
+    if (!currentName || /^topic-\d+$/.test(currentName) || isEditEvent || this.topicNameStandIn?.holds(numericTopicId)) {
       if (currentName === name) {
         // A rename notice naming what is already shown still orders against renames other machines hold
         // (renames A, B, A delivered out of order); a creation name adds nothing.
@@ -4206,7 +4217,7 @@ export class TelegramAdapter implements MessagingAdapter {
       const name = m?.reply_to_message?.forum_topic_created?.name;
       if (!m || m.is_topic_message !== true || typeof name !== 'string' || typeof m.message_thread_id !== 'number') return;
       const topicId = inboundTopicId(m.chat?.id ?? this.config.chatId, m.message_thread_id, this.topicSpace());
-      if (typeof topicId === 'number' && !this.getTopicName(topicId)) this.captureTopicName(topicId, name, false);
+      if (typeof topicId === 'number' && (!this.getTopicName(topicId) || this.topicNameStandIn?.holds(topicId))) this.captureTopicName(topicId, name, false);
     } catch (err) {
       // @silent-fallback-ok: a display name is optional; the send itself already succeeded
       console.warn('[telegram] could not read the topic name from a sent message:', err instanceof Error ? err.message : err);

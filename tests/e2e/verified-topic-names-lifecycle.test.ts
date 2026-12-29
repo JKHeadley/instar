@@ -8,6 +8,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../src/server/routes.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { wireTelegramTopicNames } from '../../src/messaging/TelegramTopicNameReplicationWiring.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('verified topic names on the live HTTP path', () => {
@@ -71,6 +72,46 @@ describe('verified topic names on the live HTTP path', () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
       await telegram.stop();
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/verified-topic-names-lifecycle.test.ts:cleanup' });
+    }
+  });
+
+  it('serves a name filled in for an unnamed conversation, also after a restart, until the real one is learned', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-filled-topic-e2e-'));
+    const boot = async () => {
+      const telegram = new TelegramAdapter({ token: 'test-token', chatId: '-100123' }, dir);
+      wireTelegramTopicNames({ stateDir: dir, chat: '-100123', adapter: telegram, emitter: null, peerStreams: null, ownMachineId: 'm_here', report: () => {}, setTimer: () => ({}) });
+      const app = express();
+      app.use(express.json());
+      app.use(createRoutes({
+        config: { authToken: 'fixture-auth', stateDir: dir, port: 0, sessions: { maxSessions: 5 } },
+        telegram, state: { listSessions: () => [] }, sessionManager: { getCachedRunningSessions: () => ({ sessions: [] }) },
+        messagingToneGate: null, outboundDedupGate: null, topicIntentArcCheck: null, topicMemory: null,
+      } as never));
+      const server = await new Promise<http.Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/telegram/topics`;
+      const headers = { Authorization: 'Bearer fixture-auth', 'Content-Type': 'application/json' };
+      return {
+        telegram,
+        names: async () => (await (await fetch(`${url}?scope=pool`, { headers })).json() as { topics: Array<{ topicName: string }> }).topics.map(t => t.topicName),
+        fill: async (name: string) => (await fetch(`${url}/77`, { method: 'PATCH', headers, body: JSON.stringify({ name, onlyIfUnnamed: true }) })).status,
+        stop: async () => { await new Promise<void>(resolve => server.close(() => resolve())); await telegram.stop(); },
+      };
+    };
+    let live = await boot();
+    try {
+      live.telegram.registerTopicSession(77, 'echo-topic', 'topic-77');
+      expect(await live.names()).toEqual([]); // the whole list is read first: it says which conversations have no name
+      expect(await live.fill('Plants and tools')).toBe(200);
+      expect(await live.names()).toEqual(['Plants and tools']);
+      await live.stop();
+      live = await boot();
+      expect(await live.names()).toEqual(['Plants and tools']);
+      live.telegram.captureTopicName(77, 'Garden plans', false);
+      expect(await live.names()).toEqual(['Garden plans']);
+      expect(await live.fill('Plants and tools')).toBe(409);
+    } finally {
+      await live.stop();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/verified-topic-names-lifecycle.test.ts:filled' });
     }
   });
 
