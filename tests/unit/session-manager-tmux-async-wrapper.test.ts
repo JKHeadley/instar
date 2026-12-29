@@ -144,6 +144,21 @@ describe('SessionManager tmux async wrapper — tri-state (§A)', () => {
     expect(out.state).toBe('definitely-absent');
   });
 
+  it.each([
+    // The server is up and its last session is gone.
+    ['no current target\n', 'definitely-absent'],
+    ['error connecting to /tmp/fixture/default (No such file or directory)\n', 'definitely-absent'],
+    // The words inside another answer, and a server that cannot be reached, prove nothing.
+    ['warning: no current target\n', 'indeterminate'],
+    ['unknown option: no current target\n', 'indeterminate'],
+    ['error connecting to /tmp/fixture/default (Permission denied)\n', 'indeterminate'],
+    ['error connecting to /tmp/fixture/default (Connection refused)\n', 'indeterminate'],
+  ])('reads the answer %j as %s', async (stderr, expected) => {
+    script = { handler: () => ({ rejectWith: Object.assign(new Error(`Command failed: tmux has-session\n${stderr}`), { code: 1, stderr }) }) };
+    const out = (await asFunnel(manager).tmuxExecAsync(['has-session'])) as { state: string };
+    expect(out.state).toBe(expected);
+  });
+
   it('maps a TIMEOUT (SIGKILL/killed) to indeterminate — NEVER definitely-absent', async () => {
     script = { handler: () => ({ rejectWith: timeoutErr() }) };
     const out = (await asFunnel(manager).tmuxExecAsync(['has-session'])) as { state: string };
