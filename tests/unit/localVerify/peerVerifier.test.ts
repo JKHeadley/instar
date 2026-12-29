@@ -12,7 +12,7 @@ import { PairCredit } from '../../../src/localVerify/pairCredit.js';
 import * as smallPeerMemory from '../../../src/localVerify/smallPeerMemory.js';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
 import { computePolicyHash } from '../../../src/localVerify/policy.js';
@@ -734,7 +734,9 @@ describe('coordinator — a second lane beside the preferred peer', () => {
   });
 
   describe('tested on borrowed machines', () => {
-    const program = '/tools/outside.mjs';
+    const program = path.join(os.tmpdir(), `outside-${process.pid}.mjs`);
+    beforeEach(() => fs.writeFileSync(program, '')); // it is there while a server is
+    afterAll(() => fs.rmSync(program, { force: true }));
     const note = { run: 'run-7', files: 3, home: 2, again: 0 };
     const back = (reason: 'outside-red' | 'outside-incomplete'): VerifyRunResult => ({ kind: 'requeue', reason, overlaps: [] });
     /** The setting is on: one other waiting change is enough then. */
@@ -761,6 +763,43 @@ describe('coordinator — a second lane beside the preferred peer', () => {
         expect(c.events('merge-handoff-landing-apart').map((e) => [e.pr, e.survives])).toContainEqual([2, true]);
         // The two were never tested together, and an outside run does not count as the one that did.
         expect((c.svc as unknown as { trust(): { openSurvivors?: number[] } }).trust().openSurvivors).toEqual([2]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('without its program every change goes to the first machine at once, nothing is paused, and with it the lane works at the next look', async () => {
+      fs.rmSync(program);
+      const c = await outside({ prs: [1, 2, 3, 4] });
+      try {
+        expect([c.peerRuns(), c.local()]).toEqual([[1], []]);
+        await c.peerDone(0);
+        expect([c.peerRuns(), c.local(), c.landed]).toEqual([[1, 2], [], [1]]);
+        expect(c.events('second-lane-idle').at(-1)).toMatchObject({ reason: 'no-outside-program' });
+        fs.writeFileSync(program, '');
+        await c.settle();
+        expect(c.local()).toEqual([3]);
+        expect(c.events('outside-paused')).toEqual([]);
+        fs.rmSync(program); // taken away during a run: that run still counts
+        await c.localEnds({ outside: note });
+        await c.peerDone(1);
+        expect(c.landed).toEqual([1, 2, 3]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('a program left behind without its server costs two changes at most until it is put there anew', async () => {
+      const c = await outside({ prs: [1, 2, 3, 4, 5, 6, 7] });
+      const pauses = () => c.events('outside-paused').map((e) => Math.round((Number(e.untilMs) - Date.parse(String(e.ts))) / 3_600_000));
+      try {
+        await c.finish(0, back('outside-incomplete'));
+        await c.settle();
+        c.advance(61 * 60_000);
+        await c.settle();
+        expect(c.spawned).toHaveLength(2);
+        await c.finish(1, back('outside-incomplete'));
+        await c.settle();
+        expect(pauses()).toEqual([1, 24]);
+        fs.utimesSync(program, new Date(), new Date(Date.now() + 5_000)); // the next server
+        await c.settle();
+        expect(c.spawned).toHaveLength(3);
       } finally { c.svc.shutdown(); }
     });
 
