@@ -112,6 +112,30 @@ describe('durable browser send recovery decisions', () => {
     expect(f.requests).toHaveLength(0);
     expect(f.current().holdCode).toBe('identity');
   });
+  it('retries a gateway 404 with the same saved chat, bytes and request ID after reopening', async () => {
+    const first = fixture({ response: { ok: false, status: 404, data: null } });
+    await first.runner.process(first.entry());
+    expect(first.current()).toMatchObject({ phase: 'submitted', requestId: id, finalBody: raw });
+    expect(first.store.finishAttempt.mock.calls[0][4].nextEligibleAt).toBeGreaterThan(0);
+    expect(first.runner.timers.has(id)).toBe(true);
+    const reopened = fixture({ entry: first.entry() });
+    expect(await reopened.runner.process(reopened.entry())).toBe(true);
+    expect(reopened.requests).toHaveLength(1);
+    expect(reopened.requests[0].url).toBe(path);
+    expect(new TextDecoder().decode(reopened.requests[0].opts.bytes)).toBe(raw);
+    expect(reopened.current()).toBeNull();
+  });
+
+  it('keeps a confirmed missing conversation for review without automatic replay', async () => {
+    const first = fixture({ response: { ok: false, status: 404, data: { error: 'unknown-conversation' } } });
+    await first.runner.process(first.entry());
+    expect(first.current()).toMatchObject({ phase: 'held', holdCode: 'refused', text: 'original text', finalBody: raw });
+    const reopened = fixture({ entry: first.entry() });
+    await reopened.runner.process(reopened.entry());
+    expect(reopened.requests).toHaveLength(0);
+    expect(reopened.current().text).toBe('original text');
+  });
+
   it('honors a long server cooldown and retains the identical uncertain request', async () => {
     const f = fixture({ response: { ok: false, status: 429, data: {}, retryAfterMs: 180_000 } });
     await f.runner.process(f.entry(), true);

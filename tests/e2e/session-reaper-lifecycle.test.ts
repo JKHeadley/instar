@@ -42,6 +42,7 @@ describe('SessionReaper E2E lifecycle', () => {
   let server: AgentServer;
   let app: ReturnType<AgentServer['getApp']>;
   let reaper: SessionReaper;
+  let sampled = 0;
   const AUTH_TOKEN = 'test-e2e-session-reaper';
 
   // Mutable test state the reaper deps read.
@@ -65,6 +66,11 @@ describe('SessionReaper E2E lifecycle', () => {
     const deps: SessionReaperDeps = {
       listRunningSessions: () => sessions,
       captureOutput: () => frame,
+      watchPanes: async (names: string[]) => (name: string) => {
+        if (!names.includes(name)) return undefined;
+        sampled++;
+        return { frame, pid: '101' };
+      },
       observeProcesses: (read) => tableReady ? read() : undefined,
       hasActiveProcesses: () => false,
       frameworkForSession: () => 'claude-code',
@@ -253,6 +259,20 @@ describe('SessionReaper E2E lifecycle', () => {
         expect(terminate).not.toHaveBeenCalled();
         expect(reaping.has('s1')).toBe(false);
       } finally { tableReady = true; }
+    });
+
+    it('uses observations for candidacy and a direct screen before termination', async () => {
+      reset();
+      sampled = 0;
+      now = 1_000_000; await reaper.tick();
+      now = 1_120_000; await reaper.tick();
+      expect(reaping.has('s1')).toBe(true);
+      expect(sampled).toBe(2);
+      frame = IDLE_FRAME + '\nfresh work';
+      now = 1_240_000; await reaper.tick();
+      expect(sampled).toBe(2);
+      expect(terminate).not.toHaveBeenCalled();
+      expect(reaping.has('s1')).toBe(false);
     });
 
     it('ABORTS the reap when the pane changes during the grace window', async () => {

@@ -175,7 +175,7 @@ async function setup(opts: { mediaEnabled?: boolean; owner?: string | null; enfo
   const c = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
   if (!c.ok) throw new Error('setup');
   const code = pairing.confirm.issue(c.device.id, Date.now() + 60_000);
-  const e = { app, dir, svc, dev, gate, realTg, deviceId: c.device.id, ingested, ingestRefusals, textMirrors, mediaMirrors, slackPosts, slackUploads, slackDispatched, channelId, threadId, slackKeyOf, slackKills: () => slackKills };
+  const e = { app, dir, svc, pairing, dev, gate, realTg, deviceId: c.device.id, ingested, ingestRefusals, textMirrors, mediaMirrors, slackPosts, slackUploads, slackDispatched, channelId, threadId, slackKeyOf, slackKills: () => slackKills };
   expect((await signed(e, 'POST', '/mobile/device/confirm', { code })).body.status).toBe('active');
   return e;
 }
@@ -212,6 +212,59 @@ async function upload(e: Env, ref: string, bytes: Buffer, over: Record<string, u
 }
 
 describe('app → Telegram topic with files', () => {
+  async function historyOnly() {
+    const e = await setup();
+    stubBotApi();
+    const scan = vi.spyOn(e.pairing, 'scanInbound');
+    const body = { requestId: rid(), text: 'check the first message' };
+    const send = () => signed(e, 'POST', `/mobile/chat/${TOPIC}`, body);
+    const first = await send();
+    expect(first.status).toBe(200);
+    expect(scan).toHaveBeenCalledWith(body.text);
+    scan.mockClear();
+    e.svc.deps.requests.release(e.deviceId, body.requestId);
+    return { e, scan, send };
+  }
+
+  it('a verified history repeat never scans the text again', async () => {
+    const { e, scan, send } = await historyOnly();
+    const replay = await send();
+    expect(scan).not.toHaveBeenCalled();
+    expect(replay.body.outcome).toBe('deduped');
+    expect(e.ingested).toHaveLength(1);
+  });
+
+  it('a throwing history verifier returns uncertainty without another scan', async () => {
+    const { e, scan, send } = await historyOnly();
+    vi.spyOn(e.svc, 'verify').mockImplementation(() => { throw new Error('fixture verification unavailable'); });
+    const replay = await send();
+    expect(replay.status).toBe(409);
+    expect(replay.body.error).toBe('outcome-unknown');
+    expect(scan).not.toHaveBeenCalled();
+    expect(e.ingested).toHaveLength(1);
+  });
+
+  it('a throwing delivery state lookup returns uncertainty without another scan', async () => {
+    const { e, scan, send } = await historyOnly();
+    vi.spyOn(e.svc.store, 'deliveryState').mockImplementation(() => { throw new Error('fixture state unavailable'); });
+    const replay = await send();
+    expect(replay.status).toBe(409);
+    expect(replay.body.error).toBe('outcome-unknown');
+    expect(scan).not.toHaveBeenCalled();
+    expect(e.ingested).toHaveLength(1);
+  });
+
+  it('an unverified refusal cannot authorize another send or scan', async () => {
+    const { e, scan, send } = await historyOnly();
+    vi.spyOn(e.svc.store, 'deliveryState').mockReturnValue('refused');
+    vi.spyOn(e.svc, 'verify').mockReturnValue('failed');
+    const replay = await send();
+    expect(replay.status).toBe(409);
+    expect(replay.body.error).toBe('outcome-unknown');
+    expect(scan).not.toHaveBeenCalled();
+    expect(e.ingested).toHaveLength(1);
+  });
+
   it('preserves an authenticated media mirror under enforcement while later automation stays quiet', async () => {
     const e = await setup({ enforceQuiet: true }); const seen = stubBotApi();
     const bytes = png(), uploadId = await upload(e, `telegram:${TOPIC}`, bytes);
@@ -332,6 +385,20 @@ describe('app → Telegram topic with files', () => {
     const c = await signed(e, 'POST', `/mobile/chat/${TOPIC}`, { ...body, attachments: [{ uploadId: u2, ...describeFile(other) }] });
     expect(c.status).toBe(409);
     expect(c.body.error).toBe('request-id-reused');
+
+    // Model another holder's view: signed history arrived but the local ID file did not.
+    e.svc.deps.requests.release(e.deviceId, body.requestId);
+    const replay = await signed(e, 'POST', `/mobile/chat/${TOPIC}`, body);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toMatchObject({ outcome: 'deduped', eventId: a.body.eventId });
+    const state = vi.spyOn(e.svc.store, 'deliveryState').mockReturnValue('pending');
+    try {
+      const unresolved = await signed(e, 'POST', `/mobile/chat/${TOPIC}`, body);
+      expect(unresolved.status).toBe(409);
+      expect(unresolved.body.error).toBe('outcome-unknown');
+    } finally { state.mockRestore(); }
+    expect(e.ingested).toHaveLength(1);
+    expect(seen).toHaveLength(1);
   });
 
   it('a retry after an early inbound refusal reuses the saved message and its files, delivered once', async () => {

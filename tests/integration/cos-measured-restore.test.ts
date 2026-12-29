@@ -20,7 +20,7 @@ import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { ReplicatedRecordEmitter } from '../../src/core/ReplicatedRecordEmitter.js';
 import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
-import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildCheckEvent, buildLifecycleEvent, foldBindingState, doneItemCheckRef, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildCheckEvent, buildLifecycleEvent, buildOwnerWordEvent, foldBindingState, doneItemCheckRef, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, type ChiefOfStaffLoopDeps, type EvidenceBundle } from '../../src/core/ChiefOfStaffLoop.js';
 import { telegramNoticeReceipt } from '../../src/core/ChiefOfStaffMeasuredItems.js';
 import { composeProjects } from '../../src/server/workProjectsRoutes.js';
@@ -378,6 +378,60 @@ describe('the owner answers "Yes, close the project" on the project\'s own card'
       expect(sent).toHaveLength(1); expect(sent[0][1].map((x) => x.label)).toEqual(['Done']); expect(sent[0][0]).not.toContain('Not yet');
       expect(await tap('Done')).toEqual({ text: `${GOAL} is closed.`, line: `You said yes: ${GOAL} is closed.` });
       expect(acts(t)).toEqual(['closed']);
+    });
+    const word = (t: T, event: 'owner-word-pause' | 'owner-word-resume' | 'owner-word-reopen') => {
+      t.w.now += HOUR; const at = new Date(t.w.now).toISOString();
+      expect(t.put(`lifecycle:${CK}:${event}:${t.w.now}`, buildOwnerWordEvent(CK, event, foldBindingState(t.union()).get(CK)!.bindingHlc!, 'owner-message', { who: 'owner', at, quote: 'The garden plan, please.', messageRef: 'm1' }, `${event}:${t.w.now}`)).outcome).toBe('emitted');
+    };
+    describe('an old Done, on a project without a card', () => {
+      const alone = async () => {
+        const { t, sent } = await inTelegram([det, own], (x) => { vi.spyOn(x.svc, 'atSoftBudget').mockReturnValue(true); });
+        expect(sent[0][1].map((x) => x.label)).toEqual(['Done']);
+        return { t, sent, done: sent[0][1][0].id };
+      };
+      const press = async (t: T, data: string) => { t.w.now += 60_000; const r = await t.loop.telegramTap(data, { chatId: '-1', messageId: 5 }); return typeof r === 'string' ? r : r.text; };
+      const old = (state: string) => `This is an old question. ${GOAL} is ${state}.`;
+      const closed = (t: T) => foldBindingState(t.union()).get(CK)!.closed;
+      it('does not close a project again that the owner has reopened since', async () => {
+        const { t, done } = await alone();
+        expect(await press(t, done)).toBe(`${GOAL} is closed.`);
+        word(t, 'owner-word-reopen'); expect(closed(t)).toBe(false);
+        expect(await press(t, done)).toBe(old('still open')); expect(closed(t)).toBe(false);
+        expect(await t.loop.ownerTap(`cos:confirm-done:${CK}`, 'owner-tap')).toBe('ok'); expect(await press(t, done)).toBe(old('already closed'));
+      });
+      it('leaves a pause the owner has asked for since, also after they resume; the console still closes', async () => {
+        const { t, done } = await alone(); word(t, 'owner-word-pause');
+        expect(await press(t, done)).toBe(old('paused')); expect(foldBindingState(t.union()).get(CK)!.pausedBy).toBeTruthy();
+        word(t, 'owner-word-resume'); expect(await press(t, done)).toBe(old('still open')); expect(acts(t)).toEqual([]);
+        expect(await t.loop.ownerTap(`cos:confirm-done:${CK}`, 'owner-tap')).toBe('ok'); expect(acts(t)).toEqual(['closed']);
+      });
+      it('a pause that lands while the tap is carried out wins', async () => {
+        const { t, done } = await alone(); t.w.during = () => word(t, 'owner-word-pause');
+        expect(await press(t, done)).toBe(old('paused')); expect(acts(t)).toEqual([]);
+      });
+      it('counts only under the newest message; one from before this rule never counts', async () => {
+        const { t, sent, done } = await alone(); await t.step(); checkIn(t); expect(sent).toHaveLength(2);
+        for (const data of [done, `cos:confirm-done:${CK}`, `cos:confirm-done:${id}`]) expect(await press(t, data)).toBe(old('still open'));
+        expect(acts(t)).toEqual([]);
+        expect(await press(t, sent[1][1][0].id)).toBe(`${GOAL} is closed.`); expect(acts(t)).toEqual(['closed']);
+      });
+      it('does not close a list the owner has confirmed since', async () => {
+        const { t, done } = await alone(); t.w.now += HOUR;
+        expect(t.put(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: GOAL, doneDefinition: [det, own, { ...own, id: 'd', text: 'The gate is painted green' }], checkCadenceHours: 24, linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date(t.w.now).toISOString() } as never)).outcome).toBe('emitted');
+        expect(await press(t, done)).toBe(old('still open')); expect(acts(t)).toEqual([]);
+      });
+      it('does not overrule a later "Not yet" on the card', async () => {
+        const { t, sent } = await alone(); vi.mocked(t.svc.atSoftBudget).mockRestore();
+        await t.step(); checkIn(t); const done = sent.map((x) => x[1][0].id).filter((x) => x.startsWith('cos:confirm-done:')).at(-1)!;
+        expect(answer(t, 'Not yet').ok).toBe(true);
+        expect(await press(t, done)).toBe(old('still open')); expect(acts(t)).toEqual([]);
+      });
+    });
+    it('Done beside "Not yet" closes nothing after a pause or a reopening in the owner\'s own words', async () => {
+      const p = await inTelegram(); word(p.t, 'owner-word-pause'); await p.tap('Done'); expect(acts(p.t)).toEqual([]);
+      word(p.t, 'owner-word-resume'); await p.t.loop.onCardTap(id); expect(acts(p.t)).toEqual([]);
+      const r = await inTelegram(); await r.tap('Done'); expect(acts(r.t)).toEqual(['closed']);
+      word(r.t, 'owner-word-reopen'); await r.tap('Done'); await r.t.loop.onCardTap(id); expect(foldBindingState(r.t.union()).get(CK)!.closed).toBe(false);
     });
     it('a machine that has not received the card or its question keeps the buttons; the tap counts once they are there', async () => {
       const { t, sent, tap } = await inTelegram(); const done = sent[0][1][0].id; const v = t.svc.view(id)!;

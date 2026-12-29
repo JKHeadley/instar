@@ -35,7 +35,7 @@ import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
   buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, isHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
-  type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, noteTriedSince, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
+  type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerDecidedAfter, newestNoteWith, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, noteTriedSince, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   UNREAD_EVIDENCE_HASH, isUnreadCheck, type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
@@ -435,6 +435,8 @@ function noteLimitCount(union: UnionEntry[], key: string, since: string): number
 
 /** Stands on the record of every such message, so that one day has one. */
 const QUESTION_MARK = 'telegram-project-question';
+/** On the record of a question with Done alone: only the newest of them can still close its project. */
+const DONE_ALONE_MARK = 'telegram-done-alone';
 
 /** Telegram takes 4,096 characters; the rest is room for its marks. */
 const QUESTION_MAX = 3900;
@@ -2491,8 +2493,8 @@ export class ChiefOfStaffLoop {
     if (this.lastNoteFallbackAt !== null && now - this.lastNoteFallbackAt < cfg.noteCadenceHours * 3_600_000 - cfg.tickMinutes * 60_000) return; // a note went out but its record was refused: do not resend every tick
     // Written before the send: a send that reports failure may be a message the delivery service holds and delivers later
     // (2026-12-23: one list sent three times). The attempt uses up this cadence, so the same words are never submitted twice.
-    const send = async (words: string, lines: string[], actions: Array<{ label: string; id: string }>): Promise<boolean> => {
-      const nonce = crypto.randomUUID().slice(0, 8), textHash = sha256(words);
+    const send = async (words: string, lines: string[], actions: Array<{ label: string; id: string }>, nonce = crypto.randomUUID().slice(0, 8)): Promise<boolean> => {
+      const textHash = sha256(words);
       this.recordNote('note', lines, now, { nonce, delivered: false, textHash });
       try {
         // The reservation consumes this cadence, even when the line stays in the dashboard.
@@ -2504,7 +2506,7 @@ export class ChiefOfStaffLoop {
       this.recordNote('note', lines, now, { nonce, delivered: true, textHash });
       return true;
     };
-    if (question) await send(question.words, [question.item.text, QUESTION_MARK], question.actions);
+    if (question) await send(question.words, [question.item.text, QUESTION_MARK, ...(question.doneAlone ? [DONE_ALONE_MARK] : [])], question.actions, question.doneAlone);
     if (!text) return;
     // Only asks the note really shows count as asked.
     const hidden = new Set(rest.filter((i) => i.kind === 'needs-you').slice(cfg.noteSectionCap));
@@ -2516,8 +2518,9 @@ export class ChiefOfStaffLoop {
    * At most one "is it finished?" a day, one project per message. The one asked least often goes first, and among those
    * the one with the most passing checks. A project whose card has no such question for Telegram stays on its card.
    * The buttons name the project by its card id: a button holds 64 bytes, and a conversation's key can be longer.
+   * `doneAlone`: without a card, the Done carries the nonce of its message, so that an old one is known (see doneStands).
    */
-  private questionOfTheDay(union: UnionEntry[], items: NoteItem[], now: number, pageUrl: string | null): { item: NoteItem; words: string; actions: Array<{ label: string; id: string }> } | null {
+  private questionOfTheDay(union: UnionEntry[], items: NoteItem[], now: number, pageUrl: string | null): { item: NoteItem; words: string; actions: Array<{ label: string; id: string }>; doneAlone?: string } | null {
     if (noteTriedSince(union, noteItemKey(QUESTION_MARK), new Date(now - 23 * 3_600_000).toISOString())) return null;
     const open = items.flatMap((item) => {
       const c = item.confirm!; const ck = item.ask!.project;
@@ -2526,8 +2529,12 @@ export class ChiefOfStaffLoop {
     }).sort((a, b) => a.asked - b.asked || b.item.confirm!.checksPassed - a.item.confirm!.checksPassed);
     const first = open[0]; if (!first) return null;
     const { item, q } = first; const ck = item.ask!.project;
-    return { item, words: composeProjectQuestion(item.confirm!, q !== 'off', pageUrl), actions: q === 'off' ? [{ label: 'Done', id: Buffer.byteLength(item.action!.id) <= 64 ? item.action!.id : item.action!.id.replace(ck, waitCardId(ck)) }]
-      : [{ label: 'Done', id: `cos:done:${waitCardId(ck)}~${q.ref}` }, { label: COS_NOT_YET, id: `cos:not-yet:${waitCardId(ck)}~${q.ref}` }] };
+    const words = composeProjectQuestion(item.confirm!, q !== 'off', pageUrl);
+    if (q === 'off') {
+      const doneAlone = crypto.randomUUID().slice(0, 8), id = `${item.action!.id}~${doneAlone}`;
+      return { item, words, doneAlone, actions: [{ label: 'Done', id: Buffer.byteLength(id) <= 64 ? id : id.replace(ck, waitCardId(ck)) }] };
+    }
+    return { item, words, actions: [{ label: 'Done', id: `cos:done:${waitCardId(ck)}~${q.ref}` }, { label: COS_NOT_YET, id: `cos:not-yet:${waitCardId(ck)}~${q.ref}` }] };
   }
 
   /** Marks notes that were held and arrived later as delivered, once per Telegram message (see lateDeliveries). */
@@ -2924,9 +2931,16 @@ export class ChiefOfStaffLoop {
     });
     const m = /^cos:(done|not-yet):(.+)~([0-9a-f]{8})$/.exec(named);
     if (!m) {
-      const old = /^cos:confirm-done:(.+?)(?:~[0-9a-f]{6})?$/.exec(named);
+      const old = /^cos:confirm-done:(.+?)(?:~[0-9a-f]{6})?(?:~([0-9a-f]{8}))?$/.exec(named);
       const name = old && this.nameOf(old[1]);
+      const over = () => {
+        const union = this.d.journal.loadUnion(); if (!old || !name || this.doneStands(union, old[1], old[2])) return null;
+        const bs = foldBindingState(union).get(old[1]);
+        return { text: `This is an old question. ${name} is ${bs?.closed ? 'already closed' : bs?.pausedBy ? 'paused' : 'still open'}.`, closed: 'This question is no longer open.', open: (d: string) => d !== data };
+      };
+      const before = over(); if (before) return before;
       const r = await this.ownerTap(named, 'owner-tap', tap);
+      const meanwhile = r === 'ok' ? null : over(); if (meanwhile) return meanwhile;
       // An older message lists several projects: the buttons of the others stay.
       return r === 'ok' && name ? { text: `${name} is closed.`, line: `You said yes: ${name} is closed.`, open: (d) => d !== data } : r;
     }
@@ -2948,6 +2962,18 @@ export class ChiefOfStaffLoop {
     return { text: 'Yes, saved.', later: this.settleCardAnswers(waitCardId(ck)).then(() => this.yesLine(ck, name)) };
   }
 
+  /**
+   * Whether a Done alone under a Telegram message still counts: it is under the newest such message, and the owner has
+   * neither paused, resumed, closed or reopened the project nor said "Not yet" since. One without a nonce is older than that rule.
+   */
+  private doneStands(union: UnionEntry[], ck: string, nonce: string | undefined): boolean {
+    const p = boundProjects(union).find((x) => x.conversationKey === ck); const note = newestNoteWith(union, noteItemKey(DONE_ALONE_MARK));
+    if (!p || p.binding.pausedBy || !note || note.nonce !== nonce) return false;
+    const at = Date.parse(note.at);
+    if ((p.binding.bindingHlc?.physical ?? Infinity) > at) return false; // a list confirmed since was never asked about
+    return !ownerDecidedAfter(union, ck, at) && (this.notYetAt(p) ?? 0) <= at;
+  }
+
   private nameOf(ck: string): string | null {
     // Read from the binding, which a closed project keeps.
     const b = this.safe(() => foldBindingState(this.d.journal.loadUnion()).get(ck)?.binding ?? null, null) as { goal?: unknown; initiativeId?: unknown } | null;
@@ -2967,9 +2993,9 @@ export class ChiefOfStaffLoop {
     this.memo = null; // the tap's writes must be visible to the next read
     const pm = /^cos:([prco]):([a-f0-9]{16})$/.exec(actionId);
     if (pm && by === 'owner-tap') return this.ownerPauseTap(pm[1], pm[2], tap);
-    const m = /^cos:(unpark|confirm-done):(.+?)(?:~([0-9a-f]{6}))?$/.exec(actionId);
+    const m = /^cos:(unpark|confirm-done):(.+?)(?:~([0-9a-f]{6}))?(?:~([0-9a-f]{8}))?$/.exec(actionId);
     if (!m || by !== 'owner-tap') return 'ignored';
-    const [, kind, conversationKey, shown] = m;
+    const [, kind, conversationKey, shown, nonce] = m;
     const union = this.d.journal.loadUnion();
     const bs = foldBindingState(union).get(conversationKey);
     if (!bs?.bindingHlc) return 'ignored';
@@ -2978,7 +3004,9 @@ export class ChiefOfStaffLoop {
     // confirm-done (§1.3/§6): the owner confirms the JUDGMENT items; the deterministic items are re-checked
     // at tap time and must all pass, the lease must be live, and the verified close is recorded as a
     // `done-verified` check-event (owner-confirmed) before the lifecycle close — never a close on a stale checklist.
+    // `tap`: a button under a message. The console's own tap names no message and always means now.
     const r = await this.confirmDoneCore(conversationKey, union, bs, at, (fresh) => {
+      if (tap && !this.doneStands(fresh, conversationKey, nonce)) return 'project-changed';
       const p = boundProjects(fresh).find((x) => x.conversationKey === conversationKey);
       return p ? this.measuredCloseRefusal(p, shown ?? null) : null;
     });

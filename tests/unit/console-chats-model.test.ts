@@ -152,7 +152,10 @@ describe('unfinished sends', () => {
   it('final states: a delivery state, 404, 403, 409; 429/5xx/network are retried', () => {
     expect(m.sendOutcome(200, { deliveryState: 'delivered' })).toMatchObject({ final: true, state: 'delivered' });
     expect(m.sendOutcome(200, { deliveryState: 'pending' }).final).toBe(false);
-    expect(m.sendOutcome(404, {})).toMatchObject({ final: true, state: 'gone' });
+    expect(m.sendOutcome(404, { error: 'unknown-conversation' })).toMatchObject({ final: true, state: 'gone' });
+    for (const data of [null, {}, { error: 'not-found' }, { detail: 'unknown-conversation' }]) {
+      expect(m.sendOutcome(404, data)).toMatchObject({ final: false, state: 'sending' });
+    }
     // Live proof findings: a Telegram send answers `outcome`, and a 503 that names its reason is final.
     expect(m.sendOutcome(200, { ok: true, outcome: 'delivered', eventId: 'op-1', mirrored: true })).toMatchObject({ final: true, state: 'delivered' });
     expect(m.sendOutcome(200, { ok: true, outcome: 'refused' })).toMatchObject({ final: true, state: 'refused' });

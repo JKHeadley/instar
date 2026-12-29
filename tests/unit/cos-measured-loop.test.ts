@@ -365,7 +365,9 @@ describe('test 1: the real unmarked shapes stay protected without any owner tap 
     const snap = await x.l.dashboardSnapshot();
     const rows = snap.projects.map((p: Record<string, unknown>) => ({ conversationKey: p.conversationKey, lastVerdict: p.lastVerdict, waitKind: p.waitKind ?? null }));
     const needs = chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects: snap.projects } }, x.w.now).map((r: Record<string, unknown>) => ({ key: r.key, main: r.main, sub: r.sub, action: r.action, waitKind: r.waitKind ?? null }));
-    return { verdicts, notes: x.notes, actions: x.actions, rows, needs, synced: x.synced.at(-1) ?? null };
+    // Each message marks its own Done, so the marks of two worlds differ.
+    const actions = JSON.parse(JSON.stringify(x.actions).replace(/(cos:confirm-done:[^"]*)~[0-9a-f]{8}"/g, '$1"'));
+    return { verdicts, notes: x.notes, actions, rows, needs, synced: x.synced.at(-1) ?? null };
   };
 
   it('classified personal and then challenged, every project keeps its confirm verdict, card and Needs You row unchanged', async () => {

@@ -523,7 +523,7 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
     const w = world({ bundle: { doneItems: { pr: 'pass' } } }); renew(w, T0 - H);
     bind(w, { doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'ok', kind: 'judgment', text: 'Owner happy' }] });
     await loop(w).tick();
-    expect(checks(w)).toEqual(['waiting-on-user']); expect(w.mirrored).toEqual([]); expect(w.notes.join('\n')).toContain('Is Ship the thing finished?'); expect(w.notes.join('\n')).toContain('“Owner happy”'); expect(w.noteActions[0]).toEqual([{ label: 'Done', id: `cos:confirm-done:${CK}` }]);
+    expect(checks(w)).toEqual(['waiting-on-user']); expect(w.mirrored).toEqual([]); expect(w.notes.join('\n')).toContain('Is Ship the thing finished?'); expect(w.notes.join('\n')).toContain('“Owner happy”'); expect(w.noteActions[0]).toEqual([{ label: 'Done', id: expect.stringMatching(new RegExp(`^cos:confirm-done:${CK}~[0-9a-f]{8}$`)) }]);
   });
   it('claims-done with a failing deterministic item ⇒ redirect; a second refutation ⇒ needs-you', async () => {
     const w = live({ judge: { verdict: 'claims-done', citedIds: ['run'], reason: 'says done' } }); const l = loop(w);
@@ -960,7 +960,7 @@ describe('ChiefOfStaffLoop — the note a person can read (operator report 2026-
     for (const n of w.notes) expect(names.filter((x) => n.includes(x))).toHaveLength(1);
     expect(w.notes[0]).toBe(`Is ${names[3]} finished?\n\nThe last open point:\n“${JUDGMENT[3]}”\nAll 5 automatic checks pass.\n\nDone closes the project. You can reopen it at any time.\n\nDetails: https://cos.example/p?c=telegram%3A4`);
     // No cards here, so there is nowhere to record a "Not yet": the button is not offered.
-    expect(w.noteActions[0]).toEqual([{ label: 'Done', id: 'cos:confirm-done:telegram:4' }]);
+    expect(w.noteActions[0]).toEqual([{ label: 'Done', id: expect.stringMatching(/^cos:confirm-done:telegram:4~[0-9a-f]{8}$/) }]);
   });
   it('at most one question in 24 hours, also when notes go out more often', async () => {
     const w = world({ hour: 8 }); renew(w, T0 - H); fourFinished(w);

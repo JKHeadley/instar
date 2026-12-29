@@ -17,6 +17,7 @@ import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { MobilePairingService, createMobilePairingRouter, deviceAuthenticator, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
+import { MobileChatRequestStore } from '../../src/core/MobileChatRequests.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -34,7 +35,7 @@ afterAll(() => {
 
 interface Spies { routed: Array<{ content: string; metadata: Record<string, unknown>; userId: string }>; logged: Array<Record<string, unknown>>; mirrors: Array<{ text: string; opts: Record<string, unknown> }>; killed: string[]; bound: unknown[] }
 
-function setup(opts: { leaseFreshness?: () => unknown; peerUrl?: string; history?: Array<Record<string, unknown>>; chatEnabled?: boolean; lease?: { held: boolean }; mirrorFails?: boolean; deliverDelayMs?: number; deliverThrows?: boolean; noRouting?: boolean; sentinel?: 'kill'; owner?: 'configured' | 'verified-only' | 'none' } = {}) {
+function setup(opts: { waitMs?: number; anotherChatHolder?: () => boolean; leaseFreshness?: () => unknown; peerUrl?: string; history?: Array<Record<string, unknown>>; chatEnabled?: boolean; lease?: { held: boolean }; mirrorFails?: boolean; deliverDelayMs?: number; deliverThrows?: boolean; noRouting?: boolean; sentinel?: 'kill'; owner?: 'configured' | 'verified-only' | 'none' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mchat-'));
   dirs.push(dir);
   const spies: Spies = { routed: [], logged: [], mirrors: [], killed: [], bound: [] };
@@ -78,8 +79,9 @@ function setup(opts: { leaseFreshness?: () => unknown; peerUrl?: string; history
     (ctx as unknown as Record<string, unknown>).sessionManager = null;
   }
   const lease = opts.lease ?? { held: true };
-  const deps: MobilePairingDeps = { config: config as never, stateDir: dir, holdsLease: () => lease.held, leaseFreshness: opts.leaseFreshness };
+  const deps: MobilePairingDeps = { config: config as never, stateDir: dir, holdsLease: () => lease.held, anotherChatHolder: opts.anotherChatHolder, leaseFreshness: opts.leaseFreshness };
   const svc = new MobilePairingService(deps);
+  if (opts.waitMs !== undefined) svc.useChatRequests(new MobileChatRequestStore(dir, Date.now, opts.waitMs));
   services.push(svc);
   const app = express();
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
@@ -105,6 +107,133 @@ function chat(c: ReturnType<typeof setup>, body: Record<string, unknown>, topic 
 const rid = (t = Date.now()) => `${t}-${crypto.randomUUID()}`;
 
 describe('mobile operator chat', () => {
+  it('waits through a local lapse, joins a repeat, rejects a conflict and delivers once', async () => {
+    const c = setup({ lease: { held: false } });
+    const body = { text: 'Can we discuss this tomorrow?', requestId: rid() };
+    let checks = 0;
+    let entered!: () => void;
+    const firstCheck = new Promise<void>(resolve => { entered = resolve; });
+    vi.spyOn(c.svc, 'holdsLease').mockImplementation(() => { checks++; entered(); return c.lease.held; });
+    const pending = chat(c, body).then(r => r);
+    try {
+      await Promise.race([firstCheck, pending]);
+      expect(checks).toBeGreaterThan(1);
+      const repeat = await chat(c, body);
+      expect(repeat.status).toBe(202);
+      expect(repeat.body).toEqual({ state: 'in-progress' });
+      expect((await chat(c, { ...body, text: 'changed' })).body.error).toBe('request-id-reused');
+      expect(c.spies.routed).toHaveLength(0);
+    } finally { c.lease.held = true; }
+    const settled = await pending;
+    expect(settled.status).toBe(200);
+    c.lease.held = false;
+    expect((await chat(c, body)).body).toEqual(settled.body);
+    expect(c.spies.routed).toHaveLength(1);
+  });
+
+  it('does not deliver after the phone was revoked during the wait', async () => {
+    const c = setup({ lease: { held: false } });
+    let entered!: () => void;
+    const firstCheck = new Promise<void>(resolve => { entered = resolve; });
+    const probe = vi.spyOn(c.svc, 'holdsLease').mockImplementation(() => { entered(); return c.lease.held; });
+    const pending = chat(c, { text: 'yes', requestId: rid() }).then(r => r);
+    try {
+      await Promise.race([firstCheck, pending]);
+      expect(probe.mock.calls.length).toBeGreaterThan(1);
+      c.svc.devices.revoke(c.deviceId);
+    } finally { c.lease.held = true; }
+    expect((await pending).status).toBe(401);
+    expect(c.spies.routed).toHaveLength(0);
+    expect(c.spies.logged).toHaveLength(0);
+  });
+
+  it('a refused stop cancels an older wait before the lead returns', async () => {
+    const c = setup({ lease: { held: false }, sentinel: 'kill' });
+    let entered!: () => void;
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    vi.spyOn(c.svc, 'holdsLease').mockImplementation(() => { entered(); return c.lease.held; });
+    const body = { text: 'Please start the report', requestId: rid() };
+    const pending = chat(c, body).then(r => r);
+    await Promise.race([waiting, pending]);
+    // A refusal of both requests would otherwise look like a successful cancellation.
+    const repeat = await chat(c, body);
+    const stop = await chat(c, { text: 'stop everything', requestId: rid() });
+    c.lease.held = true;
+    const older = await pending;
+    expect(repeat.status).toBe(202);
+    expect(repeat.body).toEqual({ state: 'in-progress' });
+    expect(stop.status).toBe(409);
+    expect(stop.body.error).toBe('not-serving');
+    expect(older.status).toBe(409);
+    expect(older.body.error).toBe('not-serving');
+    expect(c.spies.routed).toHaveLength(0);
+  }, 3_000);
+
+  it('does not hold an exact emergency stop on a non-serving machine', async () => {
+    const c = setup({ lease: { held: false }, sentinel: 'kill' });
+    const result = await chat(c, { text: 'stop everything', requestId: rid() });
+    expect(result.status).toBe(409);
+    expect(result.body.detail).toContain('could not confirm the stop');
+    expect(c.spies.routed).toHaveLength(0);
+  }, 3_000);
+
+  it('does not act when the lead changes again before dispatch', async () => {
+    const c = setup({ lease: { held: false } });
+    const probe = vi.spyOn(c.svc, 'holdsLease').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const result = await chat(c, { text: 'please check this', requestId: rid() });
+    expect(probe.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(result.status).toBe(409);
+    expect(result.body.error).toBe('not-serving');
+    expect(c.spies.logged).toHaveLength(0);
+    expect(c.spies.routed).toHaveLength(0);
+  });
+
+  it('the wait does not extend signature freshness', async () => {
+    const c = setup({ lease: { held: false } });
+    const savedNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => savedNow());
+    let calls = 0;
+    vi.spyOn(c.svc, 'holdsLease').mockImplementation(() => {
+      if (++calls === 1) return false;
+      clock.mockImplementation(() => savedNow() + 5_000);
+      return true;
+    });
+    try {
+      const path = '/mobile/chat/' + TOPIC;
+      const bytes = Buffer.from(JSON.stringify({ text: 'timed message', requestId: rid() }));
+      const stamp = String(savedNow() - 57_000);
+      const signature = c.dev.sign(canonicalString(c.deviceId, HOST, 'POST', path, stamp, bytes));
+      const result = await request(c.app).post(path).set('Content-Type', 'application/json')
+        .set('X-Instar-Device', c.deviceId).set('X-Instar-Device-Time', stamp)
+        .set('X-Instar-Device-Sig', signature).send(bytes.toString());
+      expect(calls).toBeGreaterThan(1);
+      expect(result.status).toBe(409);
+      expect(result.body.error).toBe('not-serving');
+      expect(c.spies.logged).toHaveLength(0);
+      expect(c.spies.routed).toHaveLength(0);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('refuses immediately when another machine already holds a live lease', async () => {
+    const other = vi.fn(() => true);
+    const c = setup({ lease: { held: false }, anotherChatHolder: other });
+    const r = await chat(c, { requestId: rid(), text: 'use the other machine' });
+    expect(other).toHaveBeenCalled();
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe('not-serving');
+    expect(c.spies.routed).toHaveLength(0);
+  }, 3_000);
+
+  it('ends an open wait when another machine takes the lead', async () => {
+    const other = vi.fn(() => true).mockReturnValueOnce(false);
+    const c = setup({ lease: { held: false }, anotherChatHolder: other });
+    const r = await chat(c, { requestId: rid(), text: 'who leads now?' });
+    expect(other.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe('not-serving');
+    expect(c.spies.routed).toHaveLength(0);
+  }, 3_000);
+
   it('mirrors only authenticated admitted human text through the enforcing gate, once, without answering it', async () => {
     const c = setup();
     const gate = new NotificationSelectivityGate(c.dir, 'test-machine', () => ({ enabled: true, dryRun: false }));
@@ -245,7 +374,7 @@ describe('mobile operator chat', () => {
     expect((await chat(c, { text: 'x', requestId: 'nope' })).status).toBe(400);
     expect((await chat(c, { text: 'x', requestId: rid(Date.now() - 25 * 3600_000) })).body.error).toBe('request-id-too-old');
     expect((await chat(setup({ chatEnabled: false }), { text: 'x', requestId: rid() })).status).toBe(503);
-    const off = setup({ lease: { held: false } });
+    const off = setup({ lease: { held: false }, waitMs: 35 });
     const r = await chat(off, { text: 'x', requestId: rid() });
     expect(r.status).toBe(409);
     expect(r.body.error).toBe('not-serving');
@@ -255,7 +384,7 @@ describe('mobile operator chat', () => {
   it('audits the observed lease reason on a new signed refusal without recording private input', async () => {
     const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      const c = setup({ lease: { held: false }, leaseFreshness: () => ({ verdict: 'renewal-lapsed', ttlMs: 60_000, msSinceConfirmedRenewal: 60_100, secret: 'private-extra' }) });
+      const c = setup({ lease: { held: false }, waitMs: 35, leaseFreshness: () => ({ verdict: 'renewal-lapsed', ttlMs: 60_000, msSinceConfirmedRenewal: 60_100, secret: 'private-extra' }) });
       const r = await chat(c, { text: 'private-input', requestId: rid() });
       expect(r.status).toBe(409);
       expect(r.body.error).toBe('not-serving');
@@ -274,7 +403,7 @@ describe('mobile operator chat', () => {
   it('preserves the refusal when diagnostics fail and emits no refusal audit for successful replays', async () => {
     const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      const off = setup({ lease: { held: false }, leaseFreshness: () => { throw new Error('private-diagnostic-error'); } });
+      const off = setup({ lease: { held: false }, waitMs: 35, leaseFreshness: () => { throw new Error('private-diagnostic-error'); } });
       expect((await chat(off, { text: 'private-input', requestId: rid() })).status).toBe(409);
       const lines = () => log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('mobile-chat-not-serving'));
       expect(JSON.parse(lines()[0]).observedLeaseVerdict).toBe('unavailable');
