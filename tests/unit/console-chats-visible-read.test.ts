@@ -13,10 +13,10 @@ const text = (n) => ({ eventId: `e${n}`, messageId: `m${n}`, kind: 'message', ro
 const good = { ok: true, status: 200, data: { results: [{ ok: true }] } };
 const soon = (check) => vi.waitFor(check, { timeout: 10_000 });
 
-async function open(count, startsFocused = true, link = '') {
+async function open(count, startsFocused = true, link = '', visit = {}) {
   vi.resetModules();
   focused = startsFocused; marks = []; answer = () => good;
-  messages = Array.from({ length: count }, (_, i) => text(i + 1));
+  messages = Array.from({ length: count }, (_, i) => visit.rows ? visit.rows[i] : text(i + 1));
   dom = new JSDOM('<!doctype html><body><main></main></body>', { url: `http://localhost/dashboard/console/#/work/chats?c=app%3A${ID}${link}`, pretendToBeVisual: true });
   for (const key of ['window', 'document', 'location', 'history', 'localStorage', 'sessionStorage']) vi.stubGlobal(key, dom.window[key]);
   dom.window.document.hasFocus = () => focused;
@@ -39,8 +39,10 @@ async function open(count, startsFocused = true, link = '') {
     status: async () => ({ ok: true, data: { machineId: 'm1' } }), load: async () => device.record,
     call: async (method, path, opts) => {
       if (path === '/mobile/conversations/read') { marks.push(opts.json.marks[0].id); return answer(); }
-      if (path.startsWith('/mobile/conversations?')) return { ok: true, status: 200, data: { conversations: [{ id: ID, platform: 'app', title: 'Plans' }], nextCursor: null } };
-      if (path.startsWith(`/mobile/chat/app/${ID}/messages`)) return { ok: true, status: 200, data: { messages: [...messages], nextBefore: null } };
+      if (path.startsWith('/mobile/conversations?')) return { ok: true, status: 200, data: { conversations: [{ id: ID, platform: 'app', title: 'Plans', ...(marks.length ? { unreadCount: 0 } : visit.row) }], nextCursor: null } };
+      if (path.startsWith(`/mobile/chat/app/${ID}/messages`)) return { ok: true, status: 200, data: visit.earlier && path.includes('before=')
+        ? { messages: visit.earlier, nextBefore: null }
+        : { messages: [...messages], nextBefore: visit.earlier ? 'prev' : null, partial: visit.partial } };
       return { ok: false, status: 404, data: {} };
     } };
   const module = await import('../../dashboard/console/browser-device.js');
@@ -52,7 +54,7 @@ async function open(count, startsFocused = true, link = '') {
   return { log, button: document.querySelector('.chat-new-messages'),
     scrollTo(value) { log.scrollTop = value; log.dispatchEvent(new dom.window.Event('scroll')); },
     focus() { window.dispatchEvent(new dom.window.Event('focus')); },
-    async arrive() { messages.push(text(messages.length + 1)); const id = `e${messages.length}`; this.focus(); await soon(() => expect(log.querySelector(`[data-id="${id}"]`)).toBeTruthy()); } };
+    async arrive() { messages.push(visit.next ?? text(messages.length + 1)); const id = `e${messages.length}`; this.focus(); await soon(() => expect(log.querySelector(`[data-id="${id}"]`)).toBeTruthy()); } };
 }
 afterEach(() => { page?.dispose(); dom?.window.close(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -185,5 +187,40 @@ describe('What was on the screen is read as before', () => {
     for (let i = 0; i < 3; i++) { chat.scrollTo(100); chat.scrollTo(1000); }
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(marks).toHaveLength(sent);
+  });
+});
+
+describe('The unread divider belongs to one visit', () => {
+  const row = n => ({ eventId: 'e' + n, role: 'agent', at: new Date(1000 * n).toISOString() });
+  const cursor = { unreadCount: 2, readUpTo: { atMs: 1000, id: 'e1' } };
+  const first = () => document.querySelector('.chat-unread-divider')?.nextElementSibling?.dataset.id;
+
+  it('keeps the opening boundary through a read report and arrival and starts a second window clean', async () => {
+    const chat = await open(3, true, '', { rows: [row(1), row(2), row(3)], row: cursor, next: row(4) });
+    await soon(() => expect(marks).toEqual(['e3']));
+    expect(first()).toBe('e2');
+    await chat.arrive();
+    await soon(() => expect(marks).toEqual(['e3', 'e4']));
+    expect(first()).toBe('e2');
+    expect(document.querySelectorAll('.chat-unread-divider')).toHaveLength(1);
+    page.dispose(); dom.window.close();
+    await open(3, true, '', { rows: [row(1), row(2), row(3)], row: { unreadCount: 0 } });
+    await soon(() => expect(marks).toEqual(['e3']));
+    expect(first()).toBeUndefined();
+  });
+
+  it('waits for older history even after the report has cleared the badge', async () => {
+    await open(3, true, '', { rows: [row(3), row(4), row(5)], row: { ...cursor, unreadCount: 4 }, earlier: [row(1), row(2)] });
+    await soon(() => expect(marks).toEqual(['e5']));
+    expect(first()).toBeUndefined();
+    document.querySelector('.chat-earlier').click();
+    await soon(() => expect(first()).toBe('e2'));
+    expect(marks).toEqual(['e5']);
+  });
+
+  it('leaves a partial response unmarked even when its rows span the cursor', async () => {
+    await open(3, true, '', { rows: [row(1), row(2), row(3)], row: cursor, partial: true });
+    await soon(() => expect(marks).toEqual(['e3']));
+    expect(first()).toBeUndefined();
   });
 });

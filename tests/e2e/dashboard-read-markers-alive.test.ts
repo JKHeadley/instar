@@ -135,11 +135,19 @@ describe('dashboard read markers — production wiring', () => {
     // The browser reads the conversation and reports the newest message read (what the page sends).
     const hist = await asBrowser('GET', `/mobile/chat/app/${key}/messages`);
     const newest = (hist.body.messages as Array<{ eventId: string; at: string }>).at(-1)!;
+    const chats = await import('../../dashboard/console/chats-model.js');
+    const opening = chats.listRows((await asBrowser('GET', '/mobile/conversations')).body).find(row => row.key === 'app:' + key);
+    const rows = chats.bubbles('app', hist.body.messages);
+    expect(chats.firstUnreadId(opening?.readUpTo, rows, true)).toBe(newest.eventId);
     const marked = await asBrowser('POST', '/mobile/conversations/read', { marks: [{ ref: `app:${key}`, id: newest.eventId, atMs: Date.parse(newest.at) }] });
     expect(marked.status).toBe(200);
     expect(marked.body.results[0]).toMatchObject({ ok: true, unreadCount: 0 });
 
     // The phone of the same person now sees it read.
     expect(await phoneRow()).toMatchObject({ hasUnread: false, unreadCount: 0 });
+    const reopened = chats.listRows((await asBrowser('GET', '/mobile/conversations')).body).find(row => row.key === 'app:' + key);
+    expect(reopened?.unread).toBe(0);
+    expect(chats.firstUnreadId(reopened?.readUpTo, rows, true)).toBeNull();
+    expect(chats.firstUnreadId(opening?.readUpTo, rows, true)).toBe(newest.eventId);
   });
 });
