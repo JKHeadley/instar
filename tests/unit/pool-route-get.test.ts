@@ -88,6 +88,8 @@ const CALLER_PATHS = [
   // As attribution/peerFanout.ts, orderWiring.ts, quotaPacingRoutes.ts and the app pages build them.
   '/attribution/resolve?scope=local&channel=telegram&conversation=12&message=34&date=2026-12-25',
   '/attribution/find?scope=local&person=Ann&claim=keep+it+simple&date=2026-12-25&topicId=-100123',
+  '/attribution/find?scope=local&person=Ann&claim=x&before=2026-12-25T10%3A00%3A00Z&phrase0=short+and+plain&phrase4=no+frills',
+  '/attribution/find?scope=local&person=Ann&claim=x&automatic=1',
   '/attribution/trace?scope=local&q=keep+it+simple&archives=1',
   '/attribution/trace?scope=local&claim=clm_1',
   '/attribution/trace?scope=local&channel=telegram&conversation=12&message=34&date=2026-12-25',
@@ -183,6 +185,8 @@ const MANAGED_REFUSED: Array<[string, string]> = [
   ['a retention report that would ask on (no recursion)', '/evolution/retention'],
   ['an attribution search that would ask on (no recursion)', '/attribution/find?person=Ann&claim=x'],
   ['an attribution search without its claim', '/attribution/find?scope=local&person=Ann'],
+  ['an attribution search with a sixth rewording', '/attribution/find?scope=local&person=Ann&claim=x&phrase5=y'],
+  ['an attribution search before no real time', '/attribution/find?scope=local&person=Ann&claim=x&before=yesterday'],
   ['one account\'s quota history', '/quota-pacing?account=a1'],
   ['a pooled quota read (no recursion)', '/quota-pacing?scope=pool'],
   ['an account choice for a named machine (no second hop)', '/quota-pacing/account-choice?machine=m_other'],

@@ -18,6 +18,10 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import type { TailscaleExec } from '../../src/core/MobileOwnNames.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
+import { FeatureEvidenceLog, setFeatureEvidenceLog } from '../../src/monitoring/FeatureEvidenceLog.js';
+import { MobileDeviceKeyLedger } from '../../src/core/MobileDeviceKeyLedger.js';
+import { signerKeyHashOf } from '../../src/core/AppRecordSignatures.js';
+import { generateSigningKeyPair, sign as edSign } from '../../src/core/MachineIdentity.js';
 
 const CF = 'echo-e2e.example.dev';
 const TS = 'e2e-studio.tail1234.ts.net';
@@ -58,17 +62,18 @@ function boot(opts: { developmentAgent: boolean }) {
   });
   app = server.getApp() as express.Express;
   servers.push(server);
-  return { server, app, execCalls };
+  return { server, app, execCalls, dir };
 }
 
 afterAll(async () => {
+  setFeatureEvidenceLog(null);
   for (const s of servers) await s.stop();
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-multi-route-alive.test.ts' });
 });
 
 describe('mobile multi-route — production wiring', () => {
   it('a server booted with two own names accepts one device on both', async () => {
-    const { server, app } = boot({ developmentAgent: true });
+    const { server, app, dir } = boot({ developmentAgent: true });
     const mp = server.mobilePairing!;
     expect(mp.ownNames).not.toBeNull();
     const auth = (r: request.Test) => r.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'mmr-e2e');
@@ -105,6 +110,40 @@ describe('mobile multi-route — production wiring', () => {
     const devHealth = await send('GET', '/health', TS);
     expect(devHealth.status).toBe(200);
     expect(devHealth.body.mobileRoutes).toBeUndefined();
+
+    // What a refusal counts as. A browser on the same address, approved through the real activation:
+    const kp = generateSigningKeyPair();
+    const signerKeyHash = signerKeyHashOf(kp.publicKey);
+    mp.keyLedger = new MobileDeviceKeyLedger({
+      stateDir: path.join(dir, '.instar'),
+      signer: { machineId: () => 'm_e2e', signerKeyHash: () => signerKeyHash, sign: (payload) => ({ machineId: 'm_e2e', signerKeyHash, sig: edSign(payload, kp.privateKey) }) },
+      keyLookup: (machineId, hash) => (machineId === 'm_e2e' && hash === signerKeyHash ? { status: 'ok', publicKeyPem: kp.publicKey } : { status: 'unknown' }),
+    });
+    const browser = makeDevice();
+    const made = mp.devices.createPendingBrowser({ browserPublicKey: browser.publicKey, host: CF, deviceName: 'e2e browser', enrollmentId: `${Date.now()}-0b5c2f7e-3a41-4d0e-9a52-6f1f1c0d7e11`, session: 's-e2e', maxBrowsers: 10, maxSetupsPerHour: 10 });
+    if (!made.ok) throw new Error(made.reason);
+    mp.devices.setSetupState(made.device.id, 'awaiting', 'notifying');
+    expect(mp.browser.activate(made.device.id, 'telegram-dm')).toBe('activated');
+
+    const log = new FeatureEvidenceLog({ projectDir: dir, machine: 'm_e2e', instarVersion: '0.0.0' });
+    setFeatureEvidenceLog(log);
+    const get = async (p: string, time: number, deviceId: string, signer: typeof dev) => (await request(app).get(p).set('Host', CF).set('X-Instar-Device', deviceId)
+      .set('X-Instar-Device-Time', String(time)).set('X-Instar-Device-Sig', signer.sign(canonicalString(deviceId, CF, 'GET', p, String(time), undefined)))).status;
+    const at = Date.now() + 1000;
+    expect(await get('/sessions', at, id, dev)).toBe(200);
+    expect(await get('/sessions', at, id, dev)).toBe(401); // a copy of the phone's admitted request
+    expect(await get('/mobile/conversations', at, made.device.id, browser)).not.toBe(401);
+    expect(await get('/mobile/conversations', at, made.device.id, browser)).toBe(401); // perhaps a second real request in the same millisecond
+    expect(await get('/sessions', Date.now() - 120_000, id, dev)).toBe(401); // a wrong clock: really locked out
+    expect(await get('/sessions', at + 1, id, makeDevice())).toBe(401); // a signature that does not fit: unclear
+    const refused = fs.readFileSync(log.filePath, 'utf-8').trim().split('\n').map((l) => JSON.parse(l) as { kind: string; reason: string })
+      .filter((row) => row.reason.startsWith('signature refused')).map((row) => [row.kind, row.reason]);
+    expect(refused).toEqual([
+      ['held', 'signature refused on an own name: replay'],
+      ['error', 'signature refused on an own name: replay'],
+      ['error', 'signature refused on an own name: stale'],
+      ['error', 'signature refused on an own name: bad-signature'],
+    ]);
   });
 
   it('is off on a fleet agent: no own names, /health says so', async () => {

@@ -4,8 +4,9 @@
  * bounded, O(1), reentrancy-safe (sweep surfaces via telegramSender, never report()),
  * liveness-gated (run-once auto-closes, only a genuinely-stuck one escalates).
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
+import { featureEvidence } from '../../src/monitoring/FeatureEvidenceLog.js';
 
 let now = 1_700_000_000_000;
 let sent: Array<{ topic: number; text: string }>;
@@ -108,6 +109,23 @@ describe('DegradationReporter — never-silent lifecycle', () => {
     // sweep that was simply broken.
     expect(sent.length).toBe(1);
     expect(sent[0].text).toContain('heuristic fallback');
+  });
+
+  it('evidence: an escalation is held only while notices are off; with notices on its outcome is unknown, an error', () => {
+    const rows = vi.spyOn(featureEvidence, 'record');
+    const kinds = (notifyUser: boolean) => {
+      const r = setup(true, 1000, 30000, 500, notifyUser);
+      r.openDegradation('StuckGate', 'codex-cli');
+      r.openDegradation('StuckGate', 'codex-cli');
+      now += 1500;
+      rows.mockClear();
+      r.sweepOpenDegradations();
+      return rows.mock.calls.map(([, row]) => [row.kind, row.reason]);
+    };
+    try {
+      expect(kinds(false)).toEqual([['held', 'persistent degradation escalated']]);
+      expect(kinds(true)).toEqual([['error', 'persistent degradation escalated']]);
+    } finally { rows.mockRestore(); }
   });
 
   it('disabled ⇒ every lifecycle call is a no-op', () => {

@@ -42,6 +42,7 @@ const NONE: readonly Shape[] = [{ required: {} }];
 const TYPED = /^[^\u0000-\u001f]{0,200}$/; // a filter passed on as the user typed it, empty included
 const LOCAL = /^local$/;
 const LONG = /^[^\u0000-\u001f]{0,500}$/; // a claim or a search as it was typed
+const UTC_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/;
 const WINDOW_DAYS = /^(?:[7-9]|[1-8]\d|90)$/; // 7..90, as the board route accepts
 
 const INSTANT = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z`;
@@ -124,7 +125,8 @@ const ROUTES: readonly RouteRule[] = [
   { path: /^\/messages\/[a-f0-9-]{36}$/, shapes: [{ required: { part: /^delivery$/ } }] },
   // Who said this: each machine looks in its own records only (scope=local never asks further).
   { path: /^\/attribution\/resolve$/, shapes: [{ required: { scope: LOCAL, channel: TYPED, conversation: TYPED, message: TYPED, date: TYPED } }] },
-  { path: /^\/attribution\/find$/, shapes: [{ required: { scope: LOCAL, person: TYPED, claim: LONG }, optional: { date: TYPED, topicId: /^-?\d{1,20}$/ } }] },
+  { path: /^\/attribution\/find$/, shapes: [{ required: { scope: LOCAL, person: TYPED, claim: LONG }, optional: { date: TYPED, topicId: /^-?\d{1,20}$/, before: UTC_TIME, automatic: /^1$/,
+    phrase0: TYPED, phrase1: TYPED, phrase2: TYPED, phrase3: TYPED, phrase4: TYPED } }] },
   {
     path: /^\/attribution\/trace$/,
     shapes: [{ required: { scope: LOCAL }, optional: { claim: LONG, q: LONG, channel: TYPED, conversation: TYPED, message: TYPED, date: TYPED, archives: /^1$/ } }],

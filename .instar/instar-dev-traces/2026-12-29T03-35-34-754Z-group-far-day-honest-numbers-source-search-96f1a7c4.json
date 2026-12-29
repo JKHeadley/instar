@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-far-day-honest-numbers-source-search",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T03:35:34.754Z",
+  "artifactPath": "upgrades/side-effects/group-far-day-honest-numbers-source-search.md",
+  "artifactSha256": "4942ffb909db5e7a6c0cb3d4769840f2fe518d119adf29c8cb953abd463e1d0b",
+  "coveredFiles": [
+    "src/core/attribution/attributionRuntime.ts",
+    "src/core/attribution/peerFanout.ts",
+    "src/core/attribution/sourceLookup.ts",
+    "src/core/poolRouteGet.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "src/orders/orderModel.ts",
+    "src/server/attributionRoutes.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "src/server/orderRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/attribution-feature-alive.test.ts",
+    "tests/e2e/mobile-multi-route-alive.test.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/attribution-routes.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/attribution/peerFanout.test.ts",
+    "tests/unit/commitment-routes.test.ts",
+    "tests/unit/degradation-never-silent.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more line in an existing answer, two labels in an internal record, and new fields for one permitted question.",
+  "eli16Path": "upgrades/side-effects/far-day-honest-numbers-source-search.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-far-day-honest-numbers-source-search.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "304d367ff33518a5a49a9f238f26a0d63ecdf8efd9c7fff1509f54ddceac48d7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T03:35:35.686Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

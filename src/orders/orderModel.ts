@@ -138,6 +138,15 @@ export function readOrderDueAt(raw: unknown, nowMs: number): { dueAt: string } |
   return { dueAt: new Date(due).toISOString() };
 }
 
+/** Asks nobody and refuses nothing: the one who gave the day reads it in the answer. */
+const FAR_DAY = 'This day is more than 24 hours ahead. If nothing outside holds the work, start now and give an earlier day. If something does, or a person set the day, say so in the text; if that is said already, nothing is needed.';
+
+/** The line for the first of these days, when it is more than 24 hours ahead; nothing otherwise. */
+export function farDay(days: ReadonlyArray<string | null | undefined>, nowMs: number): { farDay?: string } {
+  const first = Math.min(...days.map((d) => (d ? Date.parse(d) : NaN)).filter(Number.isFinite));
+  return Number.isFinite(first) && first - nowMs > 24 * 60 * 60_000 ? { farDay: FAR_DAY } : {};
+}
+
 export function orderExternalKey(orderId: string): string {
   return `${ORDER_EXTERNAL_KEY_PREFIX}${orderId}`;
 }

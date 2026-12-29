@@ -198,6 +198,20 @@ describe('Commitment API routes (enabled)', () => {
       expect(tracker.getAll()).toHaveLength(before);
     });
 
+    it('a promise whose first day is more than 24 hours ahead gets one line, unless what it waits for is named', async () => {
+      const at = (hours: number) => new Date(Date.now() + hours * 60 * 60_000).toISOString();
+      const promise = async (over: object) => {
+        const res = await request(app).post('/commitments').send({ type: 'one-time-action', userRequest: 'Water the made-up garden', agentResponse: 'I will', topicId: 459, beaconEnabled: true, ...over });
+        expect(res.status).toBe(201);
+        return res.body.farDay;
+      };
+      expect(await promise({ softDeadlineAt: at(23) })).toBeUndefined();
+      expect(await promise({ softDeadlineAt: at(25) })).toMatch(/more than 24 hours ahead/);
+      expect(await promise({ nextUpdateDueAt: at(4), hardDeadlineAt: at(200) })).toBeUndefined();
+      expect(await promise({ softDeadlineAt: at(25), blockedOn: 'external' })).toBeUndefined();
+      expect(await promise({ beaconEnabled: false, followThroughOptOutReason: 'A made-up promise without a day.' })).toBeUndefined();
+    });
+
     it('records a config-change commitment', async () => {
       const res = await request(app)
         .post('/commitments')

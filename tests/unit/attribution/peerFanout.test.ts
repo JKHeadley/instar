@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { installPoolRouteGet } from '../../../src/server/poolPeerFetch.js';
 import { MAX_PEERS, MAX_PEER_RESPONSE_BYTES, PeerFanout } from '../../../src/core/attribution/peerFanout.js';
 import type { SourceRef } from '../../../src/core/attribution/marker.js';
 
@@ -75,5 +76,32 @@ describe('PeerFanout', () => {
     const answers = await new PeerFanout({ peers: () => [{ machineId: 'evil', url: 'http://evil.example.com', kind: 'last-known-url' }], authToken: () => 't', fetchImpl: fetchImpl as never }).askResolve(ref);
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(answers[0].answered).toBe(false);
+  });
+});
+
+describe('PeerFanout over the signed way', () => {
+  afterEach(() => installPoolRouteGet(null));
+
+  it('a machine without a token of its own asks signed, and sends nothing directly', async () => {
+    const signed = vi.fn(async () => ({ ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify({ row: null, retainedFrom: '2026-01-01' }) } }));
+    installPoolRouteGet(signed as never);
+    const fetchImpl = vi.fn();
+    for (const token of [undefined, '', 't']) {
+      const answers = await new PeerFanout({ peers: () => [peer('mini')], authToken: () => token, fetchImpl: fetchImpl as never }).askResolve(ref);
+      expect(answers).toMatchObject([{ machine: 'mini', answered: true }]);
+    }
+    expect(signed).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(signed.mock.calls)).not.toMatch(/Bearer|Authorization/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('an older machine that refuses the question counts as not asked, without a direct second try', async () => {
+    const signed = vi.fn(async () => ({ ok: true, status: 200, result: { ok: false, reason: 'path-not-allowed' } }));
+    installPoolRouteGet(signed as never);
+    const fetchImpl = vi.fn();
+    const answers = await new PeerFanout({ peers: () => [peer('old')], authToken: () => 't', fetchImpl: fetchImpl as never }).askResolve(ref);
+    expect(answers).toEqual([{ machine: 'old', answered: false }]);
+    expect(signed).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

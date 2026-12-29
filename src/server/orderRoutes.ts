@@ -15,7 +15,7 @@
  */
 import type { Request, Response, Router } from 'express';
 import { OrderError } from '../orders/OrderStore.js';
-import { handedOverWork, replayOrder, type OrderBlock } from '../orders/orderModel.js';
+import { farDay, handedOverWork, replayOrder, type OrderBlock } from '../orders/orderModel.js';
 import type { OrderService, OrderCaller } from '../orders/OrderService.js';
 import type { FollowThroughTicker } from '../orders/FollowThroughTicker.js';
 
@@ -64,7 +64,7 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
     const svc = gate(res); if (!svc) return;
     try {
       const out = await svc.create(req.body ?? {}, deps.caller(req));
-      res.status(201).json({ ...publicView(out.block), storedOn: out.storedOn, forwarded: out.forwarded });
+      res.status(201).json({ ...publicView(out.block), storedOn: out.storedOn, forwarded: out.forwarded, ...farDay([out.block.dueAt], Date.now()) });
     } catch (err) { fail(res, err); } // @silent-fallback-ok — fail() answers 500 (or the validation status) with the error; an empty body is refused by create()'s validation.
   });
 

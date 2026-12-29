@@ -141,8 +141,12 @@ describe('attribution paper trail: feature alive, dark on the fleet', () => {
     const invalid = await request(dev.server.getApp()).get('/attribution/find').query({ person: 'Mira', claim: 'greenhouse', before: 'yesterday' }).set(auth);
     expect(invalid.status).toBe(400);
     expect(reply.status).toBe(200);
-    expect(reply.body).toMatchObject({ note: 'no-literal-match', suggestions: [], warnings: [expect.stringContaining('own words')] });
+    expect(reply.body).toMatchObject({ note: 'no-literal-match', suggestions: [], warnings: [expect.stringContaining('own words'), 'Nothing found. That does not prove it was never said.'] });
     expect((await request(dev.server.getApp()).get('/attribution/find')).status).toBe(401);
+    // As another machine asks: its own records only, with a rewording.
+    const asked = await request(dev.server.getApp()).get('/attribution/find').query({ scope: 'local', person: 'Mira', claim: 'greenhouse', phrase0: 'seedlings' }).set(auth);
+    expect(asked.status).toBe(200);
+    expect(asked.body).toEqual({ candidates: [] });
   });
 
   it('is alive on a development agent in record mode (200, not 503)', async () => {
