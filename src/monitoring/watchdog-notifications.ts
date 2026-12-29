@@ -6,7 +6,7 @@
  * force-kill — that is the "actual issue" boundary. Messages that do go out
  * are in plain English, no jargon, no raw commands.
  */
-import { EscalationLevel, type InterventionEvent } from './SessionWatchdog.js';
+import { EscalationLevel, SESSION_CLOSED_ACTION, type InterventionEvent } from './SessionWatchdog.js';
 
 /**
  * Returns the user-facing message for an intervention, or `null` when the
@@ -32,10 +32,11 @@ export function formatWatchdogUserMessage(event: InterventionEvent): string | nu
   if (event.level === EscalationLevel.SigKill) {
     return "A task I was running got stuck and wouldn't stop on its own. I had to force it to close. I'm picking back up now.";
   }
-  if (event.level === EscalationLevel.KillSession) {
+  // Only when the session was closed. A session that was kept, or was gone already, is no news for the user.
+  if (event.level === EscalationLevel.KillSession && event.action === SESSION_CLOSED_ACTION) {
     return "A session of mine got stuck and wouldn't respond. I had to close it and start a fresh one. I'll pick back up from where I was.";
   }
-  // Monitoring, Ctrl+C, SIGTERM — routine, silent to the user.
+  // Monitoring, Ctrl+C, SIGTERM, a session that was not closed — routine, silent to the user.
   return null;
 }
 
