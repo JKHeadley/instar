@@ -11,6 +11,8 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
@@ -22,6 +24,7 @@ import { SessionOwnershipRegistry, InMemorySessionOwnershipStore } from '../../s
 import { TopicPlacementPinStore } from '../../src/core/TopicPlacementPinStore.js';
 import type { InstarConfig, MachineIdentity } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import { boundAgentServerBase } from '../helpers/boundAgentServerBase.js';
 
 function identity(machineId: string, name: string): MachineIdentity {
@@ -37,6 +40,7 @@ describe('E2E: pool placement + transfer routes are ALIVE through the real Agent
   let pinStore: TopicPlacementPinStore;
   let ownReg: SessionOwnershipRegistry;
   let base: string;
+  let peer: http.Server;
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pool-alive-e2e-'));
@@ -64,6 +68,10 @@ describe('E2E: pool placement + transfer routes are ALIVE through the real Agent
     ownReg.cas({ type: 'claim', machineId: PEER }, { sessionKey: '500', sender: PEER, nonce: 'c500' });
     pinStore = new TopicPlacementPinStore({ filePath: path.join(dir, 'topic-pins.json') });
 
+    // The other machine refuses a token that is not its own, as every paired machine does.
+    peer = http.createServer((_req, res) => { res.writeHead(403).end('{}'); });
+    await new Promise<void>((r) => peer.listen(0, '127.0.0.1', r));
+
     const config = {
       projectName: 'pool-alive-e2e',
       projectDir: dir,
@@ -81,13 +89,16 @@ describe('E2E: pool placement + transfer routes are ALIVE through the real Agent
       topicPinStore: pinStore,
       meshSelfId: SELF,
       resolveRouterUrl: () => null, // single node acting as holder
+      resolvePeerUrls: () => [{ machineId: PEER, url: `http://127.0.0.1:${(peer.address() as AddressInfo).port}`, kind: 'lan' }],
     });
     await server.start();
     base = boundAgentServerBase(server);
   }, 20000);
 
   afterAll(async () => {
+    installPoolRouteGet(null);
     await server?.stop();
+    await new Promise((r) => peer.close(r));
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/pool-placement-transfer-alive.test.ts' });
   });
 
@@ -123,6 +134,28 @@ describe('E2E: pool placement + transfer routes are ALIVE through the real Agent
     expect(body.ok).toBe(true);
     expect(body.targetMachine).toBe(SELF);
     expect(body.targetNickname).toBe('Mac Mini');
+  });
+
+  it('a topic comes back from another machine without a question about work that is not there', async () => {
+    let sessions: unknown = [{ topic: '503', active: true, paused: false, goal: 'paint the shed', startedAt: null, durationSeconds: null }];
+    installPoolRouteGet(async (_machine, route) => ({ ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify(route === '/autonomous/sessions' ? { sessions } : {}) } }));
+    const back = (topic: number) => fetch(`${base}/pool/transfer`, { method: 'POST', headers: auth, body: JSON.stringify({ topic, to: 'Mac Mini' }) });
+    for (const id of ['503', '504', '505', '506']) {
+      ownReg.cas({ type: 'place', machineId: PEER }, { sessionKey: id, sender: 'ROUTER', nonce: `p${id}` });
+      ownReg.cas({ type: 'claim', machineId: PEER }, { sessionKey: id, sender: PEER, nonce: `c${id}` });
+    }
+    const busy = await back(503);
+    expect(busy.status).toBe(409);
+    expect((await busy.json()).prompt).toContain('paint the shed');
+    // A number that was cleaned on its way, and an answer without a list, say nothing: the person is asked.
+    for (const [topic, answer] of [[505, [{ topic: '5[redacted]', active: true, paused: false }]], [506, undefined]] as const) {
+      sessions = answer;
+      const unclear = await back(topic);
+      expect(unclear.status).toBe(409);
+      expect((await unclear.json()).detail).toBe('run-state-unknown');
+    }
+    sessions = [];
+    expect((await back(504)).status).toBe(200);
   });
 
   it('routes sit behind auth (401/403 without a Bearer token) — proves the real middleware stack', async () => {

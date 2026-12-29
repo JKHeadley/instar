@@ -334,7 +334,7 @@ import { mobileOwnerDeviceAdmission } from './mobileOwnerDeviceAdmission.js';
 import { createMobileMediaRouter } from './mobileMediaRoutes.js';
 import { findRemoteSession, createMobileSessionRouter } from './mobileSessionRoutes.js';
 import { createMobileSessionTerminalRouter, peerRowsMatch, PEER_LOOKUP_MAX, PEER_LOOKUP_TIMEOUT_MS, type PeerLookup } from './mobileSessionTerminalRoutes.js';
-import { poolPeerFetch, signedPoolRouteGet } from './poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch, signedPoolRouteGet } from './poolPeerFetch.js';
 import { AttributionRuntime, type AttributionConfig } from '../core/attribution/attributionRuntime.js';
 import { AppConversationService, VOICE_TRANSCRIBE_PROVIDER_TIMEOUT_MS } from '../core/AppConversationService.js';
 import { transcribeAudioFileDetailed, configuredVoiceProvider, describeVoiceTranscription } from '../core/VoiceTranscription.js';
@@ -1845,7 +1845,7 @@ export class AgentServer {
     /** WS1.2 sender leg: order the topic's owner (local or remote) to drain for a transfer. */
     sendDrain?: (ownerMachineId: string, sessionKey: string, target: string, ownershipEpoch: number) => Promise<{ ok: boolean; status?: string; reason?: string; noHandler?: boolean; runSuspended?: boolean; claimLanded?: boolean }>;
     /** WS1.4 consent preflight against the machine that owns the run registry. */
-    autonomousRunOnMachine?: (machineId: string, topic: string) => Promise<{ goal: string | null; remainingMinutes: number | null; runKey?: string | null } | null>;
+    autonomousRunOnMachine?: import('../core/ownerRun.js').OwnerRunProbe;
     /** Kick the working-set carrier on the machine that just acquired a topic. */
     kickWorkingSetOnMachine?: (machineId: string, topic: number | string) => void;
     /** Unroutable-owner release: the recorded owner can never be routed to (revoked / unregistered + silent). */
@@ -6937,21 +6937,25 @@ export class AgentServer {
 
     // Routes
     const autonomousRunOnMachine = options.autonomousRunOnMachine ?? (options.resolvePeerUrls
-      ? async (machineId: string, topic: string) => {
+      ? async (machineId: string, topic: string, timeoutMs = 5_000) => {
           const peer = options.resolvePeerUrls!().find((p) => p.machineId === machineId);
-          if (!peer) throw new Error('no-peer-url');
+          if (!peer || !peerReadAllowed(peer, '/autonomous/sessions')) throw new Error('no-peer-url');
           const authToken = process.env.INSTAR_AUTH_TOKEN || options.config.authToken || '';
-          const response = await fetch(`${peer.url}/autonomous/sessions`, {
+          // Each machine has its own token, so this goes signed between paired machines (poolRouteGet.ts).
+          const response = await poolPeerFetch(options.recordRopeResult, peer, '/autonomous/sessions', {
             headers: { Authorization: `Bearer ${authToken}` },
-            signal: AbortSignal.timeout(5_000),
+            signal: AbortSignal.timeout(timeoutMs),
           });
           if (!response.ok) throw new Error(`owner-run-probe-${response.status}`);
           const body = await response.json() as { sessions?: Array<{ topic?: string; active?: boolean; paused?: boolean; goal?: string | null; startedAt?: string | null; durationSeconds?: number | null }> };
-          const job = body.sessions?.find((j) => String(j.topic) === topic && j.active === true && j.paused !== true);
+          if (!Array.isArray(body.sessions)) throw new Error('owner-run-probe-no-list');
+          const running = body.sessions.filter((j) => j.active === true && j.paused !== true);
+          const job = running.find((j) => String(j.topic) === topic);
+          // The signed answer is cleaned of secrets on its way, also inside a number: such a row could be this conversation's.
+          if (!job && running.some((j) => String(j.topic).includes('[redacted]'))) throw new Error('owner-run-probe-unreadable-topic');
           if (!job) return null;
-          const remainingMinutes = job.startedAt && job.durationSeconds != null
-            ? Math.max(0, Math.round((Date.parse(job.startedAt) + job.durationSeconds * 1000 - Date.now()) / 60_000))
-            : null;
+          const endMs = job.startedAt && job.durationSeconds != null ? Date.parse(job.startedAt) + job.durationSeconds * 1000 : NaN;
+          const remainingMinutes = Number.isFinite(endMs) ? Math.max(0, Math.round((endMs - Date.now()) / 60_000)) : null;
           return { goal: job.goal ?? null, remainingMinutes, runKey: job.startedAt ?? null };
         }
       : null);

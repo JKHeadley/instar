@@ -452,6 +452,7 @@ import { joinTelegramHistory, withTelegramMediaForDevice } from './mobileConvers
 import { SLACK_CHANNEL_ID_RE, SLACK_THREAD_TS_RE } from '../core/conversationIdentity.js';
 import { PROPOSABLE_FLOOR_ACTIONS, renderAuthorizationCard, hashProposal } from '../core/AuthorizationRequestStore.js';
 import type { AuthorizationRequestStore, AuthorizationRequest } from '../core/AuthorizationRequestStore.js';
+import { ownerRunOrUnknown, RUN_UNKNOWN, type OwnerRun, type OwnerRunProbe } from '../core/ownerRun.js';
 import { planTransferByNickname } from '../core/TransferByNickname.js';
 import type { JobScheduler } from '../scheduler/JobScheduler.js';
 import { averageMeasuredJobSuccessRates } from '../scheduler/JobRunHistory.js';
@@ -2604,7 +2605,7 @@ export interface RouteContext {
   sendDrain?: ((ownerMachineId: string, sessionKey: string, target: string, ownershipEpoch: number) => Promise<{ ok: boolean; status?: string; reason?: string; noHandler?: boolean; runSuspended?: boolean; claimLanded?: boolean }>) | null;
   /** WS1.4 cross-machine consent preflight: ask the current owner whether this
    *  topic has a live autonomous run before the holder authorizes a move. */
-  autonomousRunOnMachine?: ((machineId: string, topic: string) => Promise<{ goal: string | null; remainingMinutes: number | null; runKey?: string | null } | null>) | null;
+  autonomousRunOnMachine?: OwnerRunProbe | null;
   /** Working-set acquire kick for an explicit transfer target. */
   kickWorkingSetOnMachine?: ((machineId: string, topic: number | string) => void) | null;
   /** Unroutable-owner release (docs/specs/unroutable-owner-release.md §4): true when the
@@ -31767,19 +31768,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // suspends real work without confirmation.
     const ownershipBeforePlan = ctx.sessionOwnershipRegistry.read(topicId);
     const ownerBeforePlan = ownershipBeforePlan?.ownerMachineId ?? null;
-    let ownerAutonomousRun: { goal: string | null; remainingMinutes: number | null; runKey?: string | null } | null = null;
+    let ownerAutonomousRun: OwnerRun | null = null;
     if (ownerBeforePlan && ownerBeforePlan !== self) {
-      if (!ctx.autonomousRunOnMachine) {
-        ownerAutonomousRun = { goal: 'owner run state could not be verified', remainingMinutes: null, runKey: 'unverified' };
-      } else {
-        try {
-          ownerAutonomousRun = await ctx.autonomousRunOnMachine(ownerBeforePlan, topicId);
-        } catch {
-          // Fail closed: an unreachable owner cannot prove that moving it will not
-          // suspend a live run. The confirmation remains explicit and retryable.
-          ownerAutonomousRun = { goal: 'owner run state could not be verified', remainingMinutes: null, runKey: 'unverified' };
-        }
-      }
+      // An owner that gives no answer cannot prove that moving it will not suspend a live run:
+      // the person is asked, and told just that. The confirmation remains explicit and retryable.
+      const probe = ctx.autonomousRunOnMachine;
+      ownerAutonomousRun = probe ? await ownerRunOrUnknown((ms) => probe(ownerBeforePlan, topicId, ms)) : RUN_UNKNOWN;
       const ownershipAfterProbe = ctx.sessionOwnershipRegistry.read(topicId);
       if (
         ownershipAfterProbe?.ownerMachineId !== ownershipBeforePlan?.ownerMachineId ||
@@ -31801,7 +31795,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // (When the target IS the owner the planner answers noop before it reads the
     // run; this guard keeps the selection honest if that order ever changes.)
     const ownerRunIsOnTarget = ownerBeforePlan != null && requestedTarget === ownerBeforePlan;
-    const runOnLeavingMachine = (): { goal: string | null; remainingMinutes: number | null; runKey: string | null } | null =>
+    const runOnLeavingMachine = (): OwnerRun | null =>
       localRunIsOnTarget ? null : liveAutonomousRun(topicId);
     const selectedAutonomousRun = runOnLeavingMachine() ?? (ownerRunIsOnTarget ? null : ownerAutonomousRun);
     const plan = planTransferByNickname(

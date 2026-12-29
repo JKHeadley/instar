@@ -72,6 +72,7 @@ const CALLER_PATHS = [
   '/judgment-provenance?limit=1000&sinceHours=24',
   '/threadline/pairing',
   '/standdown',
+  '/autonomous/sessions',
   '/completion-claim/audit?limit=100&projection=pool',
   '/sessions/reaper',
   '/sessions/reap-log?limit=200&includePage=1',
