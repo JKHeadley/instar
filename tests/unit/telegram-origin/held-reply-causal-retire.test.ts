@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
-  classifyHolderReceipt, forwardExpiryArm, lateMarkDue, recoverForwardedHold, expiredForwardWording, handBackItem, HOLD_REASON_LEASE_NOT_HELD,
+  classifyHolderReceipt, forwardExpiryArm, lateMarkDue, recoverForwardedHold, handBackItem, HOLD_REASON_LEASE_NOT_HELD,
 } from '../../../src/messaging/telegram-origin/OriginForwardToHolder.js';
 import type { ForwardLeaseView, HeldForwardDetail, HolderReceiptAnswer, HolderSubmitResult } from '../../../src/messaging/telegram-origin/OriginForwardToHolder.js';
 import type { OriginPreparedBotOperation } from '../../../src/messaging/telegram-origin/TelegramOriginService.js';
@@ -94,8 +94,8 @@ describe('forwardExpiryArm — which line an expired held forward gets', () => {
     expect(forwardExpiryArm(row(detail as Partial<HeldForwardDetail>))).toEqual(arm);
   });
   it('the hub item wording agrees with the arm', () => {
-    expect(expiredForwardWording(row({ ownerUnstated: { at: 1, attempts: 1, machineId: 'holder' } }))).toContain('may or may not');
-    expect(expiredForwardWording(row({ lastAttempt: 'refused' }))).toContain('could not deliver');
+    expect(handBackItem(row({ ownerUnstated: { at: 1, attempts: 1, machineId: 'holder' } })).title).toContain('may be missing');
+    expect(handBackItem(row({ lastAttempt: 'refused' })).title).toContain('was lost');
   });
 });
 
@@ -296,13 +296,12 @@ describe('a marked reply keeps its line on every successor (second-pass review f
   });
 });
 
-describe('handBackItem — the hub item names the owner verdict\'s cause', () => {
-  it('a verdict row says what happened; any other row keeps the expiry wording and id', () => {
-    const verdict = row({ ownerVerdict: { outcome: 'not-delivered', failure: 'refused', at: 1, machineId: 'holder' } });
-    const item = handBackItem(verdict);
-    expect(item.summary).toContain('was not delivered (Telegram refused it)');
-    expect(item.summary).not.toContain('within');
-    expect(handBackItem(row({ lastAttempt: 'refused' })).summary).toContain('could not deliver');
+describe('handBackItem — the words every lost reply gets', () => {
+  it('a verdict of the sending machine and a passed deadline read the same; the id stays per reply', () => {
+    const item = handBackItem(row({ ownerVerdict: { outcome: 'not-delivered', failure: 'refused', at: 1, machineId: 'holder' } }), true);
+    expect(item.title).toContain('was lost');
+    expect(item.summary).toContain('The session that wrote it knows');
+    expect(handBackItem(row({ lastAttempt: 'refused' }), true)).toEqual(item);
     expect(item.id).toBe(handBackItem(row({})).id);
   });
 });

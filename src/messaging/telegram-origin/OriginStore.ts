@@ -54,7 +54,7 @@ function workerInputBytes(input: unknown, maximum: number): number {
   }
   return bytes;
 }
-const READS = new Set(['listHeldOperations', 'listSessionDeliveryExceptions', 'unresolvedHeldOperationCount', 'heldForwardAdmissions', 'getOrigin', 'getChild', 'getOperation', 'getPayload', 'listOrigins', 'lookupOriginEvidence', 'getMetrics', 'diagnostics', 'recoverableAdmissions', 'legacyCandidates', 'undiagnosedOrigins', 'getFederatedMetrics', 'getBrowserRecoveryStates', 'hasOperationEvent', 'listAdvisoryRows', 'wasLeaseHeld', 'overtakenAfterReturn', 'unreportedRetirements', 'getRetirement']);
+const READS = new Set(['listHeldOperations', 'listSessionDeliveryExceptions', 'unresolvedHeldOperationCount', 'heldForwardAdmissions', 'getOrigin', 'getChild', 'getOperation', 'getPayload', 'listOrigins', 'lookupOriginEvidence', 'getMetrics', 'diagnostics', 'recoverableAdmissions', 'legacyCandidates', 'undiagnosedOrigins', 'getFederatedMetrics', 'getBrowserRecoveryStates', 'hasOperationEvent', 'listAdvisoryRows', 'wasLeaseHeld', 'overtakenAfterReturn', 'newerReplyArrived', 'answeredRetirementTopics', 'unreportedRetirements', 'getRetirement']);
 // Request deadlines protect an already-running worker operation. Starting a
 // fresh worker is a different boundary: under host pressure Node can defer the
 // worker bootstrap well beyond an ordinary DB request without the worker being
@@ -315,6 +315,8 @@ export class OriginStore {
   markLeaseHeld(operationId: string): Promise<void> { return this.call('markLeaseHeld', operationId); }
   wasLeaseHeld(operationId: string): Promise<boolean> { return this.call('wasLeaseHeld', operationId); }
   overtakenAfterReturn(operationId: string): Promise<boolean> { return this.call('overtakenAfterReturn', operationId); }
+  newerReplyArrived(operationId: string): Promise<boolean> { return this.call('newerReplyArrived', operationId); }
+  answeredRetirementTopics(): Promise<Array<string | null>> { return this.call('answeredRetirementTopics'); }
   unreportedRetirements(input: { now?: number; limit?: number } = {}): Promise<import('./OriginStoreBackend.js').RetirementRow[]> { return this.call('unreportedRetirements', input); }
   markRetirementReport(input: Parameters<import('./OriginStoreBackend.js').OriginStoreBackend['markRetirementReport']>[0]): Promise<boolean> { return this.call('markRetirementReport', input); }
   getRetirement(operationId: string): Promise<import('./OriginStoreBackend.js').RetirementRow | null> { return this.call('getRetirement', operationId); }

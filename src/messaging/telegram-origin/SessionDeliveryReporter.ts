@@ -1,7 +1,8 @@
 import type { TelegramAdapter } from '../TelegramAdapter.js';
 import type { TelegramOriginRuntimeOptions } from './TelegramOriginRuntime.js';
 import { sessionDeliveryNotice } from './SessionDeliveryNotice.js';
-import { topicRef } from '../shared/topicRef.js';
+import { conversationWords, entryWords, LATE_ENTRY_AFTER_MS, type ReplyTrouble as Trouble } from './ReplyEntryWords.js';
+import { topicNameFor } from '../shared/topicRef.js';
 
 type DeliveryEvent = Parameters<NonNullable<TelegramOriginRuntimeOptions['onSessionDeliveryHeld']>>[0];
 type Attention = Pick<TelegramAdapter, 'getAttentionItem' | 'upsertAttentionItem' | 'clearAttentionCondition'>;
@@ -13,39 +14,61 @@ async function failedWhile<T>(step: string, work: () => Promise<T>): Promise<T> 
   catch (error) { if (error instanceof Error) Reflect.defineProperty(error, Symbol.for('instar.delivery-notice-step'), { value: step }); throw error; }
 }
 
-/** Reconcile durable reply-delivery evidence; live failures retain the notice path. */
+/** What the entry tells the person. */
+function entryFor(entry: DeliveryEvent, topicId: number | null, timeZone?: string): { trouble: Trouble; title: string; summary: string } {
+  const trouble: Trouble = entry.uncertain || entry.state === 'outcome-unknown' ? 'uncertain'
+    : entry.state === 'known-failed' || entry.state === 'expired' || entry.state === 'suppressed' ? 'lost' : 'late';
+  return { trouble, ...entryWords(trouble, { ...conversationWords(topicNameFor(topicId), entry.firstPreparedAt ?? entry.preparedAt, timeZone), told: entry.told }) };
+}
+/** Which of the three an entry told of, also in the words used before. */
+function troubleOf(summary: string): Trouble {
+  return /^(It didn't arrive|A reply did not reach)/.test(summary) ? 'lost' : /^(We can't tell|A reply may have been lost)/.test(summary) ? 'uncertain' : 'late';
+}
+
+/** Tell the person of a reply that did not arrive, unless a newer one did: the live line goes to the conversation, the entry to the list. */
 export async function reportSessionDelivery(entry: DeliveryEvent, topicId: number | null, deps: {
   telegram: Attention; sendNotice: (topicId: number, text: string, logicalSendId: string) => Promise<Response>;
+  newerReplyArrived?: (operationId: string) => Promise<boolean>;
+  timeZone?: string;
 }): Promise<void> {
   const { telegram } = deps;
   const attentionId = `telegram-origin-held-reply:${entry.operationId}`;
+  const known = telegram.getAttentionItem(attentionId);
+  const open = !!known && known.status !== 'DONE' && known.status !== 'WONT_DO';
+  const close = (why: string) => telegram.clearAttentionCondition({ id: attentionId }, why, { reconcile: true });
   if (entry.state === 'accepted') {
-    await failedWhile('clearing the attention item', async () => {
-      if (telegram.getAttentionItem(attentionId)) telegram.clearAttentionCondition({ id: attentionId }, 'Telegram accepted the original reply.', { reconcile: true });
-    });
+    await failedWhile('clearing the attention item', async () => { if (known) close('Telegram accepted the original reply.'); });
     return;
   }
   // A legacy or unknown callback cannot grant conversational notice rights.
   const liveNotice = entry.source === 'live';
-  const copy = sessionDeliveryNotice(entry.state ?? 'held', entry.uncertain);
-  const stateText = `delivery state ${entry.state ?? 'held'}.`;
-  // The scan reads every unresolved reply again for as long as its record is kept. The same finding is not news: recording
-  // it again would rewrite the whole attention list, start the item's ageing anew and reopen one that was closed.
-  const known = liveNotice ? undefined : telegram.getAttentionItem(attentionId);
-  if (known?.summary === copy.summary && known.description?.endsWith(stateText)) return;
-  await failedWhile('saving the attention item', () => telegram.upsertAttentionItem({ id: attentionId,
-    category: 'telegram-origin', priority: 'HIGH', title: 'A reply needs delivery attention',
-    sourceContext: 'telegram-origin-session-hold', summary: copy.summary,
-    description: `Original reply to ${topicRef(topicId)}; ${stateText}`,
-    contextTopicIds: topicId === null ? undefined : [topicId],
-  }, liveNotice ? undefined : { recordOnly: true }));
+  const { trouble, ...words } = entryFor(entry, topicId, deps.timeZone);
+  const young = trouble === 'late' && (liveNotice || Date.now() - (entry.firstPreparedAt ?? entry.preparedAt ?? 0) < LATE_ENTRY_AFTER_MS);
+  if (!young) {
+    // The scan reads every unresolved reply again for as long as its record is kept. The same finding is not news: recording
+    // it again would rewrite the whole attention list, start the item's ageing anew and reopen one that was closed.
+    const same = !!known && troubleOf(known.summary) === trouble;
+    if (!liveNotice) {
+      if (same && !open) return;
+      if (deps.newerReplyArrived && await failedWhile('looking for a newer reply', () => deps.newerReplyArrived!(entry.operationId))) {
+        if (open) await failedWhile('clearing the attention item', async () => { close('A newer reply arrived in the same conversation.'); });
+        return;
+      }
+      if (same) return;
+    }
+    await failedWhile('saving the attention item', () => telegram.upsertAttentionItem({ id: attentionId,
+      category: 'telegram-origin', priority: 'HIGH', ...words, sourceContext: 'telegram-origin-session-hold',
+      contextTopicIds: topicId === null ? undefined : [topicId],
+    }, { recordOnly: true }));
+  }
   // A historical exception is evidence for the dashboard, not a fresh
   // conversational turn. Never turn a scan/restart into one send per reply.
   if (!liveNotice || topicId === null) return;
-  const noticeState = entry.uncertain || entry.state === 'outcome-unknown' ? 'uncertain'
-      : entry.state === 'expired' || entry.state === 'known-failed' ? 'failed' : 'delayed';
-  const response = await failedWhile('sending the notice', () => deps.sendNotice(topicId, copy.topicText, `reply-delivery-notice:${entry.operationId}:${noticeState}`));
+  const noticeState = trouble === 'lost' ? 'failed' : trouble === 'late' ? 'delayed' : trouble;
+  const { topicText } = sessionDeliveryNotice(entry.state ?? 'held', entry.uncertain);
+  const response = await failedWhile('sending the notice', () => deps.sendNotice(topicId, topicText, `reply-delivery-notice:${entry.operationId}:${noticeState}`));
   if (response.status !== 200) await failedWhile(`confirming the notice, HTTP ${response.status}`, async () => { throw new Error(`origin notice not confirmed: HTTP ${response.status}`); });
+  if (!young) await failedWhile('clearing the attention item', async () => { close('The conversation itself says that this reply may be missing.'); });
 }
 
 /** A receipt confirms the original reply, independently of notice delivery. */

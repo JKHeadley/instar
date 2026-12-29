@@ -29,6 +29,7 @@ On November 11 we found that the Conversation Robustness work (running on the Ma
 - The sending machine still checks every reply against its own login.
 - A wrongly sealed reply is refused before anything is sent, so there are no double messages.
 - Machines that already have the login behave exactly as before.
+- A reply that still waits half an hour after it was written is named in the attention list, in plain words. If a newer reply arrived in that conversation, nothing is shown.
 
 It's switched on for my development setup first, and goes to every agent only after the usual rollout review sees it working: at least one real recovered reply, and no losses.
 

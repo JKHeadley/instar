@@ -252,28 +252,23 @@ first; the rest wait one 30-second tick) and for each:
      not sent. Do not send it again unless the operator asks; if you think it is still needed, say so
      in the conversation." The actor is named, so a retirement by another session is visible to the
      author, never silent.
-2. **No live author** (no binding, or the session is not live). One hub-only attention item **per
-   conversation** through the runtime option `raiseRetirementItem` (server:
-   `telegram.upsertAttentionItem`, id `telegram-origin-retired:<topicId>`, refreshed with the count and
-   the ids of every reply retired in that conversation since the server started (merged across
-   passes, at most 200 ids), so a post-outage backlog is one item per conversation, not one per
-   reply). The item follows the attention list's normal lifecycle: the operator dismisses it or the
-   agent resolves it after acting. While it is open, later retirements in that conversation are
-   merged into it; once it is closed (`DONE` / `WONT_DO`), the next retirement starts a fresh list.
-   If any merged reply may already have arrived (a holder-side retirement after an unconfirmed
-   attempt), the title reads "may not have been delivered" and the ask becomes "check the
-   conversation first; if a reply is missing, tell me" — never "was not sent". Mixed causes are
-   worded generically. The merged list lives in server memory; after a restart it is rebuilt from the
-   open item itself (its listed ids, and its "may not have been delivered" title), so neither is
-   dropped. A forwarded successor can never be created for a retired row:
+2. **No live author** (no binding, or the session is not live). When a newer reply has already arrived
+   in the same conversation (a later message with a proof of arrival), the person has the newer answer;
+   when the reply was stopped on purpose, nothing was lost. In both cases the row is marked reported as
+   `record-only` and no entry is made; a newer reply also closes an open one. A live session that did
+   not take the line is asked again in these two cases (the backoff and the 20 tries below). Otherwise
+   one hub-only, record-only attention item **per conversation** through the runtime option
+   `raiseRetirementItem` (server: `telegram.upsertAttentionItem`, id `telegram-origin-retired:<topicId>`),
+   so a post-outage backlog is one item per conversation, not one per reply. It asks for nothing and
+   names no operation id, no route and no reply text (the hub has no per-conversation read check; the
+   text route has one). Title: "An answer in <conversation> wasn't sent" (or "Answers in ... weren't
+   sent"); the summary says in one plain sentence that it had waited too long. A conversation
+   whose name is not known is told by the time the reply was written. If a reply may already have arrived (a holder-side retirement after an unconfirmed attempt),
+   the title reads "may be missing" and never "wasn't sent"; an open item keeps that title when later
+   retirements join it, also after a restart. Once it is closed (`DONE` / `WONT_DO`), the next
+   retirement starts afresh. A forwarded successor can never be created for a retired row:
    `supersedeWithAdmission` already requires the old row to be `held`/`admitted` in its own
-   transaction. Plain words, no
-   route, no reply text (the hub has no per-conversation read check; the text route has one): title
-   "A reply to <topic> was not sent" / "N replies ..."; summary names the cause, says the writing
-   session is no longer running, adds "An earlier attempt may have arrived, so check the
-   conversation first." when uncertain, and ends "If it should still go out, tell me and I will send
-   it." The operator reads the hub item; the agent acts on their word. Operation ids go in the
-   item's description for the agent.
+   transaction. The operation ids stay in the retirement rows, where an agent reads them.
 3. `reported_at` is written only after (1) or (2) succeeded. A failed try backs off (1 minute,
    doubling, at most 1 hour; `report_attempts` counted). After 20 failed tries the row is marked
    `given-up`, counted `retirement-never-handed-back`, and reported once through `DegradationReporter`

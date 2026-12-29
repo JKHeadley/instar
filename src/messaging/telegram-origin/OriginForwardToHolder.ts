@@ -16,7 +16,8 @@ import { OriginSendPolicyRefusal } from './OriginSendPolicy.js';
 import type { OriginSendPolicyDecision } from './OriginSendPolicy.js';
 export type OriginSendPolicyRefusalDecision = Extract<OriginSendPolicyDecision, { ok: false }>;
 import type { HeldOperationRow } from './StoreTypes.js';
-import { topicRef } from '../shared/topicRef.js';
+import { topicNameFor } from '../shared/topicRef.js';
+import { conversationWords, entryWords, type ReplyTrouble } from './ReplyEntryWords.js';
 import { createHash } from 'node:crypto';
 import type { OriginAuditRecord } from './StoreTypes.js';
 import { classifyOperationOutcome, failureCause, suppressionReason } from './OriginOperationOutcome.js';
@@ -1101,49 +1102,43 @@ export class HeldForwardItemCollapser {
   clear(topicId: number): void { this.#held.delete(topicId); this.#since.delete(topicId); }
 }
 
+/** The joint entry for several conversations stands as long as any reply waits, by the last look at them all. */
+export function heldTogetherState(last: { count: number; observedAt: number | null } | undefined): 'active' | 'cleared' | 'unknown' {
+  return !last?.observedAt ? 'unknown' : last.count ? 'active' : 'cleared';
+}
+
 /** One expiry item per expired operation: the store marks each expiry reported
  * once, so a per-operation id never repeats and never folds into an older one. */
 export function heldExpiryItemId(row: Pick<HeldOperationRow, 'operationId' | 'destination'>): string {
   return `telegram-origin-held:${row.destination.topicId ?? 'unknown'}:expired:${row.operationId}`;
 }
 
-/** The attention item for an expired hold. The id stays per operation (each expiry is
- * reported once), but the conditionKey is per TOPIC, so further expiries for that topic
- * land on the same open row (its count goes up) instead of a new row each time
- * (2026-11-02: ~750 open rows, 109 for one topic, rode every pooled attention read). */
-export function heldExpiryItem(row: HeldOperationRow): { id: string; conditionKey: string; category: string; priority: 'HIGH'; title: string; summary: string; sourceContext: string } {
-  const topic = row.destination.topicId ?? 'unknown';
+/** native-conversation-base §3a item 8 — the entry for a reply that ended while it waited for the machine
+ * that sends: the words every lost reply gets (`entryWords`), by its arm. The id stays per operation (each is
+ * reported once), but the conditionKey is per TOPIC, so further ones for that topic land on the same open row
+ * instead of a new row each time (2026-11-02: ~750 open rows, 109 for one topic, rode every pooled attention read). */
+export function handBackItem(row: HeldOperationRow, told = false, timeZone?: string): { id: string; conditionKey: string; category: string; priority: 'HIGH'; title: string; summary: string; sourceContext: string } {
   return {
     id: heldExpiryItemId(row),
-    conditionKey: `telegram-origin-held:${topic}:expired`,
+    conditionKey: `telegram-origin-held:${row.destination.topicId ?? 'unknown'}:expired`,
     category: 'telegram-origin',
     priority: 'HIGH',
-    title: `Held reply to ${topicRef(row.destination.topicId ?? '?')} expired`,
-    summary: expiredForwardWording(row),
+    ...heldWords(row, forwardExpiryArm(row).arm === 'uncertain' ? 'uncertain' : 'lost', told, timeZone),
     sourceContext: 'telegram-origin-forward-to-holder',
   };
 }
-
-/** native-conversation-base §3a item 8 — the hub item for a reply handed back to its
- * author: the held-expiry item's id and per-topic condition, worded by its arm (an owner
- * verdict names its cause instead of claiming the deadline passed). */
-export function handBackItem(row: HeldOperationRow): ReturnType<typeof heldExpiryItem> {
-  const item = heldExpiryItem(row);
-  const arm = forwardExpiryArm(row);
-  const verdict = (row.holdDetail as Partial<HeldForwardDetail> | null)?.ownerVerdict;
-  if (arm.arm === 'definite' && verdict && typeof verdict === 'object') {
-    const topic = row.destination.topicId ?? 'the topic';
-    const cause = arm.cause === 'refused' ? (verdict.refusedBy === 'policy' ? 'the outbound check refused it' : 'Telegram refused it') : arm.cause === 'never-left' ? 'it could not be sent before its attempts ran out' : 'it passed its delivery deadline';
-    return { ...item, title: `Held reply to ${topicRef(topic)} not delivered`, summary: `My reply to ${topicRef(topic)} was not delivered (${cause}). The session that wrote it was told.` };
-  }
-  return item;
+function heldWords(row: Pick<HeldOperationRow, 'destination' | 'preparedAt' | 'firstPreparedAt' | 'producerKind'>, trouble: ReplyTrouble, told: boolean, timeZone?: string): { title: string; summary: string } {
+  return entryWords(trouble, { ...conversationWords(topicNameFor(row.destination.topicId), row.firstPreparedAt ?? row.preparedAt, timeZone), told, automatic: row.producerKind === 'server-automation' });
 }
-
-/** Honest expiry wording (§4.2): a definite non-delivery vs an unknown one. */
-export function expiredForwardWording(row: HeldOperationRow): string {
-  const topic = row.destination.topicId ?? 'the topic';
-  const hours = Math.max(1, Math.round((row.deadlineAt - row.preparedAt) / 3_600_000));
-  return forwardExpiryArm(row).arm === 'uncertain'
-    ? `My reply to ${topicRef(topic)} may or may not have been delivered; the sending machine did not confirm within ${hours} h.`
-    : `I could not deliver my reply to ${topicRef(topic)} within ${hours} h.`;
+/** The entry for a reply still waiting. "We're still trying" only where that is so: a reply sealed to this
+ * machine is not handed on, it goes out when this machine may send again and otherwise ends as lost. */
+export function heldLateWords(row: HeldOperationRow, topicIds: number[], timeZone?: string): { title: string; summary: string } {
+  if (topicIds.length > 1) {
+    const names = topicIds.map(id => topicNameFor(id)).filter(Boolean).map(name => `\u201c${name}\u201d`).join(', ');
+    return { title: `Answers in ${topicIds.length} conversations are late`, summary: `They haven't arrived yet${names ? `: ${names}` : ''}.` };
+  }
+  if (forwardExpiryArm(row).arm === 'uncertain') return heldWords(row, 'uncertain', false, timeZone); // it may have arrived
+  const { title, summary } = heldWords(row, 'late', false, timeZone);
+  const handedOn = (row.holdDetail as Partial<HeldForwardDetail> | null)?.kind === 'forward-to-holder';
+  return { title, summary: handedOn ? summary : "It hasn't arrived yet." };
 }
