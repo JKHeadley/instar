@@ -136,11 +136,11 @@ describe('FCM message shape', () => {
     expect(fcmBodyText({ kind: 'reply', count: 1 })).toBe('New reply');
   });
 
-  it('the APNs payload is byte-identical to before', () => {
+  it('the APNs payload byte for byte: only a reply has a pile of its own', () => {
     const cases = [
       [{ kind: 'item', itemId: 'ATT-1', machine: 'm1', count: 1 }, '{"aps":{"alert":{"title":"Echo","body":"Something needs you"},"sound":"default","mutable-content":1,"thread-id":"Echo"},"instar":{"kind":"item","agentId":"echo","deviceId":"d1","count":1,"itemId":"ATT-1","machine":"m1"}}'],
       [{ kind: 'notice', subject: 'phone-approval', count: 1 }, '{"aps":{"alert":{"title":"Echo","body":"A new phone wants to pair. Tap to approve with Face ID."},"sound":"default","mutable-content":1,"thread-id":"Echo"},"instar":{"kind":"notice","agentId":"echo","deviceId":"d1","count":1,"subject":"phone-approval"}}'],
-      [{ kind: 'reply', conversationKey: 'k', messageId: 'm-1', machine: 'm1', count: 1, badge: 2 }, '{"aps":{"alert":{"title":"Echo","body":"New reply"},"sound":"default","mutable-content":1,"thread-id":"Echo","badge":2},"instar":{"kind":"reply","agentId":"echo","deviceId":"d1","count":1,"conversationKey":"k","messageId":"m-1","machine":"m1"}}'],
+      [{ kind: 'reply', conversationKey: 'k', messageId: 'm-1', machine: 'm1', count: 1, badge: 2 }, '{"aps":{"alert":{"title":"Echo","body":"New reply"},"sound":"default","mutable-content":1,"thread-id":"a5ad94212c0249892705cd62ad242e68","badge":2},"instar":{"kind":"reply","agentId":"echo","deviceId":"d1","count":1,"conversationKey":"k","messageId":"m-1","machine":"m1"}}'],
       [{ kind: 'aggregate', count: 3 }, '{"aps":{"alert":{"title":"Echo","body":"3 more things need you"},"sound":"default","mutable-content":1,"thread-id":"Echo"},"instar":{"kind":"aggregate","agentId":"echo","deviceId":"d1","count":3}}'],
     ] as const;
     for (const [p, want] of cases) expect(JSON.stringify(buildPayload('Echo', 'echo', 'd1', p as never))).toBe(want);

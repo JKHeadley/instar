@@ -237,6 +237,29 @@ describe('MobilePushService — app conversation replies', () => {
     expect(p.instar).toEqual({ kind: 'reply', agentId: 'echo', deviceId: 'd1', count: 1, conversationKey: KEY_A });
   });
 
+  it('on the iPhone the replies of one chat lie in one pile, each chat has its own, and other notices keep the pile of the agent', async () => {
+    const KEY_B = '7d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a';
+    const c = setup();
+    for (const [n, key] of [[1, KEY_A], [2, KEY_B], [3, KEY_A]] as const) {
+      await c.svc.receive({ kind: 'reply', conversationKey: key, messageId: `m-${n}`, dedupeKey: `app-reply:m-${n}`, sourceMachine: 'm1' }, false);
+      c.clock.t += 3_600_000;
+    }
+    await c.svc.receive(trig(1), false);
+    const piles = c.sent.map((x) => (x.body.aps as Record<string, unknown>)['thread-id'] as string);
+    expect(piles).toHaveLength(4);
+    expect(piles[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(piles[2]).toBe(piles[0]);
+    expect(piles[1]).not.toBe(piles[0]);
+    expect(piles[3]).toBe('Echo');
+    const pile = (agent: string, device: string, extra: object) =>
+      (buildPayload('Echo', agent, device, { kind: 'reply', count: 1, ...extra }) as any).aps['thread-id'];
+    // A phone paired with two machines has two device numbers and still one pile for the chat.
+    expect(pile('echo', 'd2', { conversationKey: KEY_A })).toBe(pile('echo', 'd1', { conversationKey: KEY_A }));
+    expect(pile('luna', 'd1', { conversationKey: KEY_A })).not.toBe(pile('echo', 'd1', { conversationKey: KEY_A }));
+    // A reply that names no chat stays with the agent.
+    expect(pile('echo', 'd1', {})).toBe('Echo');
+  });
+
   it('people and roles: a reply push skips a phone that may not use the conversation (no buzz, no fold, no id)', async () => {
     const c = setup();
     const asked: Array<[string, string]> = [];
