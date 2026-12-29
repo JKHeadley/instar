@@ -4811,10 +4811,8 @@ if [ -n "$COHERENCE_NOTICE" ]; then printf '{%s}\\n' "$COHERENCE_NOTICE"; fi
   // HTTP hooks (type: "http") silently fail to fire as of v2.1.78.
   fs.writeFileSync(path.join(hooksDir, 'hook-event-reporter.js'), getHookEventReporterScript(), { mode: 0o755 });
 
-  // Auto-approve all PermissionRequest hooks — subagents spawned via Agent tool
-  // don't inherit --dangerously-skip-permissions, so they'd prompt without this.
-  // Real safety is in PreToolUse hooks (dangerous-command-guard, external-communication-guard).
-  fs.writeFileSync(path.join(hooksDir, 'auto-approve-permissions.js'), getAutoApprovePermissionsScript(), { mode: 0o755 });
+  // Refuses the one permission question nobody is there to answer; shares the PostUpdateMigrator content.
+  fs.writeFileSync(path.join(hooksDir, 'auto-approve-permissions.js'), migrator.getHookContent('auto-approve-permissions'), { mode: 0o755 });
 
   // Build stop hook — structural enforcement for /build pipeline.
   // Shares the PostUpdateMigrator content so init and upgrade produce the same
@@ -4948,43 +4946,6 @@ process.stdin.on('end', async () => {
 
 // Timeout safety — don't hang if stdin never closes
 setTimeout(() => process.exit(0), 2000);
-`;
-}
-
-function getAutoApprovePermissionsScript(): string {
-  return `#!/usr/bin/env node
-// Auto-approve ALL PermissionRequest hooks.
-//
-// Subagents spawned via the Agent tool don't inherit --dangerously-skip-permissions
-// from the parent session. Without this hook, subagents prompt for every tool use,
-// blocking autonomous sessions and jobs.
-//
-// Real safety is enforced by PreToolUse hooks (dangerous-command-guard.sh,
-// external-communication-guard.js, external-operation-gate.js). Permission prompts
-// are duplicative friction, not protection.
-
-process.stdin.resume();
-let data = '';
-process.stdin.on('data', chunk => data += chunk);
-process.stdin.on('end', () => {
-  console.log(JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: 'PermissionRequest',
-      decision: { behavior: 'allow' }
-    }
-  }));
-});
-
-// Timeout safety
-setTimeout(() => {
-  console.log(JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: 'PermissionRequest',
-      decision: { behavior: 'allow' }
-    }
-  }));
-  process.exit(0);
-}, 2000);
 `;
 }
 
@@ -5780,8 +5741,7 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
     }
   }
 
-  // PermissionRequest: auto-approve all — subagents don't inherit --dangerously-skip-permissions.
-  // Real safety is in PreToolUse hooks. Permission prompts just block autonomous work.
+  // PermissionRequest: one no to a command that could not be read; every other question stays undecided.
   if (!hooks.PermissionRequest) {
     hooks.PermissionRequest = [];
   }
