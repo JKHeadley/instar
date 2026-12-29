@@ -38,6 +38,7 @@ export interface PruneChildInput {
   measure: boolean;
   /** Measure the whole home folder by owner (§3.7a); at most daily. Absent ⇒ false. */
   wholeDisk?: boolean;
+  storedOwnBytes?: number;
   /** The server's kill deadline for this run (epoch ms); the whole-disk walk stops 2 min before it. */
   runDeadlineAt?: number;
   resultPath: string;
@@ -230,10 +231,11 @@ export async function runPruneChild(input: PruneChildInput, seams: PruneSeams = 
       const usedBytes = (Number(st.blocks) - Number(st.bavail)) * Number(st.bsize);
       let raw: string | null = null;
       try { raw = fs.readFileSync(path.join(seams.home, '.instar', 'registry.json'), 'utf-8'); } catch { /* @silent-fallback-ok — no registry ⇒ folders listed without owners */ }
+      const ownBytes = result.sizes?.folders.reduce((a, f) => a + f.bytes, 0) ?? input.storedOwnBytes;
       result.wholeDisk = await measureWholeDisk(seams, {
         home: seams.home, agents: agentsFromRegistry(raw), usedBytes, budgetMs: wholeDiskBudget(input, Date.now()), now: () => Date.now(),
         // This agent's own folder: the sizes measured above are a floor if its walk does not finish.
-        floors: result.sizes ? new Map([[path.resolve(input.agentHome), result.sizes.folders.reduce((a, f) => a + f.bytes, 0)]]) : undefined,
+        floors: ownBytes ? new Map([[path.resolve(input.agentHome), ownBytes]]) : undefined,
       });
     } catch {
       /* @silent-fallback-ok — no whole-disk line in the post; the next daily run tries again */
