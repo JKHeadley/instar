@@ -160,7 +160,7 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     questions: c.questions.map((q) => ({ id: q.id, text: q.text, options: q.options ?? null, state: q.state, reason: q.reason ?? null, answer: q.answer ?? null, replacedBy: q.replacedBy ?? null, at: q.at })),
     evidence: c.evidence.map((e) => ({ id: e.id, itemId: e.itemId, text: e.text, attachmentIds: e.attachmentIds ?? [], counts: e.counts, at: e.at, by: byJson(e.by, name) })),
     claim: c.currentClaim ? { id: c.currentClaim.id, evidenceIds: c.currentClaim.evidenceIds, needsConfirm: c.needsConfirm, confirmedBy: c.currentClaim.confirmedBy ?? null, at: c.currentClaim.at } : null,
-    done: c.done, doneByAgentOwnEvidence: c.doneByAgentOwnEvidence, reopens: c.reopens, holds: c.holds, archives: c.archives,
+    done: c.done, doneByAgentOwnEvidence: c.doneByAgentOwnEvidence, reopens: c.reopens, holds: c.holds, archives: v.joinedInto ? [] : c.archives,
     // A person's Done / Not important close in force; `unarchive` naming `tapId` reopens the card.
     closeout: c.closeout ? { as: c.closeout.as, note: c.closeout.note, by: byJson(c.closeout.by, name), at: c.closeout.at, tapId: c.closeout.tapId, title: c.closeout.title } : null,
     // agent-withdraw-own-card: the agent's own withdrawal, never shown as a person's archive or close.
@@ -193,11 +193,16 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     lastNote: extra?.lastNote ?? null,
     lastEvidenceAt: c.evidence.length ? c.evidence[c.evidence.length - 1].at : null,
     closeoutLabel: closeoutLabel(c),
-    possibleDuplicateOf: svc.possibleDuplicateOf(c.cardId),
+    possibleDuplicateOf: v.joinedInto ? [] : svc.possibleDuplicateOf(c.cardId),
 
   };
   // Internal references (§3): the agent and the owner read them; a member's view omits ids of cards they cannot read.
   if (ownerish) {
+    if (v.joinedInto) {
+      out.joinedInto = v.joinedInto;
+      out.needLine = 'Joined with the other card of the same request';
+    }
+    if (v.joinedCards) out.joinedCards = v.joinedCards;
     out.source = c.source; out.projectKey = c.projectKey; out.refs = c.refs;
     // The project's name rides with its key, to the same viewers only (a member never learns a private project's name, §4.4).
     if (c.projectKey && typeof extra?.projectTitle === 'string' && extra.projectTitle.trim()) out.projectTitle = extra.projectTitle.trim();
@@ -232,6 +237,7 @@ export function boardJson(svc: WorkBoardService, viewer: Viewer, mayRead: (conve
   const lanes: Record<Lane, Array<{ v: CardView; json: Record<string, unknown>; checkedOwnerLane?: boolean }>> = { 'waiting-on-you': [], 'with-agent': [], 'waiting-on-others': [], done: [], archived: [] };
   for (const id of svc.cardIds()) {
     const v = svc.view(id); if (!v || !v.card.created) continue;
+    if (v.joinedInto) continue;
     if (!viewer.isAgent && !viewer.isOwner && !mayRead(v.card.conversationKey)) continue; // not visible: the card does not exist for them
     const internal = isAgentInternalCard(v.card);
     if (opts.agentCardsOnly ? !internal : internal) continue;
