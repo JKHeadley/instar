@@ -103,6 +103,18 @@ const underSpawnCap: Admit = async (work) => {
   return out;
 };
 
+/** `answered`: this very token has answered a real call since the server started. */
+export interface OwnTokenStart { token: string | null; answered: boolean }
+
+export interface SetupTokenReader {
+  (accountId: string): Promise<SetupTokenReading | null>;
+  /**
+   * How a session of this account starts. Null: nothing is set for it, as without this module. A row without a
+   * usable token (missing, refused, wrong name): `token` null, and only this account's stored sign-in may step in.
+   */
+  forSession(accountId: string): OwnTokenStart | null;
+}
+
 export interface SetupTokenReaderDeps {
   run: FreshProbeRunnerDeps;
   /** `subscriptionPool.setupTokens`, read on every call. */
@@ -120,18 +132,32 @@ export interface SetupTokenReaderDeps {
  * Reads the level of one account with its own token. Null: the account has no pair, or this machine does
  * not hold the token; then everything is as without this module.
  */
-export function buildSetupTokenReader(deps: SetupTokenReaderDeps): (accountId: string) => Promise<SetupTokenReading | null> {
+export function buildSetupTokenReader(deps: SetupTokenReaderDeps): SetupTokenReader {
   const now = deps.now ?? (() => Date.now());
   const admit = deps.admit ?? underSpawnCap;
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); }));
   /** The token that was refused, by account: not asked again until the vault holds another one. */
   const refused = new Map<string, string>();
-  return async (accountId) => {
+  const held = (accountId: string): { name: string; token: string } | null => {
     const name = setupTokenNameFor(deps.pairs(), accountId);
     if (!name) return null;
     let token: unknown;
     try { token = deps.readSecret(name); } catch { token = null; } // @silent-fallback-ok: said in the next line
-    if (typeof token !== 'string' || !token) { deps.log(`[SetupToken] account ${accountId}: ${name} is not in this machine's vault`); return null; }
+    if (typeof token === 'string' && token) return { name, token };
+    deps.log(`[SetupToken] account ${accountId}: ${name} is not in this machine's vault`);
+    return null;
+  };
+  const answered = new Map<string, string>();
+  const forSession = (accountId: string): OwnTokenStart | null => {
+    const pairs = deps.pairs();
+    if (!Array.isArray(pairs) || !pairs.some((row) => object(row)?.accountId === accountId && object(row)?.startsSessions === true)) return null;
+    const token = held(accountId)?.token ?? null;
+    return token !== null && refused.get(accountId) !== token ? { token, answered: answered.get(accountId) === token } : { token: null, answered: false };
+  };
+  return Object.assign(async (accountId: string): Promise<SetupTokenReading | null> => {
+    const own = held(accountId);
+    if (!own) return null;
+    const { name, token } = own;
     if (refused.get(accountId) === token) return { kind: 'refused' };
     const once = async (): Promise<SetupTokenReading> => {
       fs.mkdirSync(deps.run.cwd, { recursive: true });
@@ -152,8 +178,9 @@ export function buildSetupTokenReader(deps: SetupTokenReaderDeps): (accountId: s
       if (reading.kind === 'refused') { await wait(SECOND_TRY_MS); reading = await once(); }
     } catch { reading = { kind: 'no-level', reason: 'call-failed' }; } // @silent-fallback-ok: logged below; the error text could hold the environment
     if (reading.kind === 'refused') refused.set(accountId, token); else refused.delete(accountId);
+    if (reading.kind === 'level' || (reading.kind === 'no-level' && reading.reason === 'another-limit')) answered.set(accountId, token);
     deps.log(`[SetupToken] account ${accountId}: ${name} ${reading.kind === 'refused' ? 'refused twice (401); not asked again until it is replaced'
       : reading.kind === 'level' ? 'ok' : `gave no level (${reading.reason})`}`);
     return reading;
-  };
+  }, { forSession });
 }

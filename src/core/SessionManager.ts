@@ -2757,6 +2757,47 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.spawnAccountResolver(ctx);
   }
 
+  /** How sessions of a pool account start with its own token (accountSetupToken.ts forSession). */
+  setAccountTokenSource(source: ((accountId: string) => { token: string | null } | null) | null): void {
+    this.accountTokenSource = source;
+  }
+
+  private accountTokenSource: ((accountId: string) => { token: string | null } | null) | null = null;
+
+  private ownTokenOf(accountId: string | null | undefined): { token: string | null } | null {
+    if (!accountId || !this.accountTokenSource) return null;
+    try { return this.accountTokenSource(accountId); }
+    catch { return { token: null }; } // @silent-fallback-ok: not known whether a token is set, so no key of anybody else steps in
+  }
+
+  /** Started with the sign-in of its own account although a key may be configured: the token, or the stored sign-in in its place. */
+  onAccountSignIn(tmuxSession: string): boolean {
+    const rec = this.state.findSessionByTmux(tmuxSession);
+    return rec?.credentialSource === 'account-token'
+      || (rec?.credentialSource === 'store' && this.ownTokenOf(rec.subscriptionAccountId) !== null);
+  }
+
+  /**
+   * What a Claude start signs in with, and the record of it, from ONE decision. An account that is set to
+   * start with its own token: that token, or its own stored sign-in when the token cannot be used; never the
+   * configured key and never a configured address. Every other start: the configured key, else the stored
+   * sign-in. The flags reach tmux through the private launch file.
+   */
+  private claudeSignIn(accountId?: string | null): { env: string[]; source: 'store' | 'env' | 'account-token' } {
+    const own = this.ownTokenOf(accountId);
+    if (own) return { env: ['-e', `CLAUDE_CODE_OAUTH_TOKEN=${own.token ?? ''}`, '-e', 'ANTHROPIC_API_KEY=', '-e', 'ANTHROPIC_BASE_URL='], source: own.token ? 'account-token' : 'store' };
+    const key = this.config.anthropicApiKey ?? '';
+    return {
+      env: [
+        ...(key.startsWith('sk-ant-oat')
+          ? ['-e', `CLAUDE_CODE_OAUTH_TOKEN=${key}`, '-e', 'ANTHROPIC_API_KEY=']
+          : ['-e', `ANTHROPIC_API_KEY=${key}`, '-e', 'CLAUDE_CODE_OAUTH_TOKEN=']),
+        '-e', `ANTHROPIC_BASE_URL=${this.config.anthropicBaseUrl ?? ''}`,
+      ],
+      source: key !== '' ? 'env' : 'store',
+    };
+  }
+
   setAllAccountsFullResolver(resolver: (framework: IntelligenceFramework) => { nextResetMs: number | null } | null): void {
     this.allAccountsFullResolver = resolver;
   }
@@ -6063,6 +6104,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ]) {
         delete env[key];
       }
+      const own = this.ownTokenOf(claudeAccount.accountId)?.token;
+      if (own) env.CLAUDE_CODE_OAUTH_TOKEN = own;
     } else if (framework === CLAUDE_CODE_FRAMEWORK) {
       applyClaudeChildAuth(env);
     }
@@ -7144,22 +7187,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     for (const [k, v] of Object.entries(headlessSpec.envOverrides)) {
       frameworkEnvFlags.push('-e', `${k}=${v}`);
     }
-    const anthropicEnvFlags: string[] = headlessFramework === 'claude-code'
-      ? [
-          ...((this.config.anthropicApiKey ?? '').startsWith('sk-ant-oat')
-            ? ['-e', `CLAUDE_CODE_OAUTH_TOKEN=${this.config.anthropicApiKey}`, '-e', 'ANTHROPIC_API_KEY=']
-            : ['-e', `ANTHROPIC_API_KEY=${this.config.anthropicApiKey ?? ''}`, '-e', 'CLAUDE_CODE_OAUTH_TOKEN=']),
-          '-e', `ANTHROPIC_BASE_URL=${this.config.anthropicBaseUrl ?? ''}`,
-        ]
-      : [];
-    // §2.10 provenance — SINGLE SOURCE OF TRUTH: the SAME `(anthropicApiKey ?? '') !== ''`
-    // predicate that selects the Anthropic env block above. Non-empty ⇒ this session launches
-    // with an env token (store-bypassing) ⇒ 'env'; empty ⇒ it reads the per-CLAUDE_CONFIG_DIR
-    // store ⇒ 'store'. Only meaningful for the claude-code env-block lane (undefined otherwise).
-    const headlessCredentialSource: 'store' | 'env' | undefined =
-      headlessFramework === 'claude-code'
-        ? ((this.config.anthropicApiKey ?? '') !== '' ? 'env' : 'store')
-        : undefined;
+    // §2.10 provenance: the env block and its record come from the same decision. A start without the
+    // agent's authority (omitAuthEnv) keeps the stored sign-in: its credential variables are blanked below.
+    const headlessSignIn = headlessFramework === 'claude-code'
+      ? this.claudeSignIn(options.omitAuthEnv ? null : pinnedAccount?.accountId) : null;
+    const anthropicEnvFlags: string[] = headlessSignIn?.env ?? [];
 
     if (!options.omitAuthEnv) this.linkAgentOwnedMemory(headlessFramework, headlessSpec.envOverrides, resolvedCwd);
     const originEnvFlags = options.omitAuthEnv ? ORIGIN_OMITTED_FLAGS : await this.originTokenEnvFlags({
@@ -7325,7 +7357,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         : {}),
       ...(options.designRouting ?? {}),
       // §2.10 credential provenance — derived from the SAME predicate as the env block.
-      ...(headlessCredentialSource ? { credentialSource: headlessCredentialSource } : {}),
+      ...(headlessSignIn ? { credentialSource: headlessSignIn.source } : {}),
       // Positive-lane observability (june15-headless-spawn-reroute O4): always
       // populated now, so the soak's "zero headless under force" criterion is
       // machine-checkable from GET /sessions. completionMode stays 'exit' (the
@@ -7695,16 +7727,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
     for (const [k, v] of Object.entries(launchSpec.envOverrides)) {
       frameworkEnvFlags.push('-e', `${k}=${v}`);
     }
-    // Anthropic-only env (claude-code reroute is always claude-code).
-    const anthropicEnvFlags: string[] =
-      (this.config.anthropicApiKey ?? '').startsWith('sk-ant-oat')
-        ? ['-e', `CLAUDE_CODE_OAUTH_TOKEN=${this.config.anthropicApiKey}`, '-e', 'ANTHROPIC_API_KEY=']
-        : ['-e', `ANTHROPIC_API_KEY=${this.config.anthropicApiKey ?? ''}`, '-e', 'CLAUDE_CODE_OAUTH_TOKEN='];
-    anthropicEnvFlags.push('-e', `ANTHROPIC_BASE_URL=${this.config.anthropicBaseUrl ?? ''}`);
-    // §2.10 provenance — SINGLE SOURCE OF TRUTH: the SAME `(anthropicApiKey ?? '') !== ''`
-    // predicate as the env block above (this lane is always claude-code → always set).
-    const reroutedCredentialSource: 'store' | 'env' =
-      (this.config.anthropicApiKey ?? '') !== '' ? 'env' : 'store';
+    // §2.10 provenance: the env block and its record come from the same decision (this lane is always
+    // claude-code). A start without the agent's authority keeps the stored sign-in, as on the headless lane.
+    const { env: anthropicEnvFlags, source: reroutedCredentialSource } =
+      this.claudeSignIn(options.confinement || options.omitAuthEnv ? null : pinnedAccount?.accountId);
 
     // Confined (docs/specs/confined-spawn-subscription-reroute.md): the same guarantees as the
     // headless confined launch — no agent authority in the tmux env, the shared adapter (G2/G4/G6),
@@ -11367,13 +11393,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const effectiveConfigHome =
       explicitConfigHome ?? (pinnedAccount ? this.resolvePinnedSpawnHome(pinnedAccount) : undefined);
     const effectiveAccountId = options?.subscriptionAccountId ?? pinnedAccount?.accountId;
-    // §2.10 provenance — SINGLE SOURCE OF TRUTH: the SAME `(anthropicApiKey ?? '') !== ''`
-    // predicate that selects the Anthropic env block in the execFileSync below. Only meaningful
-    // for the claude-code lane (the only one whose env block claude-code actually reads).
-    const interactiveCredentialSource: 'store' | 'env' | undefined =
-      framework === 'claude-code'
-        ? ((this.config.anthropicApiKey ?? '') !== '' ? 'env' : 'store')
-        : undefined;
+    // §2.10 provenance: the env block below and its record come from the same decision. Only recorded for
+    // the claude-code lane (the only one whose env block claude-code actually reads).
+    const interactiveSignIn = this.claudeSignIn(framework === 'claude-code' ? effectiveAccountId : null);
+    const interactiveCredentialSource = framework === 'claude-code' ? interactiveSignIn.source : undefined;
     // This interactive session is about to launch under a pool account's config
     // home — seed the onboarding flags first or a headless-enrolled home wedges
     // it on the first-launch onboarding wizard (2026-06-09 incident). Applies to
@@ -11697,10 +11720,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // interactive mode auth via subscription. API keys (sk-ant-api03-...) go in
         // ANTHROPIC_API_KEY for direct API billing. Codex reads its own
         // OPENAI_API_KEY but harmless to pass these — Codex ignores them.
-        ...((this.config.anthropicApiKey ?? '').startsWith('sk-ant-oat')
-          ? ['-e', `CLAUDE_CODE_OAUTH_TOKEN=${this.config.anthropicApiKey}`, '-e', 'ANTHROPIC_API_KEY=']
-          : ['-e', `ANTHROPIC_API_KEY=${this.config.anthropicApiKey ?? ''}`, '-e', 'CLAUDE_CODE_OAUTH_TOKEN=']),
-        '-e', `ANTHROPIC_BASE_URL=${this.config.anthropicBaseUrl ?? ''}`,
+        ...interactiveSignIn.env,
         // Isolate database credentials — spawned sessions must never inherit production
         // database URLs from the parent shell. (Learned from Portal incident 2026-02-22)
         '-e', 'DATABASE_URL=',
