@@ -13,6 +13,7 @@
 import { describe, it, expect, afterAll, beforeAll, vi } from 'vitest';
 import { TelegramHumanHistory } from '../../src/messaging/TelegramHumanHistory.js';
 import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
+import { installPoolRouteGet, type PoolRouteSignedRead } from '../../src/server/poolPeerFetch.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -380,6 +381,19 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
         answer = 500;
         expect(await row(await start({ peerUrls: [urlOf(server)] }))).toBeUndefined(); // it answered, but could not read
       } finally { server.close(); }
+    });
+
+    it.each<[string, true | undefined, Awaited<ReturnType<PoolRouteSignedRead>>]>([
+      ['only its tunnel answers', true, { ok: false, status: 530 }],
+      ['it refuses the signed read', undefined, { ok: false, status: 403, reason: 'bad-signature' }],
+      ['it could not read its own list', undefined, { ok: true, status: 200, result: { ok: false, reason: 'local-read-failed' } }],
+    ])('keeps its mark while a machine is asleep, and only then: %s', async (_what, folded, said) => {
+      installPoolRouteGet(async () => said);
+      try {
+        const e = await start({ peerUrls: ['http://127.0.0.1:1'] });
+        expect(await row(e)).toBe(folded);
+        expect(await row(e, '/mobile/conversations?scope=pool&limit=100')).toBe(folded); // the read that waits for every machine
+      } finally { installPoolRouteGet(null); }
     });
 
     it.each<[string, (says: boolean) => object]>([

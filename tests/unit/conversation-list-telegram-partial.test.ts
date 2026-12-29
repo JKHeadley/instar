@@ -36,4 +36,6 @@ it('distinguishes a refused signed read from a sleeping or unreachable peer with
   expect(conversationPeerFailure(new Error('signed pool read refused: path-not-allowed'))).toBe('read-refused');
   expect(conversationPeerFailure(new Error('signed pool read refused: malformed answer'))).toBe('signed-read-failed');
   expect(conversationPeerFailure(new Error('connection failed'))).toBe('unreachable');
+  expect(conversationPeerFailure(new Error('signed pool read refused: HTTP 530'))).toBe('unreachable'); // a tunnel answers for a computer that sleeps
+  expect(conversationPeerFailure(new Error('signed pool read refused: HTTP 403'))).toBe('signed-read-failed');
 });
