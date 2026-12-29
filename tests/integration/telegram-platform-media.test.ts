@@ -22,6 +22,7 @@ import { AppConversationService } from '../../src/core/AppConversationService.js
 import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { recordPlatformMedia } from '../../src/core/appPlatformMedia.js';
+import { historyTextFor } from '../../src/core/inboundMedia.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { AppMediaStore } from '../../src/core/AppMediaStore.js';
@@ -62,7 +63,7 @@ async function setup(opts: { mediaEnabled?: boolean } = {}) {
   const rows: Array<Record<string, unknown>> = [];
   const telegram = {
     getTopicHistory: (_t: number, limit: number) => rows.slice(-limit),
-    getTopicHistoryBefore: (_t: number, _b: number, limit: number) => rows.slice(-limit),
+    getTopicHistoryBefore: (_t: number, b: number, limit: number, id?: number) => rows.filter((r) => Date.parse(String(r.timestamp)) < b || (Date.parse(String(r.timestamp)) === b && id !== undefined && Number(r.messageId) < id)).slice(-limit),
   };
   const ctx = {
     config, startTime: new Date(), scheduler: null, meshSelfId: 'm1', telegram,
@@ -98,12 +99,12 @@ function signed(e: Pick<Env, 'app' | 'dev' | 'deviceId'>, method: 'GET' | 'POST'
 }
 
 /** What the Telegram photo handler does: download, then (with media on) record, then log the row. */
-async function telegramPhoto(e: Env, messageId: number, bytes: Buffer, caption = '', topic = TOPIC) {
+async function telegramPhoto(e: Env, messageId: number, bytes: Buffer, caption = '', topic = TOPIC, timestamp = new Date().toISOString()) {
   const p = path.join(e.dir, 'telegram-images', `photo-${Date.now()}-${messageId}.jpg`);
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, bytes);
   const r = await recordPlatformMedia(e.svc, { conversationKey: `telegram:${topic}`, platformMessageId: String(messageId), filePath: p, declaredKind: 'photo', filename: path.basename(p), declaredType: 'image/jpeg', at: new Date().toISOString() });
-  e.rows.push({ messageId, topicId: topic, text: caption ? `[image:${p}] ${caption}` : `[image:${p}]`, fromUser: true, timestamp: new Date().toISOString(), sessionName: null });
+  e.rows.push({ messageId, topicId: topic, text: caption ? `[image:${p}] ${caption}` : `[image:${p}]`, fromUser: true, timestamp, sessionName: null });
   return { p, r };
 }
 
@@ -118,9 +119,9 @@ describe('Telegram media in a device history read', () => {
     fs.mkdirSync(path.dirname(docPath), { recursive: true });
     fs.writeFileSync(docPath, pdf);
     await recordPlatformMedia(e.svc, { conversationKey: `telegram:${TOPIC}`, platformMessageId: '102', filePath: docPath, declaredKind: 'file', filename: 'Q3 report.pdf', declaredType: 'application/pdf', at: new Date().toISOString() });
-    e.rows.push({ messageId: 102, topicId: TOPIC, text: `[document:${docPath}]`, fromUser: true, timestamp: new Date().toISOString() });
+    e.rows.push({ messageId: 102, topicId: TOPIC, text: `[document:${docPath}]`, fromUser: true, timestamp: '2026-01-05T10:00:01.000Z' });
     // A row typed in Telegram before media was on: no event, but still no path.
-    e.rows.push({ messageId: 103, topicId: TOPIC, text: `[image:${path.join(e.dir, 'telegram-images', 'old.jpg')}]`, fromUser: true, timestamp: new Date().toISOString() });
+    e.rows.push({ messageId: 103, topicId: TOPIC, text: `[image:${path.join(e.dir, 'telegram-images', 'old.jpg')}]`, fromUser: true, timestamp: '2026-01-05T10:00:02.000Z' });
 
     const res = await signed(e, 'GET', `/telegram/topics/${TOPIC}/messages`);
     expect(res.status).toBe(200);
@@ -173,5 +174,104 @@ describe('Telegram media in a device history read', () => {
   it('with media off the download route answers 503', async () => {
     const e = await setup({ mediaEnabled: false });
     expect((await signed(e, 'GET', `/mobile/media/${'0'.repeat(64)}?ref=telegram:${TOPIC}`)).status).toBe(503);
+  });
+});
+
+describe('photos sent together in Telegram, as a device reads them', () => {
+  const T = (s: number) => new Date(Date.UTC(2026, 0, 5, 10, 0, s)).toISOString();
+  const text = (e: Env, messageId: number, at: string, fromUser = true) => { e.rows.push({ messageId, topicId: TOPIC, text: `line ${messageId}`, fromUser, timestamp: at }); };
+  /** The row as the Telegram adapter logs it today. */
+  const photo = async (e: Env, messageId: number, bytes: Buffer, caption: string, topic: number, at: string) => {
+    await telegramPhoto(e, messageId, bytes, caption, topic, at);
+    e.rows.at(-1)!.text = historyTextFor(caption, [{ kind: 'photo', filename: 'photo.jpg' }]);
+  };
+  const read = async (e: Env, query = '') => (await signed(e, 'GET', `/telegram/topics/${TOPIC}/messages${query}`)).body as { messages: Array<Record<string, any>>; changeFeed?: { rowHashes: string[] } };
+
+  it('are one message with every photo and the one caption; the session\'s own rows stay as they are', async () => {
+    const e = await setup();
+    const [a, b, c] = [jpeg(), jpeg(), jpeg()];
+    await photo(e, 101, a, '', TOPIC, T(1));
+    text(e, 900, '2026-01-05T10:00:01.400Z', false); // the agent wrote while the second photo was still on its way
+    await photo(e, 102, b, 'both beds', TOPIC, T(1));
+    await photo(e, 103, c, '', TOPIC, T(5));
+    for (const query of ['', '?scope=pool']) {
+      const { messages } = await read(e, query);
+      expect(messages.map((m) => m.messageId)).toEqual([101, 900, 103]);
+      expect(messages[0]).toMatchObject({ text: 'both beds', timestamp: T(1), joinedMessageIds: [102] });
+      expect(messages[0]!.attachments.map((x: { index: number; sha256: string }) => [x.index, x.sha256])).toEqual([[0, sha(a)], [1, sha(b)]]);
+      // A photo sent alone stays as it was.
+      expect(messages[2]).toMatchObject({ text: '[photo]' });
+      expect(messages[2]!.joinedMessageIds).toBeUndefined();
+    }
+    const bearer = await request(e.app).get(`/telegram/topics/${TOPIC}/messages`).set('Authorization', 'Bearer tok-1');
+    expect((bearer.body.messages as unknown[]).length).toBe(4);
+  });
+
+  it('are one message in older rows, which hold a path, and for files, whose names differ', async () => {
+    const e = await setup();
+    await telegramPhoto(e, 101, jpeg(), 'both beds', TOPIC, T(1));
+    await telegramPhoto(e, 102, jpeg(), '', TOPIC, T(1));
+    for (const [messageId, name] of [[111, 'beans.pdf'], [112, 'roses.pdf']] as const) {
+      const filePath = path.join(e.dir, name);
+      fs.writeFileSync(filePath, `%PDF-1.7 ${name}`);
+      await recordPlatformMedia(e.svc, { conversationKey: `telegram:${TOPIC}`, platformMessageId: String(messageId), filePath, declaredKind: 'file', filename: name, declaredType: 'application/pdf', at: T(2) });
+      e.rows.push({ messageId, topicId: TOPIC, text: historyTextFor('', [{ kind: 'document', filename: name }]), fromUser: true, timestamp: T(2) });
+    }
+    const { messages } = await read(e);
+    expect(messages.map((m) => [m.messageId, m.text])).toEqual([[101, 'both beds'], [111, '']]);
+    expect(messages[1]!.attachments.map((x: { filename: string }) => x.filename)).toEqual(['beans.pdf', 'roses.pdf']);
+  });
+
+  it('stay apart with two captions, another second, another sender or a gap in the numbers; a photo not held here keeps its word', async () => {
+    const e = await setup();
+    await photo(e, 101, jpeg(), 'one', TOPIC, T(1));
+    await photo(e, 102, jpeg(), 'two', TOPIC, T(1));
+    await photo(e, 103, jpeg(), '', TOPIC, T(2));
+    await photo(e, 104, jpeg(), '', TOPIC, T(3));
+    await photo(e, 106, jpeg(), '', TOPIC, T(3));
+    await photo(e, 107, jpeg(), '', TOPIC, T(3));
+    e.rows.at(-1)!.telegramUserId = 9;
+    await photo(e, 109, jpeg(), '', TOPIC, T(7));
+    e.rows.push({ messageId: 110, topicId: TOPIC, text: '[photo]', fromUser: true, timestamp: T(7), sessionName: null });
+    const { messages } = await read(e);
+    expect(messages.map((m) => m.messageId)).toEqual([101, 102, 103, 104, 106, 107, 109]);
+    expect(messages.at(-1)).toMatchObject({ text: '[photo]', joinedMessageIds: [110] });
+    expect(messages.at(-1)!.attachments).toHaveLength(1);
+  });
+
+  it('at the edge of a page are whole on one side and absent on the other, and the page is not short', async () => {
+    const e = await setup();
+    text(e, 99, T(0));
+    text(e, 100, T(1));
+    await photo(e, 101, jpeg(), '', TOPIC, T(2));
+    await photo(e, 102, jpeg(), '', TOPIC, T(2));
+    text(e, 103, T(3));
+    const newest = await read(e, '?limit=2');
+    expect(newest.messages.map((m) => m.messageId)).toEqual([101, 103]);
+    const first = newest.messages[0]!;
+    expect(first.attachments).toHaveLength(2);
+    for (const cursor of [`before=${Date.parse(first.timestamp)}`, `before=${Date.parse(first.timestamp)}&beforeMessageId=${first.messageId}`]) {
+      expect((await read(e, `?limit=2&${cursor}`)).messages.map((m) => m.messageId)).toEqual([99, 100]);
+    }
+    expect((await read(e, `?limit=2&before=${Date.parse(T(3))}`)).messages.map((m) => m.messageId)).toEqual([100, 101]);
+  });
+
+  it('never make a page look like the start of the chat while older messages exist', async () => {
+    const e = await setup();
+    for (let i = 0; i < 24; i++) await photo(e, 200 + i, jpeg(), '', TOPIC, T(Math.floor(i / 6)));
+    const { messages } = await read(e, '?limit=10');
+    expect(messages).toHaveLength(10);
+    expect(messages.at(-1)!.attachments).toHaveLength(6);
+  });
+
+  it('a second photo that comes later makes the same message grow', async () => {
+    const e = await setup();
+    await photo(e, 101, jpeg(), 'both beds', TOPIC, T(1));
+    const before = await read(e, '?knownRows=');
+    expect(before.messages.map((m) => m.messageId)).toEqual([101]);
+    await photo(e, 102, jpeg(), '', TOPIC, T(1));
+    const after = await read(e, `?knownRows=${before.changeFeed!.rowHashes.join(',')}`);
+    expect(after.changeFeed!.rowHashes).toHaveLength(1);
+    expect(after.messages.map((m) => [m.messageId, m.attachments.length])).toEqual([[101, 2]]);
   });
 });

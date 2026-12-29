@@ -25,7 +25,7 @@ import {
 } from './browser-device.js';
 import {
   UNNAMED_TELEGRAM_CONVERSATION, parseConversationRef, refString, refFromQuery, damagedConversationLink, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
-  bubbles, mergeBubbles, applyEvents, deliveryLabel, mediaRefFor, declaredKindFor, checkFiles, humanSize,
+  bubbles, bubbleOf, mergeBubbles, applyEvents, deliveryLabel, mediaRefFor, declaredKindFor, checkFiles, humanSize,
   UNFINISHED_KEY, pollUnion, createScheduler, ANNOUNCE_EVERY_MS, readMarkFor, firstUnreadId, telegramReadOnlyNote,
   setupRefusal, approvalWords, privateChatWords, blobTypeFor, attachmentView, readAttachmentBrowsePage, listPinned, orderWithTree,
   pinsFrom, pinBarText, nextPinIndex, pinIdOf, pinsPathOf, pinOutcomeWords,
@@ -1976,7 +1976,7 @@ class ChatsPage {
   async jumpTo(v, messageId) {
     this.pauseSource(v);
     for (let i = 0; i <= 5 && v.live; i++) {
-      const b = v.list.find((x) => x.messageId === messageId);
+      const b = bubbleOf(v.list, messageId);
       const n = b ? v.nodes.get(b.id) : null;
       if (n) {
         if (typeof n.scrollIntoView === 'function') n.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -2323,7 +2323,7 @@ class ChatsPage {
     if (!target) return;
     v.sourceText.textContent = 'Looking for the original message…';
     for (let page = 0; page <= 5 && current(); page++) {
-      const row = v.list.find(b => b.messageId === target || b.id === target);
+      const row = bubbleOf(v.list, target) || v.list.find(b => b.id === target);
       const node = row ? v.nodes.get(row.id) : null;
       if (node) {
         node.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
@@ -2346,7 +2346,7 @@ class ChatsPage {
       const result = await this.loadEarlier(v, current);
       if (!current()) return;
       // A response can contain the target even when its continuation cursor is stuck.
-      if (result === 'stalled' && v.list.some(b => b.messageId === target || b.id === target)) continue;
+      if (result === 'stalled' && (bubbleOf(v.list, target) || v.list.some(b => b.id === target))) continue;
       if (result === 'stale') {
         v.sourceText.textContent = 'The original message has not been located yet. ';
         v.sourceMore.textContent = 'Keep looking'; v.sourceMore.hidden = false;

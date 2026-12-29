@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-29T17:42:24.112Z",
+  "slug": "group-photos-sent-together-stand-as-one-message",
+  "headCommit": "15e23521a05f115c1ca2317122605ef91ca2a4e3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 114,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "src/core/ConversationUnreadService.ts",
+      "src/core/photoAlbums.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 98,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ec5830f2cff2a7810c4475ddb2427fa3f64679a36229c867e858d0c350c69bf4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Only reading changes, and nothing is stored. The points to read with care are the edge of a page and the read mark.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T17-41-58-888Z-group-photos-sent-together-stand-as-one-message-affc9cc9.json",
+      "hash": "81c317ffa06c179ed3ea665b7b4affa984ad3216",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-photos-sent-together-stand-as-one-message.md",
+      "hash": "695acc4c38e7b1184054c42cb94d677dad6b78e7",
+      "stagedHash": "695acc4c38e7b1184054c42cb94d677dad6b78e7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 86
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 167
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 137
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 35
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 223
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 283
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 277
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 78
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 180
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1710
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1652
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "906996349c29929c97a70fa99e8ae5c9cd182f59",
+        "stagedBlob": "61312c0685d05d392f6e9a3518d68c693aced6c7"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "5a439279de90ef457b7524d25f81897aaf812a4b",
+        "stagedBlob": "b7db1673e12ea21e7d44982999db85cf2d1df7c0"
+      },
+      {
+        "path": "src/core/ConversationUnreadService.ts",
+        "added": 14,
+        "deleted": 4,
+        "baseBlob": "3182f40d0fbee0679ce28973074821ce159fd21c",
+        "stagedBlob": "c6fb04c9fdcb8bf6be99196776d3b7b8ea96f85d"
+      },
+      {
+        "path": "src/core/photoAlbums.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a226e2fb71eda1671ee84976f446d1eead4ba9ff"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 21,
+        "deleted": 3,
+        "baseBlob": "b0aa4c9065125c067c42b10a9a4854dd85982937",
+        "stagedBlob": "46915f371e7f9892871675941adf3bf2b5c8df2f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "2323b24ffdb1e9d4f76abe4a4e3b6790b4400e23",
+        "stagedBlob": "f0c5a14ac66c9c838ef17ab6bdc2b0e0ad3e01f8"
+      }
+    ]
+  }
+}

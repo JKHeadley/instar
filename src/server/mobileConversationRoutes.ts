@@ -75,6 +75,7 @@ import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { RouteContext } from './routes.js';
 import { peerReadAllowed, poolPeerFetch, signedReadUnauthorized } from './poolPeerFetch.js';
 import { deviceTextForRow } from '../core/appPlatformMedia.js';
+import { captionOf, photoAlbums } from '../core/photoAlbums.js';
 import { isConversationPinsEnabled, pinRowsFor } from '../core/ConversationPins.js';
 import { ConversationUnreadService, type Reader, type UnreadFields } from '../core/ConversationUnreadService.js';
 import { atMsOf, comparePositions, isMessagePosition, isReaderKey, CATCH_UP_PAGE, accessRefOf, canonicalConversationRef, readerKeyFor, type MessagePosition } from '../core/ConversationReadMarkers.js';
@@ -1966,20 +1967,37 @@ export function joinTelegramHistory(
  * has a `platform-media` event gets that event's `attachments` (the app history row shape), and
  * EVERY row's text has its server paths replaced (`[photo]`, `[file: <name>]`, `[voice note]`), so
  * a device never sees a server path, with or without a recorded event. Never throws.
+ *
+ * Photos or files sent together become ONE row: number, time and reply of the first, all attachments in
+ * order, the one caption, and `joinedMessageIds` with the numbers of the others. When joining would leave
+ * fewer than `minRows` rows, the oldest albums stay apart: a page that looks short reads as the start of the chat.
  */
 export function withTelegramMediaForDevice(
-  app: AppConversationService | null, topicId: number, rows: ReadonlyArray<Record<string, unknown>>,
+  app: AppConversationService | null, topicId: number, rows: ReadonlyArray<Record<string, unknown>>, minRows = 0,
 ): Array<Record<string, unknown>> {
   const key = `telegram:${topicId}`;
-  return rows.map((row) => {
+  const out = rows.map((row) => {
     let attachments: AppAttachment[] | null = null;
     const pmid = typeof row.messageId === 'number' || (typeof row.messageId === 'string' && row.messageId) ? String(row.messageId) : null;
     if (app && pmid && row.fromUser === true && !row.fromStore) {
       try { attachments = app.store.getPlatformMedia(key, pmid)?.attachments ?? null; } catch { attachments = null; } // @silent-fallback-ok — the row is still returned, path-free, without attachments
     }
     const text = typeof row.text === 'string' ? deviceTextForRow(row.text, attachments) : row.text;
-    return { ...row, text, ...(attachments && app ? { attachments: attachmentRows(attachments, app) } : {}) };
+    return { ...row, text, ...(attachments && app ? { attachments: attachmentRows(attachments, app) } : {}) } as Record<string, unknown>;
   });
+  const folded = new Set<number>();
+  for (const album of photoAlbums(rows).reverse()) {
+    if (rows.length - folded.size - (album.length - 1) < minRows) break;
+    const files = album.flatMap((i) => (out[i]!.attachments as Array<Record<string, unknown>> | undefined) ?? []);
+    // A photo that is shown needs no word for it; one that is not held here keeps its `[photo]`.
+    const text = album.map((i) => (out[i]!.attachments ? captionOf(String(rows[i]!.text)) : String(out[i]!.text))).filter(Boolean).join(' ');
+    out[album[0]!] = {
+      ...out[album[0]!], text, joinedMessageIds: album.slice(1).map((i) => rows[i]!.messageId),
+      ...(files.length ? { attachments: files.map((a, index) => ({ ...a, index })) } : {}),
+    };
+    for (const i of album.slice(1)) folded.add(i);
+  }
+  return out.filter((_row, i) => !folded.has(i));
 }
 
 

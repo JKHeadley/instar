@@ -956,3 +956,16 @@ describe('Unread divider position', () => {
     expect(m.firstUnreadId({ id: '', atMs: 0 }, rows, true)).toBe('a');
   });
 });
+
+it('photos sent together: the message that now carries them replaces one shown alone, and each number finds it', () => {
+  const row = (messageId: number, extra = {}) => ({ messageId, fromUser: true, text: 'x', timestamp: '2026-01-05T10:00:01.000Z', ...extra });
+  const shown = m.bubbles('telegram', [row(101), row(102), row(103)]);
+  const list = m.mergeBubbles(shown, m.bubbles('telegram', [row(101, { joinedMessageIds: [102] })]));
+  expect(list.map((b: { id: string }) => b.id)).toEqual(['101', '103']);
+  // The first photo was read alone; with the second one the same message is reported again, up to the second.
+  const sent = m.readMarkFor({ kind: 'telegram', id: '42' }, m.bubbles('telegram', [row(101)]), null, null);
+  expect(m.readMarkFor({ kind: 'telegram', id: '42' }, m.bubbles('telegram', [row(101, { joinedMessageIds: [102] })]), null, sent)).toMatchObject({ id: 'in:102' });
+  expect(m.bubbleOf(list, '102').id).toBe('101');
+  expect(m.bubbleOf(list, '103').id).toBe('103');
+  expect(m.bubbleOf(list, '104')).toBeUndefined();
+});

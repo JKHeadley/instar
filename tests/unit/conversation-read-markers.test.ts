@@ -233,7 +233,7 @@ describe('the service (§3.4–§3.5)', () => {
   const op = (eventId: string, ms: number, extra: Partial<Row> = {}): Row => ({ eventId, messageId: eventId, role: 'operator', text: 'x', at: t(ms), machineId: 'm1', deliveryState: 'delivered', ...extra });
   const ag = (eventId: string, ms: number): Row => ({ eventId, messageId: eventId, role: 'agent', text: 'y', at: t(ms), machineId: 'm1', deliveryState: 'delivered' });
 
-  function service(opts: { rows?: Record<string, Row[]>; telegram?: Array<{ messageId: number; timestamp: string; fromUser: boolean; telegramUserId?: number; via?: string; senderRole?: string; eventId?: string }>; hlc?: number; settled?: boolean }) {
+  function service(opts: { rows?: Record<string, Row[]>; telegram?: Array<{ messageId: number; timestamp: string; fromUser: boolean; telegramUserId?: number; via?: string; senderRole?: string; eventId?: string; text?: string }>; hlc?: number; settled?: boolean }) {
     const store = new ConversationReadMarkerStore({ stateDir: tmp() });
     if (opts.settled !== false) store.markCatchUpSettled();
     const tgRows = opts.telegram ?? [];
@@ -297,6 +297,16 @@ describe('the service (§3.4–§3.5)', () => {
     expect(svc.readUpTo(reader, 'telegram:7')).toEqual({ atMs: 200, id: 'in:2' });
     expect(svc.holdsRef('telegram:7')).toBe(true);
     expect(svc.holdsRef('telegram:8')).toBe(false);
+    svc.stop();
+  });
+  it('Telegram: photos sent together count as one, and reading their one message reads them all', async () => {
+    const photo = (messageId: number) => ({ messageId, timestamp: t(4000), fromUser: true, telegramUserId: 99, text: '[photo]' });
+    const { svc, store } = service({ telegram: [{ messageId: 1, timestamp: t(1000), fromUser: false }, photo(9), photo(10), photo(11)] });
+    store.setBaseline('owner', 2000);
+    expect(svc.rowFields(reader, { platform: 'telegram', id: 7, lastActivity: t(4000) })!.unreadCount).toBe(1);
+    const [marked] = await svc.report(reader, [{ ref: 'telegram:7', id: 'in:9', atMs: 4000 }], { forwarded: false });
+    expect(marked).toMatchObject({ ok: true, unreadCount: 0 });
+    expect(svc.rowFields(reader, { platform: 'telegram', id: 7, lastActivity: t(4000) })!.hasUnread).toBe(false);
     svc.stop();
   });
   it('read reports: a held message stores its own position; an unheld one is limited to the newest held; forward-only; the same answer for unknown and forbidden', async () => {
