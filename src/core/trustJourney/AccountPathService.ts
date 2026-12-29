@@ -236,13 +236,13 @@ export class AccountPathService {
       if (!this.devices || this.devices.enabled?.() === false) return { state: 'none', message: 'App approvals are unavailable here. A configured private approval chat can still be used.' };
       const accepted = await this.approvingDevices(principal);
       if (!this.holds()) return { state: 'unknown', message: HOLDER_MESSAGE };
-      if (accepted.length > 0) return { state: 'accepted', message: 'Review this in the Instar app under Changes to approve. Confirm the exact change with Face ID or Touch ID.' };
+      if (accepted.length > 0) return { state: 'accepted', message: 'Review this in the Instar app under “Approvals” (called “Changes to approve” in older versions). Confirm the exact change with Face ID or Touch ID.' };
       const paired = principal === 'owner' ? (this.devices.list?.() ?? []).filter((d) => d.active && !!d.keyFingerprint) : [];
       if (!paired.length) return { state: 'none', message: 'No eligible owner app device is available. Pair an iPhone through the app on the agent’s computer, or use a locally paired Mac with Touch ID. A reconnected remote phone alone does not restore approval consent.' };
       const firstPhone = paired.some((d) => d.deviceKind === 'phone' && (d.firstPairing || d.localInstall || d.keptApprover));
       return { state: 'setup', message: firstPhone
-        ? 'Open Changes to approve in the Instar iPhone app and turn on approvals before approving this request. Telegram is not required.'
-        : 'Open Changes to approve on an already accepted device to allow this one. With no accepted device, pair an iPhone through the local Instar app first. A locally paired Mac with Touch ID can set up or replace its approval key; a Mac without Touch ID needs the iPhone.' };
+        ? 'Open “Approvals” (called “Changes to approve” in older versions) in the Instar iPhone app and turn on approvals before approving this request. Telegram is not required.'
+        : 'Open “Approvals” (called “Changes to approve” in older versions) on an already accepted device to allow this one. With no accepted device, pair an iPhone through the local Instar app first. A locally paired Mac with Touch ID can set up or replace its approval key; a Mac without Touch ID needs the iPhone.' };
     } catch (err) {
       // @silent-fallback-ok: unknown refuses routing, never falls through to chat or grants approval.
       this.d.log?.('trust-device-availability-unknown', { error: err instanceof Error ? err.message : String(err) });
@@ -1061,20 +1061,20 @@ export class AccountPathService {
     const onRecord = this.d.store.deviceAcceptance(auth.deviceId);
     if (!onRecord) {
       return this.d.store.deviceAcceptanceWithdrawn(auth.deviceId)
-        ? refuse('acceptance-withdrawn', 'Approvals from this device were turned off, so nothing was approved. Turn them on again in "Changes to approve".')
+        ? refuse('acceptance-withdrawn', 'Approvals from this device were turned off, so nothing was approved. Turn them on again in “Approvals” (called “Changes to approve” in older versions).')
         : refuse('no-acceptance', `This device has not been set up to approve, so nothing was approved. ${SET_UP_APPROVALS_TEXT}`);
     }
     if (onRecord.principal !== req.principal) return refuse('no-acceptance', 'This device does not approve for this person.');
     if (onRecord.keyFingerprint !== auth.keyFingerprint) {
       await this.writeDeviceWithdrawal(onRecord, 'key-changed');
-      return refuse('key-mismatch', 'This device\'s key changed since approvals were set up, so nothing was approved. Turn approvals on again in "Changes to approve".');
+      return refuse('key-mismatch', 'This device\'s key changed since approvals were set up, so nothing was approved. Turn approvals on again in “Approvals” (called “Changes to approve” in older versions).');
     }
     const acceptance = await this.currentDeviceAcceptance(auth.deviceId);
     if (!acceptance) {
       const snap = this.devices?.get(auth.deviceId) ?? null;
       return !snap || !snap.active
         ? refuse('device-not-active', 'This device is no longer paired, so nothing was approved.')
-        : refuse('key-mismatch', 'This device\'s key changed since approvals were set up, so nothing was approved. Turn approvals on again in "Changes to approve".');
+        : refuse('key-mismatch', 'This device\'s key changed since approvals were set up, so nothing was approved. Turn approvals on again in “Approvals” (called “Changes to approve” in older versions).');
     }
     if (this.inFlight.has(req.requestId)) return { status: 'already-approved', reason: 'already-approved', message: 'This request is already being approved.' };
     this.inFlight.add(req.requestId);

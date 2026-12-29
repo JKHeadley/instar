@@ -112,6 +112,10 @@ describe('MeshRpc — per-command RBAC (§L0)', () => {
     expect(checkCommandRBAC(cmd, 'm_mini', rbac()).reason).toBe('drain-unauthorized');
   });
 
+  it('a registered machine may ask the lead about the owner\'s message; the lead\'s own record decides', () => {
+    const request = { entry: 'lamp', account: 'lamp-shop', part: 'password', conversation: 'telegram:12', message: '340', purpose: 'Order the lamp' };
+    expect(checkCommandRBAC({ type: 'owner-release', request, session: 'desk' }, 'OTHER', rbac()).ok).toBe(true);
+  });
   it('place / transfer: router → ok, non-router → not-router', () => {
     expect(checkCommandRBAC({ type: 'place', session: 's', machine: 'm' }, 'ROUTER', rbac()).ok).toBe(true);
     expect(checkCommandRBAC({ type: 'place', session: 's', machine: 'm' }, 'OTHER', rbac()).reason).toBe('not-router');

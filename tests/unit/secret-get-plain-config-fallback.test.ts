@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { SecretStore } from '../../src/core/SecretStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -134,4 +136,61 @@ describe('secret-get.mjs — plain config.json fallback', () => {
       expect(r.stderr).toContain('no vault');
     }
   });
+
+  it('keeps a marked entry closed without the owner\'s message, in the vault and in plain config, and asks nobody for the others', async () => {
+    const asked: Array<{ body: Record<string, unknown>; bind: unknown }> = [];
+    let answer: { status: number; body: unknown } = { status: 200, body: { allowed: true } };
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', d => { body += d; }).on('end', () => {
+        asked.push({ body: JSON.parse(body), bind: req.headers['x-instar-bind-token'] });
+        res.writeHead(answer.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(answer.body));
+      });
+    });
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+    const port = (server.address() as AddressInfo).port;
+    const get = (args: string[]) => new Promise<{ status: number | null; value: string; err: string }>((done) => {
+      const child = spawn(process.execPath, [scriptSrc, ...args], { cwd: tmpDir, stdio: ['ignore', 'pipe', 'pipe', 'pipe'], env: { ...process.env, VITEST: '1', INSTAR_AUTH_TOKEN: 'synthetic-server-token', INSTAR_BIND_TOKEN: 'synthetic-bind' } });
+      let value = '', err = '';
+      child.stdio[3]!.on('data', d => { value += d; });
+      child.stderr!.on('data', d => { err += d; });
+      child.on('close', status => done({ status, value, err }));
+    });
+    const word = ['--owner-message', 'telegram:12/340', '--purpose', 'Order the lamp', '--pipe-fd3'];
+    try {
+      const marks = { 'lamp-shop': { password: { lamp_shop: true, old_lamp_name: true }, factor: { codes: { lamp: true } } } };
+      new SecretStore({ stateDir }).write({ lamp_shop: { login: 'invented-one' }, old_lamp_name: 'invented-one', codes: { lamp: 'invented-code', boat: 'invented-boat' }, twin: 'invented-one', owner_only: marks });
+      writeConfig({ port, plain_lamp: 'invented-plain', owner_only: { 'plain-shop': { password: { plain_lamp: true } } } });
+      for (const name of ['lamp_shop.login', 'old_lamp_name', 'codes.lamp', 'plain_lamp']) {
+        for (const args of [[name, '--pipe-fd3'], [name, '--run', '--', process.execPath, '-e', '0'], [name, '--owner-message', 'telegram:12/340', '--pipe-fd3']]) {
+          const closed = await get(args);
+          expect({ status: closed.status, value: closed.value }, args.join(' ')).toEqual({ status: 3, value: '' });
+          expect(closed.err).toContain('Ask the owner in your conversation');
+          expect(closed.err).not.toContain('invented-');
+        }
+      }
+      for (const [name, value] of [['codes.boat', 'invented-boat'], ['twin', 'invented-one']]) expect(await get([name, '--pipe-fd3'])).toEqual({ status: 0, value, err: '' });
+      expect(asked).toEqual([]);
+
+      expect(await get(['codes.lamp', ...word])).toEqual({ status: 0, value: 'invented-code', err: '' });
+      expect(await get(['plain_lamp', ...word])).toMatchObject({ status: 0, value: 'invented-plain' });
+      expect(asked).toEqual([
+        { bind: 'synthetic-bind', body: { entry: 'codes.lamp', account: 'lamp-shop', part: 'factor', conversation: 'telegram:12', message: '340', purpose: 'Order the lamp' } },
+        { bind: 'synthetic-bind', body: { entry: 'plain_lamp', account: 'plain-shop', part: 'password', conversation: 'telegram:12', message: '340', purpose: 'Order the lamp' } },
+      ]);
+      expect((await get(['codes.lamp', ...word.slice(0, 4), '--run', '--', process.execPath, '-e', "process.exit(require('node:fs').readFileSync(0, 'utf8') === 'invented-code' ? 0 : 9)"])).status).toBe(0);
+      answer = { status: 403, body: { allowed: false, reason: 'already-used' } };
+      const used = await get(['codes.lamp', ...word]);
+      expect(used).toMatchObject({ status: 3, value: '' });
+      expect(used.err).toContain('already used');
+      answer = { status: 500, body: { allowed: true } };
+      expect(await get(['codes.lamp', ...word])).toMatchObject({ status: 3, value: '' });
+      const names = await get(['--names']);
+      expect(names.err).toContain('codes.lamp');
+      expect(names.err).not.toContain('owner_only');
+    } finally { await new Promise(done => server.close(done)); }
+    expect(await get(['codes.lamp', ...word])).toMatchObject({ status: 3, value: '' });
+    SafeFsExecutor.safeRmSync(path.join(stateDir, 'secrets'), { recursive: true, force: true, operation: 'tests/unit/secret-get-plain-config-fallback.test.ts:no-vault' });
+    expect(await get(['plain_lamp', '--pipe-fd3'])).toMatchObject({ status: 3, value: '' });
+  }, 60_000);
 });

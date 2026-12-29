@@ -35,6 +35,22 @@ curl localhost:4040/updates
 curl localhost:4040/updates/last
 ```
 
+## Match the release on the leading computer
+
+When one computer in your agent’s pool falls behind, you can ask it to install the same release as the computer that leads the pool. This works even when automatic repair of test computers is off.
+
+On the leading computer, use the local authenticated API to send `POST /updates/apply/peer`. Supply the other computer’s identifier and the exact release running on the leader. For example, if the leader runs version 1.3.2471, use a body like this one.
+
+```json
+{"machineId":"peer-id","version":"1.3.2471"}
+```
+
+The receiving computer checks the signed request against its own view of the leader and the release that computer recently reported. If it already has that release, it does nothing. It refuses to install an older release. A busy installer, an active verification run or a hold can also stop the update.
+
+The answer tells you whether installation succeeded and whether a restart was requested. A restart can wait. Check the running version on the receiving computer afterward. If the connection breaks, check that computer before trying again.
+
+An older receiver may decline the request because it does not recognise the command. Check which computer leads the pool and update the receiver locally once if needed.
+
 ## No Session Required
 
 Previous versions used a `update-check` prompt job that spawned a Claude session to check for updates. The AutoUpdater replaces this with a lightweight server-side check -- no Claude session needed, no quota consumed.

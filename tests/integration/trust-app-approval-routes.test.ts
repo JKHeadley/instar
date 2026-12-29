@@ -19,7 +19,7 @@ describe('Approving a trust raise from the app (real AgentServer)', () => {
     const first = await s.bearer(request(s.app).post('/trust/requests')).send({ change });
     expect(first.status).toBe(409);
     expect(first.body.status).toBe('no-approver');
-    expect(first.body.message).toContain('Changes to approve');
+    expect(first.body.message).toMatch(/“Approvals”.*Older versions.*“Changes to approve”/);
 
     const mac = await s.pair({ local: true, name: 'Justin\'s Mac' });
     const accLine = `accept-device ${mac.id} ${mac.fp} ${DHASH}`;

@@ -13,6 +13,10 @@ let dom: JSDOM | null = null;
 afterEach(() => { dom?.window.close(); dom = null; vi.restoreAllMocks(); });
 
 describe('approval continuation is based on current eligibility', () => {
+  it('names the current and older app screens when the server omits guidance', () => {
+    const model = buildTrustRequests(answer([open()], { state: 'accepted' }), NOW);
+    expect(model.rows[0].continuation).toMatch(/“Approvals”.*“Changes to approve”.*older versions/);
+  });
   it('opens the app even when a chat card was delivered earlier', () => {
     const m = buildTrustRequests(answer([open({ delivered: true })]), NOW);
     expect(m.rows[0].continuation).toBe('Open Changes to approve in Instar.');
@@ -87,6 +91,7 @@ describe('Allowed approval section', () => {
     const main = dom.window.document.querySelector('main')!;
     await renderAllowed(main, { get, post });
     const section = main.querySelector('#sec-approvals')!;
+    expect(section.querySelector('h2')?.textContent).toBe('Approvals');
     expect(section.textContent).toContain('<img src=x onerror=alert(1)>');
     expect(section.textContent).toContain('The complete second summary line.');
     expect(section.querySelector('img')).toBeNull();
@@ -95,7 +100,7 @@ describe('Allowed approval section', () => {
     expect(section.querySelector('.need-title')!.textContent).toBe('Review how the agent starts work cards');
     expect(button.compareDocumentPosition(section.querySelector('.approval-summary')!) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     button.click();
-    expect(dom.window.document.body.textContent).toContain('Permissions screen');
+    expect(dom.window.document.body.textContent).toContain('Open “Approvals” under Permissions on iPhone or in the agent window on Mac. Older versions call it “Changes to approve”.');
     expect(dom.window.document.body.textContent).toContain('This console page does not approve');
     expect(post).not.toHaveBeenCalled();
   });

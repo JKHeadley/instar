@@ -25,6 +25,7 @@ import { handleAndAcknowledgeProfileProposalReply, profileProposalConversationCo
 import { isBatchProfileApproval, isExactProfileApproval } from '../core/ProfileProposalRequests.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { ALWAYS_AVAILABLE_REFUSAL, daemonRunsAgent } from '../core/alwaysAvailable.js';
+import { createExactInstallHandler, observedRelease, isExactRelease } from '../core/meshExactInstall.js';
 import { createCorrectionWriteHandler } from '../core/correctionWrite.js';
 import { confirmLaunchdRunning, defaultLaunchctl, defaultSleep, waitForBootoutComplete } from './launchdRestart.js';
 import { boundedHead, boundedTail, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
@@ -32951,6 +32952,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
           },
           onReject: (env, reason) => {
+            if (reason === 'not-router' && env.command?.type === 'install-exact') {
+              console.warn('[AutoUpdater] install-exact', JSON.stringify({ sender: env.sender, version: isExactRelease(env.command.version) ? env.command.version : null, result: reason }));
+            }
             if (reason === 'signature-invalid') issuedRefusals?.recordSignatureInvalid(env.sender);
           },
           onVerified: (env) => { issuedRefusals?.recordSuccess(env.sender); ownerRecordWiring.ownerRecordHeardFrom(env.sender); },
@@ -33330,9 +33334,28 @@ export async function startServer(options: StartOptions): Promise<void> {
             // native-conversation-any-machine-access §3d: a session's record and this machine's
             // session list over the signed mesh, so no read needs a shared API token.
             'session-transcript-pull': (cmd) => _servePoolReads().transcript(cmd as import('../core/sessionTranscriptPull.js').SessionTranscriptPullCommand),
+            // Match the running leader even on an ordinary computer without Line Steward.
+            'install-exact': createExactInstallHandler({
+              holder: () => coordinator?.getSyncStatus().leaseHolder ?? null,
+              advertised: id => observedRelease(_resourcePoolRegistryRef?.getCapacity(id) ?? null, Date.now()),
+              installed: () => updateChecker.getShadowInstalledVersion() ?? updateChecker.getInstalledVersion(),
+              blocked: () => {
+                if (localVerifyService && !localVerifyService.drained()) return 'verification-active';
+                if (autoUpdater.getRestartBlockers(() => true).length) return 'restart-held';
+                return null;
+              },
+              apply: version => autoUpdater.applyExactVersion(version, { reason: 'mesh-install-exact' }),
+              audit: entry => console.log('[AutoUpdater] install-exact', JSON.stringify(entry)),
+            }),
             // correction-write: a peer's claim or update of one of this machine's correction cases, through its own route.
             'correction-write': (cmd) => createCorrectionWriteHandler({ baseUrl: `http://127.0.0.1:${config.port}`, token: config.authToken ?? '', agentId: config.projectName,
               clean: (t) => redactForDevice(t, [config.authToken, config.dashboardPin]) })(cmd),
+            // owner-release: a session of another machine names the owner's message; this machine's own record decides.
+            'owner-release': (cmd, sender) => {
+              const c = cmd as import('../core/MeshRpc.js').MeshCommand & { type: 'owner-release' };
+              return _agentServerRef?.ownerRelease.decide(c.request, { session: typeof c.session === 'string' ? c.session : '', machine: String(sender) })
+                ?? { allowed: false, reason: 'record-unavailable' };
+            },
             // test-machine-version-self-heal A3: the lead's skew rows and out-of-line episodes for a takeover or a pool view.
             // pool-account-view-signed-read: this machine's account list for a peer's pool view.
             'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),

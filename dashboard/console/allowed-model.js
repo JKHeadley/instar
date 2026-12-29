@@ -22,7 +22,7 @@ export function buildTrustRequests(res, now = Date.now()) {
     && Number.isFinite(Date.parse(r.expiresAt)) && Date.parse(r.expiresAt) > now).map((r) => {
     const summary = Array.isArray(r.summary) ? r.summary.filter((s) => typeof s === 'string') : [];
     let continuation;
-    if (state === 'accepted') continuation = message || 'Open Changes to approve in the paired Instar app to review this request.';
+    if (state === 'accepted') continuation = message || 'Open “Approvals” (called “Changes to approve” in older versions) in the paired Instar app to review this request.';
     else if (state === 'setup') continuation = message || 'Set up approvals in the paired Instar app before approving this request.';
     else if (state === 'unknown') continuation = message || 'I could not check which device can approve right now. Refresh this list against the machine deciding approvals.';
     else if (r.delivered === true && (r.adapter === 'telegram' || r.adapter === 'slack')) continuation = 'Open the private approval chat and reply to this exact request card.';

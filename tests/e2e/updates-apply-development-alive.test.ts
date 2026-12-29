@@ -23,6 +23,9 @@
  * tests/unit/development-artifact-update.test.ts; no address is really reached and no install command runs.
  */
 
+import * as mesh from '../../src/core/MeshRpc.js';
+import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
+import { generateSigningKeyPair, sign, verify } from '../../src/core/MachineIdentity.js';
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -144,6 +147,40 @@ describe('Pool roll routes E2E: alive through the production wiring', () => {
     autoUpdater.stop();
     ProcessIntegrity.reset();
     rm(tmpDir);
+  });
+
+  it('keeps the installer custody hold on a signed order with self heal off', async () => {
+    expect('createExactInstallHandler' in mesh).toBe(true);
+    const version = '1.4.0';
+    const held = path.join(previousDir(), 'node_modules/instar');
+    fs.mkdirSync(path.join(held, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(held, 'package.json'), JSON.stringify({ version: '1.3.1700' }));
+    fs.writeFileSync(path.join(held, 'dist/cli.js'), '// preserved');
+    fs.writeFileSync(previousDir() + '.custody.json', JSON.stringify({ version: '1.3.1700', owner: 'pool-roll-e2e-console' }));
+    const commands = vi.spyOn(updateChecker as unknown as { execAsync(cmd: string, args: string[]): Promise<string> }, 'execAsync')
+      .mockRejectedValue(new Error('no install command may run under custody'));
+    const key = generateSigningKeyPair();
+    const audit = vi.fn();
+    const signed = new mesh.MeshRpcDispatcher({
+      verify: { selfMachineId: 'peer', verify: (c, s) => verify(c, s, key.publicKey), isRegisteredPeer: id => id === 'lead',
+        seenNonce: () => false, now: Date.now },
+      rbac: { routerHolder: () => 'lead', ownerOf: () => null, placementTargetOf: () => null },
+      recordNonce: vi.fn(),
+      handlers: { 'install-exact': mesh.createExactInstallHandler({
+        holder: () => 'lead', advertised: () => version, installed: () => '1.3.1700',
+        blocked: () => null, apply: v => autoUpdater.applyExactVersion(v, { reason: 'mesh-install-exact' }), audit,
+      }) },
+    });
+    const receiver = new AgentServer({ config, sessionManager: createMockSessionManager() as never, state,
+      updateChecker, autoUpdater, meshRpcDispatcher: signed }).getApp();
+    const client = new MeshRpcClient({ selfMachineId: 'lead', sign: c => sign(c, key.privateKey), nonce: () => 'first-order' });
+    const envelope = client.buildEnvelope({ machineId: 'peer', url: 'http://peer.invalid' }, { type: 'install-exact', version }, 0);
+    const response = await request(receiver).post('/mesh/rpc').send(envelope);
+    expect(response.status).toBe(200);
+    expect(response.body.result).toMatchObject({ ok: false, reason: 'custody-hold' });
+    expect(audit).toHaveBeenCalledOnce();
+    expect(commands).not.toHaveBeenCalled();
+    expectInstallUntouched();
   });
 
   describe('Phase 1: the routes are alive', () => {

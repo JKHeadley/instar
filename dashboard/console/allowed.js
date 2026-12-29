@@ -87,7 +87,7 @@ export async function renderAllowed(main, ctx) {
 // ── Exact changes waiting for the person ──────────────────────────────────
 function approvalBlock(model) {
   const wrap = el('section', { class: 'list-section', id: 'sec-approvals' },
-    el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Changes to approve' })));
+    el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Approvals' })));
   if (!model.ok) { wrap.append(cantTell(model.reason)); return wrap; }
   if (!model.rows.length) { wrap.append(note('There are no open approval requests.')); return wrap; }
   markNeed(wrap, 'trust-requests');
@@ -97,7 +97,7 @@ function approvalBlock(model) {
       // Decision 5 amendment, Change A: the exact tool call the plain sentence stands for, as recorded.
       r.exactRequest ? el('details', { class: 'raw', 'data-exact-request': r.requestId }, el('summary', { text: 'Show the exact request' }), el('pre', { class: 'confirm-text work-pre', text: r.exactRequest })) : null,
       el('p', { class: 'confirm-text', text: r.sub }),
-      el('p', { class: 'confirm-text', text: 'On iPhone, open this agent’s Permissions screen, then Changes to approve. On Mac, open Changes to approve in the agent window.' }),
+      el('p', { class: 'confirm-text', text: 'Open “Approvals” under Permissions on iPhone or in the agent window on Mac. Older versions call it “Changes to approve”.' }),
       note('Review and confirm in the app or the exact private chat card. This console page does not approve the request.'));
     wrap.append(el('div', { class: 'need-card', 'data-approval-request': r.requestId },
       el('p', { class: 'need-title', text: r.main }),

@@ -1084,6 +1084,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /secrets/pending — list pending submissions',
         'POST /secrets/retrieve/:token — retrieve a submitted secret (one-time read)',
         'DELETE /secrets/pending/:token — cancel a pending request',
+        'POST /secrets/owner-release — asked by secret-get.mjs for a sign-in marked as the owner\'s own: does this message of the owner allow it, once?',
       ],
       retrievalHint:
         'A website password for the agent\'s Linux Chrome: request it with `browserHost` (shown on the form), then, with the password box focused, `XD_PROFILE=<id> node .instar/scripts/secret-drop-retrieve.mjs TOKEN field-name --browser`; it goes straight into the box, is not stored, and nothing else can read it. Otherwise ALWAYS retrieve via `node .instar/scripts/secret-drop-retrieve.mjs TOKEN field-name` (use `--names` to discover fields). It streams the value to stdout and NEVER prints the response body. Raw curl against /secrets/retrieve dumps the secret into the Bash tool transcript — do not use it.',

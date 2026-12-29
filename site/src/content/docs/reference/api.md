@@ -1095,6 +1095,7 @@ changes-requested, terminal). Deny-by-default inherited: no mandate → 403.
 - `GET /secrets/drop/:token`
 - `GET /secrets/pending`
 - `POST /secrets/drop/:token`
+- `POST /secrets/owner-release` (asked by the vault helper for a sign-in marked as the owner's own: does this message of the owner allow it, once?)
 - `POST /secrets/request`
 - `POST /secrets/retrieve/:token`
 

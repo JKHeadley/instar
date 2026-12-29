@@ -1,0 +1,276 @@
+{
+  "ts": "2026-12-29T14:25:23.982Z",
+  "slug": "group-own-sign-ins-leading-release",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SecretSync.ts matches SecretDrop / never-on-disk invariant",
+    "safety-invariant proximity: src/templates/scripts/secret-get.mjs matches SecretDrop / never-on-disk invariant",
+    "safety-invariant proximity: src/templates/scripts/secret-set.mjs matches SecretDrop / never-on-disk invariant",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 24,
+  "loc": 531,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/allowed-model.js",
+      "dashboard/console/allowed.js",
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/MeshRpcClient.ts",
+      "src/core/MultiMachineCoordinator.ts",
+      "src/core/SecretSync.ts",
+      "src/core/meshExactInstall.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/ownerRelease.ts",
+      "src/core/ownerReleaseMessage.ts",
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/accountPath.ts",
+      "src/data/awareness/app-first-owner-approvals.md",
+      "src/data/awareness/app-trust-approval.md",
+      "src/data/awareness/owner-only-sign-ins.md",
+      "src/data/awareness/update-to-a-named-release.md",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/middleware.ts",
+      "src/server/routes.ts",
+      "src/templates/scripts/secret-get.mjs",
+      "src/templates/scripts/secret-set.mjs"
+    ],
+    "addedLines": 509,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0af26fc3cb0f3a22920d01623c5523459e305e571ad3c21703cc90b010cf3a74",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One mark on a saved entry with one question to the record, one signed request that uses the installer that exists, and new words in two sentences.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T14-24-59-765Z-group-own-sign-ins-leading-release-a025b67b.json",
+      "hash": "11880ef55d742db611e4a61e6926925ee5175316",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-sign-ins-leading-release.md",
+      "hash": "b393483ef6131cf886b7b40afa6b858606d1c5e5",
+      "stagedHash": "b393483ef6131cf886b7b40afa6b858606d1c5e5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 99
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 958
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1236
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/allowed-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0de8eff49d35c062e74b53bce61005959920b8f1",
+        "stagedBlob": "7ec343c128f9f4e855bb15c97f8162cea96a67c2"
+      },
+      {
+        "path": "dashboard/console/allowed.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "5676438b54083ba3f5601b5a9fa2b1096de8b412",
+        "stagedBlob": "5c88b5d1f05bcd17bb518971df4cf6b6a785a040"
+      },
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "bc0ad9aa6ea5c1ecaf0f4c8dfa26c13cbaedd2df",
+        "stagedBlob": "50310e1ff5b6c16776ea58665f4b4fa4426662aa"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 23,
+        "deleted": 0,
+        "baseBlob": "352c7f2eb9326e04cb6c17cc45e7d0bc4ec85cd4",
+        "stagedBlob": "90f37366ef5d12e17e48358ed13d6a472cff6fee"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "61df8234ef4f037ad98812f373d2fbb6044c1b9d",
+        "stagedBlob": "a48982714614256f9bb9fc9d820b8b38041db201"
+      },
+      {
+        "path": "src/core/MeshRpcClient.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d9e6209e0c810c747feb5fb6116d525b63b1c35f",
+        "stagedBlob": "8f77f5bd25f599b6ab3807bb569164ab530a9f4d"
+      },
+      {
+        "path": "src/core/MultiMachineCoordinator.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "6cfcfd96f87b37e0e08349a331a196f05f91e72e",
+        "stagedBlob": "7f25da0085ce5b169bc6c4dcb0b1638ebad79419"
+      },
+      {
+        "path": "src/core/SecretSync.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "54cb7a99fd0931ad38718f762635df1d1406b675",
+        "stagedBlob": "94f249b048a9965a81f592c916873af7e87189ab"
+      },
+      {
+        "path": "src/core/meshExactInstall.ts",
+        "added": 51,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d8f7e71515ceeb55d30fca8fbced656d84e5730b"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "da0385bcc19d0c9bd2492bc652a2bd7cbae76808",
+        "stagedBlob": "9aa078cb479b455eb8ca48585996a8cc22be8e94"
+      },
+      {
+        "path": "src/core/ownerRelease.ts",
+        "added": 140,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "65a4d117a61f7c88cd1cb115eb247b4ec6176555"
+      },
+      {
+        "path": "src/core/ownerReleaseMessage.ts",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d2dc56551c80099f2bc0f39fa0382bc5ce782c0f"
+      },
+      {
+        "path": "src/core/trustJourney/AccountPathService.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "2cc64fad58448904941db2648564b53832ad6e80",
+        "stagedBlob": "edcb74588e010e1209aa5bc2ba0347b04ce0fc70"
+      },
+      {
+        "path": "src/core/trustJourney/accountPath.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1ba18f242f81dd2e11d38082adbcdf505415b27f",
+        "stagedBlob": "372e237d3e3219abe1861fcde8b44f50a659f0ff"
+      },
+      {
+        "path": "src/data/awareness/app-first-owner-approvals.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "41ddd6a03002153b7a215fd64e066c5ed711e2d6",
+        "stagedBlob": "68803e5f15be4c502f9a0d886535e08fada18ce9"
+      },
+      {
+        "path": "src/data/awareness/app-trust-approval.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "acb379126d7ece3b41c659aabcac01e53aedb6cc",
+        "stagedBlob": "90bd6998a16cf3595b8123b8c2fdbfdb0b712e8f"
+      },
+      {
+        "path": "src/data/awareness/owner-only-sign-ins.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d0814472514a1a411d248edbd4a1ff1da97a16ce"
+      },
+      {
+        "path": "src/data/awareness/update-to-a-named-release.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "165f4d22d65e3b4f8f00af9bebeaaa70a1f4dc3a",
+        "stagedBlob": "bdf03b2760ce93e743569bdf9bab0582fcfb81bf"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": "4ed5609ab353352db18b70ab7fae693f6deaef12",
+        "stagedBlob": "6dd3b7d6edd27123cf5f0a545c0d7acdfcfe7d5f"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "121fa7ddf8043a7f68ec49702714ea58a3583c4b",
+        "stagedBlob": "1c83344aacaf1e27a0ef09aef1090dfa00a73789"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "c656e686809875110ba2f3231cd09e61ff138447",
+        "stagedBlob": "e21c35706bbef546321b42a4100d451f1accdfd4"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 62,
+        "deleted": 1,
+        "baseBlob": "505bc6d1869b9362ba7096b75c58767b081e84e0",
+        "stagedBlob": "4b9490ae990cbf52036b600f5422c26f40dec620"
+      },
+      {
+        "path": "src/templates/scripts/secret-get.mjs",
+        "added": 72,
+        "deleted": 3,
+        "baseBlob": "b4631ab3ec7b376a1b60a5e3a1a5b358b28085c0",
+        "stagedBlob": "00168761270b5cc9c21e710f33154326fb6db4f7"
+      },
+      {
+        "path": "src/templates/scripts/secret-set.mjs",
+        "added": 46,
+        "deleted": 2,
+        "baseBlob": "6c4f5b75c585f4a732bdf9917cacb6a65a929c80",
+        "stagedBlob": "78d12dc32577fffad293ad273cc96bf6046b8bde"
+      }
+    ]
+  }
+}

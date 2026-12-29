@@ -67,7 +67,7 @@ export function deviceApprovalDisclosure(deviceName: string | null): string {
 export const UNKNOWN_OUTCOME_TEXT = 'Your approval was recorded, but Instar can\'t confirm the change took effect. Check the setting, and ask again if it isn\'t there.';
 
 /** What the agent tells the person when nothing can approve yet (app-trust-approval, What the person sees). */
-export const SET_UP_APPROVALS_TEXT = 'Turn on approvals in the Instar app (open "Changes to approve": on an iPhone under Permissions, on a Mac with Touch ID in the agent\'s window), then I\'ll ask again.';
+export const SET_UP_APPROVALS_TEXT = 'Turn on approvals in the Instar app (open “Approvals” under Permissions on iPhone or in the agent\'s window on a Mac with Touch ID), then I\'ll ask again. Older versions call it “Changes to approve”.';
 
 export function acceptanceStatement(p: { adapter: AdapterKind; accountId: string; installationId: string }): string {
   const service = p.adapter === 'telegram' ? 'Telegram' : 'Slack';
