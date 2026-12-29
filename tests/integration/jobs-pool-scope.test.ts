@@ -13,7 +13,7 @@
  *   - the F8 job-placement divergence detector flags an online peer that
  *     declares jobs but runs 0 locally (and a peer that returns 0 jobs).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { PoolPollCache } from '../../src/server/PoolPollCache.js';
@@ -155,11 +155,15 @@ describe('GET /jobs — pool-wide aggregation (WS4.3)', () => {
       expect((await f.read()).body.jobs).toHaveLength(1);
       expect((await f.act('disable')).body).toMatchObject({ enabled: false, machineId: 'there' });
       f.hang();
+      // The other computer stays silent for good; only the wait for its answer is shorter than the program's five seconds.
+      const limit = AbortSignal.timeout.bind(AbortSignal);
+      const waits = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => limit(ms === 5_000 ? 300 : ms));
       const { body } = await f.read();
+      expect(waits).toHaveBeenCalledWith(5_000);
       expect(body.jobs).toEqual([]);
       expect(body.pool.failed).toMatchObject([{ machineId: 'there' }]);
       expect(f.calls).toEqual(['false']);
-    } finally { peerServer?.closeAllConnections(); }
+    } finally { vi.restoreAllMocks(); peerServer?.closeAllConnections(); }
   }, 15000);
 
   it('names a refused switch and keeps the previous job setting', async () => {
