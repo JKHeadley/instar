@@ -72,6 +72,16 @@ describe('resolveGuardConfigSnapshot', () => {
     expect(devDefaults.growthAnalyst.enabled).toBe(true);
   });
 
+  it('shows the device-limit check as the server runs it: on for a development agent, off on the fleet, an explicit value first', () => {
+    const shown = (config: Record<string, unknown>) => {
+      writeConfig(config);
+      return (resolveGuardConfigSnapshot(dir).resolved.subscriptionPool as { codexDeviceLimit?: { enabled?: boolean } } | undefined)?.codexDeviceLimit?.enabled;
+    };
+    expect(shown({ developmentAgent: true })).toBe(true);
+    expect(shown({})).toBe(false);
+    expect(shown({ developmentAgent: true, subscriptionPool: { codexDeviceLimit: { enabled: false } } })).toBe(false);
+  });
+
   it('an explicit enabled value beats the dev gate', () => {
     writeConfig({ developmentAgent: true, monitoring: { growthAnalyst: { enabled: false } } });
     const snap = resolveGuardConfigSnapshot(dir);
