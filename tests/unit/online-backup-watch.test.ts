@@ -252,6 +252,9 @@ describe('the message reaches a person (real delivery gate)', () => {
     expect(block).toContain('coordinator.isAwake');
     expect(block).toContain('_cosTopicId() ?? telegram?.newestOwnerTopicId() ?? telegram?.getLifelineTopicId()');
     expect(block).toContain('return withNotificationEnvelope(onlineBackupEnvelope(episode), async () => telegram.sendToTopic(topic, text))');
+    // Without a Telegram conversation the same text goes into the owner's app chat, and only then.
+    expect(block.indexOf('if (!telegram || !topic) {')).toBeGreaterThan(-1);
+    expect(block.indexOf('sendAppOwnerNotice(_appConversationService, server.mobilePairing,')).toBeGreaterThan(block.indexOf('if (!telegram || !topic) {'));
     expect(block).toContain('onlineBackupWatch.tick()');
   });
 });

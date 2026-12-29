@@ -29,6 +29,11 @@ const OP = 'src/monitoring/NoOnlineBackupReminder.ts';
 
 interface Note { since: string; toldAt?: string }
 
+/** Throws unless the message reached the owner: a Telegram message number, or the message stored in the owner's app chat. */
+export function requireOwnerDelivery(sent: Awaited<ReturnType<OnlineBackupWatchDeps['send']>>): void {
+  if (!sent.appMessageId) requireTelegramDelivery(sent);
+}
+
 export class NoOnlineBackupReminder {
   private readonly file: string;
 
@@ -82,7 +87,7 @@ export class NoOnlineBackupReminder {
     if (now - Date.parse(note.since) < NO_BACKUP_FIRST_MS || (note.toldAt && now - Date.parse(note.toldAt) < NO_BACKUP_REPEAT_MS)) return true;
     // Written first: a note that cannot be written must not become a message every hour.
     this.write({ ...note, toldAt: iso });
-    try { requireTelegramDelivery(await this.deps.send(NO_BACKUP_TEXT, `none:${iso.slice(0, 10)}`)); } catch (err) { this.write(note); throw err; }
+    try { requireOwnerDelivery(await this.deps.send(NO_BACKUP_TEXT, `none:${iso.slice(0, 10)}`)); } catch (err) { this.write(note); throw err; }
     return true;
   }
 }
