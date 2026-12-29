@@ -36192,7 +36192,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const resolvedStop = stopSender && stopDestinationMatches && (telegramOwnerId === undefined || Number(req.body.fromUserId) === telegramOwnerId)
       ? await resolveTelegramStopCommand(text, async () => ctx.telegram?.botIdentity?.() ?? null, ctx.telegram?.getCachedBotUsername?.())
       : { kind: 'message' as const, text };
-    const stopText = resolvedStop.kind === 'message' ? resolvedStop.text : null;
+    // A file without words from the person is never judged. With words the whole text is, so an exact word under a photo stays a caption.
+    const stopText = resolvedStop.kind === 'message' && fwdMedia.caption.trim() ? resolvedStop.text : null;
     const botIdentityUnavailable = resolvedStop.kind === 'bot-identity-unavailable';
     const exactStop = typeof stopText === 'string' && isExactStopMessage(stopText);
     const acknowledge = (reply: string) => withNotificationEnvelope(stampForwardResponse(),
@@ -36313,7 +36314,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           ? await ctx.chiefOfStaffLoop?.ownerOrder({ conversationKey: `telegram:${Number(topicId)}`, text: stopText, messageId: String(messageId ?? '') }) : null;
         const judged = await ownerOrderBeforeStop(order, async () => existing ? null : verifiedTelegramStopOwner && (exactStop || botIdentityUnavailable)
           ? { disposition: 'kill', method: 'fast-path', reason: 'Exact emergency command' }
-          : store && stopText !== null ? await ctx.sentinel?.decideInboundDisposition(stopText, Number(topicId), key, verifiedTelegramStopOwner) : null);
+          // The signed event identifies retries. Its synthetic message number locates the row logged above.
+          : store && stopText !== null ? await ctx.sentinel?.decideInboundDisposition(stopText, Number(topicId), key,
+            verifiedTelegramStopOwner || !!trust, trust ? String(messageId) : undefined) : null);
         const decision = judged.decision;
         possibleStop = judged.possibleStop;
         if (verifiedTelegramStopOwner && ctx.sentinel && (existing?.judge === 'maybe-stop'

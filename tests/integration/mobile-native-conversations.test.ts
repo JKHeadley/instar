@@ -6,6 +6,7 @@
  * its read allowance, a dispatch failure after persist, token removal, the reply route's
  * 409 not-owner vs accepted, 404s and the recording-disabled 503.
  */
+import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import { describe, it, expect, afterAll, beforeAll, afterEach, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -38,7 +39,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-native-conversations.test.ts' });
 });
 
-interface Opts { lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; catchUp?: { ready: boolean } }
+interface Opts { sentinel?: MessageSentinel; lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; catchUp?: { ready: boolean } }
 
 function setup(opts: Opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mnative-'));
@@ -86,7 +87,7 @@ function setup(opts: Opts = {}) {
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
   app.use(createRoutes(ctx));
-  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, machineId: () => 'm1', now: () => Date.now(), ...(opts.catchUp ? { catchUp: () => opts.catchUp!.ready } : {}) }));
+  app.use(createMobileConversationRouter({ sentinel: opts.sentinel, config: config as never, pairing, service: svc, machineId: () => 'm1', now: () => Date.now(), ...(opts.catchUp ? { catchUp: () => opts.catchUp!.ready } : {}) }));
   app.use(createMobilePairingRouter(pairing, deps, ctx));
   const dev = makeDevice();
   const c = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
@@ -197,6 +198,39 @@ describe('native app conversations — routes', () => {
     const c = await signed(e, 'POST', `/mobile/chat/app/${key}`, { text: cred, requestId: rid() });
     expect(c.body).toMatchObject({ ok: true, credentialShaped: true });
     expect(e.dispatched[1]!.text).toBe(cred);
+  });
+
+  it('interrupts once using only readable messages in the app conversation and delivers even when the judge is silent', async () => {
+    const histories: string[][] = [];
+    const sentinel = new MessageSentinel({
+      judgeEmergencyStop: async (_text, _topic, _id, history) => {
+        const prior = history?.().map(row => row.text) ?? [];
+        histories.push(prior);
+        return prior.length ? prior.at(-1) === 'Folding the sails now.' : null;
+      },
+    });
+    const e = setup({ sentinel });
+    const pause = vi.spyOn(e.svc, 'pause');
+    const key = await create(e);
+    const other = await create(e, 'Film notes');
+    const send = (conversation: string, text: string, requestId = rid()) =>
+      signed(e, 'POST', `/mobile/chat/app/${conversation}`, { text, requestId });
+    await send(key, 'Folding the sails now.');
+    await send(other, 'What should the sailor say?');
+    await send(key, 'Withheld note');
+    vi.spyOn(e.pairing, 'mayReadStored').mockImplementation((_person, _ref, row) => !('text' in row && row.text === 'Withheld note'));
+    pause.mockClear();
+    const id = rid();
+    const words = 'Break that off right away.';
+    await send(key, words, id);
+    await send(key, words, id);
+    await send(other, words);
+    expect(histories).toEqual([[], [], ['Folding the sails now.'], ['Folding the sails now.'], ['What should the sailor say?']]);
+    expect(pause.mock.calls).toEqual([[key]]);
+    expect(e.dispatched).toHaveLength(5);
+    expect(e.killed).toEqual([]);
+    expect((await send(key, '/pause')).body.outcome).toBe('sentinel-pause');
+    expect(histories).toHaveLength(5);
   });
 
   it('an exact emergency stop gets through after the device spent its read allowance, and runs once', async () => {
