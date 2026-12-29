@@ -9687,7 +9687,8 @@ export function createRoutes(ctx: RouteContext): Router {
       const { BackupManager } = await import('../core/BackupManager.js');
       const manager = new BackupManager(ctx.config.stateDir, ctx.config.backup);
       const { activeBackupSecondCopy } = await import('../core/BackupSecondCopy.js');
-      res.json({ snapshots: manager.listSnapshots(), secondCopy: activeBackupSecondCopy()?.status() ?? null });
+      const { documentsCopyStatus } = await import('../documents/backup.js');
+      res.json({ snapshots: manager.listSnapshots(), secondCopy: activeBackupSecondCopy()?.status() ?? null, documents: documentsCopyStatus(ctx.config.stateDir) });
     } catch {
       res.status(500).json(storageErrorResponse({ error: 'Failed to list backups' }, ctx.config.stateDir));
     }

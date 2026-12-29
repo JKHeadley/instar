@@ -24,6 +24,7 @@ import { JOB_FOLDERS, describeJobFiles, inJobFolder, planJobFiles } from './jobF
 import { writeRestoreMarker } from './restoreMarker.js';
 import { mergeDefaults } from './mergeDefaults.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
+import { askForDocuments, copyDocuments } from '../documents/backup.js';
 
 const SNAPSHOT_ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{6}Z(-\d+)?$/;
 const TRUST_PROFILES = 'threadline/trust-profiles.json';
@@ -62,7 +63,7 @@ const BLOCKED_PATH_PREFIXES = new Set([
   '.instar/state/team-access/',
   '.instar/state/team-access-last-good/',
   // Instar Documents (instar-document-viewer §3.4): snapshots would copy every version synchronously and a
-  // restore could bring purged text back or undo a move. The document export plus POST /docs/restore is the way back.
+  // restore could bring purged text back or undo a move. The copy beside the snapshots is the way back (documents/backup.ts).
   'documents/',
   '.instar/documents/',
   'backups/documents/',
@@ -761,6 +762,7 @@ export class BackupManager {
       } catch { /* @silent-fallback-ok: the original error is rethrown; sweepAbandonedSnapshots removes what is left */ }
       throw error;
     }
+    copyDocuments(this.stateDir);
     // After the manifest is written the snapshot is complete: nothing below may remove it.
     this.pruneSnapshots(opts?.keep);
     this.sweepAbandonedSnapshots();
@@ -1279,6 +1281,8 @@ export class BackupManager {
         console.warn(`[BackupManager] Built-in job files may stay as old as the snapshot until the next update: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the restore itself succeeded
       }
     }
+
+    askForDocuments(this.stateDir, id);
 
     // The server reads this at its next start (recommended-services.md, `state-loss-risk`). After the copy, so a
     // marker inside the snapshot never wins. A marker that can't be written never fails the restore.
