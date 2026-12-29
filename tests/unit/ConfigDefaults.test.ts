@@ -15,6 +15,22 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('ConfigDefaults', () => {
+  it('enables local completion counts and preserves ledger choices across two updates', () => {
+    for (const agentType of ['managed-project', 'standalone'] as const) {
+      expect(getInitDefaults(agentType).monitoring).toMatchObject({ blockerLifecycleLedger: { enabled: true } });
+      for (const developmentAgent of [false, true]) {
+        for (const enabled of [undefined, false, true]) {
+          const ledger = enabled === undefined ? { dryRun: true } : { enabled };
+          const config = { developmentAgent, monitoring: { blockerLifecycleLedger: ledger } };
+          for (let pass = 0; pass < 2; pass++) {
+            applyDefaults(config, getMigrationDefaults(agentType));
+            expect(config.monitoring.blockerLifecycleLedger).toMatchObject({ enabled: enabled ?? true });
+          }
+        }
+      }
+    }
+  });
+
   describe('getInitDefaults', () => {
     it('returns defaults for managed-project', () => {
       const defaults = getInitDefaults('managed-project');

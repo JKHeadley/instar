@@ -13,6 +13,25 @@ describe('BlockerLifecycleLedger', () => {
     recursive: true, force: true, operation: 'tests/unit/BlockerLifecycleLedger.test.ts',
   })));
 
+  it('moves only completion times forward and counts changed writes once', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-replay-')); dirs.push(dir);
+    const ledger = new BlockerLifecycleLedger({ dbPath: path.join(dir, 'ledger.db') });
+    try {
+      for (const factor of ['request-to-persist', 'clear-latency', 'deliverable-completion'] as const) {
+        const completion = factor === 'deliverable-completion';
+        for (const observedAtMs of [10, 20, 20, 12]) {
+          expect(ledger.record({ origin: 'local', sourceEventId: 'same', factor, observedAtMs,
+            latencyMs: completion ? null : 5, outcome: 'observed' }, true)).toBe(true);
+        }
+        expect(ledger.values(factor, 0)).toEqual([{ observedAtMs: completion ? 20 : 10,
+          latencyMs: completion ? null : 5, outcome: 'observed' }]);
+      }
+      expect(ledger.counters()).toMatchObject({ inserted: 4, reconciled: 4, deduped: 8 });
+    } finally {
+      ledger.close();
+    }
+  });
+
   it('is idempotent by origin, factor, and source event', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocker-ledger-')); dirs.push(dir);
     const ledger = new BlockerLifecycleLedger({ dbPath: path.join(dir, 'ledger.db') });
