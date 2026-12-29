@@ -219,3 +219,33 @@ it('shows a saved document address as a reference in the running document graph'
   const graph = await request(app).get('/docs/graph?from=doc:' + source.id).set(auth()).expect(200);
   expect(graph.body.edges).toContainEqual({ from: 'doc:' + source.id, to: 'doc:' + target.id, kind: 'references' });
 });
+
+it('checks an HTTP publication through the lease holder runtime and the server document store', async () => {
+  const { app, server, stateDir } = await boot({ developmentAgent: true, tunnel: { enabled: false, type: 'named', hostname: 'docs-e2e.example.dev' } });
+  const key = 'telegram:7';
+  const created = await request(app).post('/docs').set(auth()).send({ title: 'Plan', markdown: 'One', primary: key }).expect(201);
+  const id = created.body.id;
+  const { buildChecksRuntime } = await import('../../src/server/projectMomentumChecksRuntime.js');
+  const { acceptanceHash, validateNodeRevision } = await import('../../src/core/ProjectMomentumRecords.js');
+  const body = { conversationKey: key, nodeId: 'page', parentId: 'root', title: 'Report', result: 'Publish the report',
+    check: { type: 'doc-published', spec: id }, target: '2027-02-01T00:00:00Z', forecast: 'soon', status: 'active', confidence: 'medium', dependsOn: [] };
+  const hash = acceptanceHash(validateNodeRevision(body));
+  const record = (recordType: string, writerRole: string, data: Record<string, unknown>, t: number) => ({
+    origin: 'local', data: { recordType, writerRole, body: data, conversationKey: key, recordKey: recordType, op: 'put', hlc: { physical: t, logical: 0, node: 'local' } },
+  });
+  const entries = [record('milestone-node', 'project-session', body, 1),
+    record('done-judgment', 'judge', { nodeId: 'page', kind: 'accept-check', verdict: 'accepted', acceptanceHash: hash }, 2)];
+  const written: Record<string, unknown>[] = [];
+  const { service } = await buildChecksRuntime({
+    stateDir, projectDir: path.dirname(stateDir), selfMachineId: 'local', enabled: () => true, holdsLease: () => true,
+    union: () => ({ complete: true, entries }), ownerOf: () => null, runningSessions: () => [], readPr: null, readCiRun: null,
+    readDocument: (project, ref) => {
+      const version = server.publishedProjectDocument(project, ref, 1);
+      return version ? { ok: true, fingerprint: version, state: 'published' } : { ok: false, reason: 'document-unavailable' };
+    },
+    writeResult: (_, writer, result) => { written.push({ writer, ...result }); return { outcome: 'emitted' }; },
+  });
+  await service.tick();
+  expect(written).toEqual([expect.objectContaining({ writer: 'server', outcome: 'passed', acceptanceHash: hash, state: 'published' })]);
+  expect(server.publishedProjectDocument('telegram:8', id, 1)).toBeNull();
+});
