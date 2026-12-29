@@ -66,6 +66,12 @@ export class DocumentService {
   /** The owner's full view, used for access decisions (never returned to a caller as-is). */
   private ownerState(docId: string): DocState { return foldDocument(docId, this.store.rowsOf(docId), { kind: 'owner' }); }
 
+  /** Every conversation a document has lived in, the present one last; null when it is not here. */
+  places(docId: string): ConversationRef[] | null {
+    const s = this.ownerState(docId);
+    return s.primary ? [...s.everSharedPrimaries, s.primary] : null;
+  }
+
   facts(docId: string): DocFacts | null {
     if (!isUuid(docId)) return null;
     const s = this.ownerState(docId);

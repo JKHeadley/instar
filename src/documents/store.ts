@@ -20,12 +20,14 @@ import type { MachineKeyLookup, MachineSigner } from '../core/AppRecordSignature
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { BlobStore, checkBlob, type Blob } from './blobs.js';
 import { rowHash, signRow, verifyRowSignature } from './chain.js';
-import { rowKeyOf, streamOf, validateRow, type DocRow, type RowBody, type UnsignedDocRow, type Vector } from './rows.js';
+import { rowKeyOf, streamOf, validateRow, type DocRow, type RowBody, type RowKey, type UnsignedDocRow, type Vector } from './rows.js';
 
 export const docKeyOf = (docId: string): string => crypto.createHash('sha256').update(docId, 'utf8').digest('hex');
 
 /** The standing re-check against the team rows a row's `access` names (fold of the team log). */
 export type StandingCheck = (row: DocRow) => 'ok' | 'denied' | 'pending';
+
+export interface RefusedPlace { s: string; seq: number; hash: string; reason: string }
 
 export interface StoreHealth {
   pending: number;
@@ -51,6 +53,9 @@ function eventIdFor(actor: DocRow['actor']): string {
   return crypto.randomUUID();
 }
 
+/** Why a held row is left out of every read. `restored`: it came back from a backup and may not be read here (markRestored). */
+type HiddenWhy = 'origin-pending' | 'origin-held' | 'origin-denied' | 'standing' | 'restored';
+
 export type IngestResult = 'applied' | 'duplicate' | 'pending' | { ignored: string };
 
 export class DocumentStore {
@@ -66,9 +71,10 @@ export class DocumentStore {
    * device key or its binding has not arrived), or was found wrong later. Kept in the chain so later
    * rows of the same machine still apply, but left out of every read (`rowsOf`). Value: why.
    */
-  private hidden = new Map<string, 'origin-pending' | 'origin-held' | 'origin-denied' | 'standing'>();
+  private hidden = new Map<string, HiddenWhy>();
   private readonly hiddenFile: string;
   private readonly refusedFile: string;
+  private readonly incarnationFile: string;
   /** Hash per held row key, to tell a duplicate from a fork. */
   private hashes = new Map<string, string>();
   /** In memory: row keys held, per-origin head (seq + hash), per-doc row lists (metadata only). */
@@ -103,7 +109,8 @@ export class DocumentStore {
     this.refusedFile = path.join(this.dir, 'refused.jsonl');
     fs.mkdirSync(this.rowsDir, { recursive: true, mode: 0o700 });
     this.blobs = new BlobStore(path.join(this.dir, 'blobs'));
-    this.incarnation = opts.incarnation ?? 'i1';
+    this.incarnationFile = path.join(this.dir, 'incarnation.json');
+    this.incarnation = opts.incarnation ?? readJson<string>(this.incarnationFile) ?? 'i1';
     this.load();
   }
 
@@ -128,7 +135,7 @@ export class DocumentStore {
     const waiting = readJsonl<DocRow>(this.pendingFile);
     this.pendingOnDisk = waiting.length;
     for (const row of waiting) if (!this.held.has(rowKeyOf(row))) this.pending.set(rowKeyOf(row), row);
-    for (const [k, why] of Object.entries(readJson<Record<string, 'origin-pending' | 'origin-held' | 'origin-denied' | 'standing'>>(this.hiddenFile) ?? {})) this.hidden.set(k, why);
+    for (const [k, why] of Object.entries(readJson<Record<string, HiddenWhy>>(this.hiddenFile) ?? {})) this.hidden.set(k, why);
   }
 
   private writeHidden(): void {
@@ -174,11 +181,13 @@ export class DocumentStore {
    * as an answer.
    */
   heldDecisionsOf(docId: string): Array<Extract<DocRow, { eventKind: 'decision' }>> {
-    return (this.byDoc.get(docId) ?? []).filter((r): r is Extract<DocRow, { eventKind: 'decision' }> => r.eventKind === 'decision' && this.hidden.get(rowKeyOf(r)) === 'origin-held');
+    return (this.byDoc.get(docId) ?? []).filter((r): r is Extract<DocRow, { eventKind: 'decision' }> => r.eventKind === 'decision' && ['origin-held', 'restored'].includes(this.hidden.get(rowKeyOf(r)) ?? ''));
   }
 
   /** Rows held but not readable here yet (origin not verifiable) or refused after the fact, with why. */
   hiddenRows(): Array<{ key: string; why: string }> { return [...this.hidden].map(([key, why]) => ({ key, why })); }
+  /** The content hash of a held row, as it was taken in. */
+  hashOf(row: DocRow): string { return this.hashes.get(rowKeyOf(row)) ?? rowHash(row); }
   docIds(): string[] { return [...this.byDoc.keys()]; }
   isPurged(docId: string): boolean { return this.purged.has(docId); }
   isPruned(docId: string, versionId: string): boolean { return this.pruned.get(docId)?.has(versionId) ?? false; }
@@ -267,9 +276,10 @@ export class DocumentStore {
       if (o === 'denied') return this.refuse(row, 'origin');
       if (o === 'pending' || o === 'held') {
         // Keep its chain place so this machine's later rows still apply; hide it until it verifies.
-        this.persist(row);
+        // Hidden first: a backup or a stop in between must not find a row that looks readable.
         this.hidden.set(k, o === 'held' ? 'origin-held' : 'origin-pending');
         this.writeHidden();
+        this.persist(row);
         this.pending.delete(k);
         return 'pending';
       }
@@ -358,6 +368,10 @@ export class DocumentStore {
 
   private afterApply(row: DocRow): void {
     if (this.opts.onApplied) { try { this.opts.onApplied(row); } catch { /* @silent-fallback-ok — a listener's failure never refuses a row */ } }
+    this.takeEffect(row);
+  }
+
+  private takeEffect(row: DocRow): void {
     if (row.eventKind === 'purge') {
       this.purged.add(row.docId);
       SafeFsExecutor.atomicWriteJsonSync(this.purgedFile, [...this.purged], { operation: 'documents.purged', mode: 0o600 });
@@ -401,10 +415,65 @@ export class DocumentStore {
     return this.ignore(reason);
   }
 
-  /** Start a new incarnation of this machine's chain (after a restore, §3.4). */
+  /** Start a new incarnation of this machine's chain (before a restore, §3.4): it must not reuse numbers its peers may hold. */
   newIncarnation(): string {
     this.incarnation = `i${Date.now().toString(36)}`;
+    SafeFsExecutor.atomicWriteJsonSync(this.incarnationFile, this.incarnation, { operation: 'documents.incarnation', mode: 0o600 });
     return this.incarnation;
+  }
+
+  /** What this machine itself can say of a row that comes from a backup (backup.ts): `unknown` when it lacks the keys. */
+  vouch(row: DocRow): 'ok' | 'denied' | 'unknown' {
+    const sig = verifyRowSignature(row, this.opts.keyLookup);
+    const origin = this.opts.origin?.(row, new Set()) ?? 'ok';
+    const standing = this.opts.standing(row);
+    if (sig === 'bad' || origin === 'denied' || standing === 'denied') return 'denied';
+    return sig === 'ok' && origin === 'ok' && standing === 'ok' ? 'ok' : 'unknown';
+  }
+
+  /** Before `restoreRow`: which of these rows of a backup may be read here. The others are hidden first, so a stop in between shows nothing. */
+  markRestored(rows: readonly DocRow[], shown: ReadonlySet<RowKey>): void {
+    let changed = false;
+    for (const row of rows) {
+      const k = rowKeyOf(row);
+      if (!shown.has(k) && !this.held.has(k)) { this.hidden.set(k, 'restored'); changed = true; }
+      if (shown.has(k) && this.hidden.get(k) === 'restored' && this.hashes.get(k) === safeRowHash(row)) { this.hidden.delete(k); changed = true; }
+    }
+    if (changed) this.writeHidden();
+  }
+
+  /**
+   * Take one row back from a backup, as history. Its place may lie before the head, because a lost file
+   * leaves a hole. Nobody is told of it, however new it is, and what was purged, pruned, refused or hidden
+   * here stays so.
+   */
+  restoreRow(row: DocRow): 'shown' | 'hidden' | 'refused' {
+    const k = rowKeyOf(row);
+    if (!this.held.has(k)) {
+      const before = this.hashes.get(rowKeyOf({ ...row, seq: row.seq - 1 }));
+      if (!validateRow(row).ok || (before !== undefined && row.prevHash !== before)) return 'refused';
+      if ((this.purged.has(row.docId) && row.eventKind !== 'purge')
+        || (row.eventKind === 'created' && (this.byDoc.get(row.docId) ?? []).some((r) => r.eventKind === 'created'))) {
+        this.refuse(row, 'restore');
+        return 'refused';
+      }
+      this.pending.delete(k);
+      this.persist(row);
+    } else if (this.hashes.get(k) !== safeRowHash(row)) return 'refused';
+    if (this.hidden.has(k)) return 'hidden';
+    this.takeEffect(row);
+    return 'shown';
+  }
+
+  /** Keep a place whose row was refused before the backup, so that later rows of that machine find theirs. */
+  restoreRefused(p: RefusedPlace): void {
+    const key = `${p.s}#${p.seq}`;
+    if (this.held.has(key)) return;
+    appendLineSync(this.refusedFile, JSON.stringify(p));
+    this.held.add(key);
+    this.hashes.set(key, p.hash);
+    const head = this.heads.get(p.s);
+    if (!head || p.seq > head.seq) this.heads.set(p.s, { seq: p.seq, hash: p.hash });
   }
 
   private hold(row: DocRow): IngestResult {
@@ -427,92 +496,9 @@ export class DocumentStore {
   }
 }
 
-// ── Export and merge-restore (§3.4 "document export") ───────────────────────────────────
-
-/**
- * Bring the export at `<stateDir>/backups/documents/` up to date: append rows it lacks and
- * hard-link blobs it lacks (blobs are immutable and content-addressed, so a link is a full copy
- * that costs nothing). Purged documents and pruned blobs are removed from the export too.
- */
-export function updateExport(store: DocumentStore, stateDir: string): { rows: number; blobs: number } {
-  const exportDir = path.join(stateDir, 'backups', 'documents');
-  const exportRows = path.join(exportDir, 'rows');
-  const exportBlobs = path.join(exportDir, 'blobs');
-  fs.mkdirSync(exportRows, { recursive: true, mode: 0o700 });
-  fs.mkdirSync(exportBlobs, { recursive: true, mode: 0o700 });
-  let rowsAdded = 0;
-  let blobsLinked = 0;
-  for (const docId of store.docIds()) {
-    const key = docKeyOf(docId);
-    if (store.isPurged(docId)) {
-      SafeFsExecutor.safeRmSync(path.join(exportBlobs, key), { recursive: true, force: true, operation: 'documents.export.purge' });
-    }
-    const target = path.join(exportRows, `${key}.jsonl`);
-    const have = new Set(readJsonl<DocRow>(target).map(rowKeyOf));
-    for (const r of store.allRowsOf(docId)) {
-      if (have.has(rowKeyOf(r))) continue;
-      appendLineSync(target, JSON.stringify(r));
-      rowsAdded++;
-    }
-    if (store.isPurged(docId)) continue;
-    const src = path.join(store.dir, 'blobs', key);
-    const dst = path.join(exportBlobs, key);
-    fs.mkdirSync(dst, { recursive: true, mode: 0o700 });
-    const live = new Set(safeReaddir(src));
-    for (const f of live) {
-      const to = path.join(dst, f);
-      if (fs.existsSync(to)) continue;
-      try { fs.linkSync(path.join(src, f), to); blobsLinked++; } catch { fs.copyFileSync(path.join(src, f), to); blobsLinked++; }
-    }
-    for (const f of safeReaddir(dst)) {
-      if (!live.has(f)) SafeFsExecutor.safeRmSync(path.join(dst, f), { force: true, operation: 'documents.export.prune' });
-    }
-  }
-  return { rows: rowsAdded, blobs: blobsLinked };
-}
-
-/**
- * Merge-restore from the export (`POST /docs/restore`): only ever ADDS rows and blobs. Every row is
- * ingested through the normal pipeline, so nothing invalid gets in; blobs of purged documents and
- * pruned versions are refused by the store. A restore can never remove a purge, tombstone or move.
- */
-export function mergeRestore(store: DocumentStore, stateDir: string): { rows: number; blobs: number } {
-  const exportDir = path.join(stateDir, 'backups', 'documents');
-  let rows = 0;
-  let blobs = 0;
-  for (const file of safeReaddir(path.join(exportDir, 'rows'))) {
-    const list = readJsonl<DocRow>(path.join(exportDir, 'rows', file)).sort((a, b) => a.seq - b.seq);
-    for (const r of list) if (store.ingest(r) === 'applied') rows++;
-  }
-  store.recheckPending();
-  // A restored machine must not reuse sequence numbers its peers may already hold.
-  store.newIncarnation();
-  for (const docId of store.docIds()) {
-    const dir = path.join(exportDir, 'blobs', docKeyOf(docId));
-    const chunkVersions = new Map<string, Set<string>>();
-    for (const r of store.allRowsOf(docId)) {
-      if (r.eventKind !== 'version-chunk') continue;
-      const set = chunkVersions.get(r.payloadHash) ?? new Set<string>();
-      set.add(r.versionId);
-      chunkVersions.set(r.payloadHash, set);
-    }
-    for (const f of safeReaddir(dir)) {
-      const b = readJson<Blob>(path.join(dir, f));
-      if (!b) continue;
-      const hash = f.replace(/\.json$/, '');
-      const versions = [...(chunkVersions.get(hash) ?? [])];
-      // A blob is kept if any version that uses it is kept.
-      const keeper = versions.find((v) => !store.isPruned(docId, v));
-      if (versions.length > 0 && !keeper) continue;
-      if (store.putBlob(docId, b, keeper ? { forVersion: keeper } : {})) blobs++;
-    }
-  }
-  return { rows, blobs };
-}
-
 // ── File helpers ────────────────────────────────────────────────────────────────────────
 
-function safeRowHash(row: DocRow): string {
+export function safeRowHash(row: DocRow): string {
   try { return rowHash(row); } catch { return ''; } // @silent-fallback-ok — an unhashable row is never equal to a held one
 }
 
@@ -521,7 +507,7 @@ function appendLineSync(file: string, line: string): void {
   try { fs.writeSync(fd, line + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
-function readJsonl<T>(file: string): T[] {
+export function readJsonl<T>(file: string): T[] {
   let text: string;
   try { text = fs.readFileSync(file, 'utf8'); } catch { return []; } // @silent-fallback-ok — a missing file is an empty stream
   const out: T[] = [];
@@ -531,10 +517,10 @@ function readJsonl<T>(file: string): T[] {
   return out;
 }
 
-function readJson<T>(file: string): T | null {
+export function readJson<T>(file: string): T | null {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) as T; } catch { return null; } // @silent-fallback-ok — absent state file is empty state
 }
 
-function safeReaddir(dir: string): string[] {
+export function safeReaddir(dir: string): string[] {
   try { return fs.readdirSync(dir); } catch { return []; } // @silent-fallback-ok — absent dir has no entries
 }
