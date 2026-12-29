@@ -11,6 +11,7 @@ import path from 'node:path';
 import { SubscriptionPool } from '../../src/core/SubscriptionPool.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { QuotaPoller } from '../../src/core/QuotaPoller.js';
+import type { SetupTokenReader, SetupTokenReading } from '../../src/core/accountSetupToken.js';
 import { InteractiveLoginExpiredRecovery } from '../../src/core/InteractiveLoginExpiredRecovery.js';
 import { buildFreshProbeScheduler, loadFreshProbeState } from '../../src/core/freshLoginProbeWiring.js';
 import { runFreshLoginProbe } from '../../src/core/freshLoginProbe.js';
@@ -48,10 +49,10 @@ describe('stale-process login expired (integration)', () => {
     fs.chmodSync(bin, 0o755);
   }
 
-  function build(fixture: string) {
+  function build(fixture: string, more: Partial<ConstructorParameters<typeof QuotaPoller>[0]> = {}) {
     expect(getHostSpawnSemaphore().status().holdersPath).toBe(path.join(dir, '.instar', 'host-spawn-holders.json'));
     standIn(fixture);
-    const poller = new QuotaPoller({ pool, tokenResolver: () => 'sk-ant-oat-stored', fetchImpl: usageOk, refresher: async () => { throw new Error('no refresh'); } });
+    const poller = new QuotaPoller({ pool, tokenResolver: () => 'sk-ant-oat-stored', fetchImpl: usageOk, refresher: async () => { throw new Error('no refresh'); }, ...more });
     const sched = buildFreshProbeScheduler({
       stateDir: dir,
       enabled: () => true,
@@ -143,4 +144,53 @@ describe('stale-process login expired (integration)', () => {
     }
   });
 
+  // A session that was started with the own token of its account. The stored sign-in says nothing about it.
+  const onOwnToken = (answer: SetupTokenReading) => {
+    let refused = false; let answered = false;
+    const setupTokenReader: SetupTokenReader = Object.assign(async () => { refused = answer.kind === 'refused'; answered = answer.kind === 'level'; return answer; },
+      { forSession: () => ({ token: refused ? null : 'made-up-token', answered }) });
+    return { setupTokenReader, ownTokenAccountOf: () => 'sa' };
+  };
+  const LEVEL: SetupTokenReading = { kind: 'level', snap: { source: 'claude-code-usage-screen', measuredAt: '2029-12-30T00:00:00.000Z', sevenDay: { utilizationPct: 37, resetsAt: '2030-01-01T09:00:00.000Z' } } };
+
+  it.each([
+    ['good, stored sign-in dead', LEVEL, 'not-logged-in.stream.jsonl', 'refreshed-in-place', 'active', 0],
+    ['refused, stored sign-in good', { kind: 'refused' }, 'ok.stream.jsonl', 'refreshed-in-place', 'active', 1],
+    ['refused, stored sign-in dead', { kind: 'refused' }, 'not-logged-in.stream.jsonl', 'swapped', 'needs-reauth', 1],
+    ['without an answer', { kind: 'no-level', reason: 'no-answer' }, 'ok.stream.jsonl', 'probe-pending', 'active', 0],
+  ] as const)('a session on its own token, the token %s', async (_name, answer, fixture, outcome, status, storedAsked) => {
+    const { poller, recovery } = build(fixture, onOwnToken(answer));
+    // The two other watchers of the same screen come first and must not bench the account.
+    expect((await poller.observeCliLoginExpired({ configHome: home, session: signal.session }, { awaitProbeMs: 0, markWhilePending: false })).probe).toBe('pending');
+    expect((await recovery.handle({ ...signal, configHome: home })).outcome).toBe(outcome);
+    expect(pool.get('sa')!.status).toBe(status);
+    expect(loadFreshProbeState(dir).sa?.spawns ?? []).toHaveLength(storedAsked);
+  });
+
+  it('a refused token beside an unreadable stored sign-in: the session moves, it does not wait for a second one', async () => {
+    const { recovery, swapped } = build('ok.stream.jsonl', { ...onOwnToken({ kind: 'refused' }), tokenResolver: () => null });
+    expect((await recovery.handle({ ...signal, configHome: home })).outcome).toBe('swapped');
+    expect(swapped).toEqual(['echo-topic-1']);
+  });
+
+  const DEAD = { fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({}) }), refresher: async () => ({ ok: false, reason: 'no-refresh-token' }) } as const;
+
+  it.each([{ kind: 'refused' }, { kind: 'no-level', reason: 'no-answer' }] as const)('a dead stored sign-in beside a token that never answered ($kind): the account is benched and stays so', async (answer) => {
+    const { poller } = build('ok.stream.jsonl', { ...onOwnToken(answer), ...DEAD });
+    await poller.pollAll();
+    await vi.waitFor(() => expect(pool.get('sa')!.status).toBe('needs-reauth'));
+    await poller.pollAll();
+    await new Promise((resolve) => { setImmediate(resolve); }); // both stand-ins answer at once, so all that follows from this pass is done by now
+    expect(pool.get('sa')!.status).toBe('needs-reauth');
+  });
+
+  it('a dead stored sign-in does not bench an account whose own token answers, and that token brings a benched one back', async () => {
+    const { poller } = build('ok.stream.jsonl', { ...onOwnToken(LEVEL), ...DEAD });
+    await poller.pollAll();
+    await vi.waitFor(() => expect(pool.get('sa')!.lastQuota?.sevenDay?.utilizationPct).toBe(37));
+    expect(pool.get('sa')!.status).toBe('active');
+    pool.update('sa', { status: 'needs-reauth' });
+    await poller.pollAll();
+    await vi.waitFor(() => expect(pool.get('sa')!.status).toBe('active'));
+  });
 });
