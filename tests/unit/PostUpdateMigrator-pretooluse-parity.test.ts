@@ -3,13 +3,14 @@
  * (docs/specs/EXISTING-AGENT-PRETOOLUSE-HOOK-PARITY-SPEC.md).
  *
  * Drives the REAL PostUpdateMigrator.migrateSettings against a temp agent
- * home whose .claude/settings.json predates the four guardrail hooks
- * (deferral-detector / grounding-before-messaging / external-communication-guard
+ * home whose .claude/settings.json predates the guardrail hooks
+ * (deferral-detector / external-communication-guard
  * / post-action-reflection). Asserts they are wired into the Bash PreToolUse
  * matcher after migration — i.e. an existing agent actually gets them, not just
  * the file on disk.
  */
 
+import { spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -118,6 +119,46 @@ describe('PostUpdateMigrator.migrateSettings — existing-agent PreToolUse parit
     const wired = result.upgraded.filter((u) => u.includes('dark-guardrail wiring'));
     expect(wired.some((u) => u.includes('dangerous-command-guard.sh'))).toBe(true);
     expect(result.upgraded.some((u) => u.includes('pretool-look.js'))).toBe(true);
+  });
+
+  it('takes the removed message check out of an existing agent: both files and a hand-changed line, once', () => {
+    const hooksDir = path.join(projectDir, '.instar', 'hooks', 'instar'); const scripts = path.join(projectDir, '.instar', 'scripts');
+    fs.mkdirSync(hooksDir, { recursive: true }); fs.mkdirSync(scripts, { recursive: true });
+    const old = [path.join(hooksDir, 'grounding-before-messaging.sh'), path.join(scripts, 'convergence-check.sh')];
+    for (const f of old) fs.writeFileSync(f, '#!/bin/bash\nexit 2\n');
+    fs.writeFileSync(settingsPath, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [
+      { type: 'command', command: 'echo mine' }, { type: 'command', command: `bash "${PRE}/grounding-before-messaging.sh" "$TOOL_INPUT" --mine`, timeout: 1 }] }] } }));
+    const hooks = () => {
+      const r = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
+      (newMigrator(projectDir) as unknown as { migrateHooks(x: typeof r): void }).migrateHooks(r);
+      return r.upgraded.filter((u) => u.includes('(removed:'));
+    };
+    expect(hooks()).toHaveLength(2);
+    runMigrateSettings(newMigrator(projectDir));
+    expect(old.filter((f) => fs.existsSync(f))).toEqual([]);
+    expect(fs.readFileSync(path.join(hooksDir, 'pretool-look.js'), 'utf8')).not.toContain('grounding-before-messaging');
+    const settings = fs.readFileSync(settingsPath, 'utf8');
+    expect(settings).not.toContain('grounding-before-messaging'); expect(settings).toContain('echo mine');
+    expect(hooks()).toEqual([]);
+  });
+
+  it('leaves a file that does nothing while the Codex registration names the removed check, and takes it away afterwards', () => {
+    const hook = path.join(projectDir, '.instar', 'hooks', 'instar', 'grounding-before-messaging.sh');
+    const codex = path.join(projectDir, '.codex', 'hooks.json');
+    fs.mkdirSync(path.dirname(hook), { recursive: true }); fs.mkdirSync(path.dirname(codex), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/bash\nexit 2\n');
+    const named = JSON.stringify({ hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: `bash ${hook}` }, { type: 'command', command: 'echo mine' }] }] } });
+    const update = (registration: string) => {
+      fs.writeFileSync(codex, registration);
+      const r = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
+      (newMigrator(projectDir) as unknown as { migrateHooks(x: typeof r): void }).migrateHooks(r);
+      return fs.existsSync(hook) ? spawnSync('bash', [hook], { input: '{"tool_input":{"command":"telegram-reply.sh 1 hello"}}', encoding: 'utf8' }) : null;
+    };
+    const kept = update(named);
+    expect(fs.readFileSync(codex, 'utf8')).toBe(named); // Codex keeps its trust by position
+    expect(kept).toMatchObject({ status: 0, stdout: '', stderr: '' });
+    expect(fs.readFileSync(hook, 'utf8')).toBe('#!/bin/bash\nexit 0\n');
+    expect(update(JSON.stringify({ hooks: {} }))).toBeNull();
   });
 
   it('replaces the separate registrations by the one look only when its file is there, keeping hand-made lines and order', () => {
