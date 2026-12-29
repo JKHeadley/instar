@@ -475,6 +475,8 @@ export class StatusReconciler {
       // Only the mirror's per-head check-run reads back off after read failures.
       this.seams.audit({ event: 'settings-unreadable' });
     }
+    // Its records are still coming back: a head without one here may well have passed, so its mark stays.
+    if (this.service?.isStarting?.()) return { at, outcome: 'busy', heads: 0, submitted: 0, floorState: this.floorGate.state() };
     if (!this.safeHolds()) {
       if (this.wasHolder) this.seams.audit({ event: 'lease-lost', machineId: this.cfg.machineId, epoch: this.acquiredEpoch });
       this.wasHolder = false;

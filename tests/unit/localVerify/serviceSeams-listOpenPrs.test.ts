@@ -1,4 +1,5 @@
 /** The default open-PR list must only ever claim a COMPLETE list, or callers misread absence as closed. */
+import { MODEL_REFUSED } from '../../../src/localVerify/hostMain.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -123,6 +124,9 @@ describe('listOpenPrs default seam', () => {
       expect(await run([at('cancelled', 9), at('skipped', 8), at('failure', 7), at('success', 6)])).toEqual({ id: 7, sha: landing, red: true });
       expect(await run([at('success', 7), at('failure', 6)])).toEqual({ id: 7, sha: landing, red: false });
       expect(await run([at('cancelled')])).toBe('none');
+      const ended = (time: unknown) => run([{ ...at('success', 7), at: time }]);
+      expect(await ended('2026-02-03T04:05:06Z')).toEqual({ id: 7, sha: landing, red: false, at: Date.UTC(2026, 1, 3, 4, 5, 6) });
+      expect(await ended('soon')).toEqual({ id: 7, sha: landing, red: false });
       // Red in the first job only: nothing was tested, so the run before it is the answer.
       expect(await run([at('failure', 7), at('success', 6)], { 7: ['Is a test due'] })).toEqual({ id: 6, sha: landing, red: false });
       expect(await run([at('failure', 7), at('failure', 6)], { 7: ['Is a test due'] })).toEqual({ id: 6, sha: landing, red: true });
@@ -138,6 +142,13 @@ describe('listOpenPrs default seam', () => {
       const cut = await failures(`echo '${JSON.stringify(many)}'`);
       expect([cut!.files.length, cut!.rest]).toEqual([30, ['1 more test files', 'Type Check']]);
       expect(await failures('exit 1')).toBeNull();
+      // The model's host refused the download: the job is not tested, but only if that is all it says.
+      const refused = { path: '.github', title: MODEL_REFUSED, message: 'made up' };
+      const exit = { path: '.github', title: '', message: 'Process completed with exit code 1.' };
+      expect(await failures(`echo '${JSON.stringify([refused, exit])}'`)).toEqual({ files: [], rest: ['Type Check'], untested: ['Unit Tests (part 2)'] });
+      expect(await failures(`echo '${JSON.stringify([exit])}'`)).toEqual({ files: [], rest: ['Type Check', 'Unit Tests (part 2)'] });
+      expect(await failures(`echo '${JSON.stringify([refused, exit, { path: '.github', title: '', message: 'The job was not finished.' }])}'`)).toEqual({ files: [], rest: ['Type Check', 'Unit Tests (part 2)'] });
+      expect(await failures(`echo '${JSON.stringify([refused, notes[0], exit])}'`)).toEqual({ files: ['tests/unit/a.test.ts'], rest: ['Type Check'] });
     });
 
     it('holds on a different ancestor, divergence, or unreadable comparison', async () => {
@@ -248,5 +259,12 @@ describe('listOpenPrs default seam', () => {
   it('returns null when no GitHub environment is available', async () => {
     const seams = buildDefaultServiceSeams({ repo: 'o/r', resolveGitHubEnv: () => null });
     expect(await seams.listOpenPrs!()).toBeNull();
+  });
+
+  it('says why a call failed, without the words of the program', async () => {
+    const why = async (body: string) => { const heard: string[] = []; await seamsWithGh(body).listOpenPrs!((w) => heard.push(w)); return heard; };
+    expect(await why('echo "gh: Bad Gateway for someone (HTTP 502)" >&2; exit 1')).toEqual(['HTTP 502']);
+    expect(await why('echo "a private word" >&2; exit 4')).toEqual(['exit 4']);
+    expect(await why(`echo '[]'`)).toEqual([]);
   });
 });
