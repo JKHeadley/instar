@@ -7,7 +7,7 @@ import type { TapAnswer } from '../../messaging/settledCard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { NeverSilentStore, type ConversationPlatform } from './NeverSilentStore.js';
-import { NeverSilentWatcher, parseAskCallback, type LabelledRedrive, type NeverSilentConfig, type NoticeUndelivered, type SessionFacts, type OwnerPushResult } from './NeverSilentWatcher.js';
+import { NeverSilentWatcher, parseAskCallback, type LabelledRedrive, type NeverSilentConfig, type NoticeSendOutcome, type NoticeUndelivered, type SessionFacts, type OwnerPushResult } from './NeverSilentWatcher.js';
 import type { PushBatch } from './NeverSilentStore.js';
 import { ConversationSilenceJudge, type RefereeRoute } from './ConversationSilenceJudge.js';
 import { ENGINE_LOGIN_READERS } from '../../providers/adapters/engineSessionHooks.js';
@@ -93,7 +93,9 @@ export interface NeverSilentWiringInput {
    */
   enabledFrameworks?: () => readonly string[] | null | undefined;
   // notices
-  sendTelegramNotice: (topicId: number, text: string, inboundMessageId: string, button?: { text: string; data: string }) => Promise<string | null | NoticeUndelivered>;
+  sendTelegramNotice: (topicId: number, text: string, inboundMessageId: string, button?: { text: string; data: string }, sendId?: string) => Promise<string | null | NoticeUndelivered>;
+  /** What became of one Telegram try, from its send record. */
+  telegramNoticeOutcome?: (topicId: number, sendId: string) => Promise<NoticeSendOutcome>;
   sendSlackNotice: (channelId: string, text: string) => Promise<string | null | NoticeUndelivered>;
   /** Shared feature-evidence log (the maturation ladder reads it). `subject` = the notice key for outcome rows. */
   evidence?: (kind: 'fired' | 'held' | 'error', reason: string, context: Record<string, unknown>, subject?: string) => void;
@@ -252,11 +254,12 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       // pin for isPinned), never in the operator's own name.
       return input.writeFramework(topicId, from, from && fromUpdatedBy ? `${NEVER_SILENT_RESTORED_PIN_PREFIX}${fromUpdatedBy}` : `${NEVER_SILENT_SYSTEM_PRINCIPAL}:restore`);
     },
-    sendNotice: async (platform, key, text, button) => {
+    noticeOutcome: async (platform, key, sendId) => platform === 'telegram' && input.telegramNoticeOutcome ? input.telegramNoticeOutcome(Number(key), sendId) : null,
+    sendNotice: async (platform, key, text, button, sendId) => {
       if (platform === 'telegram') {
         // The newest open obligation that has an id: the never-silent floor needs a non-empty one (§2.5).
         const newest = store.openFor(platform, key).filter((o) => o.inboundMessageId).at(-1)?.inboundMessageId ?? '';
-        return input.sendTelegramNotice(Number(key), text, newest, button);
+        return input.sendTelegramNotice(Number(key), text, newest, button, sendId);
       }
       return input.sendSlackNotice(key, text);
     },
@@ -289,7 +292,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
   });
 
   let timer: ReturnType<typeof setInterval> | null = null;
-  let running = false;
+  let running = false, telling = false;
   return {
     store,
     watcher,
@@ -315,6 +318,8 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     start: (intervalMs = 15_000) => {
       if (timer) return;
       const run = () => {
+        // Its own guard: a sweep that waits for a judge or a send does not hold up the five-minute check.
+        if (!telling) { telling = true; void watcher.waitingPass().catch(() => undefined).finally(() => { telling = false; }); } // @silent-fallback-ok — the pass logs each conversation's error itself, and the next look tries again
         if (running) return;
         running = true;
         watcher.tick().finally(() => { running = false; });
