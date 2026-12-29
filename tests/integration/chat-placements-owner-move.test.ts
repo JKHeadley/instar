@@ -77,7 +77,7 @@ it('shows an owner move in the Chief of Staff tree at once while the shared grap
 
 it('returns the chat to its batch when the shared graph refuses a waiting move for good, and leaves it while the owner cannot be checked',async()=>{
  const actual=await setupGraphRuntimeFixture(),{runtime,peer}=actual,{records,placements,journal}=tree();
- placements.connect({ownerChoices:async()=>new Set(),machinesWithout:()=>[],registryProjects:()=>new Set(['telegram:42']),mayShow:()=>true});
+ placements.connect({ownerChoices:async()=>new Set(),machinesWithout:()=>[],registryProjects:()=>new Set(['telegram:42']),projectParents:()=>new Map(),mayShow:()=>true});
  await placements.place('garden',[{chat:'telegram:21',parent:'telegram:42',kind:'helper',basis:'content'}],false);
  const placed=[...foldTreeState(records).values()];
  let owner:'unavailable'|'changed'='unavailable';

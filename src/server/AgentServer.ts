@@ -28,8 +28,9 @@ import { approverClaimLive, declineApproverClaimTap, isApproverClaimNonce, unvou
 import { approverPresenceKey, ensureApproverMigration, setKeptDevicesNotice, mayApprove, readApproverState, tightenApproverCutoff, verifyApproverPresence } from './mobileApprover.js';
 import { bootReadiness } from './BootReadiness.js';
 import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.js';
-import { cardPlacementsFromBoard, openAfterClosing, registryTopicId, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
+import { cardPlacementsFromBoard, openAfterClosing, projectParentChats, registryTopicId, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
 import { machinesWithoutPlacements, ownerChoices, ownerPlacedInTree } from './chatPlacementServer.js';
+import { ChatMovePlaces } from './chatMovePlaces.js';
 import { readRegistryTopics } from './workProjectsRoutes.js';
 import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
@@ -306,7 +307,7 @@ import { ConversationListPinStore } from '../core/ConversationListPins.js';
 import { isAppConversationKey } from '../core/appConversationText.js';
 import { HistoryAcquisitionChat } from './historyAcquisitionRoutes.js';
 import { HistoryAcquisitionWorker, type AcquisitionConnection } from '../import/HistoryAcquisitionWorker.js';
-import { createMobileConversationRouter, appOwnerName } from './mobileConversationRoutes.js';
+import { createMobileConversationRouter, appOwnerName, conversationSortKey, listCursorFor, localConversationListPage } from './mobileConversationRoutes.js';
 import { createMobilePinRouter, recordTelegramPin } from './mobilePinRoutes.js';
 import { createConversationSearchRouter, isMeaningSearchEnabled, type ConversationSearchRouteDeps } from './mobileConversationSearchRoutes.js';
 import { createWorkDiscoveryRouter } from './workDiscoveryRoutes.js';
@@ -8762,6 +8763,7 @@ export class AgentServer {
         holdsLease: () => (options.coordinator?.enabled ? options.coordinator.holdsLease() : true),
       })
       : null;
+    let listedChats:(()=>Array<{key:string;title:string|null;lastActivity:string|null}>)|null=null;
     let startOwnedGraphInventory:((runtime:import('./ConversationGraphReplicationRuntime.js').ConversationGraphReplicationRuntime,identity:import('../core/MachineIdentity.js').MachineIdentityManager)=>void)|null=null;
     // Unread (docs/specs/mobile-unread-messages.md): the service over the replicated marker store and the
     // three message sources the list already loads. Built only when server.ts built the store (native
@@ -8936,6 +8938,16 @@ export class AgentServer {
         } : undefined,
       };
       this.app.use(createMobileConversationRouter(conversationFlatDeps));
+      listedChats = () => {
+        const chats: Array<{ key: string; title: string | null; lastActivity: string | null }> = [];
+        for (let cursor: string | null = null; ;) {
+          const page = localConversationListPage(conversationFlatDeps, 500, cursor);
+          for (const row of page.rows) chats.push({ key: conversationSortKey(row), title: row.title, lastActivity: row.lastActivity });
+          const last = page.rows[page.rows.length - 1];
+          if (!page.more || !last) return chats;
+          cursor = listCursorFor(last);
+        }
+      };
       // Keyword and meaning search over conversations (docs/specs/conversation-search.md): the same callers and visibility as the list.
       const searchDeps: ConversationSearchRouteDeps = {
         config: options.config, pairing: this.mobilePairing, service: this.appConversations,
@@ -9329,20 +9341,30 @@ export class AgentServer {
     const dashboardLook=(req:Request)=>{const isCurrent=()=>pageGate.signedIn(req,'conversations.look');return isCurrent()?{token:String(req.get('X-Instar-Everyday-Proof')??''),isCurrent}:null;};
     const placementRuntime=()=>options.conversationGraphReplicationRuntime??options.conversationGraphDefault?.runtime??null;
     const ownerPlaced=ownerPlacedInTree({placements:()=>options.chiefOfStaffLoop?.placements??null,runtime:placementRuntime,telegramChatId:graphTelegramChatId,mayPresent:graphMayPresent});
+    const openRegistryProjects=()=>new Set(graphRegistryProjects().filter(row=>row.status==='active'||row.status==='paused').flatMap(row=>{const id=registryTopicId(row.telegramTopicId);return id===null?[]:[`telegram:${id}`];}));
+    const chatPlaces=options.chiefOfStaffLoop?new ChatMovePlaces({telegramChatId:graphTelegramChatId,chats:()=>listedChats?.()??null,tree:()=>{
+      const now=options.chiefOfStaffLoop!.placementsNow?.()??null,root=graphChiefOfStaffTopicId();if(!now||now==='off')return now;
+      return{parents:now.parents,projects:new Set([...now.confirmedProjects,...(options.initiativeTracker?openRegistryProjects():[])]),root:root===null?null:`telegram:${root}`};
+    }}):undefined;
     options.chiefOfStaffLoop?.placements?.connect({
       mayShow:chat=>!chat.startsWith('app:')||graphMayPresent({kind:'conversation',platform:'app',conversationKey:chat.slice(4)}),
       ownerChoices:()=>ownerChoices(placementRuntime(),options.conversationGraphDefault?()=>options.conversationGraphDefault!.waitingOwnerQueue():null,options.config.stateDir,graphTelegramChatId()),
       machinesWithout:()=>{try{return machinesWithoutPlacements(this.docPoolRegistry?.getCapacities()??null,this.meshSelfId??null);}catch{return null;}}, // @silent-fallback-ok: an unreadable machine list holds the batch
       registryProjects:()=>{
         if(!options.initiativeTracker)return new Set();
-        try{return new Set(graphRegistryProjects().filter(row=>row.status==='active'||row.status==='paused').flatMap(row=>{const id=registryTopicId(row.telegramTopicId);return id===null?[]:[`telegram:${id}`];}));}
+        try{return openRegistryProjects();}
+        catch{return null;} // @silent-fallback-ok: the batch is refused with projects-unreadable
+      },
+      projectParents:()=>{
+        if(!options.initiativeTracker)return new Map();
+        try{return projectParentChats(graphRegistryProjects());}
         catch{return null;} // @silent-fallback-ok: the batch is refused with projects-unreadable
       },
     });
     if(graphSurfaceConfig?.readEnabled===true&&options.conversationGraphReplicationRuntime&&options.coordinator?.managers?.identityManager){
       graphSurfaceMounted=true;
       this.app.use(createConversationGraphSurface({stateDir:options.config.stateDir,agentId:options.conversationGraphReplicationRuntime.agentId,
-        runtime:options.conversationGraphReplicationRuntime,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,ownerPlaced,
+        runtime:options.conversationGraphReplicationRuntime,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,ownerPlaced,chatPlaces,
         identity:options.coordinator.managers.identityManager,scope:options.coherenceGate??null,
         chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),
@@ -9354,7 +9376,7 @@ export class AgentServer {
     else if(graphSurfaceConfig?.readEnabled===true&&!options.conversationGraphReplicationRuntime&&options.conversationGraphDefault){
       graphSurfaceMounted=true;
       const owned=options.conversationGraphDefault;
-      this.app.use(createConversationGraphDefaultSurface({manager:owned,stateDir:options.config.stateDir,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,ownerPlaced,
+      this.app.use(createConversationGraphDefaultSurface({manager:owned,stateDir:options.config.stateDir,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,ownerPlaced,chatPlaces,
         chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         scope:options.coherenceGate??null,telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),pairing:this.mobilePairing,
         verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardLook,dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,

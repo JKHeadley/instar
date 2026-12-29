@@ -52,6 +52,8 @@ export const isPlacementBatch = (v: unknown): v is string => typeof v === 'strin
 export interface PlacementPlanInput {
   history: ReadonlyMap<string, TreeWinner>;
   projects: ReadonlySet<string>;
+  /** A project's own chat → the chat of the project the registry puts it under. */
+  projectParents: ReadonlyMap<string, string>;
   root: string | null;
   /** Chats an owner change names that is saved but not yet carried out, or that the shared graph holds. */
   ownerChoices: ReadonlySet<string>;
@@ -62,7 +64,9 @@ export interface PlacementPlanInput {
 function refusal(row: PlacementRow, input: PlacementPlanInput, parents: ReadonlyMap<string, string | null>): PlacementSkip | null {
   if (!input.mayShow(row.chat)) return 'not-visible';
   if (row.chat === input.root) return 'is-root';
-  if (input.projects.has(row.chat)) return 'is-project';
+  // A project's own chat goes only where the registry says the project belongs. It stays a project of its own.
+  const project = input.projects.has(row.chat);
+  if (project && (row.parent === null || input.projectParents.get(row.chat) !== row.parent)) return 'is-project';
   const held = input.history.get(row.chat);
   if (held?.decided) return 'owner-decided';
   if (input.ownerChoices.has(row.chat)) return 'owner-change-waiting';
@@ -70,13 +74,18 @@ function refusal(row: PlacementRow, input: PlacementPlanInput, parents: Readonly
   if (held && treePlacementFields(held.data).undoneParents?.includes(row.parent)) return 'taken-back-before';
   if (row.parent === null) return row.kind === 'project' ? 'parent-needed' : null;
   const seen = new Set<string>();
+  let inProject = false;
   for (let at: string | null = row.parent; at !== null; at = parents.get(at) ?? null) {
     if (!input.mayShow(at)) return 'not-visible';
     if (at === row.chat || seen.has(at)) return 'loop';
-    if (input.projects.has(at)) return null;
+    if (input.projects.has(at)) {
+      // Any other chat is done here. For a project the way goes on to the top: a circle can close above the first one.
+      if (!project) return null;
+      inProject = true;
+    }
     seen.add(at);
   }
-  return 'parent-not-in-a-project';
+  return inProject ? null : 'parent-not-in-a-project';
 }
 
 /** Which rows to place now. A row may stand under one placed by an earlier or later row of the same batch. */
@@ -117,6 +126,8 @@ export interface ChatPlacementsServer {
   machinesWithout(): string[] | null;
   /** Conversations of the projects in the registry; null when it could not be read. */
   registryProjects(): ReadonlySet<string> | null;
+  /** projectParentChats over the same registry; null when it could not be read. */
+  projectParents(): ReadonlyMap<string, string> | null;
   /** The same rule every list asks before it shows a chat. Throws when it cannot be read. */
   mayShow(chat: string): boolean;
 }
@@ -146,11 +157,11 @@ export class ChatPlacements {
     if (!ownerChoices) return { ok: false, reason: 'owner-changes-unreadable' };
     const union = this.d.loadComplete();
     if (!union) return { ok: false, reason: 'history-unreadable' };
-    const registry = this.server!.registryProjects();
-    if (!registry) return { ok: false, reason: 'projects-unreadable' };
+    const registry = this.server!.registryProjects(), projectParents = this.server!.projectParents();
+    if (!registry || !projectParents) return { ok: false, reason: 'projects-unreadable' };
     const projects = new Set(registry);
     for (const [key, b] of foldBindingState(union)) if (b.binding && b.confirmed && !b.closed) projects.add(key);
-    return { history: treeWinners(union), projects, root: this.d.root(), ownerChoices, mayShow: (chat) => this.server!.mayShow(chat) };
+    return { history: treeWinners(union), projects, projectParents, root: this.d.root(), ownerChoices, mayShow: (chat) => this.server!.mayShow(chat) };
   }
 
   /** Which chats an answer may name; null when that cannot be read. A chat whose own check fails is not named. */

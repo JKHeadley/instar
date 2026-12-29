@@ -11,6 +11,8 @@ import {createConversationGraphOwnerAdmission} from './ConversationGraphOwnerAdm
 import type {GraphViewer} from '../core/conversationGraphRead.js';
 import type {ConversationGraphDefault} from './ConversationGraphDefault.js';
 import {createConversationGraphSurface,createConversationGraphOffRouter,CONVERSATION_GRAPH_PATH} from './ConversationGraphSurface.js';
+import {decodeRouteRef} from '../core/conversationGraph.js';
+import {earlierMovePending,takeBackPlaced} from './ConversationGraphOwnerChanges.js';
 import {createConversationGraphViewerResolver} from './conversationGraphViewer.js';
 import {ConversationGraphMemberLossSurface} from './ConversationGraphMemberLossSurface.js';
 import type {ConversationGraphReplicationRuntime} from './ConversationGraphReplicationRuntime.js';
@@ -57,15 +59,29 @@ export function createConversationGraphDefaultSurface(options:Omit<Parameters<ty
   const machine=(machineId:string)=>{const row=options.manager.identity?.loadRegistry().machines[machineId];return{machineId,name:verifiedEntityName(machineId,row?.nickname??row?.name)||'Agent machine'};};
   const waiting=()=>Object.entries(options.manager.identity?.loadRegistry().machines??{}).filter(([id,row])=>row.status==='active'&&!row.revokedAt&&id!==options.manager.identity?.loadIdentity().machineId&&!options.manager.unjoinedMachines().includes(id)).map(([id])=>machine(id));
   const blockedBy=()=>{const holder=options.manager.writerOutsideGraph();return holder?{blockedBy:{reason:'writer-not-joined',machine:machine(holder)}}:{};};
-  const reply=(view:GraphQueuedIntentView)=>({wireVersion:2,requestId:view.requestId,operationKey:view.operationKey,state:view.state,recordedAt:view.recordedAt,custody:{kind:'recorded-here',machine:machine(view.recordedMachineId)},cancelEligible:view.cancelEligible,sync:{state:'unavailable'},waitingMachines:waiting(),details:view.details,...(view.change&&view.mayServeDetails()&&view.visibleTo(ref=>owner.mayView(ref))?{localIntent:{v:1,change:view.change,...(view.createdEffort?{createdEffort:view.createdEffort}:{})}}:{}),...(view.refusalCode?{reason:view.refusalCode}:{}),...(view.state==='recorded-local'?blockedBy():{})});
+  const places=options.chatPlaces,stands=places?.standing();
+  const reply=(view:GraphQueuedIntentView)=>({wireVersion:2,requestId:view.requestId,operationKey:view.operationKey,state:view.state,recordedAt:view.recordedAt,custody:{kind:'recorded-here',machine:machine(view.recordedMachineId)},cancelEligible:view.cancelEligible,sync:{state:'unavailable'},waitingMachines:waiting(),details:view.details,...(view.change&&view.mayServeDetails()&&view.visibleTo(ref=>owner.mayView(ref))?{localIntent:{v:1,change:view.change,...(view.createdEffort?{createdEffort:view.createdEffort}:{})}}:{}),...(view.refusalCode?{reason:view.refusalCode}:{}),...(view.state==='recorded-local'?{...blockedBy(),...(stands?.(view.change)?{shownInProjects:true}:{})}:{})});
   let status=200,body:unknown;
-  if(req.method==='POST'&&path==='/changes'){
+  const chat=/^\/nodes\/([^/]+)(\/destinations)?$/.exec(path);
+  if(req.method==='GET'&&chat){
+   const text=(value:unknown,max:number)=>value===undefined?null:typeof value==='string'&&value.length<=max?value:undefined;
+   const param=decodeURIComponent(chat[1]),ref=decodeRouteRef(param)??places?.refOf(param),q=text(req.query.q,200),cursor=text(req.query.cursor,2048);
+   if(!places||!ref)return false;
+   if(q===undefined||cursor===undefined)return res.status(400).json({code:'invalid-query'}),true;
+   const answer=chat[2]?places.destinations(owner,ref,q,cursor):places.node(owner,ref,cursor);if(!answer)return false;
+   body=answer.body;status=answer.status;
+  }else if(req.method==='POST'&&path==='/preview'){
+   const change=parseGraphOwnerChange(req.body);if(change?.kind!=='set-primary-placement')return res.status(400).json({code:'invalid-change'}),true;
+   const answer=places?.preview(owner,change);if(!answer)return false;
+   body=answer.body;status=answer.status;
+  }else if(req.method==='POST'&&path==='/changes'){
    if(!exactFields(req.body,['requestId','change'])||typeof req.body.requestId!=='string'||!/^[A-Za-z0-9_.:-]{8,160}$/.test(req.body.requestId))return res.status(400).json({code:'invalid-change-request'}),true;
    const change=parseGraphOwnerChange(req.body.change);if(!change)return res.status(400).json({code:'invalid-change'}),true;
    const identity=options.manager.identity;if(!identity)throw new Error('graph-enrollment-unavailable');
    const admission=createConversationGraphOwnerAdmission({agentId:options.manager.agentId,machineId:identity.loadIdentity().machineId,pairing:options.pairing,grants,resolveViewer}).capture(req,surface,key(req.body.requestId));if(!admission||!isCurrent())return res.status(403).json({code:'hierarchy-owner-only'}),true;
+   const refused=places&&!await spool.status(key(req.body.requestId),owner.principalKey)?places.refusal(owner,change):null;if(refused)return isCurrent()?res.status(refused.status).json(refused.body):res.status(403).json({code:'hierarchy-owner-only'}),true;
    let headerId:string|undefined;if(change.kind==='set-effort-title'){const effortId=change.effort.kind==='effort'?change.effort.id:null;const creation=(await spool.list(owner.principalKey)).find(item=>item.visibleTo(ref=>owner.mayView(ref))&&item.mayServeDetails()&&item.createdEffort?.ref.id===effortId);headerId=creation?.createdEffort?.headerId;if(!headerId)return res.status(503).json({code:'header-target-unverified'}),true;}
-   const view=await spool.record({idempotencyKey:key(req.body.requestId),requestId:req.body.requestId,principalKey:owner.principalKey,grantVersion:canonicalHash(admission),admission,surface,change,...(headerId?{headerId}:{})},isCurrent);if(!view.visibleTo(ref=>owner.mayView(ref)))return res.status(404).json({code:'unknown-request'}),true;if(view.state==='recorded-local')await options.ownerPlaced?.(view.idempotencyKey,change,view.recordedAt);body=reply(view);status=view.state==='recorded-local'?202:200;
+   let view:GraphQueuedIntentView;try{view=await spool.record({idempotencyKey:key(req.body.requestId),requestId:req.body.requestId,principalKey:owner.principalKey,grantVersion:canonicalHash(admission),admission,surface,change,...(headerId?{headerId}:{})},isCurrent);}catch(error){const earlier=earlierMovePending(error);if(!earlier)throw error;return isCurrent()?res.status(earlier.status).json(earlier.body):res.status(403).json({code:'hierarchy-owner-only'}),true;}if(!view.visibleTo(ref=>owner.mayView(ref)))return res.status(404).json({code:'unknown-request'}),true;if(view.state==='recorded-local')await options.ownerPlaced?.(view.idempotencyKey,change,view.recordedAt);body=reply(view);status=view.state==='recorded-local'?202:200;
   }else if(req.method==='GET'&&path==='/pending'){
    const offset=Number(req.query.offset??0);if(!Number.isSafeInteger(offset)||offset<0)return res.status(400).json({code:'invalid-pending-offset'}),true;
    const items=(await spool.list(owner.principalKey)).filter(item=>item.visibleTo(ref=>owner.mayView(ref))&&(item.state==='recorded-local'||item.state==='refused-local'));body={items:items.slice(offset,offset+64).map(reply),total:items.length,nextOffset:offset+64<items.length?offset+64:null};
@@ -73,7 +89,7 @@ export function createConversationGraphDefaultSurface(options:Omit<Parameters<ty
    const requestId=decodeURIComponent(path.slice('/changes/'.length));if(!/^[A-Za-z0-9_.:-]{8,160}$/.test(requestId))return res.status(400).json({code:'invalid-request-id'}),true;
    const item=await spool.status(key(requestId),owner.principalKey);if(!item||!item.visibleTo(ref=>owner.mayView(ref)))return res.status(404).json({code:'unknown-request'}),true;body=reply(item);status=item.state==='recorded-local'?202:200;
   }else if(req.method==='POST'&&/^\/changes\/[^/]+\/cancel$/.test(path)){
-   if(!exactFields(req.body??{},[]))return res.status(400).json({code:'invalid-cancel-request'}),true;const operationKey=decodeURIComponent(path.slice('/changes/'.length,-'/cancel'.length));if(!operationKey.startsWith('queued:'))return false;const before=await spool.status(operationKey.slice('queued:'.length),owner.principalKey);if(!before||!before.visibleTo(ref=>owner.mayView(ref)))return res.status(404).json({code:'unknown-request'}),true;const canceled=await spool.finish(operationKey.slice('queued:'.length),owner.principalKey,{state:'canceled-local'},isCurrent);if(canceled.state==='canceled-local'&&await options.ownerPlaced?.(canceled.idempotencyKey,null,canceled.recordedAt)===false)return res.status(503).json({code:'conversation-graph-unavailable'}),true;body=reply(canceled);
+   if(!exactFields(req.body??{},[]))return res.status(400).json({code:'invalid-cancel-request'}),true;const operationKey=decodeURIComponent(path.slice('/changes/'.length,-'/cancel'.length));if(!operationKey.startsWith('queued:'))return false;const before=await spool.status(operationKey.slice('queued:'.length),owner.principalKey);if(!before||!before.visibleTo(ref=>owner.mayView(ref)))return res.status(404).json({code:'unknown-request'}),true;const canceled=await spool.finish(operationKey.slice('queued:'.length),owner.principalKey,{state:'canceled-local'},isCurrent);if(canceled.state==='canceled-local'&&!await takeBackPlaced(options.ownerPlaced,spool,canceled.idempotencyKey))return res.status(503).json({code:'conversation-graph-unavailable'}),true;body=reply(canceled);
   }else return false;
   if(!isCurrent())return res.status(403).json({code:'hierarchy-owner-only'}),true;res.status(status).json(body);return true;
  }

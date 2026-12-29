@@ -831,6 +831,10 @@ class ChatsPage {
       if (!this.live) return;
       this.hierarchyAt = now();
       if (!r.ok) this.workers = null;
+      // Moving a chat works with the shared groups, and from the projects while those are not ready.
+      this.canMove = r.ok ? r.pages[0]?.capabilities?.ownerCorrections === true
+        : r.data?.code === 'conversation-graph-pending' && r.data.capabilities?.recordLocal === true;
+      if (this.view?.moveLink) this.view.moveLink.hidden = !this.canMove;
       if (r.ok) {
         // Build the complete snapshot first, then publish hierarchy, membership counts, and projects together.
         // A repaint during the project read must never combine a new tree with old counts.
@@ -853,7 +857,7 @@ class ChatsPage {
     for (let i = 0; i < HIERARCHY_MAX_PAGES; i++) {
       const r = await get(`/conversation-graph/roots?view=all${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
       if (!this.live || r.gone) return { ok: false, gone: true };
-      if (!r.ok) return { ok: false, status: r.status };
+      if (!r.ok) return { ok: false, status: r.status, data: r.data };
       pages.push(r.data);
       cursor = r.data && typeof r.data.nextCursor === 'string' && r.data.nextCursor ? r.data.nextCursor : null;
       if (!cursor) break;
@@ -1367,6 +1371,10 @@ class ChatsPage {
         menu.append(attachments);
       }
       menu.append(rename, del);
+    }
+    if (ref.kind === 'app' || ref.kind === 'telegram') {
+      v.moveLink = el('a', { class: 'btn-quiet', href: `#/work/conversations?node=${encodeURIComponent(refString(ref))}`, text: 'Move', 'aria-label': 'Move this conversation', hidden: !this.canMove });
+      menu.append(v.moveLink);
     }
     v.msgs = el('div', { class: 'chat-messages', role: 'log', 'aria-live': 'polite', tabindex: '0', 'aria-label': 'Messages' });
     v.newMessages = el('button', { class: 'btn-quiet chat-new-messages', type: 'button', text: 'New messages', hidden: true });

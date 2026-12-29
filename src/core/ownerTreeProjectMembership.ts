@@ -22,8 +22,13 @@ export function ownerTreeProjectMembership(
     : tracked;
   for (const ref of refs) {
     const id = nodeKey(ref);
-    // Withheld by the tracked walk (an unknown or invisible ancestor) stays withheld: a tracked project might sit there.
-    if (!tracked.has(id)) continue;
+    // The tracked walk met an ancestor this reader may not see, or an unknown one. A registry project on the way there
+    // is one he does see: it stays a project of its own for him, and nothing above it is hinted at. Else: withheld.
+    if (!tracked.has(id)) {
+      const near = either.get(id);
+      if (near) membership.set(id, near);
+      continue;
+    }
     const first = tracked.get(id) ?? null;
     membership.set(id, first !== null ? first : (either.get(id) ?? null));
   }

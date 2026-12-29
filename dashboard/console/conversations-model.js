@@ -117,7 +117,7 @@ export function nodeModel(data) {
     correction: correctionModel(data.correction),
     canErase: data.capabilities?.ownerErasure === true && node.kind === 'effort',
     headerForgotten: data.erasure?.headerForgotten === true,
-    asOf: data.asOf, sync: syncWords(data),
+    asOf: data.asOf, sync: syncWords(data), fromTree: data.basis === 'chief-of-staff-tree',
   };
 }
 
@@ -135,6 +135,7 @@ function correctionModel(value) {
 export function syncWords(data) {
   const lagging = data?.replicationState === 'pending' || data?.replicationState === 'recovering';
   if (!data?.partial && !lagging) return '';
+  if (data.basis === 'chief-of-staff-tree') return 'Shown from your projects. Groups shared by all your machines are not available right now.';
   const reasons = Array.isArray(data.partialReasons) ? data.partialReasons.map((r) => typeof r === 'string' ? r : r?.reason) : [];
   const parts = [];
   if (lagging || reasons.includes('replica-lag') || reasons.includes('peer-not-replicated')) parts.push('Syncing with another machine.');
@@ -240,6 +241,7 @@ export function writeStatusWords(data, known = {}) {
   if (data?.state === 'cancel-pending' || data?.state === 'checking-cancel') return `Cancellation is waiting for sync${waiting ? ` with ${waiting}` : ''}.`;
   if (known.witnessed) return 'Saved independently. The current sync status could not be checked.';
   if(known.recorded&&data?.state!=='recorded-local')return 'Recorded here earlier. The current recording machine and sync status could not be checked. This does not confirm an independent copy.';
+  if (data?.state === 'recorded-local' && data.shownInProjects === true) return `Moved: your list of projects shows it now. Saved here on ${machine}, waiting to sync${waiting ? ` with ${waiting}` : ''}.`;
   const writer = data?.blockedBy?.reason === 'writer-not-joined' && typeof data.blockedBy.machine?.name === 'string' ? data.blockedBy.machine.name.slice(0,120) : '';
   if (data?.state === 'recorded-local' && writer) return `Recorded here on ${machine}. Not yet saved independently: ${writer} is in charge of your machines right now and has not joined Conversations, so this change waits until a joined machine${waiting ? ` (${waiting})` : ''} is in charge again. This copy may be lost if this machine is lost. The agreed view stays unchanged.`;
   if (data?.state === 'recorded-local') return `Recorded here on ${machine}. Not yet saved independently${waiting ? `; waiting for ${waiting}` : ''}. This copy may be lost if this machine is lost. The agreed view stays unchanged.`;

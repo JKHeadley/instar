@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { cosConversationRef, cardPlacementsFromBoard, mergeTreeProjects, projectSuggestionSources, registryTreeProjects } from '../../src/core/workFrontDoorsGraph.js';
+import * as frontDoors from '../../src/core/workFrontDoorsGraph.js';
 import { nodeKey } from '../../src/core/conversationGraph.js';
 
 describe('cosConversationRef', () => {
@@ -50,6 +51,20 @@ describe('projectSuggestionSources', () => {
     expect(out[0].title).toBe('Ship the thing');
     expect(out[0].key).toBe(nodeKey({ kind: 'conversation', platform: 'telegram', chatId: '-1001', topicId: 42 }));
     expect(out[0].children.map((c) => (c.ref as { topicId: number }).topicId)).toEqual([43]);
+  });
+});
+
+describe('projectParentChats', () => {
+  const p = (id: string, telegramTopicId: number | undefined, parentProjectId?: string, status = 'active') => ({ id, title: id, kind: 'project', status, telegramTopicId, parentProjectId });
+  it('names the parent chat only where the open projects of a chat agree on one open parent elsewhere', () => {
+    const rows = [p('orchard', 10), p('apples', 11, 'orchard'), p('pears', 11, 'orchard', 'paused'), p('plums', 12, 'apples'),
+      p('hedge', 10, 'orchard'), // in its parent's own chat
+      p('pond', 20, 'orchard'), p('frogs', 20), // one chat, two different words
+      p('fence', 21, 'orchard'), p('gate', 21, 'apples'),
+      p('shed', 22, 'nowhere'), p('barn', 23, 'closed'), p('closed', 24, undefined, 'completed'), p('roof', 25, 'nochat'), p('nochat', undefined),
+      p('hen', 30, 'egg'), p('egg', 31, 'hen'), p('chick', 32, 'hen'), // a circle, and what hangs on it
+      p('twin', 40, 'orchard'), p('twin', 41, 'orchard'), p('lamb', 41, 'orchard'), p('calf', 42, 'twin'), p('done', 43, 'orchard', 'completed'), { ...p('goal', 44, 'orchard'), kind: 'initiative' }];
+    expect(frontDoors.projectParentChats?.(rows)).toEqual(new Map([['telegram:11', 'telegram:10'], ['telegram:12', 'telegram:11']]));
   });
 });
 

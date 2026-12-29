@@ -51,7 +51,7 @@ describe('sequence-free sealed owner intent custody',()=>{
   expect((await fs.readdir(directory)).some(name=>name.includes('certificate'))).toBe(false);
  });
  it('re-establishes real durability on a readable retry after a failed directory barrier',async()=>{
-  const {spool,input,directory}=await fixture();const target=spool as unknown as {sync:()=>Promise<void>},original=target.sync.bind(spool);let calls=0;const fault=vi.spyOn(target,'sync').mockImplementation(async()=>{calls++;if(calls===2||calls===3)throw new Error('actual-directory-barrier-fault');await original();});
+  const {spool,input,directory}=await fixture();const target=spool as unknown as {sync:()=>Promise<void>},original=target.sync.bind(spool);let calls=0;const fault=vi.spyOn(target,'sync').mockImplementation(async()=>{calls++;if(calls===3||calls===4)throw new Error('actual-directory-barrier-fault');await original();});
   await expect(spool.record(input,()=>true)).rejects.toThrow('directory-barrier-fault');const files=await fs.readdir(directory);expect(files.filter(name=>name.endsWith('.control.json'))).toHaveLength(1);expect(files.filter(name=>name.endsWith('.bundle.json'))).toHaveLength(1);
   await expect(spool.record(input,()=>true)).rejects.toThrow('directory-barrier-fault');fault.mockRestore();expect((await spool.record(input,()=>true)).state).toBe('recorded-local');expect((await fs.readdir(directory)).filter(name=>name.endsWith('.control.json'))).toHaveLength(1);
  });
@@ -118,4 +118,51 @@ describe('sequence-free sealed owner intent custody',()=>{
   await fence.deny({sourceKind:'header',sourceId:input.headerId});expect(view.mayServeDetails()).toBe(false);
  });
 
+ // The owner moves one chat and thinks again before the shared graph took the first choice.
+ const chat={kind:'conversation' as const,platform:'telegram' as const,chatId:'-1001',topicId:21};
+ const move=(input:GraphLocalOwnerIntentInput,idempotencyKey:string,topicId:number|null):GraphLocalOwnerIntentInput=>({...input,idempotencyKey,requestId:`request-${idempotencyKey}`,change:{kind:'set-primary-placement',subject:chat,parent:topicId===null?null:{...chat,topicId},replacesPlacementEventIds:[]}});
+ const waiting=async(spool:ConversationGraphQueuedIntentSpool)=>(await spool.pendingPage(null)).intents.map(intent=>intent.idempotencyKey).sort();
+
+ it('lets a second choice for the same chat take the place of the first, also none, and a restart or replay never brings the first back',async()=>{
+  const {spool,options,input}=await fixture(),first=move(input,'first-choice',42),second=move(input,'second-choice',43),none=move(input,'third-choice',null);
+  const other={...move(input,'another-chat',42),change:{...first.change,subject:{...chat,topicId:22}} as GraphLocalOwnerIntentInput['change']},stranger={...first,idempotencyKey:'another-owner',principalKey:'another-owner'};
+  for(const each of [first,other,stranger,second])expect((await spool.record(each,()=>true)).state).toBe('recorded-local');
+  expect(await waiting(spool)).toEqual(['another-chat','another-owner','second-choice']);
+  expect(await spool.status(first.idempotencyKey,first.principalKey)).toMatchObject({state:'canceled-local',cancelEligible:false});
+  await spool.record(none,()=>true);
+  const restored=new ConversationGraphQueuedIntentSpool(options);
+  expect(await waiting(restored)).toEqual(['another-chat','another-owner','third-choice']);
+  expect((await restored.record(first,()=>true)).state).toBe('canceled-local');
+  await expect(restored.exportForForward(first.idempotencyKey,first.principalKey)).rejects.toThrow('forward-unavailable');
+  expect((await restored.replacedBy(none.idempotencyKey)).sort()).toEqual(['first-choice','second-choice']);
+  await restored.finish(none.idempotencyKey,none.principalKey,{state:'canceled-local'},()=>true);
+  expect(await waiting(restored)).toEqual(['another-chat','another-owner']);
+ });
+ it('keeps the first choice while saving the second one fails at either file, and finishes the same request after a restart',async()=>{
+  for(const file of ['.control.json','.bundle.json']){
+   const {spool,options,input,directory}=await fixture(),first=move(input,'first-choice',42),second=move(input,'second-choice',43);await spool.record(first,()=>true);
+   const link=fs.link.bind(fs),fault=vi.spyOn(fs,'link').mockImplementation(async(a,b)=>{if(String(b).endsWith(file))throw new Error('disk-went-away');return link(a,b);});
+   await expect(spool.record(second,()=>true)).rejects.toThrow('graph-queued-publication-conflict');fault.mockRestore();
+   const restored=new ConversationGraphQueuedIntentSpool(options);
+   expect(await waiting(restored),file).toEqual(['first-choice']);expect(await restored.status(first.idempotencyKey,first.principalKey)).toMatchObject({state:'recorded-local',cancelEligible:true});
+   expect(await restored.status(second.idempotencyKey,second.principalKey)).toBeNull();
+   expect((await restored.record(second,()=>true)).state).toBe('recorded-local');expect(await waiting(restored)).toEqual(['second-choice']);
+   // Saved whole and then damaged is something else: neither a new request nor a way back for the first choice.
+   await SafeFsExecutor.safeUnlink(path.join(directory,`${canonicalHash(second.idempotencyKey)}.bundle.json`),{operation:'graph-queued-intent-test:damage'});
+   const damaged=new ConversationGraphQueuedIntentSpool(options);await expect(damaged.record(second,()=>true)).rejects.toThrow('graph-queued-bundle-unavailable');
+   expect((await damaged.status(first.idempotencyKey,first.principalKey))?.state).toBe('canceled-local');
+  }
+ });
+ it('takes no second choice while the first is handed on or reserved, also when that happened while the second one was being saved',async()=>{
+  for(const handOn of [async(spool:ConversationGraphQueuedIntentSpool,key:string,owner:string)=>{await spool.exportForForward(key,owner);},
+   async(_:ConversationGraphQueuedIntentSpool,key:string,__:string,root:string)=>{await fs.writeFile(path.join(root,crypto.createHash('sha256').update(key).digest('hex')+'.json'),'{}');}])for(const between of [false,true]){
+   const {spool,input,root}=await fixture(),first=move(input,'first-choice',42),second=move(input,'second-choice',43);await spool.record(first,()=>true);
+   if(between){const link=fs.link.bind(fs),fault=vi.spyOn(fs,'link').mockImplementation(async(a,b)=>{if(String(b).endsWith('.bundle.json'))throw new Error('disk-went-away');return link(a,b);});await expect(spool.record(second,()=>true)).rejects.toThrow();fault.mockRestore();}
+   await handOn(spool,first.idempotencyKey,first.principalKey,root);
+   await expect(spool.record(second,()=>true)).rejects.toMatchObject({message:'graph-queued-earlier-move-pending',operationKey:'queued:first-choice'});
+   expect(await waiting(spool)).toEqual(['first-choice']);expect(await spool.status(second.idempotencyKey,second.principalKey)).toBeNull();
+   await spool.finish(first.idempotencyKey,first.principalKey,{state:'refused-local',refusalCode:'owner-revoked'});
+   await spool.record(second,()=>true);expect(await waiting(spool)).toEqual(['second-choice']);
+  }
+ });
 });

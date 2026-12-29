@@ -432,7 +432,7 @@ it('places a chat under a registry project row, and a registry project inside a 
   expect((result.body as { sections: { projects: unknown[] } }).sections.projects).toHaveLength(2);
 });
 
-it('takes the registry keys for membership from the same project list, and withholds a registry row with unknown ancestry', () => {
+it('takes the registry keys for membership from the same project list, and keeps a registry project with unknown ancestry as its own, without its unseen parent', () => {
   const known = tg(901), hidden = tg(902);
   const rows = [conv(known, 1), conv(hidden, 2)];
   // 902's parent (999) is not in the tree: its ancestry is unknown.
@@ -443,13 +443,14 @@ it('takes the registry keys for membership from the same project list, and withh
     treeProjectMembership: (refs, registry) => { seen.push([...(registry ?? [])].sort()); return ownerTreeProjectMembership(refs, snapshot, registry); },
   })).tree(owner(), { projects: [
     { ref: known, title: 'Known', conversationKey: 'telegram:901', source: 'registry' },
-    { ref: hidden, title: 'Withheld', conversationKey: 'telegram:902', source: 'registry' },
+    { ref: hidden, title: 'Under an unseen one', conversationKey: 'telegram:902', source: 'registry' },
     { ref: tg(903), title: 'Tracked elsewhere', conversationKey: 'telegram:903' },
   ] });
   expect(seen).toEqual([['telegram:901', 'telegram:902']]);
   const body = result.body as { placementComplete: boolean; sections: { projects: Array<{ ref: unknown }>; ungrouped: unknown[] } };
   expect(body.placementComplete).toBe(false);
-  expect(body.sections.projects.map((p) => p.ref)).not.toContainEqual(hidden);
+  expect(body.sections.projects.map((p) => p.ref)).toEqual([known, hidden]);
+  expect(JSON.stringify(result.body)).not.toContain(':999');
   expect(body.sections.ungrouped).toEqual([]);
 });
 
