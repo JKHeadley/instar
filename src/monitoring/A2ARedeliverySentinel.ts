@@ -40,6 +40,7 @@
  */
 
 /* @self-action-controller: a2a-peer-dark-raise */
+import type { RelayNoticeLetter } from '../threadline/relayNoticeLetter.js';
 import type { A2ADeliveryTracker, A2ADeliveryEntry, PeerHealth } from '../threadline/A2ADeliveryTracker.js';
 import type { ThreadReplyReading } from '../threadline/ThreadReplyReconciler.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
@@ -184,6 +185,8 @@ export interface A2ARedeliveryDeps {
   resolveAttention?: A2AResolveAttentionFn;
   /** Durable item state, for restart-safe dedupe + cooldown. */
   attentionState?: A2AAttentionStateFn;
+  /** Letters to the session that keeps the machines about my own relay (never the owner). Omit = none. */
+  relayLetter?: RelayNoticeLetter;
   /** This agent's id (item ids). Default 'agent'. */
   agentId?: string;
   /** My relay state. Omit ⇒ treated as `not-configured` (no aggregation, no reconnect). */
@@ -627,6 +630,7 @@ export class A2ARedeliverySentinel {
         if (candidates.length > 0) {
           const messages = candidates.reduce((n, h) => n + h.queuedCount, 0);
           out.aggregateRaised = true;
+          await this.deps.relayLetter?.down(candidates.length, messages);
           await this.raiseAggregate(candidates.length, messages, after, nowMs);
         }
         // Per-peer items are suppressed until the relay is back (§3.2).
@@ -637,6 +641,7 @@ export class A2ARedeliverySentinel {
     // Resolve the aggregate once the relay is back — including a durable OPEN
     // item from before a restart (the in-process flag alone would miss it).
     if (relay === 'connected' && (this.aggregateOpen || this.aggregateItemOpen())) await this.resolveAggregate();
+    if (relay === 'connected') await this.deps.relayLetter?.over();
 
     if (candidates.length === 0) return out;
 

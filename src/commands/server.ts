@@ -26109,6 +26109,16 @@ export async function startServer(options: StartOptions): Promise<void> {
             tracker: a2aDeliveryTracker,
             ...replyChecks,
             agentId: config.projectName,
+            relayLetter: (await import('../threadline/relayNoticeLetter.js')).createRelayNoticeLetter({
+              session: () => { const v = liveConfig.get<unknown>('threadline.peerDarkNotice.relayLetterSession', null); return typeof v === 'string' && v.trim() ? v.trim() : null; },
+              isRunning: (session) => sessionManager.isSessionAlive(session),
+              send: (session, subject, body) => messageRouter.send(
+                { agent: config.projectName, session: 'server', machine: machineId }, { agent: config.projectName, session, machine: 'local' },
+                'alert', 'high', subject, body,
+              ),
+              store: state,
+              warn: (line) => console.warn(line),
+            }),
             // Re-send: recover the body from the canonical outbox by messageId,
             // then re-emit via the relay. Body missing → return false (the
             // sentinel leaves it awaiting-ack and escalates at the cap, never
