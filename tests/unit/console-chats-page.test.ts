@@ -817,6 +817,12 @@ describe('Conversations page', () => {
     const { doc } = await boot((c) => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: { ...STATUS, machineId: 'm_slack' } };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: -126660833, platform: 'slack', title: '#proof', lastActivity: at, lastPreview: 'hi', machine: 'm_slack' }], nextCursor: null } };
+      if (c.url === '/sessions?scope=pool') return { status: 200, body: {
+        pool: { selfMachineId: 'm_slack' }, sessions: [
+          { status: 'running', conversationRef: 'slack:T1:C1', tmuxSession: 'different', machineId: 'peer', remote: true },
+          { status: 'running', conversationRef: 'slack:T1:C1', tmuxSession: 'answering', machineId: 'm_slack' },
+        ],
+      } };
       if (c.url.startsWith('/mobile/chat/slack/-126660833/messages')) {
         reads.push(c.url);
         if (!/[?&]machine=m_slack(&|$)/.test(c.url)) return { status: 400, body: { error: 'machine-required' } };
@@ -829,6 +835,8 @@ describe('Conversations page', () => {
     (doc.querySelector('.chat-row') as HTMLAnchorElement).click();
     dom.window.location.hash = `#/work/chats?c=${encodeURIComponent('slack:-126660833')}`;
     await vi.waitFor(() => expect(doc.body.textContent).toContain('Slack inbound'), { interval: 5 });
+    await vi.waitFor(() => expect(doc.querySelector('.chat-live-session a')?.getAttribute('href')).toBe('#/work/sessions?s=answering'), { interval: 5 });
+    expect(doc.querySelector('.chat-live-session')?.textContent).not.toContain('also running');
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.every((u) => u.includes('machine=m_slack'))).toBe(true);
     expect([...doc.querySelectorAll('.chat-bubble .chat-text')].map((n) => n.textContent)).toContain('Slack inbound');
