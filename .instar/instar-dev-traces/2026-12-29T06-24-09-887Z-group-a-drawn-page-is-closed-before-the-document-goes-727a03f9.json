@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-a-drawn-page-is-closed-before-the-document-goes",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T06:24:09.887Z",
+  "artifactPath": "upgrades/side-effects/group-a-drawn-page-is-closed-before-the-document-goes.md",
+  "artifactSha256": "5b47654100f2f346d13ef6a8b731dfe99241bf6fba97871ba2a7e3ddd79824a3",
+  "coveredFiles": [
+    "tests/helpers/endPage.ts",
+    "tests/unit/console-accounts-antigravity-render.test.ts",
+    "tests/unit/console-accounts-order.test.ts",
+    "tests/unit/console-everyday-pages.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test helper and three test files, no product code; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-drawn-page-is-closed-before-the-document-goes.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-drawn-page-is-closed-before-the-document-goes.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4a5b971fc0fce467db4c10ee70281094ac480e1bcb7db6cab959d8308b1ac942",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T06:24:10.137Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
