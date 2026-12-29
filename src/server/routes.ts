@@ -15257,7 +15257,7 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
 
-    const success = ctx.sessionManager.sendInput(req.params.name, text);
+    const success = ctx.sessionManager.sendInput(req.params.name, text, undefined, true);
     if (!success) {
       res.status(404).json({ error: `Session "${req.params.name}" not found or not running` });
       return;
@@ -49709,7 +49709,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const { ClaudePasteBackController } = await import('../core/ClaudePasteBackController.js');
     const pasteBack = new ClaudePasteBackController({
       captureOutput: (session, lines) => ctx.sessionManager!.captureOutput(session, lines),
-      sendInput: (session, input) => ctx.sessionManager!.sendInput(session, input),
+      sendInput: (session, input) => ctx.sessionManager!.sendInput(session, input, undefined, true),
       clearHistory: (session) => {
         const tmuxPath = ctx.config.sessions?.tmuxPath;
         if (!tmuxPath) throw new Error('tmux unavailable');

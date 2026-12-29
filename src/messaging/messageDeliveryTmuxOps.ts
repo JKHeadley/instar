@@ -40,6 +40,8 @@ export interface MessageDeliverySessionManager {
   consumeQueuedNotTyped?(tmuxSession: string): boolean;
   /** True when the last message was refused before anything was typed (CMT-2792). Read once. */
   consumeRefusedBeforeTyping?(tmuxSession: string): boolean;
+  /** Asked right before typing: `held` = accepted, it goes in once the open menu is closed; `refused` = nothing typed. */
+  holdForOpenMenu?(tmuxSession: string, text: string, opts: { onSubmitted?: () => void }): 'free' | 'held' | 'refused';
   /** True while a starting session's own first message is not in yet. */
   isFirstMessagePending?(tmuxSession: string): boolean;
 }
@@ -129,6 +131,9 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
       };
       const write = (): boolean => {
         if (sessionManager.isConfinedWriteRefused(tmuxSession)) { refusedBeforeTyping.add(tmuxSession); return false; }
+        const menu = sessionManager.holdForOpenMenu?.(tmuxSession, typed, { onSubmitted }) ?? 'free';
+        if (menu === 'refused') refusedBeforeTyping.add(tmuxSession);
+        if (menu !== 'free') return menu === 'held';
         if (!typeAndSubmit()) return false;
         onSubmitted?.();
         return true;

@@ -57,8 +57,9 @@ const TMUX = '/usr/bin/tmux';
 const MULTI_LINE = '[From echo/instar-server]\nPlease pick up the review of the delivery change.';
 const SINGLE_LINE = 'Please pick up the review of the delivery change now.';
 
-/** The tmux mutations only (the framework read and the session-id read are queries, not keystrokes). */
-const keystrokes = () => calls.filter((c) => !(c[0] === TMUX && (c[1] === 'show-environment' || c[1] === 'display-message')));
+/** The tmux mutations only (the framework read, the session-id read and the look for an open menu are queries). */
+const QUERIES = ['show-environment', 'display-message', 'capture-pane'];
+const keystrokes = () => calls.filter((c) => !(c[0] === TMUX && QUERIES.includes(c[1])));
 
 describe('MessageDelivery tmux send — framework-aware submit', () => {
   let tmpDir: string;

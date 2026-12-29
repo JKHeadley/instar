@@ -212,7 +212,8 @@ describe('WebSocketManager', () => {
 
       sendMessage(client, { type: 'input', session: 'sess-1', text: 'hello' });
 
-      expect(sessionManager.sendInput).toHaveBeenCalledWith('sess-1', 'hello');
+      // `true`: a person typed it, so it may answer an open menu.
+      expect(sessionManager.sendInput).toHaveBeenCalledWith('sess-1', 'hello', undefined, true);
       const ack = ws.sentMessages.find(m => m.type === 'input_ack');
       expect(ack).toBeDefined();
       expect(ack!.success).toBe(true);

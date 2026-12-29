@@ -68,7 +68,8 @@ import { BASELINE_PROCESS_PATTERNS, CLAUDE_FILE_WATCHER_PATTERN, CLAUDE_TOOL_SHE
 import { chunkLiteralForTmux, buildLiteralSendArgs, noteLiteralSend, withLiteralSendSource, currentLiteralSendSource } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, paneShowsDialogFooter, tailHasPromptEvidence, tailShowsComposerWithText, type PaneReadiness } from './claudeReadinessProbe.js';
-import { isPassingKeyRefusal, keyRefusal } from './openMenu.js';
+import { isPassingKeyRefusal, keyRefusal, paneShowsOpenMenu } from './openMenu.js';
+import { MenuHeldMessages, type HeldCallbacks, type HeldMessage, type HeldTicket } from './MenuHeldMessages.js';
 import { answerAccountOwnerDialog, paneShowsAccountOwnerDialog, MAX_OWNER_DIALOG_ATTEMPTS } from './accountOwnerDialog.js';
 import { markerCarry } from './MomentumWakeReceipt.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
@@ -1670,7 +1671,8 @@ export class SessionManager extends EventEmitter {
   private buildContextStore: SessionBuildContextStore | null = null;
   private pendingInjects!: PendingInjectStore;
   /** Sessions whose latest accepted message was queued in the delivery ledger, not typed (CMT-2795). */
-  private readonly queuedNotTyped = new Map<string, { conversationId: string; deliveryId: string }>();
+  private readonly queuedNotTyped = new Map<string, { conversationId: string; deliveryId: string; held?: HeldTicket }>();
+  private menuHeldInstance?: MenuHeldMessages;
   /** Sessions whose latest message was refused before anything was typed (CMT-2792). */
   private readonly refusedBeforeTyping = new Set<string>();
   /** tmux session name → when noteCodexNeverStarted asked for its restarts since it last started. */
@@ -9724,13 +9726,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return history[history.length - 1] + CODEX_NEVER_STARTED_REFLAG_MS;
   }
 
-  sendInput(tmuxSession: string, input: string, onSubmitted?: () => void): boolean {
+  /**
+   * `fromPerson`: a person typed this (dashboard, phone, a pasted sign-in code). It may answer a menu; every other
+   * text waits until the menu is closed.
+   */
+  sendInput(tmuxSession: string, input: string, onSubmitted?: () => void, fromPerson = false): boolean {
     // One production injection funnel. Historically this method duplicated a
     // raw `tmux send-keys` implementation and silently bypassed the Stage-B
     // journal/lock used by injectMessage(). Every in-process caller now reaches
     // the same rawInject authority; InputGuard remains the responsibility of
     // the external injectMessage boundary.
-    return this.rawInject(tmuxSession, input, undefined, undefined, onSubmitted);
+    return this.rawInject(tmuxSession, input, undefined, undefined, onSubmitted, undefined, undefined, false, undefined, fromPerson);
   }
 
   /** Privacy-safe lifecycle counts for authenticated diagnostics. */
@@ -12160,6 +12166,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * duplicate on the next boot, which beats a silent drop.
    */
   async recoverPendingInjects(): Promise<{ redelivered: string[]; expired: string[]; deadSession: string[]; failed: string[] }> {
+    this.menuHeld()?.start(); // what an open menu held back when the last server process ended
     const result = await sweepPendingInjects(this.pendingInjects, {
       sessionAlive: (tmux) => this.tmuxSessionExists(tmux),
       redeliver: async (record) => {
@@ -12231,7 +12238,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
       // A submit is still in flight for this pane (CMT-2537): leave the row
       // prepared; the next monitor tick drains it once the pane is free.
-      if (this.injectionSequencer().isBusy(delivery.incarnation)) continue;
+      if (this.injectionSequencer().isBusy(delivery.incarnation) || this.paneHasOpenMenu(delivery.incarnation)) continue;
       // A message can come in before the record of a move does (seen 26 Dec 2026).
       const ownerEpoch = this.ownerEpochForConversation(delivery.conversationId);
       if (delivery.ownerEpoch === 0 && ownerEpoch > 0) {
@@ -12836,12 +12843,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /** The late verdict for a message that waits in the delivery queue: typed, refused, or still waiting at the ceiling. */
-  private async watchQueuedRow(row: { conversationId: string; deliveryId: string }): Promise<InjectionSettlement> {
+  private async watchQueuedRow(row: { conversationId: string; deliveryId: string; held?: HeldTicket }): Promise<InjectionSettlement> {
     let elapsed = 0;
     while (elapsed < SessionManager.QUEUED_INJECTION_WATCH_CEILING_MS) {
       const step = elapsed < 60_000 ? 5_000 : 15_000;
       await new Promise((r) => setTimeout(r, step));
       elapsed += step;
+      if (row.held?.state === 'waiting') continue;
+      if (row.held) return row.held.state === 'typed' ? 'submitted' : 'stuck';
       const state = this.inboundDeliveryTransportState(row.conversationId, row.deliveryId);
       if (state === 'dispatched' || state === 'consumed') return 'submitted';
       if (state === null || state === 'dispatch-failed' || state === 'effect-unknown') return 'stuck';
@@ -13345,10 +13354,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const framework = this.getSessionFramework(tmuxSession);
     const tracked = this.stageBActivation.active && framework === 'codex-cli';
     if (tracked && (!this.trackedPhysicalEffects || !this.inboundDeliveries)) return false;
+    if (this.paneHasOpenMenu(tmuxSession)) return false;
     const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
     const tmuxIdAtAccept = this.injectionSequencer().isBusy(tmuxSession) ? this.tmuxSessionIdOf(tmuxSession) : null;
     const step = (ctx: { deferred: boolean }): { value: boolean; tail?: Promise<unknown> } => {
-      if (ctx.deferred && !this.paneStillCurrent(tmuxSession, incarnationAtAccept, tmuxIdAtAccept)) return { value: false };
+      if (ctx.deferred && (!this.paneStillCurrent(tmuxSession, incarnationAtAccept, tmuxIdAtAccept) || this.paneHasOpenMenu(tmuxSession))) return { value: false };
       if (!tracked) {
         const submit = this.performTmuxInjectionEffect(tmuxSession, command, framework);
         return { value: true, tail: submit || undefined };
@@ -13420,6 +13430,79 @@ rm()  { "${shimRunner}" rm  "$@"; }
     } catch {
       return null; // @silent-fallback-ok: unknown id → callers fall back to the name and the native-id check
     }
+  }
+
+  /**
+   * Asked every two seconds, for hours: a tmux that does not answer in time must not cost a message. `replaced` needs
+   * a different id that was READ, or tmux's own word that the session is gone.
+   */
+  private paneOfHeldMessage(m: HeldMessage): 'same' | 'replaced' | 'unknown' {
+    const idNow = this.tmuxSessionIdOf(m.tmuxSession);
+    if (!idNow) {
+      try {
+        withSyncOp(() => execFileSync(this.config.tmuxPath, ['has-session', '-t', `=${m.tmuxSession}`], { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000 }));
+        return 'unknown';
+      } catch (err) {
+        // @silent-fallback-ok: `unknown` keeps the message, and the next look asks again
+        return /can't find session|no server running/.test(String((err as { stderr?: unknown }).stderr ?? '')) ? 'replaced' : 'unknown';
+      }
+    }
+    if (m.tmuxId && idNow !== m.tmuxId) return 'replaced';
+    const incarnationNow = this.injectionIncarnationId(m.tmuxSession);
+    return m.incarnation && incarnationNow && incarnationNow !== m.incarnation ? 'replaced' : 'same';
+  }
+
+  private paneHasOpenMenu(tmuxSession: string): boolean {
+    return paneShowsOpenMenu(this.captureOutput(tmuxSession, 40) ?? '');
+  }
+
+  /** The messages an open menu holds back. Undefined only in narrow harnesses built without the constructor. */
+  private menuHeld(): MenuHeldMessages | undefined {
+    if (!this.vaultStateDir) return undefined;
+    return (this.menuHeldInstance ??= new MenuHeldMessages({
+      file: path.join(this.vaultStateDir, 'state', 'menu-held-messages.json'),
+      menuOpen: (name) => this.paneHasOpenMenu(name),
+      paneOf: (m) => this.paneOfHeldMessage(m),
+      type: (m, callbacks) => {
+        if (this.injectionSequencer().isClosed() || this.injectionSequencer().isBusy(m.tmuxSession)) return 'later';
+        const send = (): boolean => this.rawInject(m.tmuxSession, m.text, m.conversationId, callbacks.onHandedOff, callbacks.onSubmitted, undefined, undefined, false, m.telegramInbound, true);
+        if (m.source ? withLiteralSendSource(m.source, send) : send()) return 'typed';
+        // Its sender was told "accepted" long ago: only this list still has it.
+        return this.consumeRefusedBeforeTyping(m.tmuxSession) ? 'refused' : 'failed';
+      },
+      lost: (name, why) => this.reportDeferredPaneWriteFailure(name, 'message held back by an open menu', new Error(why)),
+      menuStaysOpen: (name) => {
+        console.warn(`[SessionManager] ${name}: an open menu waits for an answer; messages for this session wait with it`);
+        DegradationReporter.getInstance().report({
+          feature: 'SessionManager.openMenu',
+          primary: 'Give a message to its session at once',
+          fallback: 'The message waits until somebody answers the menu, then it goes in by itself',
+          reason: 'An open menu has waited for an answer for more than three minutes',
+          impact: `${name} takes no messages until its menu is answered`,
+        });
+      },
+    }));
+  }
+
+  /**
+   * Asked before any text that no person typed goes into a pane. `held`: accepted, and typed once the menu is gone.
+   * While older messages wait, a newer one queues behind them. `refused`: nothing was typed and the sender keeps it.
+   */
+  holdForOpenMenu(tmuxSession: string, text: string, opts: HeldCallbacks & Pick<HeldMessage, 'conversationId' | 'telegramInbound'> & { immediateOnly?: boolean } = {}): 'free' | 'held' | 'refused' {
+    this.queuedNotTyped?.delete(tmuxSession);
+    const list = this.menuHeld();
+    const menuOpen = this.paneHasOpenMenu(tmuxSession);
+    if (!menuOpen && !list?.waitsFor(tmuxSession)) return 'free';
+    if (!list || opts.immediateOnly || !text.trim()) return 'refused';
+    // The pane itself refuses: a sender that hears it repairs the session, which "accepted" would prevent.
+    if (!menuOpen && list.refusedLast(tmuxSession)) return 'refused';
+    const ticket = list.hold({
+      tmuxSession, text, incarnation: this.injectionIncarnationId(tmuxSession), tmuxId: this.tmuxSessionIdOf(tmuxSession),
+      conversationId: opts.conversationId, telegramInbound: opts.telegramInbound, source: currentLiteralSendSource() ?? undefined, heldAt: Date.now(),
+    }, { onHandedOff: opts.onHandedOff, onSubmitted: opts.onSubmitted });
+    if (!ticket) return 'refused';
+    this.queuedNotTyped?.set(tmuxSession, { conversationId: '', deliveryId: '', held: ticket });
+    return 'held';
   }
 
   /** A pane write the caller was already told succeeded did not land (CMT-2537): log it and put
@@ -13502,7 +13585,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void, immediateOnly = false, telegramInbound?: TelegramInboundIdentity): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void, immediateOnly = false, telegramInbound?: TelegramInboundIdentity, mayMeetMenu = false): boolean {
     const silentStart = immediateOnly ? undefined : this.silentStartReadyForText(tmuxSession);
     if (silentStart) return this.injectFirstTextOfSilentStart(silentStart, text, authoritativeConversationId, onHandedOff, onSubmitted, writeGate, beforeDelayedEnter, telegramInbound);
     this.queuedNotTyped.delete(tmuxSession);
@@ -13517,6 +13600,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (this.injectionSequencer().isClosed()) {
       console.error(`[SessionManager] Injection into ${tmuxSession} refused: the server is shutting down; the message stays with its sender.`);
       return refuseBeforeTyping();
+    }
+    // Before the journal: a message that waits for a menu is no delivery row yet. A first message has its own gate.
+    const waitsForMenu = !mayMeetMenu && (immediateOnly || !writeGate);
+    const menuCheck = (): 'free' | 'held' | 'refused' => this.holdForOpenMenu(tmuxSession, text, {
+      conversationId: authoritativeConversationId, telegramInbound, onHandedOff, onSubmitted, immediateOnly,
+    });
+    if (waitsForMenu) {
+      const menu = menuCheck();
+      if (menu !== 'free') return menu === 'held' ? true : refuseBeforeTyping();
     }
     // Strip any EMBEDDED bracketed-paste markers from the prompt content before
     // we wrap it in our own \x1b[200~…\x1b[201~ (june15-headless-spawn-reroute,
@@ -13737,6 +13829,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
         return { value: false };
       }
+      // It waited behind another submit: the menu may have opened since.
+      if (ctx.deferred && waitsForMenu && !trackedDelivery) {
+        const menu = menuCheck();
+        if (menu !== 'free') return { value: menu === 'held' };
+      }
       if (writeGate && !writeGate()) {
         refusedByWriteGate = true;
         const closed = !trackedDelivery || this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
@@ -13895,6 +13992,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         for (let i = firstEnterDone ? 1 : 0; i < enterPresses; i++) {
           if (i > 0) await injectionDelay(300);
           beforeDelayedKey?.();
+          // The text is in; a menu that opened meanwhile must not get its Enter. The stuck-input watch sends it later.
+          if (this.paneHasOpenMenu(tmuxSession)) return;
           pressEnter();
         }
       })();

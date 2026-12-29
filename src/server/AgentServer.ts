@@ -8211,7 +8211,7 @@ export class AgentServer {
         pairing: pairingForTerminal,
         listSessions: () => options.state.listSessions(),
         captureOutputAsync: (tmux, lines) => options.sessionManager.captureOutputAsync(tmux, lines),
-        sendInput: (tmux, text) => options.sessionManager.sendInput(tmux, text),
+        sendInput: (tmux, text) => options.sessionManager.sendInput(tmux, text, undefined, true),
         sendKey: (tmux, key) => options.sessionManager.sendKey(tmux, key),
         allowRemoteInput: () => this.poolStreamAllowRemoteInput,
         // The hop to another machine (docs/specs/mobile-native-session-controls.md). Only a listed peer, with the pool token.

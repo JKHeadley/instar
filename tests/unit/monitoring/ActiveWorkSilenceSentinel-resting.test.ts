@@ -32,7 +32,7 @@ function codexFrame(over: Partial<CodexComposerFrame> = {}): CodexComposerFrame 
 type Wiring = Omit<Parameters<typeof buildActiveWorkSilenceDeps>[0], 'tracker' | 'sessions' | 'escalate'>;
 
 /** One quiet session behind the wiring the server uses; only the clock and the terminal are stand-ins. */
-function watch(wiring: Wiring, names = [NAME]) {
+function watch(wiring: Wiring, names = [NAME], pane = HANGING) {
   let now = T0;
   const notices: string[] = [];
   const sessions = names.map((sessionName): SessionRegistryEntry => ({ sessionName, lastOutputAt: T0 - 31 * MIN, paused: false }));
@@ -43,7 +43,7 @@ function watch(wiring: Wiring, names = [NAME]) {
       ...wiring,
       tracker: { snapshotForMonitoring: () => sessions } as unknown as OutputActivityTracker,
       sessions: {
-        captureOutput: () => null, isSessionAlive: () => true, listRunningSessions: () => [],
+        captureOutput: () => pane, isSessionAlive: () => true, listRunningSessions: () => [],
         sendKey: (name: string) => { seen.keys.push(name); return true; },
       },
       escalate: async (_name, text) => { notices.push(text); },
@@ -69,7 +69,7 @@ function watch(wiring: Wiring, names = [NAME]) {
 }
 
 /** A Codex session; `read` answers each reading of its full screen. */
-function codex(read: () => CodexComposerFrame | null | Promise<CodexComposerFrame | null>, over: Partial<Wiring> = {}, names?: string[]) {
+function codex(read: () => CodexComposerFrame | null | Promise<CodexComposerFrame | null>, over: Partial<Wiring> = {}, names?: string[], pane?: string) {
   const asked: string[] = [];
   const wiring = {
     captureFrame: () => HANGING,
@@ -77,7 +77,7 @@ function codex(read: () => CodexComposerFrame | null | Promise<CodexComposerFram
     captureCodexFrame: async (name: string) => { asked.push(name); return read(); },
     ...over,
   };
-  return { asked, ...watch(wiring, names) };
+  return { asked, ...watch(wiring, names, pane) };
 }
 
 const DRAFT = codexFrame({
@@ -168,23 +168,21 @@ describe('ActiveWorkSilenceSentinel: a resting Codex session', () => {
     expect(w.status()).toEqual([`${NAME} suppressed-active`]);
   });
 
-  it.each<[string, () => CodexComposerFrame | null]>([
+  const DIALOG = lines('Allow this command?', '', '› 1. Yes', '  2. No', '', '');
+  it.each<[string, () => CodexComposerFrame | null, string?]>([
     ['a half-typed draft', () => DRAFT],
     ['a turn that hangs', () => codexFrame({
       ansiViewport: lines('Working (9m 02s • esc to interrupt)', '', PLACEHOLDER, '', MODEL_LINE, ''),
       joinedViewport: lines('Working (9m 02s • esc to interrupt)', '', '› Ask Codex to do anything', '', MODEL_LINE, ''),
     })],
-    ['an open dialog', () => codexFrame({
-      ansiViewport: lines('Allow this command?', '', '› 1. Yes', '  2. No', '', ''),
-      joinedViewport: lines('Allow this command?', '', '› 1. Yes', '  2. No', '', ''),
-    })],
+    ['an open dialog, without a key that would answer it,', () => codexFrame({ ansiViewport: DIALOG, joinedViewport: DIALOG }), DIALOG],
     ['a screen that changed while it was read', () => codexFrame({ stableMetadata: false })],
     ['no screen at all', () => null],
     ['a reading that fails', () => { throw new Error('no answer'); }],
-  ])('%s is still reported', async (_what, read) => {
-    const w = codex(read);
+  ])('%s is still reported', async (_what, read, dialog) => {
+    const w = codex(read, {}, undefined, dialog);
     await w.tick();
-    expect(w.seen.keys).toEqual([NAME]);
+    expect(w.seen.keys).toEqual(dialog ? [] : [NAME]);
     expect(w.notices).toHaveLength(1);
   });
 });

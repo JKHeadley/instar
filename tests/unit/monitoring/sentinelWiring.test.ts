@@ -29,7 +29,7 @@ interface Call { tmuxSession: string; key?: string; lines?: number; }
 
 function makeSurface(opts: {
   sessions?: Array<{ tmuxSession: string; framework?: string }>;
-  output?: string | ((s: string) => string);
+  output?: string | null | ((s: string) => string);
   alive?: boolean;
   sendKeyResult?: boolean;
   captureCalls?: Call[];
@@ -42,7 +42,7 @@ function makeSurface(opts: {
     captureOutput: (tmuxSession, lines) => {
       captureCalls.push({ tmuxSession, lines });
       if (typeof opts.output === 'function') return opts.output(tmuxSession);
-      return opts.output ?? null;
+      return opts.output === undefined ? '──────────\n❯ \n──────────' : opts.output;
     },
     isSessionAlive: () => opts.alive ?? true,
     sendKey: (tmuxSession, key) => {
@@ -410,6 +410,18 @@ describe('buildActiveWorkSilenceDeps — wiring integrity', () => {
     const deps = buildActiveWorkSilenceDeps({ tracker, sessions: surface, escalate: async () => {} });
     expect(await deps.nudgeFn('agent-1')).toBe(true);
     expect(keyCalls).toEqual([{ tmuxSession: 'agent-1', key: 'Enter' }]);
+  });
+
+  it('neither nudge presses Enter on an open menu or on a screen that cannot be read', async () => {
+    for (const output of [' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel', null]) {
+      const keyCalls: Call[] = [];
+      const sessions = makeSurface({ output, keyCalls });
+      const silent = buildActiveWorkSilenceDeps({ tracker: new OutputActivityTracker(sessions), sessions, escalate: async () => {} });
+      const dropped = buildSocketDisconnectDeps({ sessions, escalate: async () => {} });
+      expect(await silent.nudgeFn('agent-1')).toBe(false);
+      expect(await dropped.resumeFn('agent-1')).toBe(false);
+      expect(keyCalls).toEqual([]);
+    }
   });
 
   it('nudgeFn returns false (no key) when the session is dead', async () => {

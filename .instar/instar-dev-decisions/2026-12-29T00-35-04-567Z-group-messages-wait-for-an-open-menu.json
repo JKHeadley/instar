@@ -1,0 +1,167 @@
+{
+  "ts": "2026-12-29T00:35:04.567Z",
+  "slug": "group-messages-wait-for-an-open-menu",
+  "headCommit": "b6b3e8f258c625cbebe643722c4f5cc23902cc95",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 302,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MenuHeldMessages.ts",
+      "src/core/SessionManager.ts",
+      "src/core/openMenu.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/monitoring/sentinelWiring.ts",
+      "src/server/AgentServer.ts",
+      "src/server/WebSocketManager.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 283,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dbb4a9850782b2e4f2e54aa54eb75fc821eefc77d651a7e07c6039f184fd6bb3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Messages wait where they were lost before. Undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T00-34-34-408Z-group-messages-wait-for-an-open-menu-4238d5d5.json",
+      "hash": "e3d14b74ca232ad56648a11c5b93cedcbd9d301b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-messages-wait-for-an-open-menu.md",
+      "hash": "f8d17c249b9a9e03b9c2e1841c6687c12bf091c3",
+      "stagedHash": "f8d17c249b9a9e03b9c2e1841c6687c12bf091c3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 124
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 172
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 81
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 193
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 91
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 120
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 146
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1164
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "44757da04b5a6933b3fa8fa4a74813229615322d",
+        "stagedBlob": "969f894302995513498cf176f1d29bbd94cd6dae"
+      },
+      {
+        "path": "src/core/MenuHeldMessages.ts",
+        "added": 153,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3e03f7b83739a4618f060c71f7c694e728ed8ff0"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 107,
+        "deleted": 8,
+        "baseBlob": "31679b0cacd6627bdd7ae57fe8b3f97db018f5fc",
+        "stagedBlob": "b51b281a2798f2004393f020136723ff252f7b33"
+      },
+      {
+        "path": "src/core/openMenu.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "7b4aa8542849dfccd8f90c13976595c8ea55978e",
+        "stagedBlob": "75b05bfed91701d3d273e67b6b2da15e8d10eeb2"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "6336e918604cc034405f654b66f589d4c8900de4",
+        "stagedBlob": "083f312f81accccdb575d74e51a55f632690eb42"
+      },
+      {
+        "path": "src/monitoring/sentinelWiring.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "cec83db997fcf6e84989464c0a041011ae85a430",
+        "stagedBlob": "998781ff4f7a77324dc3e3cbec3198d2b23801c0"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "00c2874e2702d55eb0da6839a49ed56b17f4ff66",
+        "stagedBlob": "5ce22c41dfe6a50248f72d6b730e0d7cf1deedc6"
+      },
+      {
+        "path": "src/server/WebSocketManager.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "222d575c55ca17c45a43eaf7beed2b65fe14ea8d",
+        "stagedBlob": "6cfecfe2c658d7a2e705da475de4e2887c7622c1"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "1a3eb01f005d65d30b3aa0e51059aa529c47f08a",
+        "stagedBlob": "c8df5ec45c79ffbcc743ac03c0bfd4b77491e8d2"
+      }
+    ]
+  }
+}
