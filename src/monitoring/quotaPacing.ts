@@ -708,6 +708,8 @@ export interface MergedLogin {
   key: string;
   identity: string | null;
   chosen: LoginSummary;
+  /** The self-check is read from the longest history, or the numbers would jump with the machine that read last. */
+  calibrationFrom: LoginSummary;
   /** Machines where this login is usable (placement). */
   machines: string[];
   disagree: boolean;
@@ -750,6 +752,8 @@ export function mergeLogins(summaries: readonly LoginSummary[], now: number): Me
       || sourceRank(a) - sourceRank(b)
       || (parseMs(b.newestMeasuredAt) || 0) - (parseMs(a.newestMeasuredAt) || 0));
     const chosen = ranked[0];
+    const scored = (s: LoginSummary) => s.sevenDay?.calibration.scored ?? 0;
+    const calibrationFrom = ranked.reduce((best, s) => (scored(s) > scored(best) ? s : best));
     let disagree = false;
     for (let i = 0; i < g.length && !disagree; i++) {
       for (let j = i + 1; j < g.length; j++) {
@@ -762,7 +766,7 @@ export function mergeLogins(summaries: readonly LoginSummary[], now: number): Me
       }
     }
     logins.push({
-      key, identity: chosen.identity, chosen,
+      key, identity: chosen.identity, chosen, calibrationFrom,
       machines: [...new Set(g.filter((s) => usableStatus(s.status)).map((s) => s.machineId))].sort(),
       disagree, fresh: freshAt(chosen, now) && !disagree,
     });
@@ -1004,8 +1008,12 @@ export interface ProviderView {
   accounts: AccountView[];
 }
 
+/** The machine with the longest history; the chosen one for a window that machine does not have. */
+const calibrationSource = (l: MergedLogin, w: ForecastWindowKey): LoginSummary => (l.calibrationFrom[w] ? l.calibrationFrom : l.chosen);
+const calibrationOf = (l: MergedLogin, w: ForecastWindowKey): CalibrationSummary | null => calibrationSource(l, w)[w]?.calibration ?? null;
+
 function replayedResets(logins: readonly MergedLogin[], w: ForecastWindowKey): number {
-  return logins.reduce((n, l) => n + (l.chosen[w]?.calibration.scored ?? 0), 0);
+  return logins.reduce((n, l) => n + (calibrationOf(l, w)?.scored ?? 0), 0);
 }
 
 /**
@@ -1040,12 +1048,13 @@ export function assembleProviders(logins: readonly MergedLogin[], now: number, o
         newestPolledAt: l.chosen.newestPolledAt, newestMeasuredAt: l.chosen.newestMeasuredAt,
         measuredAtSynthesized: l.chosen.measuredAtSynthesized, source: null,
       };
-      const view = (ws: WindowSummary | null, providerVerdict: ProviderVerdict) => {
+      const view = (w: ForecastWindowKey, providerVerdict: ProviderVerdict) => {
+        const ws = l.chosen[w];
         if (!ws) return null;
         let v = accountVerdict(ws, fr, providerVerdict, now);
         if (l.disagree) v = { verdict: 'unknown', plain: "can't tell: machines disagree", reason: 'machines-disagree', neutral: true };
         else if (l.identity === null && v.verdict !== 'unknown') v = { ...v, plain: `${v.plain} (identity unknown)` };
-        return { ...ws, ...v, display: { used: displayPct(ws.used), central: displayPct(ws.central), low: displayPct(ws.low), high: displayPct(ws.high) } };
+        return { ...ws, calibration: calibrationOf(l, w) ?? ws.calibration, ...v, display: { used: displayPct(ws.used), central: displayPct(ws.central), low: displayPct(ws.low), high: displayPct(ws.high) } };
       };
       return {
         accountId: l.chosen.accountId, identity: l.identity, identityUnknown: l.identity === null,
@@ -1053,8 +1062,8 @@ export function assembleProviders(logins: readonly MergedLogin[], now: number, o
         fresh: l.fresh, staleReason: fr.reason, disagree: l.disagree, sourceKind: l.chosen.sourceKind,
         newestMeasuredAt: l.chosen.newestMeasuredAt, measuredAtSynthesized: l.chosen.measuredAtSynthesized,
         fiveHour: l.chosen.fiveHour,
-        weekly: view(l.chosen.sevenDay, weekly.verdict),
-        fable: view(l.chosen.fable, fableR?.verdict ?? weekly.verdict),
+        weekly: view('sevenDay', weekly.verdict),
+        fable: view('fable', fableR?.verdict ?? weekly.verdict),
       };
     };
     const pv: ProviderView = {
@@ -1073,12 +1082,16 @@ export function assembleProviders(logins: readonly MergedLogin[], now: number, o
   return out;
 }
 
-/** Pool-level calibration: totals across the chosen summaries (weekly window). */
-export function poolCalibration(logins: readonly MergedLogin[]): CalibrationSummary & { byAccount: Array<{ accountId: string; machine: string; weekly: CalibrationSummary | null; fable: CalibrationSummary | null }> } {
-  const outcomes = logins.flatMap((l) => l.chosen.sevenDay?.calibration.outcomes ?? []);
+/** Pool-level calibration: totals across the longest history of each login (weekly window). */
+export function poolCalibration(logins: readonly MergedLogin[]): CalibrationSummary & { byAccount: Array<{ accountId: string; machine: string; weekly: CalibrationSummary | null; fable: CalibrationSummary | null; /** Only when it is another machine than `machine`. */ fableMachine?: string }> } {
+  const outcomes = logins.flatMap((l) => calibrationOf(l, 'sevenDay')?.outcomes ?? []);
   return {
     ...summariseCalibration(outcomes),
-    byAccount: logins.map((l) => ({ accountId: l.chosen.accountId, machine: l.chosen.machineId, weekly: l.chosen.sevenDay?.calibration ?? null, fable: l.chosen.fable?.calibration ?? null })),
+    byAccount: logins.map((l) => {
+      const machine = calibrationSource(l, 'sevenDay').machineId, fableMachine = calibrationSource(l, 'fable').machineId;
+      const fable = calibrationOf(l, 'fable');
+      return { accountId: l.chosen.accountId, machine, weekly: calibrationOf(l, 'sevenDay'), fable, ...(fable && fableMachine !== machine ? { fableMachine } : {}) };
+    }),
   };
 }
 
