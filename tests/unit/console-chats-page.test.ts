@@ -1165,6 +1165,48 @@ describe('Conversations page', () => {
     return doc;
   }
 
+  it('includes the pages between a late computer and earlier history before placing the divider', async () => {
+    const { idb } = await seeded();
+    const time = (n: number) => Date.UTC(2026, 0, 1, 0, n);
+    const range = (start: number) => Array.from({ length: 50 }, (_, i) => ({
+      messageId: start + i, timestamp: new Date(time(start + i)).toISOString(), fromUser: false,
+    }));
+    const opened = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [
+        { id: 4, platform: 'telegram', machine: 'm2', title: 'Trail', hasUnread: true, readUpTo: { atMs: time(120), id: 'out:120' } },
+      ], nextCursor: null } };
+      if (c.url.startsWith('/telegram/topics/4/messages')) {
+        const before = new URL(c.url, 'http://localhost').searchParams.get('before');
+        return { status: 200, body: { topicId: 4, partial: !before,
+          messages: range(before ? (Number(before) === time(131) ? 81 : 51) : 101) } };
+      }
+    }, '#/work/chats?c=telegram%3A4', idb);
+    await vi.waitFor(() => expect(opened.page?.view?.historyPending).toBe(false));
+    await vi.waitFor(() => expect(opened.page.view.visit?.readUpTo?.id).toBe('out:120'));
+    const { page, doc } = opened;
+    const first = () => doc.querySelector('.chat-unread-divider')?.nextElementSibling?.getAttribute('data-id');
+    expect(first()).toBeUndefined();
+    await page.joinLate(page.view, { topicId: 4, messages: range(131) });
+    await page.loadEarlier(page.view);
+    expect(first()).toBe('121');
+
+    // The next read starts below the range the late machine verified.
+    // Neither side of that gap proves which message was first.
+    page.view.visit = { readUpTo: { atMs: time(75), id: 'out:75' } };
+    page.view.firstUnread = null;
+    page.view.divider.remove();
+    page.applyHistory(page.view, { messages: range(131) }, { late: true });
+    page.applyHistory(page.view, { messages: range(21) }, { earlier: true, before: time(71) });
+    expect(first()).toBeUndefined();
+  });
+
+  it('places the divider above the first unread message from another machine', async () => {
+    const doc = await sinceVisit('m2');
+    await vi.waitFor(() => expect(doc.querySelector('.chat-unread-divider')?.nextElementSibling?.getAttribute('data-id')).toBe('11'));
+    expect(doc.querySelectorAll('.chat-unread-divider')).toHaveLength(1);
+  });
+
   it('enables the first new message when a later pool read supplies the history', async () => {
     const { idb } = await seeded();
     const at = Date.now() - 60_000;
