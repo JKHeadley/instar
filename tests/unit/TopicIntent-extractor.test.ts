@@ -419,6 +419,13 @@ describe('parseExtractorAnalysis — three awareness levels', () => {
 });
 
 describe('buildExtractorPrompt', () => {
+  it('asks an update from the running work to name that work, also once the topic has awareness', () => {
+    const message = { id: 'tick-1', text: 'Mended the greenhouse door.', fromUser: false, turn: 2, at: '2026-01-01T00:00:00.000Z' };
+    const existingAwareness = { anchor: { goal: 'keep the garden' }, arcs: [] } as never;
+    const ask = (over: object) => buildExtractorPrompt({ ...makeInput({ topicId: 601 }), message, existingAwareness, ...over }).userPrompt.includes('name the work itself');
+    expect([ask({ awarenessOnly: true }), ask({}), ask({ awarenessOnly: true, message: { ...message, fromUser: true } })]).toEqual([true, false, false]);
+  });
+
   it('includes the message text and existing refs', () => {
     const input = makeInput({
       topicId: 600,
