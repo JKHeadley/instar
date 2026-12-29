@@ -239,6 +239,16 @@ describe('photos sent together in Telegram, as a device reads them', () => {
     expect(messages.at(-1)!.attachments).toHaveLength(1);
   });
 
+  it('with the mark of one album keep every caption on its own line', async () => {
+    const e = await setup();
+    await photo(e, 101, jpeg(), 'the left bed', TOPIC, T(1));
+    await photo(e, 102, jpeg(), 'the right bed', TOPIC, T(2));
+    for (const row of e.rows) (row as { albumId?: string }).albumId = '77';
+    const { messages } = await read(e);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ text: 'the left bed\nthe right bed', joinedMessageIds: [102] });
+  });
+
   it('at the edge of a page are whole on one side and absent on the other, and the page is not short', async () => {
     const e = await setup();
     text(e, 99, T(0));
