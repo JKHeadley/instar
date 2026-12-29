@@ -23,7 +23,7 @@ export function sourceCardsJson(svc: WorkBoardService, viewer: Viewer, key: stri
   const matches: CardView[] = [];
   for (const id of svc.cardIds()) {
     const view = svc.view(id);
-    if (view?.card.created && !view.card.redacted && !isAgentInternalCard(view.card) && view.card.source?.conversationKey === key) matches.push(view);
+    if (view?.card.created && !view.joinedInto && !view.card.redacted && !isAgentInternalCard(view.card) && view.card.source?.conversationKey === key) matches.push(view);
   }
   // All open lanes share one group: clock-driven quiet/capacity changes must not reorder pages.
   const closed = (v: CardView) => Number(v.status === 'done' || v.status === 'archived');

@@ -391,6 +391,8 @@ describe('checked owner start decision projection', () => {
     const { svc } = makeService();
     const cards = [10, 11, 12].map(commitment => {
       const card = svc.createCard(SERVER, ownerRequest({
+        source: { conversationKey: 'telegram:42', messageId: `20${commitment}` },
+        refs: [{ kind: 'commitment', id: `m_a:CMT-${commitment}` }],
         requester: { personKey: 'member', isOwner: false },
       }), { cardId: requestCardId('m_a', `CMT-${commitment}`), counted: true });
       if (!card.ok) throw new Error(card.error);

@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-one-card-own-sentence-senders-told-second-start",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T19:35:50.156Z",
+  "artifactPath": "upgrades/side-effects/group-one-card-own-sentence-senders-told-second-start.md",
+  "artifactSha256": "a3f9d579c47b080f896e6e88e3af331429aebcad38a7b28d5cbded3b00bae926",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/WorkBoardRequestGate.ts",
+    "src/core/WorkBoardService.ts",
+    "src/core/workBoardViews.ts",
+    "src/core/workSourceCards.ts",
+    "src/feedback-factory/agreedReports.ts",
+    "src/messaging/MessageStore.ts",
+    "src/monitoring/SessionMonitor.ts",
+    "src/testing/selfActionRegistry.ts",
+    "src/threadline/ThreadlineBootstrap.ts",
+    "tests/e2e/agent-work-cards-alive.test.ts",
+    "tests/e2e/messages-reach-renamed-sessions-wiring.test.ts",
+    "tests/e2e/threadline/report-texts-sent-alive.test.ts",
+    "tests/fixtures/agreedReports.ts",
+    "tests/integration/agent-work-cards-routes.test.ts",
+    "tests/unit/SessionMonitor.test.ts",
+    "tests/unit/agent-work-cards-gate.test.ts",
+    "tests/unit/agent-work-cards-store.test.ts",
+    "tests/unit/feedback-factory/agreed-reports.test.ts",
+    "tests/unit/messages-reach-renamed-sessions.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections in places that exist; none of them gains authority.",
+  "eli16Path": "upgrades/side-effects/one-card-own-sentence-senders-told-second-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-card-own-sentence-senders-told-second-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "914b54dee2fe93de13fabaee043d35bfd8c3dc5445b03ddaee309697a282f83b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T19:35:51.053Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -162,6 +162,8 @@ export interface WorkBoardDeps {
 }
 
 export interface CardView {
+  joinedInto?: string;
+  joinedCards?: string[];
   card: CardFold;
   status: CardStatus;
   pickups: PickupState[];
@@ -284,6 +286,7 @@ export class WorkBoardService {
     this.keys = new Set(this.records.map((r) => r.id));
     const { byCard, policies } = partitionRecords(this.records);
     this.byCard = byCard; this.policies = policies;
+    this.joins = undefined;
     this.views.clear();
     this.refIndex.clear(); this.refsByCard.clear();
     for (const id of byCard.keys()) this.refold(id);
@@ -322,6 +325,7 @@ export class WorkBoardService {
     const card = foldCard(cardId, recs, this.policies, foldOpts);
     const causes = derivePickupCauses(cardId, recs, this.policies, foldOpts);
     const pickups = foldPickups(cardId, recs, causes);
+    this.joins = undefined;
     this.views.set(cardId, { card, pickups });
     for (const k of this.refsByCard.get(cardId) ?? []) if (this.refIndex.get(k) === cardId) this.refIndex.delete(k);
     const keys = card.refs.map((r) => `${r.kind}:${r.id}`);
@@ -329,11 +333,65 @@ export class WorkBoardService {
     this.refsByCard.set(cardId, keys);
   }
 
+  // Derived only from replicated records. Keep the stored folds intact for history and taps.
+  private joins?: { into: Map<string, string>; children: Map<string, string[]>; pending: Map<string, string[]> };
+
+  private requestJoins() {
+    if (this.joins) return this.joins;
+    const groups = new Map<string, CardFold[]>();
+    const into = new Map<string, string>();
+    const children = new Map<string, string[]>();
+    const pending = new Map<string, string[]>();
+    for (const { card: c } of this.views.values()) {
+      if (!c.created || c.redacted || c.outward || !c.createdAt || !c.recordedAsHash ||
+          !c.source?.conversationKey || !c.source.messageId || !c.requester?.personKey ||
+          !c.refs.some(r => r.kind === 'commitment')) continue;
+      const key = JSON.stringify([c.source.conversationKey, c.source.messageId, c.recordedAsHash,
+        c.requester.personKey, c.requester.isOwner]);
+      const group = groups.get(key) ?? [];
+      group.push(c);
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      group.sort((a, b) => Date.parse(a.createdAt!) - Date.parse(b.createdAt!) || (a.cardId < b.cardId ? -1 : 1));
+      const first = group[0];
+      const known = new Set(first.refs.filter(r => r.kind === 'commitment').map(r => r.id));
+      for (const c of group.slice(1)) {
+        // The gate's initial pickup pause is normal. Any actual pickup, tap or other activity protects the card.
+        if (c.personActed || c.done || c.unknown.length || c.archives.length || this.views.get(c.cardId)!.pickups.length ||
+            this.recordsOf(c.cardId).some(({ d }) => {
+              if (d.recordType === 'created') return false;
+              const author = (d.by as By | undefined)?.kind;
+              if (d.recordType === 'note') return author !== 'system';
+              // Filing the card and repairing its references do not mean work has started.
+              return d.recordType !== 'edited' || author === 'person' ||
+                EDIT_FIELDS.some(k => k !== 'refs' && k !== 'projectKey' && d[k] !== undefined);
+            })) continue;
+        const missing = c.refs.filter(r => r.kind === 'commitment' && !known.has(r.id));
+        if (missing.length) {
+          if (first.done || first.currentClaim || first.archives.length || first.unknown.length) continue;
+          const refs = pending.get(first.cardId) ?? [];
+          for (const r of missing) if (!refs.includes(r.id)) refs.push(r.id);
+          pending.set(first.cardId, refs);
+          continue;
+        }
+        into.set(c.cardId, first.cardId);
+        const ids = children.get(first.cardId) ?? [];
+        ids.push(c.cardId);
+        children.set(first.cardId, ids);
+      }
+    }
+    return this.joins = { into, children, pending };
+  }
+
+  missingRequestRefs(): ReadonlyMap<string, readonly string[]> { return this.requestJoins().pending; }
+
   /** Read folded fields without computing pickup state or reading the clock for every card. */
   *openPromiseCards() {
     for (const { card } of this.views.values()) {
       if (card.created && !card.redacted && !card.done && !card.archives.length &&
-          card.refs.some(r => r.kind === 'commitment')) yield card;
+          card.refs.some(r => r.kind === 'commitment') && !this.requestJoins().into.has(card.cardId)) yield card;
     }
   }
 
@@ -345,7 +403,11 @@ export class WorkBoardService {
   totalRecords(): number { return this.records.length; }
 
   /** The card whose `refs` names this reference (agent-work-cards-default §3), or null. */
-  cardForRef(kind: CardRef['kind'], id: string): string | null { return this.refIndex.get(`${kind}:${id}`) ?? null; }
+  cardForRef(kind: CardRef['kind'], id: string): string | null {
+    const card = this.refIndex.get(`${kind}:${id}`);
+    if (!card) return null;
+    return kind === 'commitment' ? this.requestJoins().into.get(card) ?? card : card;
+  }
 
   /** The gate's first-run record for a team (§3 "The first run"), or null before the first pass. */
   enabledAt(teamKey: string): { at: string; id: string } | null {
@@ -371,7 +433,7 @@ export class WorkBoardService {
     const myAt = me.createdAt ? Date.parse(me.createdAt) : NaN;
     const out: string[] = [];
     for (const [id, v] of this.views) {
-      if (id === cardId) continue;
+      if (id === cardId || this.requestJoins().into.has(id)) continue;
       const c = v.card;
       if (!c.created || c.redacted || c.archives.length || c.done || !c.source || c.source.conversationKey !== me.source.conversationKey) continue;
       if (c.source.messageId === me.source.messageId) { out.push(id); continue; }
@@ -412,6 +474,11 @@ export class WorkBoardService {
     if (!v) return null;
     const s = this.deps.settings();
     const now = this.deps.now();
+    const { into, children } = this.requestJoins();
+    const joinedInto = into.get(cardId);
+    if (joinedInto) return { joinedInto, card: { ...v.card, archives: ['joined'], workable: false },
+      status: 'archived', pickups: [], capacityWaitSurfaced: false, mayHaveBeenHandedOver: false };
+    const joinedCards = children.get(cardId);
     const active = v.pickups.filter((p) => p.status === 'pending' || p.status === 'parked');
     const parked = active.some((p) => p.status === 'parked');
     // The churn brake's park on a quiet re-pickup is what derives `quiet` (agent-work-cards-default §3).
@@ -419,7 +486,7 @@ export class WorkBoardService {
     const status = deriveStatus(v.card, { pendingOrParked: active.length > 0, parked, quietParked }, now, s.quietAfterHours);
     const wait = active.map((p) => this.capacityWait.get(p.cause.id)).filter(Boolean) as Array<{ since: number }>;
     const capacityWaitSurfaced = wait.some((w) => now - w.since > s.pickup.surfaceAfterHours * 3_600_000);
-    return { card: v.card, status, pickups: v.pickups, capacityWaitSurfaced, mayHaveBeenHandedOver: this.uncertainHandOver(cardId) };
+    return { ...(joinedCards && { joinedCards: [...joinedCards] }), card: v.card, status, pickups: v.pickups, capacityWaitSurfaced, mayHaveBeenHandedOver: this.uncertainHandOver(cardId) };
   }
 
   /** The ids of the transcript lines the board wrote for a card (a surface styles a line as a card event only when its id is here, §2). */
@@ -577,7 +644,7 @@ export class WorkBoardService {
   /** Default human discovery excludes internal work, archived cards and removed cards; history is retained. */
   hiddenConversationKeys(): Set<string> {
     const out = new Set<string>();
-    for (const id of [...this.views.keys()]) { const v = this.settledView(id); if (v && (v.card.archives.length || v.card.redacted || isAgentInternalCard(v.card))) out.add(v.card.conversationKey); }
+    for (const id of [...this.views.keys()]) { const v = this.settledView(id); if (v && (this.requestJoins().into.has(id) || v.card.archives.length || v.card.redacted || isAgentInternalCard(v.card))) out.add(v.card.conversationKey); }
     return out;
   }
 
@@ -1170,7 +1237,7 @@ export class WorkBoardService {
     // names that approval, which an older build reads without any effect.
     const askAgain = input.action === 'ask-again';
     const action = (askAgain ? 'unhold' : input.action) as TapAction;
-    const card = v.card;
+    const card = this.views.get(cardId)!.card;
     if ((input.stopAskingAbout !== undefined || input.askKindShown !== undefined) && action !== 'approve') return refuse(400, 'ask-kind-only-with-approve', { message: 'The kind of question can only be recorded together with an approval.' });
     const restricting = isRestrictingTap(String(action));
     if (card.redacted && action !== 'redact') return refuse(409, 'card-removed');
@@ -1443,6 +1510,7 @@ export class WorkBoardService {
   cardsReleasedUnder(policy: 'outward-only'): string[] {
     const out: string[] = [];
     for (const id of this.views.keys()) {
+      if (this.requestJoins().into.has(id)) continue;
       const now = this.views.get(id)!.card;
       if (!now.created || now.workable || now.redacted || now.done || now.archives.length || now.pickupHeld) continue;
       if (now.carrier !== 'agent' || now.outward) continue;
@@ -1457,7 +1525,7 @@ export class WorkBoardService {
     const out: string[] = [];
     for (const [id, v] of this.views) {
       const c = v.card;
-      if (c.created && !c.redacted && !c.done && !c.archives.length && c.carrier === 'agent' && !c.outward && c.pickupHeld) out.push(id);
+      if (!this.requestJoins().into.has(id) && c.created && !c.redacted && !c.done && !c.archives.length && c.carrier === 'agent' && !c.outward && c.pickupHeld) out.push(id);
     }
     return out.sort();
   }
@@ -1530,6 +1598,7 @@ export class WorkBoardService {
   cardsStartingUnder(policy: ApprovalPolicy): number {
     let n = 0;
     for (const id of this.views.keys()) {
+      if (this.requestJoins().into.has(id)) continue;
       const now = this.views.get(id)!.card;
       if (now.workable || now.redacted) continue;
       const under = foldCard(id, this.recordsOf(id), this.policies, { policyOverride: policy });

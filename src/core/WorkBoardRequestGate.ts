@@ -470,6 +470,16 @@ export class WorkBoardRequestGate {
       if (!this.d.svc.view(derived)?.card.created) continue;
       if (this.ensureRef(derived, refId)) { budget--; out.linked++; }
     }
+    // Only the holder copies missing references. A partial copy never hides the younger card.
+    for (const [id, refs] of this.d.svc.missingRequestRefs()) {
+      if (budget <= 0) break;
+      for (const ref of refs) {
+        if (budget <= 0) break;
+        if (!this.ensureRef(id, ref)) break;
+        budget--;
+        out.linked++;
+      }
+    }
     // A withdrawal or a replica arriving last does not call onDeliver. Recheck on the holder.
     const states = this.promiseStates(rows);
     for (const card of this.d.svc.openPromiseCards()) {

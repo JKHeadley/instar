@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { agreedView, readAgreedTexts } from '../../../src/feedback-factory/agreedReports.js';
 import { ReportTextInbox } from '../../../src/threadline/ReportTextInbox.js';
+import { REPORT_TEXT_USE } from '../../../src/threadline/ReportTextQuestion.js';
 import { REPORT_TEXT_WITHDRAW_OP } from '../../../src/threadline/reportTextWire.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { keepAgreedText, reportNumber } from '../../fixtures/agreedReports.js';
@@ -30,6 +31,16 @@ describe('which report texts a model may read', () => {
     new ReportTextInbox(dir).take('a'.repeat(32), REPORT_TEXT_WITHDRAW_OP, { reportId: back, digest });
     expect([...readAgreedTexts(dir)]).toEqual([[yes, { title: 'Lamp', text: 'The lamp stays dark.' }]]);
     expect(readAgreedTexts(stateDir()).size).toBe(0);
+  });
+
+  it('a yes to another sentence than ours is no yes, whatever it allows', () => {
+    const dir = stateDir();
+    const [ours, sorting, longer] = ['ours', 'sorting', 'longer'].map(reportNumber);
+    keepAgreedText(dir, ours, 'Lamp', 'The lamp stays dark.');
+    keepAgreedText(dir, sorting, 'Door', 'The door sticks.', { use: 'An AI reads it to sort it.' });
+    keepAgreedText(dir, longer, 'Clock', 'The clock is late.', { use: `${REPORT_TEXT_USE} And more.` });
+    expect(new ReportTextInbox(dir).kept().texts.map((t) => t.aiMayRead)).toEqual([true, true, true]);
+    expect([...readAgreedTexts(dir).keys()]).toEqual([ours]);
   });
 
   it('a record that was changed or cannot be read gives no words, and a folder that cannot be read is an error, not an empty answer', () => {

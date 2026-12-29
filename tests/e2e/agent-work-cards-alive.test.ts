@@ -198,6 +198,16 @@ describe('Agent work cards E2E (feature is alive)', () => {
         expect(rewrite.status).toBe(201);
         expect(rewrite.body.id).not.toBe(r.body.id);
         expect(rewrite.body.cardId).toBe(ownerCard);
+        // A second machine used the old writer for the same promise before learning about the first card.
+        const original = rig.runtime.svc.view(ownerCard)!.card;
+        const duplicate = rig.runtime.svc.createCard({ kind: 'agent', server: true }, {
+          title: original.title, need: original.need, doneWhen: original.doneWhen, carrier: 'agent', outward: false,
+          source: original.source, requester: original.requester, requestTextHash: original.requestTextHash,
+          recordedAsHash: original.recordedAsHash, pickupHold: { kind: 'backfill' },
+          refs: [{ kind: 'commitment', id: `m1:${rewrite.body.id}` }],
+        }, { cardId: requestCardId('m1', rewrite.body.id) });
+        if (!duplicate.ok) throw new Error(duplicate.error);
+        expect(rig.runtime.svc.cardForRef('commitment', `m1:${rewrite.body.id}`)).toBe(ownerCard);
         // The holder's first pass wrote the team's enabled-at once.
         expect(rig.runtime.svc.enabledAt('owner')).not.toBeNull();
         const enabledAt = rig.runtime.svc.enabledAt('owner')!.at;
@@ -213,9 +223,11 @@ describe('Agent work cards E2E (feature is alive)', () => {
           try {
             await rig2.runtime.controller.tick();
             expect(rig2.runtime.svc.cardForRef('commitment', `m1:${rewrite.body.id}`)).toBe(ownerCard);
-            expect(rig2.runtime.svc.cardIds().sort()).toEqual([ownerCard, memberCard, internal.cardId].sort());
+            expect(rig2.runtime.svc.cardIds().sort()).toEqual([ownerCard, memberCard, internal.cardId, duplicate.cardId].sort());
             expect(rig2.runtime.svc.enabledAt('owner')!.at).toBe(enabledAt);
             expect(rig2.runtime.gate!.needsCard()).toEqual([]);
+            const oldLink = await request(server2.getApp()).get('/work-board/cards/' + duplicate.cardId).set(auth()).expect(200);
+            expect(oldLink.body.card.joinedInto).toBe(ownerCard);
             const b2 = await request(server2.getApp()).get('/work-board').set(auth());
             expect(b2.body.notStartedCards.count).toBe(1);
           } finally { await server2.stop(); }
