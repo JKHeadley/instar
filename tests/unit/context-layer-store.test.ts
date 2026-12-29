@@ -382,12 +382,12 @@ describe('backup posture (§9.7)', () => {
     expect(NEVER_BACKUP_PATH_SEGMENTS).toEqual(expect.arrayContaining(['fold-hold.json', '_seeded', '_clear-seed', '_fold-markers']));
   });
 
-  it('with the layers off (or unreadable config), carries neither', () => {
+  it('with the layers off (or unreadable config), carries the conversations and no layers', () => {
     for (const cfg of [{ contextBudget: { enabled: false } }, null, { developmentAgent: false }]) {
       const sd = tmp();
       seed(sd, cfg);
       const snap = new BackupManager(sd).createSnapshot('manual');
-      expect(snap.files.filter((f) => f.startsWith('topic-memory.db') || f.includes('context-layers'))).toEqual([]);
+      expect(snap.files.filter((f) => f.startsWith('topic-memory.db') || f.includes('context-layers')).sort()).toEqual(['topic-memory.db', 'topic-memory.db-wal']);
     }
   });
 

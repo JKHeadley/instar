@@ -24,6 +24,8 @@ import { JOB_FOLDERS, describeJobFiles, inJobFolder, planJobFiles } from './jobF
 import { writeRestoreMarker } from './restoreMarker.js';
 import { mergeDefaults } from './mergeDefaults.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
+import { askForDocuments, copyDocuments } from '../documents/backup.js';
+import { CONVERSATION_FILES, CONVERSATIONS, restoreConversations, whileNobodyWrites } from './conversationsBackup.js';
 
 const SNAPSHOT_ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{6}Z(-\d+)?$/;
 const TRUST_PROFILES = 'threadline/trust-profiles.json';
@@ -62,7 +64,7 @@ const BLOCKED_PATH_PREFIXES = new Set([
   '.instar/state/team-access/',
   '.instar/state/team-access-last-good/',
   // Instar Documents (instar-document-viewer §3.4): snapshots would copy every version synchronously and a
-  // restore could bring purged text back or undo a move. The document export plus POST /docs/restore is the way back.
+  // restore could bring purged text back or undo a move. The copy beside the snapshots is the way back (documents/backup.ts).
   'documents/',
   '.instar/documents/',
   'backups/documents/',
@@ -197,7 +199,7 @@ export function readContextLayersSwitch(stateDir: string): boolean {
 }
 
 /** Default entries gated by `contextBudget.enabled` (context-budget-layered-summaries §9.7). */
-export const CONTEXT_LAYER_BACKUP_ENTRIES: readonly string[] = Object.freeze(['state/context-layers/', 'topic-memory.db*']);
+export const CONTEXT_LAYER_BACKUP_ENTRIES: readonly string[] = Object.freeze(['state/context-layers/']);
 
 /**
  * Path segments that are NEVER included in a backup snapshot, UNCONDITIONALLY
@@ -464,10 +466,10 @@ const DEFAULT_CONFIG: BackupConfig = {
     // (above), so a restore never resurrects a fold in flight. Gated by
     // `contextBudget.enabled` at snapshot time (resolveIncludedFiles()).
     'state/context-layers/',
-    // The Anchor, ledger and U are row references into TopicMemory, so its
-    // database (with the WAL set) joins the backup with the layer store.
-    // Same gate.
-    'topic-memory.db*',
+    // The conversations and their search (conversationsBackup.ts), for every agent. The layer store above
+    // names rows of this database, so both come from one snapshot. The server stages
+    // each entry by its name (stageSqliteFiles), so the log is named too: without it the newest messages are missing.
+    CONVERSATIONS, `${CONVERSATIONS}-wal`,
   ],
 };
 
@@ -654,8 +656,7 @@ export class BackupManager {
       if (entry.includes('*') && isDeniedForBackup(entry)) continue;
       // Gate: exclude the shared-state pattern when feature is disabled.
       if (sharedStateGateOff && entry.startsWith('shared-state.jsonl')) continue;
-      // Gate: the layer store and the TopicMemory rows it references join the
-      // backup only while the layers are on (§9.7 "joins the backup with this feature").
+      // Gate: the layer store joins the backup only while the layers are on (§9.7 "joins the backup with this feature").
       if (!contextLayersOn && CONTEXT_LAYER_BACKUP_ENTRIES.includes(entry)) continue;
       // UNCONDITIONAL never-backup segments (spec §3.5) — no flag gates this.
       if (path.normalize(entry).split(/[\\/]/).some((seg) => NEVER_BACKUP_PATH_SEGMENTS.includes(seg))) {
@@ -761,6 +762,7 @@ export class BackupManager {
       } catch { /* @silent-fallback-ok: the original error is rethrown; sweepAbandonedSnapshots removes what is left */ }
       throw error;
     }
+    copyDocuments(this.stateDir);
     // After the manifest is written the snapshot is complete: nothing below may remove it.
     this.pruneSnapshots(opts?.keep);
     this.sweepAbandonedSnapshots();
@@ -833,12 +835,20 @@ export class BackupManager {
         return;
       }
       if (stagingInForce && isPointInTimeFile(relative)) return;
+      if (key === `${CONVERSATIONS}-wal` && fs.existsSync(path.join(this.stateDir, CONVERSATIONS))) return; // comes with the database, from one moment
       const dest = path.join(snapshotDir, relative);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       try {
         const permitted = backupSource(stateRoot, liveAbsolute);
         if (!permitted) return;
-        if (isPointInTimeFile(relative)) copyDatabaseFile(permitted, dest);
+        if (key === CONVERSATIONS) {
+          const log = `${permitted}-wal`;
+          whileNobodyWrites(permitted, () => {
+            copyDatabaseFile(permitted, dest);
+            if (!fs.existsSync(log)) return;
+            copyDatabaseFile(log, `${dest}-wal`); totalBytes += fs.statSync(`${dest}-wal`).size; files.push(`${relative}-wal`);
+          });
+        } else if (isPointInTimeFile(relative)) copyDatabaseFile(permitted, dest);
         else copyFileCloningLarge(permitted, dest);
       } catch (error) {
         // Restore never writes over local trust, even if the pre-restore copy cannot read it.
@@ -1215,6 +1225,7 @@ export class BackupManager {
     const restoreRoot = fs.realpathSync(this.stateDir);
     let result: RestoreResult = {};
     let jobFilesBack = false;
+    let noConversations: string | null = null;
     // Publish trust last so a later file copy cannot fail before the route gets the reload signal.
     const isTrustFile = (file: string) => stagedKey(file).toLowerCase() === TRUST_PROFILES;
     const files = manifest.files.filter(file => !isTrustFile(file));
@@ -1262,6 +1273,12 @@ export class BackupManager {
         if (trustFile) result = restoreTrustProfiles(src, dest);
         continue;
       }
+      if (CONVERSATION_FILES.includes(stagedKey(file))) {
+        // The log and the shared-memory file are part of the database, not files of their own.
+        const unread = stagedKey(file) === CONVERSATIONS ? restoreConversations(snapshotDir, this.stateDir) : null;
+        if (unread) { console.warn(unread); noConversations = unread; }
+        continue;
+      }
       fs.copyFileSync(src, dest);
       jobFilesBack ||= inJobFolder(file);
       // Promises that come back older than they were: with this number the next start takes a new identity
@@ -1280,6 +1297,8 @@ export class BackupManager {
       }
     }
 
+    askForDocuments(this.stateDir, id);
+
     // The server reads this at its next start (recommended-services.md, `state-loss-risk`). After the copy, so a
     // marker inside the snapshot never wins. A marker that can't be written never fails the restore.
     try {
@@ -1287,6 +1306,7 @@ export class BackupManager {
     } catch (err) {
       console.warn(`[BackupManager] Restore marker not written: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the restore itself succeeded; only the follow-up check is skipped
     }
+    if (noConversations) result = { ...result, notRestored: [...(result.notRestored ?? []), CONVERSATIONS], warning: [result.warning, noConversations].filter(Boolean).join(' ') };
     return result;
   }
 
