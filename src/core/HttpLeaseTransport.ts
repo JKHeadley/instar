@@ -279,7 +279,7 @@ export class HttpLeaseTransport implements LeaseTransport {
         clearTimeout(deadline);
         resolve(ok);
       };
-      const deadline = setTimeout(() => finish(false), this.broadcastDeadlineMs);
+      const deadline = setTimeout(() => finish(false), this.broadcastDeadlineMs * 2);
       const machines = this.d.getKnownMachines?.() ?? [];
       const body = machines.length > 0 ? { lease, machines } : { lease };
       for (const peer of peers) {
