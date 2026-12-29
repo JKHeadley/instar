@@ -1,0 +1,159 @@
+{
+  "ts": "2026-12-29T10:56:28.889Z",
+  "slug": "group-a-chat-with-photos-opens-fast",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 179,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "src/core/AppConversationService.ts",
+      "src/core/AppMediaPreviews.ts",
+      "src/core/AppMediaStore.ts",
+      "src/data/state-coherence-registry.json",
+      "src/server/mobileMediaRoutes.ts"
+    ],
+    "addedLines": 168,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2e2d8f662a9b69b23c4c31cfe87570be7987df71c3bdc4c4e5e33f7a45a07977",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It adds a route option and a cache on the disk and changes one page; who may see a photo is decided by the same checks as before.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T10-56-03-984Z-group-a-chat-with-photos-opens-fast-00e88c01.json",
+      "hash": "b51bd42c2db8c255a0fb726ac131d6c474654251",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-chat-with-photos-opens-fast.md",
+      "hash": "48662d091068d89fb2f284ce8b622863b0880af3",
+      "stagedHash": "48662d091068d89fb2f284ce8b622863b0880af3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 53
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 110
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 98
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 202
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 328
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 202
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 202
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 267
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2522
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1618
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 29,
+        "deleted": 11,
+        "baseBlob": "7b64a74ed8c80284afcd4ad65f41841209f1948a",
+        "stagedBlob": "81b7cd521a1e0d2c2e1a7baca32fc9bb8a73133e"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "730cdd1c80a9eed27956c4f93c45acd8e608e330",
+        "stagedBlob": "980de27f626004999dbc3470b052a4f2520d8957"
+      },
+      {
+        "path": "src/core/AppConversationService.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "cc4df4d5cf3a78f9d1eb9f8820d26614997584e3",
+        "stagedBlob": "deabbf23626679df0cf0e6a438541ea1c5f83f4b"
+      },
+      {
+        "path": "src/core/AppMediaPreviews.ts",
+        "added": 113,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ec9ae0d36580bde1508ce167aa2d1e2e80ce4065"
+      },
+      {
+        "path": "src/core/AppMediaStore.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "572f4afbf9753baeb088943acfefd24ff73f04fd",
+        "stagedBlob": "a9b01c1d1f0ad0dc096e354c6becebd0fc46b8d6"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "f5a322dc2f3ab78e72c36ea0be4285e1ce9e6a8a",
+        "stagedBlob": "56e5e5bdf4a361e4a5665ff9a8413a1b9a5b0e19"
+      },
+      {
+        "path": "src/server/mobileMediaRoutes.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "bf8fb8b1b192309d505a2939497af4d6599141d4",
+        "stagedBlob": "039e623b9db1ae1c1b5491bf6ed471c15120e882"
+      }
+    ]
+  }
+}

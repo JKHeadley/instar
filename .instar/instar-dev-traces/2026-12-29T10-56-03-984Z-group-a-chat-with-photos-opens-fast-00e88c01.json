@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-a-chat-with-photos-opens-fast",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T10:56:03.984Z",
+  "artifactPath": "upgrades/side-effects/group-a-chat-with-photos-opens-fast.md",
+  "artifactSha256": "85d778eb6313ef1f5bdf247d2a95e2dc7285b17acb69b2745a0aa7c4d10c01a5",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "src/core/AppConversationService.ts",
+    "src/core/AppMediaPreviews.ts",
+    "src/core/AppMediaStore.ts",
+    "src/data/state-coherence-registry.json",
+    "src/server/mobileMediaRoutes.ts",
+    "tests/e2e/mobile-native-media-alive.test.ts",
+    "tests/integration/mobile-native-media.test.ts",
+    "tests/unit/console-chats-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It adds a route option and a cache on the disk and changes one page; who may see a photo is decided by the same checks as before.",
+  "eli16Path": "upgrades/side-effects/a-chat-with-photos-opens-fast.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-chat-with-photos-opens-fast.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2e2d8f662a9b69b23c4c31cfe87570be7987df71c3bdc4c4e5e33f7a45a07977",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-29T10:56:04.858Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
