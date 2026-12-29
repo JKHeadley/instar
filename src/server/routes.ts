@@ -36759,14 +36759,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           res.json({ ok: true, forwarded: true, outcome, refused });
           return;
         }
-        const delivered = ctx.telegram.onTopicMessage(message) as unknown;
-        if (trust) await delivered;
+        // The app is told what became of its message; Telegram's own way does not wait.
+        const delivered = ctx.telegram.onTopicMessage(message, trust ? 'app' : false);
+        const outcome = trust ? await delivered : undefined;
         if (credMask?.removed && credMask.team && !refused) {
           void withNotificationEnvelope(stampForwardResponse(), async () => inboundCredentialNotice.notify({
             target: String(topicId), messageKey: String(messageId ?? req.body.updateId ?? ''), channel: 'telegram', result: credMask!,
           })).catch(() => { /* @silent-fallback-ok — notify reports its own failures */ });
         }
-        res.json({ ok: true, forwarded: true, ...(refused ? { refused: true } : {}) });
+        res.json({ ok: true, forwarded: true, ...(outcome ? { outcome } : {}), ...(refused ? { refused: true } : {}) });
       } catch (err) {
         DegradationReporter.getInstance().report({
           feature: 'routes.onTopicMessage',

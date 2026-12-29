@@ -19,6 +19,16 @@ import { MobilePairingService, createMobilePairingRouter, deviceAuthenticator, t
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { wireTelegramRouting } from '../../src/commands/server.js';
+
+// A real start would render identity files into the checkout the tests run in.
+vi.mock('../../src/core/IdentityRenderer.js', async (original) => ({
+  ...await original<typeof import('../../src/core/IdentityRenderer.js')>(), ensureFrameworkIdentityFile: () => null,
+}));
+const inbound = vi.hoisted(() => ({ dir: '' }));
+vi.mock('../../src/messaging/shared/telegramInboundFiles.js', async (original) => ({
+  ...await original<typeof import('../../src/messaging/shared/telegramInboundFiles.js')>(), getTelegramInboundDir: () => inbound.dir,
+}));
 
 const HOST = 'echo.example.dev';
 const TOPIC = 4242;
@@ -34,7 +44,7 @@ afterAll(() => {
 
 interface Spies { routed: Array<{ content: string; metadata: Record<string, unknown>; userId: string }>; logged: Array<Record<string, unknown>>; mirrors: Array<{ text: string; opts: Record<string, unknown> }>; killed: string[]; bound: unknown[] }
 
-function setup(opts: { leaseFreshness?: () => unknown; peerUrl?: string; history?: Array<Record<string, unknown>>; chatEnabled?: boolean; lease?: { held: boolean }; mirrorFails?: boolean; deliverDelayMs?: number; deliverThrows?: boolean; noRouting?: boolean; sentinel?: 'kill'; owner?: 'configured' | 'verified-only' | 'none' } = {}) {
+function setup(opts: { leaseFreshness?: () => unknown; peerUrl?: string; history?: Array<Record<string, unknown>>; chatEnabled?: boolean; lease?: { held: boolean }; mirrorFails?: boolean; deliverDelayMs?: number; deliverThrows?: boolean; noRouting?: boolean; answerMs?: number; sentinel?: 'kill'; owner?: 'configured' | 'verified-only' | 'none' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mchat-'));
   dirs.push(dir);
   const spies: Spies = { routed: [], logged: [], mirrors: [], killed: [], bound: [] };
@@ -78,7 +88,7 @@ function setup(opts: { leaseFreshness?: () => unknown; peerUrl?: string; history
     (ctx as unknown as Record<string, unknown>).sessionManager = null;
   }
   const lease = opts.lease ?? { held: true };
-  const deps: MobilePairingDeps = { config: config as never, stateDir: dir, holdsLease: () => lease.held, leaseFreshness: opts.leaseFreshness };
+  const deps: MobilePairingDeps = { config: config as never, stateDir: dir, holdsLease: () => lease.held, leaseFreshness: opts.leaseFreshness, chatAnswerMs: opts.answerMs };
   const svc = new MobilePairingService(deps);
   services.push(svc);
   const app = express();
@@ -101,6 +111,25 @@ function chat(c: ReturnType<typeof setup>, body: Record<string, unknown>, topic 
   const sig = c.dev.sign(canonicalString(c.deviceId, HOST, 'POST', p, time, raw));
   return request(c.app).post(p).set('Content-Type', 'application/json')
     .set('X-Instar-Device', c.deviceId).set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', sig).send(raw.toString());
+}
+/** The conversation's real hand-over behind the route; only the session itself is a stand-in. */
+function realHandOver(c: ReturnType<typeof setup>, session: Record<string, unknown>) {
+  inbound.dir = c.dir;
+  const notices: string[] = [];
+  const alive = session.alive === true;
+  const tg = Object.assign(c.ctx.telegram as unknown as Record<string, unknown>, {
+    handleCommand: async (text: string) => text === '/status', getTopicName: () => 'Garden', resolveTopicName: async () => 'Garden',
+    getSessionForTopic: () => (alive ? 'sess-a' : null), getLifelineTopicId: () => null, isPolling: false,
+    registerTopicSession: vi.fn(), trackMessageInjection: () => {},
+    sendToTopic: async (_t: number, text: string, o: Record<string, unknown> = {}) => { if (o.operatorMirror) c.spies.mirrors.push({ text, opts: o }); else notices.push(text); return { messageId: 1 }; },
+  });
+  const spawn = vi.fn(session.spawn as () => Promise<string>);
+  const paste = vi.fn(() => session.paste !== false);
+  wireTelegramRouting(tg as never, {
+    isSessionAlive: () => alive, requiresCodexGenerationRespawn: () => false, clearSessionFrameworkCache: () => {}, registerMemoryInboundFile: () => {},
+    injectTelegramMessage: paste, consumeRefusedBeforeTyping: () => session.nothingTyped === true, spawnInteractiveSession: spawn,
+  } as never);
+  return { notices, spawn, paste, tg };
 }
 const rid = (t = Date.now()) => `${t}-${crypto.randomUUID()}`;
 
@@ -213,6 +242,70 @@ describe('mobile operator chat', () => {
     const b = await chat(c, { text: 'maybe', requestId: id });
     expect(b.body.error).toBe('outcome-unknown');
     expect(c.spies.logged).toHaveLength(1); // the core ran once
+  });
+
+  it('a paste that typed nothing is told to the app as not delivered, once, and nothing is mirrored', async () => {
+    const c = setup();
+    const { paste, notices } = realHandOver(c, { alive: true, paste: false, nothingTyped: true });
+    const id = rid();
+    const a = await chat(c, { text: 'water the roses', requestId: id });
+    expect(a.status, JSON.stringify(a.body)).toBe(409);
+    expect(a.body).toMatchObject({ error: 'not-delivered', deliveryState: 'refused' });
+    expect(a.body.detail).toContain('did not reach the agent');
+    expect((await chat(c, { text: 'water the roses', requestId: id })).body).toEqual(a.body);
+    expect(paste).toHaveBeenCalledOnce();
+    expect(c.spies.mirrors).toHaveLength(0);
+    expect(notices).toHaveLength(1); // the notice in the conversation stays as it was
+  });
+
+  it('a session that cannot start is told to the app as not delivered', async () => {
+    const c = setup();
+    const { spawn } = realHandOver(c, { spawn: async () => { throw new Error('Session limit (3) reached'); } });
+    const a = await chat(c, { text: 'water the roses', requestId: rid() });
+    expect(a.status, JSON.stringify(a.body)).toBe(409);
+    expect(a.body.error).toBe('not-delivered');
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+
+  it('a paste or a first message that may have landed stays unclear and is never typed again', async () => {
+    const c = setup();
+    const { paste } = realHandOver(c, { alive: true, paste: false });
+    const id = rid();
+    expect((await chat(c, { text: 'maybe', requestId: id })).body.error).toBe('outcome-unknown');
+    expect((await chat(c, { text: 'maybe', requestId: id })).body.error).toBe('outcome-unknown');
+    expect(paste).toHaveBeenCalledOnce();
+    const first = setup();
+    realHandOver(first, { spawn: async (...a: unknown[]) => {
+      (a[2] as { onFirstMessage(p: Promise<void>): void }).onFirstMessage(Promise.reject(Object.assign(new Error('unsettled'), { code: 'initial-message-unsettled' })));
+      return 'sess-new';
+    } });
+    expect((await chat(first, { text: 'maybe', requestId: rid() })).body.error).toBe('outcome-unknown');
+  });
+
+  it('a delivered message and a command that was carried out read delivered, as before', async () => {
+    const c = setup();
+    const { paste } = realHandOver(c, { alive: true });
+    expect((await chat(c, { text: 'water the roses', requestId: rid() })).body).toMatchObject({ ok: true, outcome: 'delivered', mirrored: true });
+    expect((await chat(c, { text: '/status', requestId: rid() })).body).toMatchObject({ ok: true, outcome: 'delivered' });
+    expect(paste).toHaveBeenCalledOnce();
+  });
+
+  it('a slow start answers in time, leaves the conversation free, and the same request then reads the result', async () => {
+    const c = setup({ answerMs: 40, sentinel: 'kill' });
+    let typed!: () => void;
+    const { spawn, tg } = realHandOver(c, { spawn: async (...a: unknown[]) => {
+      (a[2] as { onFirstMessage(p: Promise<void>): void }).onFirstMessage(new Promise((r) => { typed = r; }));
+      return 'sess-new';
+    } });
+    const id = rid();
+    expect((await chat(c, { text: 'water the roses', requestId: id })).status).toBe(202);
+    // The start itself is over: the session is known, so the next message goes to it and is not turned away.
+    expect(tg.registerTopicSession).toHaveBeenCalledOnce();
+    // A stop does not wait behind it.
+    expect((await chat(c, { text: 'stop everything', requestId: rid() })).body.outcome).toBe('sentinel-kill');
+    typed();
+    await vi.waitFor(async () => expect((await chat(c, { text: 'water the roses', requestId: id })).body).toMatchObject({ ok: true, outcome: 'delivered' }));
+    expect(spawn).toHaveBeenCalledOnce();
   });
 
   it('a core failure after the history row is outcome-unknown, never released for a resend', async () => {
