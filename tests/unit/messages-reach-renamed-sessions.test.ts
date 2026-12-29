@@ -579,6 +579,71 @@ describe('SenderNotifier', () => {
     n.stop();
   });
 
+  it('the sender of a letter that was given up is told once, also when the server restarts in between', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-given-up-'));
+    try {
+      const running = new Set<string>();
+      const typed: string[] = [];
+      // One start of the server: a new store on the same folder and a new notifier, wired as in server.ts.
+      const start = async () => {
+        const store = new MessageStore(dir) as MessageStore & {
+          markNotice(id: string, patch: { noticePending?: boolean; noticeSentAt?: string }): Promise<void>;
+          givenUpWithWaitingNotice(): MessageEnvelope[];
+        };
+        await store.initialize();
+        const n = new SenderNotifier({
+          localMachine: 'm1', isRunningExact: (x) => running.has(x),
+          typeInto: async (_s, t) => { typed.push(t); return true; },
+          markNotice: (id, patch) => store.markNotice(id, patch),
+        });
+        return { store, n, recover: () => n.recover(store.givenUpWithWaitingNotice()) };
+      };
+      const giveUp = async (store: MessageStore, id: string) => {
+        const e = env(id, { session: 'echo-sender', machine: 'm1' });
+        e.message.createdAt = new Date().toISOString();
+        e.delivery.phase = 'received';
+        await store.save(e);
+        await store.deadLetter(id, 'given up');
+        return (await store.getDeadLettered(id))!;
+      };
+
+      const first = await start();
+      await giveUp(first.store, 'old-without-a-mark');
+      await first.n.onFailure(await giveUp(first.store, 'waits'), 'given up');
+      first.n.stop();
+      expect(typed).toEqual([]);
+      expect((await first.store.getDeadLettered('waits'))!.delivery.noticePending).toBe(true);
+
+      running.add('echo-sender');
+      const second = await start();
+      await second.recover();
+      second.n.stop();
+      expect(typed).toHaveLength(1);
+      expect(typed[0]).toContain('(message waits)');
+      const told = (await second.store.getDeadLettered('waits'))!.delivery;
+      expect(told).toMatchObject({ phase: 'dead-lettered', failureReason: 'given up', noticePending: false });
+      expect(told.noticeSentAt).toBeTruthy();
+      expect(await second.store.get('waits')).toBeNull();
+
+      const third = await start();
+      await third.recover();
+      third.n.stop();
+      expect(typed).toHaveLength(1);
+
+      // The server stopped after the list named a letter and before the letter had its mark: it is told all the same.
+      await giveUp(third.store, 'listed-only');
+      fs.writeFileSync(path.join(dir, 'index', 'waiting-notices.json'), JSON.stringify(['waits', 'listed-only', 'no-such-letter']));
+      const fourth = await start();
+      await fourth.recover();
+      fourth.n.stop();
+      expect(typed).toHaveLength(2);
+      expect(typed[1]).toContain('(message listed-only)');
+      expect(fourth.store.givenUpWithWaitingNotice()).toEqual([]);
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/messages-reach-renamed-sessions.test.ts' });
+    }
+  });
+
   it('a long reason keeps its end, so the stop and its time reach the sender; the middle is cut', async () => {
     const { n, typed } = make();
     const stop = 'The owner stopped this conversation at 2026-01-02 03:04. Do not open another session for it; send again after they have written there';
