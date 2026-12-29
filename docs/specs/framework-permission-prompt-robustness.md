@@ -24,6 +24,26 @@ contested-then-cleared: 0
 
 # Spec — Framework Permission-Prompt Robustness
 
+> **Changed in January 2027: what is answered by machine.** For **Claude Code** nothing is pressed any more. The words on
+> its screen do not show what would be allowed, and the part that pressed `Enter` on them never did so on the machine we
+> looked at. The hook for permission questions gives the answer now, a valid no with a request to explain. For **Grok and
+> Antigravity** the answer stays "yes, this one time", chosen by its label. For Grok the operator decided so on
+> 2026-08-16; for Antigravity it is left unchanged by our own choice. An unclear menu gets none. **In a running server
+> Grok's menus do not reach the watcher yet:** the first check of the monitor loop does not know their shape, and never
+> did. So a Grok session gets no key and no record until that is added, together with the condition below. Every such answer
+> writes down the choices by meaning, the answer and why; the session and the time lead to the conversation, so a case
+> can be judged anew.
+>
+> For **every program whose menu the loop's first check knows** the watcher writes when a menu began and when it was gone, with the seconds, also across a server
+> restart. The session's record holds `openQuestion` while it stands, and the next run of a job is told when the last one
+> ended there. The Attention entry is gone: a question of a program about its own tool is not the operator's to answer.
+>
+> **Before Grok is switched on anywhere:** no yes by itself to deleting or overwriting, with cases for both real menu
+> shapes, for wording nobody has seen, and for an action that cannot be told; no lasting yes; no refusal of another check
+> is overridden. "This one time" limits how often, not what is lost.
+>
+> The text below is the design of June 2026. Where it differs, this note counts.
+
 **Date:** 2026-06-25 · **Author:** echo · **Status:** draft
 
 > **Round-3 convergence note.** Rounds 1–2 (6 internal reviewers + codex/gpt-5.5

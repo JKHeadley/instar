@@ -10002,12 +10002,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       } catch { /* guard registration is observability — never gates boot */ }
     }
 
-    // ── Permission-Prompt Auto-Resolver (always-on safety floor) ──────────────
-    // Auto-answers a framework approval prompt Instar cannot otherwise clear (the
-    // Claude Code 2.1.176-177 cd-redirection wedge). UNCONDITIONAL — there is NO
-    // enable flag (a stale persisted `false` could re-disable the very safety it
-    // provides; that exact trap is what caused this bug). The only opt-out is
-    // monitoring.permissionPromptAutoResolver.emergencyDisable (absent ⇒ on).
+    // ── Watcher for open menus (PermissionPromptAutoResolver) ─────────────────
+    // Sees a session that stands at a question of its own program and writes down since when; the owner gets no entry.
+    // It answers nothing for Claude Code; for Grok and Antigravity only "yes, this one time" (see its file). No enable flag; the only opt-out is
+    // monitoring.permissionPromptAutoResolver.emergencyDisable (absent = on).
     {
       const { PermissionPromptAutoResolver, toPaneTailLines } =
         await import('../monitoring/PermissionPromptAutoResolver.js');
@@ -10020,22 +10018,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           return t == null ? null : toPaneTailLines(t);
         },
         isGenerating: (text) => looksGeneratingNow(text, 'claude-code'),
-        raiseDefect: (d) => {
-          try {
-            void telegram?.createAttentionItem({
-              id: `perm-prompt:${d.dedupKey}`,
-              title: 'Session wedged on an approval prompt I could not auto-clear',
-              summary: d.reason,
-              description:
-                `Session ${d.sessionName} (${d.layer}) is parked on an approval prompt the ` +
-                `auto-resolver could not clear (the host may have changed its prompt UI). It needs a look.`,
-              category: 'session',
-              priority: 'NORMAL',
-              sourceContext: 'permission-prompt-auto-resolver',
-              lane: 'agent-health', // the agents' own work: recorded for them, not sent to the owner
-            });
-          } catch { /* observability must never throw into the floor */ }
-        },
+        earlierRows: () => readJsonlTailLastLines(pprAuditPath, 2_000, 512 * 1024).flatMap((line) => {
+          try { return [JSON.parse(line)]; } catch { return []; } // @silent-fallback-ok: a torn first or last line of the log is no menu
+        }),
         appendAudit: (row) => {
           try {
             fs.mkdirSync(path.dirname(pprAuditPath), { recursive: true });
@@ -10055,7 +10040,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         () => permissionPromptResolver.guardStatus(),
       );
       sessionManager.setPermissionPromptResolver(permissionPromptResolver);
-      console.log(pc.green('  Permission-Prompt Auto-Resolver: enabled (always-on safety floor)'));
+      console.log(pc.green('  Watcher for open menus: on'));
     }
 
     let scheduler: JobScheduler | undefined;

@@ -24,8 +24,8 @@ function noopDeps(emergencyDisabled = false) {
     sendKey: () => true,
     reCaptureTail: async () => null,
     isGenerating: () => false,
-    raiseDefect: () => {},
     appendAudit: () => {},
+    earlierRows: () => [],
     now: () => Date.now(),
     emergencyDisabled: () => emergencyDisabled,
   };
@@ -55,10 +55,5 @@ describe('E2E — permission-prompt floor is alive by default', () => {
     ).toBe(false);
     const resolver = new PermissionPromptAutoResolver(noopDeps(true));
     expect(resolver.guardStatus().enabled).toBe(false);
-  });
-
-  it('a fresh resolver has empty, bounded state maps', () => {
-    const resolver = new PermissionPromptAutoResolver(noopDeps());
-    expect(resolver.stateSizes()).toEqual({ episodes: 0, persistMenus: 0 });
   });
 });

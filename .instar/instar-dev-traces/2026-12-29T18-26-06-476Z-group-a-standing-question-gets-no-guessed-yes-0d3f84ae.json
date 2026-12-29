@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-a-standing-question-gets-no-guessed-yes",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T18:26:06.476Z",
+  "artifactPath": "upgrades/side-effects/group-a-standing-question-gets-no-guessed-yes.md",
+  "artifactSha256": "c33cd7ebc8b89cdc8a7143c4924e6aa5c8312778ba9e8793ec35ee2e7ef22eee",
+  "coveredFiles": [
+    "scripts/framework-name-ratchet-baseline.json",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/types.ts",
+    "src/monitoring/PermissionPromptAutoResolver.ts",
+    "src/monitoring/PresenceProxy.ts",
+    "src/monitoring/StuckSignatureClassifier.ts",
+    "src/monitoring/guardManifest.ts",
+    "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/e2e/permission-prompt-floor-alive.test.ts",
+    "tests/integration/permission-prompt-resolver-wiring.test.ts",
+    "tests/unit/permission-prompt-auto-resolver.test.ts",
+    "tests/unit/permission-prompt-grok-menu.test.ts",
+    "tests/unit/permission-prompt-resolver-abstention-silent.test.ts",
+    "tests/unit/permission-question-hook.test.ts",
+    "tests/unit/presence-proxy-approval-prompt.test.ts",
+    "tests/unit/stall-evidence-claude-code.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A part may do less than before, and more is written down. Undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-standing-question-gets-no-guessed-yes.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-standing-question-gets-no-guessed-yes.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "96d389bfaffd0e77fdb1fcfe39e8451861b90bc847c8a6f6aef2c121cf469dc3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T18:26:07.931Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

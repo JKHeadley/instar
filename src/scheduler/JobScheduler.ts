@@ -3807,6 +3807,14 @@ export class JobScheduler {
     return /\[ATTENTION\]/im.test(output);
   }
 
+  /** What the next run hears when this one ended while its program waited for an answer. */
+  private static openQuestionNote(session: Session): string | null {
+    if (!session.openQuestion) return null;
+    const what = session.openQuestion.kind === 'permission' ? 'a question whether it may go on' : 'an open menu';
+    return `The run before this one ended while it stood at ${what} of its own program, open since ${session.openQuestion.since}. ` +
+      'Nobody answered it. Look first which part of the work is done. Do not repeat the step that asked. Finish the rest of the work, and say plainly what that step was meant to do and on which exact target.';
+  }
+
   /**
    * Extract handoff notes from session output.
    * Agents can include a [HANDOFF] ... [/HANDOFF] block in their output
@@ -3914,7 +3922,9 @@ export class JobScheduler {
       });
 
       // Auto-extract handoff notes from session output if agent included [HANDOFF] marker
-      const handoff = JobScheduler.extractHandoff(output);
+      // A run that ended at a question of its own program is told to the next run: nobody else reads that screen.
+      const note = JobScheduler.extractHandoff(output);
+      const handoff = [note, JobScheduler.openQuestionNote(session)].filter(Boolean).join('\n\n');
       if (handoff) {
         this.runHistory.recordHandoff(runId, handoff);
       }

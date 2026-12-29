@@ -21,7 +21,7 @@ import {
 import { classifyStuckSignature } from '../../src/monitoring/StuckSignatureClassifier.js';
 import { detectContextExhaustion } from '../../src/monitoring/QuotaExhaustionDetector.js';
 import {
-  detectApprovalPrompt,
+  detectPersistingMenu,
   toPaneTailLines,
 } from '../../src/monitoring/PermissionPromptAutoResolver.js';
 import { expectStallDetectorFires } from '../helpers/stallEvidence.js';
@@ -134,7 +134,7 @@ describe('claude-code stall-signature evidence (positive controls)', () => {
       classId: 'approval-prompt-wedge',
       fixture,
       detect: (fixtureText) =>
-        detectApprovalPrompt(toPaneTailLines(fixtureText), FRAMEWORK, false) !== null,
+        detectPersistingMenu(toPaneTailLines(fixtureText), false) !== null,
     });
   });
 

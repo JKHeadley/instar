@@ -68,15 +68,15 @@ stall-coverage:
       "actively working"
   - class: approval-prompt-wedge
     status: covered
-    detector: src/monitoring/PermissionPromptAutoResolver.ts#detectApprovalPrompt
+    detector: src/monitoring/PermissionPromptAutoResolver.ts#detectPersistingMenu
     recovery: src/monitoring/PermissionPromptAutoResolver.ts#PermissionPromptAutoResolver
     guardKey: monitoring.permissionPromptAutoResolver.enabled
     posture: live
     evidence: tests/unit/stall-evidence-claude-code.test.ts
     liveness-surface: >-
-      the resolver auto-clears the prompt; a prompt it cannot clear raises
-      ONE attention item (never a silent "running" over a wedged approval
-      menu)
+      nobody presses yes by machine: the permission hook answers the question
+      it can judge with a no; the session record's openQuestion and the log
+      say since when a menu stands, and the next run of a job is told
   - class: in-flight-tool-hang
     status: declared-gap
     reason: >-

@@ -7,6 +7,15 @@
 > the agent on a question nobody can answer from a phone. We make the agent answer
 > that popup itself, automatically and safely, every time — so it never gets stuck.
 
+> **Changed in January 2027.** For **Claude Code** the watcher no longer presses "Yes". The words on the screen do not
+> show what would be allowed, so a yes given on those words alone is a guess. The program's own hook for permission
+> questions answers instead: where it cannot tell what is asked, it says no and asks the agent to explain the step.
+> For **Antigravity** the answer stays "yes, this one time". For **Grok** the same answer is prepared, but the running
+> server does not see Grok's menus yet, so nothing is pressed or written down there. For the menus it sees, the watcher
+> writes down when the question began and when it was gone, and the next run of a job is told if the last one ended at
+> such a question. No notice goes to the user about it. The text below describes the first version, from June 2026;
+> where it differs, this note counts.
+
 ## The problem in one breath
 
 Recent versions of Claude Code (the program Instar runs inside) added a hardcoded

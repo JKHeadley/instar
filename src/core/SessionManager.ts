@@ -3963,12 +3963,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     });
   }
 
-  /**
-   * Set the always-on Permission-Prompt Auto-Resolver (the safety floor that
-   * auto-answers a framework approval prompt Instar cannot otherwise clear).
-   * When set, monitorTick() pre-gates each running session's tail and hands a
-   * candidate to it. Unconditional by design — there is no enable flag.
-   */
+  /** Set the watcher for open menus. monitorTick() hands it one look at each running session. */
   setPermissionPromptResolver(resolver: PermissionPromptAutoResolver): void {
     this.permissionPromptResolver = resolver;
   }
@@ -5245,9 +5240,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     try {
       const running = this.state.listSessions({ status: 'running' }, true);
       const liveCodexIds = new Set<string>();
-      // Sweep the permission-prompt resolver's bounded state once per tick (evict
-      // entries for ended sessions + per-entry TTL). The resolver's sweep is internally
-      // guarded (it never throws into the monitor loop), so no outer guard is needed.
+      // A session that ended has no open menu any more. It never throws into the monitor loop.
       this.permissionPromptResolver?.sweep(new Set(running.map(s => s.tmuxSession)));
       // antigravity-cli quota walls (D43): read from each live agy session's OWN run
       // log (new bytes since the last tick), never from pane text — a model can echo
@@ -5628,10 +5621,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
           const rawTail = seen?.rows(PANE_READ_ROWS) ?? await this.captureRawTailMaybeAsync(session.tmuxSession, PANE_READ_ROWS);
           const output = rawTail === null ? null : meaningfulTail(rawTail, 5);
 
-          // ── Permission-Prompt Auto-Resolver (always-on safety floor) ──
+          // ── Watcher for open menus (PermissionPromptAutoResolver) ──
           // Cheap pre-gate on the last 5 NON-BLANK rows, keyed on the MENU SHAPE
           // (a glyph/❯-led numbered option, or a generic blocking affordance —
-          // all bottom-anchored). Only on a hit do a fuller capture + evaluate,
+          // all bottom-anchored). Without a hit the watcher only hears that no menu is seen,
           // so the common (no-menu) case adds ZERO extra captures.
           // Non-blank, not raw rows: live 2026-10-19 a blocking menu sat above 17
           // blank rows and one status line, so every raw-row tail was blanks plus
@@ -5647,13 +5640,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
             this.reportConfinedDialog(session.tmuxSession, 'dialog-after-delivery', output);
           }
           const resolverPregate = this.permissionPromptResolver && rawTail && !confinedSession ? meaningfulNonBlankTail(rawTail, 5) : null;
-          if (this.permissionPromptResolver && resolverPregate && !confinedSession && RESOLVER_PREGATE_RE.test(resolverPregate)) {
+          if (resolverPregate) {
             try {
-              const full = meaningfulNonBlankTail(rawTail!, 16);
-              if (full) {
-                await this.permissionPromptResolver.evaluate(session.tmuxSession, toPaneTailLines(full));
-              }
-            } catch { /* resolver must never throw into the monitor loop */ }
+              const full = RESOLVER_PREGATE_RE.test(resolverPregate) ? meaningfulNonBlankTail(rawTail!, 16) : null;
+              const question = await this.permissionPromptResolver!.evaluate(session.tmuxSession, full ? toPaneTailLines(full) : null);
+              if (question !== undefined) this.persistOpenQuestion(session, question ?? undefined);
+            } catch { /* the watcher must never throw into the monitor loop */ }
           }
 
           const isIdleAtPrompt = output && IDLE_PROMPT_PATTERNS.some(p => output.includes(p));
@@ -9500,6 +9492,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // this one clock (today's behaviour), never a wrong kill; on a standby the
       // save throws by design.
     }
+  }
+
+  /** Like persistIdleSince: only this field, on the record as it is now, and only while it is still this running session. */
+  private persistOpenQuestion(snapshot: Session, question: Session['openQuestion']): void {
+    if (!question && !snapshot.openQuestion) return; // the usual case costs no read
+    snapshot.openQuestion = question;
+    const fresh = this.state.getSession(snapshot.id);
+    if (!fresh || fresh.status !== 'running' || fresh.tmuxSession !== snapshot.tmuxSession || fresh.openQuestion?.since === question?.since) return;
+    fresh.openQuestion = question;
+    this.state.saveSession(fresh);
   }
 
   isTranscriptRecentlyActive(session: Session, withinMs: number): boolean {

@@ -136,6 +136,8 @@ export interface Session {
   startedAt: string;
   /** When the session ended (if completed) */
   endedAt?: string;
+  /** The session stands at a question of its own program since then; on an ended session: it ended there. Never the words. */
+  openQuestion?: { since: string; kind: 'permission' | 'menu' };
   /** User who triggered the session, if any */
   triggeredBy?: string;
   /** Model tier (or raw model id) requested for this session.
@@ -8722,14 +8724,12 @@ export interface MonitoringConfig {
   telemetry?: TelemetryConfig;
   /** Prompt Gate — detect and handle interactive prompts in sessions */
   /**
-   * Permission-Prompt Auto-Resolver — the always-on safety floor that
-   * auto-answers a framework approval prompt Instar cannot otherwise clear.
-   * There is intentionally NO `enabled` flag (a stale persisted `false` could
-   * re-disable the very safety it provides). The only opt-out is the explicit
-   * emergency kill-switch below, which is absent by default (absence ⇒ on).
+   * Watcher for open menus: sees that a session stands at a question of its own
+   * program and writes down since when. For Claude Code it answers nothing. No
+   * `enabled` flag; the only opt-out is the emergency switch below (absent = on).
    */
   permissionPromptAutoResolver?: {
-    /** Emergency off-switch. Absent/false ⇒ floor ON. Set true to disable. */
+    /** Emergency off-switch. Absent or false = on. */
     emergencyDisable?: boolean;
   };
   promptGate?: {

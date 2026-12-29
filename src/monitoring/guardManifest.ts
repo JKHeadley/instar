@@ -467,7 +467,7 @@ export const GUARD_MANIFEST: readonly GuardManifestEntry[] = [
     process: 'server',
     expectRuntime: true,
     component: 'PermissionPromptAutoResolver',
-    description: 'Always-on floor that auto-answers a framework approval prompt (the cd-redirection wedge); never silently disableable.',
+    description: 'Sees a session that stands at an open menu and writes down when it began and ended. Claude Code gets no key; Grok and Antigravity get "yes, this one time" and nothing wider.',
   },
   {
     key: 'intelligence.selfActionGovernor.enabled',

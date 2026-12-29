@@ -174,7 +174,7 @@ describe('permission floor — grok-build approval menu is DETECTED', () => {
     const rows = GROK_EDIT_TAIL.split('\n')
       .filter((l) => /\([●○]\)/.test(l))
       .map((l) => l.replace(/^.*?\d+\s*\([●○]\)\s*/, ''));
-    const intent = APPROVAL_PROMPT_SIGNATURES['grok-build']!.intent!;
+    const intent = APPROVAL_PROMPT_SIGNATURES['grok-build']!.intent;
     const sessionBlanket = rows.find((r) => /allow all edits/i.test(r))!;
     expect(intent.alwaysApprove.test(sessionBlanket)).toBe(true);
     // CONTROL: the row we DO press must not be swept up by that same pattern.
@@ -207,22 +207,6 @@ describe('permission floor — grok-build approval menu is DETECTED', () => {
       '  1/2:select  │  Ctrl+c:cancel',
     ].join('\n');
     expect(detectApprovalPrompt(toPaneTailLines(noAlways), 'grok-build', false)).toBeNull();
-  });
-
-  it('CONTROL: claude-code still answers with Enter (cursor mode unchanged)', () => {
-    // Intent mode is additive. The framework that already worked must be
-    // byte-identical, or this change traded one framework's safety for another's.
-    const m = detectApprovalPrompt(toPaneTailLines(CLAUDE_APPROVAL_TAIL), 'claude-code', false);
-    expect(m).not.toBeNull();
-    expect(m!.approveKey).toBe('Enter');
-  });
-
-  it('CONTROL: grok is registered, and registered WITH an intent block', () => {
-    // Guards the lazy regression: registering grok without `intent` would fall
-    // through to cursor mode and press Enter — the exact catastrophe this exists
-    // to prevent.
-    expect(Object.keys(APPROVAL_PROMPT_SIGNATURES)).toContain('grok-build');
-    expect(APPROVAL_PROMPT_SIGNATURES['grok-build']!.intent).toBeDefined();
   });
 
   it('CONTROL: does not fire on ordinary numbered prose', () => {

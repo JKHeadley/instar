@@ -8,9 +8,8 @@
  * When the live pane is a framework approval MENU (glyph/❯-cursor-led numbered
  * option + a generic blocking affordance), `classifyStuckSignature` returns
  * `approval-prompt-waiting`. PresenceProxy suppresses that class UNCONDITIONALLY —
- * the PermissionPromptAutoResolver auto-clears the prompt, and a genuinely
- * un-clearable one raises a Terminal Attention defect (the sole surface). So the
- * standby NEVER posts a user-facing "still working" / "stuck" line for it.
+ * a question of the program about its own tool is not theirs to answer; the
+ * session's record says since when it stands. So the standby NEVER posts a user-facing "still working" / "stuck" line for it.
  *
  * These tests pin BOTH ends of that contract:
  *   - the classifier labels the prompt `approval-prompt-waiting`;
