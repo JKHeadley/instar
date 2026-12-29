@@ -21,6 +21,7 @@ import { TopicMemory } from '../../src/memory/TopicMemory.js';
 import { TopicIntentStore } from '../../src/core/TopicIntent.js';
 import { createCaptureLoop } from '../../src/core/TopicIntentCapture.js';
 import type { ExtractorInput } from '../../src/core/TopicIntentExtractor.js';
+import { IntelligenceRouter } from '../../src/core/IntelligenceRouter.js';
 import { createTopicIntentRoutes } from '../../src/server/topicIntentRoutes.js';
 import { buildContextLayers, contextLayersEnabled } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -37,7 +38,7 @@ describe('topic-intent layer — alive on the production init path', () => {
     for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: OP });
   });
 
-  async function boot(config: { developmentAgent?: boolean; contextBudget?: { enabled?: boolean } }) {
+  async function boot(config: { developmentAgent?: boolean; contextBudget?: { enabled?: boolean } }, shouldShed?: () => boolean) {
     const sd = fs.mkdtempSync(path.join(os.tmpdir(), 'cl-ti-e2e-')); dirs.push(sd);
     const topicMemory = new TopicMemory(sd);
     await topicMemory.open();
@@ -61,7 +62,7 @@ describe('topic-intent layer — alive on the production init path', () => {
         return { emitted: [], createdRefs: [], awarenessInvalid: false, awarenessUpdated: true };
       },
     } as never;
-    const captureLoop = createCaptureLoop({ ...(layerWiring ? layerWiring.captureDeps : {}), extractor, store: topicIntentStore, topicMemory });
+    const captureLoop = createCaptureLoop({ ...(layerWiring ? layerWiring.captureDeps : {}), extractor, store: topicIntentStore, topicMemory, ...(shouldShed ? { shouldShed } : {}) });
     const ticker = layerWiring ? layerWiring.startTicker({ extractor, store: topicIntentStore, topicMemory }, { intervalMs: 3_600_000 }) : null;
     // AgentServer.ts: the briefing route with the freshness provider.
     const app = express();
@@ -99,11 +100,39 @@ describe('topic-intent layer — alive on the production init path', () => {
     expect(r.text).not.toContain('messages behind');
   });
 
+  it('a nearly full Claude account does not stop the note of recent work when another engine writes it', async () => {
+    const brake = await import('../../src/monitoring/quotaBrake.js').catch(() => null);
+    expect(brake, 'the server asks which engine writes the note').not.toBeNull();
+    const engine = { evaluate: async () => '{}' };
+    const noteWrittenWith = async (framework: string) => {
+      const b = await boot({ developmentAgent: true }, () => brake!.quotaBrakes(
+        { getRecommendation: () => 'stop', getState: () => ({ usagePercent: 97, source: 'anthropic-oauth', lastUpdated: new Date().toISOString() }) },
+        new IntelligenceRouter({ defaultProvider: engine, defaultFramework: 'claude-code', resolveConfig: () => ({ default: framework }) as never, buildProvider: () => engine }),
+        'TopicIntentExtractor',
+      ));
+      try {
+        const row = { messageId: 502, topicId: T, text: 'Verify the layer path end to end please', fromUser: true };
+        b.topicMemory.insertMessage({ ...row, timestamp: new Date().toISOString(), sessionName: null });
+        await b.captureLoop({ ...row, timestamp: Date.now() });
+        return b.layers!.store.read(String(T), 'h1', 'current')?.data.goal ?? null;
+      } finally { b.ticker?.stop(); }
+    };
+    expect(await noteWrittenWith('codex-cli')).toBe('verify the layer path');
+    expect(await noteWrittenWith('claude-code')).toBeNull();
+  });
+
   it('WIRED: server.ts wires the layer capture and ticker; AgentServer passes the freshness provider', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf-8');
     expect(src).toContain("(await import('../monitoring/contextLayers/layerCaptureWiring.js')).wireLayerCapture({");
     expect(src).toContain('...(layerWiring ? layerWiring.captureDeps : {}),');
     expect(src).toContain('layerWiring.startTicker({');
+    // Every quota brake of a background part asks for the engine of that part, under the name its call carries.
+    const brakes = [...src.matchAll(/shouldShed: \(\) => ([^\n]*),\n/g)].map((m) => m[1]);
+    expect(brakes).toEqual([
+      ...Array(3).fill("quotaBrakes(quotaTracker, sharedIntelligence, 'TopicIntentExtractor')"),
+      "quotaBrakes(quotaTracker, sharedIntelligence, 'Usher')",
+      ...Array(2).fill("quotaBrakes(quotaTracker, sharedIntelligence, 'server:correction-learning')"),
+    ]);
     expect(src).toContain("feature: 'contextBudget.layers.capture',");
     const as = fs.readFileSync(path.join(ROOT, 'src/server/AgentServer.ts'), 'utf-8');
     expect(as).toContain('options.contextLayers!.h1Freshness(topicId, options.topicMemory!)');

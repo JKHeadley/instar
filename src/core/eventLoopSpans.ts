@@ -23,8 +23,25 @@ import type { Request, Response, NextFunction } from 'express';
 
 let longestMs = 0;
 let longestName: string | null = null;
+interface Sum { count: number; ms: number; example?: string }
 /** Every span since the last beat of watchFreezes, added up per name. */
-const sums = new Map<string, { count: number; ms: number }>();
+const sums = new Map<string, Sum>();
+/** The same for blocking calls (files, databases, started programs), added up per caller; see noteBlockingCall. */
+const blockingCalls = new Map<string, Sum>();
+
+function add(to: Map<string, Sum>, name: string, ms: number): Sum {
+  let sum = to.get(name);
+  if (!sum) to.set(name, sum = { count: 0, ms: 0 });
+  sum.count++;
+  sum.ms += ms;
+  return sum;
+}
+
+/** The three largest sums, as the freeze line writes them; '' when there are none. */
+function largest(of: Map<string, Sum>): string {
+  return [...of].sort((a, b) => b[1].ms - a[1].ms).slice(0, 3)
+    .map(([name, sum]) => `${name}${sum.example ? ` (e.g. ${sum.example})` : ''} ${sum.count}x ${Math.round(sum.ms)} ms`).join(', ');
+}
 
 /** Record a finished synchronous span: the longest of the current window, and the sum of its name. */
 export function noteSpan(name: string, ms: number): void {
@@ -32,8 +49,16 @@ export function noteSpan(name: string, ms: number): void {
     longestMs = ms;
     longestName = name;
   }
-  const sum = sums.get(name);
-  if (sum) { sum.count++; sum.ms += ms; } else sums.set(name, { count: 1, ms });
+  add(sums, name, ms);
+}
+
+/**
+ * Add a finished blocking call to the sums of the current stretch. SyncCallRecorder reports each one: `name` holds the
+ * function and its caller, never a path, an argument or a text. Calls too short to name one by one share a name; `example` is a caller among them.
+ */
+export function noteBlockingCall(name: string, ms: number, example?: string): void {
+  const sum = add(blockingCalls, name, ms);
+  if (example) sum.example ??= example;
 }
 
 /**
@@ -128,7 +153,7 @@ function systemCounters(): { interrupted: number; readBack: number } {
  * only when one step filled it; many short steps, or waiting, stay invisible.
  * A beat every 100 ms notices that the thread stood still for 1 s or more and keeps,
  * for the stretch since the beat before (the freeze and up to 100 ms ahead of it), the processor time used and the names with the largest
- * sums. Sums can overlap (a program started inside a request counts for both).
+ * sums, of the named steps and of the blocking calls. Sums can overlap (a program started inside a request counts for both).
  * Returns the function that stops it.
  */
 export function watchFreezes(): () => void {
@@ -144,11 +169,11 @@ export function watchFreezes(): () => void {
       const computed = cpu !== null && lastCpu !== null ? `main thread computed ${Math.round(cpu - lastCpu)} ms; ` : '';
       // A running process has been interrupted at least once: a total of 0 means this system does not count.
       const counted = system.interrupted === 0 ? '' : `process interrupted ${system.interrupted - lastSystem.interrupted}x, memory read back ${system.readBack - lastSystem.readBack}x; `;
-      const top = [...sums].sort((a, b) => b[1].ms - a[1].ms).slice(0, 3)
-        .map(([name, sum]) => `${name} ${sum.count}x ${Math.round(sum.ms)} ms`).join(', ');
-      worstFreeze = { ms, detail: `whole stretch ${ms} ms: ${computed}${counted}largest sums ${top || 'none'}` };
+      const calls = largest(blockingCalls);
+      worstFreeze = { ms, detail: `whole stretch ${ms} ms: ${computed}${counted}largest sums ${largest(sums) || 'none'}${calls ? `; blocking calls ${calls}` : ''}` };
     }
     sums.clear();
+    blockingCalls.clear();
     lastAt = now;
     lastCpu = cpu;
     lastSystem = system;

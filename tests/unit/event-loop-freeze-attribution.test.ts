@@ -17,6 +17,7 @@ import { WriteAdmission } from '../../src/core/WriteAdmission.js';
 import { buildWriteDomainRegistry } from '../../src/core/WriteDomainRegistry.js';
 import { configureBlockingIntervalLog } from '../../src/core/BlockingIntervalLog.js';
 import { withSyncOp } from '../../src/core/InFlightSyncOpMarker.js';
+import { SyncCallRecorder } from '../../src/monitoring/SyncCallRecorder.js';
 import { FreezeLog, noteSpan, spanMiddleware, takeFreezeDetail, takeLongestSpan, timedTick, watchFreezes, watchGarbageCollection } from '../../src/core/eventLoopSpans.js';
 
 const SELF = 'm_self';
@@ -170,6 +171,37 @@ describe('event-loop freeze attribution', () => {
     } finally {
       stop();
       usage.mockRestore();
+    }
+  }, 15_000);
+
+  it('a freeze made of many short blocking calls names the three largest sums by caller, and nothing from before it', async () => {
+    let t = 0;
+    const took = (ms: number) => () => { t += ms; };
+    const files: Record<string, () => void> = { readFileSync: took(0.5), statSync: took(4), writeFileSync: took(30), mkdirSync: took(2) };
+    const rec = new SyncCallRecorder({ projectDir: '/tmp/x', clock: () => t, random: () => 0, write: () => {} }).install({}, files);
+    function early() { for (let i = 0; i < 50; i++) files.writeFileSync(); }
+    function manyReads() { for (let i = 0; i < 400; i++) files.readFileSync(); }
+    function manyStats() { for (let i = 0; i < 40; i++) files.statSync(); }
+    function oneWrite() { files.writeFileSync(); }
+    function fewFolders() { for (let i = 0; i < 3; i++) files.mkdirSync(); }
+    const stop = watchFreezes();
+    try {
+      early();
+      await yieldLoop(250);
+      takeFreezeDetail();
+      fewFolders(); oneWrite(); manyStats(); manyReads();
+      block(1200);
+      await yieldLoop(250);
+      const at = (fn: string) => `${fn} event-loop-freeze-attribution\\.test\\.ts:\\d+`;
+      expect(takeFreezeDetail()).toMatch(new RegExp(`largest sums [^;]*; blocking calls readFileSync under 1 ms each \\(e\\.g\\. ${at('manyReads')}\\) 400x 200 ms, statSync ${at('manyStats')} 40x 160 ms, writeFileSync ${at('oneWrite')} 1x 30 ms$`));
+
+      // A freeze without such calls reads as it always did.
+      block(1200);
+      await yieldLoop(250);
+      expect(takeFreezeDetail()).toMatch(/largest sums [^;]*$/);
+    } finally {
+      stop();
+      rec.uninstall();
     }
   }, 15_000);
 

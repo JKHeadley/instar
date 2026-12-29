@@ -1,3 +1,4 @@
+import { conversationWords } from './ReplyEntryWords.js';
 import { scrubForStore } from '../../core/durableSecretScrub.js';
 
 /** Plain text for a session reply whose durable delivery record is unresolved.
@@ -208,17 +209,6 @@ export function retirementSessionLine(input: { operationId: string; ageMs: numbe
     : input.cause === 'queued-unsent' ? 'the server queued it without sending when you sent it' : 'this machine was not the one sending to Telegram';
   return `Your reply \`${input.operationId}\`, written ${replyAge(input.ageMs)} ago, was not sent: it waited longer than ` +
     `${Math.round(STALE_HELD_RELEASE_MS / 60_000)} minutes (${why}) and is too old to send without your check. ${ref} Send it again only if it is still right.`;
-}
-
-/** Where a reply was meant to go, for the attention list. A conversation without a known name is told by the
- * time the reply was written, when the time zone is set. */
-export function conversationWords(name: string | null, writtenAt?: number, timeZone?: string): { where: string; when: string } {
-  if (name) return { where: `\u201c${name}\u201d`, when: '' };
-  const where = 'one of our conversations';
-  if (!writtenAt || !timeZone) return { where, when: '' };
-  try {
-    return { where, when: ` (${new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone }).format(writtenAt).replace(' at ', ', ').replace(/\s/g, ' ')})` };
-  } catch { return { where, when: '' }; /* @silent-fallback-ok: an unknown zone name means no clock time. */ }
 }
 
 /** The attention item for replies that were not sent and whose session is gone. It asks for nothing and

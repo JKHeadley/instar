@@ -18,7 +18,7 @@
  * Also timed (24 Dec 2026: the log explained a tenth of the Studio's frozen seconds; a native look showed file questions and
  * program starts): the `fs.*Sync` calls in WRAPPED_FS and `ChildProcess.prototype.spawn`, the start of every asynchronous child.
  * Many short calls freeze the loop as well as one long one, so every five minutes one `sum` line adds all of these calls up
- * per caller; of the calls under 1 ms, too many to name each, about one in 200 names its caller (`shortTop`). Calls Node makes itself without the public function (a path resolved inside `realpathSync`) stay unseen.
+ * per caller; of the calls under 1 ms, too many to name each, about one in 200 names its caller (`shortTop`). The line of a freeze names the largest sums inside it (noteBlockingCall). Calls Node makes itself without the public function (a path resolved inside `realpathSync`) stay unseen.
  *
  * Also timed (25 Dec 2026: 85 of 103 frozen seconds lay in no recorded call, and in half of them the main thread was stuck inside the
  * system): the database calls in WRAPPED_SQL. better-sqlite3 answers in the calling thread, and every database of the process shares
@@ -44,6 +44,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { noteBlockingCall } from '../core/eventLoopSpans.js';
 import { sharedRecorder, setSharedRecorder } from './timedSync.js';
 import type { SyncFsName, FsCallback, FsPathCategory } from './timedSync.js';
 
@@ -69,6 +70,8 @@ type AnyFn = (...a: unknown[]) => unknown;
 const SUM_MIN_MS = 1;
 /** The mean step between two named short calls of one function; each step is random, so a loop of fixed length cannot always meet the same caller. */
 const SHORT_STEP = 200;
+/** How the line of a freeze names a function's short calls; made once, because they come by the thousand. */
+const SHORT_NAME: Partial<Record<WrappedName, string>> = {};
 const SUM_EVERY_MS = 5 * 60_000;
 const SUM_TOP = 20;
 const SUM_MAX_CALLERS = 500;
@@ -402,7 +405,12 @@ export class SyncCallRecorder {
       this.untilNamed[name] = left > 0 ? left : this.nextStep();
       const named = left > 0 ? undefined : this.callerSum(this.sums.shortBy, name);
       if (named) { named.calls += SHORT_STEP; named.ms += ms * SHORT_STEP; }
-    } else into = this.callerSum(this.sums.by, name) ?? this.sums.rest;
+      noteBlockingCall(SHORT_NAME[name] ??= `${name} under 1 ms each`, ms, named?.at);
+    } else {
+      const caller = this.callerSum(this.sums.by, name);
+      noteBlockingCall(`${name} ${caller?.at ?? '(other callers)'}`, ms);
+      into = caller ?? this.sums.rest;
+    }
     into.calls += 1;
     into.ms += ms;
     if (now - this.sums.since >= SUM_EVERY_MS) this.writeSums(now);

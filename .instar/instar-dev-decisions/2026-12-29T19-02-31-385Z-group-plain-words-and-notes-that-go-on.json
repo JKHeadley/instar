@@ -1,0 +1,165 @@
+{
+  "ts": "2026-12-29T19:02:31.385Z",
+  "slug": "group-plain-words-and-notes-that-go-on",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 315,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/eventLoopSpans.ts",
+      "src/core/frameworkFacts.ts",
+      "src/data/awareness/event-loop-freeze-attribution.md",
+      "src/messaging/telegram-origin/OriginForwardToHolder.ts",
+      "src/messaging/telegram-origin/ReplyEntryWords.ts",
+      "src/messaging/telegram-origin/SessionDeliveryNotice.ts",
+      "src/messaging/telegram-origin/SessionDeliveryReporter.ts",
+      "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+      "src/monitoring/SyncCallRecorder.ts",
+      "src/monitoring/quotaBrake.ts"
+    ],
+    "addedLines": 193,
+    "deletedLines": 122
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3deb50692c2cf40f16fde416bbbc8bdf422e0a928eaa65eea908b477155a111b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections in places that exist; none of them gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T19-02-07-851Z-group-plain-words-and-notes-that-go-on-3f0b2027.json",
+      "hash": "4df8c542c1082b845afda84530ebc951cc58c413",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-plain-words-and-notes-that-go-on.md",
+      "hash": "703c956becf9570fe35f951c9c012b16bd6ec4f1",
+      "stagedHash": "703c956becf9570fe35f951c9c012b16bd6ec4f1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 110
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 27,
+        "deleted": 47,
+        "baseBlob": "a2fd8e13311e3edfe84d9b1555d351d0da37ce42",
+        "stagedBlob": "1267a6504471ae8d108bd973fd4a60f3de7318ba"
+      },
+      {
+        "path": "src/core/eventLoopSpans.ts",
+        "added": 32,
+        "deleted": 7,
+        "baseBlob": "bef0c54e0c4bbaad2d993df451613eb152169034",
+        "stagedBlob": "c0f862695486867a1e7781ab1cd1f58633d04c55"
+      },
+      {
+        "path": "src/core/frameworkFacts.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "b00d65075a27bea1198b3489b0b4e8c67fc1352b",
+        "stagedBlob": "9c14a53c8cb7da9048ceb625df58816271d31152"
+      },
+      {
+        "path": "src/data/awareness/event-loop-freeze-attribution.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "85384dba23734e6f4c1f0629ed4254a7e3fde05e",
+        "stagedBlob": "c0d96e8080ce6fea30e2bc189945a28a171fbf8f"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginForwardToHolder.ts",
+        "added": 25,
+        "deleted": 32,
+        "baseBlob": "cbad0b24d9b87b03ae860794b0d6d5bcec6453ea",
+        "stagedBlob": "429013ce99c74d66477b331e67386380f689f49b"
+      },
+      {
+        "path": "src/messaging/telegram-origin/ReplyEntryWords.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9fc3f288feab65eb9d1bf5b9042ff4f63ff70e76"
+      },
+      {
+        "path": "src/messaging/telegram-origin/SessionDeliveryNotice.ts",
+        "added": 1,
+        "deleted": 11,
+        "baseBlob": "1bbc16bd2edd2c72b0ab5f304a1100b46c362bd3",
+        "stagedBlob": "c8a99530fa78eaa6bddae074302ab485be396ca8"
+      },
+      {
+        "path": "src/messaging/telegram-origin/SessionDeliveryReporter.ts",
+        "added": 6,
+        "deleted": 12,
+        "baseBlob": "defc38ce9dc98b7473defaaf3338c20295b7d254",
+        "stagedBlob": "e8d1599b82ce92911599abce3998e997a8247ee6"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+        "added": 24,
+        "deleted": 10,
+        "baseBlob": "655ed72b00a2effbdd269a7f3c1f02af291f49ed",
+        "stagedBlob": "bd1f8bb2f62045bed0aef642b390250dad182253"
+      },
+      {
+        "path": "src/monitoring/SyncCallRecorder.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "db88ef68dad7a31c1ebc5099813b08e5fb1751de",
+        "stagedBlob": "b0bf1a84837cc4be524b136fb30cf134715f4527"
+      },
+      {
+        "path": "src/monitoring/quotaBrake.ts",
+        "added": 24,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "295e41b66f5f749c407098d9f36eb94283d55385"
+      }
+    ]
+  }
+}

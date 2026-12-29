@@ -91,6 +91,21 @@ export function frameworkHasNoUsageSurface(framework: string | undefined | null)
     && NO_USAGE_SURFACE.has(framework as IntelligenceFramework);
 }
 
+/** Whether an engine may draw on a Claude login. pi-cli may, depending on the account it is set up with. */
+const MAY_USE_CLAUDE_LOGIN: Readonly<Record<IntelligenceFramework, boolean>> = {
+  'claude-code': true,
+  'codex-cli': false,
+  'gemini-cli': false,
+  'pi-cli': true,
+  'grok-build': false,
+  'antigravity-cli': false,
+};
+
+/** An engine that cannot be named counts as one that may. */
+export function mayUseClaudeLogin(framework: IntelligenceFramework | undefined): boolean {
+  return framework === undefined || MAY_USE_CLAUDE_LOGIN[framework];
+}
+
 /**
  * The engine ids that engine-specific code outside the adapters compares
  * against (2.0 Rule 30: one place names the engines). Callers import these
