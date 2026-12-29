@@ -16,7 +16,7 @@
  * `requestTextHash`, `recordedAsHash`, `pickupHold`) accept.
  */
 
-import type { WorkBoardService, WorkBoardSettings, Refusal, PeerReadiness } from './WorkBoardService.js';
+import type { WorkBoardService, WorkBoardSettings, CardView, Refusal, PeerReadiness } from './WorkBoardService.js';
 import { TERMINAL_CARD_REASONS } from './WorkBoardService.js';
 import {
   requestCardId, commitmentRefId, requestTextHashOf, cutAtWord, GENERAL_PROJECT_KEY, SCHEMA_MAX, MAX_REFS,
@@ -235,6 +235,29 @@ export class WorkBoardRequestGate {
     return this.d.svc.view(derived)?.card.created ? derived : null;
   }
 
+  /** Resolve a repeat before returning its address. A failed write must never promise a link. */
+  linkRepeat(c: GateCommitmentRow, own: boolean): string | null {
+    if (!this.d.settings().requestCards.enabled || c.outward || c.sourceVerified !== true ||
+        !c.sourceMessageId || !c.requesterPersonKey || !c.requestTextHash || typeof c.requestText !== 'string') return null;
+    const el = this.eligible(c);
+    if (!el.ok || this.d.svc.cardIdForConversation(el.conversationKey)) return null;
+    const hash = requestTextHashOf(c.userRequest);
+    let first: CardView['card'] | undefined;
+    for (const a of this.d.svc.openPromiseCards()) {
+      if (a.outward || a.currentClaim ||
+          a.source?.conversationKey !== el.conversationKey || a.source.messageId !== c.sourceMessageId ||
+          a.recordedAsHash !== hash || a.requester?.personKey !== c.requesterPersonKey ||
+          a.requester.isOwner !== (c.requesterIsOwner === true)) continue;
+      if (!first || (a.createdAt ?? '') < (first.createdAt ?? '') ||
+          (a.createdAt === first.createdAt && a.cardId < first.cardId)) first = a;
+    }
+    if (!first || first.refs.length >= MAX_REFS) return null;
+    const cardId = first.cardId;
+    if (!this.ensureRef(cardId, commitmentRefId(c.originMachineId, c.id))) return null;
+    if (own) this.d.commitments.annotate(c.id, { cardId, cardWritten: true, cardPending: false, cardReason: 'card-exists-linked', cardRefused: null });
+    return cardId;
+  }
+
   /** Is this commitment one the gate carries at all (source, conversation)? */
   private eligible(c: Pick<GateCommitmentRow, 'source' | 'sourceConversationKey' | 'topicId'>): { ok: true; conversationKey: string; projectKey: string | null } | { ok: false; reason: 'not-operator-conversation' | 'not-a-request' } {
     if (c.source !== 'agent' && c.source !== 'manual') return { ok: false, reason: 'not-a-request' };
@@ -300,6 +323,8 @@ export class WorkBoardRequestGate {
       else this.skipped.add(`${c.originMachineId}:${c.id}`);
       return { cardId, written: false, reason: 'no-request-message' };
     }
+    const repeat = this.linkRepeat(c, opts.own);
+    if (repeat) return { cardId: repeat, written: false, linked: true };
     const L = this.d.settings().limits;
     const verified = c.sourceVerified === true && typeof c.requestText === 'string' && typeof c.requestTextHash === 'string' && typeof c.requesterPersonKey === 'string';
     const fields: Record<string, unknown> = {
@@ -435,7 +460,8 @@ export class WorkBoardRequestGate {
     }
     // The card side is repaired too (§3): a card that exists by derived id but whose `refs` no longer names its
     // commitment gets the entry back, within the same budget (the index is authoritative; the origin keeps its cache).
-    for (const c of this.d.commitments.list()) {
+    const rows = this.d.commitments.list();
+    for (const c of rows) {
       if (budget <= 0) break;
       if (!OPEN_STATUSES.has(c.status) || (c.source !== 'agent' && c.source !== 'manual')) continue;
       const refId = commitmentRefId(c.originMachineId, c.id);
@@ -444,8 +470,32 @@ export class WorkBoardRequestGate {
       if (!this.d.svc.view(derived)?.card.created) continue;
       if (this.ensureRef(derived, refId)) { budget--; out.linked++; }
     }
-    out.archived = this.archiveFinished(budget);
+    // A withdrawal or a replica arriving last does not call onDeliver. Recheck on the holder.
+    const states = this.promiseStates(rows);
+    for (const card of this.d.svc.openPromiseCards()) {
+      if (budget <= 0) break;
+      if (!card.evidence.length || card.currentClaim || card.refs.length < 2) continue;
+      const promises = card.refs.filter(r => r.kind === 'commitment');
+      if (promises.length > 1 && promises.some(r => states.get(r.id) === 'delivered') &&
+          this.finish(card, states)?.ok) budget--;
+    }
+    out.archived = this.archiveFinished(budget, states);
     return out;
+  }
+
+  private promiseStates(rows: GateCommitmentRow[]) {
+    const statusOf = new Map<string, string>();
+    // Own rows come first in the list; an own row wins over a replica of it.
+    for (const c of rows) { const k = commitmentRefId(c.originMachineId, c.id); if (!statusOf.has(k)) statusOf.set(k, c.status); }
+    return statusOf;
+  }
+
+  private finish(card: CardView['card'], states: Map<string, string>, delivered?: string) {
+    if (card.refs.some(r => r.kind === 'commitment' && r.id !== delivered && !OVER_STATUSES.has(states.get(r.id) ?? 'unknown'))) return;
+    const latest = new Set(card.evidence.filter(x => x.counts).map(x => x.itemId));
+    if (card.doneWhen.length && card.doneWhen.every(d => latest.has(d.id))) {
+      return this.d.svc.claimDone({ kind: 'agent', server: true }, card.cardId);
+    }
   }
 
   /**
@@ -453,11 +503,8 @@ export class WorkBoardRequestGate {
    * path closes it: archive it with that reason, at most `budget` per pass. Kept (and restorable), never deleted.
    * A promise this machine cannot read keeps the card. A card that was archived once and put back is left alone.
    */
-  private archiveFinished(budget: number): number {
+  private archiveFinished(budget: number, statusOf: Map<string, string>): number {
     if (budget <= 0 || !this.d.agentArchivePeers) return 0;
-    const statusOf = new Map<string, string>();
-    // Own rows come first in the list; an own row wins over a replica of it.
-    for (const c of this.d.commitments.list()) { const k = commitmentRefId(c.originMachineId, c.id); if (!statusOf.has(k)) statusOf.set(k, c.status); }
     let archived = 0;
     for (const cardId of this.d.svc.notStartedCardIds()) {
       if (archived >= budget) break;
@@ -493,10 +540,14 @@ export class WorkBoardRequestGate {
       const e = this.d.svc.addEvidence({ kind: 'agent', server: true }, cardId, { itemId: input.itemId, text: input.evidence.slice(0, SCHEMA_MAX.evidence) });
       evidenced = e.ok;
       if (!e.ok) refusal = e.error;
-      else {
-        const v = this.d.svc.view(cardId)!;
-        const latest = new Set(v.card.evidence.filter((x) => x.counts).map((x) => x.itemId));
-        if (v.card.doneWhen.every((d) => latest.has(d.id))) { const cl = this.d.svc.claimDone({ kind: 'agent', server: true }, cardId); claimed = cl.ok; if (!cl.ok) refusal = cl.error; }
+    }
+    if (!refusal) {
+      const card = this.d.svc.view(cardId)!.card;
+      const delivered = commitmentRefId(c.originMachineId, c.id);
+      const shared = card.refs.some(r => r.kind === 'commitment' && r.id !== delivered);
+      if (evidenced || shared) {
+        const cl = this.finish(card, shared ? this.promiseStates(this.d.commitments.list()) : new Map(), delivered);
+        if (cl) { claimed = cl.ok; if (!cl.ok) refusal = cl.error; }
       }
     }
     return { cardId, noted, evidenced, claimed, ...(refusal ? { refusal } : {}) };

@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-29T16:44:05.239Z",
+  "slug": "group-one-card-per-request",
+  "headCommit": "5e0f4c8b41017b96734dd79a4ef99190e86da040",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 96,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WorkBoardRequestGate.ts",
+      "src/core/WorkBoardService.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 80,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7a19bd4222a5781924add9e9709ecb3f82e4950f3a838301e21cc23b5c94abcc",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This correction uses the existing work board and promise journal. It requires no additional settings or accounts.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T16-43-34-968Z-group-one-card-per-request-662db339.json",
+      "hash": "1a49e62df1c22ca3a4c9914209925fd0a6098190",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-card-per-request.md",
+      "hash": "515affbb46e89bf3dfa584c4ba495a626d8164a3",
+      "stagedHash": "515affbb46e89bf3dfa584c4ba495a626d8164a3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 160
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 186
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 204
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 193
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 125
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 193
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 140
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1089
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/WorkBoardRequestGate.ts",
+        "added": 62,
+        "deleted": 11,
+        "baseBlob": "52338a7311be0c0d3968894b7feee2e939a886ed",
+        "stagedBlob": "fb6af5f2f5c124d6a13213b68d00dffe4fb7be7c"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "8c1e831fd299e5303153f5027b847fc15f1b2a86",
+        "stagedBlob": "0558d2e395c4f46a18402e7cda909951618664fa"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "198b97274d8b81e06b69279d5aaad5d75d40aef8",
+        "stagedBlob": "ef4a4e2a726c254fac1ae4a0564de7f67adbbf56"
+      }
+    ]
+  }
+}

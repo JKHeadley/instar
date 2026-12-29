@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-one-card-per-request",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T16:43:34.968Z",
+  "artifactPath": "upgrades/side-effects/group-one-card-per-request.md",
+  "artifactSha256": "8119e30fdcc5c3e6edc2bbee7fb1c8c734d3cd41aa11d78d36c056c36a03fa2d",
+  "coveredFiles": [
+    "src/core/WorkBoardRequestGate.ts",
+    "src/core/WorkBoardService.ts",
+    "src/server/routes.ts",
+    "tests/e2e/agent-work-cards-alive.test.ts",
+    "tests/integration/agent-work-cards-routes.test.ts",
+    "tests/unit/agent-work-cards-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This correction uses the existing work board and promise journal. It requires no additional settings or accounts.",
+  "eli16Path": "upgrades/side-effects/one-card-per-request.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-card-per-request.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7a19bd4222a5781924add9e9709ecb3f82e4950f3a838301e21cc23b5c94abcc",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T16:43:35.447Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

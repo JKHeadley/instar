@@ -295,4 +295,38 @@ describe('agent work cards over HTTP', () => {
 
   });
 
+
+  it('returns the live card address when a withdrawn promise is written again', async () => {
+    telegramRows.set('42:508', { text: 'Order the samples', fromUser: true, forwarded: false, telegramUserId: 777 });
+    const record = () => request(app).post('/commitments').set(auth()).send({ type: 'one-time-action',
+      userRequest: 'Order the samples', agentResponse: 'I will sort the samples', topicId: 42, source: 'agent',
+      sourceMessageId: '508', followThroughOptOutReason: 'tracked on the work board' });
+    const first = await record().expect(201);
+    await waitFor(() => rt.svc.cardIds().includes(first.body.cardId));
+    await request(app).post(`/commitments/${first.body.id}/withdraw`).set(auth()).send({ reason: 'Replaced' }).expect(200);
+    const next = await record().expect(201);
+    expect(next.body.id).not.toBe(first.body.id);
+    expect(next.body).toMatchObject({ cardId: first.body.cardId, cardPending: false });
+    expect(rt.svc.view(first.body.cardId)!.card.refs.map(r => r.id)).toEqual([`m1:${first.body.id}`, `m1:${next.body.id}`]);
+  });
+
+  it('returns the recorded promise even when linking fails before the response', async () => {
+    const gate = rt.gate!;
+    const before = tracker.getAll().length;
+    const original = Reflect.get(gate, 'linkRepeat');
+    let failed = false;
+    try {
+      Reflect.set(gate, 'linkRepeat', () => {
+        if (!failed) { failed = true; throw new Error('link unavailable'); }
+        return null;
+      });
+      const result = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action',
+        userRequest: 'Check a sample', agentResponse: 'I will check the sample', topicId: 42, source: 'agent',
+        sourceMessageId: '509', followThroughOptOutReason: 'tracked on the work board' });
+      expect(result.status).toBe(201);
+      expect(tracker.getAll()).toHaveLength(before + 1);
+      expect(result.body.cardId).toBe(requestCardId('m1', result.body.id));
+      await waitFor(() => rt.svc.cardIds().includes(result.body.cardId));
+    } finally { Reflect.set(gate, 'linkRepeat', original); }
+  });
 });

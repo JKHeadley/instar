@@ -192,6 +192,12 @@ describe('Agent work cards E2E (feature is alive)', () => {
         expect(explicit.status).toBe(200);
         expect(explicit.body.waitingOnYou).toBe(0);
         expect(explicit.body.lanes.flatMap((l: { cards: Array<{ id: string }> }) => l.cards).map((c: { id: string }) => c.id)).toEqual([internal.cardId]);
+        const rewrite = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action',
+          userRequest: 'fix the venue list', agentResponse: 'I will reorder the entries', topicId: 42,
+          source: 'agent', sourceMessageId: '1001', followThroughOptOutReason: 'tracked on the work board' });
+        expect(rewrite.status).toBe(201);
+        expect(rewrite.body.id).not.toBe(r.body.id);
+        expect(rewrite.body.cardId).toBe(ownerCard);
         // The holder's first pass wrote the team's enabled-at once.
         expect(rig.runtime.svc.enabledAt('owner')).not.toBeNull();
         const enabledAt = rig.runtime.svc.enabledAt('owner')!.at;
@@ -206,6 +212,7 @@ describe('Agent work cards E2E (feature is alive)', () => {
           await server2.start();
           try {
             await rig2.runtime.controller.tick();
+            expect(rig2.runtime.svc.cardForRef('commitment', `m1:${rewrite.body.id}`)).toBe(ownerCard);
             expect(rig2.runtime.svc.cardIds().sort()).toEqual([ownerCard, memberCard, internal.cardId].sort());
             expect(rig2.runtime.svc.enabledAt('owner')!.at).toBe(enabledAt);
             expect(rig2.runtime.gate!.needsCard()).toEqual([]);
