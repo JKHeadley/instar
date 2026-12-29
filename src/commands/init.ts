@@ -5754,7 +5754,7 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
     }
   }
 
-  // PermissionRequest: one no to a command that could not be read; every other question stays undecided.
+  // PermissionRequest: one answer to a command that could not be read; every other question stays undecided.
   if (!hooks.PermissionRequest) {
     hooks.PermissionRequest = [];
   }
