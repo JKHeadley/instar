@@ -8,8 +8,8 @@
  * Read-only; no new store. A source that cannot be read is named in `couldNotCheck`, never shown as empty.
  * Owner only in 2a: a member's or guest's phone gets no project names (spec §4.4) and an empty answer.
  */
-import { AsyncLocalStorage } from 'node:async_hooks';
-import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
+import { createListReads } from './projectListMomentum.js';
+export { readListMomentum } from './projectListMomentum.js';
 import { Cron } from 'croner';
 import { createHash } from 'node:crypto';
 import type { Request, Response, Router } from 'express';
@@ -668,20 +668,6 @@ export function lastWorkOf(work: ReturnType<typeof newestWork>, now: number): { 
   return { text, at: new Date(work.at).toISOString() };
 }
 
-// Each build owns its snapshot. Only the app summaries run inside this scope.
-// The individual project pages, decisions and subsequent builds always read afresh.
-type MomentumReader = () => MomentumUnionRead;
-const listReads = new AsyncLocalStorage<Map<MomentumReader, MomentumUnionRead>>();
-export function readListMomentum(read: MomentumReader): MomentumUnionRead {
-  const reads = listReads.getStore();
-  if (!reads) return read();
-  const previous = reads.get(read);
-  if (previous) return previous;
-  const snapshot = read();
-  reads.set(read, snapshot);
-  return snapshot;
-}
-
 export interface ProjectsDeps extends WorkLinks {
   inboxOwner?: (req: Request) => boolean;
   verifiedClosings?: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop['verifiedClosings'];
@@ -795,12 +781,12 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
       const composed = composeProjects(cos, board, ctxNow(), registry);
       const appsFor = deps.appsFor;
       if (appsFor) {
-        const reads = new Map<MomentumReader, MomentumUnionRead>();
+        const reads = createListReads();
         for (const p of composed.projects) {
           const tracked = 'actions' in p;
           if (!tracked && p.state === 'paused') continue;
           let v: ReturnType<NonNullable<ProjectsDeps['appsFor']>> = null;
-          try { v = listReads.run(reads, () => appsFor(p.key)); } catch { v = null; } // @silent-fallback-ok — apps are additive; a failed read leaves the row without them
+          try { v = reads.run(() => appsFor(p.key)); } catch { v = null; } // @silent-fallback-ok — apps are additive; a failed read leaves the row without them
           // Other apps can be added only to a tracked project.
           if (v) Object.assign(p, tracked ? v : { apps: onlyMetrics(v.apps), offers: [], answers: onlyMetrics(v.answers), addable: onlyMetrics(v.addable) });
         }
