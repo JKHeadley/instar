@@ -92,11 +92,13 @@ export interface ProjectMomentumRuntimeDeps {
 /** The Chief of Staff loop's S12 entry points, read through the loose `cosLoop()` handle. */
 type CosS12 = {
   linkedProgressAttempt?: (conversationKey: string, excludeIntentKey?: string) => LinkedProgressScope | null;
+  linkedProgressReadable?: (conversationKeys: ReadonlyArray<string>) => ReadonlySet<string>;
   recordLinkedProgress?: (k: string, c: { changeKey: string; firstObservedAt: string; attemptKey: string | null }, scopeKey: string) => { outcome: string };
   progressActivity?: (k: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
   markDirty?: (k: string) => void;
   noteFromMomentum?: (k: string, text: string) => void;
   isOwnerPaused?: (k: string) => boolean;
+  bindingSummary?: (k: string) => { closed: boolean } | null;
   projectsSummary?: (only?: string) => Array<{ conversationKey: string; parked: boolean; title?: string }>;
   // s10 §5, §7.2
   recordChainLink?: (k: string, link: { attemptKey: string; changeKey: string; turnOpenedAt: string | null; turnEndAt: string }) => { outcome: string };
@@ -219,6 +221,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         markDirty: (k) => { cosOf()?.markDirty?.(k); },
         isOwnerPaused: (k) => { const cos = cosOf(); if (!cos?.isOwnerPaused) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(k); },
         isParked: (k) => { const cos = cosOf(); if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary(k).find((p) => p.conversationKey === k)?.parked; },
+        isClosed: (k) => { const cos = cosOf(); if (!cos?.bindingSummary) throw new Error('chief-of-staff-unavailable'); return cos.bindingSummary(k)?.closed ?? true; },
         ...(s12b.bindingScope ? { bindingScope: s12b.bindingScope } : {}),
         projectTitle: (k) => { try { return s12b.projectTitle?.(k) ?? (cosOf()?.projectsSummary?.(k).find((p) => p.conversationKey === k)?.title ?? k); } catch { return k; } }, // @silent-fallback-ok: the key names the project
         log: (m) => console.log(m),
@@ -271,7 +274,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     try { const r0 = union(); if (r0.complete) _pmOutageSeed = latestOutageSnapshot(r0.entries); } catch { /* @silent-fallback-ok: no readable outage state ⇒ start with none open; self-judging stays locked, the safe side */ }
     const _pmWaitCheck = waitCheck;
     // Bound once the capture runtime exists (below): a released node re-assesses its project at once (§4.3).
-    let _pmReassess: ((k: string) => void) | null = null;
+    let _pmReassess: ((k: string, ids: string[]) => void) | null = null;
     // S11 §8: the purpose review's tree check suspends done judgments on mismatched nodes (dispatch mode only); bound
     // once the S11 runtime exists (below).
     let _pmPurposeSuspended: ((k: string) => ReadonlySet<string>) | null = null;
@@ -288,7 +291,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       readDocument,
       publicationOnly,
       purposeSuspended: (k) => _pmPurposeSuspended?.(k) ?? new Set<string>(),
-      onNodeReleased: (k) => _pmReassess?.(k),
+      onNodeReleased: (k, ids) => _pmReassess?.(k, ids),
       metricDefinition: metricCheckReader.definition,
       metricEvidence: (n) => { const r = metricCheckReader.read(n); return r.ok && r.state === 'reached' ? r.fingerprint : null; },
       enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
@@ -468,6 +471,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     machineId: d.selfMachineId,
     // s12 §7 and §6: linked changes go into the Chief of Staff journal; its progress evidence feeds the drift label.
     linkedProgressAttempt: (key, exclude) => d.ownerOf(key) === d.selfMachineId ? (d.cosLoop() as unknown as CosS12)?.linkedProgressAttempt?.(key, exclude) ?? null : null,
+    unread: { union, ownerOf: d.ownerOf, readable: (keys) => (d.cosLoop() as unknown as CosS12)?.linkedProgressReadable?.(keys) ?? new Set() },
     recordLinkedProgress: (k, c, scope) => { const cos = d.cosLoop() as unknown as CosS12; return cos?.recordLinkedProgress ? cos.recordLinkedProgress(k, c, scope) : { outcome: 'disabled' }; },
     cosActivity: (k) => { const cos = d.cosLoop() as unknown as CosS12; return cos?.progressActivity ? cos.progressActivity(k) : null; },
     // s12 §3: the server attaches registered resources a turn end references (only with S12b wired and the gate open).
@@ -488,7 +492,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       bindTickOne: (f: (k: string) => Promise<unknown>) => { _s10TickOne = f; },
     } } : {}),
   });
-  _pmReassess = (k) => { void cap.capture.released(k).catch(() => { /* @silent-fallback-ok: the scheduled assessment still runs */ }); };
+  _pmReassess = (k, ids) => { void cap.capture.released(k, ids).catch(() => { /* @silent-fallback-ok: the scheduled assessment still runs */ }); };
   // Daily priority suggestions (§2, §2a): one judge-lane call a day on the lease holder, one owner card, verdicts read back.
   const { MomentumPrioritySuggestionService } = await import('../core/MomentumPrioritySuggestionService.js');
   const { priorityCardOps } = await import('./momentumPriorityCard.js');

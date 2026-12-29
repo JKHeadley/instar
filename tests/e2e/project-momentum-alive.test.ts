@@ -17,6 +17,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { buildCaptureRuntime } from '../../src/server/projectMomentumCaptureRuntime.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
+import { projectMomentumStoreSchema } from '../../src/core/ProjectMomentumRecords.js';
 import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 import { MomentumOwnerFixService } from '../../src/core/MomentumOwnerFixService.js';
 
@@ -58,6 +59,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
     write: (r) => { entries.push({ origin: 'm1', data: { recordType: r.type, writerRole: 'server', conversationKey: r.conversationKey, recordKey: `${r.type}:${r.keyParts.join('/')}`, op: 'put', hlc: { physical: now + ++seq, logical: 0, node: 'm1' }, body: r.body } }); return { outcome: 'emitted' }; },
     subscribeStop: null, runningSessions: sessionManager.listRunningSessions, readers: {}, scrub: (t) => ({ text: t }), checkpointRef: () => null,
     linkedProgressAttempt: () => localOwner ? { key: 'owner-local', attemptKey: null } : null,
+    unread: { union, ownerOf: () => null, readable: (keys) => new Set(localOwner ? keys : []) },
     cosClaim: null, isOwnerPaused: () => false, isParked: () => false, intervalMs: 180_000,
   });
   stops.push(rt.stop);
@@ -75,7 +77,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
     enabled: () => enabled, gateOpen: () => true, holdsLease: () => true, leaseEpoch: () => 1, readUnion: union,
     write: (r) => { entries.push({ origin: 'm1', data: { recordType: r.type, writerRole: 'server', conversationKey: r.conversationKey, recordKey: `${r.type}:${r.keyParts.join('/')}`, op: 'put', hlc: { physical: now + ++seq, logical: 0, node: 'm1' }, body: { ...r.body, at: Number(r.body.at ?? now) } } }); return { outcome: 'emitted' }; },
     resourcesConfig: () => [], resolveChiefOfStaff: async () => null, resolveConversation: async () => null,
-    resolveAlarm: async route => route === 'chief' ? { conversationKey: KEY, machineId: 'm1', session: 'chief' } : null,
+    resolveAlarm: async route => ({ conversationKey: KEY, machineId: 'm1', session: route }),
     sendRequest: async (_to, msg) => { routed?.push(msg.body); return { delivered: true }; }, wake: async () => ({ sent: false }), isOwnerPaused: () => false, isParked: () => false,
   }) : undefined;
   if (s12b) entries.push({ origin: 'm1', data: { recordType: 'cos-request', writerRole: 'server', conversationKey: KEY, recordKey: 'cos-request:e2e', op: 'put', hlc: { physical: now, logical: 1, node: 'm1' }, body: { conversationKey: KEY, requestId: 'req.e2e', kind: 'approval', cause: 'owner-approval', lineage: 'a'.repeat(32), sendAttempts: 1, state: 'sent', sentTo: KEY, at: now } } });
@@ -89,7 +91,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
     chiefOfStaffLoop: { closedProjectTimes: () => new Map(), bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
     replicatedRecordEmitter: emitter as never } as never);
   servers.push(server);
-  return { ownerFix, app: server.getApp() as express.Express, config: config as { dashboardPin?: string }, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
+  return { ownerFix, leasePass: rt.leasePass, app: server.getApp() as express.Express, config: config as { dashboardPin?: string }, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
 }
 
 afterAll(async () => {
@@ -321,6 +323,25 @@ it('reads the active registry and the current shared file without writing moment
   fs.writeFileSync(file, '{"schemaVersion":2,"projects":{}}');
   expect(await read()).toMatchObject({ watched: 0, missing: null, couldNotCheck: ['the shared milestones'] });
   expect(JSON.stringify(entries)).toBe(before);
+});
+
+it('the running server tells the diagnosis conversation once about a project nobody could read for 30 minutes', async () => {
+  const routed: string[] = [];
+  const { app, entries, ownerFix, leasePass } = boot(true, false, true, routed);
+  const since = Date.now() - 31 * 60_000;
+  entries.push({ origin: 'm1', data: { recordType: 'momentum-state', writerRole: 'server', conversationKey: KEY, recordKey: 'momentum-state:unread', op: 'put',
+    hlc: { physical: since, logical: 0, node: 'm1' }, body: { kind: 'unread', since, at: since, readAt: 0 } } } as MomentumUnionEntry);
+  const told = () => routed.filter((text) => text.includes('Nobody could read the progress of ' + KEY));
+  await ownerFix!.tick();
+  expect(told()).toHaveLength(0); // only one failed look so far
+  await leasePass();
+  await ownerFix!.tick();
+  await ownerFix!.tick();
+  expect(told()).toHaveLength(1);
+  // What the pass wrote is what the real store accepts; the store of this server keeps everything.
+  const refused = entries.filter((e) => String(e.data.recordType).startsWith('cos-request') && !projectMomentumStoreSchema.validate(e.data as never, { countDroppedField: () => undefined, countJailReject: () => undefined } as never));
+  expect(refused).toEqual([]);
+  expect((await request(app).get(`/work/projects/${KEY}/momentum`).set(auth)).status).toBe(200);
 });
 
 it('the running server retains an acknowledged delivery alarm when another repair arrives', async () => {

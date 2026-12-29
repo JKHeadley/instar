@@ -18,6 +18,7 @@
 import type { LinkedProgressScope } from '../core/ChiefOfStaffStore.js';
 import path from 'node:path';
 import { MomentumTurnEndQueue } from '../core/MomentumTurnEndQueue.js';
+import { unreadNote, unreadTimes } from '../core/MomentumUnread.js';
 import { MomentumCaptureService, MomentumWakeService, latestFreshness, authorToken, type CaptureRecord } from '../core/MomentumCaptureService.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
@@ -56,6 +57,14 @@ export interface CaptureRuntimeDeps {
   latestRolloutPath?: (conversationId: string, sinceMs: number, tmuxSession?: string) => string | null;
   /** s12 §7: write a linked change into the Chief of Staff journal (ChiefOfStaffLoop.recordLinkedProgress). */
   linkedProgressAttempt?: (conversationKey: string, excludeIntentKey?: string) => LinkedProgressScope | null;
+  /** Times the projects nobody can read (MomentumUnread). `union` is the replicated view, so a move keeps the start. */
+  unread?: {
+    union: () => MomentumUnionRead;
+    /** Which machine has the conversation now; null when nobody does. */
+    ownerOf: (conversationKey: string) => string | null;
+    /** Those of its own projects this machine can read just now. */
+    readable: (conversationKeys: ReadonlyArray<string>) => ReadonlySet<string>;
+  };
   recordLinkedProgress?: (conversationKey: string, change: { changeKey: string; firstObservedAt: string; attemptKey: string | null }, scopeKey: string) => { outcome: string };
   /** s12 §6: the project's Chief of Staff progress evidence (ChiefOfStaffLoop.progressActivity), null when unreadable. */
   cosActivity?: (conversationKey: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
@@ -186,9 +195,29 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
   if (d.s10) { d.s10.bindQueue((k) => queue.pendingFor(k)); d.s10.bindTickOne((k) => wake.tickOne(k)); }
   const drainTimer = setInterval(() => { capture.drain().catch((err) => report('drain failed', String((err as Error)?.message ?? err), 'Turn ends wait in the queue for the next drain.')); }, 30_000); // report() forwards to DegradationReporter (ProjectMomentum.capture)
   drainTimer.unref?.();
+  /** Every machine, with or without the lease, notes which of the projects it has part in it cannot read. It only notes. */
+  const noteUnread = (): void => {
+    const u = d.unread;
+    const read = u?.union();
+    if (!u || !read?.complete) return;
+    const running = new Set(d.runningSessions().map((s) => `telegram:${s.telegramTopicId}`));
+    const mine = [...new Set(read.entries.filter((e) => e.data.recordType === 'milestone-node').map((e) => String(e.data.conversationKey)))].filter((k) => {
+      let owner: string | null = null;
+      try { owner = u.ownerOf(k); } catch { owner = null; } // @silent-fallback-ok: an unreadable owner is an unresolved one; the running session decides
+      return owner !== null ? owner === d.machineId : running.has(k);
+    });
+    if (!mine.length) return;
+    const readable = u.readable(mine);
+    for (const k of mine) {
+      const body = unreadNote(unreadTimes(read.entries, k), readable.has(k), Date.now());
+      if (body) d.write({ type: 'momentum-state', conversationKey: k, keyParts: ['unread'], body: { ...body } });
+    }
+  };
   // The lease holder's due-assessment pass (§6): projects whose next assessment is due get re-assessed, then the wakes run.
   const leasePass = async (): Promise<void> => {
-      if (!d.enabled() || !d.holdsLease()) return;
+      if (!d.enabled()) return;
+      try { noteUnread(); } catch (err) { report('unread projects not noted', String((err as Error)?.message ?? err), 'They are looked at again at the next pass.'); } // report() forwards to DegradationReporter (ProjectMomentum.capture)
+      if (!d.holdsLease()) return;
       let complete = true;
       for (const k of capture.dueKeys().slice(0, 50)) { if (!(await capture.reassess(k))) complete = false; }
       if ((await wake.tick()) === null) complete = false;

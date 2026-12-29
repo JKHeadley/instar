@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-29T15:47:28.666Z",
+  "slug": "group-fewer-reminders-unread-projects",
+  "headCommit": "5e0f4c8b41017b96734dd79a4ef99190e86da040",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 236,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/MomentumCaptureService.ts",
+      "src/core/MomentumJudgeService.ts",
+      "src/core/MomentumOwnerFixService.ts",
+      "src/core/MomentumUnread.ts",
+      "src/core/ProjectMomentumRecords.ts",
+      "src/server/projectMomentumCaptureRuntime.ts",
+      "src/server/projectMomentumRuntime.ts"
+    ],
+    "addedLines": 202,
+    "deletedLines": 34
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7804da8a0fb5b5a53e96b0df23bfbda8756a6092b5961c5ef998d1661c16fe25",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One distance that is now always kept, and one letter for one time without a reading.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T15-47-03-205Z-group-fewer-reminders-unread-projects-7eb9259c.json",
+      "hash": "f6039917688f1e9c81f4c009f850dac30c4dd78f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-fewer-reminders-unread-projects.md",
+      "hash": "d19a1d9cc7e4192cb1c803d94ddb1be9dc3b3aab",
+      "stagedHash": "d19a1d9cc7e4192cb1c803d94ddb1be9dc3b3aab"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 64
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "d74989a0025dbbac70af9a451129fdf3cdad6f0d",
+        "stagedBlob": "b077135ae1ce27330b88ecbcbbdc3606ccc82e74"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 15,
+        "deleted": 3,
+        "baseBlob": "ca831cf47d2c71ec882a1273fa67afddc0ce37a5",
+        "stagedBlob": "873dca71b1e651d78be0f42e9a860ae12bab768a"
+      },
+      {
+        "path": "src/core/MomentumCaptureService.ts",
+        "added": 33,
+        "deleted": 13,
+        "baseBlob": "93ce86941d35fd9d4b5777534755e4bdff19654e",
+        "stagedBlob": "3c52dfe3e715d9c6245b9ef532689d896050940e"
+      },
+      {
+        "path": "src/core/MomentumJudgeService.ts",
+        "added": 15,
+        "deleted": 5,
+        "baseBlob": "dfad9f9131b0a3af08ec89c9e566dda6b70892ba",
+        "stagedBlob": "422548c8a1dcb81a09ba323030abfdf8da1c15f2"
+      },
+      {
+        "path": "src/core/MomentumOwnerFixService.ts",
+        "added": 48,
+        "deleted": 9,
+        "baseBlob": "e993d9c87d1a2de3ed9c194bd0fd0416fa91c084",
+        "stagedBlob": "ce83963a82efb0d89f35060a3b627d616864c0d5"
+      },
+      {
+        "path": "src/core/MomentumUnread.ts",
+        "added": 39,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "94a1f7f954f62ee559647b95bb04b397c4e18236"
+      },
+      {
+        "path": "src/core/ProjectMomentumRecords.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "4ec3359471c03cd2ff1b7800761e8dcb10168ade",
+        "stagedBlob": "d06288f557677454ed8449ac70fcd0384e507391"
+      },
+      {
+        "path": "src/server/projectMomentumCaptureRuntime.ts",
+        "added": 30,
+        "deleted": 1,
+        "baseBlob": "b9c14300f3d050ddff0443ce213726784853ea8d",
+        "stagedBlob": "7deadfa6b97492e1e1725b5b1480b8f14b4963cf"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "e2ba5204b29b22c3260f02fd50029aa1fae4efda",
+        "stagedBlob": "c7106646de386006c27e73ee063f02134942d195"
+      }
+    ]
+  }
+}

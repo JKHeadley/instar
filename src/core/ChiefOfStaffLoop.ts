@@ -2336,6 +2336,19 @@ export class ChiefOfStaffLoop {
     return this.d.journal.emit(`${inspectionOnly ? 'project-inspection' : 'check'}:${p.conversationKey}:${now}`, (...a) => { const record = build(...a); this.lastCheckKey = typeof record?.recordKey === 'string' ? record.recordKey : null; return record; }).seq;
   }
 
+  /** Which of these projects linkedProgressAttempt could read just now, on one read of the records for all of them. */
+  linkedProgressReadable(conversationKeys: ReadonlyArray<string>): ReadonlySet<string> {
+    const own = conversationKeys.filter((k) => this.d.momentumOwnedLocally?.(k));
+    if (!own.length) return new Set();
+    try {
+      const evidence = this.d.journal.loadMomentumEvidence?.() ?? null;
+      const complete = this.d.journal.loadUnionComplete?.() ?? null;
+      if (!evidence || !complete) return new Set();
+      const bindings = foldBindingState(complete);
+      return new Set(own.filter((k) => { const b = bindings.get(k)?.bindingHlc; return !!b && !!linkedProgressScope(evidence, k, hlcKey(b)); }));
+    } catch { return new Set(); } // @silent-fallback-ok: the caller times exactly this: a project that cannot be read
+  }
+
   linkedProgressAttempt(conversationKey: string, excludeIntentKey?: string): LinkedProgressScope | null {
     if (!this.d.momentumOwnedLocally?.(conversationKey)) return null;
     let union: UnionEntry[] | null, binding: HlcTimestamp | null | undefined;
