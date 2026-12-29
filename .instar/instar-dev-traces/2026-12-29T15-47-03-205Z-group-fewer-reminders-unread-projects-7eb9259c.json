@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-fewer-reminders-unread-projects",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T15:47:03.205Z",
+  "artifactPath": "upgrades/side-effects/group-fewer-reminders-unread-projects.md",
+  "artifactSha256": "9bd824b3fb3d3ecc9c6f3618b9f2a8d715147aa41e4ea0649aa14e55efba097c",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/core/MomentumCaptureService.ts",
+    "src/core/MomentumJudgeService.ts",
+    "src/core/MomentumOwnerFixService.ts",
+    "src/core/MomentumUnread.ts",
+    "src/core/ProjectMomentumRecords.ts",
+    "src/server/projectMomentumCaptureRuntime.ts",
+    "src/server/projectMomentumRuntime.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/e2e/project-momentum-alive.test.ts",
+    "tests/integration/chief-of-staff-loop.test.ts",
+    "tests/unit/MomentumCaptureService.test.ts",
+    "tests/unit/MomentumOwnerFix.test.ts",
+    "tests/unit/chief-of-staff-momentum-s10.test.ts",
+    "tests/unit/chief-of-staff-momentum-s12.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts",
+    "tests/unit/projectMomentumCaptureRuntime.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One distance that is now always kept, and one letter for one time without a reading.",
+  "eli16Path": "upgrades/side-effects/fewer-reminders-unread-projects.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fewer-reminders-unread-projects.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7804da8a0fb5b5a53e96b0df23bfbda8756a6092b5961c5ef998d1661c16fe25",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T15:47:03.986Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
