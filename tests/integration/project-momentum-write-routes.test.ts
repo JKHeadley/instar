@@ -42,6 +42,23 @@ function setup(over: Partial<ProjectMomentumWriteDeps> = {}, confirmed = true) {
   return { app, emitted };
 }
 
+it('accepts a session wait only for its live binding without opening project writes', async () => {
+  const { app, emitted } = setup({ registerSessionWait: async (key, target, owns) =>
+    key === 'telegram:1' && owns() && (target.id === '46' ? { already: 'merged', written: false } : target.id === '45') }, false);
+  const write = (token: string, route = 'session-waits', id = '45') =>
+    request(app).post('/work/projects/telegram:1/momentum/' + route).set('X-Instar-Bind-Token', token).send({ kind: 'pr', id });
+  expect((await write(OTHER_TOKEN)).status).toBe(201);
+  const repeat = await write(OTHER_TOKEN, 'session-waits', '46');
+  expect(repeat.status).toBe(200);
+  expect(repeat.body).toEqual({ already: 'merged', written: false });
+  expect((await write(TOKEN)).status).toBe(403);
+  expect((await write('')).status).toBe(401);
+  expect((await write(OTHER_TOKEN, 'session-waits', 'unknown')).status).toBe(422);
+  expect((await write(OTHER_TOKEN, 'waits')).status).toBe(403);
+  expect((await write(OTHER_TOKEN, 'nodes')).status).toBe(403);
+  expect(emitted).toHaveLength(0);
+});
+
 const node = { nodeId: 'n1', parentId: null, title: 'Prove the Mac path', result: 'reply on the Mac', check: { type: 'pr-merged', spec: '4100' }, target: '2026-11-29T19:00:00Z', forecast: 'Nov 29', status: 'active', confidence: 'medium', dependsOn: [] };
 const creds = (r: request.Test) => r.set('X-Instar-Bind-Token', TOKEN);
 

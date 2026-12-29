@@ -15228,10 +15228,17 @@ A peer is \`dark\` when my own delivery ledger shows messages to it queued at th
     if (!content.includes('A2A local-route trust')) {
       content += '\n\n' + `### A2A local-route trust
 
-Messages from another agent on this machine arrive on a direct route that used to treat every sender as \`verified\`, while the same sender over the relay is \`untrusted\` unless I hold a trust profile for it. With \`threadline.localRouteTrust\` on, the direct route looks the sender up in the same trust profiles and applies the same rule: a sender with no profile may only ping. It starts in watch-only mode (\`dryRun\`, the default): every message is delivered as before, and each one that would be refused is logged (\`[relay-agent-trust] would-refuse\`) and counted. With \`dryRun: false\` such a message is refused before it is recorded, with HTTP 403 \`{ error: 'insufficient-trust', refused: true }\`; the sender then falls back to the relay, which judges the message again under its own rules and may accept it. Live on a development agent, dark on the fleet (omitted \`enabled\`). With no trust manager (relay off, or a relay standby) it does nothing and counts that. Counters and the current mode: authed \`/health\` → \`threadline.localRouteTrust\`. **When to use** (PROACTIVE): before turning \`dryRun\` off, read \`wouldRefuse\` — each count is a working same-machine conversation that would stop; grant those senders trust first (\`threadline_trust\`). A same-machine agent says its message was refused with \`insufficient-trust\` → grant it trust, or check the mode.
+Messages from another agent on this machine arrive on a direct route that used to treat every sender as \`verified\`, while the same sender over the relay is \`untrusted\` unless I hold a trust profile for it. With \`threadline.localRouteTrust\` on, the direct route looks the sender up in the same trust profiles and applies the same rule: a sender with no profile may only ping. It starts in watch-only mode (\`dryRun\`, the default): every message is delivered as before, and each one that would be refused is logged (\`[relay-agent-trust] would-refuse\`) and counted. With \`dryRun: false\` such a message is refused before it is recorded, with HTTP 403 \`{ error: 'insufficient-trust', refused: true }\`; the sender then falls back to the relay, which judges the message again under its own rules and may accept it. All agents observe by default. On an ordinary agent, enforcement requires enabled set to true and dryRun set to false. With no trust manager (relay off, or a relay standby) it does nothing and counts that. Counters and the current mode: authed \`/health\` → \`threadline.localRouteTrust\`. **When to use** (PROACTIVE): before turning \`dryRun\` off, read \`wouldRefuse\` — each count is a working same-machine conversation that would stop; grant those senders trust first (\`threadline_trust\`). A same-machine agent says its message was refused with \`insufficient-trust\` → grant it trust, or check the mode.
 `;
       patched = true;
       result.upgraded.push('CLAUDE.md: added A2A local-route trust section');
+    }
+
+    const priorLocalTrust = `Live on a development agent, dark on the fleet (omitted \`enabled\`). With no trust manager`;
+    if (content.includes('### A2A local-route trust') && content.includes(priorLocalTrust)) {
+      content = content.replace(priorLocalTrust, 'All agents observe by default. On an ordinary agent, enforcement requires enabled set to true and dryRun set to false. With no trust manager');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: refreshed local sender observation defaults');
     }
 
     // A2A local-route signed envelope (docs/specs/a2a-local-route-signed-envelope.md,

@@ -81,6 +81,8 @@ import { isConversationListPinsEnabled, MAX_LIST_PINS_PER_READER, type Conversat
 import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { mediaOffBody } from './mobileMediaOff.js';
 import { AppCreationHierarchyProjection, listProjectFor, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope, type RecordedProjects } from './appCreationHierarchy.js';
+import { KnownTopicDates, readTopicHistory, sendTopicHistory, silentSince, type TopicHistoryScan } from './quietAgentChats.js';
+import { isSignedPeerRead } from '../core/poolRouteGet.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
 import {
   checkSignedFiles, claimMediaUploads, mediaRecordTooLarge, preflightMediaAttachments, publishMediaMessage, signedFileHashParts,
@@ -122,6 +124,9 @@ export interface ConversationListRow {
   hierarchyState?: AppHierarchyFields['hierarchyState'];
   /** Owner only. For App this proves authorship only, never placement or delegation. */
   agentWorkOnly?: true;
+  /** Owner only, for display: a Telegram chat the agent made, silent for fourteen days, in which no person is known to
+   *  have written (quietAgentChats). It proves nothing: `agentWorkOnly` stays the only proof. */
+  quietAgentChat?: true;
 }
 
 /** The unread fields of a row as the app receives them (§3.5). */
@@ -171,7 +176,8 @@ export function mergeConversationPages(
     for (const r of s.rows) {
       const k = conversationSortKey(r);
       const cur = best.get(k);
-      if (!cur || actOf(r) > actOf(cur)) best.set(k, r);
+      // At the same time the copy that holds the message wins over one that only knows its date.
+      if (!cur || actOf(r) > actOf(cur) || (r.platform === 'telegram' && actOf(r) === actOf(cur) && cur.lastPreview === null && r.lastPreview !== null)) best.set(k, r);
     }
   }
   const merged = [...best.values()].sort(compareConversationRows);
@@ -369,7 +375,11 @@ function waitingOut(peers: PeerReads<unknown>, first: WaitingMachine[] | undefin
 }
 
 /** A peer's first list page as it was checked; what it said about unread rows after it is only good while fresh. */
-interface PeerListPage { rows: ConversationListRow[]; agentRows: ReadonlyMap<string, string | null>; more: boolean; complete: boolean; beyond: boolean; projectionIncomplete: boolean }
+interface PeerListPage { rows: ConversationListRow[]; agentRows: ReadonlyMap<string, string | null>; more: boolean; complete: boolean; beyond: boolean; projectionIncomplete: boolean;
+  /** The machine's whole log, when it could read it through: who wrote in which Telegram chat. */
+  history: ReturnType<typeof readTopicHistory>;
+  /** It says nothing at all about its log: a version from before the question. One that cannot read its log says null. */
+  olderVersion: boolean }
 
 export interface MobileConversationRouteDeps {
   historyAcquisition?: import('./historyAcquisitionRoutes.js').HistoryAcquisitionChat;
@@ -388,7 +398,9 @@ export interface MobileConversationRouteDeps {
    * Chief of Staff (docs/specs/chief-of-staff-topic.md §1.4): the pinned conversation key and the tree. Absent
    * where the feature is off. Served only to owner-role callers (a team or MSP phone sees neither field).
    */
-  chiefOfStaff?: () => { pinnedKey: string | null; parents: Map<string, string | null>; importKinds?: ReadonlyMap<string, unknown> } | null;
+  chiefOfStaff?: () => { pinnedKey: string | null; parents: Map<string, string | null>; importKinds?: ReadonlyMap<string, unknown>;
+    /** Chats in whose records no message of a person was found, each with the time those records were read to. */
+    noPersonFound?: ReadonlyMap<string, string> } | null;
   /** The projects of the Work page's records, read once per list; null when they cannot be read. */
   recordedProjects?: () => RecordedProjects | null;
   /** Complete cached placement/card/registry view; absence is unknown, never an empty tree. */
@@ -404,6 +416,12 @@ export interface MobileConversationRouteDeps {
   /** Explicit local topic registrations. A title, preview or peer cannot establish provenance. */
   attentionTopics?: () => { current: unknown; earlier: unknown };
   telegramAgentWork?: () => ((topicId: number, lastActivity: string | null) => boolean | 'partial-agent' | 'human') | null;
+  /** The topics in which this machine's whole message log shows a person; null while it is not read through. */
+  telegramHistoryScan?: () => TopicHistoryScan | null;
+  /** Topics a running session of this machine is bound to, and its own Lifeline topic; null when unreadable. */
+  telegramInUse?: () => ReadonlySet<number> | null;
+  /** Whether a topic has a fixed duty or a project in the registry; null when that could not be read. */
+  telegramFixedTopic?: () => ((topicId: number) => boolean) | null;
   telegramLeader?: () => boolean;
   telegramHuman?: (id: number) => boolean;
   telegramHumanHistory?: {
@@ -496,7 +514,8 @@ export function historyRow(m: BrowsedMessage, verify: (m: BrowsedMessage) => Ori
 }
 
 /** The existing flat-row producer, shared by the owner graph inventory. */
-export function localConversationListPage(deps: MobileConversationRouteDeps, limit: number, cursor: string | null, mapped?: Set<number>): {
+export function localConversationListPage(deps: MobileConversationRouteDeps, limit: number, cursor: string | null, mapped?: Set<number>,
+  dated?: (topicId: number, own: string | null) => string | null): {
   rows: ConversationListRow[]; more: boolean; slackOwnerUnset: boolean; partial: boolean;
 } {
   const svc = deps.service;
@@ -518,7 +537,7 @@ export function localConversationListPage(deps: MobileConversationRouteDeps, lim
         // reader records a missing preview as "no activity".
         if (topics.partial) partial = true;
         tgRows = topics
-          .map((t): ConversationListRow => ({ id: t.topicId, platform: 'telegram', title: t.topicName, lastActivity: t.lastActivity, lastPreview: t.lastPreview }))
+          .map((t): ConversationListRow => ({ id: t.topicId, platform: 'telegram', title: t.topicName, lastActivity: dated ? dated(t.topicId, t.lastActivity) : t.lastActivity, lastPreview: t.lastPreview }))
           .filter((r) => isAfterListCursor(r, c));
       } catch { partial = true; DegradationReporter.getInstance().report({feature:'Conversations.slack-inventory',primary:'Read local Slack inventory',fallback:'Return explicitly partial inventory',reason:'slack-inventory-unavailable',impact:'Some Slack conversations are unavailable',internalOnly:true}); }
     }
@@ -580,6 +599,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   const mutationRate = new Map<string, number[]>();
   const svc = deps.service;
   const peerListPages = new ConversationPeerPages<PeerListPage>();
+  const topicDates = new KnownTopicDates();
   /** What a reader reported as read here for topics another machine holds: its remembered count may be older. */
   const reportedRead = new Map<string, MessagePosition>();
   const creationProjection = deps.creationHierarchyProjection ?? (svc ? new AppCreationHierarchyProjection(svc.store, () => deps.creationHierarchySource?.()) : null);
@@ -741,7 +761,8 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
    * cursor has the same shape and order) and every Telegram topic, merged on ONE cursor so paging
    * never drops a row of either kind.
    */
-  const localListPage = (limit: number, cursor: string | null, mapped?: Set<number>) => localConversationListPage(deps, limit, cursor, mapped);
+  const localListPage = (limit: number, cursor: string | null, mapped?: Set<number>, dated?: Parameters<typeof localConversationListPage>[4]) =>
+    localConversationListPage(deps, limit, cursor, mapped, dated);
 
   /** Every local row strictly after a cursor (the pre-filter for `unreadBeyondPage`, §3.5): in-memory rows plus one app page. */
   const localRowsAfter = (cursor: string | null): ConversationListRow[] => {
@@ -843,8 +864,16 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const ownerRead = ownerMetadata(req) && (principalOf(req).kind !== 'token'
       || req.query.reader === undefined || req.query.reader === 'owner');
     const history = req.query.scope === 'pool' && ownerRead ? deps.telegramHumanHistory : undefined;
-    const mapped = history || (!cursor && ownerRead && deps.attentionTopics) ? new Set<number>() : undefined;
-    const local = localListPage(limit, cursor, mapped);
+    const inventory = new Set<number>();
+    const mapped = history || (!cursor && ownerRead && deps.attentionTopics) ? inventory : undefined;
+    // In a pool read this machine lists a chat at the newest date any machine gave for it.
+    const readAt = Date.now();
+    const poolRead = req.query.scope === 'pool' && !!deps.pool && devicePersonOf(req)?.role !== 'team';
+    const ownDates = new Map<number, string | null>();
+    const local = localListPage(limit, cursor, inventory, poolRead ? (id, own) => {
+      ownDates.set(id, own);
+      return topicDates.at(id, own, cursor !== null, readAt);
+    } : undefined);
     // Use only mapped, readable ids from this machine. Evidence is for local audit only.
     const attentionOut = () => {
       if (cursor || !mapped?.size || !deps.attentionTopics) return {};
@@ -886,7 +915,8 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       // App rows are counted here (every machine holds every app conversation); a Telegram row keeps
       // the count of the machine that listed it; a Slack row is always this machine's.
       if (keepPeerTelegram && r.platform === 'telegram' && r.machine && r.machine !== self) return r;
-      const f = unread.rowFields(reader, r);
+      // A date only another machine knows says nothing about the messages held here.
+      const f = unread.rowFields(reader, r.platform === 'telegram' && ownDates.has(Number(r.id)) ? { ...r, lastActivity: ownDates.get(Number(r.id)) ?? null } : r);
       return f ? { ...strip(r), ...unreadOut(f) } : strip(r);
     });
     const totals = (rows: ConversationListRow[], beyond: boolean): Record<string, unknown> => {
@@ -953,6 +983,51 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
           return r;
         }
       }));
+    };
+    // A person's line in this machine's own log is remembered on every owner read, whatever else can be read, so that it
+    // outlasts the shortening of the log.
+    let ownScan: TopicHistoryScan | null = null;
+    if (history) {
+      try {
+        ownScan = deps.telegramHistoryScan?.() ?? null;
+        const here = [...inventory].filter((id) => (ownScan?.humans.has(id) || deps.telegramHuman?.(id) === true) && deviceMayUse(deps.pairing, req, `telegram:${id}`));
+        if (here.length) history.remember(here.map((id) => ({ id, machine: self })));
+      } catch { ownScan = null; /* @silent-fallback-ok: without the scan nothing is folded. */ }
+    }
+    // Folding for display (quietAgentChats), decided anew on every page. Only the machine that receives the messages may
+    // say it, and every machine that answered must have read its own log through. One that gave no answer, or runs a
+    // version that does not know the question, is not waited for: a person's line it held before is remembered, and one
+    // it brings later counts at once.
+    // Said on every page: a page without a folded chat does not tell an app whether later ones may bring one.
+    const foldsQuietChats = !!history && deps.telegramLeader?.() === true;
+    const withQuiet = (rows: ConversationListRow[], peers: Pick<PeerReads<PeerListPage>, 'results' | 'failed'>,
+      localRows: ConversationListRow[], peerPages: Array<{ rows: ConversationListRow[] }>): ConversationListRow[] => {
+      const checked = cosView?.noPersonFound;
+      const scan = history ? ownScan : null;
+      if (!foldsQuietChats || !history || !scan || !checked?.size || !scope?.source?.complete) return rows;
+      if (peers.failed.some((p) => p.reason !== 'deadline' && p.reason !== 'unreachable')) return rows;
+      if (peers.results.some((p) => !p.history && !p.olderVersion)) return rows;
+      try {
+        const fixed = deps.telegramFixedTopic?.(), inUse = deps.telegramInUse?.();
+        if (!fixed || !inUse) return rows;
+        const pinReader = pinReaderOf(req), pins = pinReader ? listPinsOn()?.pinnedFor(pinReader.key) ?? [] : [];
+        const pinned = new Set(pins.map((p) => p.ref));
+        const unreadSomewhere = new Set([...localRows, ...peerPages.flatMap((p) => p.rows)].filter((r) => r.hasUnread === true).map(rowKey));
+        return rows.map((r) => {
+          const id = Number(r.id), key = rowKey(r), checkedAt = checked.get(key);
+          const last = r.platform === 'telegram' ? topicDates.newest(id, ownDates.get(id) ?? null) : null;
+          const seenAt = (atMsOf(r.lastActivity) ?? 0) > (atMsOf(last) ?? 0) ? r.lastActivity : last;
+          if (r.platform !== 'telegram' || !checkedAt || r.projectConversationKey || scope.source!.confirmedProjects.has(key)
+            || r.hasUnread === true || r.unreadMore || (r.unreadCount ?? 0) > 0 || unreadSomewhere.has(key) || pinned.has(key) || fixed(id)
+            || inUse.has(id) || scan.humans.has(id) || deps.telegramHuman?.(id) === true || history.has(id)
+            || peers.results.some((p) => p.history?.humans.has(id) || p.history?.inUse.has(id))
+            || !silentSince(checkedAt, seenAt, scan.from, readAt)) return r;
+          return { ...r, quietAgentChat: true as const };
+        });
+      } catch {
+        // @silent-fallback-ok: missing evidence never folds a conversation.
+        return rows;
+      }
     };
     let recorded: RecordedProjects | null = null;
     try { recorded = scope ? deps.recordedProjects?.() ?? null : null; } catch { /* @silent-fallback-ok: unreadable project records leave the confirmed projects, as before. */ }
@@ -1022,7 +1097,8 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       const m = mergeConversationPages([local], limit);
       const listed = withTree(withFields(visible(m.rows), false));
       const rows = await withWork(listed, !local.partial);
-      res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(listed), ...listPinsOut(listed, []), ...ownerNote, ...attentionOut(), ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
+      const asked = peerRead && isSignedPeerRead(req), scan = asked ? deps.telegramHistoryScan?.() : null, inUse = scan ? deps.telegramInUse?.() : null;
+      res.json({ ownerProjectionVersion: 1, ...(peerRead ? { telegramHistory: scan && inUse ? sendTopicHistory(scan, inUse, (id) => inventory.has(id) && deviceMayUse(deps.pairing, req, `telegram:${id}`)) : null } : {}), ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(listed), ...listPinsOut(listed, []), ...ownerNote, ...attentionOut(), ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
       return;
     }
     // Pool read (§4.8): every answering machine's own page after the same cursor, merged on the
@@ -1030,15 +1106,23 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const readerQ = reader ? `&reader=${encodeURIComponent(reader.key)}` : '';
     const q = `/mobile/conversations?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${readerQ}`;
     // Include even a late answer and a row beyond the merged page. Only record
-    // locally known topics this reader may independently open. Batch per response.
+    // topics known here that this reader may independently open. Batch per response.
     const observations: Array<{ id: number; machine: string }> = [];
     let poolReadFinished = false;
+    // Also a chat only another machine lists, once its records were read: it may fold here, so a person's line and a
+    // newer date must keep it.
+    const readThrough = (id: number): boolean => cosView?.noPersonFound?.has(`telegram:${id}`) === true;
+    const mayRemember = (id: number): boolean => (mapped?.has(id) || readThrough(id))
+      && deviceMayUse(deps.pairing, req, `telegram:${id}`);
     const take = (body: Record<string, unknown>, machineId: string): PeerListPage => {
       const raw = Array.isArray(body.conversations) ? body.conversations : null;
       const sanitized = (raw ?? []).slice(0, limit).map((r) => sanitizePeerConversation(r, machineId));
       const rows = sanitized.filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor)));
       const more = typeof body.nextCursor === 'string' && body.nextCursor.length > 0;
       const projected = body.ownerProjectionVersion === 1;
+      for (const r of rows) if (r.platform === 'telegram' && (inventory.has(Number(r.id)) || readThrough(Number(r.id)))) topicDates.learn(Number(r.id), r.lastActivity, machineId, Date.now());
+      const written = history ? readTopicHistory(body.telegramHistory) : null;
+      for (const id of written?.humans ?? []) if (mayRemember(id)) observations.push({ id, machine: machineId });
       // Keep this separate from sanitized rows, which may also be used for pins.
       const agentRows = new Map<string, string | null>();
       const seen = new Set<string>();
@@ -1046,7 +1130,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         if (!row) return;
         const key = rowKey(row);
         if (row.platform === 'telegram' && history && raw?.[index]?.agentWorkHuman === true
-          && mapped?.has(Number(row.id)) && deviceMayUse(deps.pairing, req, key)) {
+          && mayRemember(Number(row.id))) {
           observations.push({ id: Number(row.id), machine: machineId });
         }
         if (seen.has(key)) agentRows.delete(key);
@@ -1054,7 +1138,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         seen.add(key);
       });
       if (poolReadFinished && observations.length) history?.remember(observations.splice(0));
-      return { rows, more, agentRows, complete: projected && body.listCoverageComplete === true && raw !== null
+      return { rows, more, agentRows, history: written, olderVersion: body.telegramHistory === undefined, complete: projected && body.listCoverageComplete === true && raw !== null
         && raw.length === rows.length && (body.nextCursor === null || more),
       beyond: projected && body.unreadBeyondPage === true, projectionIncomplete: !projected && body.unreadBeyondPage === true };
     };
@@ -1063,6 +1147,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const peers: PeerReads<PeerListPage> = first ?? (deps.pool
       ? await fetchPeers(deps.pool, q, MAX_POOL_LIST_BYTES, take)
       : { results: [], failed: [], answered: new Set<string>(), allAnswered: true });
+    for (const p of [...peers.failed, ...(first?.waiting ?? [])]) topicDates.missing(p.machineId, Date.now());
     poolReadFinished = true;
     if (observations.length) history?.remember(observations.splice(0));
     const peerBeyond = peers.results.some((p) => p.beyond);
@@ -1092,7 +1177,14 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       rows: p.rows.filter(r => r.platform !== 'slack' && !deletedAppConversation(svc!, r.platform, String(r.id))),
     }));
     const localRows = withFields(local.rows.map((r) => ({ ...r, machine: self })), false);
-    const m = mergeConversationPages([{ rows: localRows, more: local.more }, ...peerPages], limit);
+    const merged = mergeConversationPages([{ rows: localRows, more: local.more }, ...peerPages], limit);
+    // The same chat at an older or missing date is a second copy: this machine lists it at its newest one. Taken out
+    // after the merge, so the cursor still advances over it.
+    const m = { ...merged, rows: merged.rows.filter((r) => {
+      if (r.platform !== 'telegram' || !ownDates.has(Number(r.id))) return true;
+      const listed = topicDates.at(Number(r.id), ownDates.get(Number(r.id)) ?? null, cursor !== null, Date.now());
+      return (atMsOf(r.lastActivity) ?? 0) >= (atMsOf(listed) ?? 0) || (cursor !== null && Math.abs(Date.now() - (atMsOf(listed) ?? 0)) < KnownTopicDates.SETTLED_MS);
+    }) };
     // A peer's app row is checked against THIS machine's copy of the conversation: one not
     // replicated here yet is not shown to an MSP phone (fail closed).
     const rows = withFields(visible(m.rows), true);
@@ -1106,8 +1198,8 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     // The URL resolver can omit registered computers that have no usable endpoint.
     const registeredComputersCovered = deps.pool?.listPoolMachines?.().every((p) => p.machineId === self || peers.answered.has(p.machineId)) ?? true;
     const listCoverageComplete = !local.partial && peers.allAnswered && registeredComputersCovered && peers.results.every((p) => p.complete);
-    const treeRows = await withWork(withTree(rows), listCoverageComplete && peers.answered.size === peers.results.length, peers.results);
-    res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, ...attentionOut(), pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    const treeRows = withQuiet(await withWork(withTree(rows), listCoverageComplete && peers.answered.size === peers.results.length, peers.results), peers, localRows, peerPages);
+    res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...(foldsQuietChats ? { foldsQuietChats: true } : {}), ...ownerNote, ...attentionOut(), pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });

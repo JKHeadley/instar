@@ -1,3 +1,4 @@
+import { createEvidenceReaders } from '../../src/core/MomentumEvidenceReaders.js';
 import { describe, it, expect } from 'vitest';
 import { MomentumWaitCheckService, type MomentumWaitCheckServiceDeps } from '../../src/core/MomentumWaitCheckService.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
@@ -205,5 +206,174 @@ describe('S12b S4: resource evidence with no typed reader never builds an unknow
       writeProbe: (r) => { written.push(r); return { outcome: 'emitted' }; },
     })).tick();
     expect(written.map((w) => w.body.sourceId)).toEqual(['resource:windows-pc']);
+  });
+});
+
+describe('ordinary session waits', () => {
+  const key = 'telegram:81', orderId = 'ord_' + 'b'.repeat(20);
+  function waiting(entries: MomentumUnionEntry[] = [], missingLoop = false) {
+    let epoch = 1, leader = true, complete = true, available = true, paused = false;
+    let closedAt = '2026-09-12T00:00:00Z';
+    let status = 'open', run = 'completed:failure', order = 'open', topic = 81, letter = false;
+    const lines: string[] = [], reads: string[] = [];
+    const service = new MomentumWaitCheckService(deps({
+      readUnion: () => ({ complete, entries }), holdsLease: () => leader, leaseEpoch: () => epoch,
+      isOwnerPaused: () => { if (missingLoop) throw Error('unavailable'); return paused; }, waitRepo: 'example/orchard',
+      deterministicReaders: {
+        pr: async id => {
+          reads.push(id);
+          if (status === 'same-head') {
+            const reader = createEvidenceReaders({
+              repo: 'example/orchard', now: Date.now, commitment: () => null, quotaAccount: () => null, localVerify: null,
+              gh: async args => ({ code: 0, stderr: '', stdout: JSON.stringify({
+                state: 'CLOSED', headRefOid: 'fixed', ...(args.at(-1)?.includes('closedAt') ? { closedAt } : {}),
+              }) }),
+            });
+            return reader.pr!(id);
+          }
+          if (status === 'lost') return { ok: false, reason: 'timeout' };
+          if (status === 'replaced') epoch++;
+          return { ok: true, fingerprint: status, state: status === 'replaced' ? 'merged' : status, terminal: status !== 'open' };
+        },
+        'ci-run': async () => ({ ok: true, fingerprint: run, state: run, terminal: true }),
+      },
+      smallModel: async () => { throw new Error('ordinary waits never ask'); },
+    }));
+    service.connectSessionWaits?.({
+      emit: (_, __, build) => {
+        const data = build({ physical: NOW, logical: entries.length, node: 'a' }, 'a');
+        if (data) entries.push({ data, origin: 'a' });
+        return !!data;
+      },
+      tell: async (_, __, line) => { if (available) lines.push(line); return available; },
+      order: async () => ({ block: { issuer: { conversationKey: 'telegram:' + topic }, createdAt: 'initial' },
+        view: { state: order, closingEvent: { eventId: letter ? 'letter:27' : 'manual' } } } as never),
+      commitment: () => ({ topicId: topic, status: 'verified', createdAt: 'initial' } as never),
+    });
+    return { service, entries, lines, reads, date: (at: string) => { closedAt = at; },
+      file: (kind: 'pr' | 'ci-run' | 'commitment' | 'order', id: string, owns = true) =>
+        service.sessionWaits?.register(key, { kind, id }, () => owns),
+      controls: (l: boolean, c: boolean, a: boolean, p = false) => { leader = l; complete = c; available = a; paused = p; },
+      change: (pr: string, ci = run) => { status = pr; run = ci; },
+      owner: (id: number) => { topic = id; },
+      close: (state: string, told: boolean) => { order = state; letter = told; },
+    };
+  }
+
+  it('reports an earlier merge without new reads and refuses without the pause check', async () => {
+    expect(await waiting([], true).file('pr', '18')).toBe(false);
+    const w = waiting();
+    await w.file('pr', '18');
+    w.change('merged');
+    await w.service.tick();
+    expect(await w.file('pr', '18')).toEqual({ written: false, already: 'merged' });
+    await w.service.tick();
+    expect(w.reads).toEqual(['18']);
+    expect(w.entries).toHaveLength(2);
+  });
+
+  it('reports a second closure at the same head after restart using its own event time', async () => {
+    let w = waiting();
+    await w.file('pr', '20');
+    w.change('same-head');
+    await w.service.tick();
+    expect(w.lines).toHaveLength(1);
+    expect(await w.file('pr', '20')).toEqual({ written: true, already: 'closed without merging' });
+    await w.service.tick();
+    expect(w.lines).toHaveLength(1);
+    w.change('open');
+    await w.service.tick();
+    w = waiting(w.entries);
+    w.change('same-head');
+    w.date('2026-09-13T00:00:00Z');
+    await w.service.tick();
+    await w.service.tick();
+    expect(w.lines).toEqual(['The result for pr 20 is closed without merging.']);
+  });
+
+  it('ends a repeated run wait after a day of unchanged evidence', async () => {
+    const w = waiting();
+    await w.file('ci-run', '21');
+    await w.service.tick();
+    await w.file('ci-run', '21');
+    await w.service.tick();
+    expect(w.lines).toHaveLength(1);
+    (w.entries.at(-1)!.data.body as { at: number }).at -= 86_400_001;
+    await w.service.tick();
+    await w.service.tick();
+    expect(w.lines).toHaveLength(2);
+    expect(w.lines[1]).toContain('no change');
+  });
+
+  it('deduplicates an ordinary wait and retries unknown, idle and offline passes until acceptance', async () => {
+    const w = waiting();
+    expect(await w.file('pr', '19')).toBe(true);
+    expect(await w.file('pr', '19')).toBe(true);
+    expect(w.entries).toHaveLength(1);
+    for (const state of ['lost', 'open', 'replaced']) {
+      w.change(state);
+      expect((await w.service.tick()).outcomes).toEqual([]);
+    }
+    w.change('merged');
+    w.controls(true, true, false);
+    await w.service.tick();
+    expect(w.lines).toHaveLength(0);
+    w.controls(true, true, true);
+    await w.service.tick();
+    await w.service.tick();
+    expect(w.lines).toEqual(['The result for pr 19 is merged.']);
+    expect(w.entries.map(e => e.data.recordType)).toEqual(['momentum-state', 'momentum-state']);
+  });
+
+  it('skips standby, partial reads and paused sessions and distinguishes closed from merged and a failed from a successful run', async () => {
+    const w = waiting();
+    expect(await w.file('pr', '20')).toBe(true);
+    await w.file('ci-run', '21');
+    w.change('closed');
+    w.controls(false, true, true);
+    await w.service.tick();
+    w.controls(true, false, true);
+    await w.service.tick();
+    w.controls(true, true, true, true);
+    await w.service.tick();
+    expect(w.reads).toEqual([]);
+    expect(w.lines).toEqual([]);
+    w.controls(true, true, true);
+    await w.service.tick();
+    expect(w.lines.join(' ')).toContain('closed without merging');
+    expect(w.lines.join(' ')).toContain('failure');
+    w.change('closed', 'completed:success');
+    await w.file('ci-run', '22');
+    await w.service.tick();
+    expect(w.lines.at(-1)).toContain('success');
+  });
+
+  it('refuses a foreign target or repository and rechecks the conversation before reporting', async () => {
+    const w = waiting();
+    expect(await w.file('pr', 'owner/repo#9')).toBe(false);
+    expect(await w.file('pr', '9', false)).toBe(false);
+    w.owner(82);
+    expect(await w.file('order', orderId)).toBe(false);
+    expect(await w.file('commitment', 'CMT-1')).toBe(false);
+    w.owner(81);
+    expect(await w.file('commitment', 'CMT-1')).toBe(true);
+    w.owner(82);
+    await w.service.tick();
+    expect(w.lines).toEqual([]);
+    w.owner(81);
+    await w.service.tick();
+    expect(w.lines[0]).toContain('verified');
+  });
+
+  it('closes silently on a letter and distinguishes a direct delivery from withdrawal', async () => {
+    for (const [state, told] of [['delivered', true], ['delivered', false], ['withdrawn', false]] as const) {
+      const w = waiting();
+      expect(await w.file('order', orderId)).toBe(true);
+      await w.service.tick();
+      w.close(state, told);
+      await w.service.tick();
+      expect(w.entries).toHaveLength(2);
+      expect(w.lines).toEqual(told ? [] : ['The result for order ' + orderId + ' is ' + state + '.']);
+    }
   });
 });

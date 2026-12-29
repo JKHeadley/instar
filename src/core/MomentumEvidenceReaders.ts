@@ -61,9 +61,9 @@ export function createEvidenceReaders(s: EvidenceReaderSeams): Partial<Record<De
       if (!PR_RE.test(ref)) return { ok: false, reason: 'bad-ref' };
       if (!s.gh) return { ok: false, reason: 'no-github-runner' };
       try {
-        const r = await withTimeout(s.gh(['pr', 'view', ref, '--repo', s.repo, '--json', 'state,mergedAt,headRefOid,commits']), timeout);
+        const r = await withTimeout(s.gh(['pr', 'view', ref, '--repo', s.repo, '--json', 'state,mergedAt,headRefOid,commits,closedAt']), timeout);
         if (r.code !== 0) return { ok: false, reason: 'gh-failed' };
-        const j = JSON.parse(r.stdout) as { state?: string; mergedAt?: string | null; headRefOid?: string; commits?: Array<{ oid?: string; committedDate?: unknown; authors?: Array<{ login?: unknown; email?: unknown }> }> };
+        const j = JSON.parse(r.stdout) as { state?: string; mergedAt?: string | null; closedAt?: string | null; headRefOid?: string; commits?: Array<{ oid?: string; committedDate?: unknown; authors?: Array<{ login?: unknown; email?: unknown }> }> };
         const state = String(j.state ?? '');
         if (!['OPEN', 'CLOSED', 'MERGED'].includes(state)) return { ok: false, reason: 'unknown-state' };
         // The head commit's author (§6: progress is a push by the project's own identity, not churn on a shared PR).
@@ -75,7 +75,8 @@ export function createEvidenceReaders(s: EvidenceReaderSeams): Partial<Record<De
         const headAuthor = login ? login.replace(/[^A-Za-z0-9_.\[\]-]/g, '').slice(0, 60) : email ? email.toLowerCase().slice(0, 254) : '';
         // s10 §7.2: the event time of the current state (the merge for a merged PR, else the head commit's committed time).
         const evt = state === 'MERGED' && typeof j.mergedAt === 'string' ? Date.parse(j.mergedAt) : typeof head?.committedDate === 'string' ? Date.parse(head.committedDate) : NaN;
-        return { ok: true, state: state.toLowerCase(), fingerprint: `${state}:${j.headRefOid ?? ''}`, terminal: state !== 'OPEN', headAuthor, ...(Number.isFinite(evt) ? { eventAt: evt } : {}) };
+        return { ok: true, state: state.toLowerCase(), fingerprint: `${state}:${j.headRefOid ?? ''}`, terminal: state !== 'OPEN', headAuthor,
+          ...(state === 'CLOSED' && typeof j.closedAt === 'string' && Number.isFinite(Date.parse(j.closedAt)) ? { closedAt: j.closedAt } : {}), ...(Number.isFinite(evt) ? { eventAt: evt } : {}) };
       } catch (e) {
         return { ok: false, reason: (e as Error).message === 'timeout' ? 'timeout' : 'unparseable' };
       }

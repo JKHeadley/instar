@@ -393,7 +393,14 @@ export class MessageRouter implements IMessageRouter {
     const created = Date.parse(m.createdAt);
     const ttlMs = (m.ttlMinutes ?? DEFAULT_TTL[m.type] ?? 30) * 60_000;
     const rawAge = typeof envelope.transport.age === 'number' ? envelope.transport.age : null;
-    if (rawAge !== null && rawAge > ttlMs) return { outcome: 'refused', code: 'expired' };
+    if (rawAge !== null && rawAge > ttlMs) {
+      if (m.from.session === 'session-waits' && m.type === 'handoff') {
+        const receipt = await this.store.waitReceipt(m.id);
+        if (receipt === 'known') return { outcome: 'duplicate' };
+        if (receipt === 'missing') return { outcome: 'refused', code: 'wait-expired-unseen' };
+      }
+      return { outcome: 'refused', code: 'expired' };
+    }
     // An archived id (delivered, or relayed with a signed ack, then expired) is a duplicate too:
     // archiving must never let a late resend of the same id be delivered a second time.
     if (await this.store.exists(m.id) || (await this.store.isDeadLettered?.(m.id)) || (await this.store.isArchived?.(m.id))) return { outcome: 'duplicate' };
@@ -521,6 +528,54 @@ export class MessageRouter implements IMessageRouter {
     this.summarySentinel = sentinel;
   }
 
+  // Only this internal sender supplies an identity. HTTP options never choose a message id.
+  private readonly waitIds = new WeakMap<SendMessageOptions, string>();
+  private readonly waitSends = new Map<string, Promise<boolean | 'uncertain'>>();
+  async sendWaitResult(to: { session: string; machineId: string }, wait: string, result: string): Promise<boolean | 'uncertain'> {
+    const id = crypto.createHash('sha256').update(JSON.stringify(['session-wait', wait, result])).digest('hex');
+    const active = this.waitSends.get(id);
+    if (active) return active;
+    const send = async (): Promise<boolean | 'uncertain'> => {
+      let candidate = id;
+      for (let attempt = 1; ; attempt++) {
+        const prior = await this.getMessage(candidate);
+        if (!prior || prior.delivery.phase === 'sent') break;
+        if (prior.delivery.phase !== 'failed') return ['received', 'queued', 'delivered', 'read'].includes(prior.delivery.phase);
+        // Only retry a proven local refusal before typing. Uncertain delivery stays
+        // in the router's evidence and must never type a second time.
+        if (prior.delivery.typingStartedAt || prior.delivery.failureReason?.startsWith('outcome unknown')) return 'uncertain';
+        const peer = prior.message.to.machine;
+        if (peer !== 'local' && peer !== this.config.localMachine) {
+          const refusal = 'refused on ' + peer + ': ';
+          if (prior.delivery.failureReason === refusal + 'expired' ||
+              prior.delivery.failureReason?.startsWith(refusal + 'outcome unknown')) return 'uncertain';
+          if (!prior.delivery.failureReason?.startsWith(refusal) &&
+              peer === to.machineId && prior.message.to.session === to.session) {
+            // Replay an uncertain envelope only at its original address. If the
+            // conversation moved, use the next attempt at the new live binding.
+            if (!this.relayQueue) return false;
+            const reply = await this.relayQueue.onePass(prior);
+            if (reply.kind === 'received') return true;
+            // An older receiver refuses expired replays before looking up the ID.
+            // Its refusal does not disprove delivery. Preserve that uncertainty.
+            if (reply.kind === 'refused' && reply.code === 'expired') return 'uncertain';
+            if (reply.kind !== 'refused') return false;
+          }
+        }
+        candidate = crypto.createHash('sha256').update(id + '/' + attempt).digest('hex');
+      }
+      const options: SendMessageOptions = { awaited: true, report: true };
+      this.waitIds.set(options, candidate);
+      const agent = this.config.localAgent;
+      const sent = await this.send(this.forceLocalSender({ agent, machine: 'local', session: 'session-waits' }),
+        { agent, session: to.session, machine: to.machineId }, 'handoff', 'medium', 'A recorded wait ended', result, options);
+      return ['received', 'queued', 'delivered', 'read'].includes(sent.phase) && sent.delivered !== false;
+    };
+    const pending = send();
+    this.waitSends.set(id, pending);
+    try { return await pending; } finally { this.waitSends.delete(id); }
+  }
+
   async send(
     from: AgentMessage['from'], to: AgentMessage['to'], type: MessageType,
     priority: MessagePriority, subject: string, body: string, options?: SendMessageOptions,
@@ -633,7 +688,10 @@ export class MessageRouter implements IMessageRouter {
       }
       }
     }
-    const messageId = crypto.randomUUID();
+    const waitId = options && this.waitIds.get(options);
+    // No envelope left this machine. Let the next wait pass retry the same id after the peer returns.
+    if (generationUnavailable && waitId) return { messageId: waitId, phase: 'failed', delivered: false };
+    const messageId = waitId ?? crypto.randomUUID();
     const now = new Date().toISOString();
     const ttlMinutes = options?.ttlMinutes ?? DEFAULT_TTL[type];
 

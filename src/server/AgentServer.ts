@@ -8894,13 +8894,13 @@ export class AgentServer {
           const loop = options.chiefOfStaffLoop!;
           const t = this.state.get<number>('chief-of-staff-topic');
           const parents = new Map<string, string | null>();
-          const importKinds = new Map<string, unknown>();
+          const importKinds = new Map<string, unknown>(), noPersonFound = new Map<string, string>();
           for (const [k, n] of loop.tree()) {
             parents.set(k, n.parentConversationKey);
-            const kind = (n as { importKind?: unknown }).importKind;
-            if (kind !== undefined) importKinds.set(k, kind);
+            if (n.importKind !== undefined) importKinds.set(k, n.importKind);
+            if (n.noPersonFound) noPersonFound.set(k, n.noPersonFound.checkedAt);
           }
-          return { pinnedKey: typeof t === 'number' && t > 1 ? `telegram:${t}` : null, parents, importKinds };
+          return { pinnedKey: typeof t === 'number' && t > 1 ? `telegram:${t}` : null, parents, importKinds, noPersonFound };
         } : undefined,
         // The projects the Work page takes from the project records, paused ones too, for the row's project.
         recordedProjects: () => {
@@ -8914,16 +8914,27 @@ export class AgentServer {
           current: this.state.get<number>('agent-attention-topic'),
           earlier: this.state.get<unknown>('agent-attention-history'),
         }) : undefined,
-        // Check system topics and the Work registry once per list, never per preview.
         telegramLeader: () => this.mobilePairing?.holdsLease() === true,
         telegramHumanHistory: options.telegram?.humanTopicHistory,
         telegramHuman: (id) => options.telegram?.topicHasHuman?.(id) === true,
-        telegramAgentWork: options.telegram ? () => {
+        telegramHistoryScan: () => options.telegram?.topicHistoryScan?.() ?? null,
+        // The chats a session here works in now, and this machine's own Lifeline chat; null when that cannot be read.
+        telegramInUse: options.telegram ? () => {
+          const tg = options.telegram!, lifeline = tg.getLifelineTopicId?.();
           try {
-            const tg = options.telegram!;
+            const sessions = this.state.listSessions({ status: 'running' }); // the record alone: no question to tmux per list
+            const used = runningTopicIds(sessions, name => tg.getTopicForSession?.(name));
+            for (const s of sessions) if (s.telegramTopicId !== undefined) used.add(s.telegramTopicId);
+            if (lifeline !== undefined) used.add(lifeline);
+            return used;
+          } catch { return null; } // @silent-fallback-ok: without the list nothing is folded.
+        } : undefined,
+        // Topics with a fixed duty and the projects of the Work registry are never agent work. Read once per list.
+        telegramFixedTopic: options.telegram ? () => {
+          try {
             const chief = this.state.get<number>('chief-of-staff-topic');
             const reserved = new Set([chief, this.state.get<number>('agent-attention-topic'),
-              this.state.get<number>('agent-updates-topic'), tg.getLifelineTopicId?.()]);
+              this.state.get<number>('agent-updates-topic'), options.telegram!.getLifelineTopicId?.()]);
             const earlier = this.state.get<unknown>('agent-attention-history');
             if (earlier != null && !Array.isArray(earlier)) return null;
             if (Array.isArray(earlier)) for (const item of earlier) {
@@ -8933,13 +8944,18 @@ export class AgentServer {
             const registry = readRegistryTopics({ tracker: options.initiativeTracker ?? null,
               topicName: () => null, otherMachine: () => false,
               chiefOfStaffTopicId: typeof chief === 'number' ? chief : null, closedProjects: () => new Map() });
-            if (registry.couldNotCheck.length || typeof tg.topicWorkEvidence !== 'function') return null;
+            if (registry.couldNotCheck.length) return null;
             const projects = new Set(registry.topics.map(row => row.conversationKey));
-            return (id, at) => id > 1 && !reserved.has(id) && !projects.has(`telegram:${id}`) && tg.topicWorkEvidence(id, at);
+            return (id) => reserved.has(id) || projects.has(`telegram:${id}`);
           } catch {
-            // @silent-fallback-ok: an unavailable exclusion list keeps all Telegram chats visible.
+            // @silent-fallback-ok: an unavailable list keeps all Telegram chats visible.
             return null;
           }
+        } : undefined,
+        telegramAgentWork: options.telegram ? () => {
+          const tg = options.telegram!;
+          const fixed = typeof tg.topicWorkEvidence === 'function' ? conversationFlatDeps.telegramFixedTopic!() : null;
+          return fixed && ((id, at) => id > 1 && !fixed(id) && tg.topicWorkEvidence(id, at));
         } : undefined,
         telegramTopics: options.telegram ? () => {
           const mappings = options.telegram!.getAllTopicMappings();

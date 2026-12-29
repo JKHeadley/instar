@@ -1,0 +1,291 @@
+{
+  "ts": "2026-12-29T14:15:09.878Z",
+  "slug": "group-folded-chats-session-waits",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 26,
+  "loc": 672,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChatPlacements.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/MomentumEvidenceReaders.ts",
+      "src/core/MomentumWaitCheck.ts",
+      "src/core/MomentumWaitCheckService.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionWaits.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/poolRouteGet.ts",
+      "src/core/types.ts",
+      "src/data/awareness/chat-placements.md",
+      "src/data/awareness/project-momentum.md",
+      "src/data/awareness/quiet-agent-chats.md",
+      "src/data/feature-ladders.json",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/MessageStore.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/chatPlacementServer.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/projectMomentumRuntime.ts",
+      "src/server/projectMomentumWriteRoutes.ts",
+      "src/server/quietAgentChats.ts",
+      "src/server/routes.ts",
+      "src/threadline/localRouteTrust.ts"
+    ],
+    "addedLines": 564,
+    "deletedLines": 108
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "42895871f92f0009c137155c686876c03db62b6fe6f56f14573543ba32300967",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One sign for a chat, one kept wait in the existing pass, and one count that refuses nothing.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T14-14-42-195Z-group-folded-chats-session-waits-88bf800f.json",
+      "hash": "d4155c1a86e76b62936661821bede9ee33670de5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-folded-chats-session-waits.md",
+      "hash": "2c3275b9110f364a3c4bfce746033811b1fe7979",
+      "stagedHash": "2c3275b9110f364a3c4bfce746033811b1fe7979"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 163
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChatPlacements.ts",
+        "added": 28,
+        "deleted": 20,
+        "baseBlob": "ee3fcb5a6c9d29051657cae0e4b2416e6cb9bb34",
+        "stagedBlob": "b1d318268f61e6c719877e4e7f993152f5981ef7"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 15,
+        "deleted": 31,
+        "baseBlob": "6b4306bcc3e2b1ba7e0539d4d7f70b0d160cdcfd",
+        "stagedBlob": "3e4a497dfddbc977b603deee6bfa9d43eea5dcd0"
+      },
+      {
+        "path": "src/core/MomentumEvidenceReaders.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "98474541001d835c8d4dc66f61f6e55056bc4312",
+        "stagedBlob": "19658aaa09ae2acea350ff31f9c39968dda93c51"
+      },
+      {
+        "path": "src/core/MomentumWaitCheck.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a0d986e9ce0cdd9890f8ef186f7a94d01eea8ec5",
+        "stagedBlob": "98929daa2748eed8605e82c13c9dec4bce9cda2a"
+      },
+      {
+        "path": "src/core/MomentumWaitCheckService.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "e4eaed3e799a911a45db5feab44ae17a07ec7868",
+        "stagedBlob": "4a2057cf6bc128d36b457356731d03404f0b01c0"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "4079424463c977cfd3886b276df760dc5c4a0d4d",
+        "stagedBlob": "501eb032cd3e64aa4c7e0464be48dd018b805a91"
+      },
+      {
+        "path": "src/core/SessionWaits.ts",
+        "added": 130,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ab5b1c5a339b7df39e9cc11ef40e1a59e2db3b23"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "f24b090a8914bc9cb0e544aa067bc60f2a6c1d5b",
+        "stagedBlob": "a54761c875546ea51bac30f58f951e988c95390e"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "c3576a4b1ed3e08bc2433f76ca6b5dac6b432156",
+        "stagedBlob": "811440f6654cbc00ee323216cf0ba023fabdf791"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "0478d81917b5068230ebb93f316221805355a8b4",
+        "stagedBlob": "cbcbff2a23aba7fb4ee99b8e3f6159bc57735632"
+      },
+      {
+        "path": "src/data/awareness/chat-placements.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4035ac6f985d22230c50e761f2b9f39213d0f8d3",
+        "stagedBlob": "c9d74e1c4c386a51eb67535ec6ef4e4980c5e17b"
+      },
+      {
+        "path": "src/data/awareness/project-momentum.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "d8d55030754d2a795b87944844ffa875fb543ba1",
+        "stagedBlob": "c86f473d45d911fcc726be283dd20c355a4f07c7"
+      },
+      {
+        "path": "src/data/awareness/quiet-agent-chats.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5433eb9a3b9c19c243fd50c21cdc41e7426d4875"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "42a8c60c43fbce89c4d1dc60f734ac14cae1ba8e",
+        "stagedBlob": "196a377f2c46353375cad833dabb9462d79e7ba3"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 60,
+        "deleted": 2,
+        "baseBlob": "ed9e9bd7f0cba995c190434073cf9938c8550914",
+        "stagedBlob": "a717e366f2387b1a6ed26af7fda3517ff7941631"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "83331ec9013e5a28e91e9feeedeae1646a793712",
+        "stagedBlob": "3991f8df8a2a108af2af537629936c0cbbb1c482"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "92a3e04f7cd9f336c1b2a74c94b0aca3f2ff4096",
+        "stagedBlob": "241a126724523b542385bc3cb4a5fb9c5384512f"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "90c0a13c5fac93829c06fa428bd86df5af520dce",
+        "stagedBlob": "2c02b0cc84c205b63f2159455e18b2709d74eec0"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 27,
+        "deleted": 11,
+        "baseBlob": "4ed5609ab353352db18b70ab7fae693f6deaef12",
+        "stagedBlob": "8736b6ca9dcaed63d4eeba40bd13e9ec8e2198ec"
+      },
+      {
+        "path": "src/server/chatPlacementServer.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "dc69163f89a872a679a0d948d98b95ccb31e98b0",
+        "stagedBlob": "abf7a0c20d7c7618edd6b9bac622735219d45131"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 108,
+        "deleted": 16,
+        "baseBlob": "f66cb7b456c78a0efa127927f7221ee8387e19ca",
+        "stagedBlob": "e42c370635ae55b5f15dd30884e8e0dce0f420b2"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "82e004567ca1b250c76df3f02f7c003b970b1fbf",
+        "stagedBlob": "cf202b9e9d141e1ea4824b283522eb1b7afa8e53"
+      },
+      {
+        "path": "src/server/projectMomentumWriteRoutes.ts",
+        "added": 22,
+        "deleted": 1,
+        "baseBlob": "9a82e9b9099d28beb1fd1f53ff0aee3da450801a",
+        "stagedBlob": "5dd114c2cc20c20ff6468b20c2d9c0eff28f7044"
+      },
+      {
+        "path": "src/server/quietAgentChats.ts",
+        "added": 74,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7858249b6d901ff815685859a9a32b3c49c25980"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "505bc6d1869b9362ba7096b75c58767b081e84e0",
+        "stagedBlob": "e27dccd2972d41951ac614a5e424bbdb11fcebc5"
+      },
+      {
+        "path": "src/threadline/localRouteTrust.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "a9cf83d1c9d7ebe39bfa8eb7c165cd34bcbdc19b",
+        "stagedBlob": "49a8a616064278faf090ed0857cf175977be37ec"
+      }
+    ]
+  }
+}
