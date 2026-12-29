@@ -421,6 +421,44 @@ describe('NativeModuleHealer', () => {
     });
 
     it.each([
+      ["another agent's copy, whose server runs under another Node", { starter: 'other', node: 'another' }, 0],
+      ["another agent's copy, before the starter is known", { starter: null, node: 'another' }, 0],
+      ["another agent's copy, the same Node", { starter: 'other', node: 'mine' }, 1],
+      ["another agent's copy without a Node of its own", { starter: 'other', node: null }, 1],
+      ['the own copy, whatever the own Node link names', { starter: 'owner', node: 'another' }, 1],
+      ['a shared installation', { starter: 'other', node: 'another', folder: 'lib' }, 1],
+    ] as const)('%s: rebuilt only where no other server can lose it', (_name, given: { starter: string | null; node: string | null; folder?: string }, runs) => {
+      NativeModuleHealer.resetForTesting();
+      const agents = fs.mkdtempSync(path.join(tmpDir, 'agents-'));
+      const at = (...parts: string[]) => path.join(agents, ...parts);
+      for (const agent of ['owner', 'other']) fs.mkdirSync(at(agent, 'bin'), { recursive: true });
+      fs.mkdirSync(at('owner', given.folder ?? 'shadow-install'));
+      fs.symlinkSync(at('owner'), at('link')); // links are followed to the real folder
+      fs.writeFileSync(at('another-node'), '');
+      if (given.node) fs.symlinkSync(given.node === 'mine' ? process.execPath : at('another-node'), at('owner', 'bin', 'node'));
+      if (given.starter) NativeModuleHealer.configure({ stateDir: at(given.starter) });
+      const prefix = vi.spyOn(NativeModuleHealer as any, 'findBetterSqlite3InstallPrefix').mockReturnValue(at('link', given.folder ?? 'shadow-install'));
+      const npm = vi.spyOn(NativeModuleHealer as any, 'findNpmPath').mockReturnValue('/usr/bin/npm');
+      const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const spawnSpy = vi.spyOn(child_process, 'spawnSync')
+        .mockReturnValue({ status: 0, stdout: '', stderr: '', signal: null, pid: 0, output: [] } as any);
+      try {
+        expect(NativeModuleHealer.healBetterSqlite3Sync('Test')).toBe(runs === 1);
+        expect(spawnSpy).toHaveBeenCalledTimes(runs);
+        if (runs === 0) expect(said.mock.calls.flat().join()).toContain(path.join(fs.realpathSync(at('owner')), 'bin', 'node'));
+      } finally {
+        for (const spy of [prefix, npm, said, spawnSpy]) spy.mockRestore();
+      }
+    });
+
+    it('the server says which agent is starting before it opens a database', () => {
+      const server = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
+      const told = server.indexOf('NativeModuleHealer.configure({ stateDir: config.stateDir })');
+      expect(told).toBeGreaterThan(0);
+      expect(told).toBeLessThan(server.indexOf('new TopicMemory('));
+    });
+
+    it.each([
       ['no package.json (a folder of shared modules)', null, 'rebuild'],
       ['a package.json that does not account for it', { dependencies: { vitest: '^2.0.0' } }, 'rebuild'],
       ['a package.json naming instar, which brings it (shadow install)', { dependencies: { instar: '1.3.0' } }, 'install'],

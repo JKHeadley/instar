@@ -114,7 +114,7 @@ class NativeModuleHealerImpl {
   private stateDir: string | null = null;
   private listeners: Set<HealEventListener> = new Set();
 
-  /** Configure where heal events are persisted. Optional. */
+  /** Configure where heal events are persisted, and which agent is running. Optional. */
   configure(opts: { stateDir?: string | null }): void {
     if (opts.stateDir) this.stateDir = opts.stateDir;
   }
@@ -399,6 +399,15 @@ class NativeModuleHealerImpl {
     }
     event.installPrefix = installPrefix;
 
+    const strangers = this.belongsToAnotherAgent(installPrefix);
+    if (strangers) {
+      event.errorTail = strangers;
+      console.error(`[${component}] NativeModuleHealer: ${strangers}`);
+      this.logHealEvent(event);
+      this.lastResult = event;
+      return false;
+    }
+
     const npmPath = this.findNpmPath();
     if (!npmPath) {
       event.errorTail = 'npm not found on PATH';
@@ -513,6 +522,26 @@ class NativeModuleHealerImpl {
         : ['rebuild', 'better-sqlite3', '--prefix', installPrefix],
       ['rebuild', '--build-from-source', '--ignore-scripts', 'better-sqlite3', '--prefix', installPrefix],
     ];
+  }
+
+  /**
+   * Null, or why this folder must not be rebuilt here. `<state folder>/shadow-install` is one agent's
+   * private copy of the program, and its server runs under `<state folder>/bin/node`. A rebuild by
+   * somebody else under another Node would leave that server a module it cannot load. A shared or
+   * global installation and a source checkout belong to nobody in particular: repaired as ever.
+   */
+  private belongsToAnotherAgent(installPrefix: string): string | null {
+    const real = (file: string): string | null => {
+      try { return fs.realpathSync(file); } catch { return null; /* @silent-fallback-ok: a path that is not there is an answer */ }
+    };
+    const program = real(installPrefix) ?? installPrefix;
+    if (path.basename(program) !== 'shadow-install') return null;
+    const owner = path.dirname(program);
+    if (this.stateDir && real(this.stateDir) === owner) return null;
+    const ownersNode = path.join(owner, 'bin', process.platform === 'win32' ? 'node.exe' : 'node');
+    const theirs = real(ownersNode);
+    if (!theirs || theirs === real(process.execPath)) return null;
+    return `this program belongs to the agent in ${owner} and is not rebuilt for Node ${process.version}; start it with ${ownersNode}`;
   }
 
   /**
@@ -742,6 +771,14 @@ class NativeModuleHealerImpl {
       };
     }
     event.installPrefix = installPrefix;
+
+    const strangers = this.belongsToAnotherAgent(installPrefix);
+    if (strangers) {
+      event.errorTail = strangers;
+      this.logHealEvent(event);
+      this.lastResult = event;
+      return { outcome: 'failure', details: { reason: strangers, attemptId: ctx.attemptId } };
+    }
 
     const npmPath = this.findNpmPath();
     if (!npmPath) {

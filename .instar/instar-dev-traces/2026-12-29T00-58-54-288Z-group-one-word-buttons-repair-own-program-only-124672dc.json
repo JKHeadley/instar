@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-one-word-buttons-repair-own-program-only",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T00:58:54.288Z",
+  "artifactPath": "upgrades/side-effects/group-one-word-buttons-repair-own-program-only.md",
+  "artifactSha256": "3dec3c76b0dfbf7399fc9ca5a7cf260ca3e498bb0c62bbc1cdd5219671245221",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/memory/NativeModuleHealer.ts",
+    "src/messaging/answerButtons.ts",
+    "tests/e2e/answer-buttons-alive.test.ts",
+    "tests/unit/NativeModuleHealer.test.ts",
+    "tests/unit/answer-buttons.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more branch in one function, and one question before a repair that exists.",
+  "eli16Path": "upgrades/side-effects/one-word-buttons-repair-own-program-only.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-word-buttons-repair-own-program-only.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "41f0bd8d2b37e4286694912fff051fd995ab7837dcb2f4c7f9ac0d2134cb33e9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T00:58:54.709Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

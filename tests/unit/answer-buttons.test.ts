@@ -18,6 +18,8 @@ describe('answers named by the "What I need from you" section', () => {
     ['Reply "yes lamp" to order it now.\nReply "no lamp" to wait for spring.', ['yes lamp', 'no lamp']],
     ['Move the shelf? Reply "yes" and I do it at noon.', ['yes', 'no']],
     ['Pay up to $5 more? Reply "yes" and Robin can order it.', ['yes', 'no']],
+    ['Carry the box out and reply "carried".', ['carried', 'Not now']],
+    ['If you can, carry the box out and reply "carried". I look at it at once.', ['carried', 'Not now']],
   ])('%s', (section, answers) => { expect(answersFromSection(ask(section))).toEqual(answers); });
 
   it.each([
@@ -31,7 +33,20 @@ describe('answers named by the "What I need from you" section', () => {
     'Reply "yes" to go ahead, or tell me what to change.',
     'Reply "10:30" to take it, or reply with another time today.',
     'Reply "yes, Mill Lane" if the address is right. Otherwise, tell me the street.',
-    'Carry the box out and reply "carried".',
+    'Nothing is needed. Reply "closed" and I check the gauge.',
+    'Fill in the form. If the link has expired, reply "expired".',
+    'Carry the box out and reply "carried". When it is too heavy, say so.',
+    'Pick a colour and reply "blue".',
+    'Reply "wait" and I hold the order.',
+    'Do not reply "paid" yet.',
+    'Reply "small" for example.',
+    'Reply "carried" plus the size.',
+    'Reply "Kim says yes" when Kim has seen the paint.',
+    '- Reply "photo" once the paint is dry.\n- Still open: the shelf.',
+    'Do not restart the pump.',
+    'Tap Accept on the page.',
+    'Plug the lamp in and restart the pump.',
+    'Sign in and accept the new terms.',
     'Plug the lamp in when you can.',
     'Nothing right now.',
   ])('no buttons: %s', (section) => { expect(answersFromSection(ask(section))).toBeNull(); });
