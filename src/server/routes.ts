@@ -5,6 +5,7 @@ import { hostname } from 'node:os';
 import { isOwnReminder, isReminderCreate, noteReminder, reminderToPause } from '../core/trustJourney/ownReminders.js';
 import { digestOf, parseTaskStepRequest, publishSignedOnce, signerOf } from '../core/trustJourney/taskStep.js';
 import { tappedCard } from '../messaging/settledCard.js';
+import { dropAnswerHead } from '../core/JudgmentProvenanceLog.js';
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.js';
@@ -3040,6 +3041,8 @@ export function pickRedactedProvenanceFields(row: Record<string, unknown>): Reco
   for (const k of REDACTED_PROVENANCE_FIELDS) {
     if (k in row) out[k] = row[k];
   }
+  // A machine with an older version still sends the first characters of a model's answer.
+  dropAnswerHead(out);
   return out;
 }
 

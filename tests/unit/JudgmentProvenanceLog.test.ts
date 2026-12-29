@@ -112,6 +112,53 @@ describe('redaction (write-time scrub; machine-local full context)', () => {
   });
 });
 
+describe('the first characters of an answer stay on this machine', () => {
+  it.each(['stop-check', 'messaging-tone-gate'])('%s: the local row keeps them, the served one does not', async (decisionPoint) => {
+    const log = makeLog();
+    log.recordDecision(decisionInput({ decisionPoint, context: { size: 7, rawResponseHead: '{"pass":true} the violet kettle', callerRef: 'c-1' } }));
+    const [served] = await log.readRedacted();
+    expect(JSON.parse(served.contextRedacted!)).toEqual({ size: 7, callerRef: 'c-1' });
+    expect(readDayRows()[0].contextFull).toEqual({ size: 7, rawResponseHead: '{"pass":true} the violet kettle', callerRef: 'c-1' });
+    expect(readDayRows()[0].contextRedacted).not.toContain('kettle');
+  });
+
+  it('an older row is cleaned when it is read, whole or cut inside the answer, and its file stays as it is', async () => {
+    const said = 'a "violet" kettle \\ on\nthe shelf';
+    const whole = [{ rawResponseHead: said }, { rawResponseHead: said, size: 7 }, { size: 7, rawResponseHead: said }, { size: 7, rawResponseHead: said, callerRef: 'c-1' }];
+    const only = JSON.stringify({ size: 7, rawResponseHead: said });
+    const cut = Array.from({ length: said.length }, (_, n) => only.slice(0, only.indexOf('"a ') + 2 + n));
+    const mention = JSON.stringify({ note: 'the key "rawResponseHead":"x" is only named here' });
+    const texts = [...whole.map((c) => JSON.stringify(c)), mention, ...cut];
+    const file = path.join(tmpDir, `${TODAY}.jsonl`);
+    const stored = texts.map((contextRedacted, n) => JSON.stringify({ id: `jp-${n}`, ts: new Date(T0 + n).toISOString(), kind: 'decision', contextRedacted })).join('\n') + '\n';
+    fs.writeFileSync(file, stored);
+    const served = (await makeLog().readRedacted()).map((r) => r.contextRedacted!).reverse();
+    expect(served.slice(0, 5)).toEqual(['{}', '{"size":7}', '{"size":7}', '{"size":7,"callerRef":"c-1"}', mention]);
+    expect(new Set(served.slice(5))).toEqual(new Set(['{"size":7']));
+    expect(fs.readFileSync(file, 'utf-8')).toBe(stored);
+  });
+
+  it('a served context that is no text is left out', async () => {
+    fs.writeFileSync(path.join(tmpDir, `${TODAY}.jsonl`), JSON.stringify({ id: 'jp-1', ts: new Date(T0).toISOString(), kind: 'decision', contextRedacted: { rawResponseHead: 'the violet kettle' } }) + '\n');
+    expect(await makeLog().readRedacted()).toEqual([{ id: 'jp-1', ts: new Date(T0).toISOString(), kind: 'decision' }]);
+  });
+
+  it('the count of verdicts reads the local answer, also when the served text was cut, and the old place in older rows', async () => {
+    const file = path.resolve('scripts/evaluation/tone_gate_verdict.mjs');
+    const mod = await import(/* @vite-ignore */ file).catch(() => null) as { verdictFromRow(row: unknown): unknown } | null;
+    expect(mod).not.toBeNull();
+    const log = makeLog();
+    log.recordDecision(decisionInput({ decisionPoint: 'messaging-tone-gate', context: { note: 'kettle '.repeat(400), rawResponseHead: '{"pass":true,"rule":""}' } }));
+    await log.flush();
+    const row = readDayRows()[0];
+    expect(() => JSON.parse(row.contextRedacted!)).toThrow();
+    expect(mod!.verdictFromRow(row)).toEqual({ verdict: 'PASS', rule: '' });
+    const older = { contextRedacted: JSON.stringify({ rawResponseHead: '{"pass":false,"rule":"B2_KETTLE"}' }) };
+    expect(mod!.verdictFromRow(older)).toEqual({ verdict: 'BLOCK', rule: 'B2_KETTLE' });
+    expect(mod!.verdictFromRow({ contextRedacted: '{"rawResponseHead":"{' })).toEqual({ verdict: 'unreadable' });
+  });
+});
+
 describe('ACT-896 deferral-pattern internal projection', () => {
   it('reads content-free observations from canonical tone provenance only', async () => {
     const log = makeLog();

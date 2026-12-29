@@ -46,6 +46,24 @@ describe('checkIntake floors', () => {
   });
 });
 
+describe('a message that came with an attachment', () => {
+  const ANSWER = 'I opened it: the kettle leaks at the handle.';
+  const input = { text: '[photo]', context: [], omitted: 0, candidates: [], nowIso: new Date(NOW).toISOString(), timeZone: 'UTC' };
+
+  it('shows our answer apart from the message, and only then', () => {
+    expect(intakePrompt({ ...input, answers: [ANSWER] })).toContain(`<<<ANSWER\nagent: ${ANSWER}\n>>>ANSWER`);
+    expect(intakePrompt(input)).not.toMatch(/ANSWER|attachment|understood/);
+  });
+
+  it('needs no words of the person, keeps only pieces that stand in our answer, and never takes one for a quote', () => {
+    const ask = (over: object) => ({ asks: [{ kind: 'new-request', quotes: [], understood: ['the kettle leaks', 'the roof is gone'], ...over }] });
+    const r = checkIntake(ask({}), '[photo]', new Set(), NOW, [], [ANSWER]);
+    expect(r.ok && [r.asks[0].quotes, r.asks[0].understood]).toEqual([[], ['the kettle leaks']]);
+    expect(checkIntake(ask({ quotes: ['the kettle leaks'] }), '[photo]', new Set(), NOW, [], [ANSWER])).toEqual({ ok: false, reason: 'quote-not-substring' });
+    expect(checkIntake(ask({}), '[photo]', new Set(), NOW)).toEqual({ ok: false, reason: 'no-quote' });
+  });
+});
+
 describe('checkCapture floors', () => {
   const reply = 'I will ship the Devices fix tomorrow morning. Done: the label is renamed.';
   it('keeps exact-quote promises against candidates; a promise without stated time carries no due time', () => {

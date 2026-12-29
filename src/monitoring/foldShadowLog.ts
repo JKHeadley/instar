@@ -8,13 +8,19 @@
  * log is append-only with one rotated segment (the DeltaShadowLog pattern):
  * 0700 directory, 0600 files, under the never-served layer root. Rows carry
  * counts, grades, costs and reasons; never the conversation's words.
+ *
+ * Beside it, `fold-answers.jsonl` holds what a person needs to check a grade: the
+ * question, its reference, the answer and the grader's reason. That IS private
+ * conversation text: scrubbed, owner-only, never served and never backed up
+ * (NEVER_BACKUP_PATH_SEGMENTS).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { contextLayersRoot } from './clearSeedPointer.js';
+import { boundedEnds } from '../core/boundedInput.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { PROBE_TYPES } from './foldProbe.js';
-import { FINAL_GRADES } from './foldGrade.js';
+import { FINAL_GRADES, GRADE_BASES, GRADER_VERSION, REFERENCE_CHARS, joinReferences } from './foldGrade.js';
 
 export const FOLD_SHADOW_LOG_MAX_BYTES = 2 * 1024 * 1024;
 /** §16 Phase 2 exit: the shadow-fold count the rung review needs. */
@@ -41,8 +47,12 @@ export interface ShadowFoldRow {
   grades?: { retained: number; retrievable: number; lost: number; ungraded: number; lostRate: number | null; wouldBe: string; protectedLost: boolean } | null;
   /** Each audit of the note, in order: its verdict and the kinds of defect it named. */
   audits?: Array<{ verdict: 'accept' | 'send-back'; kinds: string[] }>;
-  /** Each graded question: did the item stand in the packet, and did the answerer look something up? Tells a gap in the packet from a wrong answer. */
-  questions?: Array<{ type: string; grade: string; present: boolean; lookup: boolean }>;
+  /** Each graded question: its grade, what the grade could be checked against (foldGrade GradeBasis), and whether the answerer looked something up. */
+  questions?: Array<{ type: string; grade: string; basis?: string; lookup: boolean }>;
+  /** The way of grading (foldGrade GRADER_VERSION); absent on rows of the first one. */
+  grader?: number;
+  /** The model the provider says graded this fold, `more-than-one` or `unknown`. */
+  gradedBy?: string;
   /** Wall-clock per step, ms. */
   durations?: Record<string, number>;
   /** Model calls per component (FoldAudit, FoldProbe) and answerer turns. */
@@ -81,23 +91,60 @@ export function codesOnly(row: Omit<ShadowFoldRow, 't'>): Omit<ShadowFoldRow, 't
     ...row, reason,
     ...(row.handoff ? { handoff: { ...row.handoff, deficiencies: codes(row.handoff.deficiencies) } } : {}),
     ...(row.audits ? { audits: row.audits.map((a) => ({ verdict: a.verdict === 'accept' ? 'accept' as const : 'send-back' as const, kinds: codes(a.kinds) })) } : {}),
-    ...(row.questions ? { questions: row.questions.map((q) => ({ type: word(q.type, PROBE_TYPES), grade: word(q.grade, FINAL_GRADES), present: q.present === true, lookup: q.lookup === true })) } : {}),
+    ...(row.questions ? { questions: row.questions.map((q) => ({ type: word(q.type, PROBE_TYPES), grade: word(q.grade, FINAL_GRADES), ...(q.basis === undefined ? {} : { basis: word(q.basis, GRADE_BASES) }), lookup: q.lookup === true })) } : {}),
+    ...(row.gradedBy === undefined ? {} : { gradedBy: isCode(row.gradedBy) || row.gradedBy === 'unknown' ? row.gradedBy : 'redacted' }),
     ...(row.packet ? { packet: { ...row.packet, problems: codes(row.packet.problems) } } : {}),
   };
 }
 
-export function appendShadowFold(stateDir: string, row: Omit<ShadowFoldRow, 't'>, maxBytes = FOLD_SHADOW_LOG_MAX_BYTES): void {
+function appendOwnerOnly(stateDir: string, file: string, rotated: string, lines: string, maxBytes: number): void {
   const dir = foldShadowLogDir(stateDir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
-  const file = logFile(stateDir);
   try {
     if (fs.statSync(file).size > maxBytes) {
-      SafeFsExecutor.safeRmSync(rotatedFile(stateDir), { force: true, operation: 'src/monitoring/foldShadowLog.ts:rotate' });
-      fs.renameSync(file, rotatedFile(stateDir));
+      SafeFsExecutor.safeRmSync(rotated, { force: true, operation: 'src/monitoring/foldShadowLog.ts:rotate' });
+      fs.renameSync(file, rotated);
     }
   } catch { /* @silent-fallback-ok — no log yet: nothing to rotate */ }
-  fs.appendFileSync(file, `${JSON.stringify({ t: 'shadow-fold', ...codesOnly(row) })}\n`, { mode: 0o600 });
+  fs.appendFileSync(file, lines, { mode: 0o600 });
+}
+
+export function appendShadowFold(stateDir: string, row: Omit<ShadowFoldRow, 't'>, maxBytes = FOLD_SHADOW_LOG_MAX_BYTES): void {
+  appendOwnerOnly(stateDir, logFile(stateDir), rotatedFile(stateDir), `${JSON.stringify({ t: 'shadow-fold', ...codesOnly(row) })}\n`, maxBytes);
+}
+
+/** One graded answer with what it was judged by. Private conversation text. */
+export interface FoldAnswerRow {
+  at: number; topicKey: string; foldId: string; questionId: string;
+  type: string; source: string; basis: string;
+  question: string; item: string; reference: string; expected: string; answer: string; lookups: string[];
+  modelGrade: string; rules: string[]; grade: string; expectedMore: boolean; reason: string;
+}
+
+/** A row as the runner hands it over: the reference entries still whole, so each is filtered before any cut. */
+export type FoldAnswerInput = Omit<FoldAnswerRow, 'reference'> & { references: readonly string[] };
+
+/** Each text as kept; the reference is kept as the grader was shown it (REFERENCE_CHARS). */
+const ANSWER_FIELD_CHARS = 4_000;
+/** basis: 16 questions of at most 44,000 kept characters are 704 kB; one part holds ten such runs, the number a verdict needs. */
+export const FOLD_ANSWERS_MAX_BYTES = 8 * 1024 * 1024;
+/** The names are in NEVER_BACKUP_PATH_SEGMENTS (BackupManager): rename them there too. */
+export const foldAnswersFile = (stateDir: string): string => path.join(foldShadowLogDir(stateDir), 'fold-answers.jsonl');
+
+/**
+ * `scrub` runs on the whole text BEFORE it is cut: a secret cut in half no longer has the shape the
+ * filter knows. A text the filter fails on is left out, never kept raw; the grade stays.
+ */
+export function appendFoldAnswers(stateDir: string, rows: readonly FoldAnswerInput[], scrub: (text: string) => string, maxBytes = FOLD_ANSWERS_MAX_BYTES): void {
+  if (rows.length === 0) return;
+  const orLeftOut = (cut: () => string): string => {
+    try { return cut(); } catch { return '[left out: the filter failed]'; } // @silent-fallback-ok — said in the row itself
+  };
+  const keep = (t: string) => orLeftOut(() => boundedEnds(scrub(t), ANSWER_FIELD_CHARS));
+  const lines = rows.map(({ references, ...r }) => `${JSON.stringify({ ...r, question: keep(r.question), item: keep(r.item), reference: orLeftOut(() => boundedEnds(joinReferences(references.map(scrub)), REFERENCE_CHARS)), expected: keep(r.expected), answer: keep(r.answer), lookups: r.lookups.map(keep), reason: keep(r.reason) })}\n`).join('');
+  const file = foldAnswersFile(stateDir);
+  appendOwnerOnly(stateDir, file, `${file}.1`, lines, maxBytes);
 }
 
 /** Every row in the rotated and current segments, oldest first (torn lines skipped). */
@@ -120,40 +167,58 @@ export interface ShadowFoldSummary {
   byOutcome: Record<ShadowFoldOutcome, number>;
   /** Reasons a fold did not complete, counted (skipped, declined, aborted). */
   reasons: Record<string, number>;
-  /** Over graded folds: the would-be lost rate pooled across questions. */
+  /** The folds the rates below are read from: graded the present way (GRADER_VERSION) and by the model that graded the newest of them. */
+  counted: { grader: number; gradedBy: string | null; folds: number; answers: number; ungraded: number };
+  /** Over the counted folds: the would-be lost rate pooled across questions; null when more than 5 % of the answers have no grade. */
   lostRate: number | null;
-  /** Graded folds whose would-be outcome was a rollback. */
+  /** The same over the questions that had original words at hand (not: that those words settled the grade), with its own 5 % bound. */
+  lostRateRaw: number | null;
+  /** Counted folds whose would-be outcome was a rollback. */
   wouldRollBack: number;
   protectedLost: number;
   medianDurationMs: number | null;
   byEngine: Record<string, number>;
 }
 
+/** Above this share of answers without a grade there is no rate: the missing ones may be the lost ones. */
+const MAX_UNGRADED_SHARE = 0.05;
+
 export function summarizeShadowFolds(rows: readonly ShadowFoldRow[]): ShadowFoldSummary {
   const byOutcome: Record<ShadowFoldOutcome, number> = { graded: 0, skipped: 0, declined: 0, aborted: 0 };
   const reasons: Record<string, number> = {};
   const byEngine: Record<string, number> = {};
-  let lost = 0; let graded = 0; let wouldRollBack = 0; let protectedLost = 0;
+  // A model change behind the same tier name is a new way of grading too: never pooled.
+  // A run that names no single model stays in: dropping it would drop its losses.
+  const named = (r: ShadowFoldRow) => (r.gradedBy && r.gradedBy !== 'unknown' && r.gradedBy !== 'more-than-one' ? r.gradedBy : null);
+  const newest = rows.filter((r) => r.outcome === 'graded' && r.grader === GRADER_VERSION && named(r)).at(-1);
+  const counted = { grader: GRADER_VERSION, gradedBy: newest?.gradedBy ?? null, folds: 0, answers: 0, ungraded: 0 };
+  let lost = 0; let rawLost = 0; let rawAnswers = 0; let rawUngraded = 0; let wouldRollBack = 0; let protectedLost = 0;
   const durations: number[] = [];
   for (const r of rows) {
     byOutcome[r.outcome] = (byOutcome[r.outcome] ?? 0) + 1;
     if (r.outcome !== 'graded') { const k = r.reason ?? 'unknown'; reasons[k] = (reasons[k] ?? 0) + 1; continue; }
     byEngine[r.engine] = (byEngine[r.engine] ?? 0) + 1;
-    if (r.grades) {
+    if (r.grades && r.grader === GRADER_VERSION && (named(r) ?? counted.gradedBy) === counted.gradedBy) {
+      counted.folds++;
+      counted.ungraded += r.grades.ungraded;
+      counted.answers += r.grades.retained + r.grades.retrievable + r.grades.lost + r.grades.ungraded;
       lost += r.grades.lost;
-      graded += r.grades.retained + r.grades.retrievable + r.grades.lost;
+      for (const q of r.questions ?? []) if (q.basis === 'raw') { rawAnswers++; if (q.grade === 'lost') rawLost++; else if (q.grade === 'ungraded') rawUngraded++; }
       if (r.grades.wouldBe === 'rollback') wouldRollBack++;
       if (r.grades.protectedLost) protectedLost++;
     }
-    const total = r.durations ? Object.values(r.durations).reduce((a, b) => a + b, 0) : null;
+    const total = r.durations ? r.durations.total ?? Object.values(r.durations).reduce((a, b) => a + b, 0) : null;
     if (total !== null) durations.push(total);
   }
   durations.sort((a, b) => a - b);
+  const rate = (n: number, answers: number, ungraded: number) => (answers > ungraded && ungraded <= answers * MAX_UNGRADED_SHARE ? +(n / (answers - ungraded)).toFixed(4) : null);
   return {
     graded: byOutcome.graded,
     exit: { needed: PHASE2_EXIT_FOLDS, reached: byOutcome.graded >= PHASE2_EXIT_FOLDS },
     byOutcome, reasons,
-    lostRate: graded > 0 ? +(lost / graded).toFixed(4) : null,
+    counted,
+    lostRate: rate(lost, counted.answers, counted.ungraded),
+    lostRateRaw: rate(rawLost, rawAnswers, rawUngraded),
     wouldRollBack, protectedLost,
     medianDurationMs: durations.length ? durations[Math.floor(durations.length / 2)] : null,
     byEngine,

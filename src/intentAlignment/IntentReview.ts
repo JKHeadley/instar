@@ -11,7 +11,7 @@
  */
 import crypto from 'node:crypto';
 import type { IntentStore } from './IntentStore.js';
-import { oldRequests, wordsWithOurs, type IntentIntake } from './IntentIntake.js';
+import { oldRequests, wordsWithOurs, type AskWords, type IntentIntake } from './IntentIntake.js';
 import { IntentReads, prNumbersIn, SURFACE_IDS, SURFACE_ALLOWLIST, type SurfaceId } from './IntentReads.js';
 import {
   statePrompt, checkState, canClose, rankPrompt, checkRank, mergePrompt, checkMerge, parseJsonObject, similarity, withoutTheirWords, REASON_WITHHELD,
@@ -198,7 +198,8 @@ export class IntentReview {
     const dayFloor = new Date(now - 86_400_000).toISOString();
     const soft = fold.receipts.filter((r) => r.status === 'judged' && !r.rejudged && r.at >= dayFloor && r.asks.some((a) => a.kind === 'conversation' || a.kind === 'standing-rule' || a.kind === 'answer-or-approval' || a.kind === 'withdrawal' || a.kind === 'confirmed-done'));
     soft.sort((a, b) => (a.role === b.role ? (a.conversationKey < b.conversationKey ? -1 : 1) : a.role === 'owner' ? -1 : 1));
-    for (const rc of soft) await this.s.intake.classify(rc.sourceKey, true);
+    // One that still lacks its picture has a verdict from its words: judged again, it keeps that one beside the new one.
+    for (const rc of soft) await this.s.intake.classify(rc.sourceKey, true, rc.attachment === 'unread');
     await this.s.intake.queue.drain();
     fold = this.s.store.fold();
     // 3. merge cross-chat repeats (nearest neighbour, never all pairs; in doubt, new).
@@ -241,8 +242,10 @@ export class IntentReview {
     const { rows, fresh } = this.s.commitments();
     const byRequest = new Map<string, CommitmentView[]>();
     const bySource = new Map<string, string[]>();
+    const byKey = new Map(fold.receipts.map((rc) => [rc.sourceKey, rc]));
     for (const rc of fold.receipts) {
-      const ids = rc.asks.map((a) => a.requestId ?? a.targetId).filter((x): x is string => !!x).map((id) => fold.aliases.get(id) ?? id);
+      // A picture that belongs to another message stands for the requests of that message.
+      const ids = (byKey.get(rc.partOf ?? '') ?? rc).asks.map((a) => a.requestId ?? a.targetId).filter((x): x is string => !!x).map((id) => fold.aliases.get(id) ?? id);
       if (!ids.length) continue;
       bySource.set(`${rc.conversationKey}\u0000${rc.nativeId}`, ids);
       // Source aliases (a channel row mirroring an app event) join too.
@@ -281,7 +284,7 @@ export class IntentReview {
       const rc = fold.receipts.find((r) => r.sourceKey === src.sourceKey); if (!rc) continue;
       const key = this.s.keys.get(rc.sourceKey);
       const ask = rc.asks.find((a) => (a.requestId ?? a.targetId) && [req.id, ...req.aliases].includes((a.requestId ?? a.targetId)!));
-      const v = key && ask?.sealed ? unseal<{ quotes: string[]; proposed?: string[] }>(key, ask.sealed) : null;
+      const v = key && ask?.sealed ? unseal<AskWords>(key, ask.sealed) : null;
       if (v?.quotes) quotes.push(...wordsWithOurs(v));
     }
     const replies: string[] = [];
@@ -328,6 +331,8 @@ export class IntentReview {
     const prev = fold.receipts.length ? this.prevState(req.id) : null;
     if (req.standingRule && req.state !== 'withdrawn') return; // ends only by his later words
     const commits = link.byRequest.get(req.id) ?? [];
+    // The message a commitment was made for was judged again: the commitment went with it.
+    const moved = !!req.link.commitment && !commits.length && [...link.byRequest.values()].some((l) => l.some((c) => `${c.originMachineId}/${c.id}`.slice(0, 300) === req.link.commitment));
     const words = this.wordsOf(req, fold);
     // Movement reads.
     const reads: ReadResult[] = [];
@@ -335,7 +340,7 @@ export class IntentReview {
     const prStates = await this.s.reads.prStates([...prs]);
     for (const pr of prStates.values()) reads.push({ readId: `pr${pr.number}`, kind: 'movement', measured: pr.state !== 'unknown', summary: `PR ${pr.number} ${pr.state}${pr.title ? `: ${pr.title}` : ''}` });
     for (const c of commits) reads.push({ readId: `cmt-${c.id}`.slice(0, 100), kind: 'movement', measured: true, summary: `commitment ${c.id} is ${c.status}` });
-    const cardId = commits.find((c) => c.cardId)?.cardId ?? req.link.card ?? null;
+    const cardId = commits.find((c) => c.cardId)?.cardId ?? (moved ? null : req.link.card) ?? null;
     if (cardId) { const cs = this.s.cardState(cardId); reads.push({ readId: `card-${cardId}`.slice(0, 100), kind: 'movement', measured: cs !== null, summary: `card ${cardId} is ${cs ?? 'unreadable'}` }); }
     // Outcome reads.
     for (const pr of prStates.values()) if (pr.state === 'merged') reads.push(await this.s.reads.released(pr));
@@ -461,7 +466,7 @@ export class IntentReview {
     const ownerSession = this.ownerSessionFor(req, cardId);
     const rec: StateRecord = {
       t: 'state', requestId: req.id, state, evidence, checkedAt: new Date(now).toISOString(), lastOutcomeChangeAt, outcomeHash, inputHash,
-      link: { project: project?.key ?? prev?.link.project ?? picked, card: cardId, commitment: commits[0] ? `${commits[0].originMachineId}/${commits[0].id}`.slice(0, 300) : (prev?.link.commitment ?? null) },
+      link: { project: project?.key ?? prev?.link.project ?? picked, card: cardId, commitment: commits[0] ? `${commits[0].originMachineId}/${commits[0].id}`.slice(0, 300) : (moved ? null : prev?.link.commitment ?? null) },
       ownerSession, expectedAt, rank: prev?.rank ?? null, rankReason: reason ? reason.slice(0, 400) : (prev?.rankReason ?? null), fallback, challengeHoldHash,
       waits: prev?.waits ?? null,
     };

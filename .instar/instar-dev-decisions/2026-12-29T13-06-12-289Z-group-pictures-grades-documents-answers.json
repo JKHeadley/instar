@@ -1,0 +1,296 @@
+{
+  "ts": "2026-12-29T13:06:12.289Z",
+  "slug": "group-pictures-grades-documents-answers",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 27,
+  "loc": 933,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/context-model.js",
+      "scripts/evaluation/tone_gate_replay_counts.mjs",
+      "scripts/evaluation/tone_gate_verdict.mjs",
+      "src/core/AppRecordSignatures.ts",
+      "src/core/BackupManager.ts",
+      "src/core/JudgmentProvenanceLog.ts",
+      "src/data/awareness/instar-documents.md",
+      "src/data/awareness/user-intent-alignment.md",
+      "src/documents/chain.ts",
+      "src/documents/formerOrigin.ts",
+      "src/documents/store.ts",
+      "src/documents/sync.ts",
+      "src/intentAlignment/IntentCatchUp.ts",
+      "src/intentAlignment/IntentIntake.ts",
+      "src/intentAlignment/IntentJudges.ts",
+      "src/intentAlignment/IntentRecords.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/intentAlignment/types.ts",
+      "src/monitoring/foldGrade.ts",
+      "src/monitoring/foldProbe.ts",
+      "src/monitoring/foldShadowLog.ts",
+      "src/monitoring/foldShadowRunner.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/intentAlignmentRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 825,
+    "deletedLines": 108
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6b8a087a7bdc16db328f8e33566ac9e9ce72bc985b2c97d50b4132d6d46d6694",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One wait for an answer that is written anyway, one stronger grader with its evidence kept, two signed statements about a finished range of entries, and one field less in a shortened record.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T13-05-48-202Z-group-pictures-grades-documents-answers-561a696a.json",
+      "hash": "9e55110d44a27ee1022f036e9297d3e65eb0494c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-pictures-grades-documents-answers.md",
+      "hash": "dde35abd84cbc5074fb5fd45cccc99201bad0f06",
+      "stagedHash": "dde35abd84cbc5074fb5fd45cccc99201bad0f06"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 144
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 591
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 799
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/context-model.js",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "9dc99c8c14bdd960dd887cacdfbbb040feeb660f",
+        "stagedBlob": "1d9c96b9e99bff2c4897757fde71cd3442416a32"
+      },
+      {
+        "path": "scripts/evaluation/tone_gate_replay_counts.mjs",
+        "added": 1,
+        "deleted": 15,
+        "baseBlob": "a828c69a50ee7864ca6db3cfc7606023b069ac54",
+        "stagedBlob": "1105bd2fc014b6f3bf69224ad71e4179d0fe71ef"
+      },
+      {
+        "path": "scripts/evaluation/tone_gate_verdict.mjs",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "30b44b25c260818ab59ff6fbd421c208f5ca44c9"
+      },
+      {
+        "path": "src/core/AppRecordSignatures.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "0a03298d45fe45fa02833cf32199d1d90deee47d",
+        "stagedBlob": "c5c028fd2614a443059e789e705f5dd157805966"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "79d7cd867fd787addc5fcad0e8765643b31598cb",
+        "stagedBlob": "45fc250f67fd76faa7ba7c653c18eb0fdf85993d"
+      },
+      {
+        "path": "src/core/JudgmentProvenanceLog.ts",
+        "added": 17,
+        "deleted": 2,
+        "baseBlob": "549267f4e2d9d80b7b7445f9829c1d23c68dc6e7",
+        "stagedBlob": "2703fcad6d3ef319c35225240f5d28caed62ae88"
+      },
+      {
+        "path": "src/data/awareness/instar-documents.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a63a28c4a0cef88a2a73234ee4628cfaeee7d19a",
+        "stagedBlob": "e935fec7c7bb2132adcee1b0183b994493e50659"
+      },
+      {
+        "path": "src/data/awareness/user-intent-alignment.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "6099aec61e283e5066a911b297777a0816960227",
+        "stagedBlob": "b2d09867a1a862ace09cb2c60461cb53d4ae208c"
+      },
+      {
+        "path": "src/documents/chain.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "26ee136fd7c33f40d44f03c3132d3f489106528a",
+        "stagedBlob": "5571ca5edd23f9d78b487d5aedd27da7bd9e130e"
+      },
+      {
+        "path": "src/documents/formerOrigin.ts",
+        "added": 135,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2d88a9611a9be62f528b78c4c6005690cd9bd950"
+      },
+      {
+        "path": "src/documents/store.ts",
+        "added": 95,
+        "deleted": 2,
+        "baseBlob": "d4c72a8887c940debcb27505638169d23af1b0fd",
+        "stagedBlob": "f8ae143702a11bb96267345576ba0a468c7a99bb"
+      },
+      {
+        "path": "src/documents/sync.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "b3be871a7953fad9e7bd372fcf8591acff050606",
+        "stagedBlob": "99771dd395bd129e31e2ff97226a4d6e3b9f0586"
+      },
+      {
+        "path": "src/intentAlignment/IntentCatchUp.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "722071e7ff7f5bf5be2081d901c39d0ca82957ed",
+        "stagedBlob": "95dfff51fa676ddcfd2389afa4987c1c7426565e"
+      },
+      {
+        "path": "src/intentAlignment/IntentIntake.ts",
+        "added": 257,
+        "deleted": 24,
+        "baseBlob": "5617d33803ac1e96c3ffdb17703483b4ae8b5fd9",
+        "stagedBlob": "786cdb05522134d4c3f87800b2584eac2a541f2d"
+      },
+      {
+        "path": "src/intentAlignment/IntentJudges.ts",
+        "added": 27,
+        "deleted": 5,
+        "baseBlob": "56f4737307242fa532d03be1d0fd3703f661f2d2",
+        "stagedBlob": "9359c9fd3c09a98685f0255ddda0d5c0c18c4866"
+      },
+      {
+        "path": "src/intentAlignment/IntentRecords.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "a02db5b02b7bf2811a4dc01a0a5c80c53675eab7",
+        "stagedBlob": "e112ee375d9ee711cd3c75a52d10b9d92a45605b"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 11,
+        "deleted": 6,
+        "baseBlob": "e5bf15cce80d52cf43fb82d877bb47384a9e73e5",
+        "stagedBlob": "66e8aaf3a1d900fa43734fe846ad602111f7980f"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5e8dc19bbb0d5aebb3a7cea913e4207a6cbf6102",
+        "stagedBlob": "d3a9561351202371e05541b77d474cc6f28e73a2"
+      },
+      {
+        "path": "src/intentAlignment/types.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "1e52e94bc8be1112578b65c2ae4537b25ff8a868",
+        "stagedBlob": "e84db6691be28ff13ddb97d24df352cadf14d2e6"
+      },
+      {
+        "path": "src/monitoring/foldGrade.ts",
+        "added": 62,
+        "deleted": 18,
+        "baseBlob": "87d476bf0b351560a5bbec846df4119b9c0ec8bf",
+        "stagedBlob": "fd845ba5c99c0637369bca043c49154a97d5dcd7"
+      },
+      {
+        "path": "src/monitoring/foldProbe.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "8a856aea1ba519b3cad919e85259c395a2cbd1ab",
+        "stagedBlob": "b6d64c4b0ea55e2ddd6fca136b3f32fc5e8a1658"
+      },
+      {
+        "path": "src/monitoring/foldShadowLog.ts",
+        "added": 81,
+        "deleted": 16,
+        "baseBlob": "0631a7879bd8137b27fbe21c38f4c3db319122f1",
+        "stagedBlob": "f98fd133b8bb3a4d985490f1141b7b2ec2c3cd9c"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunner.ts",
+        "added": 19,
+        "deleted": 5,
+        "baseBlob": "5acc6e37699ba6a6b354faa9ecc6a2d1acb1cc82",
+        "stagedBlob": "0630c6c2f51bb9e3c359ecd3082808d564a31ad1"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "4ed5609ab353352db18b70ab7fae693f6deaef12",
+        "stagedBlob": "1b1888cbcb42380eb14cae510b630992633adb40"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "121fa7ddf8043a7f68ec49702714ea58a3583c4b",
+        "stagedBlob": "a6b95c1f798b8076c5d98caf5e1f823b302fc149"
+      },
+      {
+        "path": "src/server/intentAlignmentRoutes.ts",
+        "added": 22,
+        "deleted": 3,
+        "baseBlob": "914c670edf24ae5d6b20a39b107ca7da1fbd1014",
+        "stagedBlob": "b1e2ae50d11544438b7debb943f5c913bcbc25af"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "505bc6d1869b9362ba7096b75c58767b081e84e0",
+        "stagedBlob": "d5b5a9041493dc1c256d87c5f10e2af217492c3d"
+      }
+    ]
+  }
+}

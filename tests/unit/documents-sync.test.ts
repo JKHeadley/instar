@@ -7,6 +7,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { generateSigningKeyPair, sign as edSign } from '../../src/core/MachineIdentity.js';
 import { signerKeyHashOf, type MachineKeyLookup, type MachineSigner } from '../../src/core/AppRecordSignatures.js';
 import { DocumentStore } from '../../src/documents/store.js';
+import { signRow } from '../../src/documents/chain.js';
+import type { FormerStatement } from '../../src/documents/formerOrigin.js';
 import { DocumentService, type Caller } from '../../src/documents/service.js';
 import { DocumentPuller, applySyncPage, buildSyncPage, recheckInTurns } from '../../src/documents/sync.js';
 import type { TeamView } from '../../src/documents/access.js';
@@ -243,5 +245,207 @@ describe('a first fetch of many documents', () => {
     await Promise.all(pages.map((p) => applySyncPage(B.store, p)));
     expect(whole(B.svc, docs)).toBe(80);
     expect(whole(B.open().svc, docs)).toBe(80);
+  });
+});
+
+describe('rows of a machine identity that is on no list any more', () => {
+  const some = (svc: DocumentService, n: number) => Array.from({ length: n }, (_, i) => {
+    const md = `# Note ${i}\n\nMade-up line ${i}.\n`;
+    return { id: svc.create(bearer, { title: `Note ${i}`, markdown: md, primary: OWN }).id, md };
+  });
+  /** `old` wrote documents and is gone; A and B took them in at the time; `late` joins now and has no key for them. */
+  async function gone(n = 3) {
+    const pems = new Map<string, string>();
+    const listed = new Set<string>();
+    const revoked = new Set<string>();
+    const standing = (id: string) => (listed.has(id) ? 'active' as const : revoked.has(id) ? 'other' as const : 'missing' as const);
+    const make = (id: string, noKeyFor: string[] = [], agent = 'orchard') => {
+      const kp = generateSigningKeyPair(); pems.set(id, kp.publicKey);
+      const signer: MachineSigner = { machineId: () => id, signerKeyHash: () => signerKeyHashOf(kp.publicKey), sign: (p) => ({ machineId: id, signerKeyHash: signerKeyHashOf(kp.publicKey), sig: edSign(p, kp.privateKey) }) };
+      const keyLookup: MachineKeyLookup = (who, hash) => (!noKeyFor.includes(who) && pems.has(who) && signerKeyHashOf(pems.get(who)!) === hash ? { status: 'ok', publicKeyPem: pems.get(who)! } : { status: 'unknown' });
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), `docformer-${id}-`)); tmp.push(dir);
+      const open = () => { const store = new DocumentStore(dir, { signer, keyLookup, standing: () => 'ok', machines: { agent, standing } }); return { store, svc: new DocumentService(store, team) }; };
+      return { ...open(), open, dir, id, signed: (row: DocRow) => { const { machineSig: _old, ...rest } = row; return signRow(rest as never, signer); } };
+    };
+    const old = make('old'); const A = make('A'); const B = make('B');
+    const docs = some(old.svc, n);
+    const page = (from: { store: DocumentStore }, have: Record<string, number> = {}, max?: number) => JSON.parse(JSON.stringify(buildSyncPage(from.store, have, max))) as ReturnType<typeof buildSyncPage>;
+    for (const m of [A, B]) { listed.add(m.id); await applySyncPage(m.store, page(old)); }
+    listed.add('late');
+    const late = make('late', ['old']);
+    const whole = (m: { svc: DocumentService }) => docs.filter(({ id, md }) => { try { return m.svc.read(id, bearer).markdown === md; } catch { return false; } }).length;
+    const pull = (m: { store: DocumentStore }, from: Array<{ store: DocumentStore; id: string }>, max?: number) =>
+      new DocumentPuller(() => m.store, () => from.map((f) => ({ machineId: f.id, fetchPage: async (have) => page(f, have, max) }))).tick();
+    return { old, A, B, late, docs, page, whole, pull, listed, revoked, make };
+  }
+
+  type Gone = Awaited<ReturnType<typeof gone>>;
+
+  it('a computer that joins later reads them once two machines say the same, also after a restart and page by page', async () => {
+    const { A, B, late, whole, pull } = await gone(6);
+    await pull(late, [A]);
+    expect([whole(late), late.store.health().pending > 0]).toEqual([0, true]); // one word is not enough
+    await pull(late, [A, B], 6_000);
+    expect([whole(late), late.store.health().pending]).toEqual([6, 0]);
+    expect(late.store.formerStatements().map((s) => s.witness.machineId).sort()).toEqual(['A', 'B']); // kept, and handed on as they are
+    expect(whole(late.open())).toBe(6);
+  });
+
+  it.each([
+    ['the same machine says it twice', async (g: Gone) => { await g.pull(g.late, [g.A]); await g.pull(g.late, [g.A]); }],
+    ['two machines name another last row', async (g: Gone) => {
+      g.old.svc.create(bearer, { title: 'One more', markdown: '# One more\n', primary: OWN });
+      await applySyncPage(g.B.store, g.page(g.old));
+      await g.pull(g.late, [g.A, g.B]);
+    }],
+    ['a third machine contradicts the first of two', async (g: Gone) => {
+      const C = g.make('C'); g.listed.add('C');
+      g.old.svc.create(bearer, { title: 'One more', markdown: '# One more\n', primary: OWN });
+      await applySyncPage(C.store, g.page(g.old));
+      await g.pull(g.late, [C, g.A, g.B]);
+    }],
+    ['the former identity was revoked', async (g: Gone) => { g.revoked.add('old'); await g.pull(g.late, [g.A, g.B]); }],
+    ['the former identity was still on the list when they said it', async (g: Gone) => { const said = [g.page(g.A), g.page(g.B)]; g.listed.add('old'); for (const p of said) await applySyncPage(g.late.store, p); g.listed.delete('old'); }],
+    ['one of the two machines is on no list', async (g: Gone) => { g.listed.delete('B'); await g.pull(g.late, [g.A, g.B]); }],
+    ['one of the two has no key of its own for them', async (g: Gone) => {
+      const second = g.make('second', ['old']); g.listed.add('second');
+      await g.pull(second, [g.A]);
+      await g.pull(g.late, [g.A, second]);
+    }],
+    ['one of the two has them from a backup, with a signature that is wrong', async (g: Gone) => {
+      const second = g.make('second'); g.listed.add('second');
+      const rows = g.page(g.old).rows.map((r, i, all) => ({ ...r, machineSig: all[(i + 1) % all.length].machineSig }));
+      second.store.markRestored(rows, new Set());
+      expect(rows.map((r) => second.store.restoreRow(r))).not.toContain('refused');
+      await g.pull(g.late, [g.A, second]);
+    }],
+    ['the statements are about another agent', async (g: Gone) => { g.late = g.make('late', ['old'], 'garden'); await g.pull(g.late, [g.A, g.B]); }],
+    ['a statement was changed on the way', async (g: Gone) => {
+      for (const m of [g.A, g.B]) { const p = g.page(m); expect(Object.keys(p)).toContain('former'); p.former!.forEach((f) => { f.lastSeq = 2; }); await applySyncPage(g.late.store, p); }
+    }],
+  ])('they go on waiting, and are counted: %s', async (_name, meanwhile) => {
+    const g = await gone();
+    await meanwhile(g);
+    await recheckInTurns(g.late.store);
+    expect(g.whole(g.late)).toBe(0);
+    expect(g.late.store.health()).toMatchObject({ rows: 0 });
+    expect(g.late.store.health().pending).toBeGreaterThan(0);
+  });
+
+  it.each([[['A', 'B', 'C']], [['C', 'A', 'B']]])('a listed machine that has only a part is a contradiction in any order (%s), also after a restart, until it caught up', async (order) => {
+    const { old, A, B, late, page, whole, listed, make } = await gone();
+    const C = make('C'); listed.add('C');
+    const part = page(old);
+    part.rows = part.rows.slice(0, 2);
+    await applySyncPage(C.store, part);
+    const said = Object.fromEntries([A, B, C].map((m) => [m.id, page(m).former!]));
+    await applySyncPage(late.store, { ...page(A), former: order.flatMap((id) => said[id]) });
+    expect([whole(late), late.store.health().rows]).toEqual([0, 0]);
+    const again = late.open();
+    await applySyncPage(again.store, page(A));
+    await applySyncPage(again.store, page(B));
+    expect([whole(again), again.store.health().rows]).toEqual([0, 0]); // the contradiction outlives the restart
+    await applySyncPage(C.store, page(old));
+    await applySyncPage(again.store, page(C));
+    expect([whole(again), again.store.health().pending]).toEqual([3, 0]);
+  });
+
+  /** Everything is here and two machines agree; the re-check stands right behind the check of the whole range. */
+  async function checked() {
+    const g = await gone();
+    const { rows, blobs, former } = g.page(g.A);
+    await applySyncPage(g.late.store, { rows, blobs });
+    for (const f of [former, g.page(g.B).former]) g.late.store.takeFormer(f);
+    const steps = g.late.store.recheckSteps();
+    steps.next();
+    const taken = (m = g.late) => m.store.health().rows;
+    expect(taken()).toBe(0);
+    return { ...g, rows, steps, taken, rest: (s = steps) => { while (!s.next().done) { /* to the end */ } } };
+  }
+
+  it.each([['before the first row', 0], ['in the middle', 2]])('a witness that is revoked %s stops what is not taken in yet, and only that', async (_when, before) => {
+    const { late, steps, taken, rest, listed, revoked, rows } = await checked();
+    while (taken() < before && !steps.next().done) { /* up to there */ }
+    expect(taken()).toBe(before);
+    listed.delete('B'); revoked.add('B');
+    rest();
+    expect(taken()).toBe(before);
+    const again = { ...late, ...late.open() };
+    rest(again.store.recheckSteps());
+    expect([taken(again), again.store.health().pending]).toEqual([before, rows.length - before]);
+    listed.add('B');
+    rest(again.store.recheckSteps());
+    expect([taken(again), again.store.health().pending]).toEqual([rows.length, 0]);
+  });
+
+  it.each([['at once', false], ['after a restart', true]])('after the check only the rows that were checked are taken in, %s', async (_when, restart) => {
+    const { old, late, taken, rest, rows } = await checked();
+    const now = restart ? { ...late, ...late.open() } : late;
+    const other = old.signed({ ...rows[0], receivedAt: '2026-01-01T00:00:00.000Z' });
+    expect(now.store.ingest(other)).toEqual({ ignored: 'fork' });
+    expect(taken(now)).toBe(0);
+    rest(now.store.recheckSteps());
+    expect([taken(now), now.store.health().pending]).toEqual([rows.length, 0]);
+    expect(now.store.ingest(rows[0])).toBe('duplicate');
+  });
+
+  it.each([['the same machine twice', (a: FormerStatement) => a], ['two machines about two ranges', (_a: FormerStatement, b: FormerStatement) => b]])('a file that names %s vouches for nothing after a restart', async (_name, second) => {
+    const { old, B, late, page, rows, rest, taken } = await checked();
+    const file = path.join(late.dir, 'documents', 'former-origins.json');
+    old.svc.create(bearer, { title: 'One more', markdown: '# One more\n', primary: OWN });
+    await applySyncPage(B.store, page(old));
+    const longer = page(B).former!.find((s) => s.witness.machineId === 'B')!; // rightly signed, about a longer range
+    const kept = JSON.parse(fs.readFileSync(file, 'utf8')) as { agreed: Array<{ statements: FormerStatement[] }> };
+    const first = kept.agreed[0].statements.find((s) => s.witness.machineId === 'A')!;
+    kept.agreed[0].statements = [first, second(first, longer)];
+    fs.writeFileSync(file, JSON.stringify(kept));
+    const again = { ...late, ...late.open() };
+    rest(again.store.recheckSteps());
+    expect([taken(again), again.store.health().pending]).toEqual([0, rows.length]);
+  });
+
+  it('a page with very many statements is heard to its end, or not at all', async () => {
+    const { old, A, B, late, page, whole, listed, make } = await gone();
+    const C = make('C'); listed.add('C');
+    const part = page(old);
+    part.rows = part.rows.slice(0, 2);
+    await applySyncPage(C.store, part);
+    expect(Object.keys(page(A))).toContain('former');
+    const [a, b, c] = [A, B, C].map((m) => page(m).former![0]);
+    await applySyncPage(late.store, { ...page(A), former: [a, b, ...Array(300).fill(a), c] });
+    expect(whole(late)).toBe(0);
+    const other = make('other', ['old']); listed.add('other');
+    await applySyncPage(other.store, { ...page(A), former: [a, b, ...Array(6_000).fill(a), c] });
+    expect(whole(other)).toBe(0);
+    await applySyncPage(other.store, { former: [a, b] });
+    expect(whole(other)).toBe(3);
+  });
+
+  it('an agreed range never grows, and a second incarnation is not covered by it', async () => {
+    const { old, A, B, late, pull, page, whole } = await gone();
+    await pull(late, [A, B]);
+    await pull(A, [B]);
+    const agreed = late.store.have();
+    old.svc.create(bearer, { title: 'Later', markdown: '# Later\n', primary: OWN });
+    old.store.newIncarnation();
+    old.svc.create(bearer, { title: 'Another life', markdown: '# Another life\n', primary: OWN });
+    for (const m of [late, A]) await applySyncPage(m.store, page(old));
+    await pull(late, [A, B]);
+    expect(late.store.have()).toEqual(agreed);
+    expect(Object.keys(A.store.have())).toHaveLength(2); // A knows the key itself: the new incarnation, but nothing past the agreed end
+    expect(A.store.have()['old/i1']).toBe(agreed['old/i1']);
+    expect(whole(late)).toBe(3);
+  });
+
+  it.each([['in the middle', 2], ['at the end', 0]])('another row under the same number is not taken in, and the right one still is: %s', async (_where, at) => {
+    const { old, A, B, late, page, pull, whole } = await gone();
+    const wrong = page(A);
+    const seq = at || wrong.rows.length;
+    wrong.rows = wrong.rows.map((r) => (r.seq === seq ? old.signed({ ...r, receivedAt: '2026-01-01T00:00:00.000Z' }) : r));
+    await applySyncPage(late.store, wrong);
+    await applySyncPage(late.store, { former: page(B).former });
+    expect([whole(late), late.store.health().rows]).toEqual([0, 0]);
+    await pull(late, [A, B]);
+    expect(whole(late)).toBe(3);
   });
 });

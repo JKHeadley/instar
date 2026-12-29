@@ -20,6 +20,7 @@ const message = (p: string): string => /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec
 
 let dir: string; let rt: IntentAlignmentRuntime; let enabled = true;
 const app = express();
+app.use(express.json());
 
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-routes-'));
@@ -156,6 +157,24 @@ describe('/intent routes', () => {
       expect((await request(app).get('/intent/requests?waiting=1&limit=1')).body.next).toContain('waiting=1');
       expect((await request(app).get('/intent/requests?waiting=1').set('x-test-person', 'member-p')).body).toEqual({ count: 0, requests: [] });
     } finally { fold.mockRestore(); }
+  });
+
+  it('a filed message is judged again on request, by an agent-wide reader only, and who may not see it learns nothing', async () => {
+    const again = (body: object, headers: Record<string, string> = { 'x-instar-request': '1' }) => request(app).post('/intent/messages/judge-again').set(headers).send(body);
+    const first = { conversationKey: 'telegram:42', messageId: 1 };
+    expect((await again(first, {})).status).toBe(403);
+    expect((await again({ conversationKey: 'telegram:42' })).status).toBe(400);
+    const no = { status: 404, body: { error: 'not-found' } };
+    expect(await again({ conversationKey: 'telegram:42', messageId: 987 })).toMatchObject(no);
+    expect(await again({ conversationKey: 'telegram:99', messageId: 3 })).toMatchObject(no);
+    expect(await again(first, { 'x-instar-request': '1', 'x-test-place': 'telegram:topic:42' })).toMatchObject(no);
+    expect(await again(first, { 'x-instar-request': '1', 'x-test-person': 'member-p' })).toMatchObject(no);
+    const before = (await request(app).get('/intent/requests?conversation=telegram:42')).body.requests.map((r: { id: string }) => r.id);
+    expect(await again(first)).toMatchObject({ status: 202, body: { result: 'queued' } });
+    await rt.intake.queue.drain();
+    expect((await request(app).get('/intent/requests?conversation=telegram:42')).body.requests.map((r: { id: string }) => r.id)).toEqual(before);
+    const one = await request(app).get(`/intent/requests/${before[0]}`);
+    expect(one.body.request.sources[0].judgedBefore).toMatchObject([{ kinds: ['new-request'] }]);
   });
 
   it('nothing is writable', async () => {

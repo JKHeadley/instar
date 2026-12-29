@@ -27,6 +27,9 @@ function receipt(over: Partial<ReceiptRecord> = {}): ReceiptRecord {
 describe('validateIntentRecord', () => {
   it('accepts a well-formed receipt and rejects malformed ones', () => {
     expect(validateIntentRecord(receipt())).not.toBeNull();
+    const ask = { kind: 'more-of' as const, targetId: 'ir-0123456789abcdef0123' };
+    expect(validateIntentRecord(receipt({ attachment: 'read', answersRead: 2, partOf: 'telegram:default:telegram_42:6', earlier: [{ at: '2026-12-02T10:05:00.000Z', asks: [ask] }] }))).not.toBeNull();
+    for (const bad of [{ attachment: 'seen' }, { answersRead: -1 }, { partOf: 7 }, { earlier: [{ at: 'yesterday', asks: [ask] }] }]) expect(validateIntentRecord({ ...receipt(), ...bad }), JSON.stringify(bad)).toBeNull();
     expect(validateIntentRecord({ ...receipt(), t: 'nope' })).toBeNull();
     expect(validateIntentRecord({ ...receipt(), at: 'yesterday' })).toBeNull();
     expect(validateIntentRecord({ ...receipt(), asks: [{ kind: 'not-a-kind' }] })).toBeNull();

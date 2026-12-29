@@ -181,7 +181,8 @@ export function buildProbePrompt(m: ProbeMaterial, items: ProbeItems, o: { maxQu
     fenceData('independent-sample', indep || '(empty)'),
     `Write between ${Math.min(o.maxQuestions, items.finished.length + items.openThreads.length || 1)} and ${o.maxQuestions} questions. Required: at least one question per finished stretch (set spanIndex) and at least one per open thread (source "open-thread", sourceRef its index). Prefer questions whose loss would change what the session does next: constraints the operator set, approaches that were rejected and why, open threads. Use "detail" only for a fact that could be looked up later. Include at least one question drawn from the independent sample when it is not empty (sample "independent").`,
     'Types: "constraint" | "rejected-approach" | "open-thread" | "detail". Sources: "ledger" (sourceRef = ledger key) | "h1-next" | "still-needed" (sourceRef = index) | "open-thread" (sourceRef = index) | "finished" (sourceRef = span index) | "span".',
-    'Each referenceEntryIds value must be an entry id shown above. "expected" is what a correct answer must contain, in one or two sentences.',
+    'Each referenceEntryIds value must be an entry id shown above. "expected" is what a correct answer must contain, in one or two sentences: only what the question itself asks for, nothing beyond it.',
+    'Ask for facts as they stood in the stretch (what was decided, why, what was found), never for a "current" status: the packet may rightly know a newer one.',
     'Reply with ONLY this JSON: {"questions":[{"type":"…","source":"…","sourceRef":"…" or null,"spanIndex":number or null,"sample":"named" or "independent","question":"…","expected":"…","referenceEntryIds":["…"]}]}',
   ];
   if (o.gaps?.length) lines.push(`Your previous answer left these required items without a question; cover them this time: ${o.gaps.join('; ')}.`);

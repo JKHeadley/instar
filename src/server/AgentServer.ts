@@ -335,7 +335,7 @@ import { poolPeerFetch, signedPoolRouteGet } from './poolPeerFetch.js';
 import { AttributionRuntime, type AttributionConfig } from '../core/attribution/attributionRuntime.js';
 import { AppConversationService, VOICE_TRANSCRIBE_PROVIDER_TIMEOUT_MS } from '../core/AppConversationService.js';
 import { transcribeAudioFileDetailed, configuredVoiceProvider, describeVoiceTranscription } from '../core/VoiceTranscription.js';
-import { deviceKeyHashOf, identityKeyLookup, loadMachineSigner } from '../core/AppRecordSignatures.js';
+import { deviceKeyHashOf, identityKeyLookup, loadMachineSigner, machineStandingIn } from '../core/AppRecordSignatures.js';
 import { MobileDeviceKeyLedger } from '../core/MobileDeviceKeyLedger.js';
 import { stopAutonomousTopic } from '../core/AutonomousSessions.js';
 import { createAppFollowUpInjector, createAppInboundDispatch, type AppInboundDispatch } from '../core/appInboundDispatch.js';
@@ -12183,6 +12183,7 @@ export class AgentServer {
     let store: DocumentStore | null = null;
     store = new DocumentStore(stateDir, {
       signer, keyLookup: identityKeyLookup(stateDir),
+      machines: { agent: this.config.projectName, standing: machineStandingIn(stateDir) },
       standing: standingCheck(deps, (docId) => store?.rowsOf(docId) ?? []),
       // Every person or owner row is re-checked against its device's own signature (§3.6), using the
       // replicated device-key ledger and team bindings, so it holds on every machine.

@@ -346,7 +346,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
 
   const timers: NodeJS.Timeout[] = [];
   if (d.timers !== false) {
-    timers.push(setInterval(() => { if (!enabled()) return; try { catchUp.step(); applyRevokes(); } catch (e) { console.warn(`[intent] catch-up step failed: ${(e as Error)?.message}`); } void exchange?.flush(); }, 30_000));
+    timers.push(setInterval(() => { if (!enabled()) return; try { catchUp.step(); applyRevokes(); intake.wakeWaiting(); } catch (e) { console.warn(`[intent] catch-up step failed: ${(e as Error)?.message}`); } void exchange?.flush(); }, 30_000));
     timers.push(setInterval(() => { if (!enabled()) return; void refresh().then(() => review.tick()).catch((e) => console.warn(`[intent] review tick failed: ${(e as Error)?.message}`)); }, 10 * 60_000));
     for (const t of timers) t.unref?.();
   }

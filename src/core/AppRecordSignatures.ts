@@ -17,6 +17,7 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { MachineIdentityManager, pemToBase64, sign as edSign } from './MachineIdentity.js';
 import { assertValidMachineId, IdentityStore } from './IdentityStore.js';
 import { identityFenceGeneration } from './IdentityFence.js';
@@ -138,6 +139,18 @@ export function identityKeyLookup(stateDir: string): MachineKeyLookup {
     if (!k) return { status: 'unknown' };
     if (k.until !== null && Number.isFinite(atMs) && atMs >= k.until) return { status: 'unknown' };
     return { status: 'ok', publicKeyPem: k.pem };
+  };
+}
+
+/** Whether a machine is on this agent's list: `missing` only when the list can be read and nothing says it was revoked. */
+export function machineStandingIn(stateDir: string): (machineId: string) => 'active' | 'missing' | 'other' {
+  return (machineId) => {
+    try {
+      const { machines } = JSON.parse(fs.readFileSync(path.join(stateDir, 'machines', 'registry.json'), 'utf8')) as { machines: Record<string, { status?: string; revokedAt?: string } | undefined> };
+      const entry = machines[machineId];
+      if (entry) return entry.status === 'active' && !entry.revokedAt ? 'active' : 'other';
+      return new IdentityStore({ stateDir }).getEpoch(machineId).revokedAt ? 'other' : 'missing';
+    } catch { return 'other'; } // @silent-fallback-ok — an unreadable list lists nobody: the rows go on waiting
   };
 }
 

@@ -238,6 +238,9 @@ export const NEVER_BACKUP_PATH_SEGMENTS: readonly string[] = Object.freeze([
   // a restored cursor would describe a context the restored session does not hold.
   '_prompt-cursors',
   '_delta-shadow',
+  // The evidence behind each practice-fold grade (foldShadowLog.ts): quotes conversation text.
+  'fold-answers.jsonl',
+  'fold-answers.jsonl.1',
   // Saved full recovery blocks (context-budget §9.1): per-session, transient.
   '_recovery',
   // Staged standing packets (context-budget §9.5, §9.7): re-rendered from the

@@ -203,6 +203,41 @@ describe('IntentReview.evaluate', () => {
   });
 });
 
+describe('IntentReview — a message that is judged again', () => {
+  it('takes its commitment along, and a commitment made for a picture belongs to the message with the words', async () => {
+    intake.receipt(row(1, 'Water the fern'));
+    intake.receipt(row(100, 'Repair the kettle'));
+    await intake.queue.drain();
+    const [fern, kettle] = [...store.fold(false).requests.keys()];
+    const rc = store.fold(false).receipts.find((r) => r.nativeId === '100')!;
+    store.put({ ...rc, asks: [{ kind: 'more-of', targetId: fern }] });
+    promised = [{ id: 'CMT-1', originMachineId: 'm1', status: 'pending', sourceConversationKey: 'telegram:42', sourceMessageId: '100', cardId: null } as never];
+    const linked = () => { const f = store.fold(false); return [fern, kettle].map((id) => f.requests.get(id)?.link.commitment ?? null); };
+    const check = async () => { const f = store.fold(false); const l = review.linkCommitments(f); for (const id of [fern, kettle]) if (f.requests.get(id)) await review.evaluate(f.requests.get(id)!, f, l, true); };
+    await check();
+    expect(linked()).toEqual(['m1/CMT-1', null]);
+    store.put(rc);
+    await check();
+    expect(linked()).toEqual([null, 'm1/CMT-1']);
+    intake.receipt(row(101, '[photo]'));
+    promised = [{ ...promised[0], sourceMessageId: '101' }];
+    store.put({ ...rc, status: 'judged' });
+    const l = review.linkCommitments(store.fold(false));
+    expect([...l.byRequest.keys()]).toEqual([kettle]);
+  });
+
+  it('the nightly second look keeps the verdict from the words when nobody said what the picture shows', async () => {
+    intake.receipt(row(100, 'Repair the kettle'));
+    await intake.queue.drain();
+    const of = () => store.fold(false).receipts.find((r) => r.nativeId === '100')!;
+    store.put({ ...of(), asks: [{ kind: 'conversation' }] });
+    intake.receipt(row(101, '[photo]'));
+    expect(of().attachment).toBe('unread');
+    await review.run('full');
+    expect(of()).toMatchObject({ attachment: 'unread', asks: [{ kind: 'new-request' }], earlier: [{ asks: [{ kind: 'conversation' }] }] });
+  });
+});
+
 describe('IntentReview — a document is delivered where its link was given', () => {
   const link = (digit: string): string => `https://agent.example/docs/${digit.repeat(8)}-1111-4111-8111-111111111111`;
   const say = async (id: number, topicId: number, text: string, fromUser = true) => {

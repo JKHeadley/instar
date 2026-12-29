@@ -283,12 +283,12 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     // discoverability lint reads top-level prefixes only, so this sub-feature lists its endpoints in build()
     // and claims no prefix (the empty-prefix precedent, as the /pool/* sub-feature entries do).
     prefixes: [],
-    description: 'User Intent Alignment (docs/specs/user-intent-alignment.md): a request ledger filled by a model from every message the owner and team members send, with their words sealed, the agent\'s promises, and a standing review that checks each open request against real outcome reads (merged, released, switched on, delivered), not activity. Read it before saying a request is done or answering "what has my person asked for?". Read-only: no session sets a state or closes a request. A scoped session sees only its own conversation\'s requests; a team member only their own.',
+    description: 'User Intent Alignment (docs/specs/user-intent-alignment.md): a request ledger filled by a model from every message the owner and team members send, with their words sealed, the agent\'s promises, and a standing review that checks each open request against real outcome reads (merged, released, switched on, delivered), not activity. Read it before saying a request is done or answering "what has my person asked for?". A message that came with a picture, a file or a bare link is judged with the agent\'s answer to it, at the latest after 30 minutes. No session sets a state or closes a request; one route has a filed message judged again. A scoped session sees only its own conversation\'s requests; a team member only their own.',
     build: () => {
       const rt = getIntentAlignmentRuntime();
       return {
         enabled: !!rt && rt.enabled(),
-        endpoints: ['GET /intent/requests (?open=1, ?state=, ?project=, ?conversation=, ?includeMessages=1, ?limit=, ?offset=)', 'GET /intent/requests/:id', 'GET /intent/watchlist', 'GET /intent/review/latest'],
+        endpoints: ['GET /intent/requests (?open=1, ?state=, ?project=, ?conversation=, ?includeMessages=1, ?limit=, ?offset=)', 'GET /intent/requests/:id', 'POST /intent/messages/judge-again {conversationKey, messageId} (X-Instar-Request: 1; the verdict before stays readable)', 'GET /intent/watchlist', 'GET /intent/review/latest'],
       };
     },
   },

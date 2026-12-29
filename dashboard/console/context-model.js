@@ -249,8 +249,11 @@ export function practiceLines(res) {
   const lines = [];
   lines.push({ tone: d.exit && d.exit.reached ? 'ok' : 'unknown', text: `${plural(graded, 'practice run')} graded of the ${needed} needed before anything goes further.` });
   const lost = num(d.lostRate);
+  // Only runs graded the present way are in the share; older ones still count as runs above.
+  const counted = d.counted ? num(d.counted.folds) : null;
+  const ofRuns = counted === null || counted === graded ? 'In those' : `In the ${plural(counted, 'run')} graded the present way`;
   // warning-exempt: a Phase 2 measurement the rung review reads (spec §16); there is nothing for the operator to do about one practice run
-  if (lost !== null) lines.push({ tone: lost > 0.05 ? 'attn' : 'ok', text: `In those, ${pct(lost)} of the quiz answers would have been lost.${d.wouldRollBack ? ` ${plural(d.wouldRollBack, 'run')} would have been undone.` : ''}` });
+  if (lost !== null) lines.push({ tone: lost > 0.05 ? 'attn' : 'ok', text: `${ofRuns}, ${pct(lost)} of the quiz answers would have been lost.${d.wouldRollBack ? ` ${plural(d.wouldRollBack, 'run')} would have been undone.` : ''}` });
   // warning-exempt: a Phase 2 measurement the rung review reads (spec §16); no live conversation lost anything, the run was practice
   if (d.protectedLost) lines.push({ tone: 'attn', text: `${plural(d.protectedLost, 'run')} would have lost your own words or a decision.` });
   const reasons = d.reasons && typeof d.reasons === 'object' ? d.reasons : {};

@@ -20,7 +20,7 @@ export const RESCUES_PER_STEP = 10;
 
 type Tg = { messageId: number; topicId: number | null; text: string; fromUser: boolean; timestamp: string; telegramUserId?: number; forwarded?: boolean; via?: string; deviceId?: string; eventId?: string; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string }; rowOrigin?: string; teamPhone?: boolean };
 type Sl = { messageId: number | string; channelId: number | string | null; text: string; fromUser: boolean; timestamp: string; platformUserId?: string; via?: string; deviceId?: string; eventId?: string; threadTs?: string; rowOrigin?: string; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string } };
-type Ap = { eventId: string; kind: string; conversationKey: string; at: string; machineId: string; role?: 'operator' | 'agent'; text?: string; origin?: { deviceId?: string }; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string }; messageId?: string };
+type Ap = { attachments?: Array<{ transcript?: string }>; eventId: string; kind: string; conversationKey: string; at: string; machineId: string; role?: 'operator' | 'agent'; text?: string; origin?: { deviceId?: string }; senderRole?: 'owner' | 'msp' | 'team'; senderPerson?: { machineId: string; userId: string }; messageId?: string };
 
 export function fromTelegram(e: Tg, backfill = false): AcceptedRow | null {
   if (typeof e?.messageId !== 'number' || e.topicId === null || e.topicId === undefined || typeof e.text !== 'string') return null;
@@ -50,6 +50,7 @@ export function fromApp(ev: Ap, backfill = false): AcceptedRow | null {
   return {
     provider: 'app', conversationKey: appConversationKey(ev.conversationKey), nativeId: ev.eventId, at: normIso(ev.at), text: ev.text,
     fromAgent: ev.role === 'agent',
+    ...(ev.kind === 'media-message' && !(ev.attachments ?? []).every((a) => a.transcript && ev.text!.includes(a.transcript)) ? { attachment: true } : {}),
     identifyRow: { provider: 'app', row: { role: ev.role, eventId: ev.eventId, deviceId: ev.origin?.deviceId ?? null, senderRole: ev.senderRole, senderPerson: ev.senderPerson } },
     backfill,
   };
@@ -131,7 +132,10 @@ export class IntentCatchUp {
     // Newest first, bounded per step; dedupe by source key happens inside intake.receipt.
     rows.reverse();
     let n = 0;
-    for (const r of rows) { if (this.s.intake.receipt(r)) n++; this.stats.rows++; }
+    let waits = false;
+    for (const r of rows) { const rc = this.s.intake.receipt(r); if (rc) n++; if (rc?.t === 'receipt' && rc.attachment === 'waiting') waits = true; this.stats.rows++; }
+    // Newest first, an answer comes before the message it answers and is not kept yet: a message that waits for it needs it.
+    if (waits) for (const r of rows) if (r.fromAgent && this.s.intake.receipt(r)) n++;
     this.stats.receipted += n;
     const last = rows[0]?.nativeId ?? cur?.lastMessageId ?? null;
     this.putCursor({ log, fileId: f.id, offset: offset + Buffer.byteLength(text.slice(0, lastNl + 1)), lastMessageId: last, coveredFrom, unverifiedSince, unverifiedUntil });

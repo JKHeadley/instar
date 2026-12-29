@@ -246,6 +246,245 @@ describe('intake', () => {
     expect(store.fold(false).receipts).toHaveLength(0);
   });
 
+  describe('a message that came with an attachment', () => {
+    const answer = (p: string): string | null => /<<<ANSWER\n([\s\S]*?)\n>>>ANSWER/.exec(p)?.[1] ?? null;
+    /** Like the model: clear only when an answer says what the picture shows, and then it quotes the answer. */
+    const seeing = (kind = 'new-request') => (p: string, t: Tier, c: string): string => {
+      if (!c.startsWith('intent-intake')) return '{"items":[]}';
+      const a = answer(p); const own = message(p).replace(/\[[^\]]*\]/g, '').trim();
+      const shown = a && /the kettle leaks/.test(a);
+      if (a !== null && !shown) return JSON.stringify({ attachment: 'unclear', asks: [{ kind: 'conversation', quotes: [] }] });
+      return JSON.stringify({ ...(a ? { attachment: 'clear' } : {}), asks: [{ kind, id: kind === 'more-of' ? firstCandidate(p) : null, quotes: own ? [own] : [], ...(a ? { understood: ['the kettle leaks'] } : {}), priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] });
+    };
+    const ours = (id: number, text: string) => intake.receipt(tg(id, text, { fromUser: false, telegramUserId: undefined }));
+    const minutes = (n: number): void => { now += n * 60_000; };
+    const of = (id: number) => store.fold(false).receipts.find((r) => r.nativeId === String(id))!;
+    const requests = () => { const f = store.fold(false); return [...f.requests.values()].map((r) => intake.summaryOf(r, f)); };
+    beforeEach(() => { judge = seeing(); });
+
+    it('waits for the answer that shows what it was about, and a mere receipt is not one', async () => {
+      intake.receipt(tg(1, '[photo] Please repair it'));
+      await intake.queue.drain();
+      expect(calls).toHaveLength(0);
+      expect(of(1)).toMatchObject({ status: 'pending', attachment: 'waiting', asks: [] });
+      ours(2, 'Got it, looking at your picture.');
+      await intake.queue.drain();
+      expect(of(1)).toMatchObject({ status: 'pending', attachment: 'waiting', answersRead: 1 });
+      const before = calls.length;
+      intake.wakeWaiting(); await intake.queue.drain();
+      expect(calls).toHaveLength(before); // the same answer is not read twice
+      ours(3, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(of(1)).toMatchObject({ status: 'judged', attachment: 'read' });
+      expect(requests()).toEqual(['Please repair it / (with an attachment, about which the agent wrote: "the kettle leaks")']);
+    });
+
+    it('is a marked request of its own, without a model, when nobody answers in time, also after a restart', async () => {
+      intake.receipt(tg(1, '[photo] Please repair it'));
+      intake.receipt(tg(60, '[photo]'));
+      await intake.queue.drain();
+      minutes(32);
+      const again = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
+      const i2 = new IntentIntake({ store: again, keys, identify: deps, scrub: (t) => t, now: () => now, timeZone: () => 'UTC', isConfined: () => false, ask: async () => { throw new Error('no model may be asked'); }, defer: (fn) => fn(), enabled: () => true });
+      expect(i2.wakeWaiting()).toBe(2);
+      await i2.queue.drain();
+      const f = again.fold(false);
+      expect(f.receipts.map((r) => [r.status, r.attachment])).toEqual([['judged', 'unread'], ['judged', 'unread']]);
+      expect([...f.requests.values()].map((r) => i2.summaryOf(r, f)).sort()).toEqual(['(attachment not read)', 'Please repair it / (attachment not read)']);
+      expect(i2.wakeWaiting()).toBe(0);
+    });
+
+    it('never quotes our words as the person\'s', async () => {
+      judge = (p, _t, c) => (c.startsWith('intent-intake') ? JSON.stringify({ attachment: 'clear', asks: [{ kind: 'new-request', quotes: ['the kettle leaks'], understood: ['the kettle leaks'] }] }) : '{"items":[]}');
+      intake.receipt(tg(1, '[photo] Please repair it'));
+      await intake.queue.drain();
+      ours(2, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(of(1).status).not.toBe('pending');
+      expect(requests().join()).not.toContain('the kettle leaks');
+    });
+
+    it('takes the pictures of an album as one message, in either order', async () => {
+      intake.receipt(tg(1, '[photo]'));
+      intake.receipt(tg(2, '[photo] Please repair it'));
+      intake.receipt(tg(3, '[photo]'));
+      expect([1, 2, 3].map((n) => of(n).partOf ?? null)).toEqual([of(2).sourceKey, null, of(2).sourceKey]);
+      await intake.queue.drain();
+      ours(4, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(requests()).toHaveLength(1);
+      expect(calls.filter((c) => c.component.startsWith('intent-intake'))).toHaveLength(1);
+    });
+
+    it('judges words again with the picture that follows them within seconds', async () => {
+      intake.receipt(tg(1, 'Please repair it'));
+      await intake.queue.drain();
+      expect(of(1)).toMatchObject({ status: 'judged' });
+      intake.receipt(tg(2, '[photo]'));
+      // Its verdict stands until a better one comes: another message may be put with its request meanwhile.
+      expect(of(1)).toMatchObject({ status: 'judged', attachment: 'unread', answersRead: 0 });
+      ours(3, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(of(1).earlier).toHaveLength(1);
+      expect(requests()).toEqual(['Please repair it / (with an attachment, about which the agent wrote: "the kettle leaks")']);
+    });
+
+    it('a second look that fails is tried again later, one that gives nothing usable is not', async () => {
+      intake.receipt(tg(1, 'Please repair it'));
+      await intake.queue.drain();
+      minutes(40); // the row of the picture comes late
+      intake.receipt({ ...tg(2, '[photo]'), at: new Date(Date.parse(of(1).at) + 1000).toISOString() });
+      const usual = judge;
+      judge = (p, t, c) => { if (c.startsWith('intent-intake')) throw new Error('provider down'); return usual(p, t, c); };
+      ours(3, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(of(1).attachment).toBe('unread');
+      expect(intake.wakeWaiting()).toBe(0);
+      minutes(11);
+      judge = (p, t, c) => (c.startsWith('intent-intake') ? 'not json' : usual(p, t, c));
+      expect(intake.wakeWaiting()).toBe(1);
+      await intake.queue.drain();
+      expect(of(1)).toMatchObject({ attachment: 'unread', answersRead: 1 });
+      minutes(11);
+      expect(intake.wakeWaiting()).toBe(0);
+      judge = usual;
+      ours(4, 'As I said: the kettle leaks.');
+      await intake.queue.drain();
+      expect(of(1).attachment).toBe('read');
+    });
+
+    it('a promise of ours stands at the older request when the second verdict puts the message with that one', async () => {
+      const say = (kind: string) => (p: string, t: Tier, c: string): string => (c === 'intent-capture' ? JSON.stringify({ items: [{ id: firstCandidate(p), quote: 'the kettle leaks', claim: false, statedTime: null }] })
+        : JSON.stringify({ attachment: 'clear', asks: [{ kind, id: kind === 'more-of' ? firstCandidate(p) : null, quotes: [], understood: ['the kettle leaks'], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }));
+      judge = (p, t, c) => (c === 'intent-capture' ? say('')(p, t, c) : JSON.stringify({ asks: [{ kind: 'new-request', quotes: [message(p)], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }));
+      intake.receipt(tg(1, 'Mend the kitchen'));
+      await intake.queue.drain();
+      const kitchen = [...store.fold(false).requests.keys()][0];
+      intake.receipt(tg(100, '[photo]'));
+      await intake.queue.drain();
+      judge = say('new-request');
+      ours(101, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      const own = of(100).asks[0].requestId!;
+      const rp = store.fold(false).replies[0];
+      store.put({ ...rp, promises: [{ ...rp.promises[0], requestId: own }] });
+      store.put({ ...rp, sourceKey: `${rp.sourceKey}-later`, nativeId: '900', at: new Date(Date.parse(rp.at) + 2 * 3_600_000).toISOString(), promises: [{ ...rp.promises[0], requestId: own }] }); // promised two hours later
+      judge = say('more-of');
+      intake.judgeAgain(of(100).sourceKey);
+      await intake.queue.drain();
+      expect(store.fold(false).requests.has(own)).toBe(false);
+      expect(store.fold(false).replies.map((r) => r.promises)).toMatchObject([[{ requestId: kitchen, movedFrom: own }], [{ requestId: kitchen, movedFrom: own }]]);
+    });
+
+    it('judges a message without an attachment at once, with the words it always had', async () => {
+      let seen = '';
+      const plain_ = judge; judge = (p, t, c) => { seen = p; return plain_(p, t, c); };
+      intake.receipt(tg(1, 'Please repair the kettle'));
+      await intake.queue.drain();
+      expect(calls).toHaveLength(1);
+      expect(seen).not.toMatch(/ANSWER|attachment/);
+    });
+
+    it('judged again, a message leaves the wrong request, keeps the verdict before, and takes our promise with it', async () => {
+      judge = (p) => JSON.stringify({ asks: [{ kind: 'new-request', quotes: [message(p)], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] });
+      intake.receipt(tg(1, 'Water the fern'));
+      await intake.queue.drain();
+      const fern = [...store.fold(false).requests.keys()][0];
+      // As it stands in a record of before: filed under the fern by the mark alone.
+      intake.receipt(tg(100, '[photo] Please repair it'));
+      const { attachment: _a, ...old } = of(100); void _a;
+      store.put({ ...old, status: 'judged', attempts: 1, asks: [{ kind: 'more-of', targetId: fern }] });
+      judge = (p, t, c) => (c === 'intent-capture' ? JSON.stringify({ items: [{ id: firstCandidate(p), quote: 'the kettle leaks', claim: false, statedTime: null }] }) : seeing()(p, t, c));
+      ours(101, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(store.fold(false).replies[0].promises).toMatchObject([{ requestId: fern }]);
+      const rp = store.fold(false).replies[0];
+      store.put({ ...rp, sourceKey: `${rp.sourceKey}-later`, nativeId: '900', at: new Date(Date.parse(rp.at) + 2 * 3_600_000).toISOString(), promises: [{ ...rp.promises[0], requestId: fern }] });
+      expect(intake.judgeAgain(of(100).sourceKey)).toBe('queued');
+      await intake.queue.drain();
+      const id = of(100).asks[0].requestId!;
+      expect(id).not.toBe(fern);
+      expect(of(100).earlier).toMatchObject([{ asks: [{ kind: 'more-of', targetId: fern }] }]);
+      // The fern is still there: what we promised about it hours later stays with it.
+      expect(store.fold(false).replies.map((r) => r.promises)).toMatchObject([[{ requestId: id, movedFrom: fern }], [{ requestId: fern }]]);
+      expect(store.fold(false).requests.get(fern)!.sources).toHaveLength(1);
+    });
+
+    it('a useful answer after the wait lifts the mark, once', async () => {
+      intake.receipt(tg(1, '[photo] Please repair it'));
+      await intake.queue.drain();
+      minutes(32); intake.wakeWaiting(); await intake.queue.drain();
+      expect(of(1).attachment).toBe('unread');
+      ours(2, 'Good morning, looking now.');
+      await intake.queue.drain();
+      expect(of(1)).toMatchObject({ attachment: 'unread', answersRead: 1 });
+      ours(3, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(of(1).attachment).toBe('read');
+      expect(requests()).toEqual(['Please repair it / (with an attachment, about which the agent wrote: "the kettle leaks")']);
+      const before = calls.length;
+      ours(4, 'Repaired.');
+      expect(intake.wakeWaiting()).toBe(0);
+      await intake.queue.drain();
+      expect(calls.slice(before).some((c) => c.component.startsWith('intent-intake'))).toBe(false);
+    });
+
+    it.each(['[photo] Please repair it', '[The user sent a photo, but it could not be downloaded.]\nPlease repair it'])('a picture sent later belongs to the message it was missing from (%s)', async (text) => {
+      intake.receipt(tg(1, text));
+      await intake.queue.drain();
+      ours(2, 'The picture did not load.');
+      await intake.queue.drain();
+      minutes(32); intake.wakeWaiting(); await intake.queue.drain();
+      expect(of(1).attachment).toBe('unread');
+      const usual = judge;
+      judge = (p, t, c) => (c.startsWith('intent-intake') && message(p).includes('This was it') ? JSON.stringify({ attachment: 'clear', completes: 'Please repair it', asks: [{ kind: 'answer-or-approval', id: null, quotes: [] }] }) : usual(p, t, c));
+      intake.receipt(tg(3, '[photo] This was it'));
+      await intake.queue.drain();
+      ours(4, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(of(3).partOf).toBe(of(1).sourceKey);
+      expect(requests()).toEqual(['Please repair it / (with an attachment, about which the agent wrote: "the kettle leaks")']);
+    });
+
+    it('a picture whose own request others build on by now keeps it, also when it belongs to an earlier message', async () => {
+      const asks = (kind: string, id: string | null, more: object = {}) => JSON.stringify({ asks: [{ kind, id, quotes: [], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }], ...more });
+      intake.receipt(tg(1, '[photo] Please repair it'));
+      await intake.queue.drain();
+      intake.receipt(tg(100, '[photo] This was it'));
+      await intake.queue.drain();
+      minutes(150); intake.wakeWaiting(); await intake.queue.drain();
+      const own = of(100).asks[0].requestId!;
+      expect(of(100).attachment).toBe('unread');
+      const { attachment: _a, ...other } = of(1); void _a;
+      store.put({ ...other, sourceKey: `${other.sourceKey}-other`, nativeId: '900', at: new Date(Date.parse(of(100).at) + 60_000).toISOString(), asks: [{ kind: 'more-of', targetId: own }] });
+      judge = () => asks('answer-or-approval', null, { attachment: 'clear', completes: 'Please repair it' });
+      ours(101, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(of(100).partOf).toBeUndefined();
+      expect(store.fold(false).requests.get(own)!.sources).toHaveLength(2);
+    });
+
+    it('a request that other messages build on is not taken away; a picture beside it joins it', async () => {
+      judge = (p) => JSON.stringify({ asks: [{ kind: firstCandidate(p) ? 'more-of' : 'new-request', id: firstCandidate(p), quotes: [message(p)], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] });
+      intake.receipt(tg(1, 'Water the fern'));
+      await intake.queue.drain();
+      const fern = [...store.fold(false).requests.keys()][0];
+      intake.receipt(tg(2, '[photo]'));
+      const { attachment: _a, partOf: _p, ...alone } = of(2); void _a; void _p;
+      store.put({ ...alone, status: 'judged', asks: [{ kind: 'more-of', targetId: fern }] });
+      const { attachment: _b, ...words } = of(1); void _b;
+      store.put({ ...words, status: 'judged', asks: [{ kind: 'new-request', requestId: fern, sealed: store.fold(false).requests.get(fern)!.sources[0] ? of(1).asks[0].sealed : undefined }] });
+      intake.receipt(tg(90, 'And the palm'));
+      await intake.queue.drain();
+      judge = () => JSON.stringify({ attachment: 'clear', asks: [{ kind: 'conversation', quotes: [] }] });
+      ours(91, 'I see it: the kettle leaks.');
+      expect(intake.judgeAgain(of(2).sourceKey)).toBe('queued');
+      await intake.queue.drain();
+      expect(of(2)).toMatchObject({ partOf: of(1).sourceKey, earlier: [{ asks: [{ targetId: fern }] }] });
+      expect(of(1).asks[0].requestId).toBe(fern);
+    });
+  });
+
   /** The person's go-ahead to our message, answered as the model does: it can only name an offer that it was shown. */
   const goAhead = async (ourMessage: string, offers: string[]) => {
     const before = judge;
