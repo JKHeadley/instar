@@ -232,6 +232,8 @@ export function bubble(kind, row, opts = {}) {
     ...(kind === 'app' && row.reaction ? { reaction: ownReaction(row.reaction.own) } : {}),
     ...(kind === 'app' && row.forwarded === true ? { forwarded: true } : {}),
     messageId: row.messageId != null ? String(row.messageId) : null,
+    // Photos sent together are one message: the numbers of the others, so a pin or a link to one finds it.
+    ...(kind === 'telegram' && Array.isArray(row.joinedMessageIds) ? { joined: row.joinedMessageIds.map(String) } : {}),
     side, who,
     text: typeof row.text === 'string' ? row.text : '',
     at: iso(row.at) || iso(row.timestamp),
@@ -308,6 +310,8 @@ export function positionOf(kind, row) {
   let id = null;
   if (kind === 'telegram') id = row.eventId ? String(row.eventId) : row.messageId != null ? `${row.fromUser ? 'in' : 'out'}:${row.messageId}` : null;
   else id = row.eventId ? String(row.eventId) : null;
+  // Photos sent together: the greatest of their positions, compared as the server does, so a read mark covers them all.
+  if (kind === 'telegram' && id && Array.isArray(row.joinedMessageIds)) id = row.joinedMessageIds.map((n) => `in:${n}`).reduce((a, b) => (b > a ? b : a), id);
   return id ? { atMs, id } : null;
 }
 
@@ -405,8 +409,14 @@ export function mergeBubbles(prev, next) {
     // An older reading never overwrites a newer reaction revision.
     m.set(b.id, was?.reaction && (merged.reaction?.revision ?? -1) < was.reaction.revision
       ? { ...merged, reaction: was.reaction } : merged);
+    for (const id of b.joined || []) m.delete(id); // shown on its own until now
   }
   return sortBubbles([...m.values()]);
+}
+
+/** The bubble that shows this message, also when it is one of several photos sent together. */
+export function bubbleOf(list, messageId) {
+  return list.find((b) => b.messageId === messageId) || list.find((b) => b.joined?.includes(messageId));
 }
 
 /** Applies an app `events` page: message events become bubbles, delivery events update states. */

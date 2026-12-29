@@ -393,6 +393,19 @@ describe('media in app conversations — production wiring', () => {
     const row = (hist.body.messages as Array<Record<string, any>>).find((x) => x.messageId === 9001)!;
     expect(row.text).toBe('[photo] the view');
     expect(row.attachments[0]).toMatchObject({ sha256: sha(photo), bytes: 'verified' });
+    // Two photos sent together: Telegram gives them as two messages of the same second, the phone gets one.
+    const sentAt = Math.floor(Date.now() / 1000) + 5;
+    for (const message_id of [9003, 9004]) {
+      await (telegram as unknown as { handlePhotoMessage: (m: unknown, t: number) => Promise<void> }).handlePhotoMessage({
+        message_id, date: sentAt, from: { id: 5, first_name: 'J', is_bot: false }, chat: { id: -100123, type: 'supergroup' },
+        message_thread_id: 42, photo: [{ file_id: `p${message_id}`, file_unique_id: `u${message_id}`, width: 800, height: 600 }],
+      }, 42);
+      await vi.waitFor(() => expect(server.appConversations!.store.getPlatformMedia('telegram:42', String(message_id))).toBeTruthy());
+    }
+    const album = ((await send('GET', '/telegram/topics/42/messages')).body.messages as Array<Record<string, any>>).filter((x) => x.messageId === 9003 || x.messageId === 9004);
+    expect(album).toHaveLength(1);
+    expect(album[0]).toMatchObject({ text: '', joinedMessageIds: [9004] });
+    expect(album[0]!.attachments).toHaveLength(2);
     const dl = await send('GET', `/mobile/media/${sha(photo)}?ref=telegram:42`);
     expect(dl.status).toBe(200);
     expect(Buffer.from(dl.body as Buffer).equals(photo)).toBe(true);

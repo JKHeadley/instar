@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-photos-sent-together-stand-as-one-message",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T17:41:58.888Z",
+  "artifactPath": "upgrades/side-effects/group-photos-sent-together-stand-as-one-message.md",
+  "artifactSha256": "fbff79fbde76426333087b80efdda3a2c97e06dab878d789f8d22766eb308ba5",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "src/core/ConversationUnreadService.ts",
+    "src/core/photoAlbums.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/mobile-native-media-alive.test.ts",
+    "tests/integration/telegram-platform-media.test.ts",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/conversation-read-markers.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only reading changes, and nothing is stored. The points to read with care are the edge of a page and the read mark.",
+  "eli16Path": "upgrades/side-effects/photos-sent-together-stand-as-one-message.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-photos-sent-together-stand-as-one-message.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ec5830f2cff2a7810c4475ddb2427fa3f64679a36229c867e858d0c350c69bf4",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-29T17:41:59.540Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -26437,7 +26437,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
-    const limit = Math.min(parseInt(req.query.limit as string, 10) || 20, 100);
+    // A phone (device principal) never receives token-derived view signatures (mobile-device-keys §2.3).
+    const isDevice = (req as unknown as { instarPrincipal?: { kind: string } }).instarPrincipal?.kind === 'device';
+    const asked = Math.min(parseInt(req.query.limit as string, 10) || 20, 100);
+    // For a device, photos sent together become one row: ten rows more are read, so the page still holds the rows asked for.
+    const limit = isDevice ? Math.min(asked + 10, 100) : asked;
     // E2E-PAIRING: EXEMPT — optional parameter on an existing route; covered end to end through createRoutes by tests/integration/topic-messages-before.test.ts.
     // Scroll-back (`before`, an ISO time or epoch ms): entries logged strictly
     // earlier, so History can reach past the current session's start.
@@ -26460,14 +26464,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (knownRows !== null && beforeMs !== null) { res.status(400).json({ error: 'known-rows-with-before' }); return; }
     const local = beforeMs === null ? ctx.telegram.getTopicHistory(topicId, limit)
       : ctx.telegram.getTopicHistoryBefore(topicId, beforeMs, limit, beforeMessageId ?? undefined);
-    // A phone (device principal) never receives token-derived view signatures (mobile-device-keys §2.3).
-    const isDevice = (req as unknown as { instarPrincipal?: { kind: string } }).instarPrincipal?.kind === 'device';
     // Signed records (mobile-native-conversations §4.9): a device's read joins each row to the app
     // conversation store by eventId and returns `originVerified` computed there.
     // Telegram media (mobile-native-chat-media §4.9): a device gets each recorded file as
     // `attachments`, and never a server path in the text.
-    const joinForDevice = (rows: ReadonlyArray<Record<string, unknown>>, notBeforeMs: number | null = null) =>
-      (isDevice ? withTelegramMediaForDevice(ctx.appConversations ?? null, topicId, ctx.appConversations ? joinTelegramHistory(ctx.appConversations, topicId, rows, limit, { beforeMs, notBeforeMs }) : rows) : rows);
+    const joinForDevice = (rows: ReadonlyArray<Record<string, unknown>>, notBeforeMs: number | null = null) => {
+      if (!isDevice) return rows;
+      const all = ctx.appConversations ? joinTelegramHistory(ctx.appConversations, topicId, rows, limit, { beforeMs, notBeforeMs }) : rows;
+      const olderExist = all.length >= limit || notBeforeMs !== null;
+      return withTelegramMediaForDevice(ctx.appConversations ?? null, topicId, all, olderExist && asked < limit ? asked : 0).slice(-asked);
+    };
     // message-origin-all-platforms §4: agent rows carry `origin` for a device, and for a Bearer read
     // that asks (`includeOrigin=1`, set by the pool fan-out so each peer answers with its own join).
     const withOrigin = isDevice || req.query.includeOrigin === '1';

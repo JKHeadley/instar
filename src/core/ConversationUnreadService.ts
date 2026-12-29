@@ -29,6 +29,7 @@ import {
   parseReaderKey, readerKeyFor, telegramRowId, isReaderKey, CATCH_UP_PAGE,
   type CountRow, type CountResult, type MessagePosition,
 } from './ConversationReadMarkers.js';
+import { photoAlbums } from './photoAlbums.js';
 
 // ── Sources ────────────────────────────────────────────────────────────────────────────────────
 
@@ -36,6 +37,7 @@ import {
 export interface TelegramRowLike {
   messageId: number; timestamp: string; fromUser: boolean; eventId?: string; telegramUserId?: number;
   via?: string; senderRole?: string; senderPerson?: { machineId: string; userId: string }; teamPhone?: boolean;
+  text?: string; senderName?: string; forwarded?: boolean;
 }
 export interface UnreadTelegramSource {
   /** The newest `limit` rows of a topic, oldest first (the in-memory tail; never a disk scan). Null: the topic is not in memory. */
@@ -149,7 +151,8 @@ const PRE_FILTER_MARGIN_MS = 1000;
 type Sender =
   | { kind: 'agent' }
   | { kind: 'operator'; viaApp: boolean; role?: string; person?: ConversationOwner | null; telegramUserId?: number | null; slackUserId?: string | null };
-interface RawRow extends MessagePosition { sender: Sender }
+/** `members`: the ids of photos sent together. They are shown as one message, so they count as one and are read together. */
+interface RawRow extends MessagePosition { sender: Sender; members?: string[] }
 const telegramSender = (r: TelegramRowLike): Sender => r.fromUser
   ? { kind: 'operator', viaApp: r.via === 'mobile-device', role: r.senderRole, person: r.senderPerson ?? null, telegramUserId: r.telegramUserId ?? null }
   : { kind: 'agent' };
@@ -352,11 +355,18 @@ export class ConversationUnreadService {
         history = more;
       }
       const rows: RawRow[] = [];
-      for (const r of history) {
+      const albums = new Map(photoAlbums(history).flatMap((album) => album.map((i) => [i, album] as const)));
+      for (const [i, r] of history.entries()) {
         const atMs = atMsOf(r.timestamp);
         const id = telegramRowId(r);
         if (atMs === null || !id) continue;
-        rows.push({ atMs, id, sender: telegramSender(r) });
+        const album = albums.get(i);
+        if (!album) { rows.push({ atMs, id, sender: telegramSender(r) }); continue; }
+        if (i !== album[0]) continue;
+        // The album stands at its greatest position, which is the one compared with a read mark.
+        const members = album.map((n) => telegramRowId(history[n]!)).filter((m): m is string => !!m);
+        const last = members.reduce((a, b) => (comparePositions({ atMs, id: b }, { atMs, id: a }) > 0 ? b : a));
+        rows.push({ atMs, id: last, sender: telegramSender(r), members });
       }
       rows.reverse();
       return { rows, complete, rev: String(tg.version(topicId)) };
@@ -518,7 +528,7 @@ export class ConversationUnreadService {
       return atMs === null ? null : { atMs, id };
     }
     const src = this.sourceRows(ref);
-    const row = src?.rows.find((r) => r.id === id);
+    const row = src?.rows.find((r) => r.id === id || r.members?.includes(id));
     return row ? { atMs: row.atMs, id: row.id } : null;
   }
 
