@@ -95,7 +95,7 @@ type CosS12 = {
   markDirty?: (k: string) => void;
   noteFromMomentum?: (k: string, text: string) => void;
   isOwnerPaused?: (k: string) => boolean;
-  projectsSummary?: () => Array<{ conversationKey: string; parked: boolean; title?: string }>;
+  projectsSummary?: (only?: string) => Array<{ conversationKey: string; parked: boolean; title?: string }>;
   // s10 §5, §7.2
   recordChainLink?: (k: string, link: { attemptKey: string; changeKey: string; turnOpenedAt: string | null; turnEndAt: string }) => { outcome: string };
   recordBackgroundLive?: (k: string, attemptKey: string, isVoid: boolean) => { outcome: string };
@@ -214,9 +214,9 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         requestLook: (k, w) => { _pmJudgeRef?.requestLook(k, w); },
         markDirty: (k) => { cosOf()?.markDirty?.(k); },
         isOwnerPaused: (k) => { const cos = cosOf(); if (!cos?.isOwnerPaused) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(k); },
-        isParked: (k) => { const cos = cosOf(); if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary().find((p) => p.conversationKey === k)?.parked; },
+        isParked: (k) => { const cos = cosOf(); if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary(k).find((p) => p.conversationKey === k)?.parked; },
         ...(s12b.bindingScope ? { bindingScope: s12b.bindingScope } : {}),
-        projectTitle: (k) => { try { return s12b.projectTitle?.(k) ?? (cosOf()?.projectsSummary?.().find((p) => p.conversationKey === k)?.title ?? k); } catch { return k; } }, // @silent-fallback-ok: the key names the project
+        projectTitle: (k) => { try { return s12b.projectTitle?.(k) ?? (cosOf()?.projectsSummary?.(k).find((p) => p.conversationKey === k)?.title ?? k); } catch { return k; } }, // @silent-fallback-ok: the key names the project
         log: (m) => console.log(m),
       });
       ownerFix.start(180_000);
@@ -368,7 +368,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         allowedBy: (k) => { const cos = cosOf(); return cos?.actionGate ? cos.actionGate(k).allowedBy ?? null : null; },
         markDirty: (k) => { cosOf()?.markDirty?.(k); },
         isOwnerPaused: (k) => { const cos = cosOf(); if (!cos?.isOwnerPaused) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(k); },
-        isParked: (k) => { const cos = cosOf(); if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary().find((p) => p.conversationKey === k)?.parked; },
+        isParked: (k) => { const cos = cosOf(); if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary(k).find((p) => p.conversationKey === k)?.parked; },
       },
       config: () => clampS10Config({
         ownerTurnHoldMinutes: d.liveConfig.get<unknown>('projectMomentum.ownerTurnHoldMinutes', undefined),
@@ -441,7 +441,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     },
     cosClaim: d.cosClaim,
     isOwnerPaused: (k) => { const cos = d.cosLoop(); if (!cos) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(k); },
-    isParked: (k) => { const cos = d.cosLoop() as unknown as { projectsSummary?: () => Array<{ conversationKey: string; parked: boolean }> } | null; if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary().find((p) => p.conversationKey === k)?.parked; },
+    isParked: (k) => { const cos = d.cosLoop() as unknown as { projectsSummary?: (only?: string) => Array<{ conversationKey: string; parked: boolean }> } | null; if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary(k).find((p) => p.conversationKey === k)?.parked; },
     nextActionAllowedAt: (k) => { const cos = d.cosLoop() as unknown as { actionGate?: (k: string) => { nextActionAllowedAt: string | null } } | null; const t = cos?.actionGate?.(k).nextActionAllowedAt; return t ? Date.parse(t) : null; },
     intervalMs: 180_000,
     machineId: d.selfMachineId,
