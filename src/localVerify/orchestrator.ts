@@ -20,7 +20,6 @@ import crypto from 'node:crypto';
 import { validateRentalAggregate } from './rentalEvidence.js';
 import { mayTestOutside, PLACE_LINES } from './landingApart.js';
 import { OUTSIDE_MAX_MS, runOutside, type OutsideNote } from './outsideRun.js';
-import { keptCodeEnv } from './keptCode.js';
 import { runRental, type RentalRunInput, type RentalReceipt, type RentalTransport } from './rentalRunner.js';
 import type { SplitAssignment, SplitReport } from './splitEvidence.js';
 import { validOrdered } from './trainDispatch.js';
@@ -343,7 +342,7 @@ export interface VerifyRunInput {
    * the existing prelude and is unchanged.
    * Absent ⇒ `LOCAL_VERIFY_LIMITS.integrationShards` / `e2eShards` / `unitWorkersParallel`.
    */
-  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; keepCode?: true; oneRetry?: true };
+  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number; oneRetry?: true };
   extraHarnessGlobs?: readonly string[];
   /**
    * PR verifies only (spec local-verify-likely-failing-first.md): this machine's setting is `on`
@@ -536,9 +535,34 @@ export function splitScript(script: string | undefined): string[] {
 // A new command or flag restores serial order until reviewed and measured.
 const MEASURED_LINT = '62eab9dfe978e7205eec3ba77af7751f077b4b5a85a1d5d0f964805c2ddcc216';
 
-async function runLint(script: string | undefined, check: (cmd: string) => Promise<void>): Promise<void> {
+// This build was reviewed too: its first command writes a source file that checks read, and of what the others make only
+// AFTER_BUILD reads anything (the copy of the standards in src/data). So the other checks may run beside the build.
+const MEASURED_BUILD = 'bb298841c62c0bbaed88bf42772a6e00df14c8ded3bed361da4607d5c8c3b198';
+const AFTER_BUILD = 'node scripts/lint-migration-consumer-completeness.js';
+const isMeasured = (script: string | undefined, sha: string): boolean =>
+  typeof script === 'string' && crypto.createHash('sha256').update(script).digest('hex') === sha;
+
+async function runBuildAndLint(scripts: Record<string, string>, lint: boolean, check: (phase: 'build' | 'lint', cmd: string) => Promise<void>): Promise<boolean> {
+  const build = splitScript(scripts.build);
+  const beside = lint && isMeasured(scripts.build, MEASURED_BUILD) && isMeasured(scripts.lint, MEASURED_LINT);
+  if (!beside) {
+    for (const cmd of build) await check('build', cmd);
+    if (lint) await runLint(scripts.lint, (cmd) => check('lint', cmd));
+    return false;
+  }
+  await check('build', build[0]);
+  const rest = async () => { for (const cmd of build.slice(1)) await check('build', cmd); };
+  // Both end before a failure can reach the worktree cleanup; a failed build is named before a failed check.
+  const ended = await Promise.allSettled([rest(), runLint(scripts.lint, (cmd) => check('lint', cmd), 8)]);
+  for (const part of ended) if (part.status === 'rejected') throw part.reason;
+  await check('lint', AFTER_BUILD);
+  return true;
+}
+
+/** `together`: so many checks at a time, the report writer among them (no check reads its report), without AFTER_BUILD. Absent: four, the writer alone. */
+async function runLint(script: string | undefined, check: (cmd: string) => Promise<void>, together?: number): Promise<void> {
   const commands = splitScript(script);
-  if (typeof script !== 'string' || crypto.createHash('sha256').update(script).digest('hex') !== MEASURED_LINT) {
+  if (!isMeasured(script, MEASURED_LINT)) {
     for (const cmd of commands) await check(cmd);
     return;
   }
@@ -552,9 +576,10 @@ async function runLint(script: string | undefined, check: (cmd: string) => Promi
       }
     };
     // Drain every started child before a failure can reach worktree cleanup.
-    await Promise.all(Array.from({ length: 4 }, worker));
+    await Promise.all(Array.from({ length: together ?? 4 }, worker));
     if (first) throw first.error;
   };
+  if (together) return readers(commands.filter((cmd) => cmd !== AFTER_BUILD));
   const writer = commands.indexOf('node scripts/lint-documented-only-countdown.mjs');
   await readers(commands.slice(0, writer));
   await check(commands[writer]);
@@ -1054,7 +1079,6 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       }
     }
     installed = true;
-    Object.assign(runEnv, keptCodeEnv(input.laneShards?.keepCode === true, p.runDir, path.join(path.dirname(p.runsDir), 'kept-code')));
 
     // ── 3. Build, then the lint command list, then the lanes ──
     const pkgText = seams.fs.readFile(path.join(p.runDir, 'package.json'));
@@ -1079,8 +1103,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         throw new RunFailure(`${phase}-failed:${label}`);
       }
     };
-    for (const cmd of splitScript(scripts.build)) await check('build', cmd);
-    if (!input.mainFailureFiles) await runLint(scripts.lint, (cmd) => check('lint', cmd));
+    const beside = await runBuildAndLint(scripts, !input.mainFailureFiles, check);
+    seams.log({ event: 'build-and-checks', beside });
 
     // Charge the optional preflight for its exact-base changed-file scan too.
     // The scan remains necessary for isolation re-runs when preflight is off.
