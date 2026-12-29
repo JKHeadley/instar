@@ -28,7 +28,7 @@ import { GRAPH_SOURCE_SWEEP_HEARTBEAT_MS, sourceSweepCheckpointDue } from '../co
 import { SOURCE_STATUS_RETRY_MS, sourceStatusPollGivesUp } from '../core/GraphSourceStatusPoll.js';
 import { WorkAdmission } from '../core/workAdmission.js';
 import { PlaceSessionRegistry } from '../threadline/PlaceSessionRegistry.js';
-import { DEAD_RECOVERY_MAX_AGE_MS, deadRecoveryDue } from '../monitoring/SessionMonitor.js';
+import { DEAD_RECOVERY_MAX_AGE_MS, DEAD_RECOVERY_WAITS_MS, deadRecoveryDue, type DeadRecoveryAttempt } from '../monitoring/SessionMonitor.js';
 import { policyRefusalSkip, policyRefusalAnnounceDue } from '../core/policyRefusalBrake.js';
 import { HUB_REPOST_MAX_ATTEMPTS, hubRepostDecision, noteAccountChangedTopic, heldExpiryReportDue, type HubRepostState } from '../messaging/telegram-origin/TokenlessNoticeBrakes.js';
 import { closeGoneEntries, type HeldDebtEntry } from '../messaging/telegram-origin/TokenlessHeldDebt.js';
@@ -637,26 +637,26 @@ const autoUpdaterPolicyRefusal: SelfActionController = {
 };
 
 /** session-monitor-dead-recovery: a dead conversation never comes back and the same
- * message stays unanswered, so the monitor keeps polling it. One restart, then quiet. */
+ * message stays unanswered, so the monitor keeps polling it. Four starts with growing waits, then quiet. */
 const sessionMonitorDeadRecovery: SelfActionController = {
   id: 'session-monitor-dead-recovery',
   actionVerb: 'restart',
-  models: 'src/monitoring/SessionMonitor.ts (dead case — deadRecoveryDue, one fresh restart per unanswered message)',
+  models: 'src/monitoring/SessionMonitor.ts (dead case — deadRecoveryDue, at most four fresh restarts per unanswered message)',
   modelsPath: 'src/monitoring/SessionMonitor.ts',
-  restartPosture: { pressureSurvives: false, resetSafeReason: `The attempt is held in memory, so a server restart allows one more for the same message, and only within ${DEAD_RECOVERY_MAX_AGE_MS / 3_600_000} hours of it. The failure notice stays deduplicated on disk.` },
-  boundK: 1,
-  perTargetBoundK: 1,
+  restartPosture: { pressureSurvives: false, resetSafeReason: `The attempt is held in memory, so a server restart allows a new series for the same message, or one more start once the person has been told, and only within ${DEAD_RECOVERY_MAX_AGE_MS / 3_600_000} hours of it. The failure notice stays deduplicated on disk.` },
+  boundK: DEAD_RECOVERY_WAITS_MS.length + 1,
+  perTargetBoundK: DEAD_RECOVERY_WAITS_MS.length + 1,
   ticks: 24 * 60,
   tickMs: 60_000,
   eternalSentinel: undefined,
   makeUnderPressure(f, sink) {
     const userMessageAt = f.clock.nowMs();
-    let attempted: number | undefined;
+    let last: DeadRecoveryAttempt | undefined;
     return {
       tick() {
         sink.considered += 1;
-        if (!deadRecoveryDue(attempted, userMessageAt, f.clock.nowMs())) return;
-        attempted = userMessageAt;
+        if (deadRecoveryDue(last, userMessageAt, f.clock.nowMs()) !== 'now') return;
+        last = { userMessageAt, starts: (last?.starts ?? 0) + 1, at: f.clock.nowMs(), ran: false };
         sink.emit({ verb: 'restart', target: 'dead-conversation' });
       },
     };

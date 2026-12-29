@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SessionMonitor, isForeignTopicOwner, deadRecoveryDue, DEAD_RECOVERY_MAX_AGE_MS, type SessionMonitorDeps } from '../../src/monitoring/SessionMonitor.js';
+import { SessionMonitor, isForeignTopicOwner, deadRecoveryDue, DEAD_RECOVERY_MAX_AGE_MS, DEAD_RECOVERY_WAITS_MS, type SessionMonitorDeps } from '../../src/monitoring/SessionMonitor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { OperatorStopTimes } from '../../src/messaging/wakeForMessage.js';
 
@@ -124,8 +124,10 @@ describe('SessionMonitor', () => {
       await monitor.poll();
       expect(restartStoppedConversation).toHaveBeenCalledWith(100, 'dead');
       expect(deps.sendToTopic).not.toHaveBeenCalled();
-      // If the fresh session dies on the same unanswered turn, the monitor
-      // reports failure once instead of respawning forever.
+      // The fresh session ran and died on the same unanswered turn: it may have begun the work,
+      // so the monitor reports failure once and does not start a second one.
+      vi.setSystemTime(Date.now() + 60_000);
+      await monitor.poll();
       current = 'dead-again';
       await monitor.poll();
       expect(restartStoppedConversation).toHaveBeenCalledTimes(1);
@@ -236,11 +238,94 @@ describe('SessionMonitor', () => {
       expect(deps.sendToTopic).not.toHaveBeenCalled();
     });
 
-    it('allows one restart per message, and none once the message is old', () => {
-      expect(deadRecoveryDue(undefined, 1_000, 2_000)).toBe(true);
-      expect(deadRecoveryDue(1_000, 1_000, 2_000)).toBe(false);
-      expect(deadRecoveryDue(1_000, 5_000, 6_000)).toBe(true);
-      expect(deadRecoveryDue(undefined, 1_000, 1_000 + DEAD_RECOVERY_MAX_AGE_MS)).toBe(false);
+    it('a message gets a first restart at once, others only after a wait and a failed start, and none once it is old', () => {
+      const last = { userMessageAt: 1_000, starts: 1, at: 2_000, ran: false };
+      expect(deadRecoveryDue(undefined, 1_000, 2_000)).toBe('now');
+      expect(deadRecoveryDue(last, 1_000, 2_000 + DEAD_RECOVERY_WAITS_MS[0] - 1)).toBe('later');
+      expect(deadRecoveryDue(last, 1_000, 2_000 + DEAD_RECOVERY_WAITS_MS[0])).toBe('now');
+      expect(deadRecoveryDue({ ...last, ran: true }, 1_000, 2_000 + DEAD_RECOVERY_WAITS_MS[0])).toBe('over');
+      expect(deadRecoveryDue({ ...last, starts: DEAD_RECOVERY_WAITS_MS.length + 1 }, 1_000, 3_000)).toBe('over');
+      expect(deadRecoveryDue(last, 5_000, 6_000)).toBe('now');
+      expect(deadRecoveryDue(undefined, 1_000, 1_000 + DEAD_RECOVERY_MAX_AGE_MS)).toBe('over');
+    });
+
+    describe('a restart that fails', () => {
+      /** A dead session and one unanswered message; `up` says whether a start leaves a running session. Polls once a minute. */
+      function outage(overrides: Partial<SessionMonitorDeps> = {}) {
+        const from = Date.now();
+        const c = { up: false, alive: false, starts: [] as number[], answered: false };
+        const messages = [{ text: 'a message', fromUser: true, timestamp: new Date(from - 1000).toISOString() }];
+        deps = createMockDeps({
+          getActiveTopicSessions: () => new Map([[100, 'made-up']]),
+          isSessionAlive: () => c.alive,
+          getTopicHistory: () => messages,
+          hasAgentRepliedSince: () => c.answered,
+          sessionRecovery: {
+            checkAndRecover: async () => ({ recovered: false }),
+            restartStoppedConversation: async () => { c.starts.push(Math.round((Date.now() - from) / 60_000)); c.alive = c.up; return true; },
+          } as any,
+          ...overrides,
+        });
+        monitor = new SessionMonitor(deps);
+        const minutes = async (n: number) => { for (let i = 0; i < n; i++) { await monitor.poll(); vi.setSystemTime(Date.now() + 60_000); } };
+        return { c, messages, minutes };
+      }
+
+      it('is tried again after 2, 5 and 15 minutes, then the person is told once and nothing more is started', async () => {
+        const { c, minutes } = outage();
+        await minutes(22);
+        expect(c.starts).toEqual([0, 2, 7]);
+        expect(deps.sendToTopic).not.toHaveBeenCalled();
+        await minutes(180);
+        expect(c.starts).toEqual([0, 2, 7, 22]);
+        expect(deps.sendToTopic).toHaveBeenCalledTimes(1);
+        expect(deps.sendToTopic).toHaveBeenCalledWith(100, expect.stringContaining("couldn't restore"));
+      });
+
+      it('that also throws is tried again', async () => {
+        const starts: number[] = [];
+        const { minutes } = outage({ sessionRecovery: {
+          checkAndRecover: async () => ({ recovered: false }),
+          restartStoppedConversation: async () => { starts.push(1); throw new Error('made up'); },
+        } as any });
+        await minutes(4);
+        expect(starts).toHaveLength(2);
+        expect(deps.sendToTopic).not.toHaveBeenCalled();
+      });
+
+      it('and then works is the last one: nobody is told', async () => {
+        const { c, minutes } = outage();
+        await minutes(1);
+        c.up = true;
+        await minutes(60);
+        expect(c.starts).toEqual([0, 2]);
+        expect(deps.sendToTopic).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, (c: { answered: boolean }, set: { stopped: boolean; peer: boolean; starting: boolean }) => void]>([
+        ['the person stopped it', (_c, set) => { set.stopped = true; }],
+        ['another machine has it', (_c, set) => { set.peer = true; }],
+        ['another start is under way', (_c, set) => { set.starting = true; }],
+        ['it was answered', (c) => { c.answered = true; }],
+      ])('is not tried again once %s', async (_name, change) => {
+        const set = { stopped: false, peer: false, starting: false };
+        const { c, minutes } = outage({
+          operatorStoppedSince: () => set.stopped, isTopicOwnedByPeer: () => set.peer, isSessionStarting: () => set.starting,
+        });
+        await minutes(1);
+        change(c, set);
+        await minutes(60);
+        expect(c.starts).toEqual([0]);
+        expect(deps.sendToTopic).not.toHaveBeenCalled();
+      });
+
+      it('gets one more start, not a new series, when the person was told before a server restart', async () => {
+        const { c, messages, minutes } = outage();
+        (monitor as any).deadNotified.set(100, { sessionName: 'made-up', userMessageAt: Date.parse(messages[0].timestamp), at: Date.now() });
+        await minutes(60);
+        expect(c.starts).toEqual([0]);
+        expect(deps.sendToTopic).not.toHaveBeenCalled();
+      });
     });
 
     it('recovers a dead turn whose only later rows are server standby chrome', async () => {

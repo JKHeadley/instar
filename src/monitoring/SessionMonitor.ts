@@ -44,9 +44,21 @@ export function isForeignTopicOwner(
 /** A message older than this gets the failure notice, not another restart after a server boot. */
 export const DEAD_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-/** One automatic fresh restart per unanswered message, and only while that message is recent. */
-export function deadRecoveryDue(lastAttemptedUserMessageAt: number | undefined, userMessageAt: number, nowMs: number): boolean {
-  return lastAttemptedUserMessageAt !== userMessageAt && nowMs - userMessageAt < DEAD_RECOVERY_MAX_AGE_MS;
+/** The waits before the second, third and fourth fresh restart for one message. After the last one the person is told. */
+export const DEAD_RECOVERY_WAITS_MS: readonly number[] = [2, 5, 15].map((minutes) => minutes * 60_000);
+
+/** What was tried for one unanswered message. `ran`: a later poll saw a session, so the start had not failed. */
+export interface DeadRecoveryAttempt { userMessageAt: number; starts: number; at: number; ran: boolean }
+
+/**
+ * Whether a recent unanswered message gets a fresh restart: the first at once, another one only after a start
+ * that failed, each after a longer wait. A session that ran and ended may have begun the work: no second start.
+ */
+export function deadRecoveryDue(last: DeadRecoveryAttempt | undefined, userMessageAt: number, nowMs: number): 'now' | 'later' | 'over' {
+  if (nowMs - userMessageAt >= DEAD_RECOVERY_MAX_AGE_MS) return 'over';
+  if (last?.userMessageAt !== userMessageAt) return 'now';
+  if (last.ran || last.starts > DEAD_RECOVERY_WAITS_MS.length) return 'over';
+  return nowMs - last.at >= DEAD_RECOVERY_WAITS_MS[last.starts - 1] ? 'now' : 'later';
 }
 
 export interface SessionMonitorConfig {
@@ -193,7 +205,7 @@ export class SessionMonitor extends EventEmitter {
    *  deps.deadNoticeStatePath so one death is announced once, not once per boot. */
   private deadNotified = new Map<number, DeadNoticeEntry>();
   private deadPersistWarned = false;
-  private deadRecoveryAttempts = new Map<number, number>();
+  private deadRecoveryAttempts = new Map<number, DeadRecoveryAttempt>();
 
   constructor(deps: SessionMonitorDeps, config?: Partial<SessionMonitorConfig>) {
     super();
@@ -431,6 +443,8 @@ export class SessionMonitor extends EventEmitter {
     } else {
       this.indeterminateStreaks.delete(topicId);
     }
+    const attempt = this.deadRecoveryAttempts.get(topicId);
+    if (attempt && liveness === true && !this.deps.isSessionStarting?.(topicId)) attempt.ran = true;
     // A registry entry can still name the failed resume while its replacement
     // is launching. Do not recover or announce the old name in that window.
     if (!alive && this.deps.isSessionStarting?.(topicId)) return;
@@ -605,6 +619,8 @@ export class SessionMonitor extends EventEmitter {
     // A stop is the answer to everything written before it, the stop message included:
     // nothing is recovered, restarted or announced. Asked before every recovery step below.
     if (this.deps.operatorStoppedSince?.(topicId, snap.lastUserMessageAt)) return;
+    // The last fresh restart failed and the next one is not due yet.
+    if (snap.status === 'dead' && deadRecoveryDue(attempt, snap.lastUserMessageAt, now) === 'later') return;
 
     // Try mechanical recovery first (fast, no LLM) before escalating to triage.
     // Run for ALL unhealthy statuses — context exhaustion can occur in alive sessions
@@ -641,10 +657,13 @@ export class SessionMonitor extends EventEmitter {
           snap.status = 'healthy';
           return;
         }
-        if (deadRecoveryDue(this.deadRecoveryAttempts.get(topicId), snap.lastUserMessageAt, now)) {
-          this.deadRecoveryAttempts.set(topicId, snap.lastUserMessageAt);
+        if (this.deps.sessionRecovery?.restartStoppedConversation && deadRecoveryDue(attempt, snap.lastUserMessageAt, now) === 'now') {
+          const starts = attempt?.userMessageAt === snap.lastUserMessageAt ? attempt.starts + 1
+            : this.deadAlreadyAnnounced(topicId, snap.lastUserMessageAt) ? DEAD_RECOVERY_WAITS_MS.length + 1 // told before a server restart: one more start, no new series
+              : 1;
+          this.deadRecoveryAttempts.set(topicId, { userMessageAt: snap.lastUserMessageAt, starts, at: now, ran: false });
           try {
-            await this.deps.sessionRecovery?.restartStoppedConversation?.(topicId, sessionName);
+            await this.deps.sessionRecovery.restartStoppedConversation(topicId, sessionName);
           } catch (err) {
             console.error(`[SessionMonitor] Fresh restart failed for topic ${topicId}:`, err);
           }
@@ -662,6 +681,7 @@ export class SessionMonitor extends EventEmitter {
           snap.status = 'healthy';
           return;
         }
+        if (deadRecoveryDue(this.deadRecoveryAttempts.get(topicId), snap.lastUserMessageAt, now) === 'later') return;
         // Only a failed self-recovery with an unanswered user message merits one notice.
         if (userExpectsResponse && !this.deadAlreadyAnnounced(topicId, snap.lastUserMessageAt)) {
           const receipt = await withNotificationEnvelope(this.noticeEnvelope(topicId, true), async () => (this.deps)!.sendToTopic(topicId,
