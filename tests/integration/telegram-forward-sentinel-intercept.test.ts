@@ -184,6 +184,14 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(spies.sent[0]).toContain('Your message:\nstop everything');
   });
 
+  it('names a command that goes on after the stop, on the way through the lifeline too', async () => {
+    const ctx = buildContext(stateDir, async () => ({ disposition: 'kill', category: 'emergency-stop' }), spies);
+    ctx.sessionManager.commandsAfterStop = async (name) => (name === SESSION ? { state: 'running', names: ['preview'] } : null);
+    await forward(makeApp(ctx), 'stop everything');
+    expect(spies.sent).toHaveLength(1);
+    expect(spies.sent[0]).toMatch(/^The session has ended, but something it started is still running: preview\./);
+  });
+
   it('kills on "Stop everything." without a model verdict and does not route it', async () => {
     const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal', reason: 'no model answered' }), spies);
     const res = await forward(makeApp(ctx), 'Stop everything.');

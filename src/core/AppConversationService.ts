@@ -20,6 +20,7 @@ import type { MobileChatRequestStore } from './MobileChatRequests.js';
 import { SessionChannelRegistry } from '../messaging/shared/SessionChannelRegistry.js';
 import { AppConversationStore, MAX_STORED_TEXT, transcriptEventId, type AppEvent } from './AppConversationStore.js';
 import type { ConversationOwner } from './MobilePeople.js';
+import { commandsLeftSentence, type StoppedCommands } from './stoppedCommands.js';
 import { derivedEventId, isAppConversationKey, removeAuthorityTokens, removeAuthorityTokensAndKeys } from './appConversationText.js';
 import { appInjectionTag, type AppInboundDispatch } from './appInboundDispatch.js';
 import { ledgerViewKey, verifyRecordedOrigin, loadMachineSigner, identityKeyLookup, type MachineKeyLookup, type MachineSigner, type OriginVerdict, type VerifiableRecord } from './AppRecordSignatures.js';
@@ -77,6 +78,8 @@ export interface AppConversationServiceDeps {
   dispatch: () => AppInboundDispatch | null;
   /** Stop / pause the session serving an app conversation (by tmux name). */
   killSession?: (tmuxSession: string) => boolean;
+  /** After a person's stop: whether the commands of that session have ended too. */
+  commandsAfterStop?: (tmuxSession: string) => Promise<StoppedCommands | null>;
   pauseSession?: (tmuxSession: string) => void;
   /**
    * The emergency-stop side effects shared with the Telegram path: cancel this
@@ -1052,9 +1055,22 @@ export class AppConversationService {
     const session = this.sessionFor(conversationKey);
     let stopped = false;
     if (session) { try { stopped = this.deps.killSession?.(session) === true; } catch { stopped = false; } } // @silent-fallback-ok — the outcome is reported, never claimed
+    if (stopped) void this.sayWhatStillRuns(conversationKey, session!);
     const alias = this.deps.registry.appAliasFor(conversationKey);
     if (alias !== null) { try { this.deps.onEmergencyStop?.(alias, scope); } catch { /* @silent-fallback-ok — the stop itself already ran */ } }
     return { stopped, session };
+  }
+
+  /** The phone has its answer at once. When a command of the stopped session goes on, the conversation says so. */
+  private async sayWhatStillRuns(conversationKey: string, session: string): Promise<void> {
+    try {
+      const text = commandsLeftSentence(await this.deps.commandsAfterStop?.(session));
+      if (!text) return;
+      const at = new Date().toISOString();
+      const messageId = derivedEventId('am', conversationKey, 'commands-after-stop', at);
+      this.store.append({ eventId: derivedEventId('ae', conversationKey, 'commands-after-stop', at), conversationKey, messageId, role: 'agent', text, at, machineId: this.deps.machineId(), kind: 'message' });
+      this.onAgentReplyAppended(conversationKey, messageId);
+    } catch (err) { this.report('commands after stop', err); }
   }
 
   pause(conversationKey: string): boolean {

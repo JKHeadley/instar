@@ -16,6 +16,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { stopAutonomousTopic } from '../../src/core/AutonomousSessions.js';
 import { PERSON_STOPPED_TEXT, SlackRefusedHold, activeSlackRefusedHold, setActiveSlackRefusedHold } from '../../src/core/SlackRefusedHold.js';
 import type { Message } from '../../src/core/types.js';
+import type { StoppedCommands } from '../../src/core/stoppedCommands.js';
 import { slackSyntheticTopicId } from '../../src/memory/topicRowCarrier.js';
 import { EMERGENCY_STOP_USER_MESSAGES, emergencyStopUserMessage } from '../../src/messaging/shared/emergencyStopUserMessage.js';
 import { OperatorStopTimes } from '../../src/messaging/wakeForMessage.js';
@@ -29,6 +30,9 @@ const CHANNEL = 'C0DEMO1', OTHER = 'C0DEMO2', ROOT = '100.000001', THREAD = `${C
 const stopFile = path.join(process.cwd(), 'src/core/slackConversationStop.ts');
 const stopSlackConversation = fs.existsSync(stopFile)
   ? ((await import(/* @vite-ignore */ pathToFileURL(stopFile).href)) as Record<string, unknown>).stopSlackConversation : undefined;
+const commandsFile = path.join(process.cwd(), 'src/core/stoppedCommands.ts');
+const commandsLeftSentence = fs.existsSync(commandsFile)
+  ? ((await import(/* @vite-ignore */ pathToFileURL(commandsFile).href)) as Record<string, unknown>).commandsLeftSentence : undefined;
 
 const cut = (file: string, from: string, to: string): string => {
   const source = fs.readFileSync(path.join(process.cwd(), file), 'utf8');
@@ -48,6 +52,7 @@ describe('a stop in Slack ends its own conversation', () => {
   let said: Array<{ channel: string; text: string; thread?: string }>, told: Array<[string, string]>;
   let waiting: string[], threadsAlone: boolean, hold: SlackRefusedHold, stops: OperatorStopTimes, bridge: MobileSlackBridge;
   let onMessage: (message: unknown) => Promise<void>;
+  let commands: StoppedCommands | null, ended: unknown[];
 
   const running = () => [...alive].sort();
   const slackSays = (text: string, channel = CHANNEL, thread?: string) => onMessage({
@@ -85,18 +90,19 @@ describe('a stop in Slack ends its own conversation', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slack-stop-'));
     alive = new Set(['demo-channel', 'demo-thread', 'demo-other', 'demo-telegram']);
     bound = new Map([[CHANNEL, 'demo-channel'], [THREAD, 'demo-thread'], [OTHER, 'demo-other']]);
-    escaped = []; passedOn = []; said = []; told = []; endFails = false; waiting = [CHANNEL, OTHER]; threadsAlone = true;
+    commands = null; ended = []; escaped = []; passedOn = []; said = []; told = []; endFails = false; waiting = [CHANNEL, OTHER]; threadsAlone = true;
     stops = new OperatorStopTimes(path.join(dir, 'state', 'operator-stop-times.json'));
     hold = new SlackRefusedHold({
       stateFile: path.join(dir, 'hold.json'), redispatch: async () => 'refused', notifyConversation: async (key, text) => { told.push([key, text]); return true; },
       notifyOperator: async () => true, report: () => undefined, logger: { log: () => undefined, warn: () => undefined }, manualTimers: true,
     });
     setActiveSlackRefusedHold(hold);
-    const end = (name: string) => !endFails && alive.delete(name);
+    const end = (name: string, opts?: unknown) => { ended.push(opts); return !endFails && alive.delete(name); };
     const sessionManager = {
       listRunningSessions: () => running().map((name) => ({ id: name, tmuxSession: name })),
       isSessionAlive: (name: string) => alive.has(name), killSession: end, killSessionByTmuxName: end,
       sendKey: (name: string, key: string) => { escaped.push(`${name} ${key}`); },
+      commandsAfterStop: async () => commands,
     };
     const slack = {
       onMessage: (handler: typeof onMessage) => { onMessage = handler; },
@@ -105,7 +111,7 @@ describe('a stop in Slack ends its own conversation', () => {
       sendToChannel: async (channel: string, text: string, o?: { thread_ts?: string }) => { said.push({ channel, text, ...(o?.thread_ts ? { thread: o.thread_ts } : {}) }); },
     };
     const dropWaiting = (key: string) => { waiting = waiting.filter((k) => k !== key); };
-    const shared = { stopSlackConversation, holdAllSetups: (setups as Record<string, unknown>).holdAllSetups, activeSlackRefusedHold };
+    const shared = { stopSlackConversation, commandsLeftSentence, holdAllSetups: (setups as Record<string, unknown>).holdAllSetups, activeSlackRefusedHold };
     run(handlerLines, {
       ...shared, slackAdapter: slack, sessionManager, config: { stateDir: dir }, emergencyStopUserMessage, _slackRefusedHold: hold,
       sentinel: { decideInboundDisposition: async (text: string) => ({ disposition: text === STOP ? 'kill' : text === PAUSE ? 'pause' : text === GUESS ? 'interrupt' : 'deliver' }) },
@@ -252,6 +258,20 @@ describe('a stop in Slack ends its own conversation', () => {
     await slackSays(GUESS);
     expect([escaped, passedOn, said]).toEqual([['demo-channel Escape'], [GUESS], []]);
     expect(running()).toHaveLength(4);
+  });
+
+  it('a command that goes on after the stop is named, whichever way the stop came', async () => {
+    commands = { state: 'running', names: ['preview'] };
+    const sentence = 'The session has ended, but something it started is still running: preview.';
+    await slackSays(STOP);
+    await vi.advanceTimersByTimeAsync(0);
+    phoneStops(CHANNEL, ROOT);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(said).toEqual([
+      { channel: CHANNEL, text: EMERGENCY_STOP_USER_MESSAGES.killed.replace('Session terminated.', sentence) },
+      { channel: CHANNEL, text: sentence, thread: ROOT },
+    ]);
+    expect(ended).toEqual([{ endCommands: true }, { endCommands: true }]);
   });
 
   it('a pause and an ordinary message do what they did', async () => {

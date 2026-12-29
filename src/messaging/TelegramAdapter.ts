@@ -50,6 +50,7 @@ import { NotificationBatcher, NotificationTier } from './NotificationBatcher.js'
 import type { ContentValidationConfig } from './TopicContentValidator.js';
 import { validateTopicContent, getTopicPurpose, classifyContent } from './TopicContentValidator.js';
 import { SHARED_INFRA_FLAGS } from './shared/FeatureFlags.js';
+import type { StoppedCommands } from '../core/stoppedCommands.js';
 import { EmergencyStopOutcomeStore, EmergencyStopClaim, isFreshTelegramStop, stopAuthorityUnavailable, telegramStopKey, telegramStopTargetsSession, unverifiedStopReceipt } from './EmergencyStopOutcomeStore.js';
 import { isExactStopMessage, resolveTelegramStopCommand } from '../core/MessageSentinel.js';
 import { MessageLogger, type LogEntry as SharedLogEntry } from './shared/MessageLogger.js';
@@ -1164,6 +1165,9 @@ export class TelegramAdapter implements MessagingAdapter {
    *  (the drain-time per-topic hold). Bound by the server BEFORE polling starts
    *  and called for every non-refused stop outcome, outside the custody guard. */
   public onSentinelStopRecord: ((topicId: number) => void) | null = null;
+  /** After a person's stop: whether the commands of that session have ended too (a few seconds at most). */
+  public onSentinelCommandsAfterStop: ((sessionId: string) => Promise<StoppedCommands | null>) | null = null;
+
   public onSentinelPauseSession: ((sessionName: string) => void) | null = null;
 
   // Attention queue callbacks
@@ -7993,8 +7997,9 @@ export class TelegramAdapter implements MessagingAdapter {
                   : sessionName ? 'not-stopped' : 'no-session';
               stopClaim.finish(reservation, outcome, queueCancelUnconfirmed);
               store?.finish(key, outcome, Date.now());
+              const commands = await stopClaim.settleCommands(killed && sessionId ? this.onSentinelCommandsAfterStop?.(sessionId) : null);
               const stored = store?.get(key);
-              const record = stored && queueCancelUnconfirmed ? { ...stored, queueCustodyUnconfirmed: true } : stored;
+              const record = stored && { ...stored, ...(queueCancelUnconfirmed ? { queueCustodyUnconfirmed: true } : {}), ...(commands ? { commands } : {}) };
               if (record) await acknowledge(record);
               else await acknowledgeClaim();
               return;

@@ -83,6 +83,7 @@ import { ensureClaudeFirstRunAnswered } from './ensureInteractiveReady.js';
 import { PROJECT_TRUST_SEEDERS, ENGINE_PRETOOL_GUARDS } from '../providers/adapters/engineSessionHooks.js';
 import { isEngineGuardHooksRefusedError, resolveGuardNodePath } from './engineGuardHooks.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { endNotedCommands, noteCommands, type NotedCommands, type StoppedCommands } from './stoppedCommands.js';
 import { runCleanTmuxServerCheck } from './tmuxCleanServer.js';
 import { prepareTmuxPrivateLaunch } from './tmuxPrivateLaunch.js';
 import type { DegradedTmuxGuard } from '../monitoring/DegradedTmuxGuard.js';
@@ -8388,8 +8389,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   /**
    * Kill a session by terminating its tmux session.
+   *
+   * `endCommands` is for a person's stop only: the commands this session had started end with it
+   * (core/stoppedCommands.ts). Every other end of a session leaves them alone, as before.
    */
-  killSession(sessionId: string): boolean {
+  killSession(sessionId: string, opts: { endCommands?: boolean } = {}): boolean {
     const session = this.state.getSession(sessionId);
     if (!session) return false;
 
@@ -8411,6 +8415,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // while the session is still alive.
       this.emit('beforeSessionKill', session);
 
+      // Read before the kill: afterwards nothing links a command to the session that started it.
+      const commands = opts.endCommands ? noteCommands(this.config.tmuxPath, session.tmuxSession, session.id) : undefined;
+
       try {
         // §B: kill is EXCLUDED from §A async conversion but funnels through
         // withSyncOp so a drift during the blocking kill reads as a block, not sleep.
@@ -8427,6 +8434,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       session.endedAt = new Date().toISOString();
       session.endedReason = 'manual-kill';
       this.state.saveSession(session);
+      if (commands !== undefined) this.endCommandsOf(session, commands);
       this.revokeOriginSession(session.id);
       // NB: killSession historically does NOT emit 'sessionComplete' (only
       // beforeSessionKill). Preserved to avoid changing listener semantics —
@@ -8463,13 +8471,35 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * already-dead pane is still resolved and `killSession` — which is defensive
    * about a pane that is already gone — reconciles the record.
    */
-  killSessionByTmuxName(tmuxSession: string): boolean {
+  killSessionByTmuxName(tmuxSession: string, opts?: { endCommands?: boolean }): boolean {
     if (!tmuxSession) return false;
     const session = this.state
       .listSessions({ status: 'running' })
       .find((s) => s.tmuxSession === tmuxSession);
     if (!session) return false;
-    return this.killSession(session.id);
+    return opts ? this.killSession(session.id, opts) : this.killSession(session.id);
+  }
+
+  /** The commands of sessions a person stopped in the last minute, by session id and by tmux name. */
+  private readonly commandsEnding = new Map<string, Promise<StoppedCommands>>();
+
+  private endCommandsOf(session: Session, noted: NotedCommands | null): void {
+    const ending = endNotedCommands(noted).catch((err): StoppedCommands => {
+      // @silent-fallback-ok — logged, and the person reads that it could not be checked
+      console.error(`[SessionManager] the commands of a stopped session could not be ended: ${err instanceof Error ? err.message : String(err)}`);
+      return { state: 'unknown' };
+    });
+    const keys = [session.id, session.tmuxSession];
+    for (const key of keys) this.commandsEnding.set(key, ending);
+    void ending.then((left) => {
+      console.log(`[SessionManager] commands of a stopped session: ${left.state}${left.state === 'running' ? ` (${left.names.length})` : ''}`);
+      setTimeout(() => { for (const key of keys) if (this.commandsEnding.get(key) === ending) this.commandsEnding.delete(key); }, 60_000).unref();
+    });
+  }
+
+  /** After a person's stop: how the commands of that session ended (a few seconds at most). Null: no such stop. */
+  async commandsAfterStop(sessionIdOrTmuxName: string): Promise<StoppedCommands | null> {
+    return (await this.commandsEnding.get(sessionIdOrTmuxName)) ?? null;
   }
 
   /**

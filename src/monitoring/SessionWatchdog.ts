@@ -22,6 +22,7 @@ import { CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
 import crypto from 'node:crypto';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 import { withSyncOp } from '../core/InFlightSyncOpMarker.js';
+import { rememberCommands } from '../core/stoppedCommands.js';
 import {
   evaluateThrottleSettle,
   evaluateUsageWallSettle,
@@ -1151,6 +1152,7 @@ export class SessionWatchdog extends EventEmitter {
       .find((session) => session.tmuxSession === tmuxSession);
     const framework = sessionRecord?.framework;
     const children = await this.getChildProcesses(claudePid, true);
+    if (sessionRecord?.id) rememberCommands(sessionRecord.id, children);
     let stuckChild: ChildProcessInfo | undefined;
     const stuckThresholdMs = this.currentStuckThresholdMs();
     // Subtrees of a protected test runner. They are skipped and the search goes

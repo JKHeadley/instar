@@ -4,7 +4,7 @@
  * lease acquisition and unbind-app on loss, alias re-derivation from the store, and replicated
  * events landing with a local alias.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,6 +46,23 @@ describe('AppConversationService', () => {
     expect(b.svc.store.getCreationRecord(KEY)).toEqual(original);
     expect(b.svc.store.hasCreationConflict(KEY)).toBe(false);
     expect(b.svc.store.syncEvents(KEY, null, 100).events).toHaveLength(1);
+  });
+
+  it('after a stop the conversation names a command that goes on, and stays quiet when all have ended', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'appsvc-stop-')); dirs.push(dir);
+    const { svc } = boot(dir);
+    svc.applyCreate(DEV, rid(Date.now()), KEY, 'Trip');
+    svc.sessionFor = () => 'demo';
+    const pushed: string[] = [];
+    svc.onAgentReplyAppended = (_key, messageId) => { pushed.push(messageId); };
+    Object.assign(svc.deps, { killSession: () => true, commandsAfterStop: async () => ({ state: 'ended' }) });
+    expect(svc.emergencyStop(KEY)).toEqual({ stopped: true, session: 'demo' });
+    await new Promise((r) => setImmediate(r));
+    expect(pushed).toEqual([]);
+    Object.assign(svc.deps, { commandsAfterStop: async () => ({ state: 'running', names: ['preview'] }) });
+    svc.emergencyStop(KEY);
+    await vi.waitFor(() => expect(pushed).toHaveLength(1));
+    expect(svc.store.getMessageEvent(KEY, pushed[0])).toMatchObject({ role: 'agent', text: 'The session has ended, but something it started is still running: preview.' });
   });
 
   it('recovers an interrupted create as the SAME conversation (reservation names the key)', async () => {
@@ -134,7 +151,7 @@ describe('production wiring (src/commands/server.ts)', () => {
     expect(start).toBeGreaterThan(0);
     // The app block grew with session-swap-any-conversation's starter wiring.
     const block = src.slice(start, start + 9000);
-    for (const needle of ['onEmergencyStop', 'resumeQueue?.cancelByTopic(alias)', 'stopAutonomousTopic(', 'recordOperatorStop(alias)', 'relayReady:', 'setReplicationHook(', 'spawnAdmission: () => _spawnAdmission']) {
+    for (const needle of ['endCommands: true', 'commandsAfterStop:', 'onEmergencyStop', 'resumeQueue?.cancelByTopic(alias)', 'stopAutonomousTopic(', 'recordOperatorStop(alias)', 'relayReady:', 'setReplicationHook(', 'spawnAdmission: () => _spawnAdmission']) {
       expect(block).toContain(needle);
     }
     // reaper-open-work-revival D1.1: the owner's app stop ends one conversation,

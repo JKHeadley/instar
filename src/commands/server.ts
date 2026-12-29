@@ -11648,7 +11648,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           ownerName: () => appOwnerName(config),
           confinedInbox: (key) => sessionManager.confinedInboxFor(key),
           dispatch: () => appDispatch,
-          killSession: (name) => sessionManager.killSessionByTmuxName(name),
+          killSession: (name) => sessionManager.killSessionByTmuxName(name, { endCommands: true }),
+          commandsAfterStop: (name) => sessionManager.commandsAfterStop(name),
           pauseSession: (name) => { sessionManager.sendKey(name, 'Escape'); },
           // The same stop side effects as the Telegram path: cancel this conversation's queued
           // revivals, clear its autonomous run, record the operator stop. A stop ends exactly one
@@ -13151,11 +13152,14 @@ export async function startServer(options: StartOptions): Promise<void> {
                   stateDir: config.stateDir,
                   sessionFor: (key) => slackAdapter!.getSessionForChannel(key),
                   isAlive: (name) => sessionManager.isSessionAlive(name),
-                  killSession: (name) => sessionManager.killSessionByTmuxName(name),
+                  killSession: (name) => sessionManager.killSessionByTmuxName(name, { endCommands: true }),
                   recordStop: recordOperatorStop,
                   dropWaiting: (key) => _inboundQueue?.onOperatorStop(key),
                 });
-                slackAdapter!.sendToChannel(channelId, emergencyStopUserMessage(session, stopped), threadTs ? { thread_ts: threadTs } : undefined).catch(() => {});
+                // The session has ended already; only the answer waits, until it is known whether its commands have too.
+                void Promise.resolve(session && stopped ? sessionManager.commandsAfterStop?.(session) : null)
+                  .then((commands) => slackAdapter!.sendToChannel(channelId, emergencyStopUserMessage(session, stopped, undefined, commands), threadTs ? { thread_ts: threadTs } : undefined))
+                  .catch(() => {});
                 return;
               } else if (decision.disposition === 'pause') {
                 const existingSession = slackAdapter!.getSessionForChannel(routingKey);
@@ -22993,7 +22997,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // returned false silently while every caller reported "killed". Resolve
         // the id via the single shared helper, and make a miss LOUD rather than
         // a quiet false.
-        const killed = capturedId ? sessionManager.killSession(capturedId) : sessionManager.killSessionByTmuxName(sessionName);
+        const killed = capturedId ? sessionManager.killSession(capturedId, { endCommands: true }) : sessionManager.killSessionByTmuxName(sessionName, { endCommands: true });
         if (!killed) {
           console.error(
             `[sentinel] KILL FAILED for "${sessionName}": no running session with that tmux name, ` +
@@ -23003,6 +23007,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }
         return killed;
       };
+      telegram.onSentinelCommandsAfterStop = (sessionId) => sessionManager.commandsAfterStop(sessionId);
       telegram.onSentinelPauseSession = (sessionName: string) => {
         // Save resume UUID so if the session dies during pause, respawn can --resume
         if (_topicResumeMap) {

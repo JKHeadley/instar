@@ -23,7 +23,7 @@ vi.mock('../../src/core/SecretStore.js', () => ({
 }));
 
 const text = 'Kill it. Now.';
-const warned = 'This may be a stop. Read it first; if it is one, stop. If it is not, answer it and go on with your work.\n' + text;
+const warned = 'This may be a stop. Read it first. If it is one, stop, and end the commands you started that are still running. If it is not, answer it, leave running commands alone and go on with your work.\n' + text;
 const topicId = 1821;
 const authToken = 'synthetic-test-key';
 let telegram: TelegramAdapter;

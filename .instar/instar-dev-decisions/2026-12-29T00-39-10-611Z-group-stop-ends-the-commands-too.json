@@ -1,0 +1,183 @@
+{
+  "ts": "2026-12-29T00:39:10.611Z",
+  "slug": "group-stop-ends-the-commands-too",
+  "headCommit": "75e6a2c164b905a2044fd4e6eb5f00d6e766c6b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 398,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AppConversationService.ts",
+      "src/core/SessionManager.ts",
+      "src/core/maybeStop.ts",
+      "src/core/stoppedCommands.ts",
+      "src/messaging/EmergencyStopOutcomeStore.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/shared/emergencyStopUserMessage.ts",
+      "src/monitoring/SessionWatchdog.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 370,
+    "deletedLines": 28
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e894515d69abfab167c7251fdc985e1648ec91c1b4a338c689e1efbc1f97c928",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It sends signals to programs. A session that did not write it reads that only programs of the stopped session can be reached, and only after the stop of a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T00-38-34-124Z-group-stop-ends-the-commands-too-717e26fb.json",
+      "hash": "131e692af660e3ef06fbd1f8888f793061decd26",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-stop-ends-the-commands-too.md",
+      "hash": "c1bee9854b41f26f2e0af6fd44819071fb15648a",
+      "stagedHash": "c1bee9854b41f26f2e0af6fd44819071fb15648a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 201
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 210
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 99
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 240
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 110
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 195
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 103
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1817
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "4ac51a89de95f16fac7b2729edd1760dc95790de",
+        "stagedBlob": "515674c210bc02480900f3b92e15e36f5dc7e182"
+      },
+      {
+        "path": "src/core/AppConversationService.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "4e7f9e6ae26433bbdf0e557074cd8800b35925d8",
+        "stagedBlob": "cc4df4d5cf3a78f9d1eb9f8820d26614997584e3"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 33,
+        "deleted": 3,
+        "baseBlob": "9ce951048c594eb7d97986f2e5ae6041428a646d",
+        "stagedBlob": "6dc2e0b41716ec1e782ab757cc6d57ea41efc2ea"
+      },
+      {
+        "path": "src/core/maybeStop.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1141b991bc0c623b898c434a907cfb4ead53da41",
+        "stagedBlob": "07be111e648d8a0e7e6001c337cbd7d6d65f2765"
+      },
+      {
+        "path": "src/core/stoppedCommands.ts",
+        "added": 228,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fa36e84c94550e2d5e9744c53eb1b8e0d2f03190"
+      },
+      {
+        "path": "src/messaging/EmergencyStopOutcomeStore.ts",
+        "added": 37,
+        "deleted": 6,
+        "baseBlob": "5b407b70ca20ed081c7a52d441748addaab02bd8",
+        "stagedBlob": "8bc3a98f3cc0a26920cea7d6813f4dbc7758b192"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "09cfb1720f70f8d9538c325591bd43a99cfdf0d0",
+        "stagedBlob": "3976e95261b8c7f1c7395934621c41dd96fa5941"
+      },
+      {
+        "path": "src/messaging/shared/emergencyStopUserMessage.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "c1afe4dcde3033653a41e9c6980624e394dbc5df",
+        "stagedBlob": "2d542343160a31e128d0c74e89731436c3ec8e7a"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "a21ce8a237a6278be6d563e4f9610d0c67730e4e",
+        "stagedBlob": "313f0d04ce7380224479cf02d085aeb0f3984c32"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 22,
+        "deleted": 9,
+        "baseBlob": "cb67872add9f077ab4eedf625e98c88c208589ac",
+        "stagedBlob": "0476b57444ca8cf515f709aa39dd163a104c7801"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "fa24520fd9c4082606ea578ae935f3f1682ce336",
+        "stagedBlob": "0d5cf834679764273c98700c3670c37b25c97d84"
+      }
+    ]
+  }
+}

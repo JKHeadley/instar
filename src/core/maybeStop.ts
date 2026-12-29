@@ -14,7 +14,7 @@ export function deliverMaybeStop(message: object): void {
 }
 
 export function maybeStopText(message: object, text: string): string {
-  return pending.has(message) ? 'This may be a stop. Read it first; if it is one, stop. If it is not, answer it and go on with your work.\n' + text : text;
+  return pending.has(message) ? 'This may be a stop. Read it first. If it is one, stop, and end the commands you started that are still running. If it is not, answer it, leave running commands alone and go on with your work.\n' + text : text;
 }
 
 // Only after local routing has selected a live target. Escape goes into the

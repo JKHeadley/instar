@@ -36256,7 +36256,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                     // translated first — passing the name straight through is the
                     // original defect and returns false silently. The shared helper
                     // owns that resolution and returns the REAL outcome.
-                    killOutcome = (sessionId ? ctx.sessionManager?.killSession(sessionId) : ctx.sessionManager?.killSessionByTmuxName(sessionName)) === true;
+                    killOutcome = (sessionId ? ctx.sessionManager?.killSession(sessionId, { endCommands: true })
+                      : ctx.sessionManager?.killSessionByTmuxName(sessionName, { endCommands: true })) === true;
                   } catch (error) { emergencyStopDegradationReporter.report({
                     feature: 'telegram-stop.execution',
                     primary: 'Stop the captured session',
@@ -36362,8 +36363,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                   : sessionName ? 'not-stopped' : 'no-session';
               stopClaim?.finish(reservation, outcome, queueCancelUnconfirmed);
               store?.finish(key, outcome, Date.now());
+              const ending = killOutcome ? ctx.sessionManager?.commandsAfterStop?.(sessionId ?? sessionName!) : null;
+              const commands = stopClaim ? await stopClaim.settleCommands(ending) : await ending;
               const stored = store?.get(key);
-              const record = stored && queueCancelUnconfirmed ? { ...stored, queueCustodyUnconfirmed: true } : stored;
+              const record = stored && { ...stored, ...(queueCancelUnconfirmed ? { queueCustodyUnconfirmed: true } : {}), ...(commands ? { commands } : {}) };
               if (record) await acknowledgeRecord(record);
               else await acknowledgeClaim();
               // `killed` is the OUTCOME of the kill, never merely "a session name

@@ -33,6 +33,7 @@ import { readRegistryTopics } from './workProjectsRoutes.js';
 import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
 import { stopSlackConversation } from '../core/slackConversationStop.js';
+import { commandsLeftSentence } from '../core/stoppedCommands.js';
 import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
 const stampNotification = notificationStamper('src/server/AgentServer.ts');
 const stampSpendNotification = notificationStamper('src/server/AgentServer.ts', 'spend-alert-dispatcher');
@@ -7992,7 +7993,8 @@ export class AgentServer {
             holdsLease: () => (options.coordinator?.enabled ? options.coordinator.holdsLease() : true),
             ownerName: () => appOwnerName(options.config),
             dispatch: () => dispatch,
-            killSession: (name) => sm?.killSessionByTmuxName?.(name) === true,
+            killSession: (name) => sm?.killSessionByTmuxName?.(name, { endCommands: true }) === true,
+            commandsAfterStop: async (name) => (await sm?.commandsAfterStop?.(name)) ?? null,
             pauseSession: (name) => { sm?.sendKey?.(name, 'Escape'); },
             // A stop ends exactly one conversation: never a queue-wide pause (reaper-open-work-revival D1.1).
             onEmergencyStop: (alias, _scope) => {
@@ -8733,14 +8735,25 @@ export class AgentServer {
         adapter: options.slack,
         registry: routeCtx.conversationRegistry,
         dispatch: () => options.slackInboundDispatch?.() ?? null,
-        stopConversation: (routingKey) => stopSlackConversation(routingKey, {
-          stateDir: options.config.stateDir,
-          sessionFor: (key) => options.slack!.getSessionForChannel(key),
-          isAlive: (name) => options.sessionManager.isSessionAlive(name),
-          killSession: (name) => options.sessionManager.killSessionByTmuxName(name),
-          recordStop: (topicId) => options.operatorStopRecorder?.(topicId),
-          dropWaiting: (key) => options.dropWaitingMessages?.(key),
-        }).stopped,
+        stopConversation: (routingKey) => {
+          const { session, stopped } = stopSlackConversation(routingKey, {
+            stateDir: options.config.stateDir,
+            sessionFor: (key) => options.slack!.getSessionForChannel(key),
+            isAlive: (name) => options.sessionManager.isSessionAlive(name),
+            killSession: (name) => options.sessionManager.killSessionByTmuxName(name, { endCommands: true }),
+            recordStop: (topicId) => options.operatorStopRecorder?.(topicId),
+            dropWaiting: (key) => options.dropWaitingMessages?.(key),
+          });
+          // The phone has its answer at once; the conversation says so when a command goes on.
+          if (session && stopped) {
+            const [channel, thread] = routingKey.split(':');
+            void Promise.resolve(options.sessionManager.commandsAfterStop?.(session)).then((commands) => {
+              const text = commandsLeftSentence(commands);
+              return text ? options.slack!.sendToChannel(channel, text, thread ? { thread_ts: thread } : undefined) : undefined;
+            }).catch((err) => console.error(`[slack-stop] what still runs could not be said: ${err instanceof Error ? err.message : String(err)}`)); // @silent-fallback-ok — logged; the stop itself is done and answered
+          }
+          return stopped;
+        },
         sendEscape: (session) => { options.sessionManager.sendKey(session, 'Escape'); },
         holdsLease: () => (options.coordinator?.enabled ? options.coordinator.holdsLease() : true),
       })

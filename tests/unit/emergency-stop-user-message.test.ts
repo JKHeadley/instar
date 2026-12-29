@@ -18,7 +18,7 @@ import {
   emergencyStopUserMessage,
   EMERGENCY_STOP_USER_MESSAGES,
 } from '../../src/messaging/shared/emergencyStopUserMessage.js';
-import { EmergencyStopOutcomeStore, telegramStopKey } from '../../src/messaging/EmergencyStopOutcomeStore.js';
+import { EmergencyStopClaim, EmergencyStopOutcomeStore, telegramStopKey } from '../../src/messaging/EmergencyStopOutcomeStore.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -140,6 +140,37 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
     expect(sent[0]).toMatch(/^Session terminated\./);
     expect(sent[0]).toContain('Your message:\nstop everything');
     expect(fs.readFileSync(file, 'utf8')).toMatch(/^active: false$/m); // record preserved
+  });
+
+  it.each([
+    [{ state: 'ended' as const }, /^Session terminated\./],
+    [{ state: 'running' as const, names: ['preview'] }, /^The session has ended, but something it started is still running: preview\./],
+    [{ state: 'unknown' as const }, /^The session has ended, but I could not check/],
+  ])('the answer waits for the commands of the session and tells the truth about them: %j', async (commands, answer) => {
+    adapter.onSentinelSessionIdentity = () => 'demo-id';
+    adapter.onSentinelCommandsAfterStop = async (id) => {
+      expect(id).toBe('demo-id');
+      expect(sent).toEqual([]);
+      return commands;
+    };
+    await stop(4242, true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(answer);
+    expect(sent[0]).toContain('Your message:\nstop everything');
+  });
+
+  it('a server that starts again before the commands were looked after claims nothing about them', async () => {
+    const key = telegramStopKey(-1001, 4242, 1);
+    const claim = new EmergencyStopClaim(tmpDir, key);
+    const reservation = { key, topicId: 4242, messageId: '1', original: 'stop', sessionId: 'demo-id', sessionName: SESSION, judge: 'exact', startedAt: Date.now() };
+    claim.reserve(reservation);
+    claim.finish(reservation, 'stopped');
+    void claim.settleCommands?.(new Promise(() => {}));
+    const answers: string[] = [];
+    const afterRestart = new EmergencyStopClaim(tmpDir, key);
+    await afterRestart.acknowledge(afterRestart.get()!, async (text) => { answers.push(text); return { messageId: 2 }; });
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatch(/^The session has ended, but I could not check/);
   });
 
   it('kill FAILED → the person is told the session is still running and the stop was recorded — never "terminated"', async () => {
