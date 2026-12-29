@@ -42,6 +42,7 @@ describe('projectSuggestionSources', () => {
         ['telegram:43', { conversationKey: 'telegram:43', parentConversationKey: 'telegram:42' }],
         ['slack:C2:9', { conversationKey: 'slack:C2:9', parentConversationKey: 'telegram:42' }],
         ['telegram:50', { conversationKey: 'telegram:50', parentConversationKey: null }],
+        ['telegram:44', { conversationKey: 'telegram:44', parentConversationKey: 'telegram:42', importBatch: 'garden' }], // the agent's own placement
       ]),
     };
     const out = projectSuggestionSources(loop, '-1001');

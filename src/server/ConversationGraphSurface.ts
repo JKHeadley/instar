@@ -18,6 +18,7 @@ import {ConversationGraphOwnerGrantStore} from './ConversationGraphOwnerGrant.js
 import type {ConversationGraphOwnerPolicySnapshot} from '../core/ConversationGraphOwnerPolicy.js';
 import {createConversationGraphRouter} from './conversationGraphRoutes.js';
 import {mergeTreeProjects,registryTreeProjects,treeProjects} from '../core/workFrontDoorsGraph.js';
+import type {OwnerPlaced} from './ConversationGraphOwnerChanges.js';
 import {createConversationGraphChangeRouter} from './conversationGraphChangeRoutes.js';
 import {createConversationGraphHistoryRoutes,type ConversationGraphHistoryDeps} from './conversationGraphHistoryRoutes.js';
 import {createConversationGraphSuggestionRouter} from './conversationGraphSuggestionRoutes.js';
@@ -75,6 +76,7 @@ function laterLayerMayHandle(req:import('express').Request,self:Router):boolean{
 export function createConversationGraphSurface(options:{
  stateDir:string;agentId:string;runtime:ConversationGraphReplicationRuntime;
  readEnabled?:boolean;correctionsEnabled?:boolean;identity:MachineIdentityManager;
+ ownerPlaced?:OwnerPlaced;
  scope:ScopeVerifier|null;telegramChatId:string;pairing:MobilePairingService|null;
  verifyDashboardOwner(token:string|undefined):boolean;
  dashboardLook?(req:Request):{token:string;isCurrent():boolean}|null;
@@ -142,6 +144,7 @@ export function createConversationGraphSurface(options:{
    hasConversation:ref=>runtime.inventory().conversations.some(row=>nodeKey(row.ref)===nodeKey(ref)),
    isRootConversation:ref=>model.isRootConversation(ref),
    headerVersion:headerId=>{custody.synchronize();return custody.get(headerId);},
+   ...(options.ownerPlaced?{ownerPlaced:options.ownerPlaced}:{}),
    ...(ownerAdmission?{captureOwnerIntent:ownerAdmission.capture,resolveQueuedOwner:ownerAdmission.resolve}:{})});
   router.use(createConversationGraphChangeRouter({changes,resolveViewer}));
   if(options.suggestions)router.use(createConversationGraphSuggestionRouter({model,resolveViewer,changes,

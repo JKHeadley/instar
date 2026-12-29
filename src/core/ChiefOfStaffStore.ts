@@ -209,6 +209,8 @@ const KNOWN_FIELDS = [
   'changeKey', 'firstObservedAt', 'attemptKey', 'waitFacet', 'progressEvidenceIds', 'progressEvidenceTruncated',
   // Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §5, §7.2).
   'turnOpenedAt', 'turnEndAt', 'admittedBy',
+  // Chat placements (ChatPlacements.ts): what the agent placed itself, and the owner's own moves.
+  'importBatch', 'importKind', 'importBasis', 'madeByAgent', 'lastMessage', 'goneInTelegram', 'undoneParents', 'ownerIntent', 'decidedAt', 'withdraws',
 ] as const;
 
 /** A lifecycle event name a later build may add: one or more lower-case words joined by '-'. */
@@ -285,6 +287,72 @@ export function validBindingDraftDetails(value: Record<string, unknown>): boolea
     !Array.isArray(value.linked) && validateLinked(value.linked) !== null;
 }
 
+export const TREE_IMPORT_KINDS = ['project', 'helper', 'handoff', 'test', 'old'] as const;
+export type TreeImportKind = (typeof TREE_IMPORT_KINDS)[number];
+export const TREE_IMPORT_BASES = ['content', 'creation'] as const;
+export type TreeImportBasis = (typeof TREE_IMPORT_BASES)[number];
+export const TREE_IMPORT_BATCH_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** The most taken-back parents one tree record remembers. */
+export const TREE_MEMORY_MAX = 16;
+
+/** The optional placement fields of a tree record. A malformed one is left out; the record itself stays valid. */
+export interface TreePlacementFields {
+  /** Present only on a record the agent wrote itself. Without it the record is a decision and wins over any import. */
+  importBatch?: string;
+  importKind?: TreeImportKind;
+  importBasis?: TreeImportBasis;
+  /** The agent opened this chat itself: set only where a sign of that was found, not from its title or kind. */
+  madeByAgent?: true;
+  /** The date of the chat's last message as it was read at `checkedAt`, for a chat whose messages no log holds any more. */
+  lastMessage?: TreeLastMessage;
+  /** Telegram itself answered at `checkedAt` that this topic does not exist any more. */
+  goneInTelegram?: TreeGoneInTelegram;
+  /** Parents a batch gave this chat and that were taken back (null: marked without a parent). */
+  undoneParents?: Array<string | null>;
+  /** The owner's own change this record holds, and when he made it (epoch ms): it may be written later than that. */
+  ownerIntent?: string;
+  decidedAt?: number;
+  /** This record takes back the owner's change with that id and says nothing else about the chat. */
+  withdraws?: string;
+}
+export interface TreeLastMessage { at: string; checkedAt: string; source: string }
+/** All three or nothing: two exact ISO times in their order, and one short word that names where the date was read. */
+export function treeLastMessage(raw: unknown): TreeLastMessage | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { at, checkedAt, source, ...rest } = raw as Record<string, unknown>;
+  if (Object.keys(rest).length || !exactTime(at) || !exactTime(checkedAt) || at > checkedAt || !sourceWord(source)) return null;
+  return { at, checkedAt, source };
+}
+export interface TreeGoneInTelegram { chat: string; topic: number; answer: 'thread-not-found'; checkedAt: string; source: string }
+/** All five or nothing. The one answer counts: a closed topic, a timeout or a refused access is no proof and cannot be written. */
+export function treeGoneInTelegram(raw: unknown): TreeGoneInTelegram | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { chat, topic, answer, checkedAt, source, ...rest } = raw as Record<string, unknown>;
+  if (Object.keys(rest).length || typeof chat !== 'string' || !/^-[1-9]\d{0,19}$/.test(chat) || typeof topic !== 'number' || !Number.isSafeInteger(topic) || topic < 1
+    || answer !== 'thread-not-found' || !exactTime(checkedAt) || !sourceWord(source)) return null;
+  return { chat, topic, answer, checkedAt, source };
+}
+const exactTime = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
+const sourceWord = (v: unknown): v is string => typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+export function treePlacementFields(raw: Readonly<Record<string, unknown>>): TreePlacementFields {
+  const out: TreePlacementFields = {};
+  if (typeof raw.importBatch === 'string' && TREE_IMPORT_BATCH_RE.test(raw.importBatch)) {
+    out.importBatch = raw.importBatch;
+    if ((TREE_IMPORT_KINDS as readonly unknown[]).includes(raw.importKind)) out.importKind = raw.importKind as TreeImportKind;
+    if ((TREE_IMPORT_BASES as readonly unknown[]).includes(raw.importBasis)) out.importBasis = raw.importBasis as TreeImportBasis;
+    if (raw.madeByAgent === true) out.madeByAgent = true;
+    const last = treeLastMessage(raw.lastMessage);
+    if (last) out.lastMessage = last;
+    const gone = treeGoneInTelegram(raw.goneInTelegram);
+    if (gone) out.goneInTelegram = gone;
+  }
+  if (Array.isArray(raw.undoneParents)) out.undoneParents = raw.undoneParents.filter((v) => v === null || isValidConversationKey(v)).slice(-TREE_MEMORY_MAX);
+  if (typeof raw.ownerIntent === 'string' && SHA256_HEX_RE.test(raw.ownerIntent)) out.ownerIntent = raw.ownerIntent;
+  if (typeof raw.decidedAt === 'number' && Number.isSafeInteger(raw.decidedAt) && raw.decidedAt > 0) out.decidedAt = raw.decidedAt;
+  if (typeof raw.withdraws === 'string' && SHA256_HEX_RE.test(raw.withdraws)) out.withdraws = raw.withdraws;
+  return out;
+}
+
 export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
   knownFields: KNOWN_FIELDS as unknown as ReadonlyArray<string>,
   pathSensitiveFields: ['machine', 'by', 'writer', 'principal', 'role', 'renewedVia'],
@@ -315,7 +383,7 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
         if (k === 'op' || k === 'deletedAt' || k === 'recordType') continue;
         if ((KNOWN_FIELDS as ReadonlyArray<string>).includes(k)) ctx.countDroppedField();
       }
-      return { recordType: 'tree', ...(deletedAt !== undefined ? { deletedAt } : {}) };
+      return { recordType: 'tree', ...(deletedAt !== undefined ? { deletedAt } : {}), ...treePlacementFields(raw) };
     }
     const type = raw.recordType;
     if (typeof type !== 'string') return null;
@@ -344,7 +412,7 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
         if (parent !== null && parent !== undefined && !isValidConversationKey(parent)) return null;
         const role = raw.role;
         if (role !== undefined && role !== 'chief-of-staff' && role !== 'project' && role !== 'sub-topic') return null;
-        return { recordType: type, conversationKey: ck, parentConversationKey: parent ?? null, ...(role !== undefined ? { role } : {}) };
+        return { recordType: type, conversationKey: ck, parentConversationKey: parent ?? null, ...(role !== undefined ? { role } : {}), ...treePlacementFields(raw) };
       }
       case 'binding': {
         if (!isValidConversationKey(ck)) return null;
@@ -576,17 +644,17 @@ export function buildOwnerNeedsWithdrawal(record: OwnerNeedsWithdrawal): Build {
     : null;
 }
 
-export function buildTreePut(conversationKey: string, parentConversationKey: string | null, role?: 'chief-of-staff' | 'project' | 'sub-topic'): Build {
+export function buildTreePut(conversationKey: string, parentConversationKey: string | null, role?: 'chief-of-staff' | 'project' | 'sub-topic', placement: TreePlacementFields = {}): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(conversationKey)) return null;
-    return envelope(conversationKey, hlc, origin, observed, 'put', { recordType: 'tree', conversationKey, parentConversationKey, ...(role ? { role } : {}) });
+    return envelope(conversationKey, hlc, origin, observed, 'put', { recordType: 'tree', conversationKey, parentConversationKey, ...(role ? { role } : {}), ...placement });
   };
 }
 
-export function buildTreeTombstone(conversationKey: string, deletedAt: string): Build {
+export function buildTreeTombstone(conversationKey: string, deletedAt: string, placement: TreePlacementFields = {}): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(conversationKey)) return null;
-    return envelope(conversationKey, hlc, origin, observed, 'delete', { recordType: 'tree', deletedAt });
+    return envelope(conversationKey, hlc, origin, observed, 'delete', { recordType: 'tree', deletedAt, ...placement });
   };
 }
 
@@ -1040,18 +1108,50 @@ export function confirmsOwnerNeedsDecision(
   });
 }
 
-export interface TreeNode { conversationKey: string; parentConversationKey: string | null; role?: 'chief-of-staff' | 'project' | 'sub-topic' }
+export interface TreeNode {
+  conversationKey: string; parentConversationKey: string | null; role?: 'chief-of-staff' | 'project' | 'sub-topic';
+  /** Set when the agent placed this chat itself (ChatPlacements.ts): the batch, and what kind of chat it is. */
+  importBatch?: string; importKind?: TreeImportKind; madeByAgent?: true; lastMessage?: TreeLastMessage; goneInTelegram?: TreeGoneInTelegram;
+}
 
-/** §1.1/§1.4: the parent link per conversation (last-writer by HLC; a tombstone removes the node). */
+/** The latest known state of one chat's place, taken-back ones included. `at` is when it was decided. */
+export interface TreeWinner { data: Record<string, unknown>; origin: string; hlc: HlcTimestamp; decided: boolean; at: number }
+
+/**
+ * The winning tree write per conversation, tombstones included. A decision (every record without `importBatch`) wins
+ * over anything the agent placed itself, whatever their times: an older offline choice that arrives later still counts.
+ * Between two of the same tier the later one wins, an owner's change by the time he made it and not by its writing.
+ * A change he took back counts as never made, so what stood before it stands again as it was.
+ */
+export function treeWinners(entries: readonly UnionEntry[]): Map<string, TreeWinner> {
+  const tree = entries.flatMap((e) => {
+    const hlc = e.data.recordType === 'tree' ? hlcOf(e.data) : null, key = e.data.recordKey;
+    return hlc && isValidConversationKey(key) ? [{ e, hlc, key: key as string, fields: treePlacementFields(e.data) }] : [];
+  });
+  const withdrawn = new Set(tree.flatMap(({ key, fields }) => (fields.withdraws ? [`${key} ${fields.withdraws}`] : [])));
+  const out = new Map<string, TreeWinner>();
+  for (const { e, hlc, key, fields } of tree) {
+    if (fields.withdraws || (fields.ownerIntent && withdrawn.has(`${key} ${fields.ownerIntent}`))) continue;
+    const decided = fields.importBatch === undefined, at = fields.decidedAt ?? hlc.physical, cur = out.get(key);
+    if (!cur || (decided !== cur.decided ? decided : at !== cur.at ? at > cur.at : compareHlc(hlc, cur.hlc) > 0)) out.set(key, { data: e.data, origin: e.origin, hlc, decided, at });
+  }
+  return out;
+}
+
+function treeNodeOf(data: Record<string, unknown>): TreeNode | null {
+  const ck = data.conversationKey;
+  if (data.op === 'delete' || typeof ck !== 'string') return null;
+  const role = data.role, placed = treePlacementFields(data);
+  return { conversationKey: ck, parentConversationKey: typeof data.parentConversationKey === 'string' ? data.parentConversationKey : null,
+    ...(role === 'chief-of-staff' || role === 'project' || role === 'sub-topic' ? { role } : {}),
+    ...(placed.importBatch ? { importBatch: placed.importBatch } : {}), ...(placed.importKind ? { importKind: placed.importKind } : {}), ...(placed.madeByAgent ? { madeByAgent: true as const } : {}),
+    ...(placed.lastMessage ? { lastMessage: placed.lastMessage } : {}), ...(placed.goneInTelegram ? { goneInTelegram: placed.goneInTelegram } : {}) };
+}
+
+/** §1.1/§1.4: the parent link per conversation (treeWinners; a tombstone removes the node). */
 export function foldTreeState(entries: UnionEntry[]): Map<string, TreeNode> {
   const out = new Map<string, TreeNode>();
-  for (const [, w] of latestPerKey(entries)) {
-    if (w.data.recordType !== 'tree' || w.data.op === 'delete') continue;
-    const ck = w.data.conversationKey; if (typeof ck !== 'string') continue;
-    const parent = typeof w.data.parentConversationKey === 'string' ? w.data.parentConversationKey : null;
-    const role = w.data.role;
-    out.set(ck, { conversationKey: ck, parentConversationKey: parent, ...(role === 'chief-of-staff' || role === 'project' || role === 'sub-topic' ? { role } : {}) });
-  }
+  for (const w of treeWinners(entries).values()) { const node = treeNodeOf(w.data); if (node) out.set(node.conversationKey, node); }
   return out;
 }
 
@@ -1064,13 +1164,9 @@ export interface TreeRecord extends TreeNode { hlc: HlcTimestamp; origin: string
  */
 export function foldTreeRecords(entries: UnionEntry[]): TreeRecord[] {
   const out: TreeRecord[] = [];
-  for (const [, w] of latestPerKey(entries)) {
-    if (w.data.recordType !== 'tree' || w.data.op === 'delete') continue;
-    const ck = w.data.conversationKey; if (typeof ck !== 'string') continue;
-    const parent = typeof w.data.parentConversationKey === 'string' ? w.data.parentConversationKey : null;
-    const role = w.data.role;
-    out.push({ conversationKey: ck, parentConversationKey: parent, ...(role === 'chief-of-staff' || role === 'project' || role === 'sub-topic' ? { role } : {}),
-      hlc: { physical: w.hlc.physical, logical: w.hlc.logical, node: w.hlc.node }, origin: w.origin });
+  for (const w of treeWinners(entries).values()) {
+    const node = treeNodeOf(w.data);
+    if (node) out.push({ ...node, hlc: { physical: w.hlc.physical, logical: w.hlc.logical, node: w.hlc.node }, origin: w.origin });
   }
   return out;
 }

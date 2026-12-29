@@ -97,7 +97,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: ({ ctx }) => {
       const loop = (ctx as { chiefOfStaffLoop?: { status?: () => { lease?: { live?: boolean } } } | null }).chiefOfStaffLoop;
       if (!loop?.status) return { enabled: false };
-      return { enabled: true, leaseLive: loop.status().lease?.live === true, endpoints: ['GET /chief-of-staff', 'GET /chief-of-staff/projects/:key'] };
+      return { enabled: true, leaseLive: loop.status().lease?.live === true, endpoints: ['GET /chief-of-staff', 'GET /chief-of-staff/projects/:key', 'GET /chief-of-staff/placements', 'POST /chief-of-staff/placements', 'POST /chief-of-staff/placements/undo'] };
     },
   },
   {

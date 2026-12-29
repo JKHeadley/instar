@@ -44,7 +44,7 @@ export function cardPlacementsFromBoard(board: BoardCardsReader, telegramChatId:
 /** The slice of the Chief of Staff loop this needs. */
 export interface ProjectsReader {
   projectsSummary(): Array<{ conversationKey: string; title: string }>;
-  tree(): Map<string, { conversationKey: string; parentConversationKey: string | null }>;
+  tree(): Map<string, { conversationKey: string; parentConversationKey: string | null; importBatch?: string }>;
 }
 
 /** Each bound project as a ready-made Conversations suggestion: its conversation and its tree children. */
@@ -56,7 +56,8 @@ export function projectSuggestionSources(loop: ProjectsReader, telegramChatId: s
     if (!ref) continue;
     const children: Array<{ key: string; ref: ConversationRef; title: string }> = [];
     for (const n of tree.values()) {
-      if (n.parentConversationKey !== p.conversationKey) continue;
+      // A chat the agent placed itself is no suggestion of the owner's: it stays out of the group he may accept.
+      if (n.parentConversationKey !== p.conversationKey || n.importBatch) continue;
       const c = cosConversationRef(n.conversationKey, telegramChatId);
       if (c) children.push({ key: nodeKey(c), ref: c, title: 'Conversation' });
     }

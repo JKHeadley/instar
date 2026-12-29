@@ -4,6 +4,7 @@ import { foldMeasuredProject, MEASURE_TEXT_MAX, PROJECT_SESSION_WRITER, REVIEW_W
   conditionHash, classificationOf, reviewMatches, receiptMatches, restoreToken, hlcId, remeasureStep, REMEASURE_TAKEOVER_WAIT_MS, type RemeasureSender, type RemeasureState, type ItemState, type MeasuredProject, type MeasureRecordEvent, type MoveVerifier, type NoticeReceipt } from './ChiefOfStaffMeasuredItems.js';
 import { projectProgressStatus, type VerifiedProgress, type ProjectProgressStatus, type ProjectProgressEvidence } from './ChiefOfStaffProjectProgress.js';
 import { CreationPlacementSnapshot, type CreationPlacementView } from './CreationPlacementSnapshot.js';
+import { ChatPlacements } from './ChatPlacements.js';
 /**
  * ChiefOfStaffLoop — the check-in loop of docs/specs/chief-of-staff-topic.md (§2.1–§2.9, §3, §4).
  *
@@ -796,8 +797,16 @@ export class ChiefOfStaffLoop {
   private graduationTriedAt = Number.NEGATIVE_INFINITY;
 
   private readonly creationPlacement: CreationPlacementSnapshot;
+  /** Chats the agent placed under their project, and the owner's own moves. */
+  readonly placements: ChatPlacements;
   constructor(private readonly d: ChiefOfStaffLoopDeps) {
     this.creationPlacement = new CreationPlacementSnapshot({ enabled: d.enabled, version: () => d.journal.creationSourceVersion?.() ?? null, load: () => d.journal.loadUnionCompleteReadOnly?.() ?? null });
+    this.placements = new ChatPlacements({
+      enabled: d.enabled, holdsLease: d.holdsLease, now: d.now, root: () => this.rootKey(),
+      emit: (key, build) => { this.memo = null; return d.journal.emit(key, build); },
+      loadComplete: () => d.journal.loadUnionComplete?.() ?? null,
+      ...(d.journal.awaitDurable ? { awaitDurable: async (seq: number) => { await d.journal.awaitDurable!(seq); this.memo = null; } } : {}),
+    });
   }
 
   creationPlacementSnapshot(): CreationPlacementView { return this.creationPlacement.get(); }
@@ -1013,14 +1022,21 @@ export class ChiefOfStaffLoop {
 
   /** §1.4: the tree (parent link per conversation) for the app list and the console. Empty when the union is unreadable. */
   tree(): Map<string, TreeNode> {
-    try { return foldTreeState(this.unionMemo()); } catch { /* @silent-fallback-ok: an unreadable union draws no tree; the loop health shows lastError on its next tick */ return new Map(); }
+    try { return foldTreeState(this.withWholeTree(this.unionMemo())); } catch { /* @silent-fallback-ok: an unreadable union draws no tree; the loop health shows lastError on its next tick */ return new Map(); }
+  }
+
+  /** The recent records with the last complete tree in front: a place does not end when its record leaves the recent part. */
+  private withWholeTree(recent: UnionEntry[]): UnionEntry[] {
+    this.creationPlacement.get(); // asks for a new complete read when the source changed
+    return [...this.creationPlacement.treeEntries(), ...recent];
   }
 
   /** The live tree records with the HLC and origin of each winning write (the graph import, work-front-doors §3.1).
+   *  Without the chats the agent placed itself: in the graph they would outlive their undo here.
    *  Null when the union is unreadable, so a caller can tell "no tree" from "could not read it". Read fresh, not memoized:
    *  the importer re-checks a record under the graph lock just before it writes. */
   treeRecords(): TreeRecord[] | null {
-    try { return foldTreeRecords(this.d.journal.loadUnion()); } catch { /* @silent-fallback-ok: an unreadable union imports nothing; the importer reports tree-unreadable */ return null; }
+    try { return foldTreeRecords(this.withWholeTree(this.d.journal.loadUnion())).filter((r) => !r.importBatch); } catch { /* @silent-fallback-ok: an unreadable union imports nothing; the importer reports tree-unreadable */ return null; }
   }
 
   /**

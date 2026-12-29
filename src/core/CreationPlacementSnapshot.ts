@@ -69,7 +69,12 @@ export class CreationPlacementSnapshot {
   private view: CreationPlacementView | null = null;
   private attempted: string | null | undefined = undefined;
   private queued = false;
+  /** Every tree write of the last complete read: a change taken back later uncovers the one before it. */
+  private tree: UnionEntry[] = [];
   constructor(private readonly deps: { enabled(): boolean; version(): string | null; load(): UnionEntry[] | null }) {}
+
+  /** Older than the newest records perhaps, never wrong: a reader folds them together with those. */
+  treeEntries(): readonly UnionEntry[] { return this.tree; }
 
   get(): CreationPlacementView {
     if (!this.deps.enabled()) return this.unknown('disabled');
@@ -94,6 +99,7 @@ export class CreationPlacementSnapshot {
         const union = this.deps.load();
         const after = this.deps.version();
         if (!union || after !== before || !this.deps.enabled()) { this.view = null; return; }
+        this.tree = union.filter((e) => e.data.recordType === 'tree');
         const parents = new Map([...foldTreeState(union)].map(([key, node]) => [key, node.parentConversationKey]));
         const confirmedProjects = new Set([...foldBindingState(union)].filter(([, b]) => !!b.binding && b.confirmed && !b.closed).map(([key]) => key));
         this.view = { version: before, complete: true, parents, confirmedProjects };

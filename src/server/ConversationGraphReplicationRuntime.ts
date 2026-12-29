@@ -109,6 +109,7 @@ export class ConversationGraphReplicationRuntime {
  private recovery:GraphWitnessRecoveryCoordinator|null=null;
  private remoteDelegationIntake:((source:SignedRemoteGraphDelegationSource,token:symbol)=>Promise<GraphCommitOutcome>)|null=null;
  private queuedOwnerPromoter:((intent:GraphLocalOwnerIntent,token:symbol)=>Promise<GraphCommitOutcome|{refused:GraphQueuedRefusal}>)|null=null;
+ private queuedOwnerRefused:((key:string)=>Promise<void>)|null=null;
  private queuedOwnerCursor:string|null=null;
  private custodyTransitionHandler:((payload:unknown,sender:string)=>Promise<unknown>)|null=null;
  private recordedOwnerAuthority:((intent:GraphLocalOwnerIntent)=>boolean|Promise<boolean>)|null=null;
@@ -258,7 +259,11 @@ export class ConversationGraphReplicationRuntime {
    if(!exactFields(result,['idempotencyKey','admissionHash','current'])||result.idempotencyKey!==intent.idempotencyKey||result.admissionHash!==admissionHash||typeof result.current!=='boolean')throw new Error('graph-owner-current-response-invalid');return result.current;
   }catch{/* DegradationReporter internalOnly via reportUnavailable; no private owner admission/body is logged. */this.reportUnavailable('graph-owner-admission-unavailable');return null;}
  }
- setQueuedOwnerIntentPromoter(execute:(intent:GraphLocalOwnerIntent,token:symbol)=>Promise<GraphCommitOutcome|{refused:GraphQueuedRefusal}>):void{if(this.queuedOwnerPromoter)throw new Error('graph-queued-promoter-already-configured');this.queuedOwnerPromoter=execute;}
+ setQueuedOwnerIntentPromoter(execute:(intent:GraphLocalOwnerIntent,token:symbol)=>Promise<GraphCommitOutcome|{refused:GraphQueuedRefusal}>,refused?:(key:string)=>Promise<void>):void{if(this.queuedOwnerPromoter)throw new Error('graph-queued-promoter-already-configured');this.queuedOwnerPromoter=execute;this.queuedOwnerRefused=refused??null;}
+ /** The one way a waiting change is refused for good. Whoever showed it already takes it back first; when that fails the change keeps waiting and is refused at a later try. */
+ private async refuseQueuedOwnerIntent(key:string,principalKey:string,refusalCode:GraphQueuedRefusal):Promise<GraphQueuedIntentView>{
+  await this.queuedOwnerRefused?.(key);return this.intake.ownerQueue.finish(key,principalKey,{state:'refused-local',refusalCode});
+ }
  async retryLocalOwnerIntents():Promise<void>{
   
   if(!this.queuedOwnerPromoter||!this.alive())return;
@@ -304,10 +309,10 @@ export class ConversationGraphReplicationRuntime {
   if(!this.options.leaseCoordinator.holdsLease()){this.noteQueuedWait('lease-not-held');return view;}
   if(!alreadyAdmitted&&!await this.refreshReadinessCore()){this.noteQueuedWait('readiness:'+(this.lastReadinessFailure??'unknown'));return view;}
   if(!alreadyAdmitted&&!this.isReady()){this.noteQueuedWait('not-ready');return view;}
-  if(!await this.intake.ownerQueue.recorderIsCurrent(key))return this.intake.ownerQueue.finish(key,principalKey,{state:'refused-local',refusalCode:'profile-changed'});
+  if(!await this.intake.ownerQueue.recorderIsCurrent(key))return this.refuseQueuedOwnerIntent(key,principalKey,'profile-changed');
   const result=await execute(intent,token);
   const actual=this.source.lookupByIdempotencyKey(key);
-  if('refused'in result){if(actual||(await this.intake.frozenReservations()).some(record=>record.packet.idempotencyKey===key))throw new Error('graph-queued-refusal-already-admitted');return this.intake.ownerQueue.finish(key,principalKey,{state:'refused-local',refusalCode:result.refused});}
+  if('refused'in result){if(actual||(await this.intake.frozenReservations()).some(record=>record.packet.idempotencyKey===key))throw new Error('graph-queued-refusal-already-admitted');return this.refuseQueuedOwnerIntent(key,principalKey,result.refused);}
   if(!actual||!this.source.verifyHistoricalRecord(actual)||result.eventId!==actual.packet.eventId)throw new Error('graph-queued-promotion-not-durable');
   await this.intake.ownerQueue.finish(key,principalKey,{state:'promoted',promotion:{eventId:actual.packet.eventId,packetHash:canonicalHash(actual.packet)}});
   return result;
@@ -321,7 +326,7 @@ export class ConversationGraphReplicationRuntime {
   try{const transfer=await this.intake.ownerQueue.exportForForward(key,principalKey),outcome=await this.request(holder,'owner-intent',{transfer}) as GraphCommitOutcome|GraphQueuedIntentView;
    if(!outcome||typeof outcome!=='object')throw new Error('graph-queued-forward-result-invalid');
    if('eventId'in outcome){if(outcome.idempotencyKey!==key||!['checking-save','recorded-local','saved-pending','committed','refused','canceled'].includes(outcome.state))throw new Error('graph-queued-forward-result-invalid');const response=await this.request(holder,'repair',{eventId:outcome.eventId}) as {record:unknown};if(!exactFields(response,['record'])||!response.record)throw new Error('graph-queued-forward-source-unavailable');const record=await this.hydratePeerRecord(response.record,holder);if(record.packet.idempotencyKey!==key||record.packet.writerId!==holder||!this.source.verifyHistoricalRecord(record))throw new Error('graph-queued-forward-source-invalid');await this.withMutation(async()=>{if(record.erasure)await this.applyInventoryErasures([record.erasure]);if(record.materialization)await this.source.receiveHistorical(record);else await this.source.receive(record,record.packet.writerId);await this.intake.ownerQueue.finish(key,principalKey,{state:'promoted',promotion:{eventId:record.packet.eventId,packetHash:canonicalHash(record.packet)}});});return outcome;}
-   if(outcome.idempotencyKey!==key)throw new Error('graph-queued-forward-result-invalid');if(outcome.state==='refused-local'&&outcome.refusalCode)return this.intake.ownerQueue.finish(key,principalKey,{state:'refused-local',refusalCode:outcome.refusalCode});
+   if(outcome.idempotencyKey!==key)throw new Error('graph-queued-forward-result-invalid');if(outcome.state==='refused-local'&&outcome.refusalCode)return this.refuseQueuedOwnerIntent(key,principalKey,outcome.refusalCode);
   }catch{/* DegradationReporter internalOnly via reportUnavailable; durable forward-attempt prevents an unknown remote admission being called locally canceled. */this.reportUnavailable('graph-queued-owner-forwarding-pending');}
   return (await this.intake.ownerQueue.status(key,principalKey))??view;
  }

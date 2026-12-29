@@ -1,4 +1,5 @@
 import { poolAddresses, fetchPoolAddress, type PoolAddress } from './poolAddresses.js';
+import { isPlacementBatch, parsePlacementRows, PLACEMENT_ROWS_MAX } from '../core/ChatPlacements.js';
 import { poolList, ListFailure } from './poolListRead.js';
 import { hostname } from 'node:os';
 import { isOwnReminder, isReminderCreate, noteReminder, reminderToPause } from '../core/trustJourney/ownReminders.js';
@@ -11738,6 +11739,32 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json(preview);
   });
 
+  // Chat placements (ChatPlacements.ts): the agent puts chats under their project in the Chief of Staff tree and can take
+  // them back. Only where no decision stands; an owner's place or removal always wins.
+  const placementStatus = (r: { ok: boolean; reason?: string }) => (r.ok ? 200 : r.reason === 'chief-of-staff-off' ? 503 : 409);
+  router.post('/chief-of-staff/placements', async (req, res) => {
+    if (!ctx.chiefOfStaffLoop?.placements) { res.status(503).json({ error: 'chief-of-staff not enabled on this agent' }); return; }
+    const { batch, rows, preview, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+    const parsed = parsePlacementRows(rows);
+    if (!isPlacementBatch(batch) || !parsed || (preview !== undefined && typeof preview !== 'boolean') || Object.keys(rest).length) {
+      res.status(400).json({ error: `send { batch, rows: [{ chat, parent, kind, basis, madeByAgent?, lastMessage?, goneInTelegram? }], preview? } with 1 to ${PLACEMENT_ROWS_MAX} rows` }); return;
+    }
+    const r = await ctx.chiefOfStaffLoop.placements.place(batch, parsed, preview === true);
+    res.status(placementStatus(r)).json(r);
+  });
+  router.post('/chief-of-staff/placements/undo', async (req, res) => {
+    if (!ctx.chiefOfStaffLoop?.placements) { res.status(503).json({ error: 'chief-of-staff not enabled on this agent' }); return; }
+    const { batch, chat, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+    if (!isPlacementBatch(batch) || (chat !== undefined && typeof chat !== 'string') || Object.keys(rest).length) { res.status(400).json({ error: 'send { batch, chat? }' }); return; }
+    const r = await ctx.chiefOfStaffLoop.placements.undo(batch, typeof chat === 'string' ? chat : null);
+    res.status(placementStatus(r)).json(r);
+  });
+  router.get('/chief-of-staff/placements', (_req, res) => {
+    if (!ctx.chiefOfStaffLoop?.placements) { res.status(503).json({ error: 'chief-of-staff not enabled on this agent' }); return; }
+    const batches = ctx.chiefOfStaffLoop.placements.batches();
+    if (!batches) { res.status(503).json({ error: 'history-unreadable' }); return; }
+    res.json({ batches });
+  });
   // POST /chief-of-staff/projects — the owner binds a conversation as a project (spec §1.3: a binding is
   // written ONLY by an owner tap; here the dashboard's PIN is that tap). Body: conversationKey, goal,
   // doneDefinition[{id,kind,text,certify?}], checkCadenceHours?, linked{repos,branches,domains}?, initiativeId?,

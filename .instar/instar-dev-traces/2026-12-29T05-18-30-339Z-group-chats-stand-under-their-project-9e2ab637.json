@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-chats-stand-under-their-project",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T05:18:30.339Z",
+  "artifactPath": "upgrades/side-effects/group-chats-stand-under-their-project.md",
+  "artifactSha256": "0faf113874f118f4088c0e62270034da9b899029a32fa033a7e9e41c8e05ef30",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChatPlacements.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/core/CreationPlacementSnapshot.ts",
+    "src/core/types.ts",
+    "src/core/workFrontDoorsGraph.ts",
+    "src/data/awareness/chat-placements.md",
+    "src/server/AgentServer.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/ConversationGraphDefault.ts",
+    "src/server/ConversationGraphDefaultSurface.ts",
+    "src/server/ConversationGraphOwnerChanges.ts",
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "src/server/ConversationGraphSurface.ts",
+    "src/server/chatPlacementServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/integration/chat-placements-owner-move.test.ts",
+    "tests/unit/chat-placements.test.ts",
+    "tests/unit/work-front-doors-graph.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It writes where the chats of a person stand and must never write over their own choice. Another session read the code twice, and the cases try every order of arrival.",
+  "eli16Path": "upgrades/side-effects/chats-stand-under-their-project.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-chats-stand-under-their-project.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e05e5b2233e07cf67dfc8a6b54aaf77601b7ba11ac827c242579a9ff75606a7f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T05:18:31.460Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

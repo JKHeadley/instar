@@ -28,7 +28,8 @@ import { approverClaimLive, declineApproverClaimTap, isApproverClaimNonce, unvou
 import { approverPresenceKey, ensureApproverMigration, setKeptDevicesNotice, mayApprove, readApproverState, tightenApproverCutoff, verifyApproverPresence } from './mobileApprover.js';
 import { bootReadiness } from './BootReadiness.js';
 import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.js';
-import { cardPlacementsFromBoard, openAfterClosing, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
+import { cardPlacementsFromBoard, openAfterClosing, registryTopicId, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
+import { machinesWithoutPlacements, ownerChoices, ownerPlacedInTree } from './chatPlacementServer.js';
 import { readRegistryTopics } from './workProjectsRoutes.js';
 import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
@@ -9326,10 +9327,22 @@ export class AgentServer {
     // A sign-in from the owner's phone shows his own conversations; changing them keeps the PIN sign-in.
     const pageGate=createPageGate({verifyDashboardOperatorSession:token=>this.verifyDashboardOperatorSession(token),verifyEverydayCardProof:(token,bearer)=>this.verifyEverydayCardProof(token,bearer)});
     const dashboardLook=(req:Request)=>{const isCurrent=()=>pageGate.signedIn(req,'conversations.look');return isCurrent()?{token:String(req.get('X-Instar-Everyday-Proof')??''),isCurrent}:null;};
+    const placementRuntime=()=>options.conversationGraphReplicationRuntime??options.conversationGraphDefault?.runtime??null;
+    const ownerPlaced=ownerPlacedInTree({placements:()=>options.chiefOfStaffLoop?.placements??null,runtime:placementRuntime,telegramChatId:graphTelegramChatId,mayPresent:graphMayPresent});
+    options.chiefOfStaffLoop?.placements?.connect({
+      mayShow:chat=>!chat.startsWith('app:')||graphMayPresent({kind:'conversation',platform:'app',conversationKey:chat.slice(4)}),
+      ownerChoices:()=>ownerChoices(placementRuntime(),options.conversationGraphDefault?()=>options.conversationGraphDefault!.waitingOwnerQueue():null,options.config.stateDir,graphTelegramChatId()),
+      machinesWithout:()=>{try{return machinesWithoutPlacements(this.docPoolRegistry?.getCapacities()??null,this.meshSelfId??null);}catch{return null;}}, // @silent-fallback-ok: an unreadable machine list holds the batch
+      registryProjects:()=>{
+        if(!options.initiativeTracker)return new Set();
+        try{return new Set(graphRegistryProjects().filter(row=>row.status==='active'||row.status==='paused').flatMap(row=>{const id=registryTopicId(row.telegramTopicId);return id===null?[]:[`telegram:${id}`];}));}
+        catch{return null;} // @silent-fallback-ok: the batch is refused with projects-unreadable
+      },
+    });
     if(graphSurfaceConfig?.readEnabled===true&&options.conversationGraphReplicationRuntime&&options.coordinator?.managers?.identityManager){
       graphSurfaceMounted=true;
       this.app.use(createConversationGraphSurface({stateDir:options.config.stateDir,agentId:options.conversationGraphReplicationRuntime.agentId,
-        runtime:options.conversationGraphReplicationRuntime,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,
+        runtime:options.conversationGraphReplicationRuntime,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,ownerPlaced,
         identity:options.coordinator.managers.identityManager,scope:options.coherenceGate??null,
         chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),
@@ -9341,7 +9354,7 @@ export class AgentServer {
     else if(graphSurfaceConfig?.readEnabled===true&&!options.conversationGraphReplicationRuntime&&options.conversationGraphDefault){
       graphSurfaceMounted=true;
       const owned=options.conversationGraphDefault;
-      this.app.use(createConversationGraphDefaultSurface({manager:owned,stateDir:options.config.stateDir,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,
+      this.app.use(createConversationGraphDefaultSurface({manager:owned,stateDir:options.config.stateDir,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,ownerPlaced,
         chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         scope:options.coherenceGate??null,telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),pairing:this.mobilePairing,
         verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardLook,dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,

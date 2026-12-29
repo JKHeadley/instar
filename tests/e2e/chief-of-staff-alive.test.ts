@@ -111,7 +111,7 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     const dashboardJournal = new ChiefOfStaffDashboardJournal({ stateDir, machineId: 'm1' });
     const loop = new ChiefOfStaffLoop({
       now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
-      journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionCompleteReadOnly: loadUnion, readDashboard: () => dashboardJournal.read() },
+      journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionCompleteReadOnly: loadUnion, loadUnionComplete: () => { journal.flush(); return loadUnion(); }, awaitDurable: async () => { journal.flush(); }, readDashboard: () => dashboardJournal.read() },
       verifyRenewal: () => true,
       gather: async () => { throw new Error('not exercised here'); },
       judge: async () => null,
@@ -190,6 +190,15 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect((await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/restore?t=wrong`)).status).toBe(403);
       expect((await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/restore`).send({ t: 'wrong' })).status).toBe(403);
       expect(loadUnion().filter((e) => e.data.event === 'item-owner-decision')).toHaveLength(0);
+
+      // Chat placements: wired to the running server, written to the journal, and taken back again.
+      const placements = (route: string, body: Record<string, unknown>) => request(server.getApp()).post(`/chief-of-staff/placements${route}`).set(auth()).send(body);
+      const rows = [{ chat: 'telegram:77', parent: CK, kind: 'helper', basis: 'content' }];
+      expect((await placements('', { batch: 'garden', rows })).body).toEqual({ ok: true, rows: [{ chat: 'telegram:77', result: 'placed' }] });
+      expect(loop.tree().get('telegram:77')).toMatchObject({ parentConversationKey: CK, importBatch: 'garden', importKind: 'helper' });
+      expect((await request(server.getApp()).get('/chief-of-staff/placements').set(auth())).body).toEqual({ batches: [{ batch: 'garden', placed: 1 }] });
+      expect((await placements('/undo', { batch: 'garden' })).body).toEqual({ ok: true, rows: [{ chat: 'telegram:77', result: 'taken-back' }], more: false });
+      expect((await placements('', { batch: 'garden', rows: [{ chat: 'telegram:77' }] })).status).toBe(400);
 
       const nf = await request(server.getApp()).get('/chief-of-staff/projects/telegram:1').set(auth());
       expect(nf.status).toBe(404);
