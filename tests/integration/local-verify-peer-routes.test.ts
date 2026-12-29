@@ -274,7 +274,9 @@ describe('peer verifier routes (integration, real HTTP)', () => {
     expect(await client.status(peer)).toMatchObject({ inFlight: { attemptId: ATT, pr: 3 }, slotBusy: true });
     expect(await client.result(peer, ATT)).toEqual({ state: 'running' });
     expect(await client.result(peer, 'd'.repeat(32))).toEqual({ state: 'unknown' });
-    await client.cancel(peer, ATT);
+    expect(await makePeerClient('wrong-token', 'echo').cancel(peer, ATT)).toBe(false); // refused: nothing is cancelled
+    expect(await client.result(peer, ATT)).toEqual({ state: 'running' });
+    expect(await client.cancel(peer, ATT)).toBe(true);
     // The fake child has not exited. An unknown result alone cannot release its slot.
     expect(await client.result(peer, ATT)).toEqual({ state: 'unknown' });
     expect(await client.status(peer)).toMatchObject({ inFlight: null, slotBusy: true });

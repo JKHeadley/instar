@@ -168,7 +168,7 @@ export function harness(opts: HarnessOpts = {}) {
     status: async () => peerStatus,
     run: async (_p, req) => { peerRuns.push(JSON.parse(JSON.stringify(req)) as PeerRunRequest); return peerAnswer(req); },
     result: async (_p, id) => peerResult(id),
-    cancel: async (_p, id) => { peerCancels.push(id); },
+    cancel: async (_p, id) => { peerCancels.push(id); return true; },
   };
   if (opts.peer) {
     svc.setPeerWiring({

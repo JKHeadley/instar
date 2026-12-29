@@ -171,8 +171,11 @@ describe('authenticated stacked Local Verify requests', () => {
       const f = fixture();
       const testedBase = await finishDependent(f);
       // The peer loses the base attempt. Finish its retry locally to get a real indexed base green.
-      f.h.peer.setStatus(null);
+      // It came back with another version, so it takes no new work.
+      f.h.peer.setStatus({ inFlight: null, verifierVersion: '0.9.0', policyHash: 'f'.repeat(64), slotBusy: false });
       f.h.peer.setResult(() => ({ state: 'unknown' }));
+      f.h.advance(MIN);
+      await f.h.svc.tick();
       f.h.advance(3 * MIN);
       await f.h.svc.tick();
       await f.h.runTimers();
