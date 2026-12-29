@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-design-review-asks-claude-a-late-line-and-a-note-after-a-no",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T21:57:08.103Z",
+  "artifactPath": "upgrades/side-effects/group-design-review-asks-claude-a-late-line-and-a-note-after-a-no.md",
+  "artifactSha256": "7a2eb68594414753bbe2b7c320084f8d0326ef2b3ee919dfa50fb34e6b519c4c",
+  "coveredFiles": [
+    "src/core/ClaudeCliIntelligenceProvider.ts",
+    "src/core/SessionManager.ts",
+    "src/core/crossModelReviewer.ts",
+    "src/core/designReviewRun.ts",
+    "src/core/types.ts",
+    "src/data/awareness/design-review-models.md",
+    "src/recommended/catalog.ts",
+    "src/recommended/reoffers.ts",
+    "src/server/recommendedServiceRoutes.ts",
+    "tests/e2e/recommended-services-alive.test.ts",
+    "tests/integration/clean-door-reviewer-driver.test.ts",
+    "tests/integration/cross-model-review-flow.test.ts",
+    "tests/integration/design-review-routes.test.ts",
+    "tests/integration/recommended-services-reoffers.test.ts",
+    "tests/unit/claude-reviewer-inbound-safety.test.ts",
+    "tests/unit/crossModelReviewer-clean-door.test.ts",
+    "tests/unit/crossModelReviewer-piece3.test.ts",
+    "tests/unit/crossModelReviewer.test.ts",
+    "tests/unit/designReviewRun.test.ts",
+    "tests/unit/recommended-services-reoffers.test.ts",
+    "tests/unit/session-manager-confined-reroute.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One default in the choice of readers, one repeated look at the screen and one local record that nothing else reads; nothing gains authority.",
+  "eli16Path": "upgrades/side-effects/design-review-asks-claude-a-late-line-and-a-note-after-a-no.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-design-review-asks-claude-a-late-line-and-a-note-after-a-no.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f28b618d0a3e2e8e944d810a7d65d90acaf6fbc91079682e2b27f0a57fd7ab2a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T21:57:09.104Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
