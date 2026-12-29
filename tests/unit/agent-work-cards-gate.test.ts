@@ -152,6 +152,60 @@ describe('verifySource: the requester from the durable row, per adapter arm', ()
 });
 
 describe('writeCard: one card per commitment, by identity', () => {
+  function recordedCard(userRequest: string) {
+    const t = rig();
+    const c = t.commitment({ userRequest, sourceMessageId: '814' });
+    const result = t.gate.onRecorded(c)!;
+    return t.svc.view(result.cardId)!.card;
+  }
+  it('drops a sender and message number from the title alone', () => {
+    const text = 'Vexa 814: Repaint the west arch';
+    expect(recordedCard(text)).toMatchObject({ title: 'Repaint the west arch', need: text });
+  });
+  it('drops a message heading with its source details', () => {
+    const text = 'Message 814 (Vexa, workshop): Sort the glazes';
+    expect(recordedCard(text)).toMatchObject({ title: 'Sort the glazes', need: text });
+  });
+  it('drops a numbered request and its part', () => {
+    const text = 'R-814.7 Pack the clay';
+    expect(recordedCard(text)).toMatchObject({ title: 'Pack the clay', need: text });
+  });
+  it('drops a leading source number but keeps the target quantity', () => {
+    const text = '814: Stock 620 tiles';
+    expect(recordedCard(text)).toMatchObject({ title: 'Stock 620 tiles', need: text });
+  });
+  it('drops a trailing source note with a date and two references', () => {
+    const text = 'Label the racks [Vexa, 2031-05-06, 814, R-814.7]';
+    expect(recordedCard(text)).toMatchObject({ title: 'Label the racks', need: text });
+  });
+  it('drops a parenthesized message reference', () => {
+    const text = 'Move the wheel (message 814)';
+    expect(recordedCard(text)).toMatchObject({ title: 'Move the wheel', need: text });
+  });
+  it('drops several request numbers together', () => {
+    const text = 'R-814 and R-814.2 Pack the clay';
+    expect(recordedCard(text)).toMatchObject({ title: 'Pack the clay', need: text });
+  });
+  it('leaves no gap where a source note stood', () => {
+    const text = 'Move the wheel (814): today';
+    expect(recordedCard(text)).toMatchObject({ title: 'Move the wheel: today', need: text });
+  });
+  it('drops a message heading that begins with its sender', () => {
+    const text = "Vexa's message 814 (R-814.3): Sort the glazes";
+    expect(recordedCard(text)).toMatchObject({ title: 'Sort the glazes', need: text });
+  });
+  it('drops a source note that names its topic', () => {
+    const text = 'Label the racks (Vexa, topic 90210, 2031-05-06)';
+    expect(recordedCard(text)).toMatchObject({ title: 'Label the racks', need: text });
+  });
+  it('keeps product numbers, years and instructions inside brackets', () => {
+    for (const text of ['Tune the Pixel 9 for 2032', '2032: Open the kiln', 'Fire the cups (use shelf 814)', 'Check [R-814.7 before firing]', 'Answer message 814: say yes']) {
+      expect(recordedCard(text).title).toBe(text);
+    }
+  });
+  it('keeps the original title when the reference is all there is', () => {
+    for (const text of ['814', 'R-814.7', '[message 814]']) expect(recordedCard(text).title).toBe(text);
+  });
   it('an owner-verified request writes a held, request-approved card with the whole text as need, one Done item, the refs and the hold; the commitment is annotated; sentinels are superseded', () => {
     const t = rig();
     const c = t.commitment({ sourceConversationKey: 'telegram:42', sourceMessageId: '1001', sourceVerified: true, requesterPersonKey: 'justin', requesterIsOwner: true, requestText: TEXT, requestTextHash: requestTextHashOf(TEXT) });
