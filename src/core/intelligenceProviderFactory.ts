@@ -126,7 +126,7 @@ export interface BuildIntelligenceProviderOptions {
    * ambient login). Wired by the server to pick the Codex account with the most
    * room, so one walled login no longer takes every background check down with it.
    */
-  resolveAccount?: () => import('./CodexCliIntelligenceProvider.js').CodexCallAccount | null;
+  resolveAccount?: (check?: import('./CodexCliIntelligenceProvider.js').CodexShortCheck) => import('./CodexCliIntelligenceProvider.js').CodexCallAccount | null;
   /** codex-cli only: per-call account observation (see CodexCliIntelligenceProviderOptions.onCallObserved). */
   onCallObserved?: (sample: import('./CodexCliIntelligenceProvider.js').CodexCallSample) => void;
 }

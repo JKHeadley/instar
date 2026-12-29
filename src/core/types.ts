@@ -1524,6 +1524,8 @@ export interface IntelligenceOptions {
     framework?: string;
     /** Pool account that served the call, when the provider named one (codex-cli, CMT-2876). */
     accountId?: string;
+    /** The light model stands in because two accounts were slow on the requested one. */
+    fastPaused?: true;
   }) => void;
   /** Provider-reported served model, when the CLI response exposes one. */
   onServedModel?: (info: { model: string; framework?: string }) => void;

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { MessagingToneGate, resolveToneGateOperatorConfig } from '../../src/core/MessagingToneGate.js';
+import { featureEvidence } from '../../src/monitoring/FeatureEvidenceLog.js';
 import type { IntelligenceOptions } from '../../src/core/types.js';
 
 const pass = JSON.stringify({ pass: true, rule: '', issue: '', suggestion: '' });
@@ -53,6 +54,7 @@ it('falls back at ten seconds and ignores a late stronger answer and its decisio
   await vi.advanceTimersByTimeAsync(1);
   expect(calls.map(c => c.model)).toEqual(['balanced','fast']);
   expect(calls[0].signal?.aborted).toBe(true);
+  expect(calls[0].signal?.reason).toMatchObject({ name: 'TimeoutError' });
   finishStrong();
   await vi.advanceTimersByTimeAsync(0);
   finishFallback();
@@ -111,4 +113,20 @@ it('uses the original fast options after a usage limit and accepts the resulting
   const { provenance: second, ...normal } = calls[2];
   expect(fallback).toStrictEqual(normal);
   expect(first?.promptId).toEqual(second?.promptId);
+});
+
+it('says in its evidence when the light model stood in, without naming a login', async () => {
+  const rows: Array<Record<string, unknown>> = [];
+  const spy = vi.spyOn(featureEvidence, 'record').mockImplementation((_, row) => { rows.push({ ...row }); return null; });
+  try {
+    for (const fastPaused of [true, undefined]) {
+      const gate = new MessagingToneGate({ singleSubscription: true, evaluate: async (_, o) => {
+        o?.onModel?.({ model: 'any', accountId: 'oak', ...(fastPaused ? { fastPaused } : {}) });
+        return pass;
+      } }, live);
+      expect((await gate.review(draft, ctx)).pass).toBe(true);
+    }
+  } finally { spy.mockRestore(); }
+  expect(rows.map((r) => r.reason)).toEqual(['fast-paused', 'balanced']);
+  expect(JSON.stringify(rows)).not.toContain('oak');
 });

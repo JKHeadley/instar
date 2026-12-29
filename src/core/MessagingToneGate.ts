@@ -1853,6 +1853,7 @@ export class MessagingToneGate {
       // The existing retry is also the fallback. A real verdict is final.
       // Keep at least half of the caller's remaining budget for the fast model.
       let usedFast = !strong;
+      let fastPaused = false;
       const firstPass = async (): Promise<string> => {
         if (!strong) return this.provider.evaluate(prompt, opts);
         if (!this.provider.singleSubscription) return '';
@@ -1865,12 +1866,14 @@ export class MessagingToneGate {
           const deadline = new Promise<string>(resolve => {
             timer = setTimeout(() => {
               resolve('');
-              controller.abort();
+              // The standard reason tells a deadline from a cancelled call (codexAccountSpeed.ts).
+              controller.abort(new DOMException('Strong check deadline reached', 'TimeoutError'));
             }, Math.min(10_000, Math.floor(remaining / 2)));
           });
           const answer = await Promise.race([this.provider.evaluate(prompt, {
             ...opts, model: 'balanced', singleSubscription: true, signal: controller.signal,
             attribution: { ...opts.attribution, component: 'MessagingToneGate' },
+            onModel: (info) => { fastPaused = info.fastPaused === true; },
             // A late completion must never take ownership of a fallback verdict.
             provenance: { ...opts.provenance, onCorrelationId: (id: string) => { firstRef = id; } },
           }), deadline]);
@@ -1909,7 +1912,7 @@ export class MessagingToneGate {
       // Associate grading only with the verdict that actually reached the gate.
       if (strong) featureEvidence.record('toneGate.strongCheck', {
         kind: interp.kind === 'ok' ? 'fired' : 'error',
-        reason: usedFast ? 'fast-fallback' : 'balanced',
+        reason: usedFast ? 'fast-fallback' : fastPaused ? 'fast-paused' : 'balanced',
         context: { decisionRef: interp.kind === 'ok' ? decisionRef ?? null : null },
       });
       if (interp.kind === 'ok') return withRef(hardSelfStopOverAdvisory(interp.result, text, advisoryMigration));
