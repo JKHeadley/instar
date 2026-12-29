@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-a-question-about-one-project-builds-one-row",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T09:44:42.082Z",
+  "artifactPath": "upgrades/side-effects/group-a-question-about-one-project-builds-one-row.md",
+  "artifactSha256": "ec173d8cdff19cca5e10e4983ff7adbc7b54f40eafdcdb0c25285669ed545b18",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/server/projectMomentumRuntime.ts",
+    "tests/e2e/momentum-absent-machine-rollback.test.ts",
+    "tests/unit/chief-of-staff-fold-once.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About ten lines in two files: an optional key for a function that builds rows, and four callers that pass it. The same records, the same rule for parked, no stored format, no route, no setting. If it is wrong, a revert brings the long way back.",
+  "eli16Path": "upgrades/side-effects/a-question-about-one-project-builds-one-row.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-question-about-one-project-builds-one-row.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b27aad0952819508a868350fc9aabf589188d881be76660bede590565fa5875e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T09:44:42.352Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new action. The round wakes, asks and writes under the same conditions as before"
+  }
+}
