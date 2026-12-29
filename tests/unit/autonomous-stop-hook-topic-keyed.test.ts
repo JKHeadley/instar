@@ -390,3 +390,26 @@ describe('Robustness — fail-safe on bad inputs (review-driven)', () => {
     expect(r.exitCode).toBe(0);
   });
 });
+
+describe('when a run is told to report to the person', () => {
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const told = (interval: string | null, startedMinutesAgo: number) => {
+    writeState({ startedAt: minutesAgo(startedMinutesAgo) });
+    const file = path.join(tmpDir, '.instar', 'autonomous-state.local.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('report_interval: "2h"\n', interval ? `report_interval: "${interval}"\n` : ''));
+    writeRegistry({ '9984': 'echo-claude-agent-sdk' });
+    const run = runHook({ sessionId: OLD_UUID, tmuxSession: 'echo-claude-agent-sdk' });
+    expect(run.decision).toBe('block');
+    return run.stdout.includes('PROGRESS REPORT DUE');
+  };
+
+  // One run per case: the hook moves the run file to its own place, and a second run would read that one.
+  it.each([
+    [null, 85, false],
+    [null, 95, true],
+    ['30m', 35, true],
+    ['5h', 95, false],
+  ] as const)('after 90 minutes on its own, and at the interval the person named (%s, %i minutes in)', (interval, minutes, due) => {
+    expect(told(interval, minutes)).toBe(due);
+  });
+});

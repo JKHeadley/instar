@@ -1,12 +1,12 @@
 /**
- * telegramRelayPrompt — builds the inline "MANDATORY: relay your reply"
+ * telegramRelayPrompt — builds the inline "Telegram Relay (MANDATORY)"
  * block that gets prepended/appended to every Telegram-spawned session's
  * bootstrap message.
  *
  * Why this exists:
  *   Claude Code agents historically learned to relay back via a SessionStart
  *   shell hook at `.claude/hooks/instar/session-start.sh` that echoes
- *   "MANDATORY: After EVERY response, relay…" into the session prompt.
+ *   the relay instruction into the session prompt.
  *   That hook is Claude-specific: Codex CLI has no equivalent settings.json
  *   hook system, so a Codex-routed topic would respawn, receive the user's
  *   message, and never know it was supposed to call telegram-reply.sh —
@@ -28,6 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AntigravityCliFramework } from '../../core/frameworkFacts.js';
+import { ANSWER_PEOPLE } from './answerPeople.js';
 
 // NOTE: this is a SECOND, independent `IntelligenceFramework` union literal
 // (the canonical one lives in src/core/intelligenceProviderFactory.ts). The
@@ -103,11 +104,13 @@ export function buildTelegramRelayBlock(opts: BuildTelegramRelayBlockOptions): s
     ...(opts.noMessageYet
       ? [
         `No new user message comes with this start. Do not acknowledge the start, greet, or report that you are ready or waiting.`,
-        `Whenever you do have an answer or a result for the user, you MUST run this exact bash command to send it to Telegram. Without it, the user never sees it.`,
+        ANSWER_PEOPLE,
+        `You MUST run this exact bash command to send it to Telegram. Without it, the person never sees it.`,
       ]
       : [
-        `You MUST run this exact bash command to send your reply back to Telegram.`,
-        `Without this step, the user never sees your response — sentinel/standby messages will fill the gap, but the user will think you ignored them.`,
+        ANSWER_PEOPLE,
+        `You MUST run this exact bash command to send it to Telegram.`,
+        `Without this step, the person never sees your answer — sentinel/standby messages will fill the gap, but they will think you ignored them.`,
       ]),
     ``,
     `cat <<'EOF' | ${script} ${opts.topicId}`,

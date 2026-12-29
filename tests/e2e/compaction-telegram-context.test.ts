@@ -15,6 +15,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { ANSWER_PEOPLE } from '../../src/messaging/shared/answerPeople.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
@@ -211,8 +212,8 @@ describe('Compaction & Telegram context recovery E2E', () => {
 
   describe('The conversation of a helper session', () => {
     it.each([
-      ['session-start', 'startup', 'MANDATORY: After EVERY response, relay conversational text back to Telegram:'],
-      ['compaction-recovery', 'compact', 'After EVERY response, relay your text back:'],
+      ['session-start', 'startup', `MANDATORY: ${ANSWER_PEOPLE}`],
+      ['compaction-recovery', 'compact', `MANDATORY: ${ANSWER_PEOPLE}`],
     ] as const)('%s: answers a person only where the settings list the conversation, else the usual text', (name, source, usual) => {
       const project = fs.mkdtempSync(path.join(os.tmpdir(), 'helper-topic-'));
       try {
@@ -230,10 +231,11 @@ describe('Compaction & Telegram context recovery E2E', () => {
         const helper = told(list({ 4711: 'example-project' }));
         expect(helper).toContain('Write here ONLY to answer a message that a person wrote here');
         expect(helper).toContain('at once anything that blocks you or needs a person, goes to the session example-project');
-        expect(helper).not.toContain('After EVERY response');
+        expect(helper).not.toContain(ANSWER_PEOPLE);
         expect(helper).toContain('telegram-reply.sh 4711');
         const plain = told(JSON.stringify({ port: 1 }));
         expect(plain).toContain(usual);
+        expect(plain).toContain('telegram-reply.sh 4711');
         for (const other of [list({ 1: 'example-project' }), list({ 4711: 'x; echo RAN' }), '{ broken']) expect(told(other)).toBe(plain);
       } finally {
         SafeFsExecutor.safeRmSync(project, { recursive: true, force: true, operation: 'tests/e2e/compaction-telegram-context.test.ts:helper' });
