@@ -75,6 +75,17 @@ describe('per-job opt-in decision', () => {
     for (const slug of ['a', 'b', 'a', 'b']) reasons.push((await gate.route(1, 'x', verifiedJobEnvelope(slug))).verdict.reason);
     expect(reasons).toEqual(['job-opt-in', 'job-opt-in', 'job-opt-in', 'push-budget']);
   });
+  it('links the overflow summary to the Notifications feed when available', async () => {
+    vi.useFakeTimers();
+    try {
+      const { gate } = gateWith({ jobs: { a: true } });
+      gate.dashboardLink = () => 'https://example.invalid/notifications';
+      gate.onSummary = vi.fn().mockResolvedValue(undefined);
+      for (let i = 0; i < 4; i++) await gate.route(1, 'x', verifiedJobEnvelope('a'));
+      await vi.advanceTimersByTimeAsync(600000);
+      expect(vi.mocked(gate.onSummary).mock.calls[0][0]).toBe('1 more scheduled job reports are in the dashboard Notifications feed. https://example.invalid/notifications');
+    } finally { vi.useRealTimers(); }
+  });
   it('sends the overflow line for an opted-in job even with the category off', async () => {
     vi.useFakeTimers();
     try {
@@ -83,7 +94,7 @@ describe('per-job opt-in decision', () => {
       for (let i = 0; i < 4; i++) await gate.route(1, 'x', verifiedJobEnvelope('a'));
       await vi.advanceTimersByTimeAsync(600000);
       expect(gate.onSummary).toHaveBeenCalledTimes(1);
-      expect(vi.mocked(gate.onSummary).mock.calls[0][0]).toContain('scheduled job reports');
+      expect(vi.mocked(gate.onSummary).mock.calls[0][0]).toBe('1 more scheduled job reports are in the dashboard Notifications feed.');
     } finally { vi.useRealTimers(); }
   });
   it('an opted-in report stays only in the topic the operator chose it in', () => {

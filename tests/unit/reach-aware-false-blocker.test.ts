@@ -87,6 +87,11 @@ describe('buildAgentReach (real registry)', () => {
     } as ConstructorParameters<typeof PlaywrightProfileRegistry>[0]);
   }
 
+  it('includes command input for the agent’s own sessions in the review', () => {
+    const lines = renderAgentReachLines(buildAgentReach(registry()));
+    expect(lines.some(line => line.includes("agent's own sessions") && line.includes('/goal resume'))).toBe(true);
+  });
+
   it('lists operator and agent accounts with owner, and no vault names or folders', () => {
     const reg = registry();
     reg.createProfile({ id: 'operator-google' });

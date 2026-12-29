@@ -136,6 +136,7 @@ export function withoutSiblings(reach: AgentReach): AgentReach {
 export const AGENT_KEY_READS: readonly string[] = [
   'everything the dashboard and the app show (the same server serves both, under the agent key)',
   'the app and dashboard conversation list, including Slack and Telegram conversations and their names',
+  "the input line of the agent's own sessions: it types commands there itself (for example /goal resume), so a message saying only the owner can resume or restart such a session is never true",
   'topic and conversation message history, sessions and their output, jobs, attention items, commitments',
   'this agent\'s files, logs and settings',
 ];

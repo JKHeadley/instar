@@ -327,7 +327,7 @@ export class NotificationSelectivityGate {
       await fs.promises.rename(file + '.next', file);
       if (!digestOn) {
         const permit = `${this.machineId}:digest:${this.now()}`; this.permits.set(permit, this.now() + 60000);
-        await this.onSummary('There was a disk space warning today. These notices are switched off, so please look in your Notifications feed.', {
+        await this.onSummary(`There was a disk space warning today. These notices are switched off, so please look in your Notifications feed.${this.feedLinkSuffix()}`, {
           origin: 'automated', category: 'selectivity-digest', sourceContext: 'selectivity-digest', localPermit: permit,
         });
         return;
@@ -353,6 +353,15 @@ export class NotificationSelectivityGate {
     } catch (error) { console.warn('[selectivity] digest unavailable; next attempt is the next daily cadence:', error); }
     finally { this.digestBusy = false; }
   }
+  private feedLinkSuffix(): string {
+    try {
+      const link = this.dashboardLink?.();
+      return link ? ` ${link}` : '';
+    } catch {
+      return ''; // @silent-fallback-ok: a missing dashboard address must not suppress the notice
+    }
+  }
+
   private queueSummary(verdict: NotificationDecision, envelope?: OutboundEnvelope): void {
     const significant = verdict.reason === 'significant-budget';
     const global = verdict.reason === 'global-budget';
@@ -368,7 +377,7 @@ export class NotificationSelectivityGate {
       for (const [id, until] of this.permits) if (until < this.now()) this.permits.delete(id);
       const permit = `${this.machineId}:${this.now()}:${Math.random()}`;
       this.permits.set(permit, this.now() + 60000);
-      void this.onSummary(`${summary.count} more ${summary.label} are in the dashboard Notifications feed.`, {
+      void this.onSummary(`${summary.count} more ${summary.label} are in the dashboard Notifications feed.${this.feedLinkSuffix()}`, {
         origin: 'automated', category: summary.category, sourceContext: 'selectivity-overflow', localPermit: permit,
       }).catch(error => { console.warn('[selectivity] overflow summary unavailable:', error); });
     }, 600000);
