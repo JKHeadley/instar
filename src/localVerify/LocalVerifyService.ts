@@ -16690,7 +16690,7 @@ export class LocalVerifyService {
           if (run !== 'none' && !run.red) this.noteHostGreen(run);
           else if (run !== 'none' && failures) {
             this.hostRed = { run, ...failures, since: this.now(), answer: null };
-            this.audit({ event: 'host-main-red', run: run.id, headSha: run.sha, files: failures.files, rest: failures.rest });
+            this.audit({ event: 'host-main-red', run: run.id, headSha: run.sha, files: failures.files, rest: failures.rest, ...(failures.untested ? { untested: failures.untested } : {}) });
           }
         }
       }
@@ -16745,7 +16745,7 @@ export class LocalVerifyService {
     if (!red || red.answer === answer) return;
     red.answer = answer;
     this.audit({ event: 'host-main-red-answer', run: red.run.id, headSha: red.run.sha, files: red.files, answer });
-    const key = hostRedKey(answer, red.files, red.rest);
+    const key = hostRedKey(answer, red.files, red.rest, red.untested);
     const told = this.trust().hostRedTold;
     if (answer === 'failed' || (told?.key === key && this.now() - told.at < HOST_MAIN.againMs)) return;
     const changedSince = await this.changedSince(red.run.sha, red.files);
