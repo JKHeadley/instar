@@ -484,6 +484,18 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
   const claimed = new Set<OwnerEntry>();
   const ids: string[] = [...latestRows.keys()];
   for (const id of ids) for (const o of ownersByKey.get(id) ?? []) claimed.add(o);
+  // A record under an older name joins the reviewed row whose own records write that name down; a title never joins two.
+  const rowsByName = new Map<string, Set<string>>();
+  for (const id of ids) for (const o of ownersByKey.get(id) ?? []) for (const k of ownerKeys(o)) rowsByName.set(k, (rowsByName.get(k) ?? new Set<string>()).add(id));
+  const joined = new Map<string, OwnerEntry[]>();
+  for (const o of input.owners) {
+    if (claimed.has(o) || o.source === 'guard') continue;
+    const rows = rowsByName.get(o.ownerId);
+    if (rows?.size !== 1) continue;
+    const [id] = rows;
+    joined.set(id, [...(joined.get(id) ?? []), o]);
+    claimed.add(o);
+  }
   const extraIds = new Set<string>();
   for (const o of input.owners) {
     if (claimed.has(o)) continue;
@@ -502,11 +514,12 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
   for (const id of ids) {
     const row = latestRows.get(id) ?? null;
     const flags: BoardFlag[] = [];
-    const attached = ownersByKey.get(id) ?? [];
+    const named = ownersByKey.get(id) ?? [];
+    const attached = [...named, ...(joined.get(id) ?? [])];
 
     // Ambiguity: the same (machine, source) offers two different owner ids for this key.
     const perSlot = new Map<string, Set<string>>();
-    for (const o of attached) {
+    for (const o of named) {
       const slot = `${o.machine}\u0000${o.source}`;
       const set = perSlot.get(slot) ?? new Set<string>();
       set.add(o.ownerId);
@@ -515,7 +528,7 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
     let ambiguous = [...perSlot.values()].some(s => s.size > 1);
     // …or one owner id that also aliases to a different reviewed id.
     if (!ambiguous) {
-      ambiguous = attached.some(o => ownerKeys(o).some(k => k !== id && latestRows.has(k)));
+      ambiguous = named.some(o => ownerKeys(o).some(k => k !== id && latestRows.has(k)));
     }
     if (ambiguous) { flags.push('ambiguous-join'); ambiguousJoins++; }
 
@@ -578,8 +591,10 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
     if (input.linkedInitiatives === null) {
       unknown = true;
     } else {
+      // Work that is linked under an older name is work on this feature.
+      const names = [id, ...(joined.get(id) ?? []).map(o => o.ownerId)];
       for (const ini of input.linkedInitiatives) {
-        if (ini.id === id || (ini.flagPath && (ini.flagPath === id || ini.flagPath === `${id}.enabled`))) {
+        if (names.some(n => ini.id === n || ini.flagPath === n || ini.flagPath === `${n}.enabled`)) {
           items.push({ ref: ini.id, kind: 'initiative', status: ini.status, label: ini.status, due: null, nextCheckIn: ini.nextCheckAt });
         }
       }

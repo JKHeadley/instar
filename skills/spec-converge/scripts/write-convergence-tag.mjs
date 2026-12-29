@@ -5,15 +5,15 @@
 /**
  * write-convergence-tag.mjs — stamp a spec's frontmatter with the convergence tag.
  *
- * Called by the /spec-converge skill at Phase 5 after a round produces zero
- * material findings. Writes review-convergence, review-iterations, and
+ * Called by the /spec-converge skill at Phase 5 after the design review
+ * and any focused check of a named harm. Writes review-convergence, review-iterations, and
  * review-report fields into the spec's YAML frontmatter (preserving any other
  * frontmatter fields the spec author set).
  *
  * Usage:
  *   node skills/spec-converge/scripts/write-convergence-tag.mjs \
  *     --spec docs/specs/<slug>.md \
- *     --iterations 3 \
+ *     --iterations 1 \
  *     --report docs/specs/reports/<slug>-convergence.md \
  *     [--cross-model-review "<flag value>"] \
  *     [--cross-model-reason "<reason>"]
@@ -71,7 +71,13 @@ function parseArgs() {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--spec') out.spec = args[++i];
-    else if (a === '--iterations') out.iterations = parseInt(args[++i], 10);
+    else if (a === '--iterations') {
+      if (out.iterations !== null || !['1', '2'].includes(args[i + 1])) {
+        console.error('Give --iterations once. Use 1 for review or 2 for a focused check of a named harm.');
+        process.exit(1);
+      }
+      out.iterations = Number(args[++i]);
+    }
     else if (a === '--report') out.report = args[++i];
     else if (a === '--cross-model-review') out.crossModelReview = args[++i];
     else if (a === '--cross-model-reason') out.crossModelReason = args[++i];
@@ -277,7 +283,13 @@ if (!fs.existsSync(reportPath)) {
 const content = fs.readFileSync(specPath, 'utf-8').replace(/\r\n/g, '\n');
 const relatedWorkError = validateRelatedWork(content);
 const digest = reviewDigest(content);
-if (relatedWorkError || readRelatedWorkDigest(fs.readFileSync(reportPath, 'utf8')) !== digest) {
+const reportText = fs.readFileSync(reportPath, 'utf8');
+// The reviewer decides whether the harm is real. Require its written record only.
+if (iterations === 2 && !/^First-review harm:[ \t]*[^\s][^\r\n]*$/m.test(reportText)) {
+  console.error('For a second review, add a line starting with "First-review harm:" naming what the first review found.');
+  process.exit(1);
+}
+if (relatedWorkError || readRelatedWorkDigest(reportText) !== digest) {
   console.error(relatedWorkError || 'The report needs the related-work-review-sha256 of the reviewed spec body.');
   process.exit(1);
 }

@@ -1,6 +1,6 @@
 ---
 name: spec-converge
-description: Iteratively review an instar-development spec with multi-angle internal reviewers (security, scalability, adversarial, integration, decision-completeness, lessons-aware) and real cross-model external reviewers routed through the agent's own installed CLIs (codex → GPT-tier, gemini → Gemini-tier; one pass per available family) until convergence, then produce a comprehensive ELI10 convergence report. Output is a spec tagged review-convergence — one of the two tags /instar-dev requires before it will touch instar source. NOT user-invocable; run by the instar-developing agent before any spec-driven /instar-dev work.
+description: Review an Instar design in one parallel round, record the findings and prepare the spec for approval.
 metadata:
   user_invocable: "false"
   audience: "instar-developing agent only — NOT end users"
@@ -14,7 +14,7 @@ metadata:
 
 ## What this skill does
 
-Takes a spec file, runs multiple parallel reviewers against it, updates the spec to address their findings, runs another round, and repeats until convergence. Produces a final converged spec and a comprehensive human-readable report.
+Review the design once from several perspectives, resolve findings and write a report. Phase 3 describes the only reason for a focused follow-up.
 
 The purpose is to catch architectural, security, adversarial, scalability, and integration issues BEFORE code is written, not after. The single-reviewer pattern used by `/instar-dev`'s existing second-pass step has proven too narrow in practice — a four-reviewer parallel audit on the integrated-being ledger PR surfaced 14 serious issues that a single reviewer had missed. This skill bakes that multi-angle pattern in as the structural default for any substantive instar-dev work.
 
@@ -149,10 +149,10 @@ The detection + invocation + parsing live in the unit-tested `src/core/crossMode
 
 Each internal reviewer receives the spec, the architectural context docs referenced in the spec (`docs/signal-vs-authority.md`, `docs/integrated-being.md`, relevant subsystem docs), and a prompt specific to their perspective. Each produces a structured finding list.
 
-The **six internal reviewers + the cross-model external passes** run in parallel (one external read per available supported family — the honest mechanism, not three phantom API models). Their findings are collected.
+Run the internal perspectives and the recorded external review in parallel in the first round only. Include GPT 6.3 Astra and Claude Opus 5.6. Include Grok and Gemini answers when available. Record the actual models and any missing answers. Do not start another round for a missing answer.
 
 <!-- FIXED_LIMIT_CONTEST -->
-**Fixed limits require an independent contest, every round.** The decision-completeness and lessons-aware reviewers inventory every fixed behavioral limit throughout the spec (rates, counts, sizes, growth ceilings, retirement thresholds and qualitative quotas), treating each as a judgment-candidate by default. Their reports state the location/boundary, claimed basis, independent evidence, a legitimate counterexample it rejects (or "no legitimate counterexample found" for a genuine floor), and a verdict, or `fixed-limits: none`. An invariant needs `basis: irreversible-consequence`, `basis: enumerable-domain`, or `basis: external-constraint`, plus `; evidence: <specific consequence, domain or source>` on the same decision row. In tables, classification is the second cell; in bullets, write `- decision — classification; basis: ...; evidence: ...`. The tag writer refuses missing declarations; reviewers contest whether the evidence actually establishes a floor AND why this exact boundary follows. A label or a circular reason such as "deterministic counts", "fixed cap", or repeating the rule is MATERIAL / DESIGN and prevents convergence until resolved. A populated field is not proof. Keep genuine evidenced floors; otherwise require intelligent assessment within a complete deterministic floor and named arbiter, not a replacement arbitrary cap. The live Standards-Conformance Gate checks the same failure class as an advisory signal. No deterministic numeric detector is given semantic blocking authority.
+**Fixed limits require an independent contest in the first round.** The decision-completeness and lessons-aware reviewers inventory every fixed behavioral limit throughout the spec (rates, counts, sizes, growth ceilings, retirement thresholds and qualitative quotas), treating each as a judgment-candidate by default. Their reports state the location/boundary, claimed basis, independent evidence, a legitimate counterexample it rejects (or "no legitimate counterexample found" for a genuine floor), and a verdict, or `fixed-limits: none`. An invariant needs `basis: irreversible-consequence`, `basis: enumerable-domain`, or `basis: external-constraint`, plus `; evidence: <specific consequence, domain or source>` on the same decision row. In tables, classification is the second cell; in bullets, write `- decision — classification; basis: ...; evidence: ...`. The tag writer refuses missing declarations; reviewers contest whether the evidence actually establishes a floor AND why this exact boundary follows. A label or a circular reason such as "deterministic counts", "fixed cap", or repeating the rule is MATERIAL / DESIGN and prevents convergence until resolved. A populated field is not proof. Keep genuine evidenced floors; otherwise require intelligent assessment within a complete deterministic floor and named arbiter, not a replacement arbitrary cap. The live Standards-Conformance Gate checks the same failure class as an advisory signal. No deterministic numeric detector is given semantic blocking authority.
 
 **Code-backed reviewer — the Standards-Conformance Gate (auto-invoked).** Alongside the internal reviewers + the cross-model external pass, call the live gate: `POST /spec/conformance-check` with the spec (body `{ "specPath": "<path-within-specsDir>" }`, or `{ "markdown": "<spec text>" }`). Unlike the prompt-driven reviewers, the gate is *code that reads the living constitution* (`docs/STANDARDS-REGISTRY.md`) and returns a per-standard report — `ok` / `at-risk` / `n/a` + a reason for every standing standard. Fold its `at-risk` entries into the round's findings. It is the structural complement to the Lessons-aware reviewer: lessons-aware reads the lessons doc + local memory (prompt-driven); the gate reads the constitution itself (code), so a registry edit can never be silently missed. **Signal-only:** advisory — it surfaces violations, it does not block (blocking authority is the separate, later `scg-blocking-authority` follow-up, per *Signal vs. Authority*). **Fail-open:** if the gate is disabled/unreachable (503) or returns `degraded: true`, note that the constitutional pass was not authoritative and continue — a down gate must never stall spec review. (This auto-invocation is the dogfood-to-ship enforcement of the **Self-Hosting** standard — the gate now *runs* at spec-review rather than being a step the author must remember.)
 
@@ -172,17 +172,24 @@ Every update preserves the spec's structure. Changes are additive (new sections 
 
 ### Phase 3 — Convergence check
 
-After the spec is updated, the skill runs another full review round (the six internal reviewers + the cross-model external passes, in parallel, on the updated spec).
+<!-- INSTAR:ONE_DESIGN_ROUND -->
+A focused review keeps the work moving and gives the team time to fix concrete problems.
 
-#### Delta-gating the external passes (mandatory, but not blindly every round)
+**Our working rule is one round per design.** Apply it at every size. Each reviewer reads independently in the same round. Resolve the findings together. Wording, hypothetical risks and a desire for a clean verdict do not justify another round.
 
-The externals are **MANDATORY on round 1 and on any round where the spec's reviewable body changed** since the last external pass. "Changed" is decided by content hash, not memory:
+A second round is allowed only to check a fix for a concrete harm named in the first round. In the report, write one sentence on its own line starting with `First-review harm:` that says what the proposed action itself would damage and who or what would be affected. Send only that point and its fix to the reviewer who raised it. For an external reviewer use its single family option from Phase 1. Never repeat the full panel. Record the answer in the report. There is no third round.
+
+If the harm remains, leave the affected step unresolved and continue independent work. For a genuinely smaller design, link back to the previous report, explain what was removed and start a new spec and report with one round of their own. A rename or a correction to the same design does not reset the count. Leave finished reviews unchanged.
+
+#### Record the reviewed text
+
+Record the hash for the initial review and any focused check. A changed hash alone never triggers another review.
 
 ```bash
 node skills/spec-converge/scripts/cross-model-review.mjs --spec <spec-path> --hash-only
 ```
 
-prints `{ hash }` — `hashSpecReviewableBody`'s sha256 of the spec with the leading YAML frontmatter stripped and line endings normalized, so tag-writes and approval edits never change it. Record the hash alongside each external pass; when a later round's hash equals the last external pass's hash, the externals for that round are **skipped-with-logged-note** (the iteration log records "externals delta-skipped: body unchanged since round N, hash <prefix>"). This is the cost answer — redundant re-reviews of an unchanged spec are killed — and it does **NOT** count as `skipped-abbreviated`: the spec still received its external review of this exact content.
+The hash excludes frontmatter and normalizes line endings. Record which change the reviewer saw.
 
 #### The mandatory-check (durable standing-framework baseline)
 
@@ -196,11 +203,7 @@ The external passes are **NON-SKIPPABLE** whenever a non-Claude framework was **
 <!-- FRACTAL_8020_TRIAGE (CMT-917) -->
 Convergence criteria (BOTH must hold — additive, per Autonomy Principle 2):
 
-1. **Fractal 80/20 convergence: a round finds nothing that would change what gets BUILT.**
-
-   Convergence means the review has stopped changing the build. It does NOT mean every long-tail
-   issue is resolved (operator ruling, 2026-10-22, topic 127831: one requested feature spent 18
-   rounds here and was still unbuilt 14 hours in).
+1. **Resolve the findings that change the build.**
 
    **Each reviewer CLASSIFIES every finding it raises — the class is declared, never inferred by the
    comparator from wording:**
@@ -216,39 +219,23 @@ Convergence criteria (BOTH must hold — additive, per Autonomy Principle 2):
    **Precision findings are NOT iterated on.** They are listed in the report's `## Left behind`
    section (one line each). Fix one in passing only if it is a one-line edit; never re-run a round
    for it. A flag from the Standards-Conformance Gate never goes there unanswered: the report
-   gives it a change in the text or a stated reason. Only a DESIGN-class finding sends the spec back to Phase 2.
+   gives it a change in the text or a stated reason. Resolve design findings in Phase 2.
 
-   **One quiet round is enough.** Because precision findings no longer grow the spec, the surface
-   stops growing and a single round with zero DESIGN-class findings converges.
-
-   **Round cap by size** (the `/instar-dev` tier): **Tier 1 (small, reversible): 3 rounds.**
-   **Tier 2+ (large, irreversible, or security-sensitive): 6 rounds.** At the cap, stop: if the
-   remaining design findings are about safety, security or data loss, exit `convergence-failed`
-   and ask the operator; otherwise record them in `## Left behind` as accepted risks with one line
-   of reasoning each, and converge.
+   **Stop after resolving the findings.** Record remaining nonblocking items with reasons in `## Left behind`. Only the concrete harm described above can hold the affected work.
 
    (A cheap-to-change-after tag the Decision-Completeness reviewer contested and rejected is
    DESIGN-class — it asserts reversibility the reviewer denies, which is a claim about behaviour.)
 
    **Honest limit:** the classification is a reviewer's judgment. A reviewer that mislabels a design
-   defect as precision can end the loop early, which is why the report records each round's class
+   defect as precision can hide a real problem, so the report records each round’s class
    counts and lists every left-behind item, so a suspiciously quiet round is visible.
 2. **Zero unresolved user-decisions remain in `## Open questions`.** A spec cannot converge while a live decision is still parked on the user — every open question must be resolved into a `## Frontloaded Decisions` entry (or a contested-and-surviving cheap-to-change-after tag) before convergence. This is enforced STRUCTURALLY: `write-convergence-tag.mjs` refuses to stamp the tag while `## Open questions` contains unresolved entries, so the criterion cannot be skipped by prose (Structure > Willpower).
 
-A lightweight LLM (Haiku-class) compares the new round's findings to the prior round's findings and emits a
-boolean `converged: true|false` with reasoning. It consumes each finding's DECLARED class — it must not
-re-classify from wording, because the reviewer that raised a finding is the one that knows whether it changes
-what would be built. It also emits `designFindings` and `precisionFindings` counts per round so the
-quiet-round verdict is auditable rather than asserted. Human-readable comparison log is retained.
-
-**Not converged** → back to Phase 2.
-**Converged** → Phase 4.
-
-Hard cap: 3 rounds for Tier 1, 6 for Tier 2+ (see criterion 1 for what happens at the cap).
+Record the declared design and precision counts for each review and the disposition of each finding. Proceed to Phase 4 when no named harm or required decision remains unresolved.
 
 #### Aggregating per-round cross-model outcomes into ONE spec-level flag
 
-Convergence runs **multiple rounds**, but the spec gets **one** final `cross-model-review:` value. Each round's cross-model pass returns a `ReviewerResult` with a per-round status (`ok` / `degraded` / `unavailable`); the skill **tracks the per-round outcomes** and computes the final flag with `aggregateRoundOutcomes(rounds, { skippedAbbreviated })` (exported from `src/core/crossModelReviewer.ts`). The rule:
+The spec gets **one** final `cross-model-review:` value. Each round's cross-model pass returns a `ReviewerResult` with a per-round status (`ok` / `degraded` / `unavailable`); the skill **tracks the per-round outcomes** and computes the final flag with `aggregateRoundOutcomes(rounds, { skippedAbbreviated })` (exported from `src/core/crossModelReviewer.ts`). The rule:
 
 - **`skipped-abbreviated`** — the author opted out of the external pass entirely (abbreviated mode). No round attempted it. (Wins over everything; nothing was tried.)
 - **`codex-cli:<model>`** (the clean RAN flag) — **any** round got a successful external pass. One genuine outside opinion is enough to say the spec received real cross-model review; the freshest successful round's flag is used.
@@ -288,14 +275,14 @@ Produce a final report at `docs/specs/reports/<slug>-convergence.md` with the fo
 
 | Iteration | Reviewers who flagged | Design findings | Left behind | Spec changes |
 |-----------|-----------------------|-----------------|-------------|--------------|
-| 1         | security, adversarial | 4               | 9           | ... |
-| 2         | (converged)           | 0               | 3           | none |
+| 1         | integration           | 1               | 0           | Preserve the original file on save. |
+| 2         | integration           | 0               | 0           | Verified the fix for that file only. |
+
+First-review harm:
 
 ## Proportion
 
-[One line: change size (tier; files/LOC or spec lines), rounds used vs the tier cap. Flag it plainly
-when the effort is out of line, e.g. "⚠ 3 rounds on a 40-line Tier-1 change". A signal for the
-reader and the retrospective, never a gate.]
+[Give the size of the change and explain why any focused check was needed.]
 
 ## Simplest robust route
 
@@ -309,9 +296,8 @@ section is empty.]
 
 ## Left behind
 
-[Every precision/long-tail finding not iterated on, one line each, plus any design finding accepted
-at the cap with its one-line reason. Where an item is worth doing later, name the queue it went to
-(see the triage rule in `/instar-dev`).]
+[List each deferred finding and explain the decision in one line. For work worth doing later,
+name the queue that holds it (see the triage rule in `/instar-dev`).]
 
 ## Full Findings Catalog
 
@@ -319,12 +305,12 @@ at the cap with its one-line reason. Where an item is worth doing later, name th
 
 ## Convergence verdict
 
-[Plain statement: "Converged at round N. The final round found nothing that changes what gets built; M items left behind. Spec is ready to approve and build."]
+[State what changed, whether any concrete harm remains and what was left behind. Include the second row and fill in the harm sentence only for a focused check. Otherwise remove both. Only when the design has converged, end with “Spec is ready to approve and build.”]
 ```
 
 ### Phase 5 — Frontmatter tag
 
-On successful convergence, the skill writes to the spec's frontmatter:
+On successful convergence, use `--iterations 1` for the usual review. Use `--iterations 2` only with the first review’s harm sentence in the report. The writer checks the count and presence of the sentence. The reviewer judges the harm. The skill writes the following fields.
 
 ```yaml
 review-convergence: "<ISO timestamp>"
@@ -379,8 +365,8 @@ The skill does NOT auto-apply `approved: true`. The approver applies it explicit
 ## What this skill does NOT do
 
 - It does not build code. That's `/instar-dev`'s job, after both tags are present.
-- It does not iterate on wording. Convergence is fractal 80/20: stop when a round would not change the build. The round cap exists to stop review costing more than the change is worth.
-- It does not skip reviewer perspectives. The six internal reviewers + the cross-model external pass run on every round (subject to the abbreviated-convergence exception, which still runs the non-skippable lessons-aware and decision-completeness reviewers).
+- It does not iterate on wording. Convergence is fractal 80/20: stop when a round would not change the build. Reserve a second look for a concrete harm identified during the first review.
+- It covers the review perspectives in the first round. A focused check involves only the reviewer who raised the harm.
 - It does not auto-approve. Approval is a separate, recorded step by the approver: the agent for its own spec, the operator for a constitution or protected-list amendment.
 
 ## Bootstrap exception
@@ -395,13 +381,13 @@ Documented bootstrap exception: the first commit introducing `/spec-converge` is
 A round that would only polish wording or chase a long-tail edge case is not run. If the last round found nothing that changes the build, the spec has converged; list what is left and stop.
 
 ### "Convergence" while design findings remain
-A round with a DESIGN-class finding has not converged, however few findings it has. Fix it, or at the round cap accept it in `## Left behind` with a reason (safety, security and data-loss findings go to the operator instead).
+Resolve design findings and record the outcome. A concrete harm that remains unresolved prevents a successful verdict for the affected work.
 
 ### Skipping a reviewer perspective to ship faster
-All six internal reviewers (security, scalability, adversarial, integration, decision-completeness, lessons-aware) AND the cross-model external passes run on every round (subject to Phase 3's delta-gating — an unchanged-body round delta-skips with a logged note, which is NOT a skip of the perspective). Skipping is visible in the iteration log and fails the report validation. **Abbreviated convergence may NO LONGER skip the external pass when the 7-day activation history shows a non-Claude framework** (`wasNonClaudeFrameworkActiveWithin` — see Phase 3's mandatory-check): a framework that was active at any point in the lookback makes externals mandatory, and a just-before-converge deactivation does not exempt the spec. `cross-model-review: skipped-abbreviated` remains a legitimate record ONLY for genuinely single-framework agents (no non-Claude framework anywhere in the lookback; distinct from `unavailable`). In ALL abbreviated runs the lessons-aware AND decision-completeness reviewers MUST still run; lessons-aware is the only structural defense against the spec-converge-pre-auth-circular failure mode.
+Apply the relevant perspectives together in the first round. Do not reopen the panel to verify a single fix.
 
 ### Rewriting the spec between iterations to hide findings
-Spec edits must address findings, not evade them. The iteration log records both the finding and the resolution. An edit that changes the spec to make the finding "not applicable" without actually solving the concern is caught at the next review round.
+Record how each finding was resolved. Link a genuinely smaller design to the earlier report so readers can see what changed.
 
 ### Forging the review-convergence tag
 The tag is written only by this skill's Phase 5. Manual writes of the tag without going through the skill will fail `/instar-dev`'s deeper check (the report file at `docs/specs/reports/<slug>-convergence.md` must exist and match).

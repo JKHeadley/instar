@@ -62,10 +62,13 @@ describe('the bundled skills carry the CMT-917 content', () => {
     for (const f of Object.values(BUNDLED)) expect(fs.readFileSync(f, 'utf8')).toContain(MARKER);
   });
 
-  it('spec-converge: convergence is "nothing changes what gets built", with a size-based round cap', () => {
+  it('spec-converge: one parallel round with a focused exception for concrete harm', () => {
     const s = fs.readFileSync(BUNDLED.specConverge, 'utf8');
-    expect(s).toContain('a round finds nothing that would change what gets BUILT');
-    expect(s).toContain('Tier 1 (small, reversible): 3 rounds');
+    expect(s).toContain('Our working rule is one round per design');
+    expect(s).toContain('First-review harm:');
+    expect(s).toContain('There is no third round');
+    expect(s).toContain('--all --record');
+    expect(s).not.toContain('Tier 1 (small, reversible): 3 rounds');
     expect(s).toContain('## Left behind');
     expect(s).toContain('## Proportion');
     expect(s).not.toContain('A smaller finding count is NOT convergence');
@@ -164,5 +167,34 @@ describe('autonomous SKILL marker chain (FRACTAL_8020_TRIAGE step)', () => {
     expect(fs.readFileSync(dst, 'utf8')).toBe(fs.readFileSync(BUNDLED.autonomous, 'utf8'));
     const second = run();
     expect(second.upgraded).not.toContain('skills/autonomous/SKILL.md (found-problem triage + proportion line)');
+  });
+});
+
+describe('design review limit on existing installations', () => {
+  it('updates shipped sections once across all three copies and preserves local wording', () => {
+    const prior = execFileSync('git', ['show', '0762dabf5b51f29b63e5860679b94c6f7c062e4d:skills/spec-converge/SKILL.md'], { cwd: repoRoot }).toString();
+    const projectDir = tmpProject();
+    const files = ['.instar', '.claude', '.agents'].map(root => {
+      const file = path.join(projectDir, root, 'skills/spec-converge/SKILL.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, prior.replace('Takes a spec file', 'Local instruction. Takes a spec file'));
+      return file;
+    });
+    const m = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar') } as ConstructorParameters<typeof PostUpdateMigrator>[0]);
+    const run = () => {
+      const result = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
+      (m as unknown as { migrateDesignRoundLimit(r: unknown): void }).migrateDesignRoundLimit(result);
+      expect(result.errors).toEqual([]);
+      return result.upgraded;
+    };
+    expect(run()).toHaveLength(3);
+    for (const file of files) {
+      const updated = fs.readFileSync(file, 'utf8');
+      expect(updated).toContain('Local instruction.');
+      expect(updated).toContain('First-review harm:');
+      expect(updated).not.toContain('Hard cap: 3 rounds');
+      expect(updated).not.toMatch(/at the cap|round cap|The operator wrote/);
+    }
+    expect(run()).toEqual([]);
   });
 });

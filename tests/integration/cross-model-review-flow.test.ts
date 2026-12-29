@@ -114,6 +114,7 @@ beforeEach(() => {
   );
   fs.writeFileSync(path.join(tmpDir, 'cm-spec.eli16.md'), ELI16, 'utf-8');
   writeReviewedRelatedWork(specPath, reportPath);
+  fs.appendFileSync(reportPath, '\nFirst-review harm: Saving deletes the original file.\n');
   fs.writeFileSync(authPath, JSON.stringify({ tokens: { access_token: 'oauth-token' } }), 'utf-8');
 });
 

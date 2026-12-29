@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-29T03:59:47.047Z",
+  "slug": "group-review-reason-feature-list-one-session",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 198,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "skills/spec-converge/SKILL.md",
+      "skills/spec-converge/scripts/write-convergence-tag.mjs",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/WorkBoardRuntime.ts",
+      "src/monitoring/MaturationBoard.ts"
+    ],
+    "addedLines": 132,
+    "deletedLines": 66
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6b791fba64acd3edee4767a8cdfc90ca4d2d68e8676a7d067105dfc7448e5fc7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One stricter record, one step in an existing list, and one question that is now answered truly.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T03-59-16-684Z-group-review-reason-feature-list-one-session-ea91a06a.json",
+      "hash": "13d3da3e75a416794d60e2768cf4a5e34285267e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-review-reason-feature-list-one-session.md",
+      "hash": "3c43e939db1602e2cf68bd90de0024bff5e8b714",
+      "stagedHash": "3c43e939db1602e2cf68bd90de0024bff5e8b714"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 99
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "skills/spec-converge/SKILL.md",
+        "added": 35,
+        "deleted": 49,
+        "baseBlob": "7ec26e529d48e2d366961e4222160464c352ef88",
+        "stagedBlob": "a56725dc688aa15ae7f5b5d65c4236fd964a4c00"
+      },
+      {
+        "path": "skills/spec-converge/scripts/write-convergence-tag.mjs",
+        "added": 17,
+        "deleted": 5,
+        "baseBlob": "767827aba15578591010540849b7e011f65ed856",
+        "stagedBlob": "a8156b68ba1cab4aedd375a49acdfefc911eca9a"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 8,
+        "baseBlob": "1b7c5b08e4f6d791c8ad9d6b7df2bba1788b5e11",
+        "stagedBlob": "3210e019219889558552805a7d7ec123cc405536"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 41,
+        "deleted": 0,
+        "baseBlob": "6b97baea19880fb0fcf836ec7bc8f34578d0ef73",
+        "stagedBlob": "543de4499c9ec3e3194d8e9e72eacb51f5711d14"
+      },
+      {
+        "path": "src/core/WorkBoardRuntime.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "8f6eccf2dfa5132e0a1fed38d47a686dc57d28c5",
+        "stagedBlob": "56f5518470f6cc0fa29cd241e384dc3cdd6a6c31"
+      },
+      {
+        "path": "src/monitoring/MaturationBoard.ts",
+        "added": 19,
+        "deleted": 4,
+        "baseBlob": "5b1b1357e2798c2dc6740bfbf09ceb8e6f566e9e",
+        "stagedBlob": "f7dcfe14ce51218e984262d8430d70575ffaf1e1"
+      }
+    ]
+  }
+}
