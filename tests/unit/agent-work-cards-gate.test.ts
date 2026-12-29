@@ -3,7 +3,8 @@
  * sides), the deterministic card write, idempotency and linking, the daily ceiling as a retryable reason, the sweep
  * (enabled-at once, backfill by age, pace), and deliver (gate first, note, evidence only with an item).
  */
-import { describe, it, expect } from 'vitest';
+import { cardJson, boardJson } from '../../src/core/workBoardViews.js';
+import { describe, it, expect, vi } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardService, resolveWorkBoardSettings, type WorkPrincipal } from '../../src/core/WorkBoardService.js';
 import { workCardRecordStoreSchema, requestCardId, requestTextHashOf, SCHEMA_MAX, type UnionEntry } from '../../src/core/WorkCardStore.js';
@@ -64,7 +65,7 @@ function rig(over: Partial<RequestGateDeps> = {}, settingsOver: Record<string, u
     rows.set(c.id, c);
     return c;
   };
-  return { svc, gate, rows, annotations, superseded, telegramRows, appRows, devices, notes, commitment, advance: (ms: number) => { clock += ms; }, now: () => clock };
+  return { journal, svc, gate, rows, annotations, superseded, telegramRows, appRows, devices, notes, commitment, advance: (ms: number) => { clock += ms; }, now: () => clock };
 }
 
 const TEXT = 'Please fix the venue list before Friday.';
@@ -463,5 +464,98 @@ describe('one card per verified request', () => {
     t.gate.sweep();
     expect(t.svc.view(id)!.card.done).toBe(true);
     expect(t.svc.view(id)!.card.claims).toHaveLength(1);
+  });
+});
+
+describe('existing cards for one request', () => {
+  function oldCards() {
+    const t = rig();
+    t.telegramRows.set('42:1001', native());
+    const ask = { sourceMessageId: '1001', ...t.gate.verifySource('telegram:42', '1001') };
+    // Recreate the old writer, before repeats were linked on the way in.
+    const writer = vi.spyOn(t.gate, 'linkRepeat').mockReturnValue(null);
+    try {
+      const promises = [1, 2, 3].map(() => t.commitment(ask));
+      const ids = promises.map(c => {
+        t.advance(100);
+        return t.gate.onRecorded(c)!.cardId;
+      });
+      expect(new Set(ids).size).toBe(3);
+      for (const id of ids) {
+        expect(t.svc.edit({ kind: 'agent' }, id, { projectKey: 'app:samples' }).ok).toBe(true);
+        expect(t.svc.notePointer(id, ['event-' + id]).ok).toBe(true);
+      }
+      return { ...t, ids, promises };
+    } finally { writer.mockRestore(); }
+  }
+
+  it('keeps three histories but one open card, even on a peer reading the records backwards', () => {
+    const { svc, gate, ids, promises, journal } = oldCards();
+    const [first, second, third] = ids;
+    const history = svc.recordsOf(second);
+    gate.sweep();
+    expect(gate.sweep().linked).toBe(0);
+    const peer = rig();
+    peer.svc.apply([...journal].reverse());
+    for (const board of [svc, peer.svc]) {
+      expect([...board.openPromiseCards()].map(c => c.cardId)).toEqual([first]);
+      expect(board.view(first)).toMatchObject({ joinedCards: [second, third] });
+      expect(board.view(second)).toMatchObject({ joinedInto: first, card: { workable: false }, pickups: [] });
+      expect(board.recordsOf(second)).toEqual(history);
+      expect(board.pausedCardIds()).toEqual([first]);
+      for (const c of promises) expect(board.cardForRef('commitment', 'm_a:' + c.id)).toBe(first);
+    }
+  });
+
+  it('keeps the card whose project the owner set', () => {
+    const { svc, gate, ids: [first, second, third] } = oldCards();
+    expect(svc.edit(OWNER, second, { projectKey: 'app:other' }).ok).toBe(true);
+    gate.sweep();
+    expect(svc.view(first)).toMatchObject({ joinedCards: [third], card: { projectKey: 'app:samples' } });
+    expect([...svc.openPromiseCards()].map(c => c.cardId)).toEqual([first, second]);
+  });
+
+  it('leaves a touched card separate and a later tap restores a joined card', () => {
+    const { svc, gate, ids: [first, second, third] } = oldCards();
+    expect(svc.tap(OWNER, second, { action: 'hold' }).ok).toBe(true);
+    gate.sweep();
+    expect(svc.view(first)).toMatchObject({ joinedCards: [third] });
+    expect(svc.tap(OWNER, third, { action: 'hold' }).ok).toBe(true);
+    expect([...svc.openPromiseCards()]).toHaveLength(3);
+  });
+
+  it('keeps joined addresses out of a member view', () => {
+    const { svc, gate, ids: [first, second, third] } = oldCards();
+    gate.sweep();
+    const viewer = { isOwner: false, isAgent: false, personKey: 'member' };
+    const direct = cardJson(svc, svc.view(second)!, viewer, k => k);
+    expect(direct.archives).toEqual([]);
+    expect(direct).not.toHaveProperty('joinedInto');
+    const card = svc.view(first)!;
+    expect(cardJson(svc, card, { ...viewer, isOwner: true }, k => k)).toMatchObject({ joinedCards: [second, third] });
+    const board = boardJson(svc, viewer, k => k === card.card.conversationKey, k => k, { softOpenCards: 10 });
+    expect(JSON.stringify(board)).toContain(first);
+    for (const id of [second, third]) expect(JSON.stringify(board)).not.toContain(id);
+  });
+
+  it('keeps the other cards joined when the owner archives the first', () => {
+    const { svc, gate, ids: [first, second, third] } = oldCards();
+    gate.sweep();
+    expect(svc.tap(OWNER, first, { action: 'archive' }).ok).toBe(true);
+    svc.rebuild();
+    for (const id of [second, third]) expect(svc.view(id)).toMatchObject({ joinedInto: first });
+    expect([...svc.openPromiseCards()]).toEqual([]);
+  });
+
+  it('keeps the other cards joined when the last promise finishes', () => {
+    const { svc, gate, ids: [first, second], promises } = oldCards();
+    gate.sweep();
+    for (const c of promises) {
+      c.status = 'delivered';
+      gate.onDeliver(c, { itemId: 'm1', evidence: 'Sorted' });
+    }
+    expect(svc.view(first)!.card.done).toBe(true);
+    expect(svc.view(second)).toMatchObject({ joinedInto: first });
+    expect([...svc.openPromiseCards()]).toEqual([]);
   });
 });
