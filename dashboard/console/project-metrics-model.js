@@ -141,6 +141,22 @@ export function firstText(m) {
   return real && !has(m) ? `First number on ${day(at.getTime())}` : null;
 }
 
+/** The day of the deciding result while another number leads the page: without it the page names no day at all. */
+export const soonText = (p) => { const d = deciding(p); return d && headline(p).lead !== d ? firstText(d) : null; };
+/** Behind the tap, a number without a value: why there is none, and what its project says about it. */
+export const missingText = (m) => [
+  !m.measurable ? 'No program measures this yet.' : m.verdict?.why === 'too-few-cases' && Number.isFinite(m.cases) ? `Too few cases for a number yet: ${m.cases} of ${m.minCases}.` : 'Never measured so far.',
+  m.note,
+].filter(Boolean).join(' ');
+
+/** Where a number started and when: the days its longer record names, else the day of the first reading. */
+export function startText(m) {
+  if (!Number.isFinite(m.verdict?.start)) return '';
+  const noon = (s) => day(Date.parse(`${s}T12:00:00`)); const f = m.startFrom;
+  const on = f ? ` in the days from ${noon(f.from)} to ${noon(f.to)}` : day(m.verdict.startedAt) ? ` on ${day(m.verdict.startedAt)}` : '';
+  return `, started at ${amountText(m.verdict.start, m.unit)}${on}`;
+}
+
 export const NO_ANSWER = 'The machine that measures this doesn’t answer.';
 /** A project without a list of numbers: none named, a refused list, or a machine that doesn't answer are three things to say. */
 export const emptyText = (p) => (p.state === 'not-answering' ? NO_ANSWER : p.state === 'not-measured-yet' ? 'This project has not named its numbers yet.' : 'This project has no measured number yet.');
