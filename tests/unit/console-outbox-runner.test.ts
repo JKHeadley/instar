@@ -92,6 +92,25 @@ describe('durable browser send recovery decisions', () => {
     expect(new TextDecoder().decode(f.requests[0].opts.bytes)).toBe(raw);
     expect(f.store.remove.mock.calls[0][3].messageId).toBe('real-message');
   });
+  it('carries the answered message through a lost connection and never sends the text without it', async () => {
+    const answers = [{ ok: false, status: 0, data: null }, { ok: false, status: 409, data: { error: 'reply-source-unavailable', detail: 'The message you are answering is not available. Your text was not sent.' } }];
+    const f = fixture({ response: () => answers.shift() });
+    f.runner.reconnect = vi.fn();
+    const support = { machineId: 'm1', outbox: { recoveryGeneration: '1', stopPhrases: ['stop'] } };
+    await f.runner.submit({ record: actor, status: support, ref: f.entry().ref, text: 'Yes, that one', replyTo: 'evt-1' });
+    await f.runner.process(f.entry(), true);
+    await f.runner.process(f.entry(), true);
+    expect(f.requests.map((r) => r.url)).toEqual([path + '/reply', path + '/reply']);
+    const sent = f.requests.map((r) => new TextDecoder().decode(r.opts.bytes));
+    expect(sent[1]).toBe(sent[0]);
+    expect(JSON.parse(sent[0])).toEqual({ text: 'Yes, that one', requestId: f.current().requestId, replyTo: { eventId: 'evt-1' } });
+    // The refusal keeps text and choice for the person; nothing goes out as an ordinary message.
+    expect(f.current()).toMatchObject({ phase: 'held', holdCode: 'refused', reason: 'The message you are answering is not available. Your text was not sent.', text: 'Yes, that one', replyTo: { eventId: 'evt-1' } });
+    // A stop typed under a quote is the plain stop.
+    await f.runner.submit({ record: actor, status: support, ref: f.current().ref, text: 'stop', replyTo: 'evt-1' });
+    expect(f.current().path).toBe(path);
+    expect(f.current().replyTo).toBeUndefined();
+  });
   it.each(['matched', 'unknown'])('does not recover a stop with %s admission evidence', async (evidence) => {
     const f = fixture({ entry: { stopEvidence: evidence, text: 'stop' } });
     await f.runner.process(f.entry(), true);
