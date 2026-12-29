@@ -18,6 +18,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { withNoticeConversation } from '../../src/core/messageLinks.js';
 import { SocketDisconnectSentinel } from '../../src/monitoring/SocketDisconnectSentinel.js';
 import { ActiveWorkSilenceSentinel } from '../../src/monitoring/ActiveWorkSilenceSentinel.js';
 import {
@@ -89,6 +90,9 @@ describe('silently-stopped trio — end-to-end through SentinelNotifier', () => 
     const sentinel = new ActiveWorkSilenceSentinel(
       buildActiveWorkSilenceDeps({
         tracker, sessions: surface,
+        stallNotice: (name, text) => withNoticeConversation(text, () => ({
+          chatId: '-1007', topicId: name === 'agent-1' ? 42 : null,
+        })),
         escalate: (name, text) => notifier.escalate('active-silence', name, text),
       }),
       { verifyWindowMs: 5 },
@@ -109,6 +113,7 @@ describe('silently-stopped trio — end-to-end through SentinelNotifier', () => 
     await notifier.flushNow();
 
     expect(log.some(e => e.kind === 'escalated' && e.sessionName === 'agent-1')).toBe(true);
+    expect(log.find(e => e.kind === 'escalated')?.detail).toContain('https://t.me/c/7/42');
   });
 
   it('the 2026-05-22 flood scenario: dead leftover sessions whose output never changes are NEVER escalated', async () => {
