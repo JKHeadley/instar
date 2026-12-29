@@ -13,6 +13,7 @@ import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, s12bGateOpen as s12bGateOpenFor, s10GateOpen as s10GateOpenFor, PROJECT_MOMENTUM_S12_CAPABILITY, PROJECT_MOMENTUM_S12B_CAPABILITY, PROJECT_MOMENTUM_S10_CAPABILITY } from '../core/ProjectMomentumRecords.js';
 import { metricCheckGateOpen, PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY } from '../core/ProjectMomentumRecords.js';
 import { getProjectMetrics } from './projectMetricsWiring.js';
+import { readListMomentum } from './projectListMomentum.js';
 import { publicationOnly, metricCheckReader, setMetricCheckGate } from './projectMomentumMetricCheck.js';
 import { PURPOSE_REVIEW_CAPABILITY } from '../core/PurposeReviewRecords.js';
 
@@ -585,7 +586,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   };
   const pacing = (key: string): import('../core/ChiefOfStaffLoop.js').MomentumEnrollment => {
     if (!pmOn()) return null;
-    const r = union();
+    const r = readListMomentum(union);
     if (!r.complete) return 'unknown';
     const now = Date.now();
     if (!enrolledKeys(r.entries, now).includes(key)) {
