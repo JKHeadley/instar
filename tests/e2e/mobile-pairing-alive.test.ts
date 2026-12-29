@@ -93,7 +93,8 @@ describe('mobile pairing — production wiring', () => {
     const rid = `${Date.now()}-${crypto.randomUUID()}`;
     const chat = await send('POST', '/mobile/chat/1', { text: 'hello', requestId: rid });
     expect(chat.status).toBe(503);
-    expect(chat.body.error).toBe('chat-unavailable');
+    expect(chat.body).toMatchObject({ error: 'chat-unavailable', reason: 'telegram-unavailable' });
+    expect(chat.body.detail).toContain('no connection to Telegram');
     const bearer = await request(app).post('/mobile/chat/1').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'mp-e2e').send({ text: 'x', requestId: rid });
     expect(bearer.body.error).toBe('operator-device-required');
     // Mobile push (mobile-push): the registration route is mounted and device-signed; the service

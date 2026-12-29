@@ -2417,7 +2417,25 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     // The owner the app speaks as: the configured owner, else the one verified operator (the same
     // answer authority-bearing buttons use). An agent set up without ownerUserId still has an owner.
     const ownerId = tg?.getVerifiedOwner?.() ?? tg?.getOwnerUserId?.();
-    if (!tg || !ingest || !ownerId) { res.status(503).json({ error: 'chat-unavailable', detail: 'This agent has no Telegram owner to speak as.' }); return; }
+    if (!tg || !ingest || !ownerId) {
+      const device = svc.devices.get(p.deviceId);
+      if (!isOwnerPerson(sender) || !device || device.scope) {
+        res.status(503).json({ error: 'chat-unavailable', detail: 'Your message was not sent. Try again later.' });
+        return;
+      }
+      // Only describe the first missing dependency. An absent adapter says nothing about account setup.
+      const app = poolCtx?.appConversations;
+      const where = svc.nativeOn && app?.store && app.deps.requests === store
+        ? 'In the conversation list, choose “New conversation” and ask your agent'
+        : 'On the computer running your agent, ask it';
+      const problem = !tg
+        ? { reason: 'telegram-unavailable', detail: `This computer has no connection to Telegram for this agent. ${where} to check the Telegram connection for the person who set up the agent.` }
+        : !ingest
+          ? { reason: 'inbound-unavailable', detail: `This computer cannot process messages from the app for Telegram topics. ${where} to restore incoming messages for this agent.` }
+          : { reason: 'operator-unknown', detail: `This agent cannot tell which Telegram account belongs to the person who runs it. ${where} to help verify that person’s Telegram account.` };
+      res.status(503).json({ error: 'chat-unavailable', ...problem });
+      return;
+    }
     const held = !svc.holdsLease();
     const admission = deviceAdmittedAt(req);
     const otherLeads = () => deps.anotherChatHolder?.() === true;

@@ -337,6 +337,10 @@ describe('topics with an active registry project that nobody tracks', () => {
     expect(keys([pausedHome, moved()])).toEqual(both); // the earlier project still moves
     const pause = { who: 'owner', at: '2026-11-13T16:52:00Z', quote: 'pause it', messageRef: 'telegram:102:1' };
     expect(keys([pausedHome, moved()], [own({ pausedBy: pause })])).toEqual(['telegram:101']);
+    const toConfirm: Partial<CosProjectRow> = { doneDefinition: [{ id: 'liked', text: 'The post feels right', kind: 'judgment', certify: 'owner-confirms' }], doneItems: { liked: 'unknown' } };
+    expect(keys([home, moved()], [own(toConfirm)])).toEqual(both); // it still moves and one point is the person's
+    for (const goesOn of [home, pausedHome]) expect(keys([goesOn, moved()], [own({ ...toConfirm, pausedBy: pause })])).toEqual(['telegram:101']);
+    expect(compose([home, moved()], [own({ ...toConfirm, pausedBy: pause })], {}, asked).projects.map((p) => p.key).sort()).toEqual(both); // an open question still shows
     expect(keys([pausedHome, moved()], [own({ lastVerdict: 'unknown' })])).toEqual(['telegram:101']); // both are paused; a failed check does not part them
     expect(keys([home, moved(), { ...record('102', 'a new goal'), id: 'new' }])).toEqual(both);
     expect(keys([{ ...home, links: [{ type: 'topic', label: 'x', ref: 'now-part-of:balloons' }] }, moved()])).toEqual(both);
