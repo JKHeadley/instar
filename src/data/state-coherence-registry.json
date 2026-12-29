@@ -3145,6 +3145,7 @@
         "app-media/blobs/",
         "app-media/deleted/",
         "app-media/quarantine/",
+        "app-media/previews/",
         "app-media/uploads/",
         "app-media/session-files/",
         "app-media/outbox/"

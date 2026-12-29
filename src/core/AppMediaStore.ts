@@ -6,6 +6,7 @@
  *   blobs/<sha[0:2]>/<sha>   content-addressed, written once, mode 0400, never in a journal or log
  *   deleted/<sha[0:2]>/<sha> blobs referenced only by deleted conversations (retained, not counted)
  *   quarantine/<sha>         a blob whose bytes no longer match its name (moved, never deleted)
+ *   previews/<sha>.jpg       small copies of pictures, only a cache (AppMediaPreviews)
  *   uploads/index.sqlite     upload and chunk state (WAL), plus each blob's last check
  *   uploads/<uploadId>/      chunks, then `assembled`
  *   session-files/<messageId>/  a session's private copy (clone where the filesystem can)
@@ -27,6 +28,7 @@ import { SafeFsExecutor } from './SafeFsExecutor.js';
 import type { AppConversationStore } from './AppConversationStore.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { openVerifiedAppAttachment, type VerifiedAppAttachmentDescriptor } from './AppAttachmentContent.js';
+import { AppMediaPreviews } from './AppMediaPreviews.js';
 import { assembleChunks, hashFile } from './appMediaWorker.js';
 import {
   CHUNK_BYTES, MAX_FILE_BYTES, isSha256Hex, safeFileName, sniffMediaType, type AppAttachment, type MediaKind,
@@ -77,6 +79,8 @@ export interface AppMediaStoreOptions {
    * them on a phone that talks to the agent, not to one machine, so a refusal always names its machine.
    */
   machineName?: () => string;
+  /** The program that makes small copies of pictures (injected by tests; null: there is none). */
+  previewTool?: string | null;
 }
 
 const SCHEMA = [
@@ -110,6 +114,7 @@ export class AppMediaStore {
   private readonly sessionDir: string;
   readonly outboxDir: string;
   readonly pullsDir: string;
+  readonly previews: AppMediaPreviews;
   private readonly db: BetterSqliteDatabase;
   private readonly now: () => number;
   private readonly finalizing = new Map<string, Promise<void>>();
@@ -137,6 +142,7 @@ export class AppMediaStore {
     this.sessionDir = path.join(this.root, 'session-files');
     this.outboxDir = path.join(this.root, 'outbox');
     this.pullsDir = path.join(this.root, 'pulls');
+    this.previews = new AppMediaPreviews(path.join(this.root, 'previews'), opts.previewTool);
     this.now = opts.now ?? Date.now;
     for (const d of [this.blobsDir, this.deletedDir, this.quarantineDir, this.uploadsDir, this.sessionDir, this.outboxDir, this.pullsDir]) {
       fs.mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -619,6 +625,7 @@ export class AppMediaStore {
           // sent names the same hash (a send in flight may already count on this blob).
           if (this.hashNamedByUpload(sha)) continue;
           SafeFsExecutor.safeRmSync(at, { force: true, operation: `${OP}:purge` });
+          this.previews.forget(sha);
           this.db.prepare('DELETE FROM blob_checks WHERE sha256 = ?').run(sha);
         }
       }
