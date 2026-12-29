@@ -5,8 +5,8 @@
  * Why this module exists (the dark-guardrail migration gap, 2026-05-27):
  * `init.ts` wired a full set of PreToolUse Bash hooks for NEW agents, but the
  * existing-agent path (`PostUpdateMigrator.migrateSettings`) only ever ensured
- * two of them (slopcheck-guard + the MCP gate). So four guardrails —
- * grounding-before-messaging, deferral-detector (the false-blocker pre-filter),
+ * two of them (slopcheck-guard + the MCP gate). So several guardrails —
+ * deferral-detector (the false-blocker pre-filter),
  * external-communication-guard, post-action-reflection — shipped to disk on
  * every existing agent but were never switched on in settings. They looked
  * installed and did nothing. Root cause: the "what hooks does an agent get"
@@ -206,19 +206,24 @@ export function ensureInstarWildcardPreToolUseHooks(preToolUse: SettingsMatcherE
   return added;
 }
 
+/** Checks that no longer exist: a line that names one goes in whatever form it stands, because its file is gone. */
+const RETIRED_CHECKS = ['hooks/instar/grounding-before-messaging.sh'];
+
 /**
  * Take out the registrations that `pretool-look.js` replaces. Call it only when that file is on disk
  * and its own registration is in place, so an agent is never left with neither. Only instar's own
  * unchanged line under the matcher it shipped with goes; a line changed by hand stays (its check then
- * runs twice, which is harmless). Returns the filenames it removed; a second run removes nothing.
+ * runs twice, which is harmless), except for a check that no longer exists. Returns the filenames it removed; a second run removes nothing.
  */
 export function removeRegistrationsBehindLook(preToolUse: SettingsMatcherEntry[]): string[] {
   const removed: string[] = [];
   const shipped = /^(?:node|bash) "?(?:\$\{CLAUDE_PROJECT_DIR\}\/)?\.instar\/hooks\/instar\/([\w.-]+)"?(?: "\$TOOL_INPUT")?$/;
   for (const entry of preToolUse) {
     const behind = entry.matcher === 'Bash' || entry.matcher === '*' ? PRETOOL_LOOK_CHECKS[entry.matcher] : [];
-    if (!behind.length || !entry.hooks) continue;
+    if (!entry.hooks) continue;
     entry.hooks = entry.hooks.filter((h) => {
+      const gone = RETIRED_CHECKS.find((r) => typeof h.command === 'string' && h.command.includes(r));
+      if (gone) { removed.push(gone.split('/').pop()!); return false; }
       const file = typeof h.command === 'string' ? shipped.exec(h.command)?.[1] : undefined;
       const ours = file !== undefined && behind.includes(file)
         && Object.keys(h).every((k) => ['type', 'command', 'blocking', 'timeout'].includes(k));
