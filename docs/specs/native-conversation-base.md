@@ -153,8 +153,8 @@ Phase 1 has six slices. 3a and 3b share the reason set and the `receipt` answer 
 
    | State | Topic text (existing notice, reworded) | Session line (authoring machine) |
    |---|---|---|
-   | definite | "An earlier reply did not reach you after a delivery interruption." | "Your reply `<id>`, written N minutes ago, was not delivered (`<cause>`) and will not be retried. Its text is at `GET /telegram/origins/operations/<id>/text`. Send it again if it is still needed." |
-   | uncertain | "An earlier reply may not have reached you. I cannot confirm either way, so I have not sent it twice. If it is missing, tell me and I will send it again." | "Delivery of your reply `<id>`, written N minutes ago, could not be confirmed. It may have arrived. Do not send it again unless the user says it is missing." |
+   | definite | "One of my earlier answers here didn't reach you." | "Your reply `<id>`, written N minutes ago, was not delivered (`<cause>`) and will not be retried. Its text is at `GET /telegram/origins/operations/<id>/text`. Send it again if it is still needed." |
+   | uncertain | "One of my earlier answers here may not have reached you." | "Delivery of your reply `<id>`, written N minutes ago, could not be confirmed. It may have arrived. Do not send it again unless the user says it is missing." |
 
    N is the age when the line is injected, from `first_prepared_at` (hours above 90 minutes), so a line that reaches a later session days afterwards says how old the reply is. `<cause>` is one of three fixed phrases, from `failure`: "Telegram refused it" (`refused`: a 4xx other than 429), "it could not be sent before its attempts ran out" (`never-left`: every attempt ended in a connect failure, a cancel before the network, a local credential refusal or a 429; `TelegramOriginService.ts:766-780,803-806`, `OriginStoreBackend.ts:722`, `OriginRetry.ts:11-16`), "it passed its delivery deadline" (`deadline`).
 

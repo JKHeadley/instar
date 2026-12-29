@@ -519,7 +519,7 @@ import type { OrphanProcessReaper } from '../monitoring/OrphanProcessReaper.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
 import { shouldOwnTelegramPoll } from '../lifeline/telegramPollOwnership.js';
-import { TopicRef, topicRef, setTopicNameResolver } from '../messaging/shared/topicRef.js';
+import { TopicRef, topicNameFor, topicRef, setTopicNameResolver } from '../messaging/shared/topicRef.js';
 import { isConfigureOnlyMandate } from '../coordination/AccountFollowMeMandateDelivery.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { formatAgyResetTime } from '../core/agyCapacityWait.js';
@@ -8665,7 +8665,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           const { reportSessionDelivery } = await import('../messaging/telegram-origin/SessionDeliveryReporter.js');
           const topicId = entry.chatId === String((originTelegramConfig.config as { issuesChatId?: unknown }).issuesChatId)
             ? 10_000_000_000 + (entry.threadId ?? 1) : entry.threadId;
-          await reportSessionDelivery(entry, topicId, { telegram,
+          await reportSessionDelivery(entry, topicId, { telegram, timeZone: (config as { timezone?: string }).timezone,
+            newerReplyArrived: async operationId => await telegramOriginBoot?.runtime.store.newerReplyArrived(operationId) ?? false,
             sendNotice: async (destination, text, logicalSendId) => {
               if (!telegramOriginBoot) throw new Error('origin notice sender not ready');
               const { postOriginAutomationReply } = await import('../messaging/telegram-origin/OriginAutomationReply.js');
@@ -8730,43 +8731,22 @@ export async function startServer(options: StartOptions): Promise<void> {
         return sessionManager.sendInput(session.tmuxSession, text);
       };
       // held-and-startup-parked-send-release §4 — a retired reply whose author could not be told:
-      // one hub item per conversation, refreshed with the count, plain words, no reply text.
-      // Ids retired per conversation since this server started: a backlog that spans several passes
-      // keeps every id on the one item, so the agent can act on all of them.
-      const retiredTopicIds = new Map<string, { ids: Set<string>; uncertain: boolean; causes: Set<string> }>();
+      // one entry per conversation, in plain words, no reply text.
       telegramOriginBoot.runtime.options.raiseRetirementItem = async input => {
         if (!telegram) throw new Error('telegram-unavailable');
-        const key = input.topicId ?? 'none';
-        // A closed item (DONE / WONT_DO) was handled: a later retirement starts a fresh list.
-        const existing = telegram.getAttentionItem(`telegram-origin-retired:${key}`);
-        const open = !!existing && existing.status !== 'DONE' && existing.status !== 'WONT_DO';
-        // After a restart the in-memory list is gone: rebuild it from the open item itself, so its ids
-        // and its "may not have been delivered" warning are never dropped.
-        const rebuilt = open && !retiredTopicIds.has(key) ? { ids: new Set((existing!.description ?? '').match(/[A-Za-z0-9:~-]{8,}/g)?.filter(id => id !== 'Operation') ?? []),
-          uncertain: /may not have been delivered/.test(existing!.title ?? ''), causes: new Set<string>(['restored']) } : undefined;
-        const prior = open ? retiredTopicIds.get(key) ?? rebuilt : undefined;
-        const ids = new Set([...(prior?.ids ?? []), ...input.operationIds]);
-        while (ids.size > 200) ids.delete(ids.values().next().value as string);
-        const count = ids.size;
-        // Merged across passes: the warning stays if any earlier reply was uncertain, and mixed causes read generically.
-        const uncertain = (prior?.uncertain ?? false) || input.uncertain;
-        const causes = new Set([...(prior?.causes ?? []), `${input.reason}:${input.cause ?? ''}`]);
-        const where = input.topicId ? topicRef(input.topicId) : 'a conversation';
-        const { retirementItemReason } = await import('../messaging/telegram-origin/SessionDeliveryNotice.js');
-        const why = retirementItemReason({ reason: input.reason, cause: input.cause, mixed: causes.size > 1 || input.mixedCauses === true });
-        // An uncertain reply may already be with the user: the wording never says "not sent" for it
-        // and asks for a check before any resend.
-        const one = count === 1;
-        const title = uncertain ? `${one ? 'A reply' : `${count} replies`} to ${where} may not have been delivered`
-          : `${one ? 'A reply' : `${count} replies`} to ${where} ${one ? 'was' : 'were'} not sent`;
-        const ask = uncertain ? ` At least one may already have arrived, so check the conversation first; if a reply is missing, tell me and I will send it.`
-          : ` If ${one ? 'it' : 'they'} should still go out, tell me and I will send ${one ? 'it' : 'them'}.`;
-        await telegram.upsertAttentionItem({ id: `telegram-origin-retired:${key}`, category: 'telegram-origin', priority: 'NORMAL', sourceContext: 'telegram-origin-retired',
-          title,
-          summary: `${one ? 'A reply' : 'Replies'} to ${where} ${one ? 'was' : 'were'} held back: ${why}. The session that wrote ${one ? 'it' : 'them'} is no longer running.${ask}`,
-          description: `Operation ids: ${[...ids].join(', ')}.`,
-          contextTopicIds: Number.isSafeInteger(Number(input.topicId)) ? [Number(input.topicId)] : undefined });
-        retiredTopicIds.set(key, { ids, uncertain, causes });
+        const id = `telegram-origin-retired:${input.topicId ?? 'none'}`;
+        // An open entry goes on, with its "may be missing"; a closed one (DONE / WONT_DO) was handled and starts afresh.
+        const before = telegram.getAttentionItem(id);
+        const open = !!before && before.status !== 'DONE' && before.status !== 'WONT_DO';
+        const { retirementItem } = await import('../messaging/telegram-origin/SessionDeliveryNotice.js');
+        await telegram.upsertAttentionItem({ id, category: 'telegram-origin', priority: 'NORMAL', sourceContext: 'telegram-origin-retired',
+          ...retirementItem({ conversation: topicNameFor(input.topicId), more: open || input.count > 1, writtenAt: input.writtenAt, timeZone: (config as { timezone?: string }).timezone,
+            uncertain: input.uncertain || open && /may (be missing|not have been delivered)/.test(before.title) }),
+          contextTopicIds: Number.isSafeInteger(Number(input.topicId)) ? [Number(input.topicId)] : undefined }, { recordOnly: true });
+      };
+      telegramOriginBoot.runtime.options.clearRetirementItem = topicId => {
+        const id = `telegram-origin-retired:${topicId ?? 'none'}`;
+        if (telegram?.getAttentionItem(id)) telegram.clearAttentionCondition({ id }, 'A newer reply arrived in the same conversation.', { reconcile: true });
       };
       const retireRuntime = telegramOriginBoot.runtime;
       retireRuntime.options.onRetired ??= async () => { await retireRuntime.refreshHeldForward({ force: true }); };
