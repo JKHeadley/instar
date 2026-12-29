@@ -266,13 +266,13 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     try { const r0 = union(); if (r0.complete) _pmOutageSeed = latestOutageSnapshot(r0.entries); } catch { /* @silent-fallback-ok: no readable outage state ⇒ start with none open; self-judging stays locked, the safe side */ }
     const _pmWaitCheck = waitCheck;
     // Bound once the capture runtime exists (below): a released node re-assesses its project at once (§4.3).
-    let _pmReassess: ((k: string) => void) | null = null;
+    let _pmReassess: ((k: string, ids: string[]) => void) | null = null;
     // S11 §8: the purpose review's tree check suspends done judgments on mismatched nodes (dispatch mode only); bound
     // once the S11 runtime exists (below).
     let _pmPurposeSuspended: ((k: string) => ReadonlySet<string>) | null = null;
     const judge = new MomentumJudgeService({
       purposeSuspended: (k) => _pmPurposeSuspended?.(k) ?? new Set<string>(),
-      onNodeReleased: (k) => _pmReassess?.(k),
+      onNodeReleased: (k, ids) => _pmReassess?.(k, ids),
       metricDefinition: metricCheckReader.definition,
       metricEvidence: (n) => { const r = metricCheckReader.read(n); return r.ok && r.state === 'reached' ? r.fingerprint : null; },
       enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
@@ -467,7 +467,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       bindTickOne: (f: (k: string) => Promise<unknown>) => { _s10TickOne = f; },
     } } : {}),
   });
-  _pmReassess = (k) => { void cap.capture.released(k).catch(() => { /* @silent-fallback-ok: the scheduled assessment still runs */ }); };
+  _pmReassess = (k, ids) => { void cap.capture.released(k, ids).catch(() => { /* @silent-fallback-ok: the scheduled assessment still runs */ }); };
   // Daily priority suggestions (§2, §2a): one judge-lane call a day on the lease holder, one owner card, verdicts read back.
   const { MomentumPrioritySuggestionService } = await import('../core/MomentumPrioritySuggestionService.js');
   const { priorityCardOps } = await import('./momentumPriorityCard.js');
