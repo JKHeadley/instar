@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-first-fetch-chats-projects",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T11:06:23.097Z",
+  "artifactPath": "upgrades/side-effects/group-first-fetch-chats-projects.md",
+  "artifactSha256": "44f224ac25659a0b005606ef19b53d207a505c3e15b7e1eb5abfdaf8c3860b43",
+  "coveredFiles": [
+    "dashboard/docs/doc-page.js",
+    "src/documents/backup.ts",
+    "src/documents/rows.ts",
+    "src/documents/store.ts",
+    "src/documents/sync.ts",
+    "src/server/AgentServer.ts",
+    "src/server/appCreationHierarchy.ts",
+    "src/server/documentPageRoutes.ts",
+    "src/server/machineRoutes.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "tests/e2e/mobile-native-conversations-alive.test.ts",
+    "tests/e2e/team-switches-two-machines.test.ts",
+    "tests/integration/app-creation-hierarchy.test.ts",
+    "tests/integration/documents-page.test.ts",
+    "tests/unit/chief-of-staff-surfaces-wiring.test.ts",
+    "tests/unit/documents-backup.test.ts",
+    "tests/unit/documents-store.test.ts",
+    "tests/unit/documents-sync.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "More rows of a list name their project, and pauses in an existing exchange.",
+  "eli16Path": "upgrades/side-effects/first-fetch-chats-projects.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-first-fetch-chats-projects.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7673e3bc3b5b06fcf3a634c0eb8d2ec1baa67bb9021087dcf0f5730328f8ce2b",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-29T11:06:24.147Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

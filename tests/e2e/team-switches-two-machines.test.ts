@@ -22,6 +22,7 @@ import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { boundAgentServerBase } from '../helpers/boundAgentServerBase.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import { buildSyncPage } from '../../src/documents/sync.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { permissionPresenceMessage } from '../../src/server/mobilePermissionsRoutes.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
@@ -199,4 +200,37 @@ describe('team settings turn on for the whole agent', () => {
     expect(filesById.get(b.identity.machineId)).toMatchObject({ result: 'applied' });
     expect(JSON.parse(fs.readFileSync(cfgPathB, 'utf8')).mobilePairing.native.media.enabled).toBe(true);
   }, 30_000);
+});
+
+describe('documents reach the other machine', () => {
+  it('one server fetches the other one\'s documents with their text, and a sent page is answered when it is stored', async () => {
+    const a = machine('one', 'awake');
+    const b = machine('two', 'standby');
+    a.mgr.registerMachine(b.identity as never, 'standby'); a.mgr.storeRemoteIdentity(b.identity as never);
+    b.mgr.registerMachine(a.identity as never, 'awake'); b.mgr.storeRemoteIdentity(a.identity as never);
+    const A = await serve(a, () => []);
+    const toA = { machineId: a.identity.machineId, url: A.base, kind: 'lan' as const };
+    const B = await serve(b, () => [toA]);
+    type Store = Parameters<typeof buildSyncPage>[0];
+    const inside = (x: typeof A) => x.server as unknown as { documentPuller: { tick(): Promise<void>; health(): object }; openDocuments(dir: string): { store: Store }; signedPoolPeerCall: (o: unknown, self: string, peer: typeof toA, route: string, body: unknown) => Promise<Response> };
+    const make = async (n: number) => {
+      const r = await request(A.app).post('/docs').set('Authorization', 'Bearer two-token').set('X-Instar-AgentId', 'team-sw').send({ title: `Text ${n}`, markdown: `# Text ${n}\n`, primary: 'telegram:7' });
+      expect(r.status).toBe(201);
+      return r.body.id as string;
+    };
+    // Who may read it here is decided by the team records, which this machine does not have; so the stored text is read.
+    const stored = (id: string) => { const { store } = inside(B).openDocuments(b.stateDir); return store.allRowsOf(id).flatMap((r) => (r.eventKind === 'version-chunk' ? [store.getBlob(id, r.payloadHash)?.text] : [])); };
+
+    const first = await make(1);
+    await inside(B).documentPuller.tick();
+    expect(inside(B).documentPuller.health()).toEqual({});
+    expect(stored(first)).toEqual(['# Text 1\n']);
+
+    const second = await make(2);
+    const toB = { machineId: b.identity.machineId, url: B.base, kind: 'lan' as const };
+    const answer = await inside(A).signedPoolPeerCall({ coordinator: { managers: { identityManager: a.mgr } } }, a.identity.machineId, toB, '/api/documents/push', buildSyncPage(inside(A).openDocuments(a.stateDir).store, {}));
+    expect(answer.status).toBe(200);
+    expect((await answer.json() as { applied: number }).applied).toBeGreaterThan(0);
+    expect(stored(second)).toEqual(['# Text 2\n']);
+  });
 });

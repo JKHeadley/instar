@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -22,7 +23,7 @@ const HOST = 'hierarchy.example.dev';
 const cleanups: Array<() => void> = [];
 beforeAll(() => { ProcessIntegrity.reset(); ProcessIntegrity.initialize('1.3.1976', null); });
 afterAll(() => { for (const fn of cleanups.splice(0)) fn(); ProcessIntegrity.reset(); });
-function setup(telegramAgentWork?: () => ((id: number, at: string | null) => boolean | 'human' | 'partial-agent') | null, human = false, leader = true) {
+function setup(telegramAgentWork?: () => ((id: number, at: string | null) => boolean | 'human' | 'partial-agent') | null, human = false, leader = true, more: Record<string, unknown> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'creation-http-'));
   const config = { projectName: 'hierarchy', projectDir: dir, stateDir: dir, port: 0, authToken: 'token', developmentAgent: true, sessions: {}, scheduler: {}, mobilePairing: { multiRoute: { enabled: false } }, threadline: { ownerName: 'Owner' } };
   const registry = new ConversationRegistry({ stateDir: dir, machineId: () => 'm1', isRecordingEnabled: () => true });
@@ -47,7 +48,7 @@ function setup(telegramAgentWork?: () => ((id: number, at: string | null) => boo
   app.use(authMiddleware(() => 'token', 'hierarchy', undefined, deviceAuthenticator(pairing)));
   app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, listPins: new ConversationListPinStore({ stateDir: dir }), machineId: () => 'm1', creationHierarchySource: sourceReads, creationHierarchyProjection: projection, creationAuthorizationVersion: () => 'auth1', telegramAgentWork,
     telegramLeader: () => leader, telegramHuman: () => human,
-    telegramHumanHistory: { has: () => false, remember: () => {} }, telegramTopics: () => [{ topicId: 7, topicName: 'Project', lastActivity: telegramAgentWork ? '2026-12-28T12:00:00.000Z' : null, lastPreview: null }] }));
+    telegramHumanHistory: { has: () => false, remember: () => {} }, telegramTopics: () => [{ topicId: 7, topicName: 'Project', lastActivity: telegramAgentWork ? '2026-12-28T12:00:00.000Z' : null, lastPreview: null }], ...more }));
   const owner = makeDevice();
   const pending = pairing.devices.createPending({ deviceName: 'Owner device', publicKey: owner.publicKey, host: HOST, label: null });
   if (!pending.ok) throw new Error('setup failed');
@@ -259,4 +260,122 @@ it('projects confirmed membership through readable ancestry independently of gra
   const partial = await e.sign('GET', '/mobile/conversations');
   expect(partial.status).toBe(200);
   expect(partial.body.conversations.every((row: { projectConversationKey?: string }) => row.projectConversationKey === undefined)).toBe(true);
+});
+
+/** Topics with the parent each one has in the tree record, and the project records of the Work page. */
+function recordedList(parents: Record<number, number | string | null>, records: { keys: number[]; partOf?: Array<[number, number]> } | null,
+  kinds: Record<number, string> = {}, more: Record<string, unknown> = {}) {
+  const ids = Object.keys(parents).map(Number);
+  const key = (at: number | string | null) => (typeof at === 'number' ? `telegram:${at}` : at);
+  const tree = new Map(ids.map((id) => [`telegram:${id}`, key(parents[id])]));
+  const recordedProjects = vi.fn(() => records && { keys: new Set(records.keys.map((id) => `telegram:${id}`)),
+    partOf: new Map((records.partOf ?? []).map(([from, to]) => [`telegram:${from}`, `telegram:${to}`])) });
+  const e = setup(undefined, false, true, {
+    telegramTopics: () => ids.map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}`, lastActivity: null, lastPreview: null })),
+    chiefOfStaff: () => ({ pinnedKey: null, parents: tree, importKinds: new Map(Object.entries(kinds).map(([id, kind]) => [`telegram:${id}`, kind])) }),
+    recordedProjects, ...more });
+  const app = e.source().resolveRef;
+  e.setSource({ ...e.source(), version: 'recorded', parents: tree, resolveRef: (raw) => (tree.has(raw) ? raw : app(raw)) });
+  const rows = async () => {
+    const reply = await e.sign('GET', '/mobile/conversations?limit=200');
+    expect(reply.status).toBe(200);
+    return new Map((reply.body.conversations as Array<Record<string, unknown> & { id: number }>).map((row) => [row.id, row]));
+  };
+  return { e, tree, recordedProjects, rows };
+}
+
+it('a topic stands under the project the Work page records, also without a confirmed one', async () => {
+  // 7 is a project with chat 8, and 9 below 8. 20 is a project inside 7, with chat 21. 30 goes on under 7, with chat 31. 40 is loose.
+  const { e, rows, recordedProjects } = recordedList({ 7: null, 8: 7, 9: 8, 20: 7, 21: 20, 30: null, 31: 30, 40: null }, { keys: [7, 20, 30], partOf: [[30, 7]] });
+  const projects = async () => Object.fromEntries([...(await rows())].map(([id, row]) => [id, row.projectConversationKey]));
+  expect(await projects()).toEqual({ 7: 'telegram:7', 8: 'telegram:7', 9: 'telegram:7', 20: 'telegram:20', 21: 'telegram:20', 30: 'telegram:7', 31: 'telegram:7', 40: undefined });
+  expect(recordedProjects).toHaveBeenCalledTimes(1);
+  // A recorded project keeps its chats inside a confirmed one too.
+  e.setSource({ ...e.source(), confirmedProjects: new Set(['telegram:7']) });
+  expect(await projects()).toMatchObject({ 8: 'telegram:7', 20: 'telegram:20', 21: 'telegram:20', 31: 'telegram:7' });
+  // A confirmed project keeps its own chats, whatever the records say.
+  e.setSource({ ...e.source(), confirmedProjects: new Set(['telegram:20', 'telegram:30']) });
+  expect(await projects()).toMatchObject({ 8: 'telegram:7', 20: 'telegram:20', 21: 'telegram:20', 30: 'telegram:30', 31: 'telegram:30' });
+  // Records that cannot be read leave the confirmed projects alone.
+  recordedProjects.mockReturnValue(null);
+  expect(await projects()).toMatchObject({ 7: undefined, 8: undefined, 20: 'telegram:20', 21: 'telegram:20' });
+  recordedProjects.mockImplementation(() => { throw new Error('unreadable'); });
+  expect(await projects()).toMatchObject({ 8: undefined, 21: 'telegram:20' });
+});
+
+it('a chat that only another computer lists stands under its project too', async () => {
+  const other = http.createServer((_req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ownerProjectionVersion: 1, listCoverageComplete: true, nextCursor: null,
+      conversations: [90, 91, 92].map((id) => ({ id, platform: 'telegram', title: null, lastActivity: null, lastPreview: null, projectConversationKey: 'telegram:92' })) }));
+  });
+  await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+  cleanups.push(() => { other.close(); });
+  const { e, tree } = recordedList({ 7: null }, { keys: [7] }, {}, { pool: { config: { authToken: 'token' },
+    resolvePeerUrls: () => [{ machineId: 'm2', url: `http://127.0.0.1:${(other.address() as { port: number }).port}`, kind: 'lan' }] } });
+  const known = e.source().resolveRef;
+  e.setSource({ ...e.source(), version: 'elsewhere', resolveRef: (raw) => (/^telegram:9/.test(raw) ? null : known(raw)) });
+  tree.set('telegram:90', 'telegram:7').set('telegram:91', 'telegram:93').set('telegram:93', 'telegram:7'); // 93 is listed nowhere
+  const { body } = await e.sign('GET', '/mobile/conversations?limit=200&scope=pool');
+  expect(Object.fromEntries(body.conversations.map((row: { id: number; projectConversationKey?: string }) => [row.id, row.projectConversationKey])))
+    .toEqual({ 7: 'telegram:7', 90: 'telegram:7', 91: undefined, 92: undefined });
+});
+
+it('names no parent the reader may not see, and gives a project to nobody but the owner', async () => {
+  const { e, tree, rows } = recordedList({ 7: null, 8: 7, 9: null }, { keys: [7] });
+  const hidden = e.add();
+  tree.set('telegram:9', `app:${hidden}`);
+  expect((await rows()).get(9)).toMatchObject({ parentConversationKey: `app:${hidden}` });
+  e.svc.store.hiddenConversationKeys = () => new Set([hidden]);
+  const seen = await rows();
+  expect(seen.get(9)).toBeDefined();
+  expect(seen.get(9)).not.toHaveProperty('parentConversationKey');
+  expect(JSON.stringify([...seen.values()])).not.toContain(hidden);
+  expect(seen.get(8)).toMatchObject({ parentConversationKey: 'telegram:7', projectConversationKey: 'telegram:7' });
+  e.pairing.devices.setPerson(e.ownerId, { role: 'msp', userId: 'member' });
+  const member = await e.sign('GET', '/mobile/conversations?limit=200');
+  expect(member.status).toBe(200);
+  expect(JSON.stringify(member.body)).not.toMatch(/projectConversationKey|parentConversationKey|importKind/);
+});
+
+it('marks a placed helper chat only with the proof that no person wrote in it, also on a pinned row', async () => {
+  // 7 is a project with chat 8. The set of chats with a person's message is empty throughout: only the proof counts.
+  const at = '2026-12-28T12:00:00.000Z';
+  const proof: Record<number, boolean | 'human' | 'partial-agent'> = { 7: true, 8: true, 11: true, 12: true, 13: true };
+  const { e } = recordedList({ 7: null, 8: 7, 11: null, 12: null, 13: null }, { keys: [7] },
+    { 7: 'old', 8: 'helper', 11: 'handoff', 12: 'old', 13: 'secret' }, { telegramHuman: () => false, telegramAgentWork: () => (id: number) => proof[id],
+      telegramTopics: () => Object.keys(proof).map((id) => ({ topicId: Number(id), topicName: `Invented topic ${id}`, lastActivity: at, lastPreview: null })) });
+  expect((await e.sign('POST', '/mobile/conversations/pins', { ref: 'telegram:12', pinned: true })).status).toBe(200);
+  const kinds = async () => {
+    const { body } = await e.sign('GET', '/mobile/conversations?limit=200');
+    const rows = body.conversations as Array<{ id: number; importKind?: string; agentWorkOnly?: true }>;
+    expect(rows.filter((row) => row.importKind && !row.agentWorkOnly)).toEqual([]);
+    return { ...Object.fromEntries(rows.map((row) => [row.id, row.importKind])), pin: body.pinnedRows.map((row: { importKind?: string }) => row.importKind ?? null) };
+  };
+  expect(await kinds()).toMatchObject({ 7: undefined, 8: undefined, 11: 'handoff', 12: 'old', 13: undefined });
+  for (const unproven of ['human', 'partial-agent', false] as const) {
+    proof[12] = unproven;
+    expect(await kinds()).toMatchObject({ 11: 'handoff', 12: undefined, pin: [null] });
+  }
+});
+
+it('a forwarded read for another reader carries nothing that is for the owner only', async () => {
+  const at = '2026-12-28T12:00:00.000Z';
+  const { e } = recordedList({ 7: null, 8: 7, 11: null }, { keys: [7] }, { 11: 'old' }, {
+    telegramAgentWork: () => () => true, attentionTopics: () => ({ current: 11, earlier: [{ topicId: 8, evidence: 'invented' }] }),
+    chiefOfStaff: () => ({ pinnedKey: 'telegram:7', parents: new Map([['telegram:7', null], ['telegram:8', 'telegram:7'], ['telegram:11', null]]), importKinds: new Map([['telegram:11', 'old']]) }),
+    telegramTopics: () => [7, 8, 11].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}`, lastActivity: at, lastPreview: null })) });
+  const child = e.add(sessionContext('telegram:7'));
+  const fields = /projectConversationKey|parentConversationKey|importKind|agentWork|creationSource|hierarchyState|"pinned"|"attention"/;
+  for (const reader of ['msp:m1:member', 'team:member']) {
+    const other = await e.bearer(`/mobile/conversations?reader=${encodeURIComponent(reader)}`);
+    expect(other.status).toBe(200);
+    expect(other.body.conversations.map((row: { id: unknown }) => row.id)).toEqual(expect.arrayContaining([7, 8, 11, child]));
+    expect(JSON.stringify(other.body)).not.toMatch(fields);
+  }
+  for (const query of ['', '?reader=owner']) {
+    const own = await e.bearer(`/mobile/conversations${query}`);
+    expect(own.body.conversations.find((row: { id: unknown }) => row.id === 8)).toMatchObject({ parentConversationKey: 'telegram:7', projectConversationKey: 'telegram:7' });
+    expect(own.body).toMatchObject({ pinned: { id: 7 }, attention: { current: 'telegram:11' } });
+  }
 });

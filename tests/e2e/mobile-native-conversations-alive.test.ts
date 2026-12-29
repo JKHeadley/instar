@@ -37,7 +37,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-conversations-alive.test.ts' });
 });
 
-async function boot(developmentAgent: boolean, telegram?: object) {
+async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'native-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -62,12 +62,43 @@ async function boot(developmentAgent: boolean, telegram?: object) {
   };
   sessionManager.injectMessage = () => true;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, workBoard: () => null });
+  const tracker = new InitiativeTracker(stateDir);
+  const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never });
   servers.push(server);
-  return { server, stateDir, spawned };
+  return { server, stateDir, spawned, tracker };
 }
 
 describe('native app conversations — production wiring', () => {
+  it('a chat under a recorded project says so in the list, paused projects too, and a closed project does not', async () => {
+    const topics = [201, 202, 203, 204, 205, 206].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}` }));
+    const last = { timestamp: '2026-12-28T12:00:00.000Z', text: 'Invented line', fromUser: false };
+    const telegram = { on: () => undefined, getAllTopicMappings: () => topics, getTopicHistory: () => [], latestTopicEntries: () => new Map(topics.map(({ topicId }) => [topicId, last])),
+      humanTopicHistory: { has: () => false, remember: () => undefined }, topicHasHuman: () => false, topicWorkEvidence: (id: number) => id === 206 };
+    const nodes = new Map<string, object>([
+      ['telegram:202', { conversationKey: 'telegram:202', parentConversationKey: 'telegram:201' }],
+      ['telegram:204', { conversationKey: 'telegram:204', parentConversationKey: 'telegram:203' }],
+      ['telegram:206', { conversationKey: 'telegram:206', parentConversationKey: null, importKind: 'test' }],
+    ]);
+    const parents = new Map([...nodes].map(([key, node]) => [key, (node as { parentConversationKey: string | null }).parentConversationKey]));
+    const closed = new Map<string, number>();
+    const { server, tracker } = await boot(true, telegram, {
+      tree: () => nodes, creationPlacementSnapshot: () => ({ version: 'v1', complete: true, parents, confirmedProjects: new Set() }),
+      closedProjects: () => closed, closedProjectTimes: () => closed,
+    });
+    for (const id of [201, 203, 205]) {
+      await tracker.create({ id: `invented-${id}`, title: `Invented project ${id}`, kind: 'project', description: 'Invented', phases: [{ id: 'first', name: 'First' }], telegramTopicId: String(id) });
+    }
+    await tracker.update('invented-203', { status: 'paused' });
+    const read = async () => {
+      const list = await request(server.getApp()).get('/mobile/conversations').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+      expect(list.status).toBe(200);
+      return Object.fromEntries(list.body.conversations.map((row: { id: number; projectConversationKey?: string; importKind?: string }) => [row.id, row.importKind ?? row.projectConversationKey]));
+    };
+    expect(await read()).toEqual({ 201: 'telegram:201', 202: 'telegram:201', 203: 'telegram:203', 204: 'telegram:203', 205: 'telegram:205', 206: 'test' });
+    closed.set('telegram:205', Date.now() + 60_000);
+    expect(await read()).toMatchObject({ 202: 'telegram:201', 205: undefined });
+  });
+
   it('keeps the original app conversation reachable when an owner joins a worker after an index rebuild', async () => {
     const { server } = await boot(true);
     const store = server.appConversations!.store;
