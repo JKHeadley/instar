@@ -90,7 +90,9 @@ describe('stale-process login expired — production builder with the real runne
   });
 
   it('an account with its own token: the level is read under the spawn cap, and a dead stored sign-in stays dead', async () => {
-    expect(SERVER).toContain('setupTokenReader: buildSetupTokenReader({');
+    expect(SERVER).toContain('const setupTokenReader = buildSetupTokenReader({');
+    expect(SERVER).toContain('sessionManager.setAccountTokenSource((accountId) => setupTokenReader.forSession(accountId));');
+    expect(SERVER).toContain("rec?.credentialSource === 'account-token' ? rec.subscriptionAccountId ?? null : null");
     const bin = path.join(dir, 'claude');
     fs.writeFileSync(bin, `#!/bin/sh\nhead -1 "${path.join(ROOT, 'tests', 'fixtures', 'setup-token-level', 'events.jsonl')}"\necho '{"type":"result","is_error":false,"result":"OK"}'\n`);
     fs.chmodSync(bin, 0o755);
@@ -130,7 +132,7 @@ describe('stale-process login expired — production builder with the real runne
       pool, tokenResolver: () => 'made-up-stored', refresher: async () => ({ ok: false, reason: 'no-refresh-token' }),
       fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ seven_day: { utilization: 41, resets_at: '2030-01-01T09:00:00Z' } }) }),
       logger: { log: () => {}, warn: () => {} },
-      setupTokenReader: (id) => { asked.push(id); if (id === 'garden') throw new Error('made-up fault'); return new Promise(() => {}); },
+      setupTokenReader: Object.assign((id: string) => { asked.push(id); if (id === 'garden') throw new Error('made-up fault'); return new Promise<null>(() => {}); }, { forSession: () => null }),
     });
     expect(await poller.pollAll()).toEqual({ polled: 2, failed: 0 });
     for (const id of ['garden', 'pond']) expect(pool.get(id)?.lastQuota?.sevenDay?.utilizationPct).toBe(41);

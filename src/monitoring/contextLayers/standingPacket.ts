@@ -777,8 +777,18 @@ function writeAtomic(file: string, body: string | Buffer): void {
   fs.renameSync(tmp, file);
 }
 
+const recoverySweeps = new Map<string, number>();
+const RECOVERY_SWEEP_MS = 60 * 60_000;
+
 /** Drop saved files older than 7 days (the RF rule for `_recovery/`). */
 function pruneRecovery(dir: string, now: number): void {
+  const key = path.resolve(dir);
+  const last = recoverySweeps.get(key);
+  if (last !== undefined && now >= last && now - last < RECOVERY_SWEEP_MS) return;
+  for (const [root, at] of recoverySweeps) {
+    if (now - at >= RECOVERY_SWEEP_MS) recoverySweeps.delete(root);
+  }
+  recoverySweeps.set(key, now);
   let names: string[] = [];
   try { names = fs.readdirSync(dir); } catch { return; /* @silent-fallback-ok — nothing to prune */ }
   for (const f of names) {

@@ -274,6 +274,19 @@ export function createMobileMediaRouter(deps: MobileMediaRouteDeps): Router {
     }
     const attachment: AppAttachment | undefined = svc!.store.getMediaAttachments(refKey, att.messageId)?.[att.idx];
     const mediaType = attachment?.mediaType ?? 'application/octet-stream';
+    // A small copy for the list of messages. No header `X-Instar-Media-Variant` means: this is the picture itself.
+    const small = req.query.preview === '1' && !hop ? await media.previews.of(sha, blob, mediaType, !media.belowDiskFloor()) : null;
+    if (small) {
+      // Making it takes a moment, so what this reader may see is asked once more.
+      if (res.destroyed) return;
+      if ((appKey && !svc!.liveConversation(appKey)) || !deviceMayUse(deps.pairing, req, appKey ?? key)
+        || !deps.pairing.mayReadMessageId(devicePersonOf(req), refKey, att.messageId) || media.locateBlob(sha) === null) { notFound(); return; }
+      setMobileMediaResponseHeaders(res, 'image/jpeg', attachment?.filename ?? 'file', false);
+      res.setHeader('X-Instar-Media-Variant', 'preview');
+      res.setHeader('X-Instar-Media-Sha256', crypto.createHash('sha256').update(small).digest('hex'));
+      res.end(small);
+      return;
+    }
     let handle: fs.promises.FileHandle;
     try {
       const st = fs.lstatSync(blob);

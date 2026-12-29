@@ -71,8 +71,16 @@ describe('every claude launch gets the configured key or says why not', () => {
 
   it('all four session lanes in SessionManager carry the key', () => {
     const source = stripComments(fs.readFileSync(path.join(ROOT, 'src/core/SessionManager.ts'), 'utf-8'));
-    const direct = source.match(/CLAUDE_CODE_OAUTH_TOKEN=\$\{this\.config\.anthropicApiKey\}/g) ?? [];
-    expect(direct).toHaveLength(3);
+    // One helper decides the sign-in and knows the key; every tmux launch passes on what it returned.
+    const helper = source.match(/private claudeSignIn\([\s\S]*?\n  \}\n/)?.[0] ?? '';
+    expect(helper).toContain("const key = this.config.anthropicApiKey ?? ''");
+    expect(helper).toContain('`CLAUDE_CODE_OAUTH_TOKEN=${key}`');
+    expect(helper).toContain('`ANTHROPIC_API_KEY=${key}`');
+    expect(source).toMatch(/const headlessSignIn = [^;]*this\.claudeSignIn\([^;]*;\s*const anthropicEnvFlags: string\[\] = headlessSignIn\?\.env \?\? \[\];/);
+    expect(source).toMatch(/const \{ env: anthropicEnvFlags, source: \w+ \} =\s*this\.claudeSignIn\(/);
+    expect(source).toMatch(/const interactiveSignIn = this\.claudeSignIn\(/);
+    const launches = source.split("'new-session'").slice(1).map((launch) => /\.\.\.(anthropicEnvFlags|interactiveSignIn\.env),/.exec(launch)?.[1] ?? 'none');
+    expect(launches).toEqual(['anthropicEnvFlags', 'anthropicEnvFlags', 'interactiveSignIn.env', 'none']); // the last one is the triage lane below
     expect(source).toContain('claudeAuthExecPrefix(triageAuthFile)');
   });
 

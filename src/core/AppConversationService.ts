@@ -114,6 +114,8 @@ export interface AppConversationServiceDeps {
   attachmentBrowseEnabled?: () => boolean;
   /** Free and total disk for the media store's floor. Absent reads the real disk; tests pass one so they do not depend on the machine. */
   mediaDiskSpace?: () => { free: number; total: number } | null;
+  /** The program that makes small copies of pictures (tests); absent: this machine's own. */
+  mediaPreviewTool?: string | null;
   /** One notice per condition (absent ⇒ degradation reports only). */
   raiseAttention?: (item: { conditionKey: string; title: string; body: string }) => void;
   clearAttention?: (conditionKey: string) => void;
@@ -298,6 +300,7 @@ export class AppConversationService {
       stateDir: deps.stateDir, store: this.store, now: this.now,
       maxStoreBytes: () => deps.mediaMaxStoreBytes?.() ?? DEFAULT_MAX_STORE_BYTES,
       ...(deps.mediaDiskSpace ? { diskSpace: deps.mediaDiskSpace } : {}),
+      ...(deps.mediaPreviewTool !== undefined ? { previewTool: deps.mediaPreviewTool } : {}),
       reportDegradation: (what, detail) => deps.reportDegradation?.(what, detail),
       onRefused: (error) => this.onMediaRefused(error),
       machineName: () => deps.machineName?.() ?? '',
