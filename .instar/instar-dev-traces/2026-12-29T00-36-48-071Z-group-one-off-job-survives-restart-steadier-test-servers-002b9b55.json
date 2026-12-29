@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-one-off-job-survives-restart-steadier-test-servers",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T00:36:48.071Z",
+  "artifactPath": "upgrades/side-effects/group-one-off-job-survives-restart-steadier-test-servers.md",
+  "artifactSha256": "a2c30898edac10eba1312d1aa3981c9adfa710d8dddc2b4da18870c7d12b6217",
+  "coveredFiles": [
+    "src/scheduler/JobScheduler.ts",
+    "tests/helpers/orderedPeerHarness.ts",
+    "tests/helpers/pairCreditHarness.ts",
+    "tests/unit/job-scheduler-never-run-future-job.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more kind of job in a look that exists, and one setting in two test harnesses.",
+  "eli16Path": "upgrades/side-effects/one-off-job-survives-restart-steadier-test-servers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-off-job-survives-restart-steadier-test-servers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "382df808d338b35e14603b360ea79b6708b2b9ebbc787ef291f57d2ef865eabb",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T00:36:48.618Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

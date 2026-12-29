@@ -39,7 +39,8 @@ type PairFixture = {
  * Replace GitHub, repository predictions, machine readings and process creation. */
 export async function withPairFixture(mode: 'on' | 'off' | 'paused', check: (f: PairFixture) => Promise<void>) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pair-credit-')));
-  const server = http.createServer();
+  // A stall over five seconds would close the idle connection, and the next status reading would be lost.
+  const server = http.createServer({ keepAliveTimeout: 0 });
   const services: LocalVerifyService[] = [];
   const offers: PeerRunRequest[] = [];
   const armedBeforeSend: string[] = [];

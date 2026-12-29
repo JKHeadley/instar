@@ -170,4 +170,34 @@ describe('startup missed-job sweep — never-run jobs', () => {
     const triggered = await startAndSettle();
     expect(triggered.some((t) => t.startsWith('january-overdue:'))).toBe(true);
   });
+
+  // An appointment with one date: 09:45 on 28 December, looked at after a start at 10:03.
+  it.each([
+    { what: 'its time passed without a run', state: { firstSeenAt: '2026-12-27T20:00:00Z' }, now: '2026-12-28T18:03:00Z', fires: true },
+    { what: 'an earlier trial run does not count for it', state: { firstSeenAt: '2026-12-27T20:00:00Z', lastRun: '2026-12-27T21:00:00Z' }, now: '2026-12-28T18:03:00Z', fires: true },
+    { what: 'it ran at its time', state: { firstSeenAt: '2026-12-27T20:00:00Z', lastRun: '2026-12-28T17:45:02Z' }, now: '2026-12-28T18:03:00Z', fires: false },
+    { what: 'its time is still ahead', state: { firstSeenAt: '2026-12-27T20:00:00Z' }, now: '2026-12-28T17:40:00Z', fires: false },
+    { what: 'it was entered after its time', state: { firstSeenAt: '2026-12-28T17:50:00Z' }, now: '2026-12-28T18:03:00Z', fires: false },
+    { what: 'the computer was off for days', state: { firstSeenAt: '2026-12-27T20:00:00Z' }, now: '2026-12-31T18:00:00Z', fires: true },
+  ])('an appointment with one date: $what -> fires after the start: $fires', async ({ state, now, fires }) => {
+    setClock(now);
+    jobsFile = writeJobsFile('one-date', '2026-12-28T17:45:00Z');
+    project.state.saveJobState({ slug: 'one-date', consecutiveFailures: 0, ...state } as any);
+    expect(await startAndSettle()).toEqual(fires ? ['one-date:missed'] : []);
+  });
+
+  it.each([
+    ['2026-12-28T17:45:00Z', 'You are 18 minutes late; look first whether this has already been done or is no longer right.'],
+    ['2026-12-28T18:02:00Z', null],
+    ['*/5 * * * *', null],
+  ])('a job for %s that starts at 18:03 begins with: %s', async (schedule, sentence) => {
+    setClock('2026-12-28T18:03:00Z');
+    jobsFile = writeJobsFile('late-text', schedule);
+    scheduler = new JobScheduler(makeConfig(), mockSM as any, project.state, project.stateDir);
+    await scheduler.start();
+    await scheduler.triggerJob('late-text', 'scheduled');
+    const text = () => String((mockSM._lastSpawnArgs as { prompt?: string } | null)?.prompt);
+    await vi.waitFor(() => expect(text()).toContain('noop'));
+    expect(/^You are \d+ minutes late;[^\n]*/.exec(text())?.[0] ?? null).toBe(sentence);
+  });
 });
