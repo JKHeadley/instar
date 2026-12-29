@@ -653,6 +653,8 @@ class ChatsPage {
     this.inboxOpen.clear();
     this.settleNotice = null;
     this.settledQuery = '';
+    this.agentWorkQuery = '';
+    this.agentWorkOpen = false;
     this.listRequest = null;
     this.listError = null;
     this.listHasLoaded = false;
@@ -946,6 +948,7 @@ class ChatsPage {
     if (background && this.listView === 'inbox' && !this.listFeatureOff &&
         ((this.listEl.contains(active) && active.matches?.('[data-settled-search]')) ||
           this.requestHost?.querySelector('details[open]'))) return;
+    const workSearch = this.listEl.contains(active) && active.matches?.('[data-work-search]') ? active : null;
     const focusedHref = this.listEl.contains(active) && active.matches?.('.chat-row') ? active.getAttribute('href') : null;
     const focusedSection = this.listEl.contains(active) && active.matches?.('.chat-section-toggle') ? active.dataset.section : null;
     const open = this.view ? refString(this.view.ref) : '';
@@ -1219,12 +1222,26 @@ class ChatsPage {
         const unread = work.reduce((sum, row) => sum + (row.unread || 0), 0);
         kids.push(el('button', { class: 'chat-effort-row chat-section-toggle' + (this.agentWorkOpen ? ' expanded' : ''),
           type: 'button', 'data-section': 'agent-work', 'aria-expanded': String(this.agentWorkOpen),
-          onclick: () => { this.agentWorkOpen = !this.agentWorkOpen; this.paintList(); } },
+          onclick: () => { this.agentWorkOpen = !this.agentWorkOpen; this.agentWorkQuery = ''; this.paintList(); } },
           el('span', { class: 'chat-row-main' }, el('span', { class: 'chat-row-title', text: 'Agent work' }),
             el('span', { class: 'chat-row-preview', text: groupCountWords(work.length) })),
           unread && !this.agentWorkOpen ? el('span', { class: 'chat-unread', text: String(unread), 'aria-label': unread + ' unread' }) : null,
           el('span', { class: 'chat-effort-chev', 'aria-hidden': 'true', text: '›' })));
-        if (this.agentWorkOpen) for (const row of work) kids.push(rowEl(row, false));
+        if (this.agentWorkOpen) {
+          const results = el('div', { class: 'chat-group-children' });
+          const fill = () => {
+            const query = (this.agentWorkQuery || '').trim().toLocaleLowerCase();
+            const matches = work.filter(row => row.title.toLocaleLowerCase().includes(query));
+            setKids(results, matches.length ? matches.map(row => rowEl(row, false))
+              : el('p', { role: 'status', text: 'No matching chats in the loaded results.' }));
+          };
+          kids.push(el('input', { type: 'search', class: 'reason-input search-input', 'data-work-search': 'true',
+            'aria-label': 'Search loaded agent chats', placeholder: 'Search loaded agent chats',
+            value: this.agentWorkQuery || '', oninput: e => { this.agentWorkQuery = e.target.value; fill(); } }), results);
+          fill();
+        }
+      } else {
+        this.agentWorkQuery = '';
       }
       setKids(this.listEl, kids);
     }
@@ -1237,6 +1254,11 @@ class ChatsPage {
     this.failedEl.textContent = this.failedEl.hidden ? '' : names.length
       ? `Some chats may be missing. Could not check ${names.join(', ')}.`
       : 'Some chats may be missing. The list could not be checked in full.';
+    if (workSearch) {
+      const search = this.listEl.querySelector('[data-work-search]');
+      search?.focus({ preventScroll: true });
+      search?.setSelectionRange(workSearch.selectionStart, workSearch.selectionEnd);
+    }
     if (focusedSection) {
       const section = this.listEl.querySelector(`.chat-section-toggle[data-section=\"${focusedSection}\"]`);
       if (section) { section.focus({ preventScroll: true }); return; }
