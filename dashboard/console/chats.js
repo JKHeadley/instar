@@ -3049,10 +3049,12 @@ class ChatsPage {
     return box;
   }
 
-  queueMedia(v, a, box, btn) {
+  /** `whole`: the picture itself; a list of messages asks for a small copy of it. */
+  queueMedia(v, a, box, btn, whole = false) {
     if (box.__loading) return;
     box.__loading = true;
-    v.mediaQueue.push({ a, box, btn, started: now() });
+    // A tapped picture goes before the small ones that are still to come.
+    v.mediaQueue.push({ a, box, btn, whole, started: now() });
     this.pumpMedia(v);
   }
   async pumpMedia(v) {
@@ -3063,13 +3065,15 @@ class ChatsPage {
     }
   }
   async fetchMedia(v, job) {
-    const { a, box, btn } = job;
-    const cached = v.media.get(a.sha256);
-    if (cached) { this.showMedia(a, box, btn, cached); return; }
+    const { a, box, btn, whole } = job;
+    const open = () => this.openPicture(v, a);
+    const cached = v.media.get(a.sha256) || (whole ? undefined : v.media.get(`small:${a.sha256}`));
+    if (cached) { this.showMedia(a, box, btn, cached, { open: whole ? null : open }); return; }
+    const ask = a.display === 'image' && !whole ? '&preview=1' : '';
     const ref = mediaRefFor(v.ref, v.slackKey);
     if (!ref) { btn.textContent = 'Not available here'; return; }
     let r;
-    try { r = await this.device.signedFetch('GET', `/mobile/media/${encodeURIComponent(a.sha256)}?ref=${encodeURIComponent(ref)}`, { signal: v.abort.signal }); } catch { box.__loading = false; btn.textContent = 'Retry'; return; }
+    try { r = await this.device.signedFetch('GET', `/mobile/media/${encodeURIComponent(a.sha256)}?ref=${encodeURIComponent(ref)}${ask}`, { signal: v.abort.signal }); } catch { box.__loading = false; btn.textContent = 'Retry'; return; }
     if (!v.live) return;
     if (r.status === 202) {
       const d = await r.json().catch(() => ({}));
@@ -3082,16 +3086,30 @@ class ChatsPage {
     if (r.status === 401) { box.__loading = false; await this.handle401(); return; }
     if (!r.ok) { box.__loading = false; btn.textContent = 'Not available — Retry'; return; }
     // Only the allowlisted types become viewable; the blob's type comes from that list, never the response.
-    const blob = new Blob([await r.arrayBuffer()], { type: blobTypeFor(a.blobType) });
+    const small = ask !== '' && r.headers.get('X-Instar-Media-Variant') === 'preview';
+    const blob = new Blob([await r.arrayBuffer()], { type: small ? 'image/jpeg' : blobTypeFor(a.blobType) });
     if (!v.live) return;
     const url = URL.createObjectURL(blob);
     this.blobUrls.add(url);
-    v.media.set(a.sha256, url);
-    this.showMedia(a, box, btn, url);
+    v.media.set(small ? `small:${a.sha256}` : a.sha256, url);
+    this.showMedia(a, box, btn, url, { open: whole ? null : open });
   }
-  showMedia(a, box, btn, url, { autoSave = true } = {}) {
+  /** The picture itself, in a sheet over the conversation. */
+  openPicture(v, a) {
+    const box = el('div', { class: 'chat-picture' });
+    const btn = el('button', { class: 'btn-quiet chat-file-load', type: 'button', text: 'Loading image…' });
+    const load = () => this.queueMedia(v, a, box, btn, true);
+    btn.addEventListener('click', load);
+    box.append(btn);
+    sheet({ title: a.filename }, box);
+    load();
+  }
+  showMedia(a, box, btn, url, { autoSave = true, open = null } = {}) {
     let node;
-    if (a.display === 'image') node = el('img', { class: 'chat-img', src: url, alt: a.filename });
+    if (a.display === 'image') {
+      node = el('img', { class: 'chat-img', src: url, alt: a.filename });
+      if (open) node = el('button', { class: 'chat-img-open', type: 'button', 'aria-label': `Open ${a.filename}`, onclick: open }, node);
+    }
     else if (a.display === 'video') node = el('video', { class: 'chat-video', src: url, controls: true });
     else if (a.display === 'audio') node = el('audio', { class: 'chat-audio', src: url, controls: true });
     else node = el('a', { class: 'btn-quiet chat-download', href: url, download: a.filename, text: `Save ${a.filename}` });

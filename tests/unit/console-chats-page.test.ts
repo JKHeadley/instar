@@ -246,7 +246,7 @@ async function bootPage(handler: (c: Call) => { status: number; body?: unknown }
     };
     const out = await handler(c) ?? (base[url] !== undefined ? { status: 200, body: base[url] } : { status: 404, body: {} });
     const bytes = out.body instanceof Uint8Array ? out.body : null;
-    const headers = new dom.window.Headers(bytes ? { 'Content-Length': String(bytes.byteLength) } : {});
+    const headers = new dom.window.Headers({ ...(bytes ? { 'Content-Length': String(bytes.byteLength) } : {}), ...(out as { headers?: Record<string, string> }).headers });
     return {
       ok: out.status >= 200 && out.status < 300, status: out.status, headers,
       json: async () => JSON.parse(JSON.stringify(out.body ?? {})),
@@ -1862,6 +1862,88 @@ describe('card source message navigation', () => {
     expect(noteEl()?.hidden).toBe(true);
     page.onQuery(''); // back to the list: no link, nothing to say
     expect(noteEl()?.hidden).toBe(true);
+  });
+
+  it.each([true, false])('a picture in the list is asked for small, and a tap opens the picture itself (server that knows small copies: %s)', async (knows) => {
+    const hash = 'b'.repeat(64);
+    const made: Blob[] = [];
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => { made.push(blob as Blob); return `blob:http://localhost:4040/${made.length}`; });
+    try {
+      const { doc } = await sourcePage(() => ({ status: 200, body: { conversationKey: UUID, nextBefore: null, messages: [
+        { ...message('source-event'), attachments: [{ sha256: hash, filename: 'harbour.png', size: 7_000_000, mediaType: 'image/png', kind: 'photo' }] },
+      ] } }), 'source-event', (c) => {
+        if (!c.url.startsWith(`/mobile/media/${hash}?`)) return undefined;
+        const small = knows && new URL(c.url, 'http://localhost').searchParams.get('preview') === '1';
+        return { status: 200, body: new Uint8Array(small ? [1] : [1, 2, 3]), headers: small ? { 'X-Instar-Media-Variant': 'preview' } : {} };
+      });
+      const asked = () => calls.filter((c) => c.url.startsWith(`/mobile/media/${hash}?`)).map((c) => new URL(c.url, 'http://localhost').searchParams.get('preview'));
+      await vi.waitFor(() => expect(doc.querySelector('.chat-files img.chat-img')).toBeTruthy(), { timeout: 10_000 });
+      expect(asked()).toEqual(['1']);
+      expect(made.map((b) => [b.type, b.size])).toEqual([knows ? ['image/jpeg', 1] : ['image/png', 3]]);
+      const open = doc.querySelector('.chat-files button[aria-label="Open harbour.png"]') as HTMLButtonElement;
+      open.click();
+      await vi.waitFor(() => expect(doc.querySelector('.sheet img.chat-img')).toBeTruthy(), { timeout: 10_000 });
+      expect(doc.querySelector('.sheet-title')?.textContent).toBe('harbour.png');
+      // The picture itself is loaded once at most, also from a server that sends it at once.
+      expect(asked()).toEqual(knows ? ['1', null] : ['1']);
+      expect([made.at(-1)!.type, made.at(-1)!.size]).toEqual(['image/png', 3]);
+      expect(doc.querySelector('.sheet .chat-img-open')).toBeNull();
+    } finally { create.mockRestore(); }
+  });
+
+  it.each(Array.from({ length: 30 }, (_, k) => k))('TRIAL new form %i', async () => {
+    const sign = crypto.subtle.sign.bind(crypto.subtle);
+    const late = vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (...x) => { await new Promise((done) => setTimeout(done, Math.random() * 25)); return (sign as any)(...x); });
+    const names = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:http://localhost:4040/x');
+    const held = new Map<string, () => void>();
+    const asked: string[] = [];
+    try {
+      const { doc } = await sourcePage(() => ({ status: 200, body: { conversationKey: UUID, nextBefore: null, messages: [
+        { ...message('source-event'), attachments: names.map((n) => ({ sha256: n.repeat(64), filename: `${n}.png`, size: 9000, mediaType: 'image/png', kind: 'photo' })) },
+      ] } }), 'source-event', (c) => {
+        const hit = /^\/mobile\/media\/([a-f])\1{63}\?/.exec(c.url);
+        if (!hit) return undefined;
+        const small = new URL(c.url, 'http://localhost').searchParams.get('preview') === '1';
+        asked.push(`${hit[1]}${small ? '' : ' whole'}`);
+        const answer = { status: 200, body: new Uint8Array([1]), headers: small ? { 'X-Instar-Media-Variant': 'preview' } : {} };
+        return hit[1] === 'a' ? answer : new Promise((resolve) => { held.set(hit[1]!, () => resolve(answer)); });
+      });
+      // The first ones are signed side by side, so their order is open; from here b, c and d hold every place.
+      await vi.waitFor(() => expect([...asked].sort()).toEqual(['a', 'b', 'c', 'd']), { timeout: 10_000 });
+      await vi.waitFor(() => expect(doc.querySelector('.chat-files img[alt="a.png"]')).toBeTruthy(), { timeout: 10_000 });
+      (doc.querySelector('.chat-files button[aria-label="Open a.png"]') as HTMLButtonElement).click();
+      held.get('b')!();
+      await vi.waitFor(() => expect(asked).toHaveLength(6), { timeout: 10_000 });
+      expect(asked.slice(4)).toEqual(['a whole', 'e']);
+    } finally { expect(late.mock.calls.length).toBeGreaterThan(4); late.mockRestore(); create.mockRestore(); for (const go of held.values()) go(); }
+  });
+
+  it.each(Array.from({ length: 30 }, (_, k) => k))('TRIAL old form %i', async () => {
+    const sign = crypto.subtle.sign.bind(crypto.subtle);
+    const late = vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (...x) => { await new Promise((done) => setTimeout(done, Math.random() * 25)); return (sign as any)(...x); });
+    const names = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:http://localhost:4040/x');
+    const held = new Map<string, () => void>();
+    const asked: string[] = [];
+    try {
+      const { doc } = await sourcePage(() => ({ status: 200, body: { conversationKey: UUID, nextBefore: null, messages: [
+        { ...message('source-event'), attachments: names.map((n) => ({ sha256: n.repeat(64), filename: `${n}.png`, size: 9000, mediaType: 'image/png', kind: 'photo' })) },
+      ] } }), 'source-event', (c) => {
+        const hit = /^\/mobile\/media\/([a-f])\1{63}\?/.exec(c.url);
+        if (!hit) return undefined;
+        const small = new URL(c.url, 'http://localhost').searchParams.get('preview') === '1';
+        asked.push(`${hit[1]}${small ? '' : ' whole'}`);
+        const answer = { status: 200, body: new Uint8Array([1]), headers: small ? { 'X-Instar-Media-Variant': 'preview' } : {} };
+        return hit[1] === 'a' ? answer : new Promise((resolve) => { held.set(hit[1]!, () => resolve(answer)); });
+      });
+      await vi.waitFor(() => expect(asked).toEqual(['a', 'b', 'c', 'd']), { timeout: 10_000 });
+      await vi.waitFor(() => expect(doc.querySelector('.chat-files img[alt="a.png"]')).toBeTruthy(), { timeout: 10_000 });
+      (doc.querySelector('.chat-files button[aria-label="Open a.png"]') as HTMLButtonElement).click();
+      held.get('b')!();
+      await vi.waitFor(() => expect(asked).toHaveLength(6), { timeout: 10_000 });
+      expect(asked.slice(4)).toEqual(['a whole', 'e']);
+    } finally { expect(late.mock.calls.length).toBeGreaterThan(4); late.mockRestore(); create.mockRestore(); for (const go of held.values()) go(); }
   });
 
   it('hides the attachment entry when the connected server has not advertised it', async () => {
