@@ -295,6 +295,12 @@ describe('durable web outbox — real Chrome and production native HTTP lifecycl
     const stored = () => browser.runInPage<number>(`(async()=>{const s=await store.bindSession();return (await store.list(s,device.record)).length})()`);
     expect(await unlock()).toBe(true);
     expect(await stored()).toBe(1);
+    // The page counts for itself, and only after its first answer from the server. The lock screen repeats that count.
+    expect(await browser.runInPage<number>(`(async()=>{
+      const end=Date.now()+20000;
+      while(!runnerModule.getConsoleOutbox()?.stored&&Date.now()<end)await new Promise(r=>setTimeout(r,50));
+      return runnerModule.getConsoleOutbox()?.stored;
+    })()`)).toBe(1);
 
     // Without the choice of the PIN too: a page in use never leaves for the code by itself, so its words are read.
     await browser.runInPage(`sessionStorage.removeItem('instar_link')`);

@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-complete-tree-and-waiting-browser-test",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T05:59:45.082Z",
+  "artifactPath": "upgrades/side-effects/group-complete-tree-and-waiting-browser-test.md",
+  "artifactSha256": "29d30371a4aba036385af6acad3d54a3b0942b3b6211db4edc6d90751db7244f",
+  "coveredFiles": [
+    "src/core/conversationGraph.ts",
+    "src/core/conversationGraphRead.ts",
+    "src/data/awareness/phone-conversation-tree.md",
+    "tests/e2e/web-chat-durable-outbox-alive.test.ts",
+    "tests/integration/conversation-graph-tree-device.test.ts",
+    "tests/unit/conversation-graph-tree.test.ts",
+    "tests/unit/conversation-graph.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One reading held for its pages in the server, and one wait in a test.",
+  "eli16Path": "upgrades/side-effects/complete-tree-and-waiting-browser-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-complete-tree-and-waiting-browser-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4be3392856555e0d7f7594df9b6624738f429e591d74352f5bb10f9af7a5e7d2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T05:59:45.532Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

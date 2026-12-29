@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-29T06:00:18.379Z",
+  "slug": "group-complete-tree-and-waiting-browser-test",
+  "headCommit": "4891e11116ca9e4ce9c64b35bd4c52dc78ea2fad",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 215,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/conversationGraph.ts",
+      "src/core/conversationGraphRead.ts",
+      "src/data/awareness/phone-conversation-tree.md"
+    ],
+    "addedLines": 185,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4be3392856555e0d7f7594df9b6624738f429e591d74352f5bb10f9af7a5e7d2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reading held for its pages in the server, and one wait in a test.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T05-59-45-082Z-group-complete-tree-and-waiting-browser-test-de01f1fa.json",
+      "hash": "d9f076b790f259cb5d8fbae74d86bad87682c3ce",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-complete-tree-and-waiting-browser-test.md",
+      "hash": "7f142adda22c9cecbb1ce3458581e949185307b3",
+      "stagedHash": "7f142adda22c9cecbb1ce3458581e949185307b3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 61
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/conversationGraph.ts",
+        "added": 17,
+        "deleted": 2,
+        "baseBlob": "8e23b5f359c16d6ac4090fa7f75407e3f61e5377",
+        "stagedBlob": "881455a9e9c4c9964313ca1fccdc64a23fe8cf03"
+      },
+      {
+        "path": "src/core/conversationGraphRead.ts",
+        "added": 167,
+        "deleted": 27,
+        "baseBlob": "e030f5bae41cbb07d73d600dc0b0257367a62407",
+        "stagedBlob": "3d70b5c8147e177c6e53e6d5f81a391c74d0d23b"
+      },
+      {
+        "path": "src/data/awareness/phone-conversation-tree.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8884d8fdb9ec3a00399fc6e809193a80e856348c",
+        "stagedBlob": "161bfc18058216cc3312816fa95aa8cb540ace6c"
+      }
+    ]
+  }
+}

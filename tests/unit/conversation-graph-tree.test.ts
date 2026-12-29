@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { ConversationGraphReadModel, TREE_CHILD_LIMIT, TREE_MAX_DEPTH, type GraphReadSource, type GraphViewer, type TreeNode } from '../../src/core/conversationGraphRead.js';
+import { ConversationGraphReadModel, TREE_CHILD_LIMIT, TREE_MAX_DEPTH, type GraphReadSource, type GraphViewer, type TreeNode, type TreeProject } from '../../src/core/conversationGraphRead.js';
 import { createConversationGraphRouter } from '../../src/server/conversationGraphRoutes.js';
 import { ownerTreeProjectMembership } from '../../src/core/ownerTreeProjectMembership.js';
 
@@ -184,6 +184,125 @@ describe('ConversationGraphReadModel.tree', () => {
     // A roots cursor is not a tree cursor.
     const rootsCursor = (model.roots(owner(), { view: 'all' }).body as { nextCursor: string }).nextCursor;
     expect(model.tree(owner(), { cursor: rootsCursor })).toEqual({ status: 409, body: { code: 'cursor-stale', reason: 'cursor-invalid' } });
+  });
+
+  describe('a placement of any size', () => {
+    type Page = ReturnType<typeof body> & { placementRevision?: string; placementComplete: boolean;
+      sections: { projects: TreeNode[]; groups: TreeNode[]; ungrouped: TreeNode[] } };
+    const PROJECT = tg(100), GROUP = effort(1), CARD = tg(900);
+    /** One project with 500 chats, the first with 30 of its own; a group with 300 chats and a proposed card; 200 loose chats. */
+    function large(loose = 200) {
+      const inProject = Array.from({ length: 500 }, (_, i) => tg(1000 + i)), nested = Array.from({ length: 30 }, (_, i) => tg(2000 + i));
+      const inGroup = Array.from({ length: 300 }, (_, i) => tg(3000 + i)), free = Array.from({ length: loose }, (_, i) => tg(4000 + i));
+      const convs = [PROJECT, CARD, ...inProject, ...nested, ...inGroup, ...free].map(conv);
+      const key = (r: ConversationRef) => `telegram:${(r as { topicId: number }).topicId}`;
+      const parents = new Map<string, string | null>([...inProject.map((r) => [key(r), key(PROJECT)] as const), ...nested.map((r) => [key(r), key(inProject[0])] as const)]);
+      const time = { now: Date.parse('2026-11-05T11:00:00.000Z') };
+      const src = source([create(GROUP), ...inGroup.map((r) => place(r, GROUP))], convs, {
+        now: () => new Date(time.now), cardPlacements: () => [{ card: CARD, project: inGroup[0] }],
+        treeProjectMembership: (refs) => ownerTreeProjectMembership(refs, { version: 'v', complete: true, parents, confirmedProjects: new Set([key(PROJECT)]) } as never),
+      });
+      return { model: new ConversationGraphReadModel(src), convs, time, inProject, inGroup,
+        projects: [{ ref: PROJECT, title: 'Garden', conversationKey: key(PROJECT) }] as TreeProject[] };
+    }
+    type Large = ReturnType<typeof large>;
+    const read = (l: Large, cursor: string | null = null, viewer = owner()): Page => body(l.model.tree(viewer, { cursor, projects: l.projects })) as Page;
+    const rowsOf = (nodes: TreeNode[]): TreeNode[] => nodes.flatMap((n) => [n, ...(n.proposed ?? []), ...rowsOf(n.children ?? [])]);
+    /** As the app does it: the same node on two pages is one row, and its children are put together. */
+    function merge(into: TreeNode[], more: TreeNode[]): void {
+      for (const n of more) {
+        const held = into.find((x) => nodeKey(x.ref) === nodeKey(n.ref));
+        if (!held) { into.push(structuredClone(n)); continue; }
+        held.childrenComplete = n.childrenComplete;
+        merge(held.children!, n.children ?? []);
+      }
+    }
+
+    it('comes over several pages of one reading, every chat once and nothing cut', () => {
+      const l = large();
+      const pages = [read(l)];
+      // What changes while the pages are read is for the next reading.
+      l.convs.push(conv(tg(5000), 1));
+      l.convs.splice(10, 5);
+      while (pages.at(-1)!.nextCursor) pages.push(read(l, pages.at(-1)!.nextCursor));
+      expect(pages).toHaveLength(3);
+      expect(new Set(pages.map((p) => p.placementRevision)).size).toBe(1);
+      expect(pages[0].placementRevision).toBeTypeOf('string');
+      expect(pages.map((p) => p.placementComplete)).toEqual([false, false, true]);
+      const whole = { projects: [] as TreeNode[], groups: [] as TreeNode[], ungrouped: [] as TreeNode[] };
+      for (const p of pages) {
+        expect(rowsOf([...p.sections.projects, ...p.sections.groups, ...p.sections.ungrouped]).length).toBeLessThanOrEqual(400);
+        for (const part of ['projects', 'groups', 'ungrouped'] as const) merge(whole[part], p.sections[part]);
+      }
+      const all = rowsOf([...whole.projects, ...whole.groups, ...whole.ungrouped]).map((n) => nodeKey(n.ref));
+      expect(all).toHaveLength(1 + 500 + 30 + 1 + 300 + 200 + 2); // the card stands proposed in the group and loose, as before
+      expect(new Set(all).size).toBe(all.length - 1);
+      const [project] = whole.projects;
+      expect(project.children).toHaveLength(500);
+      expect(project).toMatchObject({ childrenComplete: true, visibleChildCount: 500, descendantConversationCount: 530 });
+      expect(find(project.children, l.inProject[0])).toMatchObject({ childrenComplete: true, visibleChildCount: 30 });
+      expect(pages[0].sections.projects[0].childrenComplete).toBe(false);
+      expect(pages[1].sections.projects[0]).toMatchObject({ childrenComplete: true, title: pages[0].sections.projects[0].title });
+      // The list for older apps keeps its limits.
+      expect(pages[0].items[0].children).toHaveLength(TREE_CHILD_LIMIT);
+      expect(pages[0].items[0].childrenComplete).toBe(false);
+      expect(pages[1].items).toEqual([]);
+    });
+
+    it('refuses a later page when the rights changed, a row may no longer be seen, or the reading is too old', () => {
+      const refusal = (l: Large, cursor: string, viewer: GraphViewer) => l.model.tree(viewer, { cursor, projects: l.projects }).body;
+      const cases: Array<[string, (l: Large, cursor: string) => unknown]> = [
+        ['grant-changed', (l, c) => refusal(l, c, owner('g2'))],
+        ['grant-changed', (l, c) => refusal(l, c, { ...owner(), principalKey: 'visitor' })],
+        ['grant-changed', (l, c) => refusal(l, c, owner('g1', [read(l, c).sections.projects[0].children![5].ref]))],
+        ['snapshot-expired', (l, c) => { l.time.now += 120_001; return refusal(l, c, owner()); }],
+      ];
+      for (const [reason, ask] of cases) {
+        const l = large(), first = read(l).nextCursor!;
+        expect(ask(l, first)).toEqual({ code: 'cursor-stale', reason });
+        expect(refusal(l, first, owner())).toEqual({ code: 'cursor-stale', reason: 'snapshot-expired' }); // the reader starts again
+      }
+    });
+
+    it('refuses the rest of a group whose project label came from a chat on an earlier page that may no longer be seen', () => {
+      const l = large(), source = l.inGroup[299];
+      l.projects.push({ ref: source, title: 'Orchard', conversationKey: 'telegram:3299' });
+      const pages = [read(l)];
+      while (pages.at(-1)!.nextCursor) pages.push(read(l, pages.at(-1)!.nextCursor));
+      const at = pages.findIndex((p) => rowsOf(p.sections.groups).some((n) => nodeKey(n.ref) === nodeKey(source)));
+      const again = pages.findIndex((p, i) => i > at && p.sections.groups[0]?.project?.title === 'Orchard');
+      expect([at, again]).toEqual([1, 2]);
+      const ask = (viewer: GraphViewer) => l.model.tree(viewer, { cursor: pages[at].nextCursor!, projects: l.projects }).body;
+      expect(ask(owner('g1', [source]))).toEqual({ code: 'cursor-stale', reason: 'grant-changed' });
+      expect(ask(owner())).toEqual({ code: 'cursor-stale', reason: 'snapshot-expired' });
+    });
+
+    it('gives an older app every group, at most 400 rows a page, and goes on behind the last of them', () => {
+      const groups = Array.from({ length: 60 }, (_, i) => effort(i + 1)), chat = (g: number, i: number) => tg(10_000 + g * 100 + i);
+      const chats = groups.flatMap((_, g) => Array.from({ length: 20 }, (_x, i) => chat(g, i)));
+      const src = source([...groups.map(create), ...groups.flatMap((g, n) => Array.from({ length: 20 }, (_, i) => place(chat(n, i), g)))], chats.map(conv), {
+        treeProjectMembership: (refs) => ownerTreeProjectMembership(refs, { version: 'v', complete: true, parents: new Map(), confirmedProjects: new Set() } as never) });
+      const model = new ConversationGraphReadModel(src), seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = body(model.tree(owner(), { cursor, projects: [] })) as Page;
+        expect(rowsOf(page.items).length).toBeLessThanOrEqual(400);
+        seen.push(...page.items.map((n) => nodeKey(n.ref)));
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect(new Set(seen).size).toBe(60);
+      expect(seen).toHaveLength(60);
+    });
+
+    it('stays one page as before when it fits, also with more than twenty chats in one place', () => {
+      const l = large(0), few = l.inProject.slice(0, 40);
+      l.convs.splice(0, l.convs.length, ...[PROJECT, ...few].map(conv));
+      const page = read(l);
+      expect(page.nextCursor).toBeNull();
+      expect(page.placementComplete).toBe(true);
+      expect('placementRevision' in page).toBe(false);
+      expect(page.sections.projects[0].children).toHaveLength(40);
+    });
   });
 
   it('nests proposed card conversations, only when the project conversation is visible', () => {
