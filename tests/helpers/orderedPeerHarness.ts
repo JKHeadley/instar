@@ -297,7 +297,8 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
 
   async function start(id: WorkerId, peer: PeerTarget) {
     const worker = await build(id);
-    const server = http.createServer();
+    // A stall over five seconds would close the idle connection, and the next status reading would be lost.
+    const server = http.createServer({ keepAliveTimeout: 0 });
     servers.push(server);
     server.on('request', worker.app);
     await new Promise<void>((resolve, reject) => {
