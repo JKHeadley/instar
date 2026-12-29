@@ -11,7 +11,9 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as liveTestGate from '../../src/core/LiveTestGate.js';
 import {
+  USER_FACING_SURFACE_RE,
   isUserFacingSurfaceFile,
   artifactAnswersDelight,
   extractDelightSection,
@@ -37,6 +39,11 @@ const exists = () => true;
 const missing = () => false;
 
 describe('isUserFacingSurfaceFile — what counts as a screen', () => {
+  it('is the same list by which a landed change needs a use before its request closes', () => {
+    const { SCREENS_PEOPLE_SEE } = liveTestGate as { SCREENS_PEOPLE_SEE?: RegExp };
+    expect(String(SCREENS_PEOPLE_SEE)).toBe(String(USER_FACING_SURFACE_RE));
+  });
+
   it('YES: dashboard renderers, markup and styles (css counts: it changes what a person sees)', () => {
     expect(isUserFacingSurfaceFile('dashboard/index.html')).toBe(true);
     expect(isUserFacingSurfaceFile('dashboard/console/work-board.js')).toBe(true);

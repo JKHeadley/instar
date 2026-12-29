@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-invented-pages-used-screens-and-unread-line",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T02:02:45.239Z",
+  "artifactPath": "upgrades/side-effects/group-invented-pages-used-screens-and-unread-line.md",
+  "artifactSha256": "079f111dcf5a8e769aae97c669eb5a89bcbf1ba79065f3b6f5636a301f976919",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "src/core/LiveTestGate.ts",
+    "src/core/SigninProfileGuard.ts",
+    "src/data/awareness/user-intent-alignment.md",
+    "src/intentAlignment/IntentReads.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "tests/e2e/dashboard-read-markers-alive.test.ts",
+    "tests/integration/mobile-unread-messages.test.ts",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/console-chats-visible-read.test.ts",
+    "tests/unit/delight-the-user-gate.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/signin-profile-guard.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One narrow allowance inside an existing refusal, one stricter proof before a request closes, and one line on a page that exists.",
+  "eli16Path": "upgrades/side-effects/invented-pages-used-screens-and-unread-line.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-invented-pages-used-screens-and-unread-line.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "593a61bc2a2afa4baeb30155a5d06f4bb1eea62a60f16b06fbdc54db2e11da55",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-29T02:02:47.281Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

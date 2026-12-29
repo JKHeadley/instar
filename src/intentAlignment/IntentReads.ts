@@ -7,6 +7,7 @@
  * request's own conversation, and the surfaces on the code-owned allowlist of read-only routes below. Any other
  * surface is `unknown`. Every read returns `measured: false` rather than guessing when its source can't answer.
  */
+import { changesWhatPeopleSee } from '../core/LiveTestGate.js';
 import crypto from 'node:crypto';
 import type { ReadResult } from './IntentJudges.js';
 
@@ -58,6 +59,8 @@ export interface CheckedRequest {
   day: string;
   rows: Array<{ finished: boolean; proof: string; at: string }>;
 }
+/** A pull request given as a proof (`#1234`, or `owner/name#1234` from a link), or null when the proof is something else. */
+const pullRequestOf = (proof: string): string | null => { const m = /^(?:https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/|#)(\d+)(?:[/?#].*)?$/.exec(proof); return m ? `${m[1] ?? ''}#${m[2]}` : null; };
 /** Something a reader can open again: a link, a pull request (#1234) or the number of a message. */
 const OPENS = /^(?:https:\/\/\S+|#\d{2,7}|(?:[a-z]+:-?\d+\/)?\d{1,20})$/;
 
@@ -70,6 +73,7 @@ export class IntentReads {
   private guardsCache: { at: number; body: unknown } | null = null;
   /** A pull request or a release could not be read since the pass set this to false. */
   releasesUnread = false;
+  private readonly seenCache = new Map<string, boolean>();
   private checkedText: { raw: string; v: Map<string, CheckedRequest> | null } | null = null;
   constructor(private readonly s: ReadSeams, private readonly now: () => number = Date.now) {}
 
@@ -93,7 +97,7 @@ export class IntentReads {
    * nobody opened a proof for the part that came in later. An entry is read by somebody else than who did the work; for
    * `finished` every part is finished, with a proof that opens and is newer than `lastSaidAt` and not from the future.
    */
-  checkedResult(ids: string[], lastSaidAt: string): { verdict: CheckedRequest['verdict']; words: string; proofs: string } | null {
+  checkedResult(ids: string[], lastSaidAt: string): { verdict: CheckedRequest['verdict']; words: string; proofs: string; pullRequests: string[] } | null {
     const all = this.checked();
     const entries = ids.map((id) => all?.get(id));
     const name = (x: unknown) => (typeof x === 'string' ? x.trim() : '');
@@ -103,11 +107,37 @@ export class IntentReads {
       && (c.verdict === 'lasting-rule' || (c.verdict === 'finished' && rowsOf(c).length > 0 && rowsOf(c).every((r) => r?.finished === true && OPENS.test(name(r.proof)) && newEnough(r.at))));
     if (!entries.every(holds) || new Set(entries.map((c) => c.verdict)).size !== 1) return null;
     const words = [...new Set(entries.map((c) => `checked by ${name(c.reader)} on ${name(c.day)}`))].join(' and ');
-    return { verdict: entries[0].verdict, words, proofs: [...new Set(entries.flatMap((c) => rowsOf(c).map((r) => name(r.proof))))].join(', ') };
+    const proofs = [...new Set(entries.flatMap((c) => rowsOf(c).map((r) => name(r.proof))))];
+    return { verdict: entries[0].verdict, words, proofs: proofs.join(', '), pullRequests: proofs.map(pullRequestOf).filter((n): n is string => n !== null) };
   }
 
   /** False when this server has no way to read pull requests or releases at all. */
   get canReadReleases(): boolean { return !!this.s.gh && !!this.s.latestRelease; }
+
+  /**
+   * Which of these pull requests changed something people see or use. For those "it landed" is no proof that it works:
+   * somebody has to use it and name the page or the message (docs/STANDARDS-REGISTRY.md, "Live-User-Channel Proof
+   * Before Done"). One in another repository, such as the apps, always counts.
+   * Null when GitHub gives no full answer; an installation without GitHub decides as if nothing were visible.
+   */
+  async seenByPeople(pullRequests: string[]): Promise<string[] | null> {
+    const out: string[] = [];
+    if (!this.s.gh) return out;
+    for (const pr of new Set(pullRequests)) {
+      const [repo, n] = pr.split('#');
+      if (repo && repo !== this.s.repo) { out.push(pr); continue; }
+      let seen = this.seenCache.get(n);
+      if (seen === undefined) {
+        try {
+          const pages = await this.s.gh(['api', '--paginate', '--slurp', `repos/${this.s.repo}/pulls/${n}/files?per_page=100`]) as Array<Array<{ filename: string }>>;
+          seen = changesWhatPeopleSee(pages.flat().map((f) => f.filename));
+        } catch { return null; /* @silent-fallback-ok — an unread change closes nothing; the caller keeps what was settled */ }
+        this.seenCache.set(n, seen);
+      }
+      if (seen) out.push(`#${n}`);
+    }
+    return out;
+  }
 
   /** Movement: one batched GitHub query for every PR the pass needs (paged by 50). */
   async prStates(numbers: number[]): Promise<Map<number, PrState>> {
