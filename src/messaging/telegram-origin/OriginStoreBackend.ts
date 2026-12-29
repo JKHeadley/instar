@@ -1020,8 +1020,13 @@ export class OriginStoreBackend {
    * The same text sent again counts too: the content check skips short texts, so it cannot be left to it. */
   overtakenAfterReturn(operationId: string): boolean {
     id(operationId);
+    return this.operation(operationId)?.state === 'admitted' && this.wasReturnedUnstarted(operationId) && this.newerReplyArrived(operationId);
+  }
+  /** Whether a session's reply written after this one arrived in the same conversation. */
+  newerReplyArrived(operationId: string): boolean {
+    id(operationId);
     const op = this.operation(operationId);
-    if (!op || op.state !== 'admitted' || !this.wasReturnedUnstarted(operationId)) return false;
+    if (!op) return false;
     const fact = (table: string, name: string) => `json_extract(json_extract(${table}.record_json,'$.envelopeJson'),'$.${name}')`;
     return !!this.db.prepare(`SELECT 1 FROM telegram_origins t
       JOIN telegram_origin_destinations d ON d.origin_id=t.origin_id
@@ -1385,7 +1390,7 @@ export class OriginStoreBackend {
   }
   /** §4 — the hand-back reached the author (`session-line`), the attention list (`attention-item`), or
    * was given up (`given-up`). A failed try (`outcome: null`) backs off: 1 min doubling, at most 1 h. */
-  markRetirementReport(input: { operationId: string; outcome: 'session-line' | 'attention-item' | 'author-elsewhere' | 'given-up' | null; now?: number }): boolean {
+  markRetirementReport(input: { operationId: string; outcome: 'session-line' | 'attention-item' | 'record-only' | 'author-elsewhere' | 'given-up' | null; now?: number }): boolean {
     id(input.operationId);
     const now = input.now ?? Date.now();
     if (input.outcome === null) {
@@ -1394,6 +1399,12 @@ export class OriginStoreBackend {
     }
     return this.db.prepare('UPDATE telegram_origin_retirements SET reported_at=?,report_outcome=? WHERE operation_id=? AND reported_at IS NULL')
       .run(now, input.outcome, input.operationId).changes > 0;
+  }
+  /** Conversations whose entry about unsent replies can close: after the last of them a newer reply arrived there. */
+  answeredRetirementTopics(): Array<string | null> {
+    return (this.db.prepare(`SELECT topic_id topicId,operation_id operationId,max(retired_at) FROM telegram_origin_retirements
+      WHERE report_outcome='attention-item' GROUP BY topic_id`).all() as Array<{ topicId: string | null; operationId: string }>)
+      .filter(row => this.newerReplyArrived(row.operationId)).map(row => row.topicId);
   }
   getRetirement(operationId: string): RetirementRow | null {
     id(operationId);

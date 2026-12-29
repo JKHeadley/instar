@@ -3,17 +3,10 @@ import { scrubForStore } from '../../core/durableSecretScrub.js';
 /** Plain text for a session reply whose durable delivery record is unresolved.
  * native-conversation-base §3a item 8 (FD-13, FD-15): definite and uncertain are
  * told apart, and no uncertain text ever says the reply "did not reach you". */
-export function sessionDeliveryNotice(state: string, uncertain = false): { summary: string; topicText: string } {
-  if (uncertain || state === 'outcome-unknown') return {
-    summary: 'A reply may have been lost. I cannot confirm whether it reached the conversation, so I will not send a duplicate blindly.',
-    topicText: 'An earlier reply may not have reached you. I cannot confirm either way, so I have not sent it twice. If it is missing, tell me and I will send it again.',
-  };
-  if (state === 'known-failed' || state === 'expired') return {
-    summary: 'A reply did not reach the conversation. The original delivery attempt has ended.',
-    topicText: 'An earlier reply did not reach you after a delivery interruption.',
-  };
+export function sessionDeliveryNotice(state: string, uncertain = false): { topicText: string } {
+  if (uncertain || state === 'outcome-unknown') return { topicText: 'One of my earlier answers here may not have reached you.' };
+  if (state === 'known-failed' || state === 'expired') return { topicText: "One of my earlier answers here didn't reach you." };
   return {
-    summary: 'A reply is delayed by a delivery interruption. I am keeping track of the original delivery attempt.',
     topicText: 'A reply I wrote is delayed by a delivery interruption. I am checking the original delivery attempt; it may arrive after newer messages.',
   };
 }
@@ -217,14 +210,24 @@ export function retirementSessionLine(input: { operationId: string; ageMs: numbe
     `${Math.round(STALE_HELD_RELEASE_MS / 60_000)} minutes (${why}) and is too old to send without your check. ${ref} Send it again only if it is still right.`;
 }
 
-/** The reason in the attention item for a reply whose session is gone. */
-export function retirementItemReason(input: { reason: RetirementReason; cause?: StaleCause | null; mixed?: boolean }): string {
-  if (input.mixed) return 'they waited too long to send without a check, were overtaken by a newer reply, or were stopped on request';
-  if (input.reason === 'retired-by-operator') return 'it was stopped on request';
-  return input.cause === 'overtaken' ? 'it got stuck before it was sent, and a newer reply reached this conversation before it'
-    : input.cause === 'parked-at-startup' ? 'it was written while the server was restarting and waited too long to send without a check'
-    : input.cause === 'queued-unsent' ? 'the server queued it without sending and it waited too long to send without a check'
-    : 'it was held while another machine was sending and waited too long to send without a check';
+/** Where a reply was meant to go, for the attention list. A conversation without a known name is told by the
+ * time the reply was written, when the time zone is set. */
+export function conversationWords(name: string | null, writtenAt?: number, timeZone?: string): { where: string; when: string } {
+  if (name) return { where: `\u201c${name}\u201d`, when: '' };
+  const where = 'one of our conversations';
+  if (!writtenAt || !timeZone) return { where, when: '' };
+  try {
+    return { where, when: ` (${new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone }).format(writtenAt).replace(' at ', ', ').replace(/\s/g, ' ')})` };
+  } catch { return { where, when: '' }; /* @silent-fallback-ok: an unknown zone name means no clock time. */ }
+}
+
+/** The attention item for replies that were not sent and whose session is gone. It asks for nothing and
+ * shows no codes; which replies they are stands in the retirement records. `more`: not only one reply. */
+export function retirementItem(input: { conversation: string | null; more: boolean; uncertain: boolean; writtenAt?: number; timeZone?: string }): { title: string; summary: string } {
+  const { where, when } = conversationWords(input.conversation, input.more ? undefined : input.writtenAt, input.timeZone);
+  if (input.uncertain) return { title: input.more ? `Answers in ${where} may be missing` : `An answer in ${where} may be missing${when}`,
+    summary: `We can't tell whether ${input.more ? 'they' : 'it'} arrived, so we didn't send ${input.more ? 'them' : 'it'} twice. If something is missing there, just write.` };
+  return { title: input.more ? `Answers in ${where} weren't sent` : `An answer in ${where} wasn't sent${when}`, summary: `${input.more ? 'They' : 'It'} had waited too long.` };
 }
 
 /** Codes of the runtime and the database that say why a step failed and name nobody. Any other code stays unsaid. */

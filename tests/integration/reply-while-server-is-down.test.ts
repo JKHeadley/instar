@@ -150,6 +150,11 @@ describe('a reply written while the server is down', () => {
       if (req.url?.startsWith('/telegram/reply')) req.socket.destroy();
       else if (req.url !== '/health') res.end('{}');
     };
+    // The same script with five seconds for its health question instead of twenty.
+    const script = path.join(home, '.instar', 'scripts', 'telegram-reply.sh');
+    const shipped = fs.readFileSync(script, 'utf-8');
+    expect(shipped.split('deadline = time.monotonic() + 20\n')).toHaveLength(2);
+    fs.writeFileSync(script, shipped.replace('deadline = time.monotonic() + 20\n', 'deadline = time.monotonic() + 5\n'));
     const result = await reply('telegram-reply.sh', ['50', TEXT]);
     expect(result.out).toContain('AMBIGUOUS');
     expect(rows()).toEqual([]);
