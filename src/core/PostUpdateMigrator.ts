@@ -16509,6 +16509,13 @@ ${OVERLOAD_SHED_CLAUDE_MD_LINE}
       result.upgraded.push('CLAUDE.md: added quota-aware placement line');
     }
 
+    if (content.includes('Quota-aware placement') && !content.includes('GET /quota-pacing')) {
+      content = content.replace('- **Quota-aware placement', `- **Quota forecast** — When asked how long a quota may last, check \`GET /quota-pacing\`. Agents with a pool keep local history by default. The forecast alone never moves or pauses work. An explicit request to balance unused quota uses it to choose where to move that conversation. Set \`subscriptionPool.pacing.enabled\` to false to turn it off.
+- **Quota-aware placement`);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added the read-only quota forecast');
+    }
+
     // Signed-out machine placement awareness (CMT-1051, 2026-10-26): placement now skips a
     // machine with no signed-in account for the framework new conversations run on. Byte-
     // identical to the generateClaudeMd bullet. Idempotent via the unique

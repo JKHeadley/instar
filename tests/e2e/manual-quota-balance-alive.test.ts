@@ -37,7 +37,10 @@ async function boot(enabled: boolean, freshReset = false) {
     state.saveSession({...old,status:'completed'});state.saveSession({...old,id:old.id+'-new',subscriptionAccountId:intent.accountId});return true;
   }});
   const sessionManager=createMockSessionManager() as any;sessionManager.on=()=>undefined;
-  const config={projectName:'manual-balance-alive',projectDir:dir,stateDir,port:0,authToken:'fixture',developmentAgent:enabled,sessions:{claudePath:'/usr/bin/echo',maxSessions:5,defaultMaxDurationMinutes:30,protectedSessions:[],monitorIntervalMs:5000},scheduler:{enabled:false,jobsFile:'',maxParallelJobs:1},messaging:[],updates:{}} as InstarConfig;
+  const config={projectName:'manual-balance-alive',projectDir:dir,stateDir,port:0,authToken:'fixture',developmentAgent:enabled,
+    // Ordinary agents now have a forecast by default. Exercise a real opt-out.
+    ...(!enabled ? { subscriptionPool: { pacing: { enabled: false } } } : {}),
+    sessions:{claudePath:'/usr/bin/echo',maxSessions:5,defaultMaxDurationMinutes:30,protectedSessions:[],monitorIntervalMs:5000},scheduler:{enabled:false,jobsFile:'',maxParallelJobs:1},messaging:[],updates:{}} as InstarConfig;
   const server=new AgentServer({config,sessionManager,state,initiativeTracker:new InitiativeTracker(stateDir),subscriptionPool:pool,quotaAwareScheduler:scheduler});cleanups.push(()=>server.stop());
   const swap=(id:string)=>request(server.getApp()).post('/subscription-pool/swap').set('Authorization','Bearer fixture').send({sessionName:`topic-${id}`,exhaustedAccountId:'source',balanceUnusedQuota:true});
   return{swap,targets,server};

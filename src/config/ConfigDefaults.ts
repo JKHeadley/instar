@@ -2254,6 +2254,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   // (a baked-in false would dark dev agents too — the #1001 shape the dark-gate lint
   // forbids for a dev-gated block).
   subscriptionPool: {
+    // Collect quota history for the read-only forecast. Account choice has its own switch.
+    pacing: { enabled: true },
     // Usage-wall rescue (docs/specs/usage-wall-rescue.md) — ON by default,
     // operator-approved 2026-11-04. A session at its account's usage wall moves
     // to an account with room; spawns are tagged with a pool account. Only

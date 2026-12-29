@@ -28,7 +28,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { maybeRotateJsonlSegment } from '../utils/jsonl-rotation.js';
-import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { isQuotaPollSupportedAccount } from '../core/QuotaPoller.js';
 import { isDeviceLimitBenched, type AccountQuotaSnapshot, type SubscriptionAccount } from '../core/SubscriptionPool.js';
 import {
@@ -47,13 +46,12 @@ export const QUOTA_HISTORY = {
 } as const;
 
 /**
- * The switch: `subscriptionPool.pacing.enabled`, resolved through the development-agent gate
- * (the key is absent from defaults, so a dev agent is on and the fleet is off). Read per call.
+ * The switch: `subscriptionPool.pacing.enabled`, on by default and read on each call.
  */
 export function isQuotaPacingEnabled(config: unknown): boolean {
-  const c = config as { developmentAgent?: boolean; subscriptionPool?: { pacing?: { enabled?: unknown } } } | undefined;
+  const c = config as { subscriptionPool?: { pacing?: { enabled?: unknown } } } | undefined;
   const explicit = c?.subscriptionPool?.pacing?.enabled;
-  return resolveDevAgentGate(typeof explicit === 'boolean' ? explicit : undefined, c);
+  return explicit !== false;
 }
 
 export type QuotaHistoryInput =
