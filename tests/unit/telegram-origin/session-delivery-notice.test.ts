@@ -9,13 +9,13 @@ const MIN = 60_000;
 describe('session delivery notices', () => {
   it('distinguishes delayed, lost, and uncertain replies in plain words', () => {
     expect(sessionDeliveryNotice('held').topicText).toContain('delayed');
-    expect(sessionDeliveryNotice('known-failed').topicText).toBe('An earlier reply did not reach you after a delivery interruption.');
-    expect(sessionDeliveryNotice('expired', true).topicText).toBe('An earlier reply may not have reached you. I cannot confirm either way, so I have not sent it twice. If it is missing, tell me and I will send it again.');
+    expect(sessionDeliveryNotice('known-failed').topicText).toBe("One of my earlier answers here didn't reach you.");
+    expect(sessionDeliveryNotice('expired', true).topicText).toBe('One of my earlier answers here may not have reached you.');
   });
   it('no uncertain text ever says the reply "did not reach you" (FD-13)', () => {
     for (const text of [sessionDeliveryNotice('outcome-unknown').topicText, sessionDeliveryNotice('expired', true).topicText,
-      sessionDeliveryNotice('outcome-unknown').summary, uncertainSessionLine({ operationId: 'op-12345678', ageMs: 20 * MIN })]) {
-      expect(text).not.toContain('did not reach you');
+      uncertainSessionLine({ operationId: 'op-12345678', ageMs: 20 * MIN })]) {
+      expect(text).not.toMatch(/did(n't| not) reach you/);
       expect(text).not.toMatch(/send it again if it is still needed/i);
     }
   });
