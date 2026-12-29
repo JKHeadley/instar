@@ -182,6 +182,21 @@ describe('StatusReconciler — posting discipline', () => {
     expect(s.audits.some((a) => a.event === 'list-failed')).toBe(true);
   });
 
+  it('judges nothing while the service still reads its records back after a start', async () => {
+    const s = setup();
+    const service = (s.rec as unknown as { service: { isStarting?: () => boolean } }).service;
+    s.st.records.clear(); // the green one is not back yet: this head must not be called pending
+    service.isStarting = () => true;
+    expect((await s.rec.pass()).outcome).toBe('busy');
+    await s.rec.drain();
+    expect([s.posts, s.notedMain, s.acquired]).toEqual([[], [], []]);
+    service.isStarting = () => false;
+    s.st.records.set(`7:${sha('a')}`, record());
+    expect((await s.rec.pass()).outcome).toBe('ok');
+    await s.rec.drain();
+    expect(s.posts.map((p) => p.state)).toEqual(['success']);
+  });
+
   it('notes the remote main head on every pass (the service enqueues the main verify)', async () => {
     const s = setup();
     await s.rec.pass();
