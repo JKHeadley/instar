@@ -1,0 +1,1 @@
+{"rows": [{"label": "offeragain2LG", "head": "d601922eb6e32acf04338b267626892cfae6b113", "base": "2756bdb39dc3407202137bc2399c9da9e9c2f7ab", "files": ["tests/e2e/recommended-services-alive.test.ts", "tests/integration/recommended-services-reoffers.test.ts"]}]}
