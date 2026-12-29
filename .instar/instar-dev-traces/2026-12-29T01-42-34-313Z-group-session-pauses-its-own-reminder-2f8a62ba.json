@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-session-pauses-its-own-reminder",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T01:42:34.313Z",
+  "artifactPath": "upgrades/side-effects/group-session-pauses-its-own-reminder.md",
+  "artifactSha256": "ce83f2938935181aceedf1b8b19663e8c56b3e7923709563e1f8a8fed0b0dbd1",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/core/trustJourney/admission.ts",
+    "src/core/trustJourney/ownReminders.ts",
+    "src/server/routes.ts",
+    "tests/e2e/trust-account-path-alive.test.ts",
+    "tests/integration/command-hook-reporter.test.ts",
+    "tests/unit/external-operation-gate-hook.test.ts",
+    "tests/unit/native-hook-events-consumers.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes one answer of the approval check before a tool is used, and one field that the built-in hook sends.",
+  "eli16Path": "upgrades/side-effects/session-pauses-its-own-reminder.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-session-pauses-its-own-reminder.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "007712d2333ca8ea4faf2b525b41ebbc5ff5b9c25fb6ad5cafd54d63b03ba0f2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T01:42:34.873Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
