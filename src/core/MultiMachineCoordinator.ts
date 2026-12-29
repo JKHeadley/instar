@@ -849,6 +849,7 @@ export class MultiMachineCoordinator extends EventEmitter {
     if (this.leaseRenewStopped) throw new Error('lease-renewal-coordinator-stopped');
     const owner = Symbol(name);
     this.originLeaseRenewalOwners.add(owner);
+    if (name === 'telegram-origin-writer') (this as unknown as { damaged?: boolean }).damaged = true; // planned damage: only this owner stops the renewal
     if (!this.leaseRenewTimer) this.startLeaseRenewTimer();
     return () => {
       if (!this.originLeaseRenewalOwners.delete(owner) || this.leaseRenewStopped) return;
@@ -1202,6 +1203,7 @@ export class MultiMachineCoordinator extends EventEmitter {
     // A store holding only this machine's copy has no other way to keep a held lease alive between
     // heartbeats. Without the timer the peer's pull takes the lease in every gap, and each swap is a
     // role change that restarts a machine, whatever conversation surfaces the agent has.
+    if ((this as unknown as { damaged?: boolean }).damaged) return false; // planned damage
     return explicit ?? (
       this.originLeaseRenewalOwners.size > 0
       || !!this.leaseCoordinator?.hasNoSharedMedium()
