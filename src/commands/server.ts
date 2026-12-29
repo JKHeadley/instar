@@ -11829,7 +11829,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const wbSelf: string = cjOwnMachineId;
           try {
             const wbStore = await import('../core/WorkCardStore.js');
-            const { WorkBoardRuntime } = await import('../core/WorkBoardRuntime.js');
+            const { WorkBoardRuntime, isRecordingSessionLive } = await import('../core/WorkBoardRuntime.js');
             const { detectOutboundCredential } = await import('../messaging/outbound-credential-guard.js');
             const { derivedEventId } = await import('../core/appConversationText.js');
             const { createAppFollowUpInjector } = await import('../core/appInboundDispatch.js');
@@ -11944,13 +11944,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 },
                 // §3 "Pickup hold": is the RECORDING conversation's session live? App through the app alias; a Telegram topic through
                 // the running sessions; Slack cannot be told here yet (null ⇒ treated as live: no second worker on a guess).
-                recordingSessionLive: (conversationKey) => {
-                  const tg = /^telegram:(-?\d+)$/.exec(conversationKey);
-                  if (tg) { const topic = Number(tg[1]); return sessionManager.listRunningSessions().some((x) => (x as { topicId?: number }).topicId === topic); }
-                  if (conversationKey.startsWith('slack:')) return null;
-                  const name = appSvc.sessionFor(conversationKey);
-                  return !!name && sessionManager.listRunningSessions().some((x) => x.tmuxSession === name);
-                },
+                recordingSessionLive: (conversationKey) => isRecordingSessionLive(conversationKey, sessionManager.listRunningSessions(), {
+                  topicOf: (tmuxSession) => telegram?.getTopicForSession(tmuxSession), appSessionOf: (key) => appSvc.sessionFor(key),
+                }),
               },
               relayReady: () => (_appRelayReady ? _appRelayReady().ready : false),
               capacityProbe: () => sessionManager.interactiveSpawnCapacity(() => getActiveWorkAdmission()?.check()),

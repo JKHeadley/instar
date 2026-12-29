@@ -79,7 +79,7 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-function runTag(extraArgs: string[]): void {
+function runTag(extraArgs: string[], count = '1'): void {
   execFileSync(
     process.execPath,
     [
@@ -87,7 +87,7 @@ function runTag(extraArgs: string[]): void {
       '--spec',
       specPath,
       '--iterations',
-      '3',
+      count,
       '--report',
       reportPath,
       ...extraArgs,
@@ -148,4 +148,27 @@ it('refuses missing evidence or a spec changed after review', () => {
   expect(() => execFileSync(process.execPath, pathArgs, { stdio: 'pipe' })).toThrow(/Related work/);
   fs.writeFileSync(specPath, valid + '\nEdited after review\n');
   expect(() => execFileSync(process.execPath, pathArgs, { stdio: 'pipe' })).toThrow(/report needs/);
+});
+
+describe('review limit on new tags', () => {
+  it.each(['0', '3', '7', '11', '2.5', '1more'])('rejects %s even with a harm recorded', count => {
+    fs.appendFileSync(reportPath, '\nFirst-review harm: Saving deletes the original file.\n');
+    const before = fs.readFileSync(specPath, 'utf8');
+    expect(() => runTag([], count)).toThrow(/Give --iterations once/);
+    expect(fs.readFileSync(specPath, 'utf8')).toBe(before);
+  });
+
+  it('refuses a duplicate count', () => {
+    expect(() => runTag(['--iterations', '1'])).toThrow(/Give --iterations once/);
+  });
+
+  it('requires the first review finding before recording a second look', () => {
+    fs.appendFileSync(reportPath, '\nFirst-review harm:   \nAnother section.\n');
+    const before = fs.readFileSync(specPath, 'utf8');
+    expect(() => runTag([], '2')).toThrow(/First-review harm/);
+    expect(fs.readFileSync(specPath, 'utf8')).toBe(before);
+    fs.appendFileSync(reportPath, 'First-review harm: Saving deletes the original file.\n');
+    runTag([], '2');
+    expect(fs.readFileSync(specPath, 'utf8')).toContain('review-iterations: 2');
+  });
 });

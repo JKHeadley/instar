@@ -329,6 +329,37 @@ describe('owners, joins and conflicts (§1, §4)', () => {
     expect(b.features[0].flags).not.toContain('ambiguous-join');
   });
 
+  it('a record under an older name of a reviewed feature stands in that row, and the sum still adds up', () => {
+    const reviews = [parsed('2026-10-30', [row('m.x', 'live'), row('m.y', 'live')])];
+    const owners: OwnerEntry[] = [
+      { machine: 'Studio', source: 'ladder', ownerId: 'x-first-name', aliases: ['m.x', 'm.x.trial'], facts: { title: 'Same title', state: 'collecting' }, at: null },
+      { machine: 'Studio', source: 'd7', ownerId: 'x-first-name', facts: { status: 'hold' }, at: null },
+      { machine: 'Studio', source: 'dark-flag', ownerId: 'm.x.trial', facts: { state: 'open' }, at: null, deadline: { date: '2026-12-01', open: true, milestone: 'window' } },
+      // The same title alone joins nothing.
+      { machine: 'Studio', source: 'rollout', ownerId: 'x-namesake', facts: { title: 'Same title' }, at: null },
+    ];
+    const linkedInitiatives = [{ id: 'x-first-name', flagPath: null, title: 'Work on x', status: 'active', nextCheckAt: null }];
+    const b = buildMaturationBoard(input({ reviews, owners, linkedInitiatives }));
+    expect(b.features.map(f => f.id).sort()).toEqual(['m.x', 'm.y', 'x-namesake']);
+    const x = b.features.find(f => f.id === 'm.x')!;
+    expect(x.owners.map(o => `${o.source}:${o.ownerId}`).sort()).toEqual(['d7:x-first-name', 'dark-flag:m.x.trial', 'ladder:x-first-name']);
+    expect(x.deadlines.some(d => d.ref === 'm.x.trial')).toBe(true);
+    expect(x.flags).not.toContain('ambiguous-join');
+    // Work linked under the older name is work on this feature.
+    expect(x.followUp).toMatchObject({ state: 'linked', items: [{ ref: 'x-first-name' }] });
+    expect(b.counts.features).toBe(b.counts.reviewed + b.counts.byVerdict['not-reviewed']);
+  });
+
+  it('an older name written down for two reviewed features joins neither', () => {
+    const reviews = [parsed('2026-10-30', [row('m.x', 'live'), row('m.y', 'live')])];
+    const owners: OwnerEntry[] = [
+      { machine: 'Studio', source: 'ladder', ownerId: 'x', aliases: ['m.x', 'shared-name'], facts: {}, at: null },
+      { machine: 'Studio', source: 'ladder', ownerId: 'y', aliases: ['m.y', 'shared-name'], facts: {}, at: null },
+      { machine: 'Studio', source: 'd7', ownerId: 'shared-name', facts: { status: 'hold' }, at: null },
+    ];
+    expect(buildMaturationBoard(input({ reviews, owners })).features.map(f => f.id).sort()).toEqual(['m.x', 'm.y', 'shared-name']);
+  });
+
   it('two owner ids from the same machine and source for one review id are ambiguous', () => {
     const reviews = [parsed('2026-10-30', [row('m.x', 'live')])];
     const owners = [guard('Studio', 'm.x', 'on-confirmed'), guard('Studio', 'm.x.enabled', 'off')];

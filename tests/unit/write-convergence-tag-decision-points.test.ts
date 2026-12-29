@@ -250,7 +250,7 @@ function runTag(spec: string, report: string, extra: string[] = []): { code: num
   try {
     const out = execFileSync(
       'node',
-      [SCRIPT, '--spec', spec, '--iterations', '2', '--report', report, ...extra],
+      [SCRIPT, '--spec', spec, '--iterations', '1', '--report', report, ...extra],
       { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] },
     );
     return { code: 0, out };

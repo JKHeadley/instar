@@ -3871,6 +3871,7 @@ export class PostUpdateMigrator {
     this.migrateSpecExperienceReview(result, true);
     this.migrateSpecConformanceNotChecked(result);
     this.migrateRecordedDesignReview(result);
+    this.migrateDesignRoundLimit(result);
     this.migrateRetireStaleReleaseReadinessEvalFailureAttention(result);
     // LAST: every step above that patches CLAUDE.md has run, so the legacy
     // file is complete before it is split (docs/specs/claude-md-reference-layout.md).
@@ -4099,6 +4100,46 @@ export class PostUpdateMigrator {
       });
     } catch (err) {
       // @silent-fallback-ok: the updater reports this error and leaves the installed instructions in place.
+      result.errors.push(`${title}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private migrateDesignRoundLimit(result: MigrationResult): void {
+    const title = 'spec-converge design round limit';
+    try {
+      const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+      // Match only shipped sections. Never replace local notes or the model and first-step instructions.
+      const sections = [
+        ["description:", "metadata:", "bd28ce1bb07657fb51fe9c8bda6780105ac4579de1acba123010e89d3449b6c1"],
+        ["## What this skill does\n", "## When it runs", "da93ac69ac0c4199d791c64a8e83af01de18f2ec9af3d6ad481eb7d7bdb4ed0b"],
+        ["Each internal reviewer receives", "**Code-backed reviewer", "7d78861c8355265f4948b27812ed15d4f1d5eb4544f80e7b03683c04bcfef994"],
+        ["### Phase 3 —", "### Phase 4 —", "01904110aa41d8e4d0538c4c375ce66248e9fd2e2fe91028740a0c676c20b77c"],
+        ["## Iteration Summary", "## Simplest robust route", "64056df90a144e11c28246cc3af5588dfa8a907e23671a289a6944cf91140001"],
+        ["\n## Left behind\n", "\n## Full Findings Catalog\n", "967ae462cbfc73ca470ae437028af3cccc507e88dc2b25c7c0eecabee95ac756"],
+        ["## Convergence verdict", "```yaml\nreview-convergence:", "e90ad19628ca17005f8d4b61bd670c637f7b1017c8fd6aa87a58b1c8849d7775"],
+        ["## What this skill does NOT do", "## Bootstrap exception", "cec8ce8f35f0e335034760452b287edb162683aed4b176ca7380959618a292f3"],
+        ["### \"Convergence\" while", "### Forging the review-convergence tag", "f567fe11f65010debfc29388d1b57aab2c09dda9f2ac85bd7990f5877252b76e"],
+      ] as const;
+      this.patchSpecReviewCopies(result, title, 'designRoundLimit', current => {
+        const eol = current.includes('\r\n') ? '\r\n' : '\n';
+        let next = current.replace(/\r\n/g, '\n');
+        for (const [start, end, prior] of sections) {
+          const bounds = (text: string) => {
+            const a = text.indexOf(start);
+            const b = text.indexOf(end);
+            return a >= 0 && b > a && a === text.lastIndexOf(start) && b === text.lastIndexOf(end) ? [a, b] : null;
+          };
+          const source = bounds(bundled);
+          const target = bounds(next);
+          if (!source || !target) continue;
+          const [a, b] = target;
+          if (crypto.createHash('sha256').update(next.slice(a, b)).digest('hex') !== prior) continue;
+          next = next.slice(0, a) + bundled.slice(source[0], source[1]) + next.slice(b);
+        }
+        return next === current.replace(/\r\n/g, '\n') ? current : next.replace(/\n/g, eol);
+      });
+    } catch (err) {
+      // @silent-fallback-ok: surface the failure through the normal update report.
       result.errors.push(`${title}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }

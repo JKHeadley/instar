@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-review-reason-feature-list-one-session",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T03:59:16.684Z",
+  "artifactPath": "upgrades/side-effects/group-review-reason-feature-list-one-session.md",
+  "artifactSha256": "3fc3abcb9f9c93d5e26fb5a6779a2bbf4927a0c5bbf8d355972c15870f4b00c9",
+  "coveredFiles": [
+    "skills/spec-converge/SKILL.md",
+    "skills/spec-converge/scripts/write-convergence-tag.mjs",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/WorkBoardRuntime.ts",
+    "src/monitoring/MaturationBoard.ts",
+    "tests/integration/cross-model-review-flow.test.ts",
+    "tests/unit/PostUpdateMigrator-fractalEightyTwentyTriage.test.ts",
+    "tests/unit/agent-work-cards-runtime.test.ts",
+    "tests/unit/maturation-board.test.ts",
+    "tests/unit/write-convergence-tag-crossmodel.test.ts",
+    "tests/unit/write-convergence-tag-decision-completeness.test.ts",
+    "tests/unit/write-convergence-tag-decision-points.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One stricter record, one step in an existing list, and one question that is now answered truly.",
+  "eli16Path": "upgrades/side-effects/review-reason-feature-list-one-session.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-review-reason-feature-list-one-session.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6b791fba64acd3edee4767a8cdfc90ca4d2d68e8676a7d067105dfc7448e5fc7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T03:59:17.611Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
