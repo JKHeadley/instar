@@ -274,6 +274,18 @@ describe('recordSettlement', () => {
     expect(JSON.parse(redacted[0].contextRedacted ?? '{}').callerRef).toBe('CMT-99');
   });
 
+  it('three checks never get a head of the answer, also not one handed in with the context', async () => {
+    const points = ['watchdog-stuck-judge', 'topic-intent-extract', 'attribution-judge'];
+    const r = makeRecorder({ census: stubCensus(Object.fromEntries(points.map((p) => [p, { component: p, volumeClass: 'full' }]))) });
+    for (const decisionPoint of points) {
+      r.recordSettlement(settlement({ verdictClass: 'unclassified', rawResponseHead: 'the violet kettle',
+        provenance: { decisionPoint, context: { size: 7, rawResponseHead: 'an older violet kettle' }, optionsPresented: [], promptId: 'test-prompt-v1' } }));
+    }
+    const rows = await jplRows();
+    expect(rows.map((row) => row.contextFull)).toEqual([{ size: 7 }, { size: 7 }, { size: 7 }]);
+    expect(JSON.stringify(await jpl!.readRedacted())).not.toContain('kettle');
+  });
+
   it('a raw-response head enters context scrubbed + 300-clamped — NEVER the decision field', async () => {
     const r = makeRecorder();
     const rawHead = `${SECRET} ` + 'x'.repeat(500);

@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { DP_ATTRIBUTION_JUDGE } from '../../data/provenanceCoverage.js';
 import { buildTranscriptSliceIdentityContext } from '../JudgmentProvenanceLog.js';
 import type { IntelligenceProvider } from '../types.js';
+import { judgedInput } from '../judgedInputCapture.js';
 import { parseMarkers } from './marker.js';
 
 export interface ExtractedClaim {
@@ -128,12 +129,9 @@ export class AttributionJudge {
     const claims: ExtractedClaim[] = [];
     let markersBefore = 0;
     for (const chunk of chunkForJudge(text)) {
-      const parts = [EXTRACT_RULES];
-      if (surface === 'send' && recentConversation) {
-        parts.push(SEND_EXEMPTION, envelope('recent-conversation', recentConversation));
-      }
-      parts.push(envelope('text', chunk));
-      const parsed = await this.ask(parts.join('\n\n'), false, topicId);
+      const recent = surface === 'send' && recentConversation ? [envelope('recent-conversation', recentConversation)] : [];
+      const input = [...recent, envelope('text', chunk)].join('\n\n');
+      const parsed = await this.ask([EXTRACT_RULES, ...(recent.length ? [SEND_EXEMPTION] : [])].join('\n\n') + '\n\n', input, false, topicId);
       if (!parsed || !Array.isArray((parsed as { claims?: unknown }).claims)) return null;
       for (const raw of (parsed as { claims: unknown[] }).claims) {
         const claim = this.validClaim(raw, chunk);
@@ -146,13 +144,12 @@ export class AttributionJudge {
   }
 
   async support(claimContext: string, recordText: string, signals: ExactSignals, topicId?: number): Promise<SupportRuling | null> {
-    const prompt = [
-      SUPPORT_RULES,
+    const input = [
       `Exact-fact signals: ${JSON.stringify(signals)}`,
       envelope('claim', claimContext),
       envelope('record', recordText),
     ].join('\n\n');
-    const parsed = (await this.ask(prompt, false, topicId)) as Partial<SupportRuling> | null;
+    const parsed = (await this.ask(`${SUPPORT_RULES}\n\n`, input, false, topicId)) as Partial<SupportRuling> | null;
     if (!parsed) return null;
     if (parsed.ownWords !== 'own' && parsed.ownWords !== 'relayed' && parsed.ownWords !== 'unclear') return null;
     if (typeof parsed.faithful !== 'boolean') return null;
@@ -163,7 +160,7 @@ export class AttributionJudge {
   async matchLineage(claim: string, candidates: string[]): Promise<{ match: number | null } | null> {
     if (candidates.length === 0) return { match: null };
     const list = candidates.map((text, i) => `${i}: ${text}`).join('\n');
-    const parsed = (await this.ask([LINEAGE_RULES, envelope('new-claim', claim), envelope('earlier-claims', list)].join('\n\n'))) as { match?: unknown } | null;
+    const parsed = (await this.ask(`${LINEAGE_RULES}\n\n`, [envelope('new-claim', claim), envelope('earlier-claims', list)].join('\n\n'))) as { match?: unknown } | null;
     if (!parsed) return null;
     const match = parsed.match;
     return { match: typeof match === 'number' && Number.isInteger(match) && match >= 0 && match < candidates.length ? match : null };
@@ -175,8 +172,8 @@ export class AttributionJudge {
       'Suggest up to five short alternative phrasings in the original speaker’s voice for message retrieval.',
       'Return JSON {"phrases":["..."],"date":null}. Use YYYY-MM-DD only for a date explicitly given in the claim.',
       'Today is ' + new Date().toISOString().slice(0, 10) + '. A date without a year is its latest occurrence, not after today.',
-      envelope('claim', claim),
-    ].join('\n'), true) as { phrases?: unknown; date?: unknown } | null;
+      '',
+    ].join('\n'), envelope('claim', claim), true) as { phrases?: unknown; date?: unknown } | null;
     if (!Array.isArray(parsed?.phrases)) return null;
     const phrases = parsed.phrases.filter((p): p is string => typeof p === 'string' && !!p.trim()).slice(0, 5).map(p => p.slice(0, 200));
     return phrases.length ? { phrases, date: typeof parsed.date === 'string' ? parsed.date : undefined } : null;
@@ -186,14 +183,15 @@ export class AttributionJudge {
   async rerank(claim: string, candidates: string[], subscriptionOnly = false): Promise<number[] | null> {
     if (candidates.length === 0) return [];
     const list = candidates.map((text, i) => `${i}: ${text}`).join('\n');
-    const parsed = (await this.ask([RERANK_RULES, envelope('claim', claim), envelope('messages', list)].join('\n\n'), subscriptionOnly)) as { ranked?: unknown } | null;
+    const parsed = (await this.ask(`${RERANK_RULES}\n\n`, [envelope('claim', claim), envelope('messages', list)].join('\n\n'), subscriptionOnly)) as { ranked?: unknown } | null;
     if (!parsed || !Array.isArray(parsed.ranked)) return null;
     return parsed.ranked.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < candidates.length).slice(0, 3);
   }
 
-  /** `topicId` is kept with the decision record only; the judge is shared, so it comes with each call. */
-  private async ask(prompt: string, subscriptionOnly = false, topicId?: number): Promise<unknown> {
+  /** `rules` is ours, `input` what is judged. `topicId` is kept with the decision record only; the judge is shared, so it comes with each call. */
+  private async ask(rules: string, input: string, subscriptionOnly = false, topicId?: number): Promise<unknown> {
     if (subscriptionOnly && this.intelligence.singleSubscription !== true) return null;
+    const prompt = rules + input;
     try {
       return firstJson(await this.intelligence.evaluate(prompt, {
         // Not 'fast': on the 2026-11-06 replay the fast tier missed 51 of 72 bare false credits on
@@ -207,7 +205,7 @@ export class AttributionJudge {
             sliceHash: crypto.createHash('sha256').update(prompt).digest('hex'),
             byteLength: Buffer.byteLength(prompt),
             source: 'attribution-check',
-          }) },
+          }), ...judgedInput({ text: input }) },
           optionsPresented: ['credit', 'own-words', 'lineage', 'rerank'],
           promptId: ATTRIBUTION_JUDGE_PROMPT_ID,
         },

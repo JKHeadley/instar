@@ -16000,6 +16000,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       watchdog = new SessionWatchdog(config, sessionManager, state, {
         onProvenanceCanaryAlert: (message) => notify('IMMEDIATE', 'codex-provenance-canary', message),
         readLiveWatchdogConfig: () => liveConfig.get<{ stuckCommandSec?: unknown; hardCeilingSec?: unknown } | undefined>('monitoring.watchdog', undefined),
+        topicOf: (tmuxSession) => telegram?.getTopicForSession(tmuxSession),
       });
       watchdog.intelligence = sharedIntelligence ?? null;
       guardRegistry.register('monitoring.watchdog.enabled', () => watchdog!.guardStatus());
@@ -18369,12 +18370,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // reporter never delivered a real PreCompact. Resolved synchronously at
     // receive time against the current incarnation; anything else reports
     // nothing (Triggers 2 and 3 still cover it).
-    const { wireCompactionTrigger1, wirePreCompactionFlush, wireMomentumStop, createHelperAlertDelivery } = await import('../monitoring/hookEventConsumers.js');
-    wireCompactionTrigger1(hookEventReceiver, {
-      report: (name, trigger) => compactionSentinel.report(name, trigger),
-      getSessionById: (id) => sessionManager.getSessionById(id),
+    const { resolvePreCompactTarget, wireCompactionTrigger1, wirePreCompactionFlush, wireMomentumStop, createHelperAlertDelivery } = await import('../monitoring/hookEventConsumers.js');
+    const compactionTrigger = {
+      report: (name: string, trigger: string) => compactionSentinel.report(name, trigger),
+      getSessionById: (id: string) => sessionManager.getSessionById(id),
       topicSessionNames: () => (telegram ? telegram.getAllTopicSessions().values() : null),
-    });
+    };
+    wireCompactionTrigger1(hookEventReceiver, compactionTrigger);
     console.log(pc.green('  Compaction auto-resume wired (PreCompact hook event)'));
 
     // Pre-compaction memory flush — write durable facts before compaction
@@ -18389,6 +18391,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         {
           intelligence: sharedIntelligence ?? null,
           projectDir: config.projectDir,
+          topicOf: (payload) => {
+            const target = resolvePreCompactTarget(payload as never, compactionTrigger);
+            return target ? telegram?.getTopicForSession(target) : null;
+          },
         },
         mergeDefaults(DEFAULT_PRE_COMPACTION_FLUSH_CONFIG, preCompactFlushCfg),
       );
@@ -25521,7 +25527,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Layering the LIVE block on top is what makes the documented rollback
       // ("set advisoryMigration:false, no restart") actually true; without it
       // the spec would promise a lever that does not move until a bounce.
-      messagingToneGate = new MessagingToneGate(toneGateProvider, () => {
+      const toneGateConfig = () => {
         const live = liveConfig.get<Record<string, unknown>>('toneGate', undefined as never);
         const resolved = resolveToneGateOperatorConfig(
           live && typeof live === 'object' ? { ...config, toneGate: live } : config,
@@ -25529,7 +25535,11 @@ export async function startServer(options: StartOptions): Promise<void> {
         // D107/A19: with no provider the floor runs with reason no-provider and leak rules are nudges
         // with a recorded override; B15 self-stop and the credential guard are unchanged.
         return sharedIntelligence ? resolved : { ...resolved, advisoryMigration: true, noProvider: true };
-      });
+      };
+      messagingToneGate = new MessagingToneGate(toneGateProvider, toneGateConfig);
+      // The same switch keeps, masked and on this machine only, what three other checks judged.
+      const { setJudgedInputCapture } = await import('../core/judgedInputCapture.js');
+      setJudgedInputCapture(() => toneGateConfig().replayInput?.enabled === true);
       console.log(sharedIntelligence
         ? pc.green('  Messaging tone gate: active (Haiku via shared IntelligenceProvider)')
         : pc.yellow('  Messaging tone gate: deterministic floor only (no IntelligenceProvider available)'));

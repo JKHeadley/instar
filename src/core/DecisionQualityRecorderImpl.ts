@@ -37,6 +37,8 @@
 
 import type { DecisionSettlement, DecisionQualityRecorder } from './decisionQualityTypes.js';
 import { setDecisionQualityRecorder } from './decisionQualityTypes.js';
+import { withJudgedAnswer } from './judgedInputCapture.js';
+import { DP_ATTRIBUTION_JUDGE, DP_TOPIC_INTENT_EXTRACT, DP_WATCHDOG_STUCK_JUDGE } from '../data/provenanceCoverage.js';
 import type { FeatureMetricsLedger, DecisionGrade, GradingRung, EvidenceStrength, JudgedSampleVerdict } from '../monitoring/FeatureMetricsLedger.js';
 import type { JudgmentProvenanceLog, DecisionRowInput } from './JudgmentProvenanceLog.js';
 import {
@@ -58,6 +60,9 @@ export const EVIDENCE_NOTE_CLAMP = 500;
  * them without holding the recorder instance. `unknownDecisionPoint` has TWO
  * feeders serving ONE class (DC r7): the §5.1.4 settlement-write census miss
  * AND an annotation claiming an unknown decision point. */
+
+/** Checks whose answer can quote a person or a terminal: its head stays out of the served context. */
+const ANSWER_NEVER_SERVED: ReadonlySet<string> = new Set([DP_WATCHDOG_STUCK_JUDGE, DP_TOPIC_INTENT_EXTRACT, DP_ATTRIBUTION_JUDGE]);
 
 export interface DecisionAnnotationRejectionCounters {
   /** Annotations whose grade failed the FD3 enum (right|wrong|unknown). */
@@ -260,14 +265,19 @@ export class DecisionQualityRecorderImpl implements DecisionQualityRecorder {
       // Context assembly (§5.1.3/§5.1.5): callerRef relocates INSIDE context
       // (FD8); a raw-response head enters SCRUBBED + 300-clamped — never the
       // served decision field; an errored settlement carries its error class.
-      const context: Record<string, unknown> = {
-        ...(s.provenance.context ?? {}),
+      // For the checks that may keep their whole input and answer privately, no
+      // piece of the answer is served, whether or not this row kept anything.
+      const { rawResponseHead: inheritedHead, ...given } = s.provenance.context ?? {};
+      const headless = ANSWER_NEVER_SERVED.has(decisionPoint);
+      const context = withJudgedAnswer({
+        ...given,
+        ...(!headless && inheritedHead !== undefined ? { rawResponseHead: inheritedHead } : {}),
         ...(s.callerRef !== undefined ? { callerRef: scrubString(String(s.callerRef)).slice(0, 128) } : {}),
-        ...(s.rawResponseHead !== undefined
+        ...(!headless && s.rawResponseHead !== undefined
           ? { rawResponseHead: scrubString(s.rawResponseHead).slice(0, CONTEXT_HEAD_CLAMP) }
           : {}),
         ...(s.errorClass !== undefined ? { errorClass: String(s.errorClass).slice(0, 128) } : {}),
-      };
+      }, s.fullResponse);
       const jplInput: DecisionRowInput = {
         component: entry?.component ?? 'unlabeled',
         decisionPoint,

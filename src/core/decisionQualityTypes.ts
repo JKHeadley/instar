@@ -139,6 +139,12 @@ export interface DecisionSettlement {
    * field.
    */
   rawResponseHead?: string;
+  /**
+   * The whole answer, present ONLY when the decision keeps its judged input
+   * (judgedInputCapture). The recorder masks it into the machine-local part of
+   * the provenance row; it never reaches a served field.
+   */
+  fullResponse?: string;
   /** Wall-clock timestamps: the mint (evaluate entry) and the settlement (exit). */
   mintedAtMs: number;
   settledAtMs: number;

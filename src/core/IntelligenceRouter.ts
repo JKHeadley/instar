@@ -58,6 +58,7 @@ import {
   type DecisionAttemptCapture,
   type DecisionProvenanceBlock,
 } from './decisionQualityTypes.js';
+import { keepsJudgedInput } from './judgedInputCapture.js';
 
 export interface ComponentFrameworksConfig {
   /** Framework for anything not otherwise specified. Defaults to the router's defaultFramework. */
@@ -1308,7 +1309,8 @@ export class IntelligenceRouter implements IntelligenceProvider {
       decision.provenance !== undefined && verdictClass === 'unclassified'
         ? result.slice(0, 600)
         : undefined;
-    this.recordSettlement(decision, verdictClass, undefined, callerRef, rawResponseHead);
+    const fullResponse = keepsJudgedInput(decision.provenance?.context) ? result : undefined;
+    this.recordSettlement(decision, verdictClass, undefined, callerRef, rawResponseHead, fullResponse);
   }
 
   /**
@@ -1332,6 +1334,7 @@ export class IntelligenceRouter implements IntelligenceProvider {
     errorClass: string | undefined,
     callerRef: string | undefined,
     rawResponseHead?: string,
+    fullResponse?: string,
   ): void {
     const recorder = getDecisionQualityRecorder();
     if (!recorder) return;
@@ -1362,6 +1365,7 @@ export class IntelligenceRouter implements IntelligenceProvider {
         // it is dropped for llm rows otherwise.
         callerRef: p !== undefined ? callerRef : undefined,
         rawResponseHead,
+        ...(fullResponse !== undefined ? { fullResponse } : {}),
         mintedAtMs: decision.mintedAtMs,
         settledAtMs: Date.now(),
       });

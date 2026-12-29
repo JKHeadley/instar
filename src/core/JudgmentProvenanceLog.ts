@@ -597,13 +597,14 @@ export class JudgmentProvenanceLog {
     };
     // Only the finished row includes the settlement and escaped public projection.
     // Sacrifice the replay before the generic clamp discards the deferral evidence.
-    if (input.decisionPoint === 'messaging-tone-gate') {
-      const full = input.context[CONTENT_FULL_KEY] as Record<string, unknown> | undefined;
-      if (full?.replayParts && Buffer.byteLength(JSON.stringify(row)) > PROVENANCE_ROW_BYTE_CLAMP) {
-        const { replayParts, ...remaining } = full;
+    const full = input.context[CONTENT_FULL_KEY] as Record<string, unknown> | undefined;
+    const kept = input.decisionPoint === 'messaging-tone-gate' ? 'replayParts' : 'judged';
+    if (full?.[kept]) {
+      if (Buffer.byteLength(JSON.stringify(row)) > PROVENANCE_ROW_BYTE_CLAMP) {
+        const { [kept]: dropped, ...remaining } = full;
         const context = {
           ...input.context, [CONTENT_FULL_KEY]: remaining,
-          captureVersion: 'capture-oversize', captureBytes: Buffer.byteLength(JSON.stringify(replayParts)),
+          captureVersion: 'capture-oversize', captureBytes: Buffer.byteLength(JSON.stringify(dropped)),
         };
         row.contextFull = context;
         row.contextRedacted = projectContext(context);

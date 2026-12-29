@@ -104,6 +104,8 @@ export interface PreCompactionFlushDeps {
   codexSessionsRoot?: string;
   /** Optional override for the Gemini home dir (testing). */
   geminiHome?: string;
+  /** The conversation of the session that sent the event, if it is still that session's. */
+  topicOf?: (payload: PreCompactPayload) => number | null | undefined;
   /** Now provider — overridable for tests. */
   now?: () => Date;
 }
@@ -188,6 +190,10 @@ export class PreCompactionFlush {
     const transcriptTail = this.readTranscriptTail(transcriptPath);
     if (!transcriptTail) return audit('no-transcript', { reason: `path: ${transcriptPath}` });
 
+    // For the decision record only, never in the prompt.
+    let topicId: number | null | undefined;
+    try { topicId = this.deps.topicOf?.(payload); } catch { /* @silent-fallback-ok — a record without its conversation */ }
+
     let llmResponse: string;
     try {
       const prompt = this.buildPrompt(transcriptTail);
@@ -200,12 +206,15 @@ export class PreCompactionFlush {
           attribution: { component: 'PreCompactionFlush' }, // attribution for /metrics/features
           provenance: {
             decisionPoint: DP_PRE_COMPACTION_FLUSH,
-            context: buildPreCompactionFlushDecisionContext({
-              promptText: prompt,
-              transcriptTail,
-              sessionId,
-              trigger,
-            }),
+            context: {
+              ...(typeof topicId === 'number' ? { topicId } : {}),
+              ...buildPreCompactionFlushDecisionContext({
+                promptText: prompt,
+                transcriptTail,
+                sessionId,
+                trigger,
+              }),
+            },
             optionsPresented: ['no-durable-facts', 'write-durable-facts'],
             promptId: PRE_COMPACTION_FLUSH_PROMPT_ID,
           },
