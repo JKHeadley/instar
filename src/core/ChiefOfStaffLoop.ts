@@ -1334,9 +1334,10 @@ export class ChiefOfStaffLoop {
     return value;
   }
 
-  /** §5: one row per bound project (no evidence text; titles are the owner's). */
-  projectsSummary(): ProjectSummaryRow[] {
-    try { return this.summarizeProjects(this.d.journal.loadUnion()); }
+  /** §5: one row per bound project (no evidence text; titles are the owner's). With `only`, that project's row alone:
+   *  each row reads Project Momentum's whole journal, so a question about one project must not build them all. */
+  projectsSummary(only?: string): ProjectSummaryRow[] {
+    try { return this.summarizeProjects(this.d.journal.loadUnion(), undefined, only); }
     catch { /* @silent-fallback-ok: an unreadable legacy union shows no projects. */ return []; }
   }
 
@@ -1354,11 +1355,11 @@ export class ChiefOfStaffLoop {
     return !!ref && !!binding && this.safe(() => this.d.waitCards?.confirmedDone?.(p.conversationKey, ref, binding) === true, false);
   }
 
-  private summarizeProjects(union: UnionEntry[], pacing = (key: string) => this.momentumEnrollment(key)): ProjectSummaryRow[] {
+  private summarizeProjects(union: UnionEntry[], pacing = (key: string) => this.momentumEnrollment(key), only?: string): ProjectSummaryRow[] {
     const cfg = this.d.config(); const now = new Date(this.d.now());
     // Folded once for all projects: per project it cost two whole-union passes on the server's main thread.
     const shared = projectCheckFolds(union);
-    return boundProjects(union).map((p) => {
+    return boundProjects(union).filter((p) => only === undefined || p.conversationKey === only).map((p) => {
       const st = foldProjectCheckState(union, p.conversationKey, { ...this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), includeInspections: true }, now, p.binding, shared);
       const waiting = st.lastVerdict === 'waiting-on-user';
       const waitKind = waiting ? waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) : null;

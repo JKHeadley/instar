@@ -144,4 +144,23 @@ describe('the list and the detail view of a project that is tried again', () => 
     expect(detail).toEqual(list);
     expect((await views(undefined, undefined)).list).toEqual({ [A]: true, [B]: true });
   });
+
+  it('builds the row of one project alone, the same as in the list, and what changed since the last question counts at once', () => {
+    const union = [...project(A, 'started'), ...project(B, 'started')];
+    const asked: string[] = [];
+    let stalled = true;
+    const l = new ChiefOfStaffLoop({
+      now: () => NOW, machineId: 'm1', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
+      momentumPacing: (key: string) => { asked.push(key); return stalled ? { observation: seen('stalled') } : null; },
+      journal: { loadUnion: () => union },
+    } as unknown as ConstructorParameters<typeof ChiefOfStaffLoop>[0]);
+    const list = l.projectsSummary();
+    expect(list.map((p) => [p.conversationKey, p.parked])).toEqual([[A, false], [B, false]]);
+    asked.length = 0;
+    expect(l.projectsSummary(B)).toEqual([list[1]]);
+    expect(asked).toEqual([B]);
+    stalled = false;
+    expect(l.projectsSummary(B)[0]!.parked).toBe(true);
+    expect(l.projectsSummary('telegram:1')).toEqual([]);
+  });
 });

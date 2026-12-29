@@ -7,6 +7,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { PROJECT_MOMENTUM_KIND_REGISTRATION, gatedMomentumWrite } from '../../src/core/ProjectMomentumRecords.js';
 import { startProjectMomentumForServer } from '../../src/server/projectMomentumRuntime.js';
+import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS } from '../../src/core/ChiefOfStaffLoop.js';
+import { buildBindingPut } from '../../src/core/ChiefOfStaffStore.js';
 
 // Boot the actual gate without querying a real account or starting background work.
 vi.mock('../../src/core/githubRuntime.js', () => ({ createAuthenticatedGhExec: () => null }));
@@ -89,6 +91,56 @@ it('checks an ordinary project on five machines even when one report is old and 
     expect(pacing('telegram:22')).toBeNull();
     pool.pop();
     expect(pacing('telegram:22')).toBe('unknown');
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    liveConfig.stop();
+    SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/e2e/momentum-absent-machine-rollback.test.ts' });
+  }
+}, 30000);
+
+it('reads the journal a few times in a round over the projects, not once more for every project there is', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'momentum-round-'));
+  const config = { stateDir, projectDir: stateDir, projectName: 'sample', projectMomentum: { enabled: true } };
+  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(config));
+  const liveConfig = new LiveConfig(stateDir);
+  const registry = new ReplicatedKindRegistry();
+  registry.register(PROJECT_MOMENTUM_KIND_REGISTRATION);
+  const at = Date.now() - 3600000;
+  const hlc = { physical: at, logical: 0, node: 'home' };
+  const keys = Array.from({ length: 20 }, (_, i) => `telegram:${100 + i}`);
+  const followed = keys.slice(0, 3);
+  const entries = followed.map((key) => ({ data: { recordType: 'milestone-node', writerRole: 'project-session', conversationKey: key, recordKey: `node:${key}`, hlc, op: 'put',
+    body: { conversationKey: key, nodeId: 'n1', parentId: 'root', title: 't', result: 'r', check: { type: 'pr-merged', spec: '1' },
+      target: '2026-11-30T00:00:00Z', forecast: 'f', status: 'active', confidence: 'medium', dependsOn: [] } } }));
+  const bound = keys.map((key) => ({ data: buildBindingPut({ conversationKey: key, goal: `Sample ${key}`, checkCadenceHours: 24, doneDefinition: [{ id: 'a', kind: 'judgment', text: 'Done' }],
+    linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date(at).toISOString() } as never)(hlc, 'home')!, origin: 'home' }));
+  let reads = 0;
+  let pacing: (key: string) => never = () => null as never;
+  const cos = new ChiefOfStaffLoop({ now: () => Date.now(), machineId: 'home', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
+    momentumPacing: (key: string) => pacing(key), journal: { loadUnion: () => bound } } as never);
+  const parkedAsked = vi.spyOn(cos, 'projectsSummary');
+  let holds = false;
+  const advertises = { projectMomentumS12: true, projectMomentumS12b: true };
+  vi.useFakeTimers();
+  try {
+    const runtime = await startProjectMomentumForServer(() => ({
+      journal: { flush() {}, readKindComplete: () => { reads += 1; return { complete: true, entries }; } },
+      registry, selfMachineId: 'home',
+      s12Pool: { machines: () => [], selfReceive: () => advertises },
+      onReady: pm => { pacing = pm.pacing as never; },
+      deps: { config, liveConfig, selfMachineId: 'home', holdsLease: () => holds, localVerify: () => null,
+        enrollmentMachines: () => [{ machineId: 'home' }], runningSessions: () => [], cosLoop: () => cos, subscribeStop: null, codexRolloutFor: () => null,
+        s12b: { inventoryReaders: { profileListings: async () => [], vaultItemNames: async () => [], capabilityRegistry: async () => [], accessHeld: async () => [] },
+          resolveChiefOfStaff: async () => null, resolveConversation: async () => null, sendRequest: async () => ({ delivered: false }), wake: async () => ({ sent: false }) } } as never,
+    }));
+    expect(cos.projectsSummary()).toHaveLength(20);
+    parkedAsked.mockClear();
+    holds = true;
+    reads = 0;
+    await runtime.ownerFix!.tick();
+    expect(parkedAsked.mock.calls).toEqual(followed.map((key) => [key]));
+    expect(reads).toBeLessThan(keys.length);
   } finally {
     vi.clearAllTimers();
     vi.useRealTimers();
