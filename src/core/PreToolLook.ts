@@ -16,7 +16,7 @@ export const PRETOOL_LOOK_FILENAME = 'pretool-look.js';
 
 /** The checks behind the look, by the matcher each was registered under. */
 export const PRETOOL_LOOK_CHECKS: Readonly<Record<'Bash' | '*', readonly string[]>> = {
-  Bash: ['grounding-before-messaging.sh', 'deferral-detector.js', 'self-stop-guard.js', 'external-communication-guard.js',
+  Bash: ['deferral-detector.js', 'self-stop-guard.js', 'external-communication-guard.js',
     'post-action-reflection.js', 'pr-hand-lease-guard.js', 'doorway-scan-guard.js', 'slopcheck-guard.js'],
   '*': ['signin-profile-guard.js', 'standdown-guard.js', 'fold-marker-guard.js'],
 };
@@ -45,7 +45,6 @@ const SOURCE = String.raw`#!/usr/bin/env node
 
   // May this check act on this command? (c = the command, never empty)
   const mayAct = {
-    'grounding-before-messaging.sh': c => !!env.TOOL_INPUT || /telegram-reply|send-email|send-message|\/message|\/reply/.test(c),
     'deferral-detector.js': c => /telegram-reply|send-email|send-message|\/telegram\/reply|slack/i.test(c),
     'self-stop-guard.js': c => /telegram-reply|send-email|send-message|\/telegram\/(?:reply|post-update)|slack/i.test(c),
     'external-communication-guard.js': c => !/localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(c) &&

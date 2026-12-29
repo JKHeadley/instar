@@ -10,6 +10,7 @@ import path from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { resolveFrameworkTranscriptPath } from '../../src/core/FrameworkSessionStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 import { ConversationEmbeddingIndex } from '../../src/memory/ConversationEmbeddingIndex.js';
@@ -108,5 +109,64 @@ describe('a question the owner has already answered', () => {
   it('leaves a message the review already holds to the review', async () => {
     const h = await start({ review: '{"pass": false, "rule": "B27_HISTORY_SCOPE", "issue": "Too wide.", "suggestion": "Name the source."}' });
     expect((await h.reply(AGAIN)).body.rule).toBe('B27_HISTORY_SCOPE'); expect(h.sent).toEqual([]);
+  });
+});
+
+describe('an address the session was never given', () => {
+  const ends: Array<() => void | Promise<void>> = [];
+  afterEach(async () => { vi.unstubAllEnvs(); for (const end of ends.splice(0).reverse()) await end(); });
+  const LINKED = 'The seed list is at https://seeds.example.org/spring-list and it is short.';
+  const ID = '11111111-2222-4333-8444-555555555555';
+  const own = { type: 'assistant', message: { content: [{ type: 'text', text: LINKED }] } };
+  const given = { type: 'user', message: { content: [{ type: 'tool_result', content: 'found: https://seeds.example.org/spring-list' }] } };
+
+  async function start(rows: unknown[] | null) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unseen-link-'));
+    ends.push(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'unseen-link-fixture' }));
+    vi.stubEnv('HOME', dir);
+    const record = resolveFrameworkTranscriptPath({ framework: 'claude-code', sessionId: ID, projectDir: dir, homeDir: dir });
+    if (rows) {
+      fs.mkdirSync(path.dirname(record), { recursive: true });
+      fs.writeFileSync(record, rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+    }
+    const sent: string[] = [];
+    const app = express(); app.use(express.json());
+    app.use(createRoutes({
+      config: { authToken: 'test', stateDir: dir, port: 0, projectName: 'test', projectDir: dir, messaging: [] },
+      messagingToneGate: new MessagingToneGate({ evaluate: async () => PASS } as unknown as IntelligenceProvider),
+      telegram: { sendToTopic: async (topicId: number, text: string) => { sent.push(text); return { messageId: 900 + sent.length, topicId }; } },
+      sessionManager: { clearInjectionTracker: () => {}, listRunningSessions: () => [{ id: 's1', tmuxSession: 'garden', telegramTopicId: 42, claudeSessionId: ID, startedAt: new Date().toISOString() }] },
+    } as never));
+    const server = app.listen(0); ends.push(() => new Promise<void>((done) => { server.close(() => done()); }));
+    const reply = async (text: string, metadata?: Record<string, unknown>, topic = 42) => {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/telegram/reply/${topic}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, ...(metadata ? { metadata } : {}) }) });
+      return { status: res.status, body: await res.json() as Record<string, unknown> };
+    };
+    return { reply, sent };
+  }
+
+  it('comes back unsent, and goes out with a sentence that says where it comes from, once for all', async () => {
+    const h = await start([own]); const r = await h.reply(LINKED);
+    expect(r.status).toBe(422);
+    expect(r.body).toMatchObject({ error: 'tone-gate-advisory', notSent: true, rule: 'B31_UNSEEN_LINK' });
+    expect(r.body.issue).toContain('https://seeds.example.org/spring-list');
+    expect((await h.reply(LINKED, { toneAdvisoryAck: 'B31_UNSEEN_LINK' })).body.error).toBe('tone-gate-advisory-reason-required');
+    expect(h.sent).toEqual([]);
+    expect((await h.reply(LINKED, { toneAdvisoryAck: 'B31_UNSEEN_LINK', toneAdvisoryAckReason: 'It stands on the paper bag of the seeds.' })).status).toBe(200);
+    expect((await h.reply(`${LINKED} Sow in March.`, { toneAdvisoryComplied: 'B22_SURFACE_REFERRAL' })).status).toBe(200);
+    expect(h.sent).toHaveLength(2);
+  });
+  it('gives a page on the site of the engine back with the way to a document', async () => {
+    const h = await start([own]); const r = await h.reply('The plan: https://claude.ai/public/artifacts/garden');
+    expect(r.status).toBe(422); expect(String(r.body.suggestion)).toContain('POST /docs'); expect(h.sent).toEqual([]);
+  });
+  it.each<[string, unknown[] | null, string, number]>([
+    ['a tool result named it', [own, given], LINKED, 42],
+    ['the session has no record', null, LINKED, 42],
+    ['no session serves the conversation', [own], LINKED, 43],
+    ['the address is a familiar one', [own], 'It is on https://github.com/example/garden now.', 42],
+  ])('goes out when %s', async (_name, rows, text, topic) => {
+    const h = await start(rows);
+    expect((await h.reply(text, undefined, topic)).status).toBe(200); expect(h.sent).toEqual([text]);
   });
 });
