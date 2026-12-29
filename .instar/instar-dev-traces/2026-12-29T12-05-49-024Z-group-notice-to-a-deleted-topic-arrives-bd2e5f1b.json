@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-notice-to-a-deleted-topic-arrives",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T12:05:49.024Z",
+  "artifactPath": "upgrades/side-effects/group-notice-to-a-deleted-topic-arrives.md",
+  "artifactSha256": "bdc01de9797fe5c0f6466463c2269863d38481eb9f101c970a77de64464802c3",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/telegram-origin/TelegramOriginService.ts",
+    "src/messaging/telegram-origin/types.ts",
+    "src/messaging/topicGone.ts",
+    "src/monitoring/sentinelConsolidatedSend.ts",
+    "tests/unit/TelegramAdapter.test.ts",
+    "tests/unit/sentinel-consolidated-send.test.ts",
+    "tests/unit/server-down-notification-rate-limit.test.ts",
+    "tests/unit/telegram-origin/transport-deadlines.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides where a refused notice to the person goes. A session that did not write it reads that nothing is sent twice and no topic is renamed.",
+  "eli16Path": "upgrades/side-effects/notice-to-a-deleted-topic-arrives.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-notice-to-a-deleted-topic-arrives.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e0ec69d28553a4b335c40c259cbd3af553a36abb8de447462f285de5dfd145e4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T12:05:49.540Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

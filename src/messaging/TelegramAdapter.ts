@@ -44,6 +44,7 @@ import { PAIRING_QUESTION_SOURCE } from './telegram-origin/OriginContentDedup.js
 import { multipartFileName, multipartMediaType, telegramGroupTypes, telegramKindFor, telegramMethodFor, type TelegramMediaKind } from './telegramMedia.js';
 import path from 'node:path';
 import type { MessagingAdapter, Message, OutgoingMessage, UserChannel, IntelligenceProvider, IngressPosition } from '../core/types.js';
+import { classifyTopicSendError, refusedAsGone, replaceLifelineTopic } from './topicGone.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { resolveApprovalOwner } from '../threadline/PairingInviteTelegram.js';
 import { NotificationBatcher, NotificationTier } from './NotificationBatcher.js';
@@ -152,6 +153,8 @@ export interface TelegramConfig {
   promiseTimeoutMinutes?: number;
   /** Lifeline topic thread ID — the always-available channel. Auto-recreated if deleted. */
   lifelineTopicId?: number;
+  /** Numbers the Lifeline topic had before: a message to one of them goes to the present topic. */
+  lifelineFormerTopicIds?: number[];
   /** Dashboard topic thread ID — auto-broadcasts tunnel URL on startup. */
   dashboardTopicId?: number;
   /** Content validation configuration — validates outbound messages against topic purpose */
@@ -1443,17 +1446,18 @@ export class TelegramAdapter implements MessagingAdapter {
       // decision, never a report, so Quiet by Default delivers it (owner-decision, in-process only).
       // A caller that stamped its own envelope (recommended services) keeps it. Do not call this from
       // an inbound-message handler: it would inherit that handler's conversation category instead.
-      const send = () => this.apiCall('sendMessage', {
+      const send = () => this.withLifelineRepair(topicId, (id) => this.apiCall('sendMessage', {
         chat_id: this.config.chatId,
-        message_thread_id: isGeneralTopic(topicId) ? undefined : topicId,
+        message_thread_id: isGeneralTopic(id) ? undefined : id,
         text,
         reply_markup: { inline_keyboard: buttons.map((b) => [{ text: b.text, callback_data: b.data }]) },
         ...(replyTo !== undefined ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
-      });
-      const result = await (notificationContext.getStore() ? send() : withNotificationEnvelope(OWNER_DECISION_ENVELOPE, send)) as { message_id: number };
+      }));
+      const sent = await (notificationContext.getStore() ? send() : withNotificationEnvelope(OWNER_DECISION_ENVELOPE, send));
+      const result = sent.value as { message_id: number };
       if (typeof result?.message_id !== 'number') return null;
       // In the topic's history like every other message, or the session there does not see what was asked.
-      try { this.recordRecoveredOutbound(topicId, text, result.message_id); } catch (err) {
+      try { this.recordRecoveredOutbound(sent.topicId, text, result.message_id); } catch (err) {
         // @silent-fallback-ok — the offer is delivered; a failed history line must not report it as unsent
         console.warn(`[telegram] sendOfferList: delivered, but not written to the history: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1651,7 +1655,8 @@ export class TelegramAdapter implements MessagingAdapter {
   async sendTopicCard(topicId: number | null, text: string, opts: { button?: { text: string; data: string }; replyTo?: number }): Promise<{ chatId: string; messageId: number; topicId: number } | null> {
     const topic = topicId ?? GENERAL_TOPIC_ID;
     const messageId = await withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.sendOfferList(topic, text, opts.button ? [opts.button] : [], opts.replyTo));
-    return messageId === null ? null : { chatId: String(toWireParams({ chat_id: this.config.chatId, message_thread_id: topic }, this.topicSpace()).chat_id), messageId, topicId: topic };
+    const landedIn = this.presentTopic(topic); // the tap is accepted only from the topic the card stands in
+    return messageId === null ? null : { chatId: String(toWireParams({ chat_id: this.config.chatId, message_thread_id: landedIn }, this.topicSpace()).chat_id), messageId, topicId: landedIn };
   }
 
   /**
@@ -2471,12 +2476,13 @@ export class TelegramAdapter implements MessagingAdapter {
           const routed = await this.selectivity.route(topicId, text, envelope);
           if (routed.receipt) return routed.receipt;
         }
-        const sent = await this.selectivityAdmitted.run(true, () => this.sendToTopicDelivered(topicId, text, options));
+        const { value: sent, topicId: landedIn } = await this.selectivityAdmitted.run(true,
+          () => this.withLifelineRepair(topicId, (id) => this.sendToTopicDelivered(id, text, options)));
         if (envelope?.category === 'command-response' && envelope.inboundMessageId) this.commandReceipts.set(sent, { topicId, messageId: sent.messageId, until: Date.now() + 900000, inboundMessageId: envelope.inboundMessageId });
         if (!options?.operatorMirror && !envelope?.inboundMirror && !isTelegramInboundStatusNotice(text) && (isVerifiedReplyEnvelope(envelope) || envelope?.category === 'command-response')) this.selectivity?.markAnswered(topicId);
         // identity-security-creation-provenance v5: a later message into a topic disarms a cross-topic
         // proposal waiting there, so an owner's "yes" can only answer the proposal itself.
-        if (this.onTopicMessageSent && typeof sent.messageId === 'number') { try { this.onTopicMessageSent(topicId, sent.messageId); } catch { /* @silent-fallback-ok: an observer fault never blocks a send */ } }
+        if (this.onTopicMessageSent && typeof sent.messageId === 'number') { try { this.onTopicMessageSent(landedIn, sent.messageId); } catch { /* @silent-fallback-ok: an observer fault never blocks a send */ } }
         return sent;
       } catch (error) { if (error instanceof QuietRecordedError) return error.receipt; throw error; }
     });
@@ -3335,11 +3341,7 @@ export class TelegramAdapter implements MessagingAdapter {
         message_thread_id: this.config.lifelineTopicId,
         action: 'typing',
       });
-      // Best-effort rename to styled name if it doesn't match
-      const currentName = this.topicToName.get(this.config.lifelineTopicId);
-      if (currentName && !currentName.includes(TOPIC_STYLE.SYSTEM.emoji)) {
-        await this.editForumTopic(this.config.lifelineTopicId, styledName, TOPIC_STYLE.SYSTEM.color);
-      }
+      // Never renamed here: it can be a living topic of the person that took over the alerts.
       console.log(`[telegram] Lifeline topic verified: ${this.config.lifelineTopicId}`);
       return this.config.lifelineTopicId;
     } catch (err) {
@@ -3347,11 +3349,17 @@ export class TelegramAdapter implements MessagingAdapter {
       // Topic was deleted — "message thread not found" or "TOPIC_CLOSED" or similar
       if (errStr.includes('thread not found') || errStr.includes('TOPIC_DELETED') ||
           errStr.includes('TOPIC_CLOSED') || errStr.includes('not found')) {
-        console.log(`[telegram] Lifeline topic ${this.config.lifelineTopicId} was deleted — recreating`);
+        const gone = this.config.lifelineTopicId;
+        const known = classifyTopicSendError(errStr) === 'chat-not-found' ? undefined : this.knownAlertTopics(gone)[0];
+        if (known !== undefined) {
+          this.adoptLifelineTopic(gone, known);
+          return known;
+        }
+        if (!this.canCreateSystemTopics()) return null; // only the serving machine creates one
+        console.log(`[telegram] Lifeline topic ${gone} was deleted — recreating`);
         try {
           const topic = await this.createForumTopic(styledName, TOPIC_STYLE.SYSTEM.color, { origin: 'system', bounded: true, label: 'lifeline' });
-          this.config.lifelineTopicId = topic.topicId;
-          this.persistLifelineTopicId(topic.topicId);
+          this.adoptLifelineTopic(gone, topic.topicId);
           console.log(`[telegram] Recreated Lifeline topic: ${topic.topicId}`);
           return topic.topicId;
         } catch (recreateErr) {
@@ -3361,6 +3369,7 @@ export class TelegramAdapter implements MessagingAdapter {
             fallback: 'No lifeline topic — agent unreachable in emergencies',
             reason: `Lifeline topic deleted and recreation failed: ${recreateErr instanceof Error ? recreateErr.message : String(recreateErr)}`,
             impact: 'Agent cannot receive emergency commands or stall recovery signals.',
+            internalOnly: true,
           });
           return null;
         }
@@ -3388,9 +3397,122 @@ export class TelegramAdapter implements MessagingAdapter {
         fallback: 'Using unverified (possibly stale) lifeline topic ID',
         reason: `Lifeline topic check failed after retry: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`,
         impact: 'Lifeline may be unreachable — messages to agent could fail silently.',
+        internalOnly: true,
       });
       return this.config.lifelineTopicId;
     }
+  }
+
+  /** The topic a message for `topicId` goes to: a former Lifeline topic stands for the present one. */
+  private presentTopic(topicId: number): number {
+    const former = this.config.lifelineFormerTopicIds;
+    return this.config.lifelineTopicId && Array.isArray(former) && former.includes(topicId) ? this.config.lifelineTopicId : topicId;
+  }
+
+  /** The repair that runs now; messages refused meanwhile wait for it instead of starting another. */
+  private lifelineRepair: Promise<number> | null = null;
+  /** A topic was asked for and no message has arrived in it yet: this process asks for no second one. */
+  private lifelineCreateUnproven = false;
+  private lifelineRepairReported = false;
+
+  /**
+   * Every message to the Lifeline topic goes through here. When Telegram refuses it because the topic
+   * is gone, that same message goes once to the topic that takes its place: it was refused, so it cannot
+   * arrive twice. Every other failure is the caller's, as before. The check at the start cannot find this:
+   * the typing signal can pass for a topic that refuses a message.
+   */
+  private async withLifelineRepair<T>(topicId: number, deliver: (topicId: number) => Promise<T>): Promise<{ value: T; topicId: number }> {
+    const target = this.presentTopic(topicId);
+    try {
+      return { value: await deliver(target), topicId: target };
+    } catch (err) {
+      if (!refusedAsGone(err)) throw err;
+      let place = this.presentTopic(target); // another message may have found the new place meanwhile
+      if (place === target && target !== this.config.lifelineTopicId) throw err;
+      if (place === target && this.lifelineRepair) place = await this.lifelineRepair;
+      else if (place === target) {
+        let done!: (topicId: number) => void;
+        this.lifelineRepair = new Promise((resolve) => { done = resolve; });
+        try {
+          const repaired = await this.repairGoneLifeline(target, deliver);
+          if (!repaired) throw err;
+          return repaired;
+        } finally {
+          this.lifelineRepair = null;
+          done(this.presentTopic(target));
+        }
+      }
+      if (place === target) throw err;
+      return { value: await deliver(place), topicId: place };
+    }
+  }
+
+  /**
+   * Living topics this agent already has for alerts, best first: the one alerts topic, then its newest own
+   * Lifeline topic. Never one of the issues group: other people read there.
+   */
+  private knownAlertTopics(gone: number): number[] {
+    let hub: number | null | undefined;
+    try { hub = this.config.getAttentionHubTopicId?.(); }
+    catch { hub = null; } // @silent-fallback-ok — an unreadable record names no alerts topic; an own Lifeline topic is looked for next
+    const own = [...this.topicToName].filter(([id, name]) => name === `${TOPIC_STYLE.SYSTEM.emoji} Lifeline`).map(([id]) => id);
+    const newest = Math.max(0, ...own.filter((id) => id !== gone && !isIssuesTopicId(id)));
+    return [...new Set([hub, newest])].filter((id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 1 && id !== gone && !isIssuesTopicId(id));
+  }
+
+  private adoptLifelineTopic(gone: number, topicId: number): void {
+    replaceLifelineTopic(this.config, topicId);
+    this.persistLifelineTopicId(topicId);
+    this.lifelineRepairReported = false;
+    console.log(`[telegram] Lifeline topic ${gone} is gone; its messages go to topic ${topicId} now`);
+  }
+
+  /** The refused message itself is the proof that a known topic lives. Null = no place found, recorded for the health view. */
+  private async repairGoneLifeline<T>(gone: number, deliver: (topicId: number) => Promise<T>): Promise<{ value: T; topicId: number } | null> {
+    for (const topicId of this.knownAlertTopics(gone)) {
+      try {
+        const value = await deliver(topicId);
+        this.adoptLifelineTopic(gone, topicId);
+        return { value, topicId };
+      } catch (err) {
+        if (!refusedAsGone(err)) throw err; // it may have arrived: no second send
+      }
+    }
+    let why = 'this machine may not create a system topic';
+    // Only the machine that serves creates one, so two machines never do it together.
+    if (!this.suppressLifelineAutoCreate && !this.notAForum && this.canCreateSystemTopics()) {
+      if (this.lifelineCreateUnproven) why = 'no message has arrived in the new topic that was asked for before';
+      else {
+        let created: number | null = null;
+        try {
+          created = (await this.createForumTopic(`${TOPIC_STYLE.SYSTEM.emoji} Lifeline`, TOPIC_STYLE.SYSTEM.color, { origin: 'system', bounded: true, label: 'lifeline' })).topicId;
+        } catch (err) {
+          // @silent-fallback-ok — recorded below for the health view, and the caller gets the refusal of its message
+          why = `a new topic could not be created: ${err instanceof Error ? err.message : String(err)}`;
+          this.lifelineCreateUnproven = !/\((4\d\d)\)/.test(why);
+          if (this.config.token) why = why.split(this.config.token).join('[REDACTED]'); // a network error can quote the address
+        }
+        if (created !== null) {
+          this.lifelineCreateUnproven = true;
+          this.adoptLifelineTopic(gone, created);
+          const value = await deliver(created);
+          this.lifelineCreateUnproven = false;
+          return { value, topicId: created };
+        }
+      }
+    }
+    if (!this.lifelineRepairReported) {
+      this.lifelineRepairReported = true;
+      DegradationReporter.getInstance().report({
+        feature: 'Telegram.Lifeline',
+        primary: 'A topic for messages that must reach the person',
+        fallback: 'Messages to the Lifeline topic are refused',
+        reason: `The Lifeline topic is gone and no other one was found: ${why}`,
+        impact: 'Alerts that use the Lifeline topic as their last way do not arrive.',
+        internalOnly: true,
+      });
+    }
+    return null;
   }
 
   /**
@@ -3413,7 +3535,7 @@ export class TelegramAdapter implements MessagingAdapter {
               (m: { type: string }) => m.type === 'telegram'
             );
             if (telegramEntry?.config) {
-              telegramEntry.config.lifelineTopicId = topicId;
+              replaceLifelineTopic(telegramEntry.config, topicId);
               const tmpPath = `${configPath}.${process.pid}.tmp`;
               fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2));
               fs.renameSync(tmpPath, configPath);
