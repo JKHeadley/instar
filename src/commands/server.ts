@@ -18136,6 +18136,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       type _LogEntry = import('../monitoring/SentinelNotifier.js').SentinelLogEntry;
 
       const sessionSurface = {
+        observeScreens: sessionManager.observeScreens,
         captureOutput: (s: string, lines?: number) => sessionManager.captureOutput(s, lines),
         isSessionAlive: (s: string) => sessionManager.isSessionAlive(s),
         sendKey: (s: string, key: string) => sessionManager.sendKey(s, key),
