@@ -27682,7 +27682,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     // would otherwise delay legitimate zombie kills for young-but-stuck sessions.
     {
       const { ReapGuard } = await import('../core/ReapGuard.js');
-      sessionManager.setReapGuard(new ReapGuard(reapGuardDeps, { minAgeMs: 0 }));
+      sessionManager.setReapGuard(new ReapGuard(reapGuardDeps, { minAgeMs: 0 }),
+        (name) => sessionManager.hasActiveProcesses(name, true));
     }
     // (setAwakeChecker is wired earlier, before the boot purge, so the purge is
     //  lease-gated — see the §P3/§P4 block above.)
@@ -27915,7 +27916,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       {
         ...reapGuardDeps,
         dirtyCheck: _yieldSafetyDirtyCheck,
-        hasLiveToolShell: (s) => sessionManager.hasLiveToolShell(s),
+        hasLiveToolShell: (s, fresh) => sessionManager.hasLiveToolShell(s, fresh),
         listRunningSessions: () => sessionManager.listRunningSessions(),
         captureOutput: (s, n) => sessionManager.captureOutput(s, n) ?? '',
         frameworkForSession: (s) => sessionManager.frameworkForSession(s) as 'claude-code' | 'codex-cli' | undefined,
@@ -27973,6 +27974,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // holds an otherwise-reapable session hostage under host load.
         descendantCpuSeconds: (s) => sessionManager.descendantCpuSeconds(s),
         warmProcessTable: () => sessionManager.warmProcessTable(),
+        observeProcesses: (read) => sessionManager.observeProcesses(read),
         // Post-transfer closeout (2026-06-05): the OTHER machine that owns this
         // topic per the session-pool ownership registry, as a display identifier
         // (nickname when resolvable). Late-binds the pool objects — they are
@@ -28785,6 +28787,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           listRunningSessions: () => sessionManager.listRunningSessions(),
           probeLiveness: (names) => sessionManager.probeLivenessBatch(names),
           warmProcessTable: () => sessionManager.warmProcessTable(),
+          observeProcesses: (read) => sessionManager.observeProcesses(read),
           snapshot: (session) => {
             const framework = session.framework ?? sessionManager.frameworkForSession(session.tmuxSession) ?? 'claude-code';
             const sessionId = framework === 'claude-code' ? (session.claudeSessionId ?? '') : '';
@@ -39849,8 +39852,16 @@ export async function startServer(options: StartOptions): Promise<void> {
             intelligence: foldPinnedIntelligence(sharedIntelligence),
             sessionOps: {
               exists: (tmux) => sessionManager.tmuxSessionExists(tmux),
-              workState: (tmux) => sessionManager.checkSessionWorkState(tmux),
-              hasLiveToolShell: (tmux) => sessionManager.hasLiveToolShell(tmux),
+              workState: async (tmux) => {
+                const state = await sessionManager.checkSessionWorkState(tmux);
+                if (state === 'idle') await sessionManager.warmProcessTable();
+                return state;
+              },
+              hasLiveToolShell: (tmux) => {
+                const shell = sessionManager.observeProcesses(() => sessionManager.hasLiveToolShell(tmux));
+                if (shell === undefined) throw new Error('Process observation unavailable');
+                return shell;
+              },
               hasActiveSubagents: (cid) => subagentTracker.hasActiveSubagents(cid),
               pendingInjection: (tmux) => sessionManager.getPendingInjection(tmux) !== undefined,
               inject: (tmux, text) => sessionManager.injectMessage(tmux, text, { firstParty: { source: 'fold-handoff' } }),

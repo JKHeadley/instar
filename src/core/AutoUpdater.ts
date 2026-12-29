@@ -1264,6 +1264,7 @@ export class AutoUpdater {
       return;
     }
 
+    await this.sessionManager.warmProcessTable?.();
     const result = this.gate.canRestart(this.sessionManager, this.sessionMonitor);
 
     if (result.unresponsiveSessions?.length) {
