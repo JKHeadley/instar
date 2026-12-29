@@ -756,6 +756,29 @@ describe('SessionReaper — Build-Session Yield Safety (ACT-839): pre-kill dirty
 });
 
 describe('SessionReaper — the pass lets other work run', () => {
+  it('a tick that fails is one line in the log, nothing is ended, and the next one runs as usual', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const seen: string[] = [];
+    let fail = true;
+    const h = harness({
+      cfg: { tickIntervalSec: 120 },
+      deps: {
+        warmProcessTable: async () => { if (fail) { fail = false; throw new Error('spawn EPERM'); } },
+        captureOutput: (tmuxSession) => { seen.push(tmuxSession); return IDLE_FRAME; },
+      },
+    });
+    try {
+      h.reaper.start();
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringContaining('spawn EPERM')]);
+      expect(seen).toEqual([]);
+      expect(h.terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect(seen.length).toBeGreaterThan(0);
+    } finally { h.reaper.stop(); warn.mockRestore(); vi.useRealTimers(); }
+  });
+
   it('before each session lets waiting work run, then has the process table read without blocking', async () => {
     const order: string[] = [];
     const sessions = ['s1', 's2', 's3'].map((id) => mkSession({ id, tmuxSession: id }));

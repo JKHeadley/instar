@@ -8786,9 +8786,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * keeps a live process (so `hasActiveProcesses` reads true and the stale-session
    * escalation never fires), but its CPU-seconds stay flat — which this exposes.
    *
-   * Returns 0 on any failure; callers compare DELTAS, so a flat/zero reading just
-   * reads as "no CPU progress" (the backstop's other signals + the operator-ask
-   * escalation make that safe — it never auto-kills).
+   * Returns NaN when the processes could not be read. That is "unknown", never "used
+   * no CPU": the reaper then keeps the session, the backstop does not call it stale.
    */
   descendantCpuSeconds(tmuxSession: string): number {
     try {
@@ -8825,8 +8824,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         total += parseProcTimeToSeconds(p.time);
       }
       return total;
-    } catch { /* @silent-fallback-ok: an unreadable process sample contributes no CPU evidence */
-      return 0;
+    } catch { /* @silent-fallback-ok: an unreadable process sample is unknown, and both callers treat it so */
+      return Number.NaN;
     }
   }
 
@@ -8936,11 +8935,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return this.psSnapshotShared.promise;
     }
     this.psSnapshotForkCount += 1;
-    const promise = execFileAsync('ps', ['-eo', PS_TABLE_COLUMNS], {
+    // Inside an async function: a start the system does not permit throws at once and would pass by the catch below.
+    const promise = (async () => execFileAsync('ps', ['-eo', PS_TABLE_COLUMNS], {
       timeout: 5000,
       killSignal: 'SIGKILL' as const,
       maxBuffer: PS_TABLE_MAX_BUFFER,
-    })
+    }))()
       .then(({ stdout }) => {
         // The sync probes ask for the same table; without this each starts its own `ps` and blocks for it.
         // Counted from its arrival: on a busy machine `ps` itself takes seconds, and a table already too old would be read again, blocking.
