@@ -9766,7 +9766,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // journal/lock used by injectMessage(). Every in-process caller now reaches
     // the same rawInject authority; InputGuard remains the responsibility of
     // the external injectMessage boundary.
-    return this.rawInject(tmuxSession, input, undefined, undefined, onSubmitted, undefined, undefined, false, undefined, fromPerson);
+    return this.rawInject(tmuxSession, input, undefined, undefined, onSubmitted, undefined, undefined, false, undefined, fromPerson, fromPerson);
   }
 
   /** Privacy-safe lifecycle counts for authenticated diagnostics. */
@@ -13615,7 +13615,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void, immediateOnly = false, telegramInbound?: TelegramInboundIdentity, mayMeetMenu = false): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void, immediateOnly = false, telegramInbound?: TelegramInboundIdentity, mayMeetMenu = false, typedByPerson = false): boolean {
     const silentStart = immediateOnly ? undefined : this.silentStartReadyForText(tmuxSession);
     if (silentStart) return this.injectFirstTextOfSilentStart(silentStart, text, authoritativeConversationId, onHandedOff, onSubmitted, writeGate, beforeDelayedEnter, telegramInbound);
     this.queuedNotTyped.delete(tmuxSession);
@@ -13884,7 +13884,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             conversationId, trackedDelivery.deliveryId, ownerMachineId, ownerEpoch,
           ) && this.localMachineId() === ownerMachineId
             && this.ownerEpochForConversation(conversationId) === ownerEpoch,
-          effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, text, framework, () => { lease.assertHeld(); delayedEnterCheck?.(); }),
+          effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, text, framework, () => { lease.assertHeld(); delayedEnterCheck?.(); }, typedByPerson),
         });
         // Bookkeeping must never free the pane while a submit is still scheduled: a throwing
         // refresh is logged, and the tail below is still handed to the sequencer.
@@ -13912,7 +13912,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         afterSubmit();
         return { value: true };
       }
-      const submit = this.performTmuxInjectionEffect(tmuxSession, text, framework, delayedEnterCheck);
+      const submit = this.performTmuxInjectionEffect(tmuxSession, text, framework, delayedEnterCheck, typedByPerson);
       if (submit) return { value: true, tail: submit.then(afterSubmit) };
       afterSubmit();
       return { value: true };
@@ -13970,6 +13970,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     /** Called immediately before every key pressed after an await; a throw stops the remaining keys.
      *  Tracked callers pass the lease's assertHeld so a lost lease never sends another key. */
     beforeDelayedKey?: () => void,
+    typedByPerson = false,
   ): void | Promise<void> {
     // D3 (docs/specs/confined-spawn-subscription-reroute.md): the real text chokepoint. A confined
     // session takes text from no Instar writer (prompt delivery, control commands, retries).
@@ -13977,7 +13978,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     text = this.guardConfinedToolsText(tmuxSession, text);
     // Record one send after the confinement checks, before splitting the text.
     noteLiteralSend(tmuxSession, text);
-    const pasted = text.includes('\n') || text.includes('\t');
+    // Codex completes words while they are typed: `$(` became the name of a skill, and texts got lost. So every
+    // text for Codex is pasted. Still typed: its own commands (`/goal`), the empty text (only Return is meant), and
+    // what a person types: it can answer a menu, and the Return after a paste would confirm the marked choice.
+    const completed = framework === CODEX_CLI_FRAMEWORK && text !== '' && !text.startsWith('/') && !typedByPerson;
+    const pasted = text.includes('\n') || text.includes('\t') || completed;
     const span = studioTraceBegin('delivery-effect', { characters: text.length, multiline: pasted });
     try {
       const exactTarget = `=${tmuxSession}:`;
