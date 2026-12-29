@@ -423,6 +423,7 @@ describe('PermissionPromptAutoResolver — Layer 3 persistence', () => {
     }
     expect(h.defects).toHaveLength(1);
     expect(h.defects[0].layer).toBe('layer2');
+    expect(h.defects[0].reason).toContain(`session ${h.defects[0].sessionName} is wedged`);
     expect(h.resolver.stateSizes().persistMenus).toBe(0);
   });
 

@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-notices-stop-asking-the-owner-about-agent-work",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T09:29:08.250Z",
+  "artifactPath": "upgrades/side-effects/group-notices-stop-asking-the-owner-about-agent-work.md",
+  "artifactSha256": "1c464adae01ae38824d93fab924a8f3acc67f3372e7faf76110f55c97c9a64dc",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/feedback-factory/triage/FeedbackTriageService.ts",
+    "src/monitoring/CollaborationRedriveEngine.ts",
+    "src/monitoring/PermissionPromptAutoResolver.ts",
+    "tests/unit/CollaborationRedriveEngine.test.ts",
+    "tests/unit/feedback-factory/triage-service.test.ts",
+    "tests/unit/permission-prompt-auto-resolver.test.ts",
+    "tests/unit/permission-prompt-resolver-abstention-silent.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes texts, the content of one list and one field. No rule, limit or stored form changes.",
+  "eli16Path": "upgrades/side-effects/notices-stop-asking-the-owner-about-agent-work.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-notices-stop-asking-the-owner-about-agent-work.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f7e7a53281ecd2449494e663a4748b6ed853be0e211e3636a967513067566649",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T09:29:08.761Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

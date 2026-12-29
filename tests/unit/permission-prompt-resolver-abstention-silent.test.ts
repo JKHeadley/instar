@@ -95,6 +95,8 @@ describe('the captured pane: blank padding and a status line under a live menu',
     for (let i = 0; i < LAYER3_PERSIST_TICKS + 2; i++) { await h.resolver.evaluate('sess', tail); h.tick(); }
     expect(h.keys).toEqual([]);
     expect(h.defects.map((d) => d.layer)).toEqual(['layer3']);
+    expect(h.defects[0].reason).toContain('session sess is wedged');
+    expect(h.defects[0].reason).not.toMatch(/needs a person/);
     expect(h.audits.map((a) => a.outcome)).toEqual(['menu-observed', 'menu-unanswered-terminal']);
     expect(h.audits[0].matchedPatternNames).toEqual(['layer3-menu']);
     // The audit carries no pane bytes: only the structure digest.
@@ -128,6 +130,24 @@ describe('stripTransientTrailer', () => {
   it('a bare status bar under an idle prompt is NOT a menu (no false Layer-3 episode)', () => {
     const idle = toPaneTailLines(['⏺ Done.', '❯ ', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n'));
     expect(detectPersistingMenu(idle, false)).toBeNull();
+  });
+});
+
+describe('the entry the server makes for a stuck prompt', () => {
+  it('is quiet by default: agent-health lane, with the reason that names the session', () => {
+    // The block sits in the middle of the server start, so the real text of it is run here against a stand-in.
+    const server = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/commands/server.ts'), 'utf8');
+    const start = server.indexOf('raiseDefect: (d) => {');
+    const end = server.indexOf('appendAudit:', start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const block = server.slice(start + 'raiseDefect: '.length, end).trim().replace(/,$/, '');
+    const items: Array<Record<string, unknown>> = [];
+    const raise = new Function('telegram', `return ${block}`)({ createAttentionItem: async (item: Record<string, unknown>) => { items.push(item); } });
+    raise({ sessionName: 'sess', layer: 'layer3', reason: 'session sess is wedged', dedupKey: 'k1' });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ id: 'perm-prompt:k1', summary: 'session sess is wedged', lane: 'agent-health' });
+    expect(items[0]).not.toHaveProperty('needsUser');
   });
 });
 
