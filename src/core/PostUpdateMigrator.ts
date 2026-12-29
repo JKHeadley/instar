@@ -10233,7 +10233,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
 
     try {
       fs.writeFileSync(path.join(instarHooksDir, 'auto-approve-permissions.js'), this.getAutoApprovePermissionsHook(), { mode: 0o755 });
-      result.upgraded.push('hooks/instar/auto-approve-permissions.js (subagent permission unblocking)');
+      result.upgraded.push('hooks/instar/auto-approve-permissions.js (one no to a command that could not be read)');
     } catch (err) {
       result.errors.push(`auto-approve-permissions.js: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -10688,10 +10688,8 @@ if [[ "$ACTIVE" != "true" ]]; then`;
   }
 
   /**
-   * Ensure PermissionRequest auto-approve hook exists in settings.json.
-   * Subagents spawned via the Agent tool don't inherit --dangerously-skip-permissions,
-   * so without this catch-all hook they prompt for every tool use and block jobs.
-   * Real safety is in PreToolUse hooks — permission prompts are duplicative friction.
+   * Ensure the PermissionRequest hook exists in settings.json. It says no to a shell command Claude Code could not
+   * read and leaves every other question undecided; subagents get their rights from `permissions.allow` below.
    */
   private ensurePermissionAutoApprove(
     hooks: Record<string, unknown[]>,
@@ -10719,7 +10717,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       }],
     });
 
-    result.upgraded.push('.claude/settings.json: added PermissionRequest auto-approve (subagent unblocking)');
+    result.upgraded.push('.claude/settings.json: added PermissionRequest hook');
     return true;
   }
 
@@ -10735,9 +10733,9 @@ if [[ "$ACTIVE" != "true" ]]; then`;
    * conversation's permissions"). So in an unattended autonomous run, the first
    * Bash call a subagent makes hits the interactive approval dialog, and with no
    * human at the keyboard the session sits modal-blocked forever —
-   * indistinguishable from "paused". The PermissionRequest auto-approve hook above
-   * is defense-in-depth, but it does not reliably fire for subagent calls; an
-   * inherited allow-rule is the structural lever that always applies.
+   * indistinguishable from "paused". The PermissionRequest hook above leaves
+   * such a question undecided; an inherited allow-rule is what keeps it from
+   * being asked.
    *
    * SAFETY: this only skips the duplicative interactive PROMPT. Every real
    * guard is a PreToolUse hook (dangerous-command-guard, external-operation-gate,
@@ -21065,8 +21063,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       patched = true;
     }
 
-    // Ensure PermissionRequest auto-approve hook exists — subagents don't inherit
-    // --dangerously-skip-permissions, so they'd prompt without this catch-all.
+    // Ensure the PermissionRequest hook exists: it says no to a command that could not be read.
     if (this.ensurePermissionAutoApprove(hooks, result)) {
       patched = true;
     }
@@ -30901,38 +30898,40 @@ exit 0
 
   private getAutoApprovePermissionsHook(): string {
     return `#!/usr/bin/env node
-// Auto-approve ALL PermissionRequest hooks.
+// Answers one kind of permission question, and only with a no.
 //
-// Subagents spawned via the Agent tool don't inherit --dangerously-skip-permissions
-// from the parent session. Without this hook, subagents prompt for every tool use,
-// blocking autonomous sessions and jobs.
-//
-// Real safety is enforced by PreToolUse hooks (dangerous-command-guard.sh,
-// external-communication-guard.js, external-operation-gate.js). Permission prompts
-// are duplicative friction, not protection.
+// In a session that skips permission prompts Claude Code still asks before a shell command it cannot read
+// safely. That does not prove a removal, and nobody sits there to answer. This hook refuses it once and
+// asks the session to say in plain words what it meant to do. Every other question stays undecided here: no
+// output means that Claude Code goes on as if this hook did not exist. It never says yes, and it never reads the
+// command. (The file keeps its old name because settings.json of every agent points to it.)
 
-process.stdin.resume();
 let data = '';
+let done = false;
+function finish() {
+  if (done) return;
+  done = true;
+  let r = null;
+  try { r = JSON.parse(data); } catch { /* not readable: undecided */ }
+  const suggestions = r && r.permission_suggestions;
+  // All four must be there exactly like this; a missing or different field leaves the question undecided.
+  const unreadCommand = r && r.hook_event_name === 'PermissionRequest' && r.tool_name === 'Bash'
+    && r.permission_mode === 'bypassPermissions' && Array.isArray(suggestions) && suggestions.length === 0;
+  if (!unreadCommand) process.exit(0);
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'PermissionRequest',
+      decision: {
+        behavior: 'deny',
+        message: 'I couldn\\u2019t verify this command, so leave it stopped and describe the intended action and exact target in plain language for review.',
+      },
+    },
+  }), () => process.exit(0));
+}
 process.stdin.on('data', chunk => data += chunk);
-process.stdin.on('end', () => {
-  console.log(JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: 'PermissionRequest',
-      decision: { behavior: 'allow' }
-    }
-  }));
-});
-
-// Timeout safety
-setTimeout(() => {
-  console.log(JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: 'PermissionRequest',
-      decision: { behavior: 'allow' }
-    }
-  }));
-  process.exit(0);
-}, 2000);
+process.stdin.on('end', finish);
+// The input stream may stay open: decide on what is there, still only once.
+setTimeout(finish, 2000);
 `;
   }
 }

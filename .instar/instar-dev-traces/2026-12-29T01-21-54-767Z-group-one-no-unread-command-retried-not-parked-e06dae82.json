@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-one-no-unread-command-retried-not-parked",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T01:21:54.767Z",
+  "artifactPath": "upgrades/side-effects/group-one-no-unread-command-retried-not-parked.md",
+  "artifactSha256": "87e76dcf9f4e42608832b4c600304f0f55cd1f08d27876aa5f52cc02dc8348fb",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/ChiefOfStaffDashboardJournal.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/ChiefOfStaffDashboardJournal.test.ts",
+    "tests/unit/chief-of-staff-fold-once.test.ts",
+    "tests/unit/permission-question-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One hook that exists gives one answer less, and one more field in a reading that exists.",
+  "eli16Path": "upgrades/side-effects/one-no-unread-command-retried-not-parked.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-no-unread-command-retried-not-parked.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a7406fd1ecf6855a6e7da200ea475f8c8f7379feec07880b0aa1464c0226f985",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T01:21:55.180Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
