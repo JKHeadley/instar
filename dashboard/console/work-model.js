@@ -200,7 +200,7 @@ export function capacityWords(cap, now = Date.now()) {
 const ACTION_LABEL = {
   approve: 'Approve', answer: 'Answer', 'confirm-done': 'Confirm done', reopen: 'Reopen', unhold: 'Release hold',
   retry: 'Try again', 'withdraw-approval': 'Withdraw approval', archive: 'Archive', unarchive: 'Restore',
-  hold: 'Put on hold', redact: 'Remove for good', 'close-done': 'Done', 'close-not-important': 'Not important',
+  hold: 'Put on hold', redact: 'Remove for good', 'close-done': 'Done', 'close-not-important': 'Not important', decline: 'Decline',
   'approve-kind': 'Approve, and don\'t ask me again about this kind', 'ask-again': 'Ask me about this kind again',
 };
 export function actionLabel(a) { return ACTION_LABEL[a] || a; }
@@ -228,11 +228,16 @@ export function askAgainLine(card, done = false) {
 export const CLOSE_WORDS = {
   'close-done': { as: 'done', label: 'What was done', hint: 'A line on what was done. It stays on the card.', missing: 'Say in a line what was done before closing this card.' },
   'close-not-important': { as: 'not-important', label: 'Why this is not important', hint: 'The agent reads these reasons before it raises a new card.', missing: 'Say why this is not important. The agent reads these reasons before it raises a new card.' },
+  // A card still waiting for a yes: the same close under the word for it, its reason optional.
+  decline: { as: 'not-important', label: 'Why (optional)', hint: 'You can leave this empty. The agent reads a reason before it raises a new card.', missing: null },
 };
+/** Declined with no reason: the board's own note (NO_REASON in WorkBoardService.ts) stands in the record, never words the person wrote. */
+const unsaid = (c) => c.as === 'not-important' && c.note === 'No reason given.';
 /** The person's close in force, in words, or null. */
 export function closeoutLine(card) {
   const c = card && card.closeout;
   if (!c || typeof c.note !== 'string') return null;
+  if (unsaid(c)) return `Declined by ${byWords(c.by)}${c.at ? `, ${whenWords(c.at)}` : ''}. No reason was given.`;
   return `${c.as === 'done' ? 'Closed as done' : 'Closed as not important'} by ${byWords(c.by)}${c.at ? `, ${whenWords(c.at)}` : ''}: ${c.note}`;
 }
 // ── slice 2 (docs/specs/work-board-cards-appear.md §2–3): why you, what a card is about, server-owned cards ──
@@ -325,8 +330,8 @@ export function cardActions(card, { inSheet = false } = {}) {
   // An answer can be given while the card is in another state too (a question on a held card).
   if (card.question && card.status !== 'waiting-on-person' && !closed) add('answer');
   if (!closed) {
-    // A card still waiting for approval has nothing done yet: it can only be dismissed as Not important.
-    if (canClose(card)) { if (card.status !== 'needs-approval') add('close-done'); add('close-not-important'); } else add('archive');
+    // A card still waiting for approval has nothing done yet: it can only be declined.
+    if (canClose(card)) { if (card.status !== 'needs-approval') add('close-done'); add(card.status === 'needs-approval' || card.status === 'not-started' ? 'decline' : 'close-not-important'); } else add('archive');
     // "Done" would stand beside "Yes, close the project" and do something else; "Not yet" takes the card off the list.
     // After a Yes there is nothing left to answer or to close here.
     const done = yesOutcome(card) !== null;
@@ -396,11 +401,11 @@ export function tapBody(card, action, extra = {}) {
     }
     case 'retry': miss = need(card.retryOf, 'There is nothing to try again.'); body.retryOf = card.retryOf; break;
     case 'hold': case 'withdraw-approval': case 'archive': case 'redact': break;
-    case 'close-done': case 'close-not-important': {
+    case 'close-done': case 'close-not-important': case 'decline': {
       const words = CLOSE_WORDS[action];
       const note = typeof extra.note === 'string' ? extra.note.trim() : '';
-      miss = need(note, words.missing) || (note.length > CLOSE_NOTE_MAX ? { ok: false, reason: `Keep it under ${CLOSE_NOTE_MAX} characters.` } : null);
-      body.action = 'archive'; body.closeAs = words.as; body.note = note;
+      miss = need(note || !words.missing, words.missing) || (note.length > CLOSE_NOTE_MAX ? { ok: false, reason: `Keep it under ${CLOSE_NOTE_MAX} characters.` } : null);
+      body.action = 'archive'; body.closeAs = words.as; if (note) body.note = note;
       break;
     }
     default: return { ok: false, reason: 'That is not something a card can do.' };
@@ -473,7 +478,7 @@ export function tapCovers(card, action, extra = {}) {
       // Reopening releases one archive; an older one keeps the card archived until it is restored too.
       const more = (card.archives || []).length > 1;
       lines.push(card.closeout
-        ? { label: 'Reopening', text: `${more ? 'This undoes the close. The card was also archived earlier, so it stays archived until you restore it too.' : 'The card comes back to the board.'} Your close note stays in its history: ${card.closeout.note}` }
+        ? { label: 'Reopening', text: `${more ? 'This undoes the close. The card was also archived earlier, so it stays archived until you restore it too.' : 'The card comes back to the board.'}${unsaid(card.closeout) ? '' : ` Your close note stays in its history: ${card.closeout.note}`}` }
         : { label: 'Restoring', text: more ? 'This releases one of its archives. The card stays archived until every archive is released.' : 'The card comes back to the board.' });
       break;
     }
@@ -487,13 +492,15 @@ export function tapCovers(card, action, extra = {}) {
     case 'close-done':
       lines.push({ label: 'Your note', text: String(extra.note || '').trim() }, { label: 'Closing as done', text: 'The card moves to Done with your note. You can reopen it later.' }); break;
     case 'close-not-important': lines.push({ label: 'Your reason', text: String(extra.note || '').trim() }, { label: 'Closing as not important', text: 'The card is archived. The agent reads your reason before it raises a new card. You can reopen it later.' }); break;
+    case 'decline': if (String(extra.note || '').trim()) lines.push({ label: 'Your reason', text: String(extra.note).trim() });
+      lines.push({ label: 'Declining', text: 'Nothing starts and the card is archived. You can reopen it later.' }); break;
     case 'redact': lines.push({ label: 'Removing for good', text: 'The card’s text is hidden from every read and its conversation is deleted. This cannot be undone.' }); break;
     default: break;
   }
   return lines;
 }
 
-export const CLOSE_TITLES = { 'close-done': 'Close as done', 'close-not-important': 'Close as not important' };
+export const CLOSE_TITLES = { 'close-done': 'Close as done', 'close-not-important': 'Close as not important', decline: 'Decline' };
 /** The one line the PIN prompt says. */
 export function pinExplain(card, action) {
   return `${card && card.phoneOnly && action === 'withdraw-approval' ? 'Stop this app' : action === 'reopen' && closedByYes(card) ? 'Reopen project' : CLOSE_TITLES[action] || actionLabel(action)}: “${String(card.title || '').slice(0, 80)}”. Your PIN confirms exactly what you were just shown.`;

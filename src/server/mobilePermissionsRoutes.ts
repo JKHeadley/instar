@@ -259,12 +259,16 @@ export function buildAction(kind: unknown, target: unknown, extra: { closeAs?: u
       tap.answer = extra.answer;
     }
     // A Done / Not important close (work-front-doors §6): an archive with its note, both on the signed line.
-    // Refused here, before any challenge, so a missing note never costs a Face ID.
+    // Done without its note is refused here, before any challenge, so it never costs a Face ID. Not important may come
+    // without a reason: whether the card still waits, and so needs none, only the board can say.
     if (!absent(extra.closeAs) || !absent(extra.note)) {
       if (tap.action !== 'archive' || typeof extra.closeAs !== 'string' || !(CLOSE_AS as ReadonlyArray<string>).includes(extra.closeAs)) return { ok: false, error: 'bad-close' };
-      if (typeof extra.note !== 'string' || !extra.note.trim()) return { ok: false, error: extra.closeAs === 'done' ? 'note-required' : 'reason-required' };
-      if (extra.note.length > SCHEMA_MAX.closeNote) return { ok: false, error: 'bad-note' };
-      tap.closeAs = extra.closeAs; tap.note = extra.note;
+      if (extra.closeAs === 'done' && (typeof extra.note !== 'string' || !extra.note.trim())) return { ok: false, error: 'note-required' };
+      tap.closeAs = extra.closeAs;
+      if (extra.note !== undefined && extra.note !== null) {
+        if (typeof extra.note !== 'string' || extra.note.length > SCHEMA_MAX.closeNote) return { ok: false, error: 'bad-note' };
+        tap.note = extra.note;
+      }
     }
     return { ok: true, action: { kind, target, tap } };
   }

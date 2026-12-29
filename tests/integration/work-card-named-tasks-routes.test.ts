@@ -158,7 +158,7 @@ describe('one yes for the tasks a message names', () => {
   it.each(SIGNS)('a title that would not stand as written gets no button, alone or in a list: %s', async (title) => {
     const id = card(title); const list = await send(ask([id, card('Mow the lawn'), card('Water the beds')]));
     expect(list.buttons).toEqual([]); expect(list.text).not.toContain('Do you approve these');
-    const alone = await send(`One question: ${link(id)}`); expect(alone.buttons).toEqual([]); expect(alone.text).not.toContain('Approve and Hold');
+    const alone = await send(`One question: ${link(id)}`); expect(alone.buttons).toEqual([]); expect(alone.text).not.toContain('Decline are for');
   });
 
   it('shows every other title exactly, after the real formatting', async () => {
@@ -195,7 +195,7 @@ describe('one yes for the tasks a message names', () => {
   it('takes ten tasks; the same task linked twice counts once', async () => {
     await sentList(Array.from({ length: 10 }, (_, i) => card(`Plant row ${i + 1}`)));
     const [a, b] = garden(); expect((await send(ask([a, b, a]))).buttons.map((x) => x.text)).toEqual(['Approve these 2']);
-    expect((await send(ask([a, a]))).buttons.map((x) => x.text)).toEqual(['Approve', 'Hold']);
+    expect((await send(ask([a, a]))).buttons.map((x) => x.text)).toEqual(['Approve', 'Hold', 'Decline']);
   });
 
   it.each<[string, () => string]>([

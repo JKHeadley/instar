@@ -33,14 +33,14 @@ const waitingCard = (over = {}) => card({ status: 'needs-approval', lane: 'waiti
 
 describe('which cards show the choice', () => {
   it('only a card waiting for approval on which the server offers a phrase', () => {
-    expect(acts(waitingCard())).toEqual(['approve', 'approve-kind', 'close-not-important']);
+    expect(acts(waitingCard())).toEqual(['approve', 'approve-kind', 'decline']);
     expect(acts(waitingCard({ status: 'not-started' }))).toContain('approve-kind');
     expect(acts(waitingCard({ askKind: null }))).not.toContain('approve-kind');
     expect(acts(card({ askKind: KIND }))).not.toContain('approve-kind');
   });
   it('a server that does not know the choice shows the ordinary button alone', () => {
     const c = waitingCard(); delete c.askKind; delete c.stopAsking;
-    expect(acts(c)).toEqual(['approve', 'close-not-important']);
+    expect(acts(c)).toEqual(['approve', 'decline']);
     expect(stopAskingLine(c)).toBeNull();
   });
   it('a phone-only card never shows it', () => {

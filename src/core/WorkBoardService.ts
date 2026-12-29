@@ -1142,7 +1142,7 @@ export class WorkBoardService {
   /**
    * A person's tap (§4). Permitting taps are checked against the current card and refused
    * `stale-card` (or `question-replaced`) when what they bind to is not current; restricting
-   * taps are always accepted. The fold applies the same test and is the authority.
+   * taps are always accepted, except a second close while one stands. The fold applies the same test and is the authority.
    */
   tap(p: WorkPrincipal, cardId: string, input: { action?: unknown; materialHash?: unknown; questionId?: unknown; answer?: unknown; claimId?: unknown; retryOf?: unknown; names?: unknown; titleHash?: unknown; closeAs?: unknown; note?: unknown; stopAskingAbout?: unknown; askKindShown?: unknown }): Result<{ recordId: string }> {
     if (p.kind !== 'person') return refuse(403, 'person-required');
@@ -1217,18 +1217,23 @@ export class WorkBoardService {
         if (!isRecordId(input.claimId)) return refuse(400, 'claim-required');
         fields.claimId = input.claimId; break; // restricting: recorded even when not current
       case 'archive': {
+        // One close stands until a reopen names it: a second one, from any surface, must not replace its note.
+        if (card.closeout) return decided();
         // A person's close (work-front-doors §6): "Done" needs its closeout note, "Not important" its reason.
+        // Declining a card that still waits for a yes needs none; the record keeps its note, which every machine requires.
         if (input.closeAs === undefined && input.note === undefined) break;
         if (typeof input.closeAs !== 'string' || !(CLOSE_AS as ReadonlyArray<string>).includes(input.closeAs)) return refuse(400, 'unknown-close', { allowed: [...CLOSE_AS] });
-        if (typeof input.note !== 'string' || !input.note.trim()) {
+        const unsaid = input.note === undefined || (typeof input.note === 'string' && !input.note.trim());
+        const note = unsaid && input.closeAs === 'not-important' && (v.status === 'needs-approval' || v.status === 'not-started') ? NO_REASON : input.note;
+        if (typeof note !== 'string' || !note.trim()) {
           return input.closeAs === 'done'
             ? refuse(400, 'note-required', { message: 'Say in a line what was done before closing this card.' })
             : refuse(400, 'reason-required', { message: 'Say why this is not important. The agent reads these reasons before it raises a new card.' });
         }
-        if (input.note.length > SCHEMA_MAX.closeNote) return refuse(413, 'over-limit', { field: 'note', limit: SCHEMA_MAX.closeNote, length: input.note.length });
-        const kind = this.deps.detectCredential(input.note);
+        if (note.length > SCHEMA_MAX.closeNote) return refuse(413, 'over-limit', { field: 'note', limit: SCHEMA_MAX.closeNote, length: note.length });
+        const kind = this.deps.detectCredential(note);
         if (kind) return refuse(422, 'credential-refused', { field: 'note', credentialKind: kind, message: `The note looks like it contains a credential (${kind}). Reword it, or send the secret through Secret Drop.` });
-        fields.closeAs = input.closeAs; fields.note = input.note; break;
+        fields.closeAs = input.closeAs; fields.note = note; break;
       }
       case 'hold': case 'withdraw-approval': case 'redact': break;
       default: return refuse(400, 'unknown-action');
@@ -1539,6 +1544,9 @@ export function lineWorthy(r: FoldRecord): boolean {
   return false;
 }
 
+/** The note the board itself writes when a person declines without a reason. Shown as that fact, never as their words. */
+export const NO_REASON = 'No reason given.';
+
 /** Fixed `Work board:` templates (§2). Returns null when the record leaves no line. */
 export function transcriptLineFor(recordType: WorkRecordType, data: Record<string, unknown>, ctx: { name: (personKey: string) => string; when: (iso: string) => string; materialChanged?: string[]; voidedApproval?: boolean; endsAskKind?: boolean }): string | null {
   const by = data.by as By;
@@ -1558,6 +1566,7 @@ export function transcriptLineFor(recordType: WorkRecordType, data: Record<strin
           if (by?.kind === 'agent') { const r = String(data.reason ?? ''); return `Work board: withdrawn by the agent: "${r.length > 200 ? `${r.slice(0, 200)}…` : r}" · ${when}`; }
           const n = String(data.note ?? ''); const note = n.length > 200 ? `${n.slice(0, 200)}…` : n;
           if (data.closeAs === 'done') return `Work board: ${who} closed this as done: "${note}" · ${when}`;
+          if (data.closeAs === 'not-important' && n === NO_REASON) return `Work board: ${who} declined this and gave no reason · ${when}`;
           if (data.closeAs === 'not-important') return `Work board: ${who} closed this as not important: "${note}" · ${when}`;
           return `Work board: archived by ${who}`;
         }

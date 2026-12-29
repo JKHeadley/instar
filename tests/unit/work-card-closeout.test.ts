@@ -51,7 +51,30 @@ describe('closing a card: Done with a note, Not important with a reason', () => 
   let id: string;
   beforeEach(() => { t = makeService(); const r = t.svc.createCard(AGENT, card); if (!r.ok) throw new Error('create'); id = r.cardId; });
 
-  it('Done needs its closeout note and Not important its reason; an empty or blank note is refused by name', () => {
+  it('a card that waits for a yes is declined without a reason, and the record keeps the note every machine requires', () => {
+    for (const note of [undefined, '', '   ']) {
+      const c = t.svc.createCard(AGENT, card); if (!c.ok) throw new Error('create');
+      expect(t.svc.tap(OWNER, c.cardId, { action: 'archive', closeAs: 'not-important', ...(note === undefined ? {} : { note }) }).ok, String(note)).toBe(true);
+      expect(t.svc.view(c.cardId)!.card.closeout).toMatchObject({ as: 'not-important', note: 'No reason given.' });
+      expect(t.journal.at(-1)!.data).toMatchObject({ action: 'archive', closeAs: 'not-important', note: 'No reason given.' });
+      expect(t.svc.view(c.cardId)!.card.approvalValid).toBe(false);
+    }
+  });
+  it('a second close says the card is decided, writes nothing and keeps the first note, until the card is reopened', () => {
+    expect(t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'not-important', note: 'Too early' }).ok).toBe(true);
+    const n = t.journal.length;
+    for (const again of [{ closeAs: 'not-important' }, { closeAs: 'not-important', note: 'Another reason' }, { closeAs: 'done' }, { closeAs: 'done', note: 'Booked' }, {}]) {
+      expect(t.svc.tap(OWNER, id, { action: 'archive', ...again }), JSON.stringify(again)).toMatchObject({ ok: false, status: 409, error: 'already-decided' });
+    }
+    expect(t.journal).toHaveLength(n);
+    const first = t.svc.view(id)!.card.closeout!;
+    expect(first.note).toBe('Too early');
+    expect(t.svc.tap(OWNER, id, { action: 'unarchive', names: first.tapId, titleHash: sha256Hex(card.title) }).ok).toBe(true);
+    expect(t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'done', note: 'Booked' }).ok).toBe(true);
+    expect(t.svc.view(id)!.card.closeout).toMatchObject({ as: 'done', note: 'Booked' });
+  });
+  it('Done needs its closeout note and Not important on an approved card its reason; an empty or blank note is refused by name', () => {
+    expect(t.svc.tap(OWNER, id, { action: 'approve', materialHash: t.svc.view(id)!.card.materialHash, titleHash: sha256Hex(card.title) }).ok).toBe(true);
     expect(t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'done' })).toMatchObject({ ok: false, status: 400, error: 'note-required' });
     expect(t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'not-important', note: '   ' })).toMatchObject({ ok: false, status: 400, error: 'reason-required' });
     expect(t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'maybe', note: 'x' })).toMatchObject({ ok: false, error: 'unknown-close' });
@@ -139,6 +162,17 @@ describe('closing a card: Done with a note, Not important with a reason', () => 
     t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'not-important', note: 'We never use that venue' });
     expect(t.svc.dismissalLessons()[0]).toMatchObject({ title: 'Pick a venue', titleUnconfirmed: true });
   });
+  it('the board and the conversation say a decline without a reason as that, and quote only words the person wrote', () => {
+    const line = () => transcriptLineFor('tap', t.journal.at(-1)!.data, { name, when: () => '1:00 PM' });
+    const need = (cardId: string) => cardJson(t.svc, t.svc.view(cardId)!, VIEWER, name).needLine;
+    expect(t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'not-important' }).ok).toBe(true);
+    expect(line()).toBe('Work board: Justin declined this and gave no reason · 1:00 PM');
+    expect(need(id)).toBe('Declined. No reason was given.');
+    const c = t.svc.createCard(AGENT, card); if (!c.ok) throw new Error('create');
+    expect(t.svc.tap(OWNER, c.cardId, { action: 'archive', closeAs: 'not-important', note: 'Too early' }).ok).toBe(true);
+    expect(line()).toBe('Work board: Justin closed this as not important: "Too early" · 1:00 PM');
+    expect(need(c.cardId)).toBe('Not important: Too early');
+  });
   it('reopening (unarchive naming the close) drops the close and its lesson', () => {
     t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'not-important', note: 'Not needed' });
     const tapId = t.svc.view(id)!.card.closeout!.tapId;
@@ -183,9 +217,11 @@ describe('the close record on every build', () => {
 
 describe('the owner phone: the close is on the Face ID line, checked before any challenge', () => {
   const cardId = 'wc_0123456789abcdef';
-  it('a missing note or reason is refused before a challenge is issued', () => {
+  it('Done without its note is refused before a challenge; Not important may come without a reason, which only the board can judge', () => {
     expect(buildAction('work-card-tap', cardId, { tapAction: 'archive', closeAs: 'done' })).toEqual({ ok: false, error: 'note-required' });
-    expect(buildAction('work-card-tap', cardId, { tapAction: 'archive', closeAs: 'not-important', note: '' })).toEqual({ ok: false, error: 'reason-required' });
+    const bare = buildAction('work-card-tap', cardId, { tapAction: 'archive', closeAs: 'not-important' });
+    expect(bare).toMatchObject({ ok: true, action: { tap: { action: 'archive', closeAs: 'not-important' } } });
+    if (bare.ok) expect(actionLine(bare.action)).toBe(tapActionLine({ action: 'archive', cardId, closeAs: 'not-important' }));
     expect(buildAction('work-card-tap', cardId, { tapAction: 'hold', closeAs: 'done', note: 'x' })).toEqual({ ok: false, error: 'bad-close' });
   });
   it('the note is part of what Face ID signs', () => {

@@ -1,5 +1,5 @@
 /**
- * Tier-2: a Telegram reply that links one everyday work card carries Approve and Hold, and the owner's tap, forwarded by
+ * Tier-2: a Telegram reply that links one everyday work card carries Approve, Hold and Decline, and the owner's tap, forwarded by
  * the lifeline, settles exactly that card on the REAL Work Board. A forward the lifeline did not prove, the server's own
  * re-forward, another person and another chat change nothing.
  */
@@ -26,12 +26,13 @@ const ORIGIN = 'https://agent.example-tunnel.dev';
 let tmp: string; let stateDir: string; let app: express.Express; let svc: WorkBoardService; let n: number;
 let sent: Array<{ text: string; buttons: Array<{ text: string; data: string }> }>;
 let calls: Array<{ m: string; p: Record<string, any> }>;
+let arrived: Array<{ content: string; replyTo: unknown }>;
 
 beforeEach(() => {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wb-tap-'))); stateDir = path.join(tmp, '.instar'); fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
   fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
   ProcessIntegrity.reset(); ProcessIntegrity.initialize('1.3.500', null);
-  n = 1; sent = []; calls = [];
+  n = 1; sent = []; calls = []; arrived = [];
   const journal: UnionEntry[] = []; let logical = 0;
   const settings = resolveWorkBoardSettings({ maxAgentCardsPerDay: 200, softOpenCards: 30 });
   svc = new WorkBoardService({
@@ -59,6 +60,9 @@ beforeEach(() => {
     handleWorkCardTap: (t: Parameters<TelegramAdapter['handleWorkCardTap']>[0]) => tg.handleWorkCardTap(t),
     sendToTopic: async (topicId: number, text: string, o?: { inlineButtons?: Array<{ text: string; data: string }> }) => { sent.push({ text, buttons: o?.inlineButtons ?? [] }); return { messageId: 700 + sent.length, topicId }; },
     getTopicHistory: () => [],
+    // Where an ordinary message of the owner goes on to the conversation.
+    onTopicMessage: (m: { content: string; metadata?: Record<string, unknown> }) => { arrived.push({ content: m.content, replyTo: m.metadata?.replyToMessageId }); },
+    logInboundMessage: () => undefined, dispatchAgentMessageHook: async () => false,
   };
   const ctx = {
     config: { projectName: 'wb', projectDir: tmp, stateDir, port: 0, authToken: AUTH, developmentAgent: true, workBoard: { enabled: true }, messaging: [{ type: 'telegram', config: { chatId: String(GROUP) } }], sessions: {}, scheduler: {} },
@@ -87,9 +91,9 @@ const toast = () => calls.filter((c) => c.m === 'answerCallbackQuery').at(-1)?.p
 describe('a reply that links a work card', () => {
   it('carries the buttons for one everyday card, and the owner\'s tap approves it', async () => {
     const id = card();
-    const [approve, hold] = await reply(`The test machine is stuck. I would restart it: ${link(id)}`);
-    expect([approve?.text, hold?.text]).toEqual(['Approve', 'Hold']);
-    expect(sent[0].text).toContain('Approve and Hold are for the card “Restart the test machine” (a restart).');
+    const [approve, hold, decline] = await reply(`The test machine is stuck. I would restart it: ${link(id)}`);
+    expect([approve?.text, hold?.text, decline?.text]).toEqual(['Approve', 'Hold', 'Decline']);
+    expect(sent[0].text).toContain('Approve, Hold and Decline are for the card “Restart the test machine” (a restart).');
     expect((await tap(approve.data)).body).toEqual({ ok: true, workCardTap: true });
     expect(toast()).toBe(TAP_TEXT.didApprove);
     expect(svc.view(id)!.card.approvalValid).toBe(true);
@@ -107,7 +111,42 @@ describe('a reply that links a work card', () => {
     expect(await reply(`Two: ${link(id)} and ${link(card())}`)).toEqual([]);
     expect(await reply(`Elsewhere: ${link(id, 'https://other.example-tunnel.dev')}`)).toEqual([]);
     expect(await reply('Nothing is waiting for you.')).toEqual([]);
-    expect(sent.some((m) => m.text.includes('Approve and Hold are for'))).toBe(false);
+    expect(sent.some((m) => m.text.includes('Decline are for'))).toBe(false);
+  });
+
+  it('Decline closes the card with one proven tap and says that a reason is welcome', async () => {
+    const id = card(); const decline = (await reply(`One question: ${link(id)}`))[2];
+    expect(decline?.text).toBe('Decline');
+    await tap(decline.data, {}, { secret: false });
+    await tap(decline.data, { fromUserId: 42 });
+    expect(svc.view(id)!.card.taps).toEqual([]);
+    expect((await tap(decline.data)).body).toEqual({ ok: true, workCardTap: true });
+    expect(toast()).toBe('Declined. Nothing starts. If you like, reply to this message and say why.');
+    expect(svc.view(id)!.card.closeout).toMatchObject({ as: 'not-important', note: 'No reason given.' });
+    expect(calls.find((c) => c.m === 'editMessageReplyMarkup')?.p.reply_markup.inline_keyboard).toEqual([[{ text: '✓ Declined · reply to say why', callback_data: 'wb:x' }]]);
+  });
+
+  it('a written answer to the message, before the tap or after it, arrives as an ordinary message and changes nothing on the card', async () => {
+    const id = card(); const decline = (await reply(`One question: ${link(id)}`))[2];
+    const answer = async (text: string, messageId: number) => {
+      const r = await request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH}`).set(LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret(stateDir))
+        .send({ topicId: 42, text, fromUserId: OWNER, messageId, replyToMessageId: 701, sourceChatId: GROUP, sourceChatType: 'supergroup', timestamp: new Date().toISOString() });
+      expect(r.status, JSON.stringify(r.body)).toBe(200); expect(r.body).toMatchObject({ ok: true, forwarded: true });
+    };
+    const before = svc.recordsOf(id).length;
+    await answer('Decline', 801);
+    expect(arrived).toEqual([{ content: 'Decline', replyTo: 701 }]);
+    expect(svc.recordsOf(id)).toHaveLength(before);
+    expect(svc.view(id)!.card.closeout).toBeNull();
+    expect(decline?.text).toBe('Decline');
+    await tap(decline.data);
+    const after = svc.recordsOf(id).length; const closed = svc.view(id)!.card.closeout;
+    expect(closed).toMatchObject({ as: 'not-important', note: 'No reason given.' });
+    await answer('The machine is needed until Friday.', 802);
+    expect(arrived.at(-1)).toEqual({ content: 'The machine is needed until Friday.', replyTo: 701 });
+    expect(arrived).toHaveLength(2);
+    expect(svc.recordsOf(id)).toHaveLength(after);
+    expect(svc.view(id)!.card.closeout).toEqual(closed);
   });
 
   it('changes nothing for an unproven or re-forwarded tap, another person, another chat or an edited card', async () => {

@@ -1,5 +1,5 @@
 /**
- * Approve and Hold under a Telegram message that links one work card, against the REAL Work Board service and the
+ * Approve, Hold and Decline under a Telegram message that links one work card, against the REAL Work Board service and the
  * REAL owner action: which cards carry the buttons, who may tap, and what a changed or settled card answers.
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -49,17 +49,17 @@ function rig() {
 }
 
 describe('which cards carry the buttons', () => {
-  it('an everyday card waiting for a go-ahead carries Approve and Hold, inside the size Telegram allows', () => {
+  it('an everyday card waiting for a go-ahead carries Approve, Hold and Decline, inside the size Telegram allows', () => {
     const r = rig(); const id = r.card();
     const b = r.buttons(id);
-    expect(b.map((x) => x.text)).toEqual(['Approve', 'Hold']);
+    expect(b.map((x) => x.text)).toEqual(['Approve', 'Hold', 'Decline']);
     for (const x of b) { expect(Buffer.byteLength(x.data)).toBeLessThanOrEqual(64); expect(parseWorkCardTap(x.data)?.cardId).toBe(id); }
   });
 
   it('the card must name an everyday act; not named, sensitive and protected acts get no button, inward or outward', () => {
     const r = rig();
     for (const outward of [true, false]) expect(r.buttons(r.card({ outward, act: undefined })), String(outward)).toEqual([]);
-    for (const act of ['work', 'plan', 'merge', 'restart', 'pairing']) expect(r.buttons(r.card({ outward: true, act })), act).toHaveLength(2);
+    for (const act of ['work', 'plan', 'merge', 'restart', 'pairing']) expect(r.buttons(r.card({ outward: true, act })), act).toHaveLength(3);
     for (const act of ['lasting-access', 'spend-over-budget', 'private-info-out', 'permanent-delete', 'secret', 'owner', 'trusted-phone', 'protection-off']) {
       expect(r.buttons(r.card({ outward: true, act })), act).toEqual([]);
       expect(r.buttons(r.card({ outward: false, act })), act).toEqual([]);
@@ -120,7 +120,7 @@ describe('which cards carry the buttons', () => {
 
   it('the line above the buttons names the card and the act, and a title cannot dress it up', () => {
     const r = rig(); const id = r.card({ title: 'Restart [the Mini](x) **now**', act: 'restart' });
-    expect(workCardButtonLine(r.svc.view(id)!)).toBe('\n\nApprove and Hold are for the card “Restart the Mini (x) now” (a restart).');
+    expect(workCardButtonLine(r.svc.view(id)!)).toBe('\n\nApprove, Hold and Decline are for the card “Restart the Mini (x) now” (a restart).');
   });
 });
 
@@ -174,7 +174,36 @@ describe('a tap', () => {
     expect(r.svc.view(id)!.status).toBe('held');
   });
 
-  it('a card edited since the message refuses both buttons and says it changed', async () => {
+  it('Decline closes exactly this card as the owner, without a reason, and only once', async () => {
+    const r = rig(); const id = r.card(); const other = r.card({ title: 'Another' });
+    const [approve, hold, decline] = r.buttons(id);
+    expect(decline?.text).toBe('Decline');
+    expect(await r.tap(decline.data)).toEqual({ text: 'Declined. Nothing starts. If you like, reply to this message and say why.', row: { text: '✓ Declined · reply to say why', data: 'wb:x' } });
+    const c = r.svc.view(id)!;
+    expect(c.status).toBe('archived');
+    expect(c.card.closeout).toMatchObject({ as: 'not-important', note: 'No reason given.', by: { kind: 'person', personKey: 'owner', proof: 'telegram', isOwner: true } });
+    expect(c.card.approvalValid).toBe(false);
+    expect(r.svc.view(other)!.card.taps).toEqual([]);
+    // Once decided, no button of that message, the same one included, changes anything.
+    for (const x of [decline, approve, hold]) expect(await r.tap(x.data)).toEqual({ text: TAP_TEXT.settled, row: null });
+    expect(r.svc.view(id)!.card.taps).toHaveLength(1);
+  });
+
+  it('approved elsewhere: the old Decline button does not close the card', async () => {
+    const r = rig(); const id = r.card(); const decline = r.buttons(id)[2];
+    expect(decline?.text).toBe('Decline');
+    r.svc.tap(OWNER_PIN, id, { action: 'approve', materialHash: r.svc.view(id)!.card.materialHash });
+    expect(await r.tap(decline.data)).toEqual({ text: TAP_TEXT.decided, row: null });
+    expect(r.svc.view(id)!.card.archives).toEqual([]);
+  });
+
+  it('the two buttons of a message from before Decline still decide', async () => {
+    const r = rig(); const a = r.card(); const b = r.card({ title: 'Another' });
+    expect((await r.tap(r.buttons(a)[0].data)).text).toBe(TAP_TEXT.didApprove);
+    expect((await r.tap(r.buttons(b)[1].data)).text).toBe(TAP_TEXT.didHold);
+  });
+
+  it('a card edited since the message refuses every button and says it changed', async () => {
     const r = rig(); const id = r.card(); const b = r.buttons(id);
     expect(r.svc.edit(AGENT, id, { need: 'Delete them all' }).ok).toBe(true);
     for (const x of b) expect(await r.tap(x.data)).toEqual({ text: TAP_TEXT.changed, row: null });
@@ -188,8 +217,8 @@ describe('a tap', () => {
   });
 
   it('nobody else, no bot and no unproven tap changes a card', async () => {
-    const r = rig(); const id = r.card(); const [approve, hold] = r.buttons(id);
-    for (const x of [approve, hold]) {
+    const r = rig(); const id = r.card();
+    for (const x of r.buttons(id)) {
       expect((await r.tap(x.data, { from: 778 })).text).toBe(TAP_TEXT.notOwner);
       expect((await r.tap(x.data, { from: String(OWNER_ID) })).text).toBe(TAP_TEXT.notOwner);
       expect((await r.tap(x.data, { bot: true })).text).toBe(TAP_TEXT.notOwner);

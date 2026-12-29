@@ -35,8 +35,15 @@ describe('which close buttons a card offers', () => {
     expect(acts(card())).toEqual(['withdraw-approval', 'close-done', 'close-not-important']);
     expect(labels(card())).toEqual(['Withdraw approval', 'Done', 'Not important']);
   });
-  it('a card still waiting for approval can only be dismissed as Not important, not closed as Done', () => {
-    expect(acts(card({ status: 'needs-approval', lane: 'waiting-on-you', turn: 'you', approved: false }))).toEqual(['approve', 'close-not-important']);
+  it('a card still waiting for a yes says Decline and never Not important', () => {
+    expect(labels(card({ status: 'needs-approval', lane: 'waiting-on-you', turn: 'you', approved: false }))).toEqual(['Approve', 'Decline']);
+    expect(labels(card({ status: 'not-started', approved: false }))).toEqual(['Approve', 'Done', 'Decline']);
+  });
+  it('a card that does not wait for a yes keeps Not important', () => {
+    for (const status of ['with-agent', 'waiting-on-person', 'with-person', 'held', 'parked', 'quiet', 'claims-done']) {
+      expect(labels(card({ status })), status).toContain('Not important');
+      expect(labels(card({ status })), status).not.toContain('Decline');
+    }
   });
   it('a card from an older server (no turn) keeps the plain Archive, which that server can record', () => {
     expect(acts(card({ turn: undefined }))).toEqual(['withdraw-approval', 'archive']);
@@ -75,6 +82,15 @@ describe('the close tap body', () => {
     expect(tapBody(card(), 'close-done', { note: '  Booked the Hall ' })).toEqual({ ok: true, body: { action: 'archive', titleHash: H('a'), closeAs: 'done', note: 'Booked the Hall' } });
     expect(tapBody(card(), 'close-not-important', { note: 'Never used' }).body).toMatchObject({ action: 'archive', closeAs: 'not-important', note: 'Never used' });
   });
+  it('Decline is the same close, with a reason or without one', () => {
+    const c = card({ status: 'needs-approval', approved: false });
+    for (const extra of [{}, { note: '' }, { note: '  ' }]) expect(tapBody(c, 'decline', extra)).toEqual({ ok: true, body: { action: 'archive', titleHash: H('a'), closeAs: 'not-important' } });
+    expect(tapBody(c, 'decline', { note: ' Too early ' }).body).toEqual({ action: 'archive', titleHash: H('a'), closeAs: 'not-important', note: 'Too early' });
+    expect(tapBody(c, 'decline', { note: 'x'.repeat(CLOSE_NOTE_MAX + 1) }).ok).toBe(false);
+    expect(tapCovers(c, 'decline', {}).map((l) => l.label)).toEqual(['Card', 'Declining']);
+    expect(tapCovers(c, 'decline', { note: 'Too early' })).toEqual(expect.arrayContaining([{ label: 'Your reason', text: 'Too early' }]));
+    expect(pinExplain(c, 'decline')).toMatch(/^Decline: “Pick a venue”/);
+  });
   it('an empty or blank note is refused here with the server\'s own words', () => {
     expect(tapBody(card(), 'close-done', { note: '   ' })).toEqual({ ok: false, reason: 'Say in a line what was done before closing this card.' });
     expect(tapBody(card(), 'close-not-important', {}).reason).toMatch(/^Say why this is not important\. The agent reads these reasons/);
@@ -99,6 +115,15 @@ describe('the close and the turn, in words', () => {
   it('names who closed it, when and the note', () => {
     expect(closeoutLine(card({ closeout: CLOSED_DONE }))).toMatch(/^Closed as done by Justin, proved by the console PIN, .+: Booked the Hall$/);
     expect(closeoutLine(card())).toBeNull();
+  });
+  it('a card declined without a reason says so, and never that it was not important', () => {
+    const by = { ...CLOSED_DONE, as: 'not-important', tapId: 'rt_close2' };
+    const c = card({ status: 'archived', closeout: { ...by, note: 'No reason given.' }, archives: ['rt_close2'] });
+    expect(closeoutLine(c)).toMatch(/^Declined by Justin, proved by the console PIN, .+\. No reason was given\.$/);
+    expect(tapCovers(c, 'unarchive').find((l) => l.label === 'Reopening').text).toBe('The card comes back to the board.');
+    const said = card({ status: 'archived', closeout: { ...by, note: 'Too early' }, archives: ['rt_close2'] });
+    expect(closeoutLine(said)).toMatch(/^Closed as not important by Justin, .+: Too early$/);
+    expect(tapCovers(said, 'unarchive').find((l) => l.label === 'Reopening').text).toMatch(/Your close note stays in its history: Too early$/);
   });
   it('reads only the four turns the server names', () => {
     expect(['you', 'agent', 'others', 'nobody'].map((t) => turnOf(card({ turn: t })))).toEqual(['you', 'agent', 'others', 'nobody']);
@@ -161,6 +186,21 @@ describe('the page', () => {
     const main = await render(boardOf({ waiting: [card({ id: 'wc_a', status: 'needs-approval', lane: 'waiting-on-you', turn: 'you', title: 'Approve the venue' })], withAgent: [card({ id: 'wc_b' })] }));
     expect(main.querySelector('[data-card="wc_a"]').classList.contains('turn-you')).toBe(true);
     expect(main.querySelector('[data-card="wc_b"]').getAttribute('data-turn')).toBe('agent');
+  });
+
+  it('Decline says the reason may stay empty, then shows what it does, asks the PIN and sends the close', async () => {
+    const main = await render(boardOf({ waiting: [card({ status: 'needs-approval', lane: 'waiting-on-you', turn: 'you', approved: false })] }));
+    (main.querySelector('.work-open') as any).click();
+    button(document.querySelector('.sheet'), 'Decline').click();
+    const step = document.querySelector('.sheet');
+    expect(step.textContent).toContain('You can leave this empty.');
+    button(step, 'Continue').click();
+    const covers = document.querySelector('.sheet');
+    expect(covers.textContent).toContain('Nothing starts and the card is archived.');
+    expect(covers.textContent).not.toContain('Your reason');
+    button(covers, 'Continue').click();
+    await enterPin();
+    expect(posts).toEqual([{ url: '/work-board/cards/wc_0123456789abcdef/tap', body: { action: 'archive', titleHash: H('a'), closeAs: 'not-important', pin: '123456' } }]);
   });
 
   it('Done asks for the note first, refuses an empty one, then shows it, asks the PIN and sends the close', async () => {
