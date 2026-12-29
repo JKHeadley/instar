@@ -10319,7 +10319,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
 
     try {
       fs.writeFileSync(path.join(instarHooksDir, 'auto-approve-permissions.js'), this.getAutoApprovePermissionsHook(), { mode: 0o755 });
-      result.upgraded.push('hooks/instar/auto-approve-permissions.js (one no to a command that could not be read)');
+      result.upgraded.push('hooks/instar/auto-approve-permissions.js (one answer to a command that could not be read)');
     } catch (err) {
       result.errors.push(`auto-approve-permissions.js: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -31016,44 +31016,69 @@ exit 0
 
   private getAutoApprovePermissionsHook(): string {
     return `#!/usr/bin/env node
-// Answers one kind of permission question, and only with a no.
+// Answers one kind of permission question: may this shell command run although Claude Code could not read it safely?
 //
-// In a session that skips permission prompts Claude Code still asks before a shell command it cannot read
-// safely. That does not prove a removal, and nobody sits there to answer. This hook refuses it once and
-// asks the session to say in plain words what it meant to do. Every other question stays undecided here: no
-// output means that Claude Code goes on as if this hook did not exist. It never says yes, and it never reads the
-// command. (The file keeps its old name because settings.json of every agent points to it.)
+// That question also comes in a session whose owner lets it skip permission prompts, and it only says how the command
+// is written, not that it does harm. So the answer is yes when the guard against destructive commands, asked once more
+// about the same command, has nothing against it. When the guard refuses, wants the session to check itself first, or
+// gives no clear answer, the answer is no. Every other question stays undecided here: no output means that Claude Code
+// goes on as if this hook did not exist.
 
 let data = '';
 let done = false;
-function finish() {
+process.stdin.setEncoding('utf8'); // a character split between two pieces stays one
+async function finish() {
   if (done) return;
   done = true;
+  const input = data; // the guard gets exactly what is judged here
   let r = null;
-  try { r = JSON.parse(data); } catch { /* not readable: undecided */ }
+  try { r = JSON.parse(input); } catch { /* not readable: undecided */ }
   const suggestions = r && r.permission_suggestions;
   // All four must be there exactly like this; a missing or different field leaves the question undecided.
   const unreadCommand = r && r.hook_event_name === 'PermissionRequest' && r.tool_name === 'Bash'
     && r.permission_mode === 'bypassPermissions' && Array.isArray(suggestions) && suggestions.length === 0;
   if (!unreadCommand) process.exit(0);
+  const reason = await askGuard(r, input);
+  const yes = reason === 'guard passed';
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PermissionRequest',
-      decision: {
+      decision: yes ? { behavior: 'allow' } : {
         behavior: 'deny',
         message: 'I couldn\\u2019t verify this command, so leave it stopped and describe the intended action and exact target in plain language for review.',
       },
     },
-  }), () => { record(r).finally(() => process.exit(0)); });
+  }), () => { record(r, yes, reason).finally(() => process.exit(0)); });
+}
+// The guard beside this file reads the same event. Only a finished look at all of it, without a word, is a pass.
+async function askGuard(r, input) {
+  const command = r.tool_input && r.tool_input.command;
+  if (typeof command !== 'string' || !command.trim()) return 'no command to check';
+  try {
+    const { execFile } = await import('node:child_process');
+    const { resolve } = await import('node:path');
+    return await new Promise((answer) => {
+      let delivered = false;
+      const guard = execFile('bash', [resolve(process.argv[1], '../dangerous-command-guard.sh')], { timeout: 20000, killSignal: 'SIGKILL' }, (err, out, words) => {
+        if (err) answer(err.code === 2 ? 'guard refused' : err.killed ? 'guard too slow' : 'guard failed');
+        else if (!delivered) answer('guard failed');
+        else if (out.includes('SELF-VERIFICATION REQUIRED')) answer('guard asks for a check first');
+        else answer(out.length || words.length ? 'guard said something unknown' : 'guard passed');
+      });
+      guard.stdin.on('error', () => answer('guard failed'));
+      guard.stdin.on('finish', () => { delivered = true; });
+      guard.stdin.end(input);
+    });
+  } catch { return 'guard failed'; }
 }
 // The choices, the answer, why, and where to find the case: the session's id is the name of its transcript. Never the command.
-async function record(r) {
+async function record(r, yes, reason) {
   try {
     const { appendFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
     appendFileSync(resolve(process.argv[1], '../../../../logs/permission-prompt-resolver.jsonl'), JSON.stringify({
-      ts: Date.now(), sessionId: r.session_id, kind: 'permission', outcome: 'refused',
-      choices: 'once no', answer: 'no', reason: 'a shell command that Claude Code could not read, in a session that skips prompts',
+      ts: Date.now(), sessionId: r.session_id, kind: 'permission', outcome: yes ? 'allowed' : 'refused',
+      choices: 'once yes, once no', answer: yes ? 'yes' : 'no', reason,
     }) + '\\n');
   } catch { /* the answer is out; a log that cannot be written changes nothing */ }
 }

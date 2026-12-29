@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-a-hard-to-read-command-is-judged-by-the-guard",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T23:07:29.881Z",
+  "artifactPath": "upgrades/side-effects/group-a-hard-to-read-command-is-judged-by-the-guard.md",
+  "artifactSha256": "472995c6d7c7882e445a59a8393d345406fbe72d6a477b155dcbe1239b31da70",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/permission-question-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It turns one automatic no into the answer of the existing guard, in one hook; about 30 lines, read by the security reader.",
+  "eli16Path": "upgrades/side-effects/a-hard-to-read-command-is-judged-by-the-guard.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-hard-to-read-command-is-judged-by-the-guard.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6e11f132984a819fd155d0283d42d480e8009597d3d7f7c45c26827b1b4afce5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T23:07:30.180Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
