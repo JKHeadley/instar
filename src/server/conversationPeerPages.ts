@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { Response } from 'express';
 import { CONVERSATION_PEER_DEADLINE_MS } from './conversationPeerDeadline.js';
 
 /**
@@ -32,6 +34,23 @@ export const READ_AGAIN_MS = 1000;
 export function waitingFields(parts: ReadonlyArray<PeerPart<unknown>>): { waiting?: WaitingMachine[]; readAgainMs?: number } {
   const waiting = parts.flatMap((p) => 'fresh' in p ? [] : [{ machineId: p.machineId, state: p.state, rowsAt: p.page ? new Date(p.page.at).toISOString() : null }]);
   return waiting.length === 0 ? {} : { waiting, ...(waiting.some((w) => w.state === 'answering') ? { readAgainMs: READ_AGAIN_MS } : {}) };
+}
+
+/**
+ * Sends an answer over all machines. While a machine is missing, its ETag leaves out the two clock times that move although
+ * nothing is new: when the kept rows were read (that there are such rows still counts) and when the machine was last seen.
+ * A reader that sends the ETag back then gets 304 instead of the same rows; the older times it keeps never look too fresh.
+ * Made from this reader's own answer, and weak, so the answer is still packed.
+ */
+export function sendWithSteadyTag<B extends { pool: { waiting?: WaitingMachine[]; asleepOrUnreachable?: Array<Record<string, unknown>> } }>(res: Response, body: B): void {
+  const { waiting, asleepOrUnreachable } = body.pool;
+  if (waiting?.length || asleepOrUnreachable?.length) {
+    const steady = JSON.stringify({ ...body, pool: { ...body.pool,
+      waiting: waiting?.map((w) => ({ ...w, rowsAt: w.rowsAt !== null })),
+      asleepOrUnreachable: asleepOrUnreachable?.map((m) => ({ ...m, lastSeen: undefined })) } });
+    res.setHeader('ETag', `W/"${createHash('sha256').update(steady).digest('base64url')}"`);
+  }
+  res.json(body);
 }
 
 /** A machine with a last page is waited for this long, if it answered last time. Without one this holds only for a
