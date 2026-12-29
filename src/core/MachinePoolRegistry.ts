@@ -260,6 +260,8 @@ export class MachinePoolRegistry {
   private readonly attempts = new Map<string, DirectAttempt[]>();
   private readonly relayedOriginMs = new Map<string, number>();
   private readonly sightings = new Map<string, { observerMachineId: string; ageMs: number; receivedAtMs: number }>();
+  /** Per other machine: how long before its last report it had reached any machine (its freshest own contact). */
+  private readonly peerHeardAnyone = new Map<string, number>();
 
   constructor(deps: MachinePoolRegistryDeps) {
     this.d = deps;
@@ -451,6 +453,10 @@ export class MachinePoolRegistry {
     // Bounded by the REGISTRY's membership: a peer-supplied id that is not a
     // known machine is dropped, so the map can never grow past the pool.
     const known = new Set(this.d.listMachines().map((m) => m.machineId));
+    const ages = Object.values(sightings).map((s) => s?.ageMs).filter((age) => Number.isFinite(age) && age >= 0);
+    // No contact on its list says nothing: it may just have started, or be an older build.
+    if (ages.length === 0) this.peerHeardAnyone.delete(observerMachineId);
+    else if (known.has(observerMachineId)) this.peerHeardAnyone.set(observerMachineId, Math.min(...ages));
     for (const [machineId, s] of Object.entries(sightings)) {
       if (machineId === observerMachineId || machineId === self || !known.has(machineId)) continue;
       if (!s || typeof s.ageMs !== 'number' || !Number.isFinite(s.ageMs) || s.ageMs < 0) continue;
@@ -527,8 +533,10 @@ export class MachinePoolRegistry {
     const freshReport = live?.load && isLoadReportFresh(live.load.report, live.load.receivedAtMs, nowMs)
       ? live.load.report
       : null;
+    const isSelf = known.machineId === this.selfId();
+    const ownContacts = isSelf ? Object.values(this.getSightingsAdvert()).map((s) => s.ageMs) : [];
     const liveness = deriveLiveness({
-      isSelf: known.machineId === this.selfId(),
+      isSelf,
       nowMs,
       failoverThresholdMs: this.d.failoverThresholdMs,
       lastDirectSuccessAtMs: direct?.atMs,
@@ -536,6 +544,7 @@ export class MachinePoolRegistry {
       relayedOriginAtMs: this.relayedOriginMs.get(known.machineId),
       savedDirectAtMs: saved?.receivedAtMs,
       peerSighting: this.sightings.get(known.machineId),
+      lastHeardAnyoneAgeMs: !isSelf ? this.peerHeardAnyone.get(known.machineId) : ownContacts.length > 0 ? Math.min(...ownContacts) : undefined,
     });
     return {
       machineId: known.machineId,

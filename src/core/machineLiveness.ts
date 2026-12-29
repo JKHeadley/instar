@@ -62,7 +62,12 @@ export interface MachineLiveness {
    * ("Mac Mini reached it 3 min ago"). Never changes `state`.
    */
   peerSighting?: { observerMachineId: string; ageMs: number };
+  /** Set when this machine is live but has itself heard no other machine for at least HEARD_NOBODY_AFTER_MS. Display only. */
+  heardNobodyForMs?: number;
 }
+
+/** From here on a machine that hears no other one says so in its own row. */
+export const HEARD_NOBODY_AFTER_MS = 10 * 60_000;
 
 /** One recorded direct attempt (success or failure) — the window behind `struggling`. */
 export interface DirectAttempt {
@@ -85,6 +90,8 @@ export interface LivenessInputs {
   savedDirectAtMs?: number;
   /** Freshest peer sighting (age at receipt, plus receipt time). */
   peerSighting?: { observerMachineId: string; ageMs: number; receivedAtMs: number };
+  /** How long ago THAT machine last reached any other one (its own report, or our own contacts for self). */
+  lastHeardAnyoneAgeMs?: number;
 }
 
 /** How far back the attempt window looks when naming `struggling` (15 min). */
@@ -159,13 +166,16 @@ export function deriveLiveness(i: LivenessInputs): MachineLiveness {
     : undefined;
   const withSighting = (l: MachineLiveness): MachineLiveness => (sighting ? { ...l, peerSighting: sighting } : l);
 
+  const heardNobody = i.lastHeardAnyoneAgeMs !== undefined && i.lastHeardAnyoneAgeMs >= HEARD_NOBODY_AFTER_MS
+    ? { heardNobodyForMs: i.lastHeardAnyoneAgeMs } : {};
+
   if (i.isSelf) {
-    return { state: 'live', evidenceAgeMs: 0, evidenceAt: iso(i.nowMs), source: 'self' };
+    return { state: 'live', evidenceAgeMs: 0, evidenceAt: iso(i.nowMs), source: 'self', ...heardNobody };
   }
 
   const succ = i.lastDirectSuccessAtMs;
   if (succ !== undefined && i.nowMs - succ < i.failoverThresholdMs) {
-    return withSighting({ state: 'live', evidenceAgeMs: i.nowMs - succ, evidenceAt: iso(succ), source: 'direct' });
+    return withSighting({ state: 'live', evidenceAgeMs: i.nowMs - succ, evidenceAt: iso(succ), source: 'direct', ...heardNobody });
   }
 
   const lastFailure = [...i.attempts].reverse().find((a) => !a.ok);
@@ -226,9 +236,10 @@ export function formatLivenessLine(l: MachineLiveness, nicknameOf: (machineId: s
     const base = 'unknown — no evidence yet';
     return l.peerSighting ? `${base}; ${nicknameOf(l.peerSighting.observerMachineId)} reached it ${formatAge(l.peerSighting.ageMs)} ago` : base;
   }
-  if (l.source === 'self') return 'live (this machine)';
+  const deaf = l.heardNobodyForMs !== undefined ? `; it has heard no other machine for ${formatAge(l.heardNobodyForMs)}` : '';
+  if (l.source === 'self') return `live (this machine)${deaf}`;
   const label = l.state === 'unreachable' ? `unreachable (${l.shape ?? 'struggling'})` : l.state;
   const ev = l.evidenceAgeMs === null ? 'no successful contact on record' : `last evidence ${formatAge(l.evidenceAgeMs)} ago from ${SOURCE_WORDS[l.source]}`;
   const sight = l.peerSighting ? `; ${nicknameOf(l.peerSighting.observerMachineId)} reached it ${formatAge(l.peerSighting.ageMs)} ago` : '';
-  return `${label}, ${ev}${sight}`;
+  return `${label}, ${ev}${deaf}${sight}`;
 }

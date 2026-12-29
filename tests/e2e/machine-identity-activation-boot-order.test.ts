@@ -14,7 +14,9 @@ import { runMachineIdentityBootRecovery } from '../../src/core/MachineIdentityBo
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
-const { waitForActivationAtStart } = gate as unknown as {
+type Round = { over: () => boolean; waiting: Map<string, string>; step: (name: string) => void };
+const { waitForActivationAtStart, createActivationRounds } = gate as unknown as {
+  createActivationRounds: (limitMs?: number) => (run: (round: Round) => Promise<void>) => Promise<void>;
   waitForActivationAtStart: (activation: Promise<unknown>, onLateError: (err: unknown) => void, waitMs?: number) => Promise<boolean>;
 };
 
@@ -105,6 +107,48 @@ describe('machine identity activation production boot order', () => {
     slowAnswers();
     await activation;
     expect({ heard, allowed }).toEqual({ heard: ['m-quick', 'm-peer'], allowed: true });
+  });
+
+  it('a machine whose answer never ends does not keep the others unheard, and its late end changes nothing', async () => {
+    expect(createActivationRounds, 'a round has an upper time').toBeTypeOf('function');
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-activation-endless-'));
+    roots.push(stateDir);
+    // One machine answers at once; the other sends its headers and never the end of its answer.
+    const open: http.ServerResponse[] = [];
+    server = http.createServer((req, res) => {
+      if (req.url === '/quick') { res.end('{}'); return; }
+      res.write('{');
+      open.push(res);
+    });
+    await new Promise<void>((ready) => { server!.listen(0, '127.0.0.1', ready); });
+    const url = `http://127.0.0.1:${(server!.address() as AddressInfo).port}`;
+    const heard: string[] = [];
+    const puller = new PeerPresencePuller({
+      selfMachineId: 'm-self',
+      listPeers: () => [{ machineId: 'm-quick', url: `${url}/quick` }, { machineId: 'm-peer', url: `${url}/endless` }],
+      fetchPeerCapacity: async (_machineId, peerUrl) => (await fetch(peerUrl)).json() as Promise<PeerCapacity>,
+      recordHeartbeat: (seen) => { heard.push(seen.machineId); },
+    });
+    const pull = puller.pullOnce.bind(puller) as (round: Round) => Promise<unknown>;
+    const verdicts: boolean[] = [];
+    const next = createActivationRounds(5_000);
+    const round = () => next(async (r) => {
+      r.step('presence');
+      const verdict = await activateMachineIdentityAfterAuthenticatedPull({
+        pullAuthenticatedPresence: async () => { await pull(r); r.step('verdict'); }, selfMachineId: 'm-self', requiredPeerMachineIds: ['m-peer'],
+        capacities: () => [peer(NOW - 1_000)], localModes: modes, stateDir, now: () => NOW,
+      });
+      verdicts.push(verdict.allowed);
+    });
+    const givenUp = 'round given up after 5 s at step presence, still waiting for m-peer (session-status)';
+    await expect(round()).rejects.toThrow(givenUp);
+    const second = expect(round()).rejects.toThrow(givenUp);
+    await expect.poll(() => open.length).toBe(2);
+    open[0]!.end('}');
+    await second;
+    expect(heard).toEqual(['m-quick', 'm-quick']);
+    expect(verdicts).toEqual([]);
+    expect(fs.existsSync(path.join(stateDir, 'state', 'machine-identity-activation-proof.json'))).toBe(false);
   });
 
   it('refuses absent or stale authenticated peer evidence and writes no activation proof', async () => {
