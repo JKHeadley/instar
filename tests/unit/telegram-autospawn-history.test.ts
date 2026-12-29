@@ -23,9 +23,11 @@ interface HistoryRow { text: string; fromUser: boolean; timestamp: string; sende
 
 describe('Auto-spawn thread history (routes.ts HTTP forward)', () => {
   let dir: string;
+  let claimed: number[];
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-autospawn-test-'));
+    claimed = [];
     ProcessIntegrity.reset();
     ProcessIntegrity.initialize('1.2.36', null); // without a version the route answers that the server is still starting
   });
@@ -52,7 +54,7 @@ describe('Auto-spawn thread history (routes.ts HTTP forward)', () => {
         getOwnerUserId: () => undefined, sendToTopic: async () => ({}), registerTopicSession: () => undefined,
         getTopicName: () => 'Garden plan', getTopicHistory: () => history,
       },
-      scheduler: null, startTime: new Date(),
+      scheduler: null, startTime: new Date(), claimTopicOwnershipOnSpawn: (topicId: number) => { claimed.push(topicId); return 'claimed'; },
     } as unknown as RouteContext));
 
     const answer = await request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${TOKEN}`)
@@ -97,10 +99,11 @@ describe('Auto-spawn thread history (routes.ts HTTP forward)', () => {
     expect(bootstrap).toContain(`telegram-reply.sh ${TOPIC}`);
   });
 
-  it('starts the session without a history block when there is none', async () => {
+  it('starts the session without a history block when there is none, and claims the conversation', async () => {
     const { bootstrap, context } = await spawnFor([]);
     expect(context).not.toContain('Thread History');
     expect(context).toContain('This session was auto-created for');
+    await vi.waitFor(() => expect(claimed).toEqual([TOPIC]), { timeout: 10_000 });
     expect(bootstrap).toContain(`telegram-reply.sh ${TOPIC}`);
   });
 });

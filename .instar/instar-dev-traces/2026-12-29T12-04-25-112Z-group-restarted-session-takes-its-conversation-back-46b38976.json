@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-restarted-session-takes-its-conversation-back",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T12:04:25.112Z",
+  "artifactPath": "upgrades/side-effects/group-restarted-session-takes-its-conversation-back.md",
+  "artifactSha256": "6860f76b1676a3fc8216f0ca1023bba6dd86579e3f9a98b12bc19efb1676dabd",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/server/routes.ts",
+    "tests/e2e/ownership-follows-live-work-lifecycle.test.ts",
+    "tests/integration/dashboard-door-model-routes.test.ts",
+    "tests/integration/secret-drop-store-first.test.ts",
+    "tests/integration/sessions-spawn-claims-ownership.test.ts",
+    "tests/unit/spawn-session-silent-start.test.ts",
+    "tests/unit/telegram-autospawn-history.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It writes which machine looks after a conversation; a conversation held by another machine is never taken.",
+  "eli16Path": "upgrades/side-effects/restarted-session-takes-its-conversation-back.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-restarted-session-takes-its-conversation-back.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "82e862e71d11b89b612612387c5e8599f795fdb52a016f9e3ac8004f18923b88",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T12:04:25.542Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
