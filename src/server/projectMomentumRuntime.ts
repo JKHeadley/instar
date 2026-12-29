@@ -11,7 +11,7 @@ import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, s12bGateOpen as s12bGateOpenFor, s10GateOpen as s10GateOpenFor, PROJECT_MOMENTUM_S12_CAPABILITY, PROJECT_MOMENTUM_S12B_CAPABILITY, PROJECT_MOMENTUM_S10_CAPABILITY } from '../core/ProjectMomentumRecords.js';
 import { metricCheckGateOpen, PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY } from '../core/ProjectMomentumRecords.js';
-import { metricCheckReader, setMetricCheckGate } from './projectMomentumMetricCheck.js';
+import { publicationOnly, metricCheckReader, setMetricCheckGate } from './projectMomentumMetricCheck.js';
 import { PURPOSE_REVIEW_CAPABILITY } from '../core/PurposeReviewRecords.js';
 
 /** S11 §12: a purpose-review call's cost in cents from its reported tokens ($3 per million input, $15 per million output). */
@@ -24,6 +24,7 @@ import { purposeReviewHub } from './purposeReviewRuntime.js';
 import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION, DP_MOMENTUM_PURPOSE_REVIEW, DP_MOMENTUM_PURPOSE_RECORDS, DP_MOMENTUM_PURPOSE_WINDOW, DP_MOMENTUM_PURPOSE_SELF_REVIEW } from '../data/provenanceCoverage.js';
 
 export interface ProjectMomentumRuntimeDeps {
+  publishedDocument?: (key: string, id: string, minimum: number) => string | null;
   config: InstarConfig;
   liveConfig: { get<T>(path: string, fallback: T): T };
   holdsLease: () => boolean;
@@ -270,7 +271,18 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     // S11 §8: the purpose review's tree check suspends done judgments on mismatched nodes (dispatch mode only); bound
     // once the S11 runtime exists (below).
     let _pmPurposeSuspended: ((k: string) => ReadonlySet<string>) | null = null;
+    const readDocument = (key: string, spec: string): import('../core/MomentumWaitCheck.js').SourceReading => {
+      const unavailable = { ok: false, reason: 'document-unavailable' } as const;
+      try {
+        const ref = /^([a-f0-9-]{36})(?:#([1-9][0-9]*))?$/.exec(spec);
+        if (!ref) return unavailable;
+        const version = d.publishedDocument?.(key, ref[1], Number(ref[2] ?? 1));
+        return version ? { ok: true, state: 'published', fingerprint: version } : unavailable;
+      } catch { return unavailable; } // @silent-fallback-ok — every refusal is indistinguishable from a missing document
+    };
     const judge = new MomentumJudgeService({
+      readDocument,
+      publicationOnly,
       purposeSuspended: (k) => _pmPurposeSuspended?.(k) ?? new Set<string>(),
       onNodeReleased: (k) => _pmReassess?.(k),
       metricDefinition: metricCheckReader.definition,
@@ -328,6 +340,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
     holdsLease: () => d.holdsLease(), union,
     ownerOf: d.ownerOf, runningSessions: d.runningSessions, projectDir: d.config.projectDir,
+    readDocument,
     readPr: _pmReaders.pr ?? null, readCiRun: _pmReaders['ci-run'] ?? null,
     writeResult: (key, writerRole, body) => {
       if (!d.emitter) return { outcome: 'disabled' };

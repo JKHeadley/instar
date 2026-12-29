@@ -168,12 +168,15 @@ export function parseWaitAnswers(j: Record<string, unknown>, accountableParty: s
   return { answers: Object.keys(v.answers).length ? v.answers : null, dropped: [...dropped, ...v.dropped] };
 }
 
+const publicationLimit = 'A document check proves only publication of the requested version or newer. It cannot establish a measured result, the truth of any claim, or an independent review. Reject publication alone for any such result.';
+
 export function buildAcceptCheckPrompt(node: DoneJudgmentInput['node'], isFix: boolean, rule?: string | null): string {
   return [
     PREAMBLE,
     'A project node will later be marked done only when its check passes. Decide whether this check, if it passes, really proves the intended result.',
     fence('the node title and intended result', `${node.title}\n${node.result}`),
     rule ? fence('the measured milestone rules from the server', rule) : '',
+    node.check.type === 'doc-published' ? publicationLimit : '',
     fence('the proposed check', `type=${node.check.type}\nspec=${node.check.spec}${node.check.artifact ? `\nartifact=${node.check.artifact}` : ''}`),
     isFix ? 'This node is a fix. Accept the check only if it reproduces the original failure and then shows it is gone.' : '',
     'Answer with exactly one JSON object and nothing else: {"verdict":"accepted"|"rejected"|"couldnt-check","reason":"<one or two sentences>"}',
@@ -204,6 +207,7 @@ export function buildDoneJudgmentPrompt(i: DoneJudgmentInput, rule?: string | nu
     'Decide whether this project node is done. A done verdict needs a passing check recorded by the server, not the project\'s own word.',
     fence('the node title and intended result', `${i.node.title}\n${i.node.result}`),
     rule ? fence('the measured milestone rules from the server', rule) : '',
+    i.node.check.type === 'doc-published' ? publicationLimit : '',
     fence('the accepted check', `type=${i.node.check.type}\nspec=${i.node.check.spec}${i.node.check.artifact ? `\nartifact=${i.node.check.artifact}` : ''}`),
     i.checkResult
       ? `Server-recorded check result (authoritative): passed=${i.checkResult.passed}, exitCode=${i.checkResult.exitCode ?? 'n/a'}, artifactHash=${i.checkResult.artifactHash ?? 'none'}, recordedAt=${i.checkResult.recordedAt}, by=${i.checkResult.writerRole}.`

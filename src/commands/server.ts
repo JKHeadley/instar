@@ -39803,6 +39803,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; _projectMomentumOwnerWait = pm.ownerWait; }, deps: {
         sessionWorkState: (tmux: string) => sessionManager.checkSessionWorkState(tmux),
         config, liveConfig, holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop,
+        publishedDocument: (key, id, minimum) => server.publishedProjectDocument(key, id, minimum),
         leaseEpoch: () => leaseCoordinatorRef?.currentEpoch() ?? 0,
         localVerify: () => localVerifyService, subscriptionPool, commitmentTracker, topicMemory, intelligence: sharedIntelligence,
         emitter: replicatedRecordEmitter, selfMachineId: _meshSelfId ?? 'local',
