@@ -176,7 +176,7 @@ describe('template-load pin (§8.5): every shipped template loads under this loa
     const nonLockProblems = loaded.problems.filter((p) => p.kind !== 'lock-mismatch');
     expect(nonLockProblems).toEqual([]);
     expect(loaded.jobs.map((j) => j.slug).sort()).toEqual(shipped);
-    for (const slug of ['health-check', 'script-job-supervisor']) {
+    for (const slug of ['health-check', 'script-job-supervisor', 'token-pacing-daily']) {
       expect(loaded.jobs.find(j => j.slug === slug), slug).toMatchObject({
         enabled: true, runner: 'script', execute: { type: 'script', value: `${slug}.mjs` },
       });
