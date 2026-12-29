@@ -18,13 +18,18 @@
  * without starting the server.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs, noteTyped } from '../core/tmuxLiteralSend.js';
 import { sanitizeTypedText } from '../core/terminalControlBytes.js';
 import type { TmuxOperations } from './MessageDelivery.js';
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { allFrameworkInjectionProcessNames } from '../core/frameworkInjectionProcesses.js';
+
+const execFileAsync = promisify(execFile);
+/** An answer that took longer than this may no longer be true when it is used: the direct question is asked instead. */
+const FOREGROUND_ANSWER_MAX_AGE_MS = 1_000;
 
 /** The slice of SessionManager these operations read and write through. */
 export interface MessageDeliverySessionManager {
@@ -51,22 +56,30 @@ export interface MessageDeliveryTmuxOpsDeps {
   tmuxBin: string;
   /** Defaults to `execFileSync`; injected by tests. */
   exec?: (file: string, args: string[], opts: { encoding: 'utf-8'; timeout: number }) => string;
+  /** The question before typing, asked without holding up the server. Defaults to `execFile`, or to an injected `exec`. */
+  ask?: (file: string, args: string[], opts: { encoding: 'utf-8'; timeout: number }) => Promise<string>;
 }
 
 export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): TmuxOperations {
   const { sessionManager, tmuxBin } = deps;
   const exec = deps.exec ?? ((file, args, opts) => execFileSync(file, args, opts));
+  const ask = deps.ask ?? (deps.exec ? async (file, args, opts) => exec(file, args, opts)
+    : async (file, args, opts) => (await execFileAsync(file, args, { ...opts, killSignal: 'SIGKILL' })).stdout);
   /** Sessions whose latest send through these ops was refused before anything was typed (CMT-2792). */
   const refusedBeforeTyping = new Set<string>();
   return {
     currentSessionGeneration: (name) => sessionManager.listRunningSessions().find((s) => s.tmuxSession === name)?.id ?? null,
     isSessionGeneration: (tmuxSession, sessionId) =>
       sessionManager.listRunningSessions().some((s) => s.tmuxSession === tmuxSession && s.id === sessionId),
-    getForegroundProcess(tmuxSession: string): string {
+    async getForegroundProcess(tmuxSession: string): Promise<string> {
+      const args = ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{?pane_dead,unknown,#{pane_current_command}}'];
+      const opts = { encoding: 'utf-8' as const, timeout: 5000 };
       try {
-        return traceStudioSync('tmux-foreground', () => exec(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{?pane_dead,unknown,#{pane_current_command}}'], {
-          encoding: 'utf-8', timeout: 5000,
-        })).trim().split('\n')[0] || 'unknown';
+        const askedAt = performance.now();
+        const answer = await ask(tmuxBin, args, opts);
+        const fresh = performance.now() - askedAt <= FOREGROUND_ANSWER_MAX_AGE_MS
+          ? answer : traceStudioSync('tmux-foreground', () => exec(tmuxBin, args, opts));
+        return fresh.trim().split('\n')[0] || 'unknown';
       } catch { /* @silent-fallback-ok — tmux query, delivery layer handles unknown */ return 'unknown'; }
     },
     // A dead pane reads 'unknown' above, so an agent program's name proves the session alive.
