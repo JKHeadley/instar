@@ -69,6 +69,19 @@ describe('latest topic entries for list previews', () => {
     expect(adapter.topicWorkEvidence(17, ts(5))).toBe('human');
   });
 
+  it('says where a person wrote only once the whole log is read, from its first line on, and never past a line it cannot read', async () => {
+    const lines = [{ ...outgoing(2, 9), timestamp: ts(1) }, { ...outgoing(11, 20), fromUser: true, provenance: 'user' }].map(line).join('');
+    setup(fd => fs.writeSync(fd, lines));
+    expect(adapter.topicHistoryScan?.()).toBeNull();
+    await adapter.buildLatestEntryIndex();
+    expect(adapter.topicHistoryScan?.()).toEqual({ humans: new Set([11]), from: ts(1) });
+    await adapter.stop();
+    fs.appendFileSync(logPath, '{"topicId": 13, "text"\n');
+    adapter = new TelegramAdapter({ token: 't', chatId: '-100123', pollIntervalMs: 100 }, dir);
+    await adapter.buildLatestEntryIndex();
+    expect(adapter.topicHistoryScan?.()).toBeNull();
+  });
+
   it('requires an unbroken agent history with a retained prefix before the topic', async () => {
     setup(fd => {
       fs.writeSync(fd, line(outgoing(2, 9)));

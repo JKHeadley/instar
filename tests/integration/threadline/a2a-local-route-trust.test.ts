@@ -147,8 +147,9 @@ describe('/messages/relay-agent — local-route trust (real route)', () => {
     expect(c).toMatchObject({ enabled: true, dryRun: true, trustManagerWired: true });
   });
 
-  it('gate off (fleet default): a sender with no profile is handled exactly as today, nothing counted', async () => {
+  it('gate explicitly off: a sender with no profile is handled exactly as today, nothing counted', async () => {
     (h.config as { developmentAgent?: boolean }).developmentAgent = false;
+    setMode({ enabled: false });
     const before = await counters();
     expect(before.enabled).toBe(false);
     const res = await post(envelope(NAME)).expect(200);
@@ -156,6 +157,14 @@ describe('/messages/relay-agent — local-route trust (real route)', () => {
     await vi.waitFor(() => expect(h.handleInboundMessage).toHaveBeenCalledTimes(1));
     expect(h.handleInboundMessage.mock.calls[0][2]).not.toHaveProperty('localTrustLevel');
     expect(await counters()).toEqual(before);
+  });
+
+  it('observes a legacy sender on an ordinary agent and still delivers once', async () => {
+    (h.config as { developmentAgent?: boolean }).developmentAgent = false;
+    const before = await counters();
+    await post(envelope(NAME)).expect(200);
+    await vi.waitFor(() => expect(h.handleInboundMessage).toHaveBeenCalledTimes(1));
+    expect(await counters()).toMatchObject({ enabled: true, dryRun: true, wouldRefuse: before.wouldRefuse + 1, refused: before.refused });
   });
 
   it('dry-run (dev default): a no-profile sender is DELIVERED, logged as would-refuse and counted', async () => {

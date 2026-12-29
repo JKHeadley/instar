@@ -99,6 +99,36 @@ describe('native app conversations — production wiring', () => {
     expect(await read()).toMatchObject({ 202: 'telegram:201', 205: undefined });
   });
 
+  it('a chat without a person\'s message stands folded in the owner\'s list; a project, a fixed chat, one in use and one not read do not', async () => {
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    const topics = [301, 302, 303, 304, 305, 306].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}` }));
+    let scan: object | null = null;
+    const telegram = { on: () => undefined, getAllTopicMappings: () => topics, getTopicHistory: () => [], latestTopicEntries: () => new Map(), getChatId: () => '-1001234567890', getLifelineTopicId: () => undefined,
+        getTopicForSession: (name: string) => (name === 'invented-session' ? 306 : null),
+      humanTopicHistory: { has: () => false, remember: () => undefined }, topicHasHuman: () => false, topicWorkEvidence: () => false, topicHistoryScan: () => scan };
+    const read = { noPersonFound: { checkedAt: days(2), source: 'logs' } };
+    const nodes = new Map<string, object>([[301, read], [302, {}], [303, read], [304, read], [305, read], [306, read]].map(([id, facts]) =>
+      [`telegram:${id}`, { conversationKey: `telegram:${id}`, parentConversationKey: null, ...(facts as object) }]));
+    const { server, stateDir, tracker } = await boot(true, telegram, {
+      tree: () => nodes, creationPlacementSnapshot: () => ({ version: 'v1', complete: true, parents: new Map(), confirmedProjects: new Set() }),
+      closedProjects: () => new Map(), closedProjectTimes: () => new Map(),
+    });
+    await tracker.create({ id: 'invented-303', title: 'Invented project 303', kind: 'project', description: 'Invented', phases: [{ id: 'first', name: 'First' }], telegramTopicId: '303' });
+    const state = new StateManager(stateDir);
+    state.set('agent-updates-topic', 304);
+    state.saveSession({ id: 'invented-1', name: 'invented-session', tmuxSession: 'invented-session', status: 'running', startedAt: days(1) });
+    state.saveSession({ id: 'invented-2', name: 'over', tmuxSession: 'over', status: 'completed', startedAt: days(3), telegramTopicId: 301 });
+    const folded = async () => {
+      const list = await request(server.getApp()).get('/mobile/conversations?scope=pool').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+      expect(list.status).toBe(200);
+      expect(list.body.conversations).toHaveLength(6);
+      return list.body.conversations.filter((r: { quietAgentChat?: boolean }) => r.quietAgentChat).map((r: { id: number }) => r.id).sort();
+    };
+    expect(await folded()).toEqual([]); // the log is not read through yet
+    scan = { humans: new Set([305]), from: days(60) };
+    expect(await folded()).toEqual([301]);
+  });
+
   it('keeps the original app conversation reachable when an owner joins a worker after an index rebuild', async () => {
     const { server } = await boot(true);
     const store = server.appConversations!.store;

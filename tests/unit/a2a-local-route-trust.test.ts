@@ -151,10 +151,10 @@ describe('local-route trust — decision logic (real AgentTrustManager)', () => 
 });
 
 describe('local-route trust — mode, counters, log line', () => {
-  it('enabled omitted ⇒ the developmentAgent gate decides; dryRun defaults true', () => {
+  it('observes by default on every agent', () => {
     expect(resolveLocalRouteTrustMode({}, { developmentAgent: true })).toEqual({ enabled: true, dryRun: true });
-    expect(resolveLocalRouteTrustMode({}, { developmentAgent: false })).toEqual({ enabled: false, dryRun: true });
-    expect(resolveLocalRouteTrustMode({}, {})).toEqual({ enabled: false, dryRun: true });
+    expect(resolveLocalRouteTrustMode({}, { developmentAgent: false })).toEqual({ enabled: true, dryRun: true });
+    expect(resolveLocalRouteTrustMode({}, {})).toEqual({ enabled: true, dryRun: true });
   });
 
   it('an explicit value wins; the live read wins over the config object', () => {
@@ -228,15 +228,35 @@ describe('local-route trust — migration parity', () => {
     expect(md).toContain('a sender with no profile may only ping');
   });
 
-  it('no config default is added; one DEV_GATED_FEATURES entry decides', () => {
+  it('keeps a dormant enforcement setting observational and preserves opt-outs on repeated updates', () => {
+    for (const enabled of [undefined, false, true]) {
+      const config = { threadline: { localRouteTrust: { enabled, dryRun: false } } };
+      applyDefaults(config, getMigrationDefaults('standalone'));
+      const once = JSON.stringify(config);
+      applyDefaults(config, getMigrationDefaults('standalone'));
+      expect(JSON.stringify(config)).toBe(once);
+      expect(resolveLocalRouteTrustMode({}, config)).toEqual({ enabled: enabled !== false, dryRun: enabled !== true });
+    }
+  });
+
+  it('keeps the observation default in the resolver across upgrades', () => {
     const d = getMigrationDefaults('standalone') as { threadline?: Record<string, unknown> };
     expect(d.threadline?.localRouteTrust).toBeUndefined();
-    expect(DEV_GATED_FEATURES.filter((f) => f.configPath === 'threadline.localRouteTrust.enabled')).toHaveLength(1);
+    expect(DEV_GATED_FEATURES.filter((f) => f.configPath === 'threadline.localRouteTrust.enabled')).toHaveLength(0);
     const dev: Record<string, unknown> = { developmentAgent: true };
     applyDefaults(dev, getMigrationDefaults('standalone'));
     const fleet: Record<string, unknown> = { developmentAgent: false };
     applyDefaults(fleet, getMigrationDefaults('standalone'));
     expect(resolveLocalRouteTrustMode({}, dev as never)).toEqual({ enabled: true, dryRun: true });
-    expect(resolveLocalRouteTrustMode({}, fleet as never).enabled).toBe(false);
+    expect(resolveLocalRouteTrustMode({}, fleet as never)).toEqual({ enabled: true, dryRun: true });
   });
+});
+
+it('keeps the fleet evidence requirement while documenting observation by default', () => {
+  const file = path.resolve('src/data/feature-ladders.json');
+  const row = JSON.parse(fs.readFileSync(file, 'utf8')).entries.find((entry: { id: string }) => entry.id === 'threadline.localRouteTrust');
+  expect(row.rungs.fleet.openCondition).toMatchObject({
+    kind: 'evidence-missing', source: 'docs/specs/a2a-local-route-trust.md:343',
+  });
+  expect(row.tracking.plan).toContain('Observation is on by default.');
 });

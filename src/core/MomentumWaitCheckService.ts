@@ -14,6 +14,7 @@
  * That is the project's own audience. Any other reference is couldn't-check, because no
  * project-audience check exists for foreign conversations.
  */
+import { SessionWaits } from './SessionWaits.js';
 import { runWaitCheckPass, newWaitCheckState, sourceId, type EvidenceReaders, type WaitCheckOutcome, type SourceReading } from './MomentumWaitCheck.js';
 import { foldProjectMomentum } from './ProjectMomentumFold.js';
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
@@ -32,6 +33,7 @@ export interface MomentumWaitCheckServiceDeps {
   leaseEpoch?: () => number;
   readUnion: () => MomentumUnionRead;
   isOwnerPaused: (conversationKey: string) => boolean;
+  waitRepo?: string;
   deterministicReaders: EvidenceReaders['deterministic'];
   /** The referenced Telegram message and the messages after it in the same topic (oldest first), or null when the anchor is unknown. */
   readTelegramThread: (topicId: number, messageId: number) => Array<{ text: string; fromUser: boolean; timestamp: string }> | null;
@@ -75,6 +77,11 @@ export class MomentumWaitCheckService {
   private status: MomentumWaitCheckStatus = { lastPassAt: null, lastPassComplete: null, lastReason: null, outcomes: [], outageNotes: [], skipped: [] };
   /** The objective behind each (project, message-ref) pair, set per pass. */
   private refObjective = new Map<string, string>();
+
+  sessionWaits?: SessionWaits;
+  connectSessionWaits(ports: ConstructorParameters<typeof SessionWaits>[1]) {
+    this.sessionWaits = new SessionWaits(this.d, ports);
+  }
 
   constructor(private readonly d: MomentumWaitCheckServiceDeps) {}
 
@@ -164,6 +171,7 @@ export class MomentumWaitCheckService {
       if (this.d.writeProbe && probeReads?.size && this.d.enabled() && this.d.holdsLease() && this.d.leaseEpoch?.() === leaseEpoch) {
         this.recordProbes(read.entries, projects, probeReads, now);
       }
+      await this.sessionWaits?.check(read.entries, () => this.d.enabled() && this.d.holdsLease() && this.d.leaseEpoch?.() === leaseEpoch);
       const unreadable = skipped.some((s) => s.reason === 'pause-unreadable');
       // A pass that had to skip projects it couldn't classify is not complete: "no outcomes" must never read as "nothing waiting".
       this.status = { lastPassAt: now, lastPassComplete: !unreadable, lastReason: unreadable ? 'pause-unreadable' : null, outcomes, outageNotes, skipped };

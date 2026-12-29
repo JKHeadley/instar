@@ -222,6 +222,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       ownerFix.start(180_000);
     }
     const waitCheck = new MomentumWaitCheckService({
+      waitRepo: _pmGh ? _pmRepo : undefined,
       spend: _pmSpend,
       // Read live, so turning the feature off stops checks at the next tick without a restart.
       enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,

@@ -58,15 +58,28 @@ describe('ChatPlacements', () => {
     expect(said(r)).toEqual(['parent-not-in-a-project', 'parent-not-in-a-project', 'parent-not-in-a-project', 'twice', 'twice', 'is-project', 'is-project', 'is-root', 'placed']);
     expect(parsePlacementRows([{ ...row('telegram:1'), note: 'x' }])).toBeNull();
     expect(parsePlacementRows([row('telegram:1'), row('not a key')])).toBeNull();
-    expect(parsePlacementRows([{ ...row('telegram:1'), madeByAgent: false }])).toBeNull();
-    const last = { at: '2026-05-04T10:00:00.000Z', checkedAt: '2026-05-05T10:00:00.000Z', source: 'import' };
-    for (const wrong of [{ ...last, source: undefined }, { ...last, at: '2026-05-04' }, { ...last, at: '2026-05-06T10:00:00.000Z' }, { ...last, checkedAt: '2999-01-01T00:00:00.000Z' }, { ...last, note: 'x' }, null])
-      expect(parsePlacementRows([{ ...row('telegram:1'), lastMessage: wrong }])).toBeNull();
-    const gone = { chat: '-1001', topic: 6, answer: 'thread-not-found', checkedAt: '2026-05-05T10:00:00.000Z', source: 'import' };
-    for (const wrong of [{ ...gone, topic: 7 }, { ...gone, answer: 'topic-closed' }, { ...gone, chat: 1001 }, { ...gone, checkedAt: '2999-01-01T00:00:00.000Z' }, { ...gone, source: undefined }])
-      expect(parsePlacementRows([{ ...row('telegram:6'), goneInTelegram: wrong }])).toBeNull();
-    expect(await m.placements.place('garden', parsePlacementRows([{ ...row('telegram:6', null, 'test'), madeByAgent: true, lastMessage: last, goneInTelegram: gone }])!, false)).toMatchObject({ ok: true });
-    expect(m.tree().get('telegram:6')).toEqual({ conversationKey: 'telegram:6', parentConversationKey: null, importBatch: 'garden', importKind: 'test', madeByAgent: true, lastMessage: last, goneInTelegram: gone });
+    const read = { checkedAt: '2026-05-05T10:00:00.000Z', source: 'logs' };
+    for (const wrong of [{ checkedAt: read.checkedAt }, { ...read, checkedAt: '2026-05-05' }, { ...read, checkedAt: '2999-01-01T00:00:00.000Z' }, { ...read, note: 'x' }, null])
+      expect(parsePlacementRows([{ ...row('telegram:1'), noPersonFound: wrong }])).toBeNull();
+  });
+
+  it('takes a later reading of who wrote there for a chat already in place, and changes nothing else of it', async () => {
+    const m = machine('m_a');
+    const read = (day: string) => ({ checkedAt: `2026-05-${day}T10:00:00.000Z`, source: 'logs' });
+    const place = async (batch: string, over: object) => said(await m.placements.place(batch, parsePlacementRows([{ ...row('telegram:6', null, 'test'), ...over }])!, false));
+    expect(await place('garden', {})).toEqual(['placed']);
+    expect(await place('reading', { kind: 'old', noPersonFound: read('05') })).toEqual(['placed']);
+    const node = { conversationKey: 'telegram:6', parentConversationKey: null, importBatch: 'garden', importKind: 'test' };
+    expect(m.tree().get('telegram:6')).toEqual({ ...node, noPersonFound: read('05') });
+    expect(await place('reading', { noPersonFound: read('05') })).toEqual(['already-placed']);
+    expect(await place('reading', { noPersonFound: read('04') })).toEqual(['already-placed']);
+    expect(await place('reading', { parent: PROJECT, noPersonFound: read('06') })).toEqual(['already-placed']);
+    expect(await place('reading', { noPersonFound: read('07') })).toEqual(['placed']);
+    expect(said(await m.placements.undo('garden', null))).toEqual(['taken-back']);
+    expect(m.tree().has('telegram:6')).toBe(false);
+    expect(await place('reading', { noPersonFound: read('08') })).toEqual(['taken-back-before']);
+    expect(await m.placements.ownerMoved('telegram:7', null, 'invented', '2026-05-01T10:00:00.000Z')).toBe(true);
+    expect(said(await m.placements.place('reading', [{ ...row('telegram:7', null, 'old'), noPersonFound: read('05') }], false))).toEqual(['owner-decided']);
   });
 
   it('puts a project under the parent the registry names, keeps it a project, and only there', async () => {
@@ -91,13 +104,13 @@ describe('ChatPlacements', () => {
     expect(said(await here.placements.place('orchard', [row(CHILD)], false))).toEqual(['owner-decided']);
   });
 
-  it('writes nothing while something it needs cannot be read, a machine is too old, or an owner change waits', async () => {
+  it('writes nothing while something it needs cannot be read or an owner change waits', async () => {
     const rows = [row('telegram:1')];
     for (const [server, answer] of [
       [{ ownerChoices: async () => null }, 'owner-changes-unreadable'],
       [{ registryProjects: () => null }, 'projects-unreadable'],
       [{ projectParents: () => null }, 'projects-unreadable'],
-      [{ machinesWithout: () => null }, 'waiting-for-machines'],
+      [{ machinesWithout: () => null }, 'machines-unreadable'],
       [{ mayShow: () => { throw new Error('unreadable'); } }, 'visibility-unreadable'],
       [{ ownerChoices: async () => new Set(['telegram:1']) }, ['owner-change-waiting']],
     ] as Array<[Partial<ChatPlacementsServer>, unknown]>) {
@@ -105,10 +118,17 @@ describe('ChatPlacements', () => {
       expect(said(await m.placements.place('garden', rows, false))).toEqual(answer);
       expect(m.own).toHaveLength(0);
     }
-    expect(await machine('m_a', { machinesWithout: () => ['Attic computer'] }).placements.place('garden', rows, false)).toEqual({ ok: false, reason: 'waiting-for-machines', waitingOn: ['Attic computer'] });
-    expect(said(await machine('m_a', {}, false).placements.place('garden', rows, false))).toBe('not-this-machine');
+    // Only the machine that leads places. So an older machine that leads means: nothing is placed.
+    expect(said(await machine('m_a', { machinesWithout: () => ['Attic computer'] }, false).placements.place('garden', rows, false))).toBe('not-this-machine');
     const broken = machine('m_a'); broken.breakRead();
     expect(said(await broken.placements.place('garden', rows, false))).toBe('history-unreadable');
+  });
+
+  it('places also while a machine is too old to know placements, and names that machine', async () => {
+    const m = machine('m_a', { machinesWithout: () => ['Attic computer'] }), rows = [row('telegram:1')];
+    for (const [preview, result] of [[true, 'would-place'], [false, 'placed']] as const)
+      expect(await m.placements.place('garden', rows, preview)).toEqual({ ok: true, rows: [{ chat: 'telegram:1', result }], olderMachines: ['Attic computer'] });
+    expect(m.tree().get('telegram:1')).toMatchObject({ parentConversationKey: PROJECT, importBatch: 'garden' });
   });
 
   it('never writes over a place the owner chose or removed', async () => {

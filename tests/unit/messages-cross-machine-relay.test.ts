@@ -188,6 +188,27 @@ describe('cross-machine relay (PR-B)', () => {
     expect(typedB).toHaveLength(0);
   });
 
+  it('acknowledges a lost reply after expiry without accepting an expired new letter', async () => {
+    const mk = (id: string, age: number) => {
+      const now = new Date().toISOString();
+      const env: any = { schemaVersion: 1, message: { id, from: { agent: 'echo', session: 'session-waits', machine: A }, to: { agent: 'echo', session: 'echo-worker', machine: B }, type: 'handoff', priority: 'low', subject: 'S', body: 'B', createdAt: now, ttlMinutes: 30 }, transport: { relayChain: [A], originServer: 'x', nonce: 'n', timestamp: now, age }, delivery: { phase: 'relaying', transitions: [], attempts: 0 } };
+      env.transport.signature = crypto.sign(null, Buffer.from(canonicalJSON(signedPayloadOf(env))), K[A].privatePem).toString('base64');
+      env.transport.signedBy = A;
+      return env as MessageEnvelope;
+    };
+    const key = crypto.randomUUID();
+    expect(await routerB.relayFromMachine(mk(key, 0), A)).toEqual({ outcome: 'stored' });
+    await until(async () => (await storeB.get(key))?.delivery.phase === 'delivered');
+    const tooOld = 31 * 60_000;
+    expect(await routerB.relayFromMachine(mk(key, tooOld), A)).toEqual({ outcome: 'duplicate' });
+    const unknown = crypto.randomUUID();
+    expect(await routerB.relayFromMachine(mk(unknown, tooOld), A)).toEqual({ outcome: 'refused', code: 'wait-expired-unseen' });
+    expect(await storeB.exists(unknown)).toBe(false);
+    vi.spyOn(storeB, 'waitReceipt').mockResolvedValueOnce('unknown');
+    expect(await routerB.relayFromMachine(mk(unknown, tooOld), A)).toEqual({ outcome: 'refused', code: 'expired' });
+    expect(typedB).toHaveLength(1);
+  });
+
   it('arrival refuses a wrong machine, agent or sender', async () => {
     const mk = (over: any) => {
       const now = new Date().toISOString();

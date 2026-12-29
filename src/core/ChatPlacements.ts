@@ -13,22 +13,23 @@
  */
 import crypto from 'node:crypto';
 import {
-  buildTreePut, buildTreeTombstone, foldBindingState, isValidConversationKey, treeGoneInTelegram, treeLastMessage, treePlacementFields, treeWinners,
+  buildTreePut, buildTreeTombstone, foldBindingState, isValidConversationKey, treeNoPersonFound, treePlacementFields, treeWinners,
   TREE_IMPORT_BASES, TREE_IMPORT_BATCH_RE, TREE_IMPORT_KINDS, TREE_MEMORY_MAX,
-  type TreeGoneInTelegram, type TreeImportBasis, type TreeImportKind, type TreeLastMessage, type TreeWinner, type UnionEntry,
+  type TreeImportBasis, type TreeImportKind, type TreeNoPersonFound, type TreeWinner, type UnionEntry,
 } from './ChiefOfStaffStore.js';
 
 /** Rows in one request. The journal takes a burst of 100 records a second, so a batch never outruns it. */
 export const PLACEMENT_ROWS_MAX = 50;
 
-export interface PlacementRow { chat: string; parent: string | null; kind: TreeImportKind; basis: TreeImportBasis; madeByAgent?: true; lastMessage?: TreeLastMessage; goneInTelegram?: TreeGoneInTelegram }
+export interface PlacementRow { chat: string; parent: string | null; kind: TreeImportKind; basis: TreeImportBasis; noPersonFound?: TreeNoPersonFound }
 export type PlacementSkip =
   | 'already-placed' | 'owner-decided' | 'owner-change-waiting' | 'taken-back-before' | 'is-project' | 'is-root'
   | 'not-visible' | 'parent-not-in-a-project' | 'parent-needed' | 'loop' | 'twice' | 'changed-meanwhile' | 'not-written';
 export type PlacementOutcome = { chat: string; result: 'placed' | 'would-place' | 'taken-back' } | { chat: string; result: 'skipped'; reason: PlacementSkip };
 export type PlacementBlock =
-  | 'chief-of-staff-off' | 'not-this-machine' | 'history-unreadable' | 'projects-unreadable' | 'owner-changes-unreadable' | 'visibility-unreadable' | 'waiting-for-machines';
-export type PlacementResult = { ok: true; rows: PlacementOutcome[] } | { ok: false; reason: PlacementBlock; waitingOn?: string[] };
+  | 'chief-of-staff-off' | 'not-this-machine' | 'history-unreadable' | 'projects-unreadable' | 'owner-changes-unreadable' | 'visibility-unreadable' | 'machines-unreadable';
+/** `olderMachines` names the machines that answer now and do not know placements yet: they show the chat there, and read the record in full after their update. */
+export type PlacementResult = { ok: true; rows: PlacementOutcome[]; olderMachines?: string[] } | { ok: false; reason: PlacementBlock };
 
 /** A strict read of the request: null when any row is malformed, so a batch is never placed in part by mistake. */
 export function parsePlacementRows(raw: unknown, now = Date.now()): PlacementRow[] | null {
@@ -36,14 +37,12 @@ export function parsePlacementRows(raw: unknown, now = Date.now()): PlacementRow
   const rows: PlacementRow[] = [];
   for (const v of raw) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-    const { chat, parent, kind, basis, madeByAgent, lastMessage, goneInTelegram, ...rest } = v as Record<string, unknown>;
-    if (Object.keys(rest).length || (madeByAgent !== undefined && madeByAgent !== true) || !isValidConversationKey(chat) || !(parent === null || isValidConversationKey(parent))) return null;
+    const { chat, parent, kind, basis, noPersonFound, ...rest } = v as Record<string, unknown>;
+    if (Object.keys(rest).length || !isValidConversationKey(chat) || !(parent === null || isValidConversationKey(parent))) return null;
     if (!(TREE_IMPORT_KINDS as readonly unknown[]).includes(kind) || !(TREE_IMPORT_BASES as readonly unknown[]).includes(basis)) return null;
-    const last = lastMessage === undefined ? undefined : treeLastMessage(lastMessage);
-    if (last === null || (last && Date.parse(last.checkedAt) > now)) return null;
-    const gone = goneInTelegram === undefined ? undefined : treeGoneInTelegram(goneInTelegram);
-    if (gone === null || (gone && (chat !== `telegram:${gone.topic}` || Date.parse(gone.checkedAt) > now))) return null;
-    rows.push({ chat, parent: parent as string | null, kind: kind as TreeImportKind, basis: basis as TreeImportBasis, ...(madeByAgent ? { madeByAgent } : {}), ...(last ? { lastMessage: last } : {}), ...(gone ? { goneInTelegram: gone } : {}) });
+    const none = noPersonFound === undefined ? undefined : treeNoPersonFound(noPersonFound);
+    if (none === null || (none && Date.parse(none.checkedAt) > now)) return null;
+    rows.push({ chat, parent: parent as string | null, kind: kind as TreeImportKind, basis: basis as TreeImportBasis, ...(none ? { noPersonFound: none } : {}) });
   }
   return rows;
 }
@@ -60,6 +59,12 @@ export interface PlacementPlanInput {
   mayShow(chat: string): boolean;
 }
 
+/** A chat that already stands where the row puts it takes a later reading of who wrote there; nothing else of it changes. */
+function readAnew(row: PlacementRow, held: TreeWinner): boolean {
+  const had = treePlacementFields(held.data).noPersonFound;
+  return !!row.noPersonFound && (held.data.parentConversationKey ?? null) === row.parent && (!had || had.checkedAt < row.noPersonFound.checkedAt);
+}
+
 /** Why this row may not be placed, or null. `parents` holds the current parents and those placed earlier in the batch. */
 function refusal(row: PlacementRow, input: PlacementPlanInput, parents: ReadonlyMap<string, string | null>): PlacementSkip | null {
   if (!input.mayShow(row.chat)) return 'not-visible';
@@ -70,7 +75,7 @@ function refusal(row: PlacementRow, input: PlacementPlanInput, parents: Readonly
   const held = input.history.get(row.chat);
   if (held?.decided) return 'owner-decided';
   if (input.ownerChoices.has(row.chat)) return 'owner-change-waiting';
-  if (held && held.data.op !== 'delete') return 'already-placed';
+  if (held && held.data.op !== 'delete' && !readAnew(row, held)) return 'already-placed';
   if (held && treePlacementFields(held.data).undoneParents?.includes(row.parent)) return 'taken-back-before';
   if (row.parent === null) return row.kind === 'project' ? 'parent-needed' : null;
   const seen = new Set<string>();
@@ -148,11 +153,11 @@ export class ChatPlacements {
     return next;
   }
 
-  private async read(): Promise<PlacementPlanInput | Extract<PlacementResult, { ok: false }>> {
+  private async read(): Promise<(PlacementPlanInput & { olderMachines: string[] }) | Extract<PlacementResult, { ok: false }>> {
     if (!this.d.enabled()) return { ok: false, reason: 'chief-of-staff-off' };
     if (!this.d.holdsLease()) return { ok: false, reason: 'not-this-machine' };
-    const missing = this.server?.machinesWithout() ?? null;
-    if (!missing || missing.length) return { ok: false, reason: 'waiting-for-machines', ...(missing ? { waitingOn: missing } : {}) };
+    const olderMachines = this.server?.machinesWithout() ?? null;
+    if (!olderMachines) return { ok: false, reason: 'machines-unreadable' };
     const ownerChoices = await this.server!.ownerChoices();
     if (!ownerChoices) return { ok: false, reason: 'owner-changes-unreadable' };
     const union = this.d.loadComplete();
@@ -161,7 +166,7 @@ export class ChatPlacements {
     if (!registry || !projectParents) return { ok: false, reason: 'projects-unreadable' };
     const projects = new Set(registry);
     for (const [key, b] of foldBindingState(union)) if (b.binding && b.confirmed && !b.closed) projects.add(key);
-    return { history: treeWinners(union), projects, projectParents, root: this.d.root(), ownerChoices, mayShow: (chat) => this.server!.mayShow(chat) };
+    return { olderMachines, history: treeWinners(union), projects, projectParents, root: this.d.root(), ownerChoices, mayShow: (chat) => this.server!.mayShow(chat) };
   }
 
   /** Which chats an answer may name; null when that cannot be read. A chat whose own check fails is not named. */
@@ -199,14 +204,17 @@ export class ChatPlacements {
       for (const row of plan.place) {
         // A row whose parent was not written stays out too, so no chat hangs under one that has no place.
         const written = row.parent === null || parents.has(row.parent);
-        const undoneParents = treePlacementFields(input.history.get(row.chat)?.data ?? {}).undoneParents;
+        const held = input.history.get(row.chat)?.data, had = treePlacementFields(held ?? {}), undoneParents = had.undoneParents;
+        // Read anew, a chat stays in its first batch, with its first kind and basis.
+        const first = held && held.op !== 'delete' ? had : {};
         const ok = written && (preview || this.write(row.chat, buildTreePut(row.chat, row.parent, undefined, {
-          importBatch: batch, importKind: row.kind, importBasis: row.basis, ...(row.madeByAgent ? { madeByAgent: true as const } : {}), ...(row.lastMessage ? { lastMessage: row.lastMessage } : {}), ...(row.goneInTelegram ? { goneInTelegram: row.goneInTelegram } : {}), ...(undoneParents?.length ? { undoneParents } : {}) })));
+          importBatch: first.importBatch ?? batch, importKind: first.importKind ?? row.kind, importBasis: first.importBasis ?? row.basis,
+          ...(row.noPersonFound ? { noPersonFound: row.noPersonFound } : {}), ...(undoneParents?.length ? { undoneParents } : {}) })));
         if (ok) parents.add(row.chat);
         done.set(row.chat, ok ? { chat: row.chat, result: preview ? 'would-place' : 'placed' } : { chat: row.chat, result: 'skipped', reason: 'not-written' });
       }
       const out = rows.map((r): PlacementOutcome => done.get(r.chat) ?? { chat: r.chat, result: 'skipped', reason: plan.skipped.get(r.chat)! });
-      return { ok: true, rows: preview ? out : await this.settled(out) };
+      return { ok: true, rows: preview ? out : await this.settled(out), ...(input.olderMachines.length ? { olderMachines: input.olderMachines } : {}) };
     });
   }
 

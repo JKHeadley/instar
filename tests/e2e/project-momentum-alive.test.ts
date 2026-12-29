@@ -26,7 +26,7 @@ const servers: AgentServer[] = [];
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
 
-function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string[], setup?: (tracker: InitiativeTracker, stateDir: string) => void) {
+function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string[], setup?: (tracker: InitiativeTracker, stateDir: string) => void, waitCheck?: import('../../src/core/MomentumWaitCheckService.js').MomentumWaitCheckService) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'momentum-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -81,6 +81,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
   const tracker = new InitiativeTracker(stateDir);
   setup?.(tracker, stateDir);
   const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: tracker,
+    projectMomentumWaitCheck: waitCheck,
     projectMomentumUnion: union, projectMomentumApplyWake: rt.applyWakeRequest, conversationBindAuth: bindAuth,
     ...(routed ? { messageRouter: { send: async (_from: unknown, _to: unknown, _type: string, _priority: string, _subject: string, body: string) => { routed.push(body); return { phase: 'delivered' }; } } } : {}),
     ...(ownerFix ? { projectMomentumOwnerFix: ownerFix, projectMomentumS12bGateOpen: () => true } : {}),
@@ -94,6 +95,26 @@ afterAll(async () => {
   for (const s of stops) s();
   for (const s of servers) await s.stop();
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/project-momentum-alive.test.ts' });
+});
+
+it('records an ordinary wait on the running server without enrolling a project or dispatching a wake', async () => {
+  const { MomentumWaitCheckService } = await import('../../src/core/MomentumWaitCheckService.js');
+  const service = new MomentumWaitCheckService({
+    enabled: () => true, holdsLease: () => true, readUnion: () => ({ complete: true, entries }),
+    isOwnerPaused: () => false, deterministicReaders: { pr: async () => ({ ok: true, fingerprint: 'open', state: 'open' }) },
+    waitRepo: 'sample/orchard', readTelegramThread: () => null, smallModel: null, spend: null,
+  });
+  const routed: string[] = [];
+  const { app, entries, otherToken } = boot(true, true, false, routed, undefined, service);
+  const before = entries.length;
+  const write = () => request(app).post('/work/projects/telegram:999/momentum/session-waits').set(auth)
+    .set('X-Instar-Bind-Token', otherToken).send({ kind: 'pr', id: '37' });
+  expect((await write()).status).toBe(201);
+  expect((await write()).status).toBe(201);
+  expect((await service.tick()).outcomes).toEqual([]);
+  expect(entries.slice(before).map(e => e.data.recordType)).toEqual(['momentum-state']);
+  expect((await request(app).get('/work/projects/momentum/enrolled').set(auth)).body.keys).toEqual([KEY]);
+  expect(routed).toEqual([]);
 });
 
 const auth = { Authorization: 'Bearer e2e-token' };

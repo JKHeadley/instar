@@ -27,7 +27,7 @@ import {
   PROJECT_MOMENTUM_STORE_KEY,
 } from '../core/ProjectMomentumRecords.js';
 import { cycleMembers } from '../core/ProjectMomentumFold.js';
-import { resolveSessionBinding, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
+import { resolveSessionConversations, resolveSessionBinding, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
 import { parseSelfJudgmentRequest, type SelfJudgmentPlan, type SelfJudgmentRequest } from '../core/MomentumSelfJudge.js';
 
 export interface MomentumEmitResult { outcome: string; seq?: number }
@@ -35,6 +35,7 @@ export interface MomentumEmitResult { outcome: string; seq?: number }
 export interface ProjectMomentumWriteDeps {
   enabled: () => boolean;
   lookups: SessionBindingLookups;
+  registerSessionWait?: import('../core/SessionWaits.js').SessionWaits['register'];
   writtenMilestone?: {
     selected(key: string): Promise<boolean>;
     closed(key: string): boolean;
@@ -206,6 +207,26 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
     try { deps.onWritten?.(bound.conversationKey); } catch { /* @silent-fallback-ok: a stale cache only delays the next read; the write itself succeeded */ }
     res.status(201).json({ written: true, recordKey, seq: result.seq ?? null });
   };
+  // Replicated by the existing projectMomentum journal under /work/projects/.
+  router.post('/work/projects/:key/momentum/session-waits', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const key = String(req.params.key), token = String(req.header('x-instar-bind-token') ?? '').trim();
+    const resolve = () => resolveSessionConversations(token, deps.lookups);
+    try {
+      if (!token) return void res.sendStatus(401);
+      const session = resolve();
+      if (!session.ok || !session.conversationKeys.includes(key)) return void res.sendStatus(403);
+      if (!allow(session.tmuxSession)) return void res.sendStatus(429);
+      if (!deps.enabled() || !deps.registerSessionWait) return void res.sendStatus(503);
+      const ok = await deps.registerSessionWait(key, req.body, () => {
+        const again = resolve();
+        return deps.enabled() && again.ok && again.conversationKeys.includes(key);
+      });
+      if (!ok) return void res.status(422).json({ error: 'This target cannot be checked for this conversation.' });
+      if (typeof ok === 'object') return void res.status(ok.written ? 201 : 200).json(ok);
+      res.status(201).json({ written: true });
+    } catch { res.status(503).json({ error: 'The wait could not be recorded. Please try again.' }); }
+  });
   router.post('/work/projects/:key/momentum/nodes', handle('node'));
   router.post('/work/projects/:key/momentum/waits', handle('wait'));
   router.post('/work/projects/:key/momentum/self-judgments', handle('self'));

@@ -24,6 +24,7 @@
 import { createHash } from 'node:crypto';
 import { APP_CONVERSATION_KEY_PATTERN } from './appConversationText.js';
 import { canonicalConversationRef, isReaderKey } from './ConversationReadMarkers.js';
+import crypto from 'node:crypto';
 
 type ValueRule = Pick<RegExp, 'test'>;
 type Shape = { required: Record<string, ValueRule>; optional?: Record<string, ValueRule> };
@@ -188,6 +189,17 @@ const ROUTES: readonly RouteRule[] = [
 /** Routes that decide by the asking machine. They get the sender the mesh verified, never a name out of the request. */
 const SENDER_ROUTES: ReadonlySet<string> = new Set(['/passkeys/pool-state']);
 
+/**
+ * Says to a route of this same process that a paired machine asked over the signed mesh, not somebody with the agent's
+ * token. Made new at every start, never stored, sent only to this machine's own address.
+ */
+const PEER_READ_PROOF = crypto.randomBytes(32).toString('hex');
+const PEER_READ_HEADER = 'x-instar-peer-read';
+export function isSignedPeerRead(req: { headers: Record<string, unknown> }): boolean {
+  const given = req.headers[PEER_READ_HEADER];
+  return typeof given === 'string' && Buffer.byteLength(given) === PEER_READ_PROOF.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(PEER_READ_PROOF));
+}
+
 /** The most a pool-route-get answer may carry: the incoming body and the final encoded body, in UTF-8 bytes. */
 export const POOL_ROUTE_GET_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -346,6 +358,7 @@ export function createPoolRouteGetHandler(o: {
       if (!sender) return { ok: false, reason: 'sender-unknown' };
       headers['X-Instar-Machine-Id'] = sender;
     }
+    if (/^\/mobile\/conversations\?/.test(target) && sender) headers[PEER_READ_HEADER] = PEER_READ_PROOF;
     try {
       const r = await doFetch(`${o.baseUrl}${target}`, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(8_000) });
       const text = await readBounded(r, maxBytes);

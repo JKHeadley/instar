@@ -775,6 +775,23 @@ export class MessageStore implements IMessageStore {
     return results;
   }
 
+  /** Only a definite absence permits a new wait delivery after a lost reply. */
+  async waitReceipt(messageId: string): Promise<'known' | 'missing' | 'unknown'> {
+    const file = this.messageFilePath(messageId);
+    if (!file) return 'unknown';
+    for (const location of [file, shelfOf(file), path.join(this.basePath, 'archive', messageId + '.json'),
+      path.join(this.basePath, 'dead-letter', messageId + '.json')]) {
+      if (!location) continue;
+      try {
+        await fs.promises.stat(location);
+        return 'known';
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown';
+      }
+    }
+    return 'missing';
+  }
+
   async exists(messageId: string): Promise<boolean> {
     const filePath = this.messageFilePath(messageId);
     return filePath !== null && atItsPlace(filePath, file => fs.promises.access(file)).then(() => true, () => false);

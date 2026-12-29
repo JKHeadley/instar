@@ -6613,10 +6613,9 @@ export interface ThreadlineConfig {
   relayForward?: { enabled?: boolean };
   /**
    * Local-route trust (docs/specs/a2a-local-route-trust.md). Read live per
-   * request on `POST /messages/relay-agent`. `enabled` omitted ⇒ the
-   * developmentAgent gate (live on a dev agent, dark on the fleet). `dryRun`
-   * defaults TRUE: would-refuse verdicts are logged and counted, delivery is
-   * unchanged; only an explicit `false` refuses (pre-admission 403).
+   * request on `POST /messages/relay-agent`. Defaults to observation on all agents.
+   * An explicit enabled:false keeps the check off. On an ordinary agent,
+   * enforcement requires both enabled:true and dryRun:false.
    */
   localRouteTrust?: { enabled?: boolean; dryRun?: boolean };
   /**

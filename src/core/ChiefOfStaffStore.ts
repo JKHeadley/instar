@@ -209,8 +209,9 @@ const KNOWN_FIELDS = [
   'changeKey', 'firstObservedAt', 'attemptKey', 'waitFacet', 'progressEvidenceIds', 'progressEvidenceTruncated',
   // Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §5, §7.2).
   'turnOpenedAt', 'turnEndAt', 'admittedBy',
-  // Chat placements (ChatPlacements.ts): what the agent placed itself, and the owner's own moves.
-  'importBatch', 'importKind', 'importBasis', 'madeByAgent', 'lastMessage', 'goneInTelegram', 'undoneParents', 'ownerIntent', 'decidedAt', 'withdraws',
+  // Chat placements (ChatPlacements.ts): what the agent placed itself, and the owner's own moves. Records of the first
+  // build may hold madeByAgent, lastMessage and goneInTelegram; nothing reads them any more.
+  'importBatch', 'importKind', 'importBasis', 'madeByAgent', 'lastMessage', 'goneInTelegram', 'noPersonFound', 'undoneParents', 'ownerIntent', 'decidedAt', 'withdraws',
 ] as const;
 
 /** A lifecycle event name a later build may add: one or more lower-case words joined by '-'. */
@@ -301,12 +302,8 @@ export interface TreePlacementFields {
   importBatch?: string;
   importKind?: TreeImportKind;
   importBasis?: TreeImportBasis;
-  /** The agent opened this chat itself: set only where a sign of that was found, not from its title or kind. */
-  madeByAgent?: true;
-  /** The date of the chat's last message as it was read at `checkedAt`, for a chat whose messages no log holds any more. */
-  lastMessage?: TreeLastMessage;
-  /** Telegram itself answered at `checkedAt` that this topic does not exist any more. */
-  goneInTelegram?: TreeGoneInTelegram;
+  /** No message of a person was found in the records read up to `checkedAt`. It says nothing about later ones. */
+  noPersonFound?: TreeNoPersonFound;
   /** Parents a batch gave this chat and that were taken back (null: marked without a parent). */
   undoneParents?: Array<string | null>;
   /** The owner's own change this record holds, and when he made it (epoch ms): it may be written later than that. */
@@ -315,22 +312,12 @@ export interface TreePlacementFields {
   /** This record takes back the owner's change with that id and says nothing else about the chat. */
   withdraws?: string;
 }
-export interface TreeLastMessage { at: string; checkedAt: string; source: string }
-/** All three or nothing: two exact ISO times in their order, and one short word that names where the date was read. */
-export function treeLastMessage(raw: unknown): TreeLastMessage | null {
+export interface TreeNoPersonFound { checkedAt: string; source: string }
+/** Both parts or nothing: the exact time the records were read to, and one short word that names them. */
+export function treeNoPersonFound(raw: unknown): TreeNoPersonFound | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const { at, checkedAt, source, ...rest } = raw as Record<string, unknown>;
-  if (Object.keys(rest).length || !exactTime(at) || !exactTime(checkedAt) || at > checkedAt || !sourceWord(source)) return null;
-  return { at, checkedAt, source };
-}
-export interface TreeGoneInTelegram { chat: string; topic: number; answer: 'thread-not-found'; checkedAt: string; source: string }
-/** All five or nothing. The one answer counts: a closed topic, a timeout or a refused access is no proof and cannot be written. */
-export function treeGoneInTelegram(raw: unknown): TreeGoneInTelegram | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const { chat, topic, answer, checkedAt, source, ...rest } = raw as Record<string, unknown>;
-  if (Object.keys(rest).length || typeof chat !== 'string' || !/^-[1-9]\d{0,19}$/.test(chat) || typeof topic !== 'number' || !Number.isSafeInteger(topic) || topic < 1
-    || answer !== 'thread-not-found' || !exactTime(checkedAt) || !sourceWord(source)) return null;
-  return { chat, topic, answer, checkedAt, source };
+  const { checkedAt, source, ...rest } = raw as Record<string, unknown>;
+  return !Object.keys(rest).length && exactTime(checkedAt) && sourceWord(source) ? { checkedAt, source } : null;
 }
 const exactTime = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
 const sourceWord = (v: unknown): v is string => typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v);
@@ -340,11 +327,8 @@ export function treePlacementFields(raw: Readonly<Record<string, unknown>>): Tre
     out.importBatch = raw.importBatch;
     if ((TREE_IMPORT_KINDS as readonly unknown[]).includes(raw.importKind)) out.importKind = raw.importKind as TreeImportKind;
     if ((TREE_IMPORT_BASES as readonly unknown[]).includes(raw.importBasis)) out.importBasis = raw.importBasis as TreeImportBasis;
-    if (raw.madeByAgent === true) out.madeByAgent = true;
-    const last = treeLastMessage(raw.lastMessage);
-    if (last) out.lastMessage = last;
-    const gone = treeGoneInTelegram(raw.goneInTelegram);
-    if (gone) out.goneInTelegram = gone;
+    const none = treeNoPersonFound(raw.noPersonFound);
+    if (none) out.noPersonFound = none;
   }
   if (Array.isArray(raw.undoneParents)) out.undoneParents = raw.undoneParents.filter((v) => v === null || isValidConversationKey(v)).slice(-TREE_MEMORY_MAX);
   if (typeof raw.ownerIntent === 'string' && SHA256_HEX_RE.test(raw.ownerIntent)) out.ownerIntent = raw.ownerIntent;
@@ -1111,7 +1095,7 @@ export function confirmsOwnerNeedsDecision(
 export interface TreeNode {
   conversationKey: string; parentConversationKey: string | null; role?: 'chief-of-staff' | 'project' | 'sub-topic';
   /** Set when the agent placed this chat itself (ChatPlacements.ts): the batch, and what kind of chat it is. */
-  importBatch?: string; importKind?: TreeImportKind; madeByAgent?: true; lastMessage?: TreeLastMessage; goneInTelegram?: TreeGoneInTelegram;
+  importBatch?: string; importKind?: TreeImportKind; noPersonFound?: TreeNoPersonFound;
 }
 
 /** The latest known state of one chat's place, taken-back ones included. `at` is when it was decided. */
@@ -1144,8 +1128,8 @@ function treeNodeOf(data: Record<string, unknown>): TreeNode | null {
   const role = data.role, placed = treePlacementFields(data);
   return { conversationKey: ck, parentConversationKey: typeof data.parentConversationKey === 'string' ? data.parentConversationKey : null,
     ...(role === 'chief-of-staff' || role === 'project' || role === 'sub-topic' ? { role } : {}),
-    ...(placed.importBatch ? { importBatch: placed.importBatch } : {}), ...(placed.importKind ? { importKind: placed.importKind } : {}), ...(placed.madeByAgent ? { madeByAgent: true as const } : {}),
-    ...(placed.lastMessage ? { lastMessage: placed.lastMessage } : {}), ...(placed.goneInTelegram ? { goneInTelegram: placed.goneInTelegram } : {}) };
+    ...(placed.importBatch ? { importBatch: placed.importBatch } : {}), ...(placed.importKind ? { importKind: placed.importKind } : {}),
+    ...(placed.noPersonFound ? { noPersonFound: placed.noPersonFound } : {}) };
 }
 
 /** §1.1/§1.4: the parent link per conversation (treeWinners; a tombstone removes the node). */

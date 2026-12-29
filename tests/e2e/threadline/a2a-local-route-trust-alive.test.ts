@@ -10,7 +10,7 @@
  * POSTs to the receiver's real `POST /messages/relay-agent`.
  *
  *  - alive: the receiver's authed /health reports the feature on, in dry-run,
- *    with a trust manager wired (enabled omitted, developmentAgent: true);
+ *    with a trust manager wired (enabled omitted, ordinary receiving agent);
  *  - dry-run: a co-located sender with NO trust profile is delivered locally
  *    and counted as would-refuse;
  *  - enforcing (read live): the same sender is refused on the local route, and
@@ -114,6 +114,7 @@ describe('Local-route trust — production path is alive', () => {
     generateAgentToken(RECV);
     routerSpy = vi.fn(async () => ({ handled: true, accepted: true, delivered: true, spawned: true, threadId: 't', path: 'cold' }));
     recvConfig = configFor(recvProject, RECV, RECV_AUTH);
+    recvConfig.developmentAgent = false;
     recvServer = new AgentServer({
       config: recvConfig,
       sessionManager: createMockSessionManager() as never,
@@ -190,15 +191,16 @@ describe('Local-route trust — production path is alive', () => {
   });
 
   it('enforcing (read live): the sender is refused on the local route, the relay leg re-evaluates it, and a grant restores local delivery', async () => {
-    (recvConfig.threadline as Record<string, unknown>).localRouteTrust = { dryRun: false };
+    (recvConfig.threadline as Record<string, unknown>).localRouteTrust = { enabled: true, dryRun: false };
     try {
       routerSpy.mockClear();
       const relayLegVerdicts = () => gatePassed.length + (recvBoot.inboundGate?.getMetrics().blockedByTrust ?? 0);
       const beforeRelay = relayLegVerdicts();
+      const before = await recvCounters();
       const refused = await send('hello while enforcing');
       // The local route refused; the sender's existing fall-through took the relay.
       expect(refused.body.deliveryPath).toBe('relay');
-      expect(await recvCounters()).toMatchObject({ dryRun: false, refused: 1, wouldRefuse: 1 });
+      expect(await recvCounters()).toMatchObject({ dryRun: false, refused: 1, wouldRefuse: before.wouldRefuse });
       // The local 403 is not the last word and is not copied: the relay leg is
       // judged again under the relay's OWN rules, with a relay-proven fingerprint.
       await vi.waitFor(() => expect(relayLegVerdicts()).toBe(beforeRelay + 1), { timeout: 10_000 });
@@ -220,7 +222,7 @@ describe('Local-route trust — production path is alive', () => {
     const original = fs.readFileSync(registry, 'utf-8');
     // The registry now maps the sender's name to a fingerprint it no longer has.
     fs.writeFileSync(registry, JSON.stringify({ agents: [{ name: SEND, port: 1, fingerprint: 'e'.repeat(32) }] }));
-    (recvConfig.threadline as Record<string, unknown>).localRouteTrust = { dryRun: false };
+    (recvConfig.threadline as Record<string, unknown>).localRouteTrust = { enabled: true, dryRun: false };
     try {
       expect(recvBoot.trustManager!.getTrustLevelByFingerprint(sendFp)).toBe('verified');
       const before = await recvCounters();

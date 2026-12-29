@@ -1,4 +1,4 @@
-/** What the Chief of Staff tree needs from the running server to place chats: the owner's own choices, and which machines can read a placement. */
+/** What the Chief of Staff tree needs from the running server to place chats: the owner's own choices, and which machines cannot read a placement yet. */
 import fs from 'node:fs';
 import path from 'node:path';
 import {nodeKey,reduceGraph,validateGraphEvent,validateNodeRef,type ConversationRef,type GraphEvent,type NodeRef} from '../core/conversationGraph.js';
@@ -48,8 +48,8 @@ function empty(stateDir:string,name:string):boolean{
  catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return true;throw error;}
 }
 
-/** The machines that answer now and run a version without placements. One that does not answer cannot hold the batch:
- *  it reads the tree only after it is back, and every reader folds the records again after its update. */
+/** The machines that answer now and run a version without placements. They are named in the answer and hold nothing:
+ *  an older version keeps the whole record, and every reader folds the records again after its update. */
 export function machinesWithoutPlacements(capacities:readonly Pick<MachineCapacity,'machineId'|'online'|'nickname'|'seamlessnessFlags'>[]|null,selfId:string|null):string[]|null{
  if(!capacities)return selfId?null:[];
  return capacities.filter(c=>c.machineId!==selfId&&c.online&&c.seamlessnessFlags?.chatPlacements!==true).map(c=>c.nickname||c.machineId);

@@ -1,3 +1,5 @@
+import { MomentumWaitCheckService } from '../../src/core/MomentumWaitCheckService.js';
+import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 /**
  * Unit tests for MessageRouter — message sending, routing, and ACKs.
  *
@@ -79,6 +81,199 @@ describe('MessageRouter', () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     cleanup(tmpDir);
+  });
+
+  it('reopens a run after closure and recovers an accepted result across a lost close and restart', async () => {
+    const entries: MomentumUnionEntry[] = [];
+    const tmux = createMockTmuxOps();
+    let status = 'completed:failure', lost = true;
+    const target = { kind: 'ci-run' as const, id: '21' };
+    const start = async () => {
+      const disk = new MessageStore(tmpDir);
+      await disk.initialize();
+      const r = new MessageRouter(disk, new MessageDelivery(new MessageFormatter(), tmux as any), {
+        localAgent: 'my-agent', localMachine: 'my-machine', serverUrl: 'http://localhost:3000',
+      });
+      const service = new MomentumWaitCheckService({
+        enabled: () => true, holdsLease: () => true, isOwnerPaused: () => false,
+        readUnion: () => ({ complete: true, entries }), waitRepo: 'example/orchard',
+        deterministicReaders: { 'ci-run': async () => ({ ok: true, fingerprint: status, state: status, terminal: true }) },
+        readTelegramThread: () => null, smallModel: null, spend: null,
+      });
+      service.connectSessionWaits?.({
+        order: async () => null as never, commitment: () => null,
+        tell: (_, id, line) => r.sendWaitResult({ session: 'orchard', machineId: 'local' }, id, line),
+        emit: (_, __, build) => {
+          const data = build({ physical: Date.now(), logical: entries.length, node: 'a' }, 'a');
+          if (!data || (lost && entries.length === 1)) return false;
+          entries.push({ data, origin: 'a' });
+          return true;
+        },
+      });
+      return service;
+    };
+    let check = await start();
+    const file = () => check.sessionWaits?.register('telegram:81', target, () => true);
+    expect(await file()).toBe(true);
+    await check.tick();
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(1);
+    expect(entries).toHaveLength(1);
+    lost = false;
+    check = await start();
+    await check.tick();
+    expect(entries).toHaveLength(2);
+    expect(await file()).toEqual({ already: 'failure', written: true });
+    expect(await file()).toEqual({ already: 'failure', written: true });
+    expect(entries).toHaveLength(3);
+    await check.tick();
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(1);
+    status = 'completed:success';
+    entries.push(entries[0]);
+    check = await start();
+    await check.tick();
+    await check.tick();
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(2);
+    expect(tmux.sendKeys.mock.calls.map(call => call[1])).toEqual([expect.stringContaining('failure'), expect.stringContaining('success')]);
+  });
+
+  it('retries a refused wait after the session returns but never repeats uncertain typing', async () => {
+    const tmux = createMockTmuxOps();
+    let alive = false;
+    const open = () => new MessageRouter(store, new MessageDelivery(new MessageFormatter(), tmux as any), {
+      localAgent: 'my-agent', localMachine: 'my-machine', serverUrl: 'http://localhost:3000', isOwnSession: () => alive,
+    });
+    const send = (id: string) => open().sendWaitResult?.({ session: 'orchard', machineId: 'local' }, id, 'The build passed.');
+    expect(await send('first')).toBe(false);
+    alive = true;
+    expect(await send('first')).toBe(true);
+    expect(await send('first')).toBe(true);
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(1);
+    tmux.sendKeys.mockReturnValueOnce(false);
+    await send('uncertain');
+    expect(await send('uncertain')).toBe('uncertain');
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(2);
+  });
+
+  it('delivers concurrent wait results once, survives a lost close, and accepts a changed revision', async () => {
+    const tmux = createMockTmuxOps();
+    const open = () => new MessageRouter(store, new MessageDelivery(new MessageFormatter(), tmux as any), {
+      localAgent: 'my-agent', localMachine: 'my-machine', serverUrl: 'http://localhost:3000',
+    });
+    const to = { session: 'orchard', machineId: 'local' };
+    const send = (r: MessageRouter, revision = 'one') => r.sendWaitResult?.(to, 'seed/' + revision, 'The build passed.');
+    const first = open();
+    expect(await Promise.all([send(first), send(first)])).toEqual([true, true]);
+    expect(await send(open())).toBe(true);
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(1);
+    expect(await send(open(), 'two')).toBe(true);
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a wait retryable when peer generation is unavailable before sending', async () => {
+    const tmux = createMockTmuxOps();
+    const save = vi.spyOn(store, 'save');
+    const r = new MessageRouter(store, new MessageDelivery(new MessageFormatter(), tmux as any), {
+      localAgent: 'my-agent', localMachine: 'my-machine', serverUrl: 'http://localhost:3000',
+      generationBindingEnabled: () => true, peerSessionGeneration: async () => { throw Error('unavailable'); },
+    });
+    const send = (machineId: string) => r.sendWaitResult?.({ machineId, session: 'orchard' }, 'seed/again', 'The build passed.');
+    expect(await send('nearby')).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    expect(await send('local')).toBe(true);
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a signed peer refusal at the current destination and reuses an uncertain envelope', async () => {
+    for (const machineId of ['garden', 'local']) {
+      const prior = { message: { to: { machine: 'garden', session: 'orchard' } },
+        delivery: { phase: 'failed', failureReason: 'refused on garden: offline' } } as MessageEnvelope;
+      const look = vi.spyOn(router, 'getMessage').mockResolvedValueOnce(prior).mockResolvedValueOnce(null);
+      const send = vi.spyOn(router, 'send').mockResolvedValue({ phase: 'received', messageId: 'test' });
+      expect(await router.sendWaitResult?.({ machineId, session: 'orchard' }, 'fruit', 'Ready')).toBe(true);
+      expect(look.mock.calls[1][0]).not.toBe(look.mock.calls[0][0]);
+      expect(send).toHaveBeenCalledTimes(1);
+      send.mockRestore();
+      look.mockRestore();
+    }
+    const env = { message: { to: { machine: 'garden', session: 'orchard' } },
+      delivery: { phase: 'failed', failureReason: 'timed out' } } as MessageEnvelope;
+    vi.spyOn(router, 'getMessage').mockResolvedValue(env);
+    const onePass = vi.fn().mockResolvedValue({ kind: 'received' });
+    Object.assign(router, { relayQueue: { onePass } });
+    expect(await router.sendWaitResult?.({ machineId: 'garden', session: 'orchard' }, 'plum', 'Ready')).toBe(true);
+    expect(onePass).toHaveBeenCalledWith(env);
+  });
+
+  it('delivers once after a lost relay reply and a move to a different address', async () => {
+    for (const [machineId, session] of [['local', 'orchard'], ['garden', 'new-orchard']]) {
+      const accepted = new Set<string>();
+      let first: string | undefined;
+      const look = vi.spyOn(router, 'getMessage').mockImplementation(async id => {
+        first ??= id;
+        if (id === first) return { message: { to: { machine: 'garden', session: 'orchard' } },
+          delivery: { phase: 'failed', failureReason: 'not reachable now' } } as MessageEnvelope;
+        return accepted.has(id) ? { delivery: { phase: 'received' } } as MessageEnvelope : null;
+      });
+      const send = vi.spyOn(router, 'send').mockImplementation(async () => {
+        const id = look.mock.calls.at(-1)![0];
+        accepted.add(id);
+        return { phase: 'received', messageId: id };
+      });
+      const attempt = () => router.sendWaitResult?.({ machineId, session }, 'fruit', 'Ready');
+      expect(await attempt()).toBe(true);
+      expect(await attempt()).toBe(true);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][1]).toMatchObject({ machine: machineId, session });
+      send.mockRestore();
+      look.mockRestore();
+    }
+  });
+
+  it('records uncertain expiry separately and renews only a proven miss at the receiver', async () => {
+    for (const code of ['expired', 'wait-expired-unseen']) {
+      const entries: MomentumUnionEntry[] = [];
+      const service = new MomentumWaitCheckService({
+        enabled: () => true, holdsLease: () => true, isOwnerPaused: () => false,
+        readUnion: () => ({ complete: true, entries }), waitRepo: 'example/orchard',
+        deterministicReaders: { pr: async () => ({ ok: true, fingerprint: 'merged', state: 'merged', terminal: true }) },
+        readTelegramThread: () => null, smallModel: null, spend: null,
+      });
+      service.connectSessionWaits?.({
+        order: async () => null as never, commitment: () => null,
+        tell: (_, id, line) => router.sendWaitResult({ session: 'orchard', machineId: 'garden' }, id, line),
+        emit: (_, __, build) => {
+          const data = build({ physical: Date.now(), logical: entries.length, node: 'a' }, 'a');
+          if (!data) return false;
+          entries.push({ data, origin: 'a' });
+          return true;
+        },
+      });
+      const prior = { message: { to: { machine: 'garden', session: 'orchard' } },
+        delivery: { phase: 'failed', failureReason: 'not reachable now' } } as MessageEnvelope;
+      const look = vi.spyOn(router, 'getMessage').mockResolvedValueOnce(prior).mockResolvedValueOnce(null);
+      const send = vi.spyOn(router, 'send').mockResolvedValue({ phase: 'received', messageId: 'test' });
+      const onePass = vi.fn().mockResolvedValue({ kind: 'refused', code });
+      Object.assign(router, { relayQueue: { onePass } });
+      expect(await service.sessionWaits?.register('telegram:81', { kind: 'pr', id: '44' }, () => true)).toBe(true);
+      await service.tick();
+      await service.tick();
+      expect(onePass).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledTimes(code === 'expired' ? 0 : 1);
+      expect(entries[1].data.body).toMatchObject({ closed: true, uncertain: code === 'expired' });
+      look.mockRestore();
+      send.mockRestore();
+    }
+  });
+
+  it('never takes an internal wait id from ordinary send options', async () => {
+    const send = () => router.send(
+      { agent: 'my-agent', session: 'session-waits', machine: 'local' },
+      { agent: 'my-agent', session: 'orchard', machine: 'local' },
+      'handoff', 'medium', 'A recorded wait ended', 'An ordinary message.',
+      { messageId: 'chosen', waitId: 'chosen', awaited: true } as SendMessageOptions);
+    const first = await send();
+    expect(first.messageId).not.toBe('chosen');
+    expect((await send()).messageId).not.toBe(first.messageId);
   });
 
   // ── Send ────────────────────────────────────────────────────────

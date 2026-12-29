@@ -11,6 +11,8 @@
  *     "approved on dashboard" (§4.6).
  */
 import { describe, it, expect, afterAll, beforeAll, vi } from 'vitest';
+import { TelegramHumanHistory } from '../../src/messaging/TelegramHumanHistory.js';
+import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -46,7 +48,7 @@ afterAll(() => {
 });
 
 interface Opts {
-  work?: Pick<MobileConversationRouteDeps, 'telegramAgentWork' | 'telegramLeader' | 'telegramHumanHistory' | 'telegramHuman' | 'creationHierarchySource'>;
+  work?: Partial<MobileConversationRouteDeps>;
   attention?: { current: number; earlier: Array<{ topicId: number; evidence: string }> }; topics?: Array<{ topicId: number; topicName: string; lastActivity: string | null }>; peerUrls?: string[]; nativeOff?: boolean; attachmentBrowse?: boolean; mediaOff?: boolean; beforeRoutes?: express.RequestHandler; meshSignedRead?: RouteContext['meshSignedRead'] }
 
 async function setup(opts: Opts = {}) {
@@ -284,6 +286,245 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
       state = 'silent';
       expect(await read(e)).toBeUndefined();
       expect(await read(await start())).toBeUndefined();
+    } finally { server.close(); }
+  });
+
+  describe('old chats of the agent itself, folded for display', () => {
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    const OLD = 501;
+    const scan = (over: Record<string, unknown> = {}) => ({ humans: new Set<number>(), from: days(60), ...over }) as never;
+    const start = async (over: { peerUrls?: string[]; last?: string | null; checkedAt?: string | null; known?: Map<number, string>;
+      work?: Record<string, unknown>; projects?: string[]; pinned?: boolean } = {}) => {
+      const known = over.known ?? new Map<number, string>();
+      return setup({ peerUrls: over.peerUrls ?? [], topics: [{ topicId: OLD, topicName: 'Ridge', lastActivity: over.last === undefined ? null : over.last }],
+        work: {
+          telegramLeader: () => true, telegramAgentWork: () => () => false, telegramInUse: () => new Set(),
+          telegramHistoryScan: () => scan(), telegramFixedTopic: () => () => false,
+          telegramHumanHistory: { has: id => known.has(id), remember: rows => rows.forEach(({ id, machine }) => known.set(id, machine)) },
+          chiefOfStaff: () => ({ pinnedKey: null, parents: new Map([[`telegram:${OLD}`, null]]), noPersonFound: new Map(over.checkedAt === null ? [] : [[`telegram:${OLD}`, over.checkedAt ?? days(2)]]) }),
+          creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map(), confirmedProjects: new Set(over.projects ?? []),
+            cardEvidence: [], resolveRef: raw => (raw === `telegram:${OLD}` ? raw : null) }),
+          ...(over.pinned ? { listPins: { pinnedFor: () => [{ ref: `telegram:${OLD}`, atMs: 1 }] } as never } : {}),
+          ...over.work,
+        } });
+    };
+    const row = async (e: Env, p = '/mobile/conversations?scope=pool') => {
+      const answer = await signed(e, 'GET', p);
+      expect(answer.status).toBe(200);
+      expect(answer.text).not.toContain('telegramHistory');
+      const found = answer.body.conversations.filter((r: { id: number }) => r.id === OLD);
+      expect(found).toHaveLength(1);
+      expect(found[0].agentWorkOnly).toBeUndefined();
+      return found[0].quietAgentChat;
+    };
+
+    it('folds one in whose records no message of a person was found, and none that was not read', async () => {
+      expect(await row(await start())).toBe(true);
+      expect(await row(await start({ last: days(3) }))).toBe(true);
+      expect(await row(await start({ checkedAt: null }))).toBeUndefined();
+      expect(await row(await start(), '/mobile/conversations')).toBeUndefined(); // one machine alone cannot say it
+      const other = await signed(await start({ work: { telegramLeader: () => false } }), 'GET', '/mobile/conversations?scope=pool');
+      expect(other.body.foldsQuietChats).toBeUndefined();
+    });
+
+    it.each<[string, Parameters<typeof start>[0]]>([
+      ['a new message', { last: days(1) }],
+      ['a person\'s line in this log', { work: { telegramHistoryScan: () => scan({ humans: new Set([OLD]) }) } }],
+      ['a session that runs in it', { work: { telegramInUse: () => new Set([OLD]) } }],
+      ['an unreadable list of sessions', { work: { telegramInUse: () => null } }],
+      ['a remembered line of a person', { known: new Map([[OLD, 'm_peer0']]) }],
+      ['a log that is not read through', { work: { telegramHistoryScan: () => null } }],
+      ['a log that begins after the record was read', { work: { telegramHistoryScan: () => scan({ from: days(1) }) } }],
+      ['a machine that does not receive the messages', { work: { telegramLeader: () => false } }],
+      ['a project', { projects: [`telegram:${OLD}`] }],
+      ['a pin of the owner', { pinned: true }],
+      ['a fixed chat', { work: { telegramFixedTopic: () => () => true } }],
+      ['an unreadable list of fixed chats', { work: { telegramFixedTopic: () => null } }],
+      ['a reading dated in the future', { checkedAt: days(-1) }],
+    ])('keeps it visible for %s', async (_why, over) => {
+      expect(await row(await start(over))).toBeUndefined();
+    });
+
+    it('waits for no silent machine, but for the log of every one that answers, and remembers what it brings', async () => {
+      const peer = express();
+      let answer: unknown = null;
+      peer.get('/mobile/conversations', (_req, res) => {
+        if (answer === 500) { res.sendStatus(500); return; }
+        res.json({ conversations: [], nextCursor: null, listCoverageComplete: true, ownerProjectionVersion: 1, ...(answer as object) });
+      });
+      const server = await listen(peer);
+      try {
+        const known = new Map<number, string>();
+        expect(await row(await start({ peerUrls: ['http://127.0.0.1:1'] }))).toBe(true);
+        const e = await start({ peerUrls: [urlOf(server)], known });
+        expect(await row(e)).toBe(true);             // an older version, which knows no such question, counts like a silent one
+        answer = { telegramHistory: null };
+        expect(await row(e)).toBeUndefined();        // it knows the question and could not read its log
+        const elsewhere = new Map<number, string>();
+        const old = await start({ peerUrls: [urlOf(server)], known: elsewhere });
+        answer = { conversations: [{ id: OLD, platform: 'telegram', title: 'Ridge', lastActivity: null, lastPreview: null, agentWorkHuman: true }] };
+        expect(await row(old)).toBeUndefined();      // a person's line that an older version names on the row
+        answer = {};
+        expect(await row(old)).toBeUndefined();      // stays known without it
+        answer = { telegramHistory: { humans: [], inUse: [] } };
+        expect(await row(e)).toBe(true);
+        answer = { telegramHistory: { humans: [], inUse: [OLD] } };
+        expect(await row(e)).toBeUndefined();        // a session there works in it
+        answer = { telegramHistory: { humans: [], inUse: [] }, conversations: [{ id: OLD, platform: 'telegram', title: 'Ridge', lastActivity: null, lastPreview: null, hasUnread: true, unreadCount: 1 }] };
+        expect(await row(e)).toBeUndefined();        // unread there
+        answer = { telegramHistory: { humans: [OLD, 9999], inUse: [] } };
+        expect(await row(e)).toBeUndefined();        // it came back with a person's line
+        expect([...known]).toEqual([[OLD, 'm_peer0']]);
+        answer = { telegramHistory: { humans: [], inUse: [] } };
+        expect(await row(e)).toBeUndefined();        // and that line stays known
+        answer = 500;
+        expect(await row(await start({ peerUrls: [urlOf(server)] }))).toBeUndefined(); // it answered, but could not read
+      } finally { server.close(); }
+    });
+
+    it.each<[string, (says: boolean) => object]>([
+      ['an older version', (says) => ({ conversations: [{ id: 502, platform: 'telegram', title: 'Ridge', lastActivity: null, lastPreview: null, ...(says ? { agentWorkHuman: true } : {}) }] })],
+      ['a version that reads its log', (says) => ({ conversations: [{ id: 502, platform: 'telegram', title: 'Ridge', lastActivity: null, lastPreview: null }], telegramHistory: { humans: says ? [502, 9999] : [], inUse: [] } })],
+    ])('remembers a person\'s line in a chat that only another machine lists, told by %s', async (_who, said) => {
+      let says = false;
+      const peer = express();
+      peer.get('/mobile/conversations', (_req, res) => { res.json({ nextCursor: null, listCoverageComplete: true, ownerProjectionVersion: 1, ...said(says) }); });
+      const server = await listen(peer);
+      try {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conv-gaps-'));
+        dirs.push(dir);
+        const again = () => start({ peerUrls: [urlOf(server)], work: { telegramHumanHistory: new TelegramHumanHistory(path.join(dir, 'seen.json')),
+          chiefOfStaff: () => ({ pinnedKey: null, parents: new Map(), noPersonFound: new Map([['telegram:502', days(2)]]) }) } });
+        const read = async (e: Env) => (await signed(e, 'GET', '/mobile/conversations?scope=pool')).body.conversations.find((r: { id: number }) => r.id === 502).quietAgentChat;
+        const e = await again();
+        expect(await read(e)).toBe(true);
+        says = true;
+        expect(await read(e)).toBeUndefined();
+        says = false;
+        expect(await read(e)).toBeUndefined();
+        expect(await read(await again())).toBeUndefined(); // started again
+        expect(JSON.parse(fs.readFileSync(path.join(dir, 'seen.json'), 'utf8'))).toEqual([{ id: 502, machine: 'm_peer0' }]); // 9999 is no chat known here
+      } finally { server.close(); }
+    });
+
+    it('says the same of a chat on a later page, where another machine lists it again without a date', async () => {
+      const theirs = (id: number, n: number | null) => ({ id, platform: 'telegram', title: 'Ridge', lastPreview: null, lastActivity: n === null ? null : days(n) });
+      // 501 stands here too, 502 and 503 only on the two others. Something new was written in 503.
+      const lists = [[theirs(503, 1), theirs(OLD, 20), theirs(502, 21)], [theirs(503, null), theirs(502, null), theirs(OLD, null)]];
+      const servers = await Promise.all(lists.map((list) => {
+        const peer = express();
+        peer.get('/mobile/conversations', (req, res) => {
+          const [at, key] = req.query.cursor ? String(req.query.cursor).split('|') : ['9', ''];
+          const [first, ...more] = list.filter((r) => (r.lastActivity ?? '') < at || ((r.lastActivity ?? '') === at && `telegram:${r.id}` < key)); // every page here asks for one row
+          res.json({ conversations: first ? [first] : [], nextCursor: more.length ? `${first.lastActivity ?? ''}|telegram:${first.id}` : null, listCoverageComplete: true, ownerProjectionVersion: 1, telegramHistory: { humans: [], inUse: [] } });
+        });
+        return listen(peer);
+      }));
+      try {
+        const e = await start({ peerUrls: servers.map(urlOf), last: null, work: { chiefOfStaff: () => ({ pinnedKey: null, parents: new Map(),
+          noPersonFound: new Map([OLD, 502, 503].map((id) => [`telegram:${id}`, days(2)])) }) } });
+        const seen: Array<[number, boolean | undefined]> = [];
+        let cursor: string | null = null;
+        for (let page = 0; page < 9; page++) {
+          const { body } = await signed(e, 'GET', `/mobile/conversations?scope=pool&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+          expect(body.foldsQuietChats).toBe(true); // also on a page without a folded chat
+          seen.push(...body.conversations.map((r: { id: number; quietAgentChat?: boolean }) => [r.id, r.quietAgentChat]));
+          cursor = body.nextCursor;
+          if (!cursor) break;
+        }
+        expect(seen).toEqual([[503, undefined], [OLD, true], [502, true], [503, undefined], [502, true]]);
+      } finally { servers.forEach((s) => s.close()); }
+    });
+
+    it('tells who wrote where only to another machine of the agent, by number', async () => {
+      const e = await start({ work: { telegramHistoryScan: () => scan({ humans: new Set([OLD, 777]) }), telegramInUse: () => new Set([OLD, 778]) } });
+      const server = await listen(e.app);
+      try {
+        const asked = createPoolRouteGetHandler({ baseUrl: urlOf(server), token: 'tok-1', clean: text => text });
+        const read = async (p: string, sender?: string) => JSON.parse(((await asked(p, sender)) as { body: string }).body).telegramHistory;
+        expect(await read('/mobile/conversations?limit=50', 'm_peer0')).toEqual({ humans: [OLD], inUse: [OLD] }); // 777 and 778 are not in its list
+        expect(await read('/mobile/conversations?limit=50')).toBeNull();
+        expect(await read('/mobile/conversations?limit=50&reader=team%3Avisitor', 'm_peer0')).toBeUndefined();
+      } finally { server.close(); }
+      for (const p of ['/mobile/conversations', '/mobile/conversations?limit=50', '/mobile/conversations?scope=pool']) {
+        for (const guess of ['a', '\u00e9']) {
+          const answer = await bearer(e, p).set('X-Instar-Peer-Read', guess.repeat(64)).set('X-Instar-Machine-Id', 'm_peer0');
+          expect(answer.status).toBe(200);
+          expect(answer.body.telegramHistory ?? null).toBeNull();
+        }
+      }
+      expect((await signed(e, 'GET', '/mobile/conversations')).body.telegramHistory).toBeUndefined();
+    });
+
+    it('remembers a person\'s line of its own log although another machine could not read its log', async () => {
+      const peer = express();
+      peer.get('/mobile/conversations', (_req, res) => { res.sendStatus(500); });
+      const server = await listen(peer);
+      try {
+        const known = new Map<number, string>();
+        const e = await start({ peerUrls: [urlOf(server)], known, work: { telegramHistoryScan: () => scan({ humans: new Set([OLD, 777]) }) } });
+        expect(await row(e)).toBeUndefined();
+        expect([...known]).toEqual([[OLD, 'm1']]);
+        expect(await row(await start({ known }))).toBeUndefined(); // started again, the line gone from the shortened log
+      } finally { server.close(); }
+    });
+
+    it('keeps a chat unread here visible although a newer copy elsewhere is read, and one whose new message came while paging', async () => {
+      const peer = express();
+      let theirs: Record<string, unknown> = { lastActivity: days(20), hasUnread: false, unreadCount: 0 };
+      peer.get('/mobile/conversations', (req, res) => {
+        res.json({ conversations: req.query.cursor ? [] : [{ id: OLD, platform: 'telegram', title: 'Ridge', lastPreview: 'Done.', ...theirs }],
+          nextCursor: null, listCoverageComplete: true, ownerProjectionVersion: 1, telegramHistory: { humans: [], inUse: [] } });
+      });
+      const server = await listen(peer);
+      try {
+        let hasUnread = true;
+        const unread = { enabled: () => true, resolveReader: () => ({ key: 'owner' }), touchBaseline: () => undefined, readUpTo: () => null,
+          rowFields: () => ({ hasUnread, unreadCount: hasUnread ? 1 : 0, readUpTo: null }) };
+        const e = await start({ peerUrls: [urlOf(server)], last: days(30), work: { unread: unread as never } });
+        expect(await row(e)).toBeUndefined();
+        hasUnread = false;
+        expect(await row(e)).toBe(true);
+        theirs = { lastActivity: new Date().toISOString() };
+        const f = await start({ peerUrls: [urlOf(server)] });
+        const page = await signed(f, 'GET', '/mobile/conversations?scope=pool&limit=1');
+        expect(page.body.conversations.map((r: { id: number; quietAgentChat?: boolean }) => [r.id, r.quietAgentChat])).toEqual([[OLD, undefined]]);
+        expect(await row(f, `/mobile/conversations?scope=pool&limit=1&cursor=${encodeURIComponent(page.body.nextCursor ?? `${theirs.lastActivity}|telegram:${OLD}`)}`)).toBeUndefined();
+      } finally { server.close(); }
+    });
+  });
+
+  it('lists a chat once, at the newest date any machine gave, on every page', async () => {
+    const peer = express();
+    const at = (n: number) => new Date(Date.UTC(2030, 0, n)).toISOString();
+    const theirs = [{ id: 601, lastActivity: at(9) }, { id: 602, lastActivity: null }]
+      .map(r => ({ ...r, platform: 'telegram', title: 'Trail', lastPreview: r.lastActivity ? 'Done.' : null }));
+    let up = true;
+    peer.get('/mobile/conversations', (req, res) => {
+      if (!up) { req.socket.destroy(); return; }
+      const after = req.query.cursor ? theirs.slice(1) : theirs;
+      res.json({ conversations: after, nextCursor: null, listCoverageComplete: true, ownerProjectionVersion: 1 });
+    });
+    const server = await listen(peer);
+    try {
+      const e = await setup({ peerUrls: [urlOf(server)], topics: [{ topicId: 601, topicName: 'Trail', lastActivity: null },
+        { topicId: 602, topicName: 'Trail', lastActivity: at(5) }, { topicId: 603, topicName: 'Trail', lastActivity: at(7) }] });
+      const read = async (limit = 2) => {
+        const seen: string[] = [];
+        for (let cursor: string | null = null, pages = 0; pages < 6; pages++) {
+          const r = await signed(e, 'GET', `/mobile/conversations?scope=pool&limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+          expect(r.status).toBe(200);
+          seen.push(...r.body.conversations.map((x: { id: number; lastActivity: string | null; machine: string }) => `${x.id} ${x.lastActivity} ${x.machine}`));
+          cursor = r.body.nextCursor;
+          if (!cursor) break;
+        }
+        return seen;
+      };
+      const once = [`601 ${at(9)} m_peer0`, `603 ${at(7)} m1`, `602 ${at(5)} m1`];
+      expect(await read()).toEqual(once); // the first reading of all, page by page
+      expect(await read(1)).toEqual(once);
+      up = false; // the other machine is away: its date is known, and this machine's own row stands there
+      expect(await read(3)).toEqual([`601 ${at(9)} m1`, ...once.slice(1)]);
     } finally { server.close(); }
   });
 

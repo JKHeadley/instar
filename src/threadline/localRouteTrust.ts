@@ -145,7 +145,7 @@ export function statedLocalTrustLevel(level: AgentTrustLevel): AgentTrustLevel {
 }
 
 export interface LocalRouteTrustMode {
-  /** Gate-resolved: `enabled` omitted ⇒ the developmentAgent gate decides. */
+  /** Observation is enabled unless explicitly disabled. */
   enabled: boolean;
   /** Default TRUE: log + count would-refuse verdicts, deliver exactly as today. */
   dryRun: boolean;
@@ -162,9 +162,11 @@ export function resolveLocalRouteTrustMode(
   config: LocalRouteTrustConfigShape,
 ): LocalRouteTrustMode {
   const block = config.threadline?.localRouteTrust;
-  const enabled = resolveDevAgentGate(live.enabled ?? block?.enabled, config);
-  // Only an explicit `false` leaves dry-run; anything else observes.
-  const dryRun = (live.dryRun ?? block?.dryRun) !== false;
+  const explicit = live.enabled ?? block?.enabled;
+  const enabled = explicit ?? true;
+  // A previously inactive dryRun:false alone must never start refusing messages on update.
+  const wasEnabled = resolveDevAgentGate(explicit, config);
+  const dryRun = !wasEnabled || (live.dryRun ?? block?.dryRun) !== false;
   return { enabled, dryRun };
 }
 

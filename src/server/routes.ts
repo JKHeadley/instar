@@ -4053,6 +4053,7 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
   mountProjectMomentumWriteRoutes(router, {
+    registerSessionWait: (key, target, owns) => ctx.projectMomentumWaitCheck?.sessionWaits?.register(key, target, owns) ?? Promise.resolve(false),
     writtenMilestone: {
       selected: async key => !!await writtenChoice(key),
       closed: key => !ctx.chiefOfStaffLoop || ctx.chiefOfStaffLoop.closedForMilestone(key),
@@ -11765,7 +11766,7 @@ export function createRoutes(ctx: RouteContext): Router {
     const { batch, rows, preview, ...rest } = (req.body ?? {}) as Record<string, unknown>;
     const parsed = parsePlacementRows(rows);
     if (!isPlacementBatch(batch) || !parsed || (preview !== undefined && typeof preview !== 'boolean') || Object.keys(rest).length) {
-      res.status(400).json({ error: `send { batch, rows: [{ chat, parent, kind, basis, madeByAgent?, lastMessage?, goneInTelegram? }], preview? } with 1 to ${PLACEMENT_ROWS_MAX} rows` }); return;
+      res.status(400).json({ error: `send { batch, rows: [{ chat, parent, kind, basis, noPersonFound? }], preview? } with 1 to ${PLACEMENT_ROWS_MAX} rows` }); return;
     }
     const r = await ctx.chiefOfStaffLoop.placements.place(batch, parsed, preview === true);
     res.status(placementStatus(r)).json(r);
@@ -45255,6 +45256,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } : undefined;
     const readPeers = peerReaderDeps ? buildPeerOrderReader(peerReaderDeps) : undefined;
     const readPeerLedgers = peerReaderDeps ? buildPeerLedgerReader(peerReaderDeps) : undefined;
+    if (ctx.messageRouter && ctx.replicatedRecordEmitter) ctx.projectMomentumWaitCheck?.connectSessionWaits({
+      order: async id => ftCfg<boolean>('enabled', true) ? ctx.orderRuntime?.service.read(id) ?? null : null,
+      commitment: id => ctx.commitmentTracker?.get(id),
+      emit: (store, key, build) => (ctx.replicatedRecordEmitter!.emit(store, key, build) as { outcome: string }).outcome === 'emitted',
+      tell: async (key, id, line, current) => {
+        const to = locateFromPoolListing(await poolListing(), key);
+        if (to.state !== 'live' || to.session === '*' || to.session === 'best') return false;
+        if (to.machineId === 'local' && (await ctx.sessionManager.checkSessionWorkState(to.session) !== 'idle' || conversationOfTmux(to.session) !== key)) return false;
+        if (!current() || !ctx.chiefOfStaffLoop || ctx.chiefOfStaffLoop.isOwnerPaused(key)) return false;
+        return ctx.messageRouter!.sendWaitResult(to, id, line);
+      },
+    });
     const ordersBridge = ctx.ordersBridge ?? null;
     if (ctx.commitmentTracker) {
       const runtime = buildOrderRuntime({

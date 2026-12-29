@@ -1775,6 +1775,8 @@ export class TelegramAdapter implements MessagingAdapter {
   private readonly ordinaryTopics = new Set<number>();
   private retainedGroupMessage: number | null = null;
   private uncertainTopicHistory = false;
+  /** Time of the oldest line still in the log; null until the log was read through. */
+  private retainedHistoryFrom: string | null = null;
 
   private observeTopicAuthor(id: number, entry: LogEntry): void {
     if (entry.fromUser === true || entry.provenance === 'user' || entry.via || entry.teamPhone || entry.senderRole)
@@ -1783,6 +1785,16 @@ export class TelegramAdapter implements MessagingAdapter {
         entry.senderRole || entry.teamPhone || entry.rowOrigin || entry.answers?.length ||
         typeof entry.text !== 'string' || !entry.text.trim() || /[?？؟]/u.test(entry.text) ||
         !Number.isSafeInteger(entry.messageId) || entry.messageId <= id) this.ordinaryTopics.add(id);
+  }
+
+  /**
+   * The topics in which the whole retained log shows a person, or null while it is not read through
+   * or a part of it could not be read. A log that begins later than a topic is no failure: `from` says when it begins.
+   */
+  topicHistoryScan(): { humans: ReadonlySet<number>; from: string | null } | null {
+    if (!this.latestEntryIndex) { void this.buildLatestEntryIndex(); return null; }
+    if (this.uncertainTopicHistory) return null;
+    return { humans: this.humanTopics, from: this.retainedHistoryFrom };
   }
 
   /** An already observed person is conclusive even if indexing is still underway. */
@@ -5483,7 +5495,7 @@ export class TelegramAdapter implements MessagingAdapter {
       const entry: LogEntry = JSON.parse(line);
       const topicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
       if (typeof topicId === 'number') {
-        this.observeTopicAuthor(topicId, entry);
+        this.observeTopicAuthor(topicId, entry); this.retainedHistoryFrom ??= typeof entry.timestamp === 'string' ? entry.timestamp : null;
         if (this.retainedGroupMessage === null && topicId > 0 && !entry.via && !entry.rowOrigin &&
             Number.isSafeInteger(entry.messageId) && entry.messageId > topicId) this.retainedGroupMessage = entry.messageId;
         index.set(topicId, entry);
