@@ -177,6 +177,8 @@ const REACHABILITY_RETRY_DELAYS_MS = [2_000, 4_000, 6_000];
  * the regression we explicitly need to avoid in the PR chain.
  */
 const POST_EXHAUSTED_RETRY_INTERVAL_MS = 15 * 60_000;
+/** The same cadence for a permanent address of our own: asking for it again uses up nothing at the provider. */
+const NAMED_RETRY_INTERVAL_MS = 2 * 60_000;
 /** A connector that lived at least this long before exiting is restarted without backoff. */
 const CONNECTOR_STABLE_AFTER_MS = 60_000;
 /** Per-episode consent prompt timeout — matches spec Part 4 default (15 min). */
@@ -216,6 +218,7 @@ export class TunnelManager extends EventEmitter {
   private _recentYoungExit = false;
   private _backoffTimer: ReturnType<typeof setTimeout> | null = null;
   private _postExhaustedTimer: ReturnType<typeof setTimeout> | null = null;
+  private _lastQuickTryAt = 0;
   /** Self-heal probe (Part 5): runs while relay-active to detect Tier-1 recovery. */
   private _selfHealTimer: ReturnType<typeof setInterval> | null = null;
   private _selfHealSuccesses = 0;
@@ -543,7 +546,7 @@ export class TunnelManager extends EventEmitter {
     return this.driveTier1();
   }
 
-  private async driveTier1(): Promise<string> {
+  private async driveTier1(slow = false): Promise<string> {
     let lastErr: Error | null = null;
 
     for (let i = 0; i < this.providers.length; i++) {
@@ -551,6 +554,11 @@ export class TunnelManager extends EventEmitter {
       const provider = this.providers[i];
       if (!provider) continue;
       if (provider.tier !== 1) continue; // Tier-2 deferred to PR 4
+      if (provider.name === 'cloudflare-quick') {
+        // The provider limits how many new temporary addresses it gives out, so the shorter named cadence never adds one.
+        if (slow && Date.now() - this._lastQuickTryAt < POST_EXHAUSTED_RETRY_INTERVAL_MS) continue;
+        this._lastQuickTryAt = Date.now();
+      }
 
       const available = await provider.isAvailable().catch(() => false);
       if (!available) continue;
@@ -1079,11 +1087,11 @@ export class TunnelManager extends EventEmitter {
       }
       // Keep the slow cadence until a provider actually recovers. Resetting
       // here would restart the rapid retries after every failed probe.
-      this.driveTier1().then(
+      this.driveTier1(true).then(
         () => { /* success — 'url' event already fired */ },
         () => { /* fail — driveTier1 already re-scheduled via this same path */ },
       );
-    }, POST_EXHAUSTED_RETRY_INTERVAL_MS);
+    }, this.providers.some((p) => p.name === 'cloudflare-named') ? NAMED_RETRY_INTERVAL_MS : POST_EXHAUSTED_RETRY_INTERVAL_MS);
   }
 
   /**
