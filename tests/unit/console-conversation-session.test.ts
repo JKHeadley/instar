@@ -66,12 +66,25 @@ describe('conversation page wiring', () => {
     expect(src).toMatch(/conversationSession\(res, liveKey\)/);
   });
 
-  it('the Chats conversation view shows the same line for Telegram and app conversations, never Slack yet', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../../dashboard/console/chats.js'), 'utf8');
-    expect(src).toMatch(/import \{ conversationSession \} from '\.\/conversation-session\.js'/);
-    expect(src).toMatch(/this\.loadLiveSession\(v\)/);
-    expect(src).toMatch(/if \(v\.ref\.kind !== 'telegram' && v\.ref\.kind !== 'app'\) return;/);
-    expect(src).toMatch(/conversationSession\(res, key\)/);
+  it('matches the Slack thread on its own computer even when another has the same number and key', () => {
+    const key = 'slack:T1:C1:12.34';
+    const here = local({ tmuxSession: 'here', conversationRef: key, telegramTopicId: -42, machineId: 'one' });
+    const there = { ...here, remote: true, machineId: 'two', tmuxSession: 'there' };
+    const both = res([here, there], { selfMachineId: 'one' });
+    const match = conversationSession(both, key, NOW, 'two');
+    expect(match.href).toBe('#/work/sessions?s=' + encodeURIComponent(sessionKey(there)));
+    expect(match.words).not.toContain('also running');
+    expect(conversationSession(both, key, NOW, 'one').href).toBe('#/work/sessions?s=here');
+    expect(conversationSession(both, key, NOW, null).href).toBeUndefined();
+    expect(conversationSession(both, 'slack:-42', NOW, 'two').href).toBeUndefined();
+  });
+
+  it('distinguishes an idle Slack conversation from a computer that did not answer', () => {
+    const key = 'slack:T1:C1';
+    const sessions = [local({ conversationRef: key, status: 'stopped' }), local({ conversationRef: key + ':12.34' })];
+    const result = conversationSession(res(sessions, { selfMachineId: 'one' }), key, NOW, 'one');
+    expect(result).toEqual({ state: 'none', words: 'No session is running for this Slack conversation right now.' });
+    expect(conversationSession(res([], { failed: [{ machineId: 'two' }] }), key, NOW, 'two').state).toBe('unknown');
   });
 
   it('a link styled as the primary button centers its label (Open Chief of Staff sat in the top-left corner)', () => {
