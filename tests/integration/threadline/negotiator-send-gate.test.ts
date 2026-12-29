@@ -26,6 +26,8 @@ import { StateManager } from '../../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { ConversationStore } from '../../../src/threadline/ConversationStore.js';
 import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
+import { buildInteractiveLaunch } from '../../../src/core/frameworkSessionLaunch.js';
+import { sendMessageViaHttp } from '../../../src/threadline/mcp-http-client.js';
 import type { InstarConfig } from '../../../src/core/types.js';
 
 const AUTH = 'test-negotiator-gate';
@@ -41,6 +43,7 @@ describe('Threadline negotiator send-gate (integration)', () => {
   let a2aDeliveryTracker: A2ADeliveryTracker;
   let sentAuto: Array<{ rid: string; text: string; threadId?: string }>;
   let liveSessions: string[];
+  let alerts: Array<{ id: string; priority: string; summary: string }>;
 
   function buildApp(singleNegotiator: Record<string, unknown>): express.Express {
     const config = {
@@ -63,6 +66,7 @@ describe('Threadline negotiator send-gate (integration)', () => {
         resolveAgent: async () => 'targetfp00112233445566778899aabbcc',
         sendAutoWithThread(r: string, m: string, t?: string) { return { messageId: (this as any).sendAuto(r, m, t), threadId: t ?? 'thread-stub' }; }, awaitRelayAck: async (_id: string, _ms: number) => null, banSuspected: false, noteUnconfirmedSettled() {}, sendAuto: (rid: string, text: string, threadId?: string) => { sentAuto.push({ rid, text, threadId }); return `msg-${sentAuto.length}`; },
       },
+      telegram: { createAttentionItem: async (item: { id: string; priority: string; summary: string }) => { alerts.push(item); } },
       startTime: new Date(),
     };
     const router = createRoutes(ctx as never);
@@ -94,6 +98,7 @@ describe('Threadline negotiator send-gate (integration)', () => {
     conversationStore = new ConversationStore(stateDir);
     a2aDeliveryTracker = A2ADeliveryTracker.openMemory();
     sentAuto = [];
+    alerts = [];
     liveSessions = [OWNER_SESSION, WARM_SESSION];
   });
 
@@ -160,6 +165,60 @@ describe('Threadline negotiator send-gate (integration)', () => {
     expect(json.held).toBeUndefined(); // not withheld in dry-run
     expect(sentAuto.length).toBe(1);
     expect(sentAuto[0].text).toBe('warm content under dry-run'); // real content sent
+  });
+
+  /** One letter as the helper of a Codex session sends it: Codex hands it only the variables its launch names. */
+  function sendFromCodex(sessionName: string, message: string) {
+    const { argv } = buildInteractiveLaunch('codex-cli', {
+      binaryPath: '/usr/local/bin/codex', codexThreadlineMcp: { command: 'node', args: ['helper.js'] },
+    });
+    const key = 'mcp_servers.threadline.env_vars=';
+    const named = JSON.parse(argv.find((a) => a.startsWith(key))?.slice(key.length) ?? '[]') as string[];
+    const helperName = named.includes('INSTAR_SESSION_NAME') ? sessionName : undefined;
+    const params = { targetAgent: 'Dawn', threadId: 'thread-codex', message } as Parameters<typeof sendMessageViaHttp>[0];
+    return sendMessageViaHttp(params, port, AUTH, helperName);
+  }
+
+  it('CODEX: a letter of a Codex session is checked under the name of that session and goes out', async () => {
+    await listen(buildApp({ enabled: true, dryRun: false }));
+
+    const sent = await sendFromCodex(OWNER_SESSION, 'the plan is ready');
+
+    expect(sent.success).toBe(true);
+    expect(sent.held).toBeUndefined();
+    expect(sentAuto.map((s) => s.text)).toEqual(['the plan is ready']);
+    expect(conversationStore.readLease('thread-codex')?.ownerSessionName).toBe(OWNER_SESSION);
+    expect(alerts).toEqual([]);
+  });
+
+  it('CODEX: a second Codex session is told who speaks, and its letter goes out once that session is gone', async () => {
+    await listen(buildApp({ enabled: true, dryRun: false }));
+    await sendFromCodex(OWNER_SESSION, 'the plan is ready');
+
+    const kept = await sendFromCodex(WARM_SESSION, 'another plan');
+    expect(kept).toMatchObject({ held: true, accepted: false, delivered: false });
+    expect(kept.note).toContain(OWNER_SESSION);
+    expect(sentAuto.map((s) => s.text)).not.toContain('another plan');
+
+    liveSessions = [WARM_SESSION];
+    const again = await sendFromCodex(WARM_SESSION, 'another plan');
+    expect(again.held).toBeUndefined();
+    expect(sentAuto.at(-1)?.text).toBe('another plan');
+    expect(alerts).toEqual([]);
+  });
+
+  it('NO NAME: a letter that names no session still goes out and still raises the alert', async () => {
+    await listen(buildApp({ enabled: true, dryRun: false }));
+    await conversationStore.acquireOrRenewLease('thread-1', { ownerSessionName: OWNER_SESSION, ownerMachineId: 'machine-a' }, { ttlMs: 90000 });
+
+    const { json } = await relaySend({ targetAgent: 'Dawn', threadId: 'thread-1', message: 'sent by a script' });
+
+    expect(json.success).toBe(true);
+    expect(json.held).toBeUndefined();
+    expect(sentAuto.map((s) => s.text)).toEqual(['sent by a script']);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ id: 'threadline-negotiator-failopen:thread-1', priority: 'HIGH' });
+    expect(alerts[0].summary).toContain('no-owner-session-identity');
   });
 
   it('commitment-class prose surfaces an advisory nudge (signal only — still sends)', async () => {

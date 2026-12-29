@@ -722,6 +722,17 @@ describe('frameworkSessionLaunch — per-agent codex threadline MCP override', (
     expect(spec.argv.join(' ')).not.toContain('mcp_servers.threadline');
   });
 
+  it('both codex launch modes let the threadline helper see the session name, and nothing else', () => {
+    const headless = buildHeadlessLaunch('codex-cli', { binaryPath: '/usr/local/bin/codex', prompt: 'p', codexThreadlineMcp: mcp });
+    const interactive = buildInteractiveLaunch('codex-cli', { binaryPath: '/usr/local/bin/codex', codexThreadlineMcp: mcp });
+    for (const argv of [headless.argv, interactive.argv]) {
+      const passed = argv.filter((a) => a.startsWith('mcp_servers.threadline.env_vars='));
+      expect(passed).toEqual(['mcp_servers.threadline.env_vars=["INSTAR_SESSION_NAME"]']);
+      expect(argv[argv.indexOf(passed[0]) - 1]).toBe('-c');
+    }
+    expect(headless.argv.at(-1)).toBe('p');
+  });
+
   it('override args are valid JSON (TOML-array compatible)', () => {
     const spec = buildHeadlessLaunch('codex-cli', {
       binaryPath: '/usr/local/bin/codex',

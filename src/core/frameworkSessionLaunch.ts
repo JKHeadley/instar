@@ -255,6 +255,10 @@ function codexThreadlineMcpFlags(mcp?: { command: string; args: string[] }): str
     // threadline_send may wait up to 300 s for a reply; the client must outlast
     // the server-side deadlines. Ships live for the stdio helper too.
     '-c', `mcp_servers.threadline.tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC}`,
+    // Codex starts a stdio server with a short, filtered environment. Without this the helper never saw
+    // which session it works for, and every letter of a Codex session left without the one-voice check.
+    // The name only: nothing else of the session's environment is needed. An unset name is ignored.
+    '-c', 'mcp_servers.threadline.env_vars=["INSTAR_SESSION_NAME"]',
   ];
 }
 
