@@ -58,6 +58,7 @@ describe('CLAUDE.md reference layout — full migrate() on a legacy agent', () =
     const text = fs.readFileSync(path.join(projectDir, REFERENCE_DIR_REL, 'messaging.md'), 'utf8');
     expect(text.split('## Writing for Telegram and Slack')).toHaveLength(2);
     expect(text).toContain('Reply in the same topic.');
+    expect(text.split('**Corrections:**')).toHaveLength(2);
     const hook = new PostUpdateMigrator({ projectDir, stateDir, port: 4043, hasTelegram: false, projectName: 'legacy' })
       .getHookContent('compaction-recovery');
     expect(hook).toContain('Writing for Telegram and Slack in .instar/reference/messaging.md');

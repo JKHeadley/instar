@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureFrameworkIdentityFile } from '../../src/core/IdentityRenderer.js';
-import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { CHECK_BEFORE_CLAUDEMD_SECTION, PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const CODEX_READ_LIMIT_BYTES = 32_768;
@@ -123,7 +123,8 @@ describe('needed rules inside the part of AGENTS.md that Codex reads', () => {
 
   it('leaves the order alone when it is right already', () => {
     const right = `# Agent\n\n${NEEDED.map(rule).join('\n\n')}\n\n## Notes\n\n${'Filler.\n'.repeat(6000)}`;
-    const ordered = updateOf(right);
+    // The one paragraph an update adds inside the message section is no change of the order.
+    const ordered = updateOf(right).replace(`\n${CHECK_BEFORE_CLAUDEMD_SECTION}\n`, '');
     expect(ordered.startsWith(right.trimEnd())).toBe(true);
   });
 
