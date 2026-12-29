@@ -18,6 +18,19 @@ import type { RelayMessageContext, ThreadlineRouterConfig } from '../../../src/t
 import { WarmSessionPool } from '../../../src/threadline/WarmSessionPool.js';
 import type { MessageEnvelope, AgentMessage } from '../../../src/messaging/types.js';
 
+import { ThreadResumeMap } from '../../../src/threadline/ThreadResumeMap.js';
+import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const tmux = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', async importOriginal => {
+  const real = await importOriginal<typeof import('node:child_process')>();
+  return { ...real, spawnSync: (file: string, args: string[], options: object) =>
+    file === 'sample-tmux' ? tmux(args) : real.spawnSync(file, args, options) };
+});
+
 // ── Mock Factories ───────────────────────────────────────────────
 
 function createMockMessageRouter(threadMessages: MessageEnvelope[] = []) {
@@ -166,6 +179,34 @@ describe('ThreadlineRouter — Warm-Session A2A', () => {
       opts.kill ?? null,
     );
   }
+
+  for (const [name, status, stdout, live] of [
+    ['dead', 0, '1\n', false], ['live', 0, '0\n', true], ['unreadable', 1, '1', true], ['unknown', 0, '', true],
+  ] as const) it('routes one letter with a missing transcript and a ' + name + ' pane', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pane-case-'));
+    try {
+      tmux.mockReset().mockImplementation((args: string[]) =>
+        args[0] === 'has-session' ? { status: 0 } : { status, stdout });
+      class WithoutTranscript extends ThreadResumeMap {
+        protected jsonlExists(): boolean { return false; }
+      }
+      const map = new WithoutTranscript(dir, dir, 'sample-tmux');
+      const threadId = 'garden-thread';
+      const at = new Date().toISOString();
+      map.save(threadId, { uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', sessionName: 'garden', remoteAgent: 'fp-peer',
+        subject: 'Planting', state: 'active', messageCount: 1, pinned: false, createdAt: at, savedAt: at, lastAccessedAt: at });
+      threadResumeMap.get.mockImplementation(id => map.get(id));
+      const result = await makeRouter().handleInboundMessage(createEnvelope({ threadId }),
+        createRelayContext({ senderFingerprint: 'fp-peer' }));
+      expect(spawnManager.evaluate).toHaveBeenCalledTimes(live ? 0 : 1);
+      expect(messageDelivery.deliverToSession).toHaveBeenCalledTimes(live ? 1 : 0);
+      expect(live ? result.injected : result.spawned).toBe(true);
+      expect(map.get(threadId)?.sessionName ?? null).toBe(live ? 'garden' : null);
+      if (!live) expect(tmux).toHaveBeenCalledWith(['display-message', '-p', '-t', '=garden:', '#{pane_dead}']);
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'thread pane fixture cleanup' });
+    }
+  });
 
   it('warm spawn requests interactive:true and admits the session to the pool', async () => {
     const pool = new WarmSessionPool({ globalCap: 3, perPeerCap: 1, ttlMs: 600_000 });

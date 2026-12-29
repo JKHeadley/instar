@@ -570,7 +570,7 @@ export class ThreadResumeMap {
   }
 
   /**
-   * True if a tmux session by this EXACT name currently exists. Used by get() to
+   * True if the exact session exists and its target pane is not known dead. Used by get() to
    * keep a resume entry alive for the live-inject path even when its transcript
    * JSONL doesn't exist yet (placeholder uuid). `=name` forces an exact tmux match
    * (no prefix/fnmatch) — the same idiom as the resume heartbeat and cli.ts.
@@ -579,9 +579,18 @@ export class ThreadResumeMap {
   protected sessionAlive(sessionName: string): boolean {
     if (!sessionName) return false;
     try {
-      return spawnSync(this.tmuxPath, ['has-session', '-t', `=${sessionName}`], { stdio: 'ignore' }).status === 0;
+      if (spawnSync(this.tmuxPath, ['has-session', '-t', `=${sessionName}`], { stdio: 'ignore' }).status !== 0) return false;
     } catch {
       return false;
+    }
+    // A failed process can leave its pane behind. Only a definite dead
+    // target invalidates the live path when the session itself exists.
+    try {
+      const pane = spawnSync(this.tmuxPath, ['display-message', '-p', '-t', `=${sessionName}:`, '#{pane_dead}'],
+        { encoding: 'utf8', timeout: 1000 });
+      return pane.status !== 0 || pane.stdout.trim() !== '1';
+    } catch {
+      return true; // @silent-fallback-ok: preserve the successful existence check on an unreadable pane
     }
   }
 
