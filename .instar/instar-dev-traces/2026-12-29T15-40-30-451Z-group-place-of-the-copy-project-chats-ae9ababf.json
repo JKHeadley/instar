@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-place-of-the-copy-project-chats",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T15:40:30.451Z",
+  "artifactPath": "upgrades/side-effects/group-place-of-the-copy-project-chats.md",
+  "artifactSha256": "99a848413fee129b7d66da1403453a050801be76b7ae67b079a0ca2e3ade29b9",
+  "coveredFiles": [
+    "src/commands/git.ts",
+    "src/core/ConversationUnreadService.ts",
+    "src/core/GitStateManager.ts",
+    "src/core/SafeGitExecutor.ts",
+    "src/core/backupPlaceQuestion.ts",
+    "src/core/gitAddressReaders.ts",
+    "src/data/awareness/project-chats-first-page.md",
+    "src/data/state-coherence-registry.json",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/AgentServer.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/routes.ts",
+    "src/server/workBoardRoutes.ts",
+    "tests/e2e/mobile-native-conversations-alive.test.ts",
+    "tests/e2e/recommended-services-alive.test.ts",
+    "tests/e2e/work-board-alive.test.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts",
+    "tests/unit/backup-place-question.test.ts",
+    "tests/unit/conversation-unread-no-log-scan.test.ts",
+    "tests/unit/git-address-readers.test.ts",
+    "tests/unit/git-state-own-rules.test.ts",
+    "tests/unit/telegram-latest-topic-entries.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question with one tap for one address, and more rows in a field the apps already read.",
+  "eli16Path": "upgrades/side-effects/place-of-the-copy-project-chats.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-place-of-the-copy-project-chats.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e666e501db470f4c87e53eed295ae9f4f352cd71a451b16991521cfb78e39ce2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T15:40:31.420Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -50,6 +50,7 @@ import { deviceKeyOf } from '../core/MobileDeviceKeys.js';
 import { Router, type Request, type Response } from 'express';
 import type { InstarConfig } from '../core/types.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
+import { isBrowserDevice } from '../core/MobileDeviceKeys.js';
 import { deviceAdmittedAt, deviceAdmittedHost, deviceMayUse, devicePersonOf, isMobileChatEnabled, isMobileMediaEnabled, isMobileNativeEnabled, personOfReaderKey } from './mobilePairingRoutes.js';
 import { conversationOwnerFor, validConversationOwner, type ConversationOwner } from '../core/MobilePeople.js';
 import type { AppConversationService } from '../core/AppConversationService.js';
@@ -266,6 +267,10 @@ export function conversationPeerFailure(err: unknown): string {
 }
 
 const MAX_POOL_LIST_BYTES = 512 * 1024;
+/** The project chats beside the first page: at most this many, and plain bytes (about 15 KB when packed). */
+const PROJECT_ROWS_MAX = 300;
+const PROJECT_ROWS_MAX_BYTES = 120_000;
+const EVERY_LOCAL_ROW = 100_000;
 const MAX_POOL_BROWSE_BYTES = 2 * 1024 * 1024;
 type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | 'listPoolMachines'> & { config: InstarConfig };
 
@@ -445,6 +450,8 @@ export interface MobileConversationRouteDeps {
   unread?: ConversationUnreadService | null;
   /** Conversations pinned to the top of the list, per person (conversation-list-pins). Absent ⇒ the pin route 503s and the list carries no pin fields. */
   listPins?: ConversationListPinStore | null;
+  /** `mobilePairing.native.projectRows.enabled`, read live: false = the first page brings only its own chats and the pinned ones. */
+  projectRowsBeside?: () => boolean;
   now?: () => number;
 }
 
@@ -1058,7 +1065,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
      * (newest pin first) and a full list row for each one found here or on an answering peer, so a pinned
      * conversation older than the page still leads the list. A ref with no row stays in `pinnedRefs` only.
      */
-    const listPinsOut = (rows: ConversationListRow[], peerRows: ConversationListRow[]): Record<string, unknown> => {
+    const ownPinsOut = (rows: ConversationListRow[], peerRows: ConversationListRow[]): { pinnedRefs?: PinnedRef[]; pinnedRows?: ConversationListRow[] } => {
       const store = listPinsOn();
       if (!store || cursor !== null) return {};
       const pinReader = pinReaderOf(req);
@@ -1092,6 +1099,47 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       }
       const pinnedRows = shown.map((p) => byRef.get(p.ref)).filter((r): r is ConversationListRow => !!r);
       return { pinnedRefs: shown, pinnedRows };
+    };
+    /**
+     * An app shows a chat under its project only once the chat's row has come, and most project chats stand on later
+     * pages. So the owner's paired app gets the rows of the others beside the pinned ones, on the first page only:
+     * what is pinned is said by `pinnedRefs` alone. Never a browser, whose page shows every row here as pinned.
+     * Only what this machine holds, so no other machine is waited for. Cursor and unread total stay those of the page.
+     */
+    const projectRowsBeside = (given: ConversationListRow[]): ConversationListRow[] => {
+      const p = principalOf(req);
+      if (cursor !== null || !ownerRead || p.kind !== 'device' || !scope?.source?.complete || deps.projectRowsBeside?.() === false) return [];
+      const device = deps.pairing.devices.get(p.deviceId);
+      if (!device || isBrowserDevice(device)) return [];
+      const has = new Set(given.map(rowKey));
+      if (cosView?.pinnedKey) has.add(cosView.pinnedKey);
+      const all = localListPage(EVERY_LOCAL_ROW, null, undefined, poolRead ? (id, own) => topicDates.newest(id, own) : undefined).rows
+        .filter((r) => !has.has(rowKey(r))).map((r) => ({ ...r, machine: self }));
+      const out: ConversationListRow[] = [];
+      let bytes = 1; // of the list as it is sent: its brackets, and a comma between two rows
+      for (const r of withTree(visible(all))) { // newest first
+        if (!r.projectConversationKey) continue;
+        // These rows say that something is unread, not how much: an app adds up its icon number from the counts it was given,
+        // and counting a Telegram chat that is not in memory reads the message log, once for each such chat.
+        const mark = r.platform === 'telegram' && unread && reader ? unread.rowMark(reader, Number(r.id)) : null;
+        if (mark === 'later') continue; // it would look read; the next read brings it
+        const [full] = mark ? [{ ...strip(r), ...unreadOut(mark) }] : withFields([r], false);
+        const { unreadCount: _count, unreadMore: _more, ...row } = full;
+        bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
+        if (out.length >= PROJECT_ROWS_MAX || bytes > PROJECT_ROWS_MAX_BYTES) break;
+        out.push(row);
+      }
+      return out;
+    };
+    const listPinsOut = (rows: ConversationListRow[], peerRows: ConversationListRow[]): Record<string, unknown> => {
+      const own = ownPinsOut(rows, peerRows);
+      try {
+        const more = projectRowsBeside([...rows, ...(own.pinnedRows ?? [])]);
+        return more.length ? { ...own, pinnedRows: [...(own.pinnedRows ?? []), ...more] } : own;
+      } catch (error) {
+        if (error instanceof Error && error.message === 'work-card-visibility-unavailable') throw error;
+        return own; // @silent-fallback-ok: the page stays whole; the other project chats come with their own pages, as before.
+      }
     };
     if (req.query.scope !== 'pool' || person?.role === 'team') {
       const m = mergeConversationPages([local], limit);

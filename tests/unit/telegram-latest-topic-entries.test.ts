@@ -42,6 +42,13 @@ describe('latest topic entries for list previews', () => {
     }
   });
 
+  it('a send-only start learns the newest messages by itself, before any list asks', async () => {
+    setup(fd => fs.writeSync(fd, line(outgoing(12, 20))));
+    adapter.startSendOnlyMaintenance();
+    await vi.waitFor(() => expect((adapter as unknown as { latestEntryIndex: Map<number, unknown> | null }).latestEntryIndex).not.toBeNull());
+    expect(adapter.latestTopicEntries([12]).get(12)).toMatchObject({ messageId: 20 });
+  });
+
   it('keeps the peer human veto across a restart without saving messages', async () => {
     setup(fd => fs.writeSync(fd, line(outgoing(2, 9)) + line(outgoing(12, 20))));
     expect(adapter.humanTopicHistory?.has(12)).toBe(false);

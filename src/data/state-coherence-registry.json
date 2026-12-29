@@ -3909,6 +3909,23 @@
         "access": "whole-sync",
         "note": "At most 1,000 paths, none older than seven days; rewritten whole, at most once in 30 seconds per path and conversation."
       }
+    },
+    {
+      "category": "backup-place-question",
+      "description": "Which address the agent's Git copy went to last or, once the owner was asked about one, which a push named last (as a hash), how often it changed since, and whether the owner was asked on this computer, whether the last copy went there behind a sign-in, and the name of the computer that stands on the card (backupPlaceQuestion). It holds no address. Its readers are the push of the copy, which from the first question on needs the owner's yes, and the question itself, which asks again after another address. Machine-local by design: each computer sends its own copy to its own address. A damaged note leads to a new question, never to an old yes; the yes itself stands only on the Work Board.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/machine-local/backup-place-question.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "bounded-size",
+        "access": "whole-sync",
+        "note": "One hash, one number, two times yes or no and one name; rewritten whole."
+      }
     }
 ]
 }

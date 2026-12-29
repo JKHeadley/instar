@@ -19,6 +19,8 @@ import path from 'node:path';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { ConversationReadMarkerStore } from '../../src/core/ConversationReadMarkers.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -37,7 +39,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-conversations-alive.test.ts' });
 });
 
-async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object) {
+async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object, live = false) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'native-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -63,7 +65,9 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
   sessionManager.injectMessage = () => true;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
   const tracker = new InitiativeTracker(stateDir);
-  const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never });
+  const readMarkers = new ConversationReadMarkerStore({ stateDir });
+  readMarkers.markCatchUpSettled();
+  const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never, ...(live ? { liveConfig: new LiveConfig(stateDir), readMarkers } : {}) });
   servers.push(server);
   return { server, stateDir, spawned, tracker };
 }
@@ -71,9 +75,9 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
 describe('native app conversations — production wiring', () => {
   it('a chat under a recorded project says so in the list, paused projects too, and a closed project does not', async () => {
     const topics = [201, 202, 203, 204, 205, 206].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}` }));
-    const last = { timestamp: '2026-12-28T12:00:00.000Z', text: 'Invented line', fromUser: false };
+    const last = { messageId: 5, timestamp: new Date(Date.now() + 3_600_000).toISOString(), text: 'Invented line', fromUser: false };
     const telegram = { on: () => undefined, getAllTopicMappings: () => topics, getTopicHistory: () => [], latestTopicEntries: () => new Map(topics.map(({ topicId }) => [topicId, last])),
-      humanTopicHistory: { has: () => false, remember: () => undefined }, topicHasHuman: () => false, topicWorkEvidence: (id: number) => id === 206 };
+      getTopicContentVersion: () => 1, humanTopicHistory: { has: () => false, remember: () => undefined }, topicHasHuman: () => false, topicWorkEvidence: (id: number) => id === 206 };
     const nodes = new Map<string, object>([
       ['telegram:202', { conversationKey: 'telegram:202', parentConversationKey: 'telegram:201' }],
       ['telegram:204', { conversationKey: 'telegram:204', parentConversationKey: 'telegram:203' }],
@@ -81,10 +85,10 @@ describe('native app conversations — production wiring', () => {
     ]);
     const parents = new Map([...nodes].map(([key, node]) => [key, (node as { parentConversationKey: string | null }).parentConversationKey]));
     const closed = new Map<string, number>();
-    const { server, tracker } = await boot(true, telegram, {
+    const { server, stateDir, tracker } = await boot(true, telegram, {
       tree: () => nodes, creationPlacementSnapshot: () => ({ version: 'v1', complete: true, parents, confirmedProjects: new Set() }),
       closedProjects: () => closed, closedProjectTimes: () => closed,
-    });
+    }, true);
     for (const id of [201, 203, 205]) {
       await tracker.create({ id: `invented-${id}`, title: `Invented project ${id}`, kind: 'project', description: 'Invented', phases: [{ id: 'first', name: 'First' }], telegramTopicId: String(id) });
     }
@@ -95,6 +99,32 @@ describe('native app conversations — production wiring', () => {
       return Object.fromEntries(list.body.conversations.map((row: { id: number; projectConversationKey?: string; importKind?: string }) => [row.id, row.importKind ?? row.projectConversationKey]));
     };
     expect(await read()).toEqual({ 201: 'telegram:201', 202: 'telegram:201', 203: 'telegram:203', 204: 'telegram:203', 205: 'telegram:205', 206: 'test' });
+    // The owner's paired app gets the project chats of the later pages with the first one; the agent's own read does not.
+    const dev = makeDevice();
+    const devices = server.mobilePairing!.devices;
+    const made = devices.createPending({ deviceName: 'e2e phone', label: null, publicKey: dev.publicKey, host: HOST });
+    if (!made.ok) throw new Error('setup');
+    const code = server.mobilePairing!.confirm.issue(made.device.id, Date.now() + 60_000);
+    const send = (method: 'GET' | 'POST', p: string, body?: unknown) => {
+      const raw = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+      const time = String(Date.now());
+      const q = (method === 'GET' ? request(server.getApp()).get(p) : request(server.getApp()).post(p).set('Content-Type', 'application/json'))
+        .set('Host', HOST).set('X-Instar-Device', made.device.id).set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', dev.sign(canonicalString(made.device.id, HOST, method, p, time, raw)));
+      return raw ? q.send(raw.toString()) : q;
+    };
+    expect((await send('POST', '/mobile/device/confirm', { code })).body.status).toBe('active');
+    const page = (await send('GET', '/mobile/conversations?limit=1')).body;
+    const given = [...page.conversations, ...(page.pinnedRows ?? [])].map((r: { id: number }) => r.id).sort();
+    expect(page.conversations).toHaveLength(1);
+    const beside = ((page.pinnedRows ?? []) as Array<{ id: number; hasUnread?: boolean; unreadCount?: number }>).filter((r) => r.id !== 206);
+    // The mark comes from the newest message: counted from the empty history here, it would say read.
+    expect(beside.map((r) => [r.hasUnread, r.unreadCount])).toEqual(beside.map(() => [true, undefined]));
+    expect(given.filter((id) => id !== 206)).toEqual([201, 202, 203, 204, 205]);
+    const own = await request(server.getApp()).get('/mobile/conversations?limit=1').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+    expect(own.body.pinnedRows).toBeUndefined();
+    // The switch acts on the running server.
+    new LiveConfig(stateDir).set('mobilePairing.native.projectRows.enabled', false);
+    expect((await send('GET', '/mobile/conversations?limit=1')).body.pinnedRows ?? []).toEqual([]);
     closed.set('telegram:205', Date.now() + 60_000);
     expect(await read()).toMatchObject({ 202: 'telegram:201', 205: undefined });
   });

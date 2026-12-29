@@ -185,6 +185,12 @@ describe('recommended services: production wiring', () => {
     const push = (body: object) => as(request(app).post('/git/push').send(body));
     try {
       expect((await push({})).status).toBe(428);
+      const fresh = await push({ force: true });
+      expect(fresh.status).toBe(500);
+      expect(fresh.body.error).toContain('The owner has to be asked first');
+      // The last copy went there: the note says so, and it stands there.
+      SafeGitExecutor.run(['push', '-q', path.join(root, 'other.git'), 'HEAD:refs/heads/main'], { cwd: path.join(root, '.instar'), operation: 'tests/e2e/recommended-services-alive.test.ts' });
+      (await import('../../src/core/backupPlaceQuestion.js')).noteSent(path.join(root, '.instar'), 'git@garden-shed:other.git', false);
       expect((await push({ force: true })).body).toEqual({ pushed: true, firstPush: true, notice: expect.stringContaining('could not be verified who can read') });
     } finally {
       vi.unstubAllEnvs();

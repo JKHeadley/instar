@@ -1131,13 +1131,18 @@ function maybeRotateAuditLog(
   return { agedOutEntries, predecessor: path.basename(predecessor) };
 }
 
+/** Text without what may sign in inside an address: the user name and password, and everything after ? or #. */
+export function withoutSignIn(text: string): string {
+  return text.replace(/(\w+:\/\/)[^/\s"']*@/g, '$1').replace(/((?:\w+:\/\/|git@)[^\s"'\\?#]*)[?#][^\s"'\\]*/g, '$1');
+}
+
 export function appendAuditEntry(entry: AuditEntry): void {
   const file = auditLogPath();
   if (!file) return;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const rotation = maybeRotateAuditLog(file);
-    let payload = JSON.stringify(entry) + '\n';
+    let payload = withoutSignIn(JSON.stringify(entry)) + '\n'; // a failed command names its whole address
     if (rotation) {
       // First entry of each fresh segment is the rotation marker.
       payload =
