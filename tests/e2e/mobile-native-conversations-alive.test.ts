@@ -28,6 +28,7 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 
 const HOST = 'echo-native-e2e.example.dev';
@@ -39,7 +40,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-conversations-alive.test.ts' });
 });
 
-async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object, live = false) {
+async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object, live = false, peerUrl?: string) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'native-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -67,7 +68,8 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
   const tracker = new InitiativeTracker(stateDir);
   const readMarkers = new ConversationReadMarkerStore({ stateDir });
   readMarkers.markCatchUpSettled();
-  const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never, ...(live ? { liveConfig: new LiveConfig(stateDir), readMarkers } : {}) });
+  const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never, ...(live ? { liveConfig: new LiveConfig(stateDir), readMarkers } : {}),
+    ...(peerUrl ? { resolvePeerUrls: () => [{ machineId: 'm_second', url: peerUrl, kind: 'lan' as const }] } : {}) });
   servers.push(server);
   return { server, stateDir, spawned, tracker };
 }
@@ -142,7 +144,7 @@ describe('native app conversations — production wiring', () => {
     const { server, stateDir, tracker } = await boot(true, telegram, {
       tree: () => nodes, creationPlacementSnapshot: () => ({ version: 'v1', complete: true, parents: new Map(), confirmedProjects: new Set() }),
       closedProjects: () => new Map(), closedProjectTimes: () => new Map(),
-    });
+    }, false, 'http://127.0.0.1:1');
     await tracker.create({ id: 'invented-303', title: 'Invented project 303', kind: 'project', description: 'Invented', phases: [{ id: 'first', name: 'First' }], telegramTopicId: '303' });
     const state = new StateManager(stateDir);
     state.set('agent-updates-topic', 304);
@@ -154,9 +156,16 @@ describe('native app conversations — production wiring', () => {
       expect(list.body.conversations).toHaveLength(6);
       return list.body.conversations.filter((r: { quietAgentChat?: boolean }) => r.quietAgentChat).map((r: { id: number }) => r.id).sort();
     };
-    expect(await folded()).toEqual([]); // the log is not read through yet
-    scan = { humans: new Set([305]), from: days(60) };
-    expect(await folded()).toEqual([301]);
+    // A second machine: first it refuses, then it sleeps and only its tunnel answers.
+    let second: { ok: false; status: number; reason?: string } = { ok: false, status: 403, reason: 'bad-signature' };
+    installPoolRouteGet(async () => second);
+    try {
+      expect(await folded()).toEqual([]); // the log is not read through yet
+      scan = { humans: new Set([305]), from: days(60) };
+      expect(await folded()).toEqual([]); // a refusal hides nothing
+      second = { ok: false, status: 530 };
+      expect(await folded()).toEqual([301]);
+    } finally { installPoolRouteGet(null); }
   });
 
   it('keeps the original app conversation reachable when an owner joins a worker after an index rebuild', async () => {
