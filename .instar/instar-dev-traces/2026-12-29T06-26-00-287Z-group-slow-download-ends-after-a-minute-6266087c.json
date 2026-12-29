@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-slow-download-ends-after-a-minute",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T06:26:00.287Z",
+  "artifactPath": "upgrades/side-effects/group-slow-download-ends-after-a-minute.md",
+  "artifactSha256": "303ae08d1f6dbb346c90eed83ceafa39fe56f473198b1e0d0b5ceaea5d0153ad",
+  "coveredFiles": [
+    ".github/workflows/ci.yml",
+    ".github/workflows/main-tests.yml",
+    "tests/unit/ci-workflow-timeouts.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two workflow files and the test that reads them; the damage on purpose shows that the test names every job without the limit.",
+  "eli16Path": "upgrades/side-effects/slow-download-ends-after-a-minute.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-slow-download-ends-after-a-minute.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "830378a043f5c244fbcf9cf1848a2789e802052c76c1585cd295e8b547ec0a7e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T06:26:00.493Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/ci-workflow-timeouts.test.ts",
+      "howCaught": "The case reads every download of the code in both workflows and names each job whose download has no limit."
+    }
+  }
+}
