@@ -11,6 +11,7 @@ import { definitionHash, milestoneRule, parseMetricSpec, readMilestone } from '.
 import { dayOf, judgeRun, parsePeriods, rowFor, type Period, type Run } from '../core/ProjectMetricRuns.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
 import { ProjectPurposes, type ProjectPurpose, type PurposeStore } from './projectPurposes.js';
+import { createListReads } from './projectListMomentum.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -424,10 +425,16 @@ export class ProjectMetricsService {
   /** One of the agent's own projects, or null. */
   project(key: string): ProjectMetricsView | null { const p = this.d.projects().find((x) => x.key === key); return p ? this.seen(p.key, p.title) : null; }
 
-  overview(): ProjectMetricsView[] { return this.d.projects().filter((p) => !p.paused).map((p) => this.seen(p.key, p.title)); }
+  overview(): ProjectMetricsView[] {
+    const projects = this.d.projects().filter((p) => !p.paused);
+    return createListReads().run(() => projects.map((p) => this.seen(p.key, p.title)));
+  }
 
   /** For another machine: only what is measured here. */
-  own(): ProjectMetricsView[] { return this.d.projects().filter((p) => this.here(p.key)).map((p) => this.view(p.key, p.title)); }
+  own(): ProjectMetricsView[] {
+    const projects = this.d.projects().filter((p) => this.here(p.key));
+    return createListReads().run(() => projects.map((p) => this.view(p.key, p.title)));
+  }
 
   /** The project row's line. `pending` until a number was measured, so nothing empty is pinned. */
   summary(key: string): { state: 'pending'; why?: string } | { state: 'ok'; headline: string; counts: []; asOf: string } {

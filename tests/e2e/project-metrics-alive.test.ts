@@ -12,7 +12,8 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { getProjectMetrics, readerRunner, startProjectMetrics } from '../../src/server/projectMetricsWiring.js';
-import { metricsProjects, readRegistryTopics } from '../../src/server/workProjectsRoutes.js';
+import { metricsProjects, readRegistryTopics, readListMomentum } from '../../src/server/workProjectsRoutes.js';
+import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
@@ -70,6 +71,28 @@ describe('project metrics are alive', () => {
     expect((await request(server.getApp()).get(one).set(AUTH)).body.purpose).toEqual({ words, date: timestamp });
     for (const query of ['', '?scope=local']) {
       expect(JSON.stringify((await request(server.getApp()).get('/work/projects/metrics' + query).set(AUTH)).body)).not.toContain(words);
+    }
+  });
+  it('reads progress once per HTTP request for both the overview and the local metrics list', async () => {
+    const projects = [{ key: 'telegram:2345', title: 'Beds' }, { key: 'telegram:3456', title: 'Paths' }];
+    const result = { id: 'size', name: 'Area', role: 'result', kind: 'climb', unit: 'm2', better: 'up',
+      target: 300, freshForMinutes: 120, minCases: 8, steps: {}, reader: { program: reader('area.mjs', 'console.log(1)') } };
+    for (const { key } of projects) {
+      fs.writeFileSync(path.join(stateDir, 'project-metrics', key.replace(':', '-') + '.json'),
+        JSON.stringify({ conversationKey: key, picture: 'stopwatch', metrics: [result,
+          { ...result, id: 'missing', name: 'Missed plants', role: 'counter', kind: 'hold', better: 'down', target: 0 }] }));
+    }
+    let reads = 0;
+    const read = createMomentumUnionReader({ selfMachineId: 'local', peers: null,
+      journal: { flush() {}, readKindComplete: () => { reads++; return { complete: true, entries: [] }; } } });
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token',
+      projects: () => projects, milestones: () => { readListMomentum(read); return []; } });
+    for (const query of ['', '?scope=local']) {
+      const before = reads;
+      const r = await request(server.getApp()).get('/work/projects/metrics' + query).set(AUTH).expect(200);
+      expect(r.body.projects.map((p: { key: string }) => p.key).sort()).toEqual(projects.map(p => p.key));
+      expect(r.body.projects.map((p: { state: string }) => p.state)).toEqual(['ok', 'ok']);
+      expect(reads - before).toBe(1);
     }
   });
   it('serves a paired definition error without forwarding it again or running its reader here', async () => {

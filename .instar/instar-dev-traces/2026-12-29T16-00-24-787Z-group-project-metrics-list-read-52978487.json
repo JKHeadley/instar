@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-project-metrics-list-read",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T16:00:24.787Z",
+  "artifactPath": "upgrades/side-effects/group-project-metrics-list-read.md",
+  "artifactSha256": "81cfd631610d1cd0a849856946853b65b27c995a97e62584b35c82dca2001e19",
+  "coveredFiles": [
+    "src/server/ProjectMetricsService.ts",
+    "src/server/projectListMomentum.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-metrics-alive.test.ts",
+    "tests/unit/ProjectMetricsService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The test compares each list with individual project views, changes a milestone, checks a later asynchronous read and covers paused projects. The existing route and startup tests cover the owner check and service wiring.",
+  "eli16Path": "upgrades/side-effects/project-metrics-list-read.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-project-metrics-list-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "35626c8d97a627bb23117e7a460ee0ced12ad9c8327f629c3ba264bffc40878a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T16:00:25.177Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

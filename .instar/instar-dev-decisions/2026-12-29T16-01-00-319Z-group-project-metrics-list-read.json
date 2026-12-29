@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-29T16:01:00.319Z",
+  "slug": "group-project-metrics-list-read",
+  "headCommit": "5e0f4c8b41017b96734dd79a4ef99190e86da040",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 62,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/ProjectMetricsService.ts",
+      "src/server/projectListMomentum.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 42,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "35626c8d97a627bb23117e7a460ee0ced12ad9c8327f629c3ba264bffc40878a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The test compares each list with individual project views, changes a milestone, checks a later asynchronous read and covers paused projects. The existing route and startup tests cover the owner check and service wiring.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T16-00-24-787Z-group-project-metrics-list-read-52978487.json",
+      "hash": "a771b077c8347de600dc3d7144164a8c883391c1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-project-metrics-list-read.md",
+      "hash": "56558f1f6427d4898b3590df5c1116c9f3e7e46a",
+      "stagedHash": "56558f1f6427d4898b3590df5c1116c9f3e7e46a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 85
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 90
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 107
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 219
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 91
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 215
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 589
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "2e41b8674eb5abfaea3ceeaaab7dae4cc265b4ef",
+        "stagedBlob": "26915f75c1e6cabd7d627758a0a6e31dbce122f2"
+      },
+      {
+        "path": "src/server/projectListMomentum.ts",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "befc6548e7c4471ac58467ee3ab26fcb9d751010"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 4,
+        "deleted": 18,
+        "baseBlob": "62580144ffaed511bad92ca9d1d2ce9f4b2ebc86",
+        "stagedBlob": "e98f13c29954c751d2391ba71dbd65e984986cf3"
+      }
+    ]
+  }
+}
