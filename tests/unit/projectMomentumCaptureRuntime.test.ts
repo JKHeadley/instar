@@ -114,6 +114,43 @@ describe('projectMomentumCaptureRuntime wiring', () => {
     rt.stop();
   });
 
+  it('rechecks the current session idle time before delivering a stalled project reminder', async () => {
+    const key = 'telegram:703';
+    const entries: Array<{ origin: string; data: Record<string, unknown> }> = [];
+    const old = Date.now() - 31 * 60_000;
+    const checks: boolean[] = [];
+    let idleSince: string | undefined;
+    const { d } = deps({
+      runningSessions: () => [{ telegramTopicId: 703, tmuxSession: 'fixture', startedAt: new Date(old).toISOString(), idleSince }],
+      union: () => ({ complete: true, entries: entries as never }),
+      write: r => {
+        entries.push({ origin: 'm1', data: { recordType: r.type, writerRole: 'server', conversationKey: key,
+          body: r.body, recordKey: r.keyParts.join('/'), hlc: { physical: Date.now(), logical: entries.length, node: 'm1' }, op: 'put' } });
+        return { outcome: 'emitted' };
+      },
+      cosClaim: async input => {
+        checks.push(input.beforeEffect!());
+        idleSince = undefined;
+        checks.push(input.beforeEffect!());
+        return { outcome: 'rejected', reason: 'turn-running' };
+      },
+    });
+    const rt = buildCaptureRuntime(d);
+    try {
+      d.write({ type: 'momentum-freshness', conversationKey: key, keyParts: ['freshness'],
+        body: { conversationKey: key, at: Date.now(), lastTurnEndAt: old, eventId: 'turn', verdict: 'stalled',
+          fingerprintScope: 'owner-local', stalledNodes: ['n1'], nextAssessmentAt: null } });
+      d.write({ type: 'stop-record', conversationKey: key, keyParts: ['stop', key + '@1'],
+        body: { conversationKey: key, episodeKey: key + '@1', idleStartMs: old, turnEnds: 1, lastTurnEndMs: old,
+          stalledNodes: ['n1'], wakeIntentId: null, closedAtMs: null, lastEventId: 'turn' } });
+      await rt.wake.tickOne(key);
+      expect(checks).toEqual([]);
+      idleSince = new Date(old).toISOString();
+      await rt.wake.tickOne(key);
+      expect(checks).toEqual([true, false]);
+    } finally { rt.stop(); }
+  });
+
   it('an enrolled project idle with no episode is woken: the stopgap request opens one and the wake pass sends it', async () => {
     const { planWakeRequest } = await import('../../src/core/MomentumStopgapBridge.js');
     const KEY = 'telegram:150870';
