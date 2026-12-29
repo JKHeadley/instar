@@ -12,7 +12,7 @@
  * saying it was "retried on the recovery schedule".
  *
  * The notice text is built inline at its call site, so these assertions are made
- * against the real source — the same approach the convergence-check tests take.
+ * against the real source rather than a rendered notice.
  * That verifies the wording and the wiring, not the runtime render; the honest
  * limit is stated rather than papered over.
  */

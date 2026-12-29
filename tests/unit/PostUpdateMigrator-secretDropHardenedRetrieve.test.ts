@@ -4,7 +4,7 @@
  * Two slices:
  *
  * 1. migrateScripts installs `.instar/scripts/secret-drop-retrieve.mjs`
- *    on every update run (always-overwrite, like convergence-check.sh).
+ *    on every update run (always-overwrite).
  *    This is the structural fix for the 2026-05-20 leak class — agents
  *    that update in place must receive the hardened helper without
  *    waiting for a re-init.
