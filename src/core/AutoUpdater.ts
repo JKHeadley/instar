@@ -49,6 +49,8 @@ const DEFAULT_RESTART_RETRY_MS = 5 * 60_000;
 const RESTART_REQUEST_FENCE_MS = 30 * 60_000;
 /** Retry delay once the local-verify hold that deferred a restart has ended. */
 const RESTART_HOLD_ENDED_RETRY_MS = 1_000;
+/** With auto-updates off: the install question waits this long after the running version changed, and after it was last asked. */
+const INSTALL_QUESTION_QUIET_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * Is semver `a` strictly newer than `b`? Pre-release suffixes are ignored; malformed input is never newer.
@@ -65,6 +67,11 @@ function isNewerVersion(a: string, b: string): boolean {
     if (va !== vb) return va > vb;
   }
   return false;
+}
+
+/** A stored time, or null when it is missing or unreadable. */
+function validTime(value: unknown): string | null {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
 }
 
 export interface AutoUpdaterConfig {
@@ -114,6 +121,11 @@ export interface AutoUpdaterConfig {
    * Spec: docs/specs/restart-immediately-spec.md.
    */
   restartImmediately?: boolean;
+  /**
+   * Whether this machine leads. Only the leading machine asks whether to install an update.
+   * Default: yes, as on an agent with one machine.
+   */
+  holdsLease?: () => boolean;
 }
 
 export interface AutoUpdaterStatus {
@@ -235,6 +247,11 @@ export class AutoUpdater {
   private pendingUpdateDetectedAt: string | null = null;
   private coalescingUntil: string | null = null;
 
+  // The install question (auto-updates off). Persisted: a restart must neither ask again nor start the wait again.
+  private runningVersion: string | null = null;
+  private runningVersionChangedAt: string | null = null;
+  private installQuestionAskedAt: string | null = null;
+
   // Session-aware restart gating
   private gate: UpdateGate;
   private sessionManager: SessionManagerLike | null = null;
@@ -297,6 +314,7 @@ export class AutoUpdater {
       restartWindow: config?.restartWindow ?? null,
       restartCascadeDampenerWindowMs: config?.restartCascadeDampenerWindowMs ?? 15 * 60_000,
       restartImmediately: config?.restartImmediately ?? false,
+      holdsLease: config?.holdsLease ?? (() => true),
       // codex-instar audit Item 4 — Required<T> demands every field, so we
       // coerce undefined to undefined explicitly; consumers branch on
       // truthiness in gatedRestart.
@@ -529,9 +547,6 @@ export class AutoUpdater {
     if (!this.applyTimer) return false;
     clearTimeout(this.applyTimer);
     this.applyTimer = null;
-    // coalescingUntil doubles as the "already told the person" marker on the
-    // auto-updates-off branch; clearing it lets the next check send the
-    // "a new version is available, auto-updates are off" notice once.
     this.coalescingUntil = null;
     console.log(
       `[AutoUpdater] Auto-updates turned off (${source}) — cancelled the queued apply` +
@@ -633,6 +648,7 @@ export class AutoUpdater {
       const info = await this.updateChecker.check();
       this.lastCheck = new Date().toISOString();
       this.lastError = null;
+      this.noteRunningVersion(info.currentVersion);
 
       if (!info.updateAvailable) {
         // RECONCILE (#2282): the running build is current, so whatever pending
@@ -741,16 +757,14 @@ export class AutoUpdater {
       if (!this.config.autoApply) {
         // An apply queued while autoApply was still on must not survive here.
         this.cancelQueuedAutoApply('check');
+        const ask = this.installQuestionDue();
+        if (ask) this.installQuestionAskedAt = new Date().toISOString();
         this.saveState();
-        // Notify with actionable instructions — don't leave the user hanging
-        // Only notify once per detected version (avoid spam on every tick)
-        if (!this.coalescingUntil) {
+        if (ask) {
           await this.notify(
             `I'm running v${info.currentVersion}. Auto-updates are off. ` +
             `Would you like me to install v${info.latestVersion} now? This would leave auto-updates off.`
           );
-          // Set coalescingUntil as a "notified" marker to prevent re-notification
-          this.coalescingUntil = 'notified';
         }
         return;
       }
@@ -788,6 +802,22 @@ export class AutoUpdater {
       this.saveState();
       console.error(`[AutoUpdater] Tick error: ${this.lastError}`);
     }
+  }
+
+  /** Remember since when this version runs, however it was installed. The first reading counts as a change. */
+  private noteRunningVersion(version: string): void {
+    if (version === this.runningVersion && this.runningVersionChangedAt) return;
+    this.runningVersion = version;
+    this.runningVersionChangedAt = new Date().toISOString();
+  }
+
+  /**
+   * Whether to ask the owner about installing: only on the leading machine, only when nobody has
+   * installed anything for a week, and at most once a week.
+   */
+  private installQuestionDue(): boolean {
+    const quiet = (since: string | null) => !since || Date.now() - Date.parse(since) > INSTALL_QUESTION_QUIET_MS;
+    return this.config.holdsLease() && quiet(this.runningVersionChangedAt) && quiet(this.installQuestionAskedAt);
   }
 
   /**
@@ -1825,6 +1855,9 @@ export class AutoUpdater {
         // that repeated on every server restart.
         this.notifiedVersionMismatch = data.notifiedVersionMismatch ?? null;
         this.lastNotifiedRestartVersion = data.lastNotifiedRestartVersion ?? null;
+        this.runningVersion = data.runningVersion ?? null;
+        this.runningVersionChangedAt = validTime(data.runningVersionChangedAt);
+        this.installQuestionAskedAt = validTime(data.installQuestionAskedAt);
         this.announcedCustodyHold = typeof data.announcedCustodyHold === 'string' ? data.announcedCustodyHold : null;
         this.policyRefusedVersion = typeof data.policyRefusedVersion === 'string' ? data.policyRefusedVersion : null;
         // Restart cooldown — prevents rapid restart cycling
@@ -1856,6 +1889,9 @@ export class AutoUpdater {
       // Persist dedup state — prevents notification loops across restarts
       notifiedVersionMismatch: this.notifiedVersionMismatch,
       lastNotifiedRestartVersion: this.lastNotifiedRestartVersion,
+      runningVersion: this.runningVersion,
+      runningVersionChangedAt: this.runningVersionChangedAt,
+      installQuestionAskedAt: this.installQuestionAskedAt,
       announcedCustodyHold: this.announcedCustodyHold,
       policyRefusedVersion: this.policyRefusedVersion,
       // Restart cooldown — prevents rapid restart cycling

@@ -1,0 +1,143 @@
+{
+  "ts": "2026-12-29T12:51:34.273Z",
+  "slug": "group-copy-readers-weekly-question",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 157,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/git.ts",
+      "src/commands/server.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/GitStateManager.ts",
+      "src/core/gitAddressReaders.ts",
+      "src/recommended/catalog.ts",
+      "src/recommended/recipes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 125,
+    "deletedLines": 32
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8b3cbc7856679f98b1fe41135fa6f91b335cd27c082b6bcedb1f9b0f16751bb1",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One question to a Git server before a push, and three remembered values before a question to the owner.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T12-51-10-126Z-group-copy-readers-weekly-question-3d825b4e.json",
+      "hash": "3a15d66f8502bb6406cb878d845485271819d123",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-copy-readers-weekly-question.md",
+      "hash": "46595b3c4c6a275cf9461d78b2e76e109806f962",
+      "stagedHash": "46595b3c4c6a275cf9461d78b2e76e109806f962"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 87
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/git.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "0dbcb32e82419a16bbd0cee02bcf140b9e97f1c1",
+        "stagedBlob": "1e5f925a2c42163bb07bfebe767baefcfbecbe11"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "352c7f2eb9326e04cb6c17cc45e7d0bc4ec85cd4",
+        "stagedBlob": "a130f8c8910a3cc934e35a588d2c41202ecedf58"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 44,
+        "deleted": 8,
+        "baseBlob": "328dde37ab6adaaff7288512974e1bd36443ca63",
+        "stagedBlob": "9a45475f084b59584ec081e752504377a84276c1"
+      },
+      {
+        "path": "src/core/GitStateManager.ts",
+        "added": 45,
+        "deleted": 18,
+        "baseBlob": "5130de453b1e0a48df2f2be6d25400ecde83efa4",
+        "stagedBlob": "8d0c6dc5aefd6bf06a4b731f864d26df9cc875aa"
+      },
+      {
+        "path": "src/core/gitAddressReaders.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "bbf492046d308ff38a4f57e689b61a9a50876c5a"
+      },
+      {
+        "path": "src/recommended/catalog.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "fe04c8b40a0364cbbb39976a391a8d2d87feeae3",
+        "stagedBlob": "2bd087d96b286d31c9c8122d686286187e359970"
+      },
+      {
+        "path": "src/recommended/recipes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "80afc72d7b4360072c580f5f776d1779483e64b5",
+        "stagedBlob": "1d2260802c68a8dc5a2cd1ec15024a176c321082"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "505bc6d1869b9362ba7096b75c58767b081e84e0",
+        "stagedBlob": "624fab4a05b1b6cc3aee7e0a2430ceecaa1922d7"
+      }
+    ]
+  }
+}

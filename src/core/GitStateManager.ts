@@ -1,4 +1,5 @@
 import { ORIGIN_LOCAL_GITIGNORE } from '../messaging/telegram-origin/OriginLocalPaths.js';
+import { gitAddressReaders } from './gitAddressReaders.js';
 import { isSettingsFile, KEY_MATERIAL_GITIGNORE_STATE, KEY_MATERIAL_PATHS, PRIVATE_IMPORT_DIRECTORIES, SETTINGS_FILE_GLOBS, SETTINGS_GITIGNORE_STATE } from './keyMaterialPaths.js';
 /**
  * Git State Manager — optional git tracking of agent state files.
@@ -129,7 +130,7 @@ export class GitStateManager {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private lastCommitTime: number = 0;
 
-  constructor(stateDir: string, config?: Partial<GitStateConfig>) {
+  constructor(stateDir: string, config?: Partial<GitStateConfig>, private readonly readers = gitAddressReaders) {
     this.stateDir = path.resolve(stateDir);
     this.config = mergeDefaults(DEFAULT_CONFIG, config);
   }
@@ -263,17 +264,19 @@ export class GitStateManager {
     }
 
     const debounceMs = this.config.commitDebounceSeconds * 1000;
+    // A fixed text: Git's own words may name private files.
+    const stopped = () => console.warn('[GitStateManager] Automatic Git backup stopped. Check backup status before retrying.');
 
     this.debounceTimer = setTimeout(() => {
       try {
         this.commit(`[instar] ${category}: ${brief}`);
 
         if (this.config.autoPush && this.config.remote) {
-          this.push();
+          this.push().then(({ notice }) => { if (notice) console.warn(`[GitStateManager] ${notice}`); }).catch(stopped);
         }
       } catch {
-        // @silent-fallback-ok — auto-commit non-fatal. A fixed text: Git's own words may name private files.
-        console.warn('[GitStateManager] Automatic Git backup stopped. Check backup status before retrying.');
+        // @silent-fallback-ok — auto-commit non-fatal: the same fixed text as for a push that failed.
+        stopped();
       }
       this.debounceTimer = null;
     }, debounceMs);
@@ -289,10 +292,28 @@ export class GitStateManager {
     }
   }
 
+  /** Before every push: an address that everybody can read gets nothing. Where nobody can tell, the push goes on and says so. */
+  private async refuseOpenAddress(remote: string): Promise<string | undefined> {
+    const who = await this.readers(remote);
+    if (who === 'anyone') throw new Error('Nothing was sent: everybody can read this address without signing in, and the copy holds memory and conversations. Make the repository private, then push again. The copy on this computer is saved.');
+    if (who === 'moved') throw new Error('Nothing was sent: the server did not confirm this repository address. The copy on this computer is saved. Check the address, then push again.');
+    return who === 'unknown' ? 'It could not be verified who can read this address. The copy holds memory and conversations: please check that only the right people can read it.' : undefined;
+  }
+
+  /** `remote` becomes the push address, and Git itself says that it is the only one. If not, everything is as it was. */
+  private useOnly(remote: string): void {
+    const had = this.git('remote').split('\n').includes('origin');
+    const before = had ? this.git('config', '--get', 'remote.origin.url').trim() : '';
+    this.git('remote', ...(had ? ['set-url', 'origin', remote] : ['add', 'origin', remote]));
+    if (this.git('remote', 'get-url', '--push', '--all', 'origin').trim() === remote) return;
+    this.git('remote', ...(had ? ['set-url', 'origin', before] : ['remove', 'origin']));
+    throw new Error('Nothing was sent: Git is set to send this copy to another address than the one that was named. The copy on this computer is saved. Name the address again or remove the other one.');
+  }
+
   /**
-   * Push to remote. Re-validates remote URL before every push.
+   * Push to remote. Re-validates remote URL, and asks who can read it, before every push.
    */
-  push(): { firstPush: boolean } {
+  async push(): Promise<{ firstPush: boolean; notice?: string }> {
     if (!this.isInitialized()) {
       throw new Error('Git tracking is not initialized.');
     }
@@ -309,24 +330,30 @@ export class GitStateManager {
       );
     }
 
-    this.checkOutgoingHistory(`refs/heads/${this.config.branch}`);
+    // What is checked is what goes out: one commit, also when another one is made meanwhile.
+    const { branch } = this.config;
+    const commit = this.git('rev-parse', '--verify', `refs/heads/${branch}^{commit}`).trim();
+    this.checkOutgoingHistory(commit);
     const isFirstPush = this.config.lastPushedRemote !== remote;
 
-    // Ensure remote is configured in git
-    try {
-      this.git('remote', 'get-url', 'origin');
-      this.git('remote', 'set-url', 'origin', remote);
-    } catch {
-      // @silent-fallback-ok — remote URL set, try add instead
-      this.git('remote', 'add', 'origin', remote);
-    }
-
-    this.git('push', '-u', 'origin', this.config.branch);
-
+    const notice = await this.refuseOpenAddress(remote);
+    // From here to the push nothing waits, so nothing can change in between.
+    this.useOnly(remote);
+    // No redirect: the address that was asked is the one that gets it.
+    this.git('-c', 'http.followRedirects=false', 'push', 'origin', `${commit}:refs/heads/${branch}`);
     // Track that we've pushed to this remote
     this.config.lastPushedRemote = remote;
 
-    return { firstPush: isFirstPush };
+    try {
+      // What `push -u` writes for a branch; it cannot do it for a commit.
+      this.git('config', `branch.${branch}.remote`, 'origin');
+      this.git('config', `branch.${branch}.merge`, `refs/heads/${branch}`);
+    } catch {
+      // @silent-fallback-ok — the copy has arrived; only the note for a bare `git pull` is missing, and the next push writes it.
+      console.warn('[GitStateManager] The copy was sent. Git could not note which branch it belongs to.');
+    }
+
+    return { firstPush: isFirstPush, ...(notice && { notice }) };
   }
 
   /**

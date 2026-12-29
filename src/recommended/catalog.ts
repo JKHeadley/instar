@@ -107,8 +107,8 @@ export const RECOMMENDED_SERVICE_CATALOG: readonly CatalogRow[] = Object.freeze(
   {
     id: 'github-state-backup',
     name: 'GitHub private backup',
-    benefit: 'A copy of your agent’s memory and settings off this machine.',
-    dataLeaves: 'Your agent’s memory, settings and identity files go to a private repository on GitHub.',
+    benefit: 'A copy of your agent’s memory, conversations and settings off this machine.',
+    dataLeaves: 'Your agent’s memory, settings, identity files, conversations and chat attachments go to a private GitHub repository where anyone with read access can read them.',
     cost: 'Free for a private repository.',
     account: 'A GitHub account, yours or one I create.',
     backup: 'Snapshots on the same machine, which don’t survive losing it.',

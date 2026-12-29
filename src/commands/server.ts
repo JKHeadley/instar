@@ -16939,6 +16939,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // Primary-developer mode (per-agent opt-in) — never defer a restart for
         // active sessions or the restart window; always roll onto the latest.
         restartImmediately: config.updates?.restartImmediately ?? false,
+        holdsLease: () => coordinator.holdsLease(), // only the leading machine asks about installing
         // codex-instar audit Item 4 — wire the handshake into AutoUpdater so
         // the pre-restart notification is DEFERRED into the marker file.
         restartHandshake,

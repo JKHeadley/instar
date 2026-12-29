@@ -24,6 +24,17 @@ const COPIES = [
 /** Names that only look like one. */
 const NO_COPIES = ['configuration-notes.md', 'config-notes.md', 'skills/made-up/config-map.json', 'state/github-monitor-config.json', 'config-tools/docs.json'];
 const ELSEWHERE = 'https://example.invalid/made-up/copy.git';
+/** An address that asks a stranger to sign in. */
+const closed = async () => 'signed-in' as const;
+/** A made-up ssh that runs Git's own receiving end in `root`: a copy that is sent really arrives in `other`. */
+const madeUpSsh = () => {
+  const ssh = path.join(root, 'ssh.sh');
+  fs.writeFileSync(ssh, `for last; do :; done; cd '${root}' && eval "$last"\n`);
+  vi.stubEnv('GIT_SSH_COMMAND', `sh '${ssh}'`);
+  vi.stubEnv('GIT_SSH_VARIANT', 'simple');
+};
+/** Whatever Git would still send over the web ends at a closed door of this computer. */
+const noWeb = () => git(dir, 'config', 'http.proxy', 'http://127.0.0.1:9');
 let root: string, dir: string, other: string;
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
@@ -190,7 +201,7 @@ describe('the state copy and its own ignore rules', () => {
     expect(fs.existsSync(path.join(dir, 'config.json'))).toBe(true);
   });
 
-  it('a history that holds such a file is not sent, also when the file was deleted since', () => {
+  it('a history that holds such a file is not sent, also when the file was deleted since', async () => {
     earlierCopy();
     git(dir, 'rm', '-q', '--cached', 'config.json');
     put('.gitignore', LOCAL.join('\n'));
@@ -200,7 +211,7 @@ describe('the state copy and its own ignore rules', () => {
 
     expect(backup()).toBeNull();
     nothingSent();
-    expect(() => new GitStateManager(dir, { remote: ELSEWHERE }).push()).toThrow(/Nothing was sent: the history of this copy holds config\.json/);
+    await expect(async () => new GitStateManager(dir, { remote: ELSEWHERE }, closed).push()).rejects.toThrow(/Nothing was sent: the history of this copy holds config\.json/);
     expect(git(dir, 'remote')).toBe('');
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(head);
   });
@@ -240,7 +251,7 @@ describe('the state copy and its own ignore rules', () => {
     expect(git(other, 'log', '--all', '--format=%H', '--', daily)).toBe('');
   });
 
-  it('an address that got the copy before does not get such a file later', () => {
+  it('an address that got the copy before does not get such a file later', async () => {
     const manager = new GitStateManager(dir);
     manager.init();
     git(dir, 'remote', 'add', 'origin', other);
@@ -249,7 +260,7 @@ describe('the state copy and its own ignore rules', () => {
     git(dir, 'commit', '-m', 'by hand');
     expect(backup()).toBeNull();
     expect(git(other, 'rev-parse', 'main')).toBe(first);
-    expect(() => new GitStateManager(dir, { remote: ELSEWHERE }).push()).toThrow(/Nothing was sent: .*secrets\/store\.enc/);
+    await expect(async () => new GitStateManager(dir, { remote: ELSEWHERE }, closed).push()).rejects.toThrow(/Nothing was sent: .*secrets\/store\.enc/);
     expect(git(dir, 'remote', 'get-url', 'origin')).toBe(other);
   });
 
@@ -278,5 +289,77 @@ describe('the state copy and its own ignore rules', () => {
     git(dir, 'remote', 'add', 'origin', ELSEWHERE);
     expect(backup()!.head).toBe(git(other, 'rev-parse', 'main'));
     expect(saved(other)).toEqual(['.gitignore', 'AGENT.md']);
+  });
+
+  it.each([
+    ['open to everybody', 'git@example.invalid:other.git', 'anyone', /everybody can read this address/],
+    ['answered with a redirect', 'git@garden-shed:other.git', 'moved', /did not confirm this repository address/],
+  ] as const)('an address that is %s gets nothing, by hand or by itself, and the copy here stays', async (_name, address, readers, reason) => {
+    const manager = new GitStateManager(dir, { remote: address, autoPush: true, commitDebounceSeconds: 0 }, async () => readers);
+    manager.init();
+    madeUpSsh();
+    const kept = git(dir, 'rev-parse', 'HEAD');
+    await expect(async () => manager.push()).rejects.toThrow(reason);
+    nothingSent();
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(kept);
+
+    // The automatic one after a save: the save stays, one fixed line says that the copy stopped.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    put('MEMORY.md');
+    manager.autoCommit('memory', 'made up');
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('Automatic Git backup stopped')));
+    warn.mockRestore();
+    expect(saved()).toContain('MEMORY.md');
+    nothingSent();
+  });
+
+  it.each([
+    ['another push address', [['remote', 'set-url', '--push', 'origin', 'ELSE']]],
+    ['a second push address', [['remote', 'set-url', '--push', 'origin', 'NAMED'], ['remote', 'set-url', '--add', '--push', 'origin', 'ELSE']]],
+    ['a rule that rewrites the address', [['config', 'url.ELSE.insteadOf', 'NAMED']]],
+  ])('nothing is sent and the address before stays when Git would send it elsewhere, also when that is set during the question: %s', async (_name, commands) => {
+    const named = 'https://example.invalid/named.git'; const earlier = 'https://example.invalid/earlier.git';
+    const manager = new GitStateManager(dir, { remote: named }, async () => {
+      for (const args of commands) git(dir, ...args.map((a) => a.replace('ELSE', other).replace('NAMED', named)));
+      return 'signed-in';
+    });
+    manager.init();
+    git(dir, 'remote', 'add', 'origin', earlier);
+    noWeb();
+    await expect(async () => manager.push()).rejects.toThrow(/another address than the one that was named/);
+    nothingSent();
+    expect(git(dir, 'config', '--get', 'remote.origin.url')).toBe(earlier);
+  });
+
+  it('an address is asked before every push, also when it got the copy before', async () => {
+    madeUpSsh();
+    let readers: 'signed-in' | 'anyone' = 'signed-in';
+    const manager = new GitStateManager(dir, { remote: 'git@example.invalid:other.git' }, async () => readers);
+    manager.init();
+    expect(await manager.push()).toEqual({ firstPush: true });
+    const first = git(other, 'rev-parse', 'main');
+    put('MEMORY.md');
+    manager.commit('more');
+    expect(await manager.push()).toEqual({ firstPush: false });
+    const second = git(other, 'rev-parse', 'main');
+    expect(second).not.toBe(first);
+    put('MEMORY.md', 'again\n');
+    manager.commit('again');
+    readers = 'anyone';
+    await expect(async () => manager.push()).rejects.toThrow(/Nothing was sent/);
+    expect(git(other, 'rev-parse', 'main')).toBe(second);
+  });
+
+  it('where nobody can tell who reads the address the copy goes on as before, and that is said, by hand and by itself', async () => {
+    madeUpSsh();
+    const manager = new GitStateManager(dir, { remote: 'git@garden-shed:other.git', autoPush: true, commitDebounceSeconds: 0 }, async () => 'unknown');
+    manager.init();
+    expect(await manager.push()).toEqual({ firstPush: true, notice: expect.stringContaining('could not be verified who can read') });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    put('MEMORY.md');
+    manager.autoCommit('memory', 'made up');
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be verified who can read')));
+    warn.mockRestore();
+    expect(saved(other)).toContain('MEMORY.md');
   });
 });
