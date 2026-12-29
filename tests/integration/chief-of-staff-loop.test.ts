@@ -22,7 +22,7 @@ import { JournalSyncApplier } from '../../src/core/JournalSyncApplier.js';
 import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
 import { sign, verify } from '../../src/core/MachineIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, foldIntentState, foldProjectCheckState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildBackgroundLiveEvent, backgroundLiveRecordKey, foldIntentState, foldProjectCheckState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffActionProtocol, type CosProtocolDeps } from '../../src/core/ChiefOfStaffActionProtocol.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, boundProjects, type EvidenceBundle } from '../../src/core/ChiefOfStaffLoop.js';
 
@@ -42,6 +42,7 @@ describe('Chief of Staff loop — real journals, real protocol, two machines', (
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-loop-int-'));
     const reg = new ReplicatedKindRegistry(); reg.register(CHIEF_OF_STAFF_KIND_REGISTRATION);
     const keys: Record<string, { priv: string; pub: string }> = { m_a: keypair(), m_b: keypair() };
+    let pacing: import('../../src/core/ChiefOfStaffLoop.js').MomentumEnrollment = null;
     const world = { now: T0, holder: 'm_a', stalled: true, started: [] as string[], notes: [] as string[] };
 
     function make(id: string) {
@@ -80,9 +81,9 @@ describe('Chief of Staff loop — real journals, real protocol, two machines', (
       const bundle = (): EvidenceBundle => ({ conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'none', unknown: false }, { id: 'agent-last', source: 'agent-message', ageMs: 30 * H, value: new Date(T0 - 30 * H).toISOString(), unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: 'fail' }, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: new Date(T0 - 30 * H).toISOString(), overdueCommitments: 0 });
       const loop = new ChiefOfStaffLoop({
         now: () => world.now, machineId: id, enabled: () => true, holdsLease: () => world.holder === id, config: () => clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS }),
-        journal: { emit, loadUnion, awaitDurable: (seq) => journal.awaitDurableSeq(CHIEF_OF_STAFF_RECORD_KIND, seq, 3_000) },
+        journal: { emit, loadUnion, loadMomentumEvidence: loadUnion, loadUnionComplete: loadUnion, awaitDurable: (seq) => journal.awaitDurableSeq(CHIEF_OF_STAFF_RECORD_KIND, seq, 3_000) },
         verifyRenewal: (r) => { const m = String(r.machine); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return keys[m] ? verify(canonical, String(r.machineSignature), keys[m].pub) : false; },
-        momentumPacing: () => inspect ? 'inspect-only' as import('../../src/core/ChiefOfStaffLoop.js').MomentumEnrollment : null,
+        momentumPacing: () => inspect ? 'inspect-only' as import('../../src/core/ChiefOfStaffLoop.js').MomentumEnrollment : pacing,
         momentumOwnedLocally: () => true,
         gather: async () => bundle(),
         judge: async () => (world.stalled ? { verdict: 'stalled', citedIds: ['run', 'agent-last'], reason: 'no session, no diff, nothing for 30h' } : { verdict: 'moving', citedIds: ['run'], reason: 'moving' }),
@@ -160,6 +161,30 @@ describe('Chief of Staff loop — real journals, real protocol, two machines', (
       expect(stateB.lastVerdict).toBe('stalled'); expect(stateB.restartsWithoutProgress).toBe(1);
       expect([...foldIntentState(B.loadUnion()).values()].filter((s) => s.conversationKey === CK)[0]?.state).toBe('started');
       expect(B.loop.lease().live).toBe(true); // the renewal record verifies on B with A's public key
+
+      const deadline = new Date(world.now + H / 2).toISOString();
+      const observation = { at: world.now, state: 'stalled' as const, reason: 'Waiting ended', released: true };
+      pacing = { s10GateOpen: true, observation };
+      // An ordinary delivery still imposes its existing retry delay.
+      expect(A.loop.actionGate(CK).nextActionAllowedAt).toBe(deadline);
+      pacing = { s10GateOpen: true };
+      // The same delivery started background work. Both machines must keep
+      // its spacing without charging it to the failure budget.
+      const binding = boundProjects(A.loadUnion())[0].binding.bindingHlc!;
+      const attempt = intents[0].intentKey;
+      A.emitter.emit(CHIEF_OF_STAFF_STORE_KEY, backgroundLiveRecordKey(CK, attempt, false),
+        buildBackgroundLiveEvent(CK, binding, attempt, false, new Date(world.now).toISOString()));
+      cross(A, B);
+      for (const system of [A, B]) {
+        const st = foldProjectCheckState(system.loadUnion(), CK, {
+          ...paced, momentum: { ...paced.momentum, chain: { chainedWakesPerDay: 24 } },
+        }, new Date(world.now));
+        expect(st).toMatchObject({ restartsWithoutProgress: 0, nextActionAllowedAt: deadline });
+        expect(system.loop.actionGate(CK).nextActionAllowedAt).toBe(deadline);
+      }
+      pacing = { s10GateOpen: true, observation };
+      expect(A.loop.actionGate(CK).nextActionAllowedAt).toBeNull();
+      pacing = null;
 
       // A tick on the non-holder writes nothing and starts nothing.
       const beforeB = B.loadUnion().length;
