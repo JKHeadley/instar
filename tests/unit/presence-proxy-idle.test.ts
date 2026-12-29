@@ -23,6 +23,12 @@ describe('Session idle detection', () => {
     expect(detectSessionIdle(snapshot)).toBe(true);
   });
 
+  it('keeps watching while the interrupt hint and permission footer share the prompt', () => {
+    const footer = '❯\nbypass permissions on';
+    expect(detectSessionIdle('Working (Esc to interrupt)\n' + footer)).toBe(false);
+    expect(detectSessionIdle('esc to interrupt\n1\n2\n3\n' + footer)).toBe(true);
+  });
+
   it('detects > prompt', () => {
     const snapshot = `Done with the task.
 > `;
