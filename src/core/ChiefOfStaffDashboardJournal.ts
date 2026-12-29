@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { CoherenceJournal } from './CoherenceJournal.js';
 import {
@@ -82,14 +83,16 @@ export function readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVer
   let momentumProjects: string[] | undefined;
   const momentumObservations: ChiefOfStaffDashboardUnion['momentumObservations'] = {};
   if (momentumBefore && momentumBefore.bytes <= DASHBOARD_SOURCE_MAX_BYTES) {
-    const fold = peerReader.loadAllOriginRecordsWithCoverage(PROJECT_MOMENTUM_STORE_KEY, momentumBefore.files);
+    // The own files are read by readKindComplete below; here only the other machines' files, so no own record counts twice.
+    const peerFiles = momentumBefore.files.filter((file) => path.basename(path.dirname(file)) === 'peers');
+    const fold = peerReader.loadAllOriginRecordsWithCoverage(PROJECT_MOMENTUM_STORE_KEY, peerFiles);
     const union = createMomentumUnionReader({
       journal: {
         // Dashboard observations never flush a writer's pending mutations.
         flush: () => {},
         readKindComplete: () => journal.readKindComplete(PROJECT_MOMENTUM_RECORD_KIND),
       },
-      peers: { loadAllOriginRecords: () => fold.records, peerStreamsReadComplete: () => fold.complete },
+      peers: { loadPeerOriginRecords: () => fold.records, loadAllOriginRecords: () => fold.records, peerStreamsReadComplete: () => fold.complete },
       selfMachineId: machineId,
     })();
     if (union.complete && momentumBefore.version === momentumSource()?.version) {
