@@ -5,7 +5,7 @@
  * (its own process group) and unref'd.
  */
 
-import { HOST_MAIN, isTestJob, newestHostMainRun, testFileOf } from './hostMain.js';
+import { HOST_MAIN, isTestJob, newestHostMainRun, notTested, testFileOf } from './hostMain.js';
 import { SQUASH_AUDIT_INPUTS } from '../../scripts/local-verify-floor.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { PEER_LIMITS } from './peer.js';
@@ -85,17 +85,26 @@ export async function completionOutput(
   } finally { clearTimeout(timer); }
 }
 
+/** Why a call of the GitHub program failed, without its own words: a time limit, an HTTP status or an exit code. */
+function ghFailure(e: unknown): string {
+  const x = e as { killed?: boolean; code?: unknown; stderr?: unknown };
+  if (x?.killed) return 'time limit';
+  const status = /\bHTTP (\d{3})\b/.exec(typeof x?.stderr === 'string' ? x.stderr : '')?.[1];
+  return status ? `HTTP ${status}` : `exit ${String(x?.code ?? 'unknown')}`;
+}
+
 export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<LocalVerifyServiceSeams, 'onStarved' | 'onRecord'> {
-  const gh = async (args: string[], completion = false): Promise<string | null> => {
+  const gh = async (args: string[], completion = false, failed?: (why: string) => void): Promise<string | null> => {
     const env = opts.resolveGitHubEnv();
-    if (!env) return null;
+    if (!env) { failed?.('no GitHub sign-in'); return null; }
     try {
       const command = execFileAsync('gh', args, {
         env, maxBuffer: 4 * 1024 * 1024,
         ...(completion ? { timeout: completionDeadlineMs, killSignal: 'SIGKILL' as const } : { timeout: 30_000 }),
       });
       return completion ? await completionOutput(command.child, command) : (await command).stdout;
-    } catch {
+    } catch (e) {
+      failed?.(ghFailure(e));
       return null; // @silent-fallback-ok: an unreadable PR refuses the request (pr-unreadable)
     }
   };
@@ -338,7 +347,7 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
     },
     async hostMainRun() {
       const raw = await readRepositoryResource(`actions/workflows/${HOST_MAIN.workflow}/runs?branch=main&status=completed&per_page=100`,
-        '[.workflow_runs[] | {id, sha: .head_sha, conclusion}]');
+        '[.workflow_runs[] | {id, sha: .head_sha, conclusion, at: .updated_at}]');
       try {
         let rows = raw ? JSON.parse(raw) as Array<{ id: number }> : null;
         // A red whose test jobs never started says nothing about main: the run before it counts.
@@ -360,12 +369,15 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       try {
         const files = new Set<string>();
         const rest: string[] = [];
+        const untested: string[] = [];
         for (const [i, job] of (JSON.parse(raw) as Array<{ id: number; name: string }>).entries()) {
           let named = false;
           if (i < HOST_MAIN.maxJobs && isTestJob(job.name)) {
-            const notes = await readRepositoryResource(`check-runs/${job.id}/annotations?per_page=100`, '[.[] | select(.annotation_level == "failure") | {path, title}]');
+            const notes = await readRepositoryResource(`check-runs/${job.id}/annotations?per_page=100`, '[.[] | select(.annotation_level == "failure") | {path, title, message}]');
             if (!notes) return null;
-            for (const note of JSON.parse(notes) as Array<{ path?: unknown; title?: unknown }>) {
+            const read = JSON.parse(notes) as Array<{ path?: unknown; title?: unknown; message?: unknown }>;
+            if (notTested(read)) { untested.push(job.name); continue; }
+            for (const note of read) {
               const file = testFileOf(note);
               if (file) { files.add(file); named = true; }
             }
@@ -374,7 +386,7 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
         }
         const all = [...files].sort();
         if (all.length > HOST_MAIN.maxFiles) rest.push(`${all.length - HOST_MAIN.maxFiles} more test files`);
-        return { files: all.slice(0, HOST_MAIN.maxFiles), rest: rest.sort() };
+        return { files: all.slice(0, HOST_MAIN.maxFiles), rest: rest.sort(), ...(untested.length ? { untested: untested.sort() } : {}) };
       } catch { return null; } // @silent-fallback-ok: unreadable is no answer; the caller asks again
     },
     completionOpen(pr) {
@@ -391,8 +403,8 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
         return row.state === 'CLOSED' || row.state === 'MERGED' ? false : null;
       } catch { return null; } // @silent-fallback-ok: unreadable state gives no permission to cancel.
     },
-    async listOpenPrs(): Promise<ReadonlySet<number> | null> {
-      const out = await gh(['pr', 'list', '--repo', opts.repo, '--state', 'open', '--limit', String(OPEN_PR_LIST_LIMIT), '--json', 'number']);
+    async listOpenPrs(failed?: (why: string) => void): Promise<ReadonlySet<number> | null> {
+      const out = await gh(['pr', 'list', '--repo', opts.repo, '--state', 'open', '--limit', String(OPEN_PR_LIST_LIMIT), '--json', 'number'], false, failed);
       if (!out) return null;
       try {
         const rows = JSON.parse(out) as Array<{ number?: unknown }>;
