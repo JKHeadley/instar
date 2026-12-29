@@ -163,7 +163,7 @@ describe('Fresh install: instar init <project-name>', () => {
     const hooks = fs.readdirSync(hooksDir);
     expect(hooks).toContain('session-start.sh');
     expect(hooks).toContain('dangerous-command-guard.sh');
-    expect(hooks).toContain('grounding-before-messaging.sh');
+    expect(hooks).not.toContain('grounding-before-messaging.sh'); // the server checks messages
     expect(hooks).toContain('compaction-recovery.sh');
 
     // Verify hooks are executable
@@ -214,27 +214,6 @@ describe('Fresh install: instar init <project-name>', () => {
 
     const stats = fs.statSync(watchdogPath);
     expect(stats.mode & 0o111).toBeGreaterThan(0);
-  });
-
-  it('installs convergence-check.sh in .instar/scripts/', () => {
-    const checkPath = path.join(projectDir, '.instar', 'scripts', 'convergence-check.sh');
-    expect(fs.existsSync(checkPath)).toBe(true);
-
-    const stats = fs.statSync(checkPath);
-    expect(stats.mode & 0o111).toBeGreaterThan(0); // executable
-
-    const content = fs.readFileSync(checkPath, 'utf-8');
-    expect(content).toContain('CONVERGENCE CHECK');
-    expect(content).toContain('URL_PROVENANCE'); // URL provenance check present
-    expect(content).toContain('EXPERIENTIAL'); // experiential fabrication check present
-  });
-
-  it('grounding-before-messaging.sh calls convergence check', () => {
-    const hookPath = path.join(projectDir, '.instar', 'hooks', 'instar', 'grounding-before-messaging.sh');
-    const content = fs.readFileSync(hookPath, 'utf-8');
-    expect(content).toContain('convergence-check.sh'); // references convergence check
-    expect(content).toContain('PRE-MESSAGE GROUNDING'); // identity injection phase
-    expect(content).toContain('AGENT.md'); // injects identity
   });
 
   it('creates .gitignore with state exclusions', () => {

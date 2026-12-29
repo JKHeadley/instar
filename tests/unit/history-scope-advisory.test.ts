@@ -14,7 +14,7 @@ function capture(pass = true) {
 }
 
 describe('historical evidence scope advisory', () => {
-  it('is meaning-judged and advisory with either migration setting', () => {
+  it.each([rule, 'B30_NOT_GROUNDED'])('%s is meaning-judged and advisory with either migration setting', (rule) => {
     expect(VALID_RULES.has(rule)).toBe(true);
     expect(RULE_CLASSES[rule]).toBe('behavioral-judgment');
     expect(RULE_DISPOSITIONS[rule]).toBe('advisory');
@@ -27,6 +27,7 @@ describe('historical evidence scope advisory', () => {
     await c.gate.review(message, { channel: 'telegram' });
     expect(c.prompts).toHaveLength(1);
     expect(c.prompts[0]).toContain('B27_HISTORY_SCOPE');
+    expect(c.prompts[0]).toContain('B30_NOT_GROUNDED');
     expect(c.prompts[0]).toContain('bounded absence');
     expect(c.prompts[0]).toContain('handoff');
     expect(c.prompts[0]).toContain('cannot establish historical truth');
