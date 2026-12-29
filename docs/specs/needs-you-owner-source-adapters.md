@@ -11,7 +11,7 @@ review-convergence: "2026-11-30T14:22:47.455Z"
 review-iterations: 6
 review-completed-at: "2026-11-30T14:22:47.455Z"
 review-report: "docs/specs/reports/needs-you-owner-source-adapters-convergence.md"
-related-work-review-sha256: 17d641b2cee1c081a24a9324b44fceefb7975e8d70368350775282cb4c9559e5
+related-work-review-sha256: 2a4f171aeee1b275eb808cc9ba57d3fd68b64b2321d36c0fc97d870361716c1d
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 9
@@ -353,7 +353,7 @@ Errors on submission, unchanged from the Work Board tap route: `409 stale-card` 
 - **ladder:** needsYou.ownerAdmission
 - **test-agent-live:** a throwaway agent seeded with one live-shaped row per source and every named negative case, read through the real `GET /needs` and signed `GET /mobile/needs` for schema 1 and `in-place-v2`; passes when every admit row is admitted, every proven non-ask is hidden, every other row is unchanged, and the replay route reports zero `owner-ask-lost`.
 - **dev-agent-live:** Echo only, flag on after Project Alignment's replay passes on every installed decoder; the ladder metrics `negotiated-owner-read` and `owner-ask-preservation` each record events in the soak window and `owner-ask-lost` stays at 0; the replay is rerun on real rows before graduation; a lost real ask sends it back.
-- **fleet:** #3869's default-on, after Echo's rung passes and a second replay, gated by the ladder's `fleet-acceptance` metric.
+- **fleet:** #3869's default-on, after Echo's rung passes and a second replay, with the same `owner-ask-preservation` requirement as the development step (at least one sample in seven days). With the filter on, the replay records counts only when all three projections are complete, every omission has a reason and neither format hides a card waiting on the person. The sample cannot establish whether each reason was right. The daily review and Instar Benchmark still check that.
 - **graduation criterion:** zero `owner-ask-lost` across every replay in the soak, every installed decoder passing, and the Chief of Staff's flip decision recorded.
 - **dark-window:** over. The flag is on for every agent: a missing value counts as on, and only an explicit `false` turns it off. A replay on one agent's real list left no row out without a reason, and a case with a server on which nothing is set keeps every real question in both list formats. The `accounts` row above holds as written: a sign-in is hidden only while the repair on its machine is set to `unattended`; when it is off, only watches, asks first or was not reported, the sign-in stays in the list.
 

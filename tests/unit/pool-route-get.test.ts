@@ -204,6 +204,13 @@ const MANAGED_REFUSED: Array<[string, string]> = [
   ['a passkey state read with a query', '/passkeys/pool-state?machine=m_other'],
   ['an app page that would ask on (no recursion)', '/mobile/resources'],
   ['read marks with a cursor outside its shape', '/mobile/conversations/read-markers?limit=500&cursor=abc'],
+  ['daily counts over every machine (no recursion)', '/pool?legacyDays=1&scope=pool'],
+  ['daily counts asked twice', '/pool?legacyDays=1&legacyDays=1'],
+  ['daily counts with another value', '/pool?legacyDays=true'],
+  ['daily counts with a broken encoding', '/pool?legacyDays=%'],
+  ['daily counts with a fragment', '/pool?legacyDays=1#x'],
+  ['the machine view with a query', '/pool?scope=pool'],
+  ['the machine view with an empty query', '/pool?'],
   ['a fragment', '/attention?status=open#x'],
   ['too long', `/attention?status=${'a'.repeat(3000)}`],
   // Noncanonical paths: URL normalization could reach a handler off the list.
@@ -227,6 +234,8 @@ const MANAGED_REFUSED: Array<[string, string]> = [
 
 // Not routes this verb covers: the caller's old read is unchanged.
 const UNMANAGED: unknown[] = [
+  // The machine view: read with the token as before, and never answered on the signed way.
+  '/pool',
   // Nothing beside the snapshot under /jobs: no job file, approval, start or switch by a signed read.
   '/jobs/portable-bundle', '/jobs/portable/export/a', '/jobs/portable/import/m_a/a', '/jobs/portable/import/m_a/a/approve', '/jobs/portable/rearm',
   '/jobs/a/trigger', '/jobs/a/run', '/jobs/a/enable', '/jobs/a/history', '/jobs/coverage-snapshot/a',

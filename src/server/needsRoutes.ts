@@ -952,6 +952,21 @@ export interface ReplayAnswer {
   notes: string[];
   rows: ReplayRow[];
 }
+/** A reason for every omission does not establish that the reason was right. */
+export function recordOwnerAskPreservation({ flagOn, projections, summary }: ReplayAnswer): void {
+  if (!flagOn || !projections.today.complete || !projections.v1.complete || !projections.v2.complete) return;
+  if (summary.unexplainedAbsentV1 !== 0 || summary.unexplainedAbsentV2 !== 0 ||
+      summary.withPersonHiddenV1 !== 0 || summary.withPersonHiddenV2 !== 0) return;
+  try {
+    featureEvidence.record('needsYou.ownerAdmission', {
+      kind: 'fired', reason: 'owner-ask-preservation',
+      context: { rows: summary.rows, hiddenInV1: summary.hiddenInV1, hiddenInV2: summary.hiddenInV2 },
+    });
+  } catch {
+    // @silent-fallback-ok — Losing an evidence sample must never prevent the caller from inspecting the replay.
+  }
+}
+
 /** Sources whose row ids carry the request id that approves them: digested in the replay output (§9). */
 const REQUEST_ID_SOURCES = new Set(['trust-requests', 'approvals', 'action-approvals', 'shipping-approvals', 'secrets']);
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
@@ -1308,7 +1323,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       // the gate actually delivered as a schema 2 body: a GET answered 200 whose response finished. A HEAD (Express
       // routes it here and strips the body), a conditional GET answered 304, or a reader that went away before the
       // body was sent delivered no list, so none is a sample. Best effort: a failed append drops the sample, never
-      // the answer. owner-ask-preservation and owner-ask-lost will be recorded by the replay route (piece 4).
+      // the answer. The replay separately records owner-ask-preservation after checking all three projections.
       // E2E-PAIRING: EXEMPT — no route added; one evidence row on an existing read, proven through the mounted handler in
       // tests/unit/needs-owner-source-adapters.test.ts; GET /needs stays covered by tests/e2e/needs-read-alive.test.ts.
       // The canary's own trip is not a client reading its list, so it is no sample either.
@@ -1385,12 +1400,15 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
   });
   // The read-only replay (§9): the agent's own bearer token only; never a phone, a browser device or a team person.
   // Built whatever the flag says, from fresh composers sharing one set of source reads; no cache, flag or source is written.
+  // A complete replay with the filter on can append one counts-only preservation sample.
   router.get('/needs/owner-admission/replay', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!deps.bearerOk(req)) { res.status(403).json({ error: 'needs-replay-bearer-only', detail: "Only this agent's own token may run the replay." }); return; }
     if (!deps.replayCandidate) { res.status(503).json({ error: 'needs-replay-unavailable', detail: 'The owner-admission provider is not built on this server.' }); return; }
     try {
-      res.json(await composeOwnerAdmissionReplay({ ...deps, repairs, replayCandidate: deps.replayCandidate, flagOn: !!deps.ownerCardCandidate }));
+      const answer = await composeOwnerAdmissionReplay({ ...deps, repairs, replayCandidate: deps.replayCandidate, flagOn: !!deps.ownerCardCandidate });
+      if (req.method === 'GET') recordOwnerAskPreservation(answer);
+      res.json(answer);
     } catch (err) {
       res.status(500).json({ error: 'needs-replay-failed', detail: clean(operatorError(err), 200) });
     }

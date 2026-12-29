@@ -9,6 +9,8 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import express from 'express';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +24,7 @@ function mockSM() { return { listRunningSessions: () => [], getSession: () => nu
 const AUTH = 'e2e-master-sec002b';
 const PIN = '135791';
 
-function boot(tmpDir: string, enabled: boolean): express.Express {
+function boot(tmpDir: string, enabled: boolean, pool: Record<string, unknown> = {}): express.Express {
   const stateDir = path.join(tmpDir, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
@@ -34,7 +36,7 @@ function boot(tmpDir: string, enabled: boolean): express.Express {
     scheduler: { jobsFile: '', enabled: false, maxParallelJobs: 2, quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
     users: [], messaging: [], monitoring: { quotaTracking: false, memoryMonitoring: false, healthCheckIntervalMs: 30000 },
   } as InstarConfig;
-  return new AgentServer({ config, sessionManager: mockSM(), state: new StateManager(stateDir) } as any).getApp();
+  return new AgentServer({ config, sessionManager: mockSM(), state: new StateManager(stateDir), ...pool } as any).getApp();
 }
 
 describe('dashboard scoped session token — E2E lifecycle (feature is alive)', () => {
@@ -71,5 +73,18 @@ describe('dashboard scoped session token — E2E lifecycle (feature is alive)', 
     const file = path.join(dir, '.instar', 'local', 'legacy-dashboard-days.json');
     const daily = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
     expect(Object.values(daily).reduce<number>((sum, n) => sum + Number(n), 0)).toBe(1);
+  });
+
+  it('without the signed mesh the legacy openings of another machine are missing, and it never sees the token', async () => {
+    const seen: string[] = [];
+    const other = http.createServer((req, res) => { seen.push(`${req.url} ${req.headers.authorization ?? ''}`); res.setHeader('content-type', 'application/json'); res.end('{"days":{}}'); });
+    await new Promise<void>((resolve) => { other.listen(0, '127.0.0.1', resolve); });
+    try {
+      const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+      const app = boot(path.join(tmpDir, 'legacy-pool'), true, { meshSelfId: 'local', listPoolMachines: () => [{ machineId: 'peer', lastKnownUrl: url }] });
+      const r = await request(app).get('/pool?legacyDays=1&scope=pool').set('Authorization', 'Bearer ' + AUTH);
+      expect(r.body).toEqual({ days: null, missing: ['peer'] });
+      expect(seen).toEqual([]);
+    } finally { await new Promise<void>((resolve) => { other.close(() => resolve()); }); }
   });
 });

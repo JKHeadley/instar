@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import { createTempProject, createMockSessionManager } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -187,17 +188,22 @@ it('sums only whole days seen on every machine and refuses a partial total', asy
   const file = path.join(project.stateDir, 'local', 'legacy-dashboard-days.json');
   if (fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify({ '2020-01-01': 3, '2020-01-02': 2, '2020-01-03': 0 }));
   const read = () => request(app).get('/pool?legacyDays=1&scope=pool').set('Authorization', 'Bearer ' + AUTH);
-  const peer = vi.fn(async () => Response.json({ days: { '2020-01-02': 4, '2020-01-04': 8 } }));
-  vi.stubGlobal('fetch', peer);
+  // The other machine is asked over the signed way only, never with the token.
+  const says = (days: Record<string, number | null>) => ({ ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify({ days }) } });
+  const peer = vi.fn(async () => says({ '2020-01-02': 4, '2020-01-04': 8 }));
+  installPoolRouteGet(peer);
+  const byToken = vi.fn(async () => Response.json({ days: {} }));
+  vi.stubGlobal('fetch', byToken);
   try {
     expect((await read()).body).toEqual({ days: { '2020-01-02': 6 }, missing: [] });
-    peer.mockResolvedValueOnce(Response.json({ days: { '2020-01-02': null } }));
+    peer.mockResolvedValueOnce(says({ '2020-01-02': null }));
     expect((await read()).body).toEqual({ days: {}, missing: [] });
-    peer.mockResolvedValueOnce(Response.json({ days: { '2020-01-02': -1 } }));
+    peer.mockResolvedValueOnce(says({ '2020-01-02': -1 }));
     expect((await read()).body).toEqual({ days: null, missing: ['peer'] });
     reachable = false;
     expect((await read()).body).toEqual({ days: null, missing: ['peer'] });
-  } finally { vi.unstubAllGlobals(); }
+    expect(byToken).not.toHaveBeenCalled();
+  } finally { installPoolRouteGet(null); vi.unstubAllGlobals(); }
 });
 
 it('retains fourteen whole days after twenty days and fills three sleeping days only after installation', async () => {

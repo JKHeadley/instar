@@ -1,0 +1,151 @@
+{
+  "ts": "2026-12-29T17:53:26.500Z",
+  "slug": "group-names-records-and-counts",
+  "headCommit": "5e0f4c8b41017b96734dd79a4ef99190e86da040",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 127,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/poolRouteGet.ts",
+      "src/data/awareness/telegram-topic-names-shared.md",
+      "src/data/feature-ladders.json",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/TelegramTopicNameReplication.ts",
+      "src/messaging/TelegramTopicNameReplicationWiring.ts",
+      "src/server/needsRoutes.ts",
+      "src/server/poolPeerFetch.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 110,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "019899c8aae32dfd3af3aa8127f4ba6b326be843e0cb9320647c3dfeb13cf7d5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more case of an existing route, one record and one signed question; none of them acts by itself.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T17-52-55-023Z-group-names-records-and-counts-65b6ab2c.json",
+      "hash": "a51a0ee611470aec04c238b0d0cbe3414cca5d0d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-names-records-and-counts.md",
+      "hash": "f51a97973575a92c1a335d0ef8df8bb2bc2adfe5",
+      "stagedHash": "f51a97973575a92c1a335d0ef8df8bb2bc2adfe5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 109
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "811440f6654cbc00ee323216cf0ba023fabdf791",
+        "stagedBlob": "6368da7a3c66aaacc147a03de02b2bbd2e2fadfb"
+      },
+      {
+        "path": "src/data/awareness/telegram-topic-names-shared.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ce2822f865fcaa00a5cccdeca6eedecb1ea7328e",
+        "stagedBlob": "e8690c57e6d4759a626267fc18651956b2854e9a"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e754651ef38ebee8ef78828a61bd7e72575a7f98",
+        "stagedBlob": "2ea4360a6abfdcf87621432bdfe743339d816f07"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 15,
+        "deleted": 4,
+        "baseBlob": "241a126724523b542385bc3cb4a5fb9c5384512f",
+        "stagedBlob": "0fb6796a56336dbe02fdbc27b76d598a95ffdf2a"
+      },
+      {
+        "path": "src/messaging/TelegramTopicNameReplication.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": "e876644da69b5fd97a5ab4b690196ed710aa6b9a",
+        "stagedBlob": "c2def723951e660de36eb9e3922163d14c7679ef"
+      },
+      {
+        "path": "src/messaging/TelegramTopicNameReplicationWiring.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "6229667ea7da710ccafb8cabce474f8d9af25eed",
+        "stagedBlob": "706db888240e2ec0132b34328fd45edfabee6475"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 20,
+        "deleted": 2,
+        "baseBlob": "963128db4f6a00ee9994dea200155535b5b379bd",
+        "stagedBlob": "a9a3c7f705db1e31eade7ef2fd50a5e21bf7fe98"
+      },
+      {
+        "path": "src/server/poolPeerFetch.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "82954cab5980e5f361889709d1db1c895ae4b893",
+        "stagedBlob": "97f5bd352380e07a0453035925dc35c20b8f7ba7"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 30,
+        "deleted": 5,
+        "baseBlob": "198b97274d8b81e06b69279d5aaad5d75d40aef8",
+        "stagedBlob": "a6c4a952d77beb3c6821d451fa23849b2684d80e"
+      }
+    ]
+  }
+}

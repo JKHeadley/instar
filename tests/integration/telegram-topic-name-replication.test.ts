@@ -97,6 +97,27 @@ describe('Telegram topic names across machines', () => {
     expect(b.adapter.getTopicName(77)).toBe('Second name');
   });
 
+  it('a name the agent filled in reaches the other machine and gives way everywhere to any name from Telegram', () => {
+    const a = machine('m_a');
+    const b = machine('m_b');
+    for (const topic of [71, 72, 73]) expect(a.adapter.fillTopicName(topic, `Guess ${topic}`)).toBe('filled');
+    // The list promises no order, so it is compared by number.
+    const names = (m: Machine) => m.adapter.listTopicNames().sort(([x], [y]) => x - y);
+    b.wired.store.ingestReplicatedAll(ownRows(a));
+    expect(names(b)).toEqual([[71, 'Guess 71'], [72, 'Guess 72'], [73, 'Guess 73']]);
+    // An ordinary message repeats the creation name; a rename; a name the leading machine held from before.
+    a.adapter.captureTopicName(71, 'Created name', false);
+    a.adapter.captureTopicName(72, 'Renamed by owner', true, Date.now(), 9);
+    const lead = machine('m_lead', { lead: true, preload: [[73, 'Held by the lead']] });
+    a.wired.store.ingestReplicatedAll(ownRows(lead));
+    b.wired.store.ingestReplicatedAll(ownRows(a));
+    const real = [[71, 'Created name'], [72, 'Renamed by owner'], [73, 'Held by the lead']];
+    expect([names(a), names(b)]).toEqual([real, real]);
+    // From here on it is an ordinary name: another creation name changes nothing.
+    a.adapter.captureTopicName(71, 'Other', false);
+    expect(a.adapter.getTopicName(71)).toBe('Created name');
+  });
+
   it('a standby that upgrades first cannot impose its stale pre-upgrade name over the lead\'s', () => {
     const standby = machine('m_standby', { preload: [[55, 'Created name']] });
     const lead = machine('m_lead', { lead: true, preload: [[55, 'Renamed by owner']] });

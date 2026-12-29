@@ -10,7 +10,7 @@ import {
   buildTopicNameRecordData, deriveTopicNameRecordKey, type TopicNameRow, type TopicNameTarget,
 } from './TelegramTopicNameReplication.js';
 import type { ReplicatedRecordEmitter } from '../core/ReplicatedRecordEmitter.js';
-import type { TopicNameReplicationHook } from './TelegramAdapter.js';
+import type { TopicNameReplicationHook, TopicNameStandIn } from './TelegramAdapter.js';
 
 export interface TopicNamePeerStreams {
   listRecordKeys(store: string): Iterable<string>;
@@ -19,7 +19,7 @@ export interface TopicNamePeerStreams {
 
 /** The adapter surface the wiring needs (TelegramAdapter implements it). */
 export interface TopicNameAdapter extends TopicNameTarget {
-  setTopicNameReplicationHook(fn: TopicNameReplicationHook | null, authority?: ((topicId: number) => string | null) | null): void;
+  setTopicNameReplicationHook(fn: TopicNameReplicationHook | null, authority?: ((topicId: number) => string | null) | null, standIn?: TopicNameStandIn | null): void;
 }
 
 export interface WireTelegramTopicNamesInput {
@@ -96,6 +96,7 @@ export function wireTelegramTopicNames(input: WireTelegramTopicNamesInput): Wire
   input.adapter.setTopicNameReplicationHook(
     (topicId, name, source, evidence) => store.recordLocal(topicId, name, source, evidence),
     (topicId) => store.heldName(topicId),
+    { fill: (topicId, name) => store.fillUnnamed(topicId, name), holds: (topicId) => store.isStandIn(topicId) },
   );
   if (drain) {
     const { emitted, held } = store.flushEmits(TOPIC_NAME_DRAIN_ROWS_PER_TICK);

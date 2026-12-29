@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-names-records-and-counts",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T17:52:55.023Z",
+  "artifactPath": "upgrades/side-effects/group-names-records-and-counts.md",
+  "artifactSha256": "8678990201b40e33ce8f551e8a6c1f3648bd695a4459aba5dc579dcc3286a540",
+  "coveredFiles": [
+    "site/src/content/docs/reference/api.md",
+    "src/core/poolRouteGet.ts",
+    "src/data/awareness/telegram-topic-names-shared.md",
+    "src/data/feature-ladders.json",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/TelegramTopicNameReplication.ts",
+    "src/messaging/TelegramTopicNameReplicationWiring.ts",
+    "src/server/needsRoutes.ts",
+    "src/server/poolPeerFetch.ts",
+    "src/server/routes.ts",
+    "tests/e2e/dashboard-scoped-session-token-alive.test.ts",
+    "tests/e2e/verified-topic-names-lifecycle.test.ts",
+    "tests/integration/dashboard-scoped-session-token.test.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/integration/telegram-issue-topics-route.test.ts",
+    "tests/integration/telegram-topic-name-replication.test.ts",
+    "tests/unit/needs-owner-source-adapters.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more case of an existing route, one record and one signed question; none of them acts by itself.",
+  "eli16Path": "upgrades/side-effects/names-records-and-counts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-names-records-and-counts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "019899c8aae32dfd3af3aa8127f4ba6b326be843e0cb9320647c3dfeb13cf7d5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T17:52:56.073Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

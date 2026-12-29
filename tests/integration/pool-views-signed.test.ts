@@ -44,7 +44,7 @@ function tempDir(): string {
 }
 
 /** The other machine: 403 for any token but its own; /mesh/rpc is signed instead. `hits` = route reads and the token used. */
-async function peerMachine(standDownOff = false) {
+async function peerMachine(standDownOff = false, dir = tempDir()) {
   const hits: string[] = [];
   let url = '';
   const seen = new Set<string>();
@@ -86,7 +86,6 @@ async function peerMachine(standDownOff = false) {
   app.get('/passkeys/pool-state', (req, res) => { res.json({ asker: req.headers['x-instar-machine-id'] ?? null }); });
   app.get('/usage/rollup', (req, res) => { res.json(peerUsage!.exportPage(Number(req.query.after))); });
   for (const v of SHOW_ONLY) app.get(v.sent.split('?')[0], (_req, res) => { res.json(v.body); });
-  const dir = tempDir();
   app.use(createRoutes({ config: { authToken: PEER_TOKEN, stateDir: dir, port: 0, projectDir: dir }, stateDir: dir, meshRpcDispatcher: dispatcher, meshSelfId: PEER } as never));
   await new Promise<void>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => {
@@ -99,13 +98,12 @@ async function peerMachine(standDownOff = false) {
 }
 
 /** The asking machine: its real routes, with one peer. */
-function askingMachine(peerUrl: string, signedMesh: boolean, listedUrl = peerUrl) {
+function askingMachine(peerUrl: string, signedMesh: boolean, listedUrl = peerUrl, dir = tempDir()) {
   if (signedMesh) {
     let nonce = 0;
     const client = new MeshRpcClient({ selfMachineId: ASKER, sign: (c) => sign(c, key.privateKey), nonce: () => `n${++nonce}`, now: () => Date.now() });
     installPoolRouteGet((machineId, p, timeoutMs) => client.send({ machineId, url: peerUrl }, { type: 'pool-route-get', path: p }, 0, { timeoutMs }));
   }
-  const dir = tempDir();
   const ledger = new FeatureMetricsLedger({ dbPath: ':memory:' });
   cleanup.push(() => ledger.close());
   const app = express();
@@ -268,6 +266,45 @@ describe('pool views between machines with different tokens', () => {
     expect(holder.peerCursors()).toEqual([expect.objectContaining({ machineId: PEER, lastSeq: peerUsage.exportPage(0).lastSeq })]);
     expect(peerAuthRefusals.get(PEER)).toBeNull();
     expect(peer.hits).toEqual(['foreign /usage/rollup?after=0', 'own /usage/rollup?after=0']);
+  });
+
+  it('the openings of the old dashboard are added up over a machine that takes no token, and a machine that cannot answer leaves no partial sum', async () => {
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const [first, whole] = [day(3), day(1)];
+    const kept = (count: number) => { // the first day is a partial one and never counts
+      const dir = tempDir();
+      fs.mkdirSync(path.join(dir, 'local'));
+      fs.writeFileSync(path.join(dir, 'local', 'legacy-dashboard-days.json'), JSON.stringify({ [first]: 9, [whole]: count }));
+      return dir;
+    };
+    const peer = await peerMachine(false, kept(4));
+    const noToken = 'http://100.64.0.9:4042'; // no token is ever sent to plain http in this range
+    const ask = askingMachine(peer.url, true, noToken, kept(2));
+    const all = await ask('/pool?legacyDays=1&scope=pool');
+    expect(all.missing).toEqual([]);
+    expect(all.days[whole]).toBe(6);
+    expect(all.days).not.toHaveProperty(first);
+    // Days and counts only; the general machine view stays with the token.
+    const answer = await (await signedPoolRouteGet(PEER, '/pool?legacyDays=1'))!.json();
+    expect(Object.keys(answer)).toEqual(['days']);
+    expect(peer.hits).toEqual(['own /pool?legacyDays=1', 'own /pool?legacyDays=1']);
+    const plain = await poolPeerFetch(undefined, { machineId: PEER, url: peer.url, kind: 'lan' }, '/pool', { headers: { Authorization: `Bearer ${ASKER_TOKEN}` } });
+    expect(plain.status).toBe(403);
+    expect(peer.hits.at(-1)).toBe('foreign /pool');
+
+    // A machine that does not take this question yet: no sum, its name, and no second try with the token.
+    peer.hits.length = 0;
+    const older = askingMachine(peer.url, true, peer.url, kept(2));
+    installPoolRouteGet(async () => ({ ok: true, status: 200, result: { ok: false, reason: 'path-not-allowed' } }));
+    expect(await older('/pool?legacyDays=1&scope=pool')).toEqual({ days: null, missing: [PEER] });
+    expect(peer.hits).toEqual([]);
+
+    // No signed way on this machine: the question is not sent at all, though the token may go to this address.
+    installPoolRouteGet(null);
+    expect(await older('/pool?legacyDays=1&scope=pool')).toEqual({ days: null, missing: [PEER] });
+    expect(peer.hits).toEqual([]);
+    await older('/sessions/reaper?scope=pool'); // any other view goes with the token as before
+    expect(peer.hits).toEqual(['foreign /sessions/reaper']);
   });
 
   it('the reads a machine makes by itself (who said it, quota, passkeys) are answered signed, also at an address the token may not go to', async () => {
