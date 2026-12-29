@@ -34334,7 +34334,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               const paTelegram = telegram;
               const { getProjectMetrics, otherMachines, startProjectMetrics } = await import('../server/projectMetricsWiring.js');
               const { foldProjectMomentum } = await import('../core/ProjectMomentumFold.js');
-              const { metricsProjects, readRegistryTopics } = await import('../server/workProjectsRoutes.js');
+              const { metricsProjects, readRegistryTopics, readListMomentum } = await import('../server/workProjectsRoutes.js');
               // The same projects the Work page lists as active: tracked ones and those that stand only in the registry.
               const withMetrics = () => metricsProjects(_cosLoop?.projectsOverview() ?? null, () => readRegistryTopics({
                 tracker: initiativeTracker, topicName: (id) => paTelegram?.getTopicName(id) ?? null, chiefOfStaffTopicId: _cosTopicId(),
@@ -34409,7 +34409,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 machineName: () => _listPoolMachines?.().find((m) => m.machineId === meshSelfId)?.nickname || os.hostname(),
                 elsewhere: otherMachines({ config, resolvePeerUrls: () => _resolvePeerUrls?.() ?? [], recordRopeResult: (...args) => _recordRopeResult?.(...args) }),
                 projects: () => withMetrics() ?? [],
-                milestones: (ck) => (_metricsMomentum ? foldProjectMomentum(ck, _metricsMomentum().entries).nodes : []),
+                milestones: (ck) => (_metricsMomentum ? foldProjectMomentum(ck, readListMomentum(_metricsMomentum).entries).nodes : []),
                 onReading: (ck) => { _projectAppsRuntime?.invalidateWork(); void _projectAppsRuntime?.ensureMetricsPin(ck); },
               });
               void _projectAppsRuntime.process();

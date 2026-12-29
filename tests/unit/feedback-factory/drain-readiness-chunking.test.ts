@@ -121,6 +121,21 @@ describe('readiness review in chunks (live latency shape)', () => {
     expect(Math.min(...back.map((row) => row.next_review_at))).toBeGreaterThan(h.now() + 23 * 3_600_000);
   });
 
+  it('a run in which nobody has agreed is an empty run, not a failure; a group without its source still is one', async () => {
+    const none = setup({ clusters: 3, notAgreed: () => true });
+    const result = await none.service.tick();
+    expect(none.calls).toEqual([]);
+    expect(result).toMatchObject({ result: 'no-op', note: 'no-agreed-report' });
+    expect(result.reason).toBeUndefined();
+    expect(none.runRow(result.runId)).toEqual({ state: 'no-op', reason: 'no-agreed-report' });
+
+    for (const clusters of [0, 3]) {
+      const gone = setup({ clusters, notAgreed: () => true });
+      gone.store.ensureReadiness('cluster-gone', gone.now());
+      expect(await gone.service.tick()).toMatchObject({ result: 'degraded', reason: 'readiness-source-missing' });
+    }
+  });
+
   it('the old single 50-candidate call times out; chunks of 10 decide inside the 90 s tick', async () => {
     const single = setup({ chunkSize: 50 });
     expect(await single.service.tick()).toMatchObject({ result: 'degraded', reason: 'readiness-authority-failed', reviewed: 0 });
