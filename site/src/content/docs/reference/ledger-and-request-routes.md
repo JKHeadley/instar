@@ -76,3 +76,25 @@ to start.
 - `GET /framework-issues/observability` shows how issues spread across buckets, plus the counts of suspected leaks, probable loops and lessons extracted into the playbook.
 - `POST /framework-issues/observe` records an issue found during engineering work. Required: `framework`, `bucket`, `title`, `dedupKey`. Optional: `severity`, `signature`, `evidence`, `observedVersion`, `bucketPrimary`, `relatedSpec`, and `status` (with `fixedInVersion`, or `wontFixReason` for `wont-fix`) to backfill an issue that is already closed. A repeat with the same `framework` and `dedupKey` is recorded against the existing issue instead of opening a new one.
 - `POST /framework-issues/:id/promote` moves an issue's playbook status. Body: `status` (`none`, `candidate`, `extracted`, `superseded`) and `promotedBy`. Promoting to `extracted` needs an attester other than Echo: the agent that proposed a lesson cannot promote it itself.
+
+## Answering one message
+
+`POST /mobile/chat/app/:key/reply` sends a message that answers one earlier message of the same app conversation. It takes the
+signed body of an ordinary send plus `replyTo: { "eventId": "…" }`.
+
+- A conversation in the list offers it with `messageActions: { "reply": true }`. The offer is missing while a machine of the agent
+  that is online has an older version. A send then answers `503`; the text is not sent as an ordinary message.
+- `replyTo.range: { "start": 6, "length": 4 }` answers only a part of it: a place in its text, counted in UTF-16 units. It is offered
+  with `messageActions.replyPart: true`, under the same condition. The server cuts the words from its own copy. A place that does not
+  fit the text quotes the whole message; `reply.range` is present only when a part is shown.
+- `409 reply-source-unavailable`: the answered message is gone or this person may not read it. Both look the same, and nothing is sent.
+- `400 invalid-reply-reference`: the reference is missing or malformed, or `replyTo` came with an ordinary send.
+- A repeat with the same `requestId` is sent once. The same `requestId` with another reference is refused.
+- History, sync and list reads return `reply`: `{ state: "available", eventId, messageId, at, preview, senderName }`, or
+  `{ state: "unavailable" }`. It is checked again for each reader. `verified: false` marks a link that no valid signature
+  proves on this machine: a credential was removed from the text, or only another machine holds the message. The page says so beside
+  the quote, and the session's line says it too.
+- `GET /mobile/chat/app/:key/reply-previews?eventId=…` returns the current previews of up to 50 messages.
+
+The session reads the answered message, at most 300 characters of it, as one line of history in front of the new words. An exact stop
+word sent as an answer is a plain stop.
