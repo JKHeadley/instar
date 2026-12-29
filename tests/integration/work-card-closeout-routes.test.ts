@@ -18,6 +18,7 @@ import { MobilePairingService, deviceAuthenticator, devicePersonOf, deviceMayUse
 import { mountMobilePermissionsRoutes, permissionPresenceMessage, type MobilePermissionsDeps } from '../../src/server/mobilePermissionsRoutes.js';
 import { createMandatePinCheck } from '../../src/server/mandatePin.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps, type ResolvedCaller } from '../../src/server/workBoardRoutes.js';
+import { answerWorkCardTap, workCardButtons, TAP_TEXT } from '../../src/server/workCardTelegramTap.js';
 import { WorkBoardService, resolveWorkBoardSettings } from '../../src/core/WorkBoardService.js';
 import { workCardRecordStoreSchema, tapActionLine, sha256Hex, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
@@ -105,7 +106,12 @@ function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | n
     markApproverForTest(pairing, created.device.id, presence.publicKey);
     return { dev, presence, id: created.device.id };
   };
-  return { app, svc, pair, lines, removed, sessions, shared, dir };
+  /** The owner's tap on a button under a Telegram message, through the same action route as the phone and the console. */
+  const telegramTap = (data: string) => answerWorkCardTap({
+    svc: () => svc, ownerPersonKey: () => 'justin', ownerTelegramId: () => 555001, ownChat: () => true, phoneOnly: () => false,
+    apply: (s, id, body, person) => performOwnerTap(routeDeps, s, id, body, person),
+  }, { data, fromUserId: 555001, fromIsBot: false, chatId: -1001234567890, topicId: 42, verified: true });
+  return { app, svc, pair, lines, removed, sessions, shared, dir, journal, telegramTap };
 }
 
 type Phone = { dev: ReturnType<typeof makeDevice>; presence: ReturnType<typeof makeDevice>; id: string };
@@ -143,10 +149,51 @@ describe('closing a card from the owner\'s phone (Face ID)', () => {
     expect(r.body.card).toMatchObject({ lane: 'done', turn: 'nobody', closeout: { as: 'done', note: 'Booked the Hall', by: { proof: 'phone' } } });
     expect(c.lines).toContain('Work board: Justin closed this as done: "Booked the Hall" · ' + c.svc.view(card.id)!.card.closeout!.at);
   });
-  it('a missing note is refused before a challenge is issued, so no Face ID is spent', async () => {
+  it('Done without its note is refused before a challenge is issued, so no Face ID is spent', async () => {
     const c = setup(); const owner = c.pair(); const card = agentCard(c.svc);
-    const ch = await send(c.app, owner, 'POST', '/mobile/permissions/challenge', { action: 'work-card-tap', target: card.id, tapAction: 'archive', closeAs: 'not-important' });
-    expect(ch.status).toBe(400); expect(ch.body.error).toBe('reason-required');
+    const ch = await send(c.app, owner, 'POST', '/mobile/permissions/challenge', { action: 'work-card-tap', target: card.id, tapAction: 'archive', closeAs: 'done' });
+    expect(ch.status).toBe(400); expect(ch.body.error).toBe('note-required');
+  });
+  it('a waiting card is declined without a reason and with one; Face ID covers exactly what was sent', async () => {
+    const c = setup(); const owner = c.pair();
+    for (const [sent, kept] of [[{}, 'No reason given.'], [{ note: 'Too early' }, 'Too early']] as const) {
+      const card = agentCard(c.svc);
+      const r = await tapFlow(c, owner, card.id, { action: 'archive', closeAs: 'not-important', ...sent });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.card).toMatchObject({ lane: 'archived', closeout: { as: 'not-important', note: kept, by: { proof: 'phone' } } });
+    }
+  });
+  it('a reason that was not signed is refused, and a card that no longer waits still needs one', async () => {
+    const c = setup(); const owner = c.pair(); const card = agentCard(c.svc);
+    const unsigned = await tapFlow(c, owner, card.id, { action: 'archive', closeAs: 'not-important', note: 'added later' }, { action: 'archive', closeAs: 'not-important' });
+    expect(unsigned.status).toBe(401); expect(c.svc.view(card.id)!.card.archives).toEqual([]);
+    expect(c.svc.tap({ kind: 'person', personKey: 'justin', proof: 'pin', isOwner: true }, card.id, { action: 'approve', materialHash: card.materialHash, titleHash: card.titleHash }).ok).toBe(true);
+    const late = await tapFlow(c, owner, card.id, { action: 'archive', closeAs: 'not-important' });
+    expect(late.status).toBe(400); expect(late.body.error).toBe('reason-required');
+    expect(c.svc.view(card.id)!.card.archives).toEqual([]);
+  });
+  it('declined in Telegram, then closed on the phone with a fresh Face ID and a reason: the first close stands', async () => {
+    const c = setup(); const owner = c.pair(); const card = agentCard(c.svc, { act: 'work' });
+    const decline = workCardButtons(c.svc.view(card.id), false, 42)[2];
+    expect(decline?.text).toBe('Decline');
+    expect((await c.telegramTap(decline.data)).row?.data).toBe('wb:x');
+    const entries = c.journal.length; const said = c.lines.length; const first = c.svc.view(card.id)!.card.closeout;
+    const r = await tapFlow(c, owner, card.id, { action: 'archive', closeAs: 'not-important', note: 'Too early' });
+    expect(r.status, JSON.stringify(r.body)).toBe(409); expect(r.body.error).toBe('already-decided');
+    expect(c.journal).toHaveLength(entries); expect(c.lines).toHaveLength(said);
+    expect(c.svc.view(card.id)!.card.closeout).toEqual(first);
+    expect(first).toMatchObject({ note: 'No reason given.', by: { proof: 'telegram' } });
+  });
+  it('closed on the phone with a reason, then declined in Telegram: the reason stays', async () => {
+    const c = setup(); const owner = c.pair(); const card = agentCard(c.svc, { act: 'work' });
+    const decline = workCardButtons(c.svc.view(card.id), false, 42)[2];
+    expect(decline?.text).toBe('Decline');
+    const r = await tapFlow(c, owner, card.id, { action: 'archive', closeAs: 'not-important', note: 'Too early' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const entries = c.journal.length; const said = c.lines.length;
+    expect(await c.telegramTap(decline.data)).toEqual({ text: TAP_TEXT.settled, row: null });
+    expect(c.journal).toHaveLength(entries); expect(c.lines).toHaveLength(said);
+    expect(c.svc.view(card.id)!.card.closeout).toMatchObject({ note: 'Too early', by: { proof: 'presence' } });
   });
   it('a signature over a different note is refused, and the card stays open', async () => {
     const c = setup(); const owner = c.pair(); const card = agentCard(c.svc);
@@ -161,8 +208,10 @@ describe('closing from the console, and the agent\'s lessons', () => {
     const c = setup(); const card = agentCard(c.svc);
     const agentTry = await request(c.app).post(`/work-board/cards/${card.id}/tap`).set(bearer()).send({ action: 'archive', closeAs: 'not-important', note: 'x' });
     expect(agentTry.status).toBe(403); expect(agentTry.body.error).toBe('person-required');
-    const noReason = await request(c.app).post(`/work-board/cards/${card.id}/tap`).set(bearer()).send({ action: 'archive', closeAs: 'not-important', note: '', pin: PIN });
-    expect(noReason.status).toBe(400); expect(noReason.body.error).toBe('reason-required');
+    const other = agentCard(c.svc, { title: 'Pick a caterer' });
+    const noReason = await request(c.app).post(`/work-board/cards/${other.id}/tap`).set(bearer()).send({ action: 'archive', closeAs: 'not-important', note: '', pin: PIN });
+    expect(noReason.status, JSON.stringify(noReason.body)).toBe(200); expect(noReason.body.card.closeout.note).toBe('No reason given.');
+    expect((await request(c.app).post(`/work-board/cards/${other.id}/tap`).set(bearer()).send({ action: 'unarchive', names: noReason.body.card.closeout.tapId, titleHash: other.titleHash, pin: PIN })).status).toBe(200);
     const ok = await request(c.app).post(`/work-board/cards/${card.id}/tap`).set(bearer()).send({ action: 'archive', closeAs: 'not-important', note: 'We never use that venue', pin: PIN });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body.card).toMatchObject({ lane: 'archived', closeout: { as: 'not-important', note: 'We never use that venue' } });

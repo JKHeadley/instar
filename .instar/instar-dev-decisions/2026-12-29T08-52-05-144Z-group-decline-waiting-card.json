@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-29T08:52:05.144Z",
+  "slug": "group-decline-waiting-card",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 83,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/work-model.js",
+      "src/core/WorkBoardService.ts",
+      "src/core/workBoardViews.ts",
+      "src/data/awareness/work-card-closeout.md",
+      "src/server/mobilePermissionsRoutes.ts",
+      "src/server/workCardTelegramTap.ts"
+    ],
+    "addedLines": 54,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f0bbe1d22878a2fbc918e92760afa0aaaee36b8990f09d32bdef269576be7ebd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer, start or repeat is added; one more button ends in the close that exists."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more button that ends in the close the Work Board already has, with the same checks of person, chat and card. The phone rule lets a close as not important come without a reason, and the board decides. No new route, setting or stored field, and a revert removes the button.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T08-51-38-772Z-group-decline-waiting-card-9d5bfecf.json",
+      "hash": "fa13715e26b84e62f222322f632279e15280ac52",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-decline-waiting-card.md",
+      "hash": "166fee04934a4c3faf6d8dd3861027431d556864",
+      "stagedHash": "166fee04934a4c3faf6d8dd3861027431d556864"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 297
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 544
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 143
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 89
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 232
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 171
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 348
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 155
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 161
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 3176
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1818
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 15,
+        "deleted": 8,
+        "baseBlob": "aec677e1f688b97b593e7bf3d98fc6c23fbb8064",
+        "stagedBlob": "ab59b995b9674b5c20382a3815c359e84151642f"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 14,
+        "deleted": 5,
+        "baseBlob": "8773d2dd3e96f4d62c52eebea52f8e8f5f3c294f",
+        "stagedBlob": "f6c3d69b37d66c586d75a566569f997fc43525ef"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "ebf51cf06f096064f0e432e56deae0aec55d9f8b",
+        "stagedBlob": "0cb9f181921012fade5248e240e1d3a0a5cbe2dd"
+      },
+      {
+        "path": "src/data/awareness/work-card-closeout.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ae9f26f15690c05e2e1191f5cf34ba6f68d9af87",
+        "stagedBlob": "4c1395c824ffeca94311629bf5357dc5ff369eee"
+      },
+      {
+        "path": "src/server/mobilePermissionsRoutes.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "e18595bdcad76b46a80a64fef4d48f2f4268ae4c",
+        "stagedBlob": "89ffac438ebe4df25227ee58dae86956153aea5b"
+      },
+      {
+        "path": "src/server/workCardTelegramTap.ts",
+        "added": 14,
+        "deleted": 9,
+        "baseBlob": "9c5994916254cc1186973ddcacf2735f64f3b6e0",
+        "stagedBlob": "67e18193a8cccbb8cd3f7f4a4b26a552d604d36c"
+      }
+    ]
+  }
+}

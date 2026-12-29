@@ -5,7 +5,7 @@
  */
 
 import type { WorkBoardService, CardView } from './WorkBoardService.js';
-import { plainParkReason, isServerOwnedCard } from './WorkBoardService.js';
+import { plainParkReason, isServerOwnedCard, NO_REASON } from './WorkBoardService.js';
 import type { Lane } from './WorkCardStore.js';
 import { sha256Hex, isAgentInternalCard } from './WorkCardStore.js';
 import { waitEpisodeId } from './ChiefOfStaffWaitCards.js';
@@ -38,7 +38,7 @@ export function needLine(v: CardView, opts: { phoneOnly?: boolean; appStopped?: 
     case 'unknown': return 'Part of this card could not be read';
     case 'archived':
       if (c.closeout?.as === 'done') return `Done: ${c.closeout.note}`;
-      if (c.closeout?.as === 'not-important') return `Not important: ${c.closeout.note}`;
+      if (c.closeout?.as === 'not-important') return c.closeout.note === NO_REASON ? 'Declined. No reason was given.' : `Not important: ${c.closeout.note}`;
       return 'Archived';
     case 'held': return isAgentInternalCard(c) ? 'Agent work is on hold' : 'On hold. Release it when the agent may carry on';
     case 'needs-approval': return isAgentInternalCard(c) ? (c.withdrawn ? 'Agent work is stopped after approval was withdrawn.' : 'Agent work is stopped under the current board policy.') : c.withdrawn ? 'Approval withdrawn. Approve again to let the agent start' : 'Needs your approval before the agent starts';

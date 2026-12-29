@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-decline-waiting-card",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T08:51:38.772Z",
+  "artifactPath": "upgrades/side-effects/group-decline-waiting-card.md",
+  "artifactSha256": "1efb0027e9c4dd0aebe953db85def7df0c266d197ff6f9b28db56d0352ae1d0a",
+  "coveredFiles": [
+    "dashboard/console/work-model.js",
+    "src/core/WorkBoardService.ts",
+    "src/core/workBoardViews.ts",
+    "src/data/awareness/work-card-closeout.md",
+    "src/server/mobilePermissionsRoutes.ts",
+    "src/server/workCardTelegramTap.ts",
+    "tests/e2e/work-card-closeout-alive.test.ts",
+    "tests/integration/work-card-closeout-routes.test.ts",
+    "tests/integration/work-card-named-tasks-routes.test.ts",
+    "tests/integration/work-card-telegram-tap-routes.test.ts",
+    "tests/unit/console-work-ask-kind.test.ts",
+    "tests/unit/console-work-brief.test.ts",
+    "tests/unit/console-work-closeout.test.ts",
+    "tests/unit/work-card-closeout.test.ts",
+    "tests/unit/work-card-telegram-tap.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more button that ends in the close the Work Board already has, with the same checks of person, chat and card. The phone rule lets a close as not important come without a reason, and the board decides. No new route, setting or stored field, and a revert removes the button.",
+  "eli16Path": "upgrades/side-effects/decline-waiting-card.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-decline-waiting-card.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f0bbe1d22878a2fbc918e92760afa0aaaee36b8990f09d32bdef269576be7ebd",
+    "excludedPaths": [],
+    "withheldPathCount": 25,
+    "checkedAt": "2026-12-29T08:51:40.299Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer, start or repeat is added; one more button ends in the close that exists."
+  }
+}

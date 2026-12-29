@@ -117,10 +117,15 @@ describe('Work Board slice 3 E2E (feature is alive)', () => {
       expect(a.body.card).toMatchObject({ turn: 'you', started: false, conversation: { kind: 'app', key: a.body.conversationKey } });
       expect(a.body.lessons).toEqual([]);
 
-      // The agent's token cannot close it; the PIN can, and only with a reason.
+      // The agent's token cannot close it; the PIN can. Done needs its note; a waiting card is declined without a reason.
       expect((await request(app).post(`/work-board/cards/${first}/tap`).set(auth()).send({ action: 'archive', closeAs: 'not-important', note: 'no' })).status).toBe(403);
-      const noReason = await request(app).post(`/work-board/cards/${first}/tap`).set(auth()).send({ action: 'archive', closeAs: 'not-important', pin: PIN });
-      expect(noReason.status).toBe(400); expect(noReason.body.error).toBe('reason-required');
+      const noNote = await request(app).post(`/work-board/cards/${first}/tap`).set(auth()).send({ action: 'archive', closeAs: 'done', pin: PIN });
+      expect(noNote.status).toBe(400); expect(noNote.body.error).toBe('note-required');
+      const declined = await request(app).post(`/work-board/cards/${first}/tap`).set(auth()).send({ action: 'archive', closeAs: 'not-important', pin: PIN });
+      expect(declined.status, JSON.stringify(declined.body)).toBe(200);
+      expect(declined.body.card).toMatchObject({ lane: 'archived', closeout: { as: 'not-important', note: 'No reason given.' } });
+      const reopened = await request(app).post(`/work-board/cards/${first}/tap`).set(auth()).send({ action: 'unarchive', names: declined.body.card.closeout.tapId, titleHash: declined.body.card.titleHash, pin: PIN });
+      expect(reopened.status, JSON.stringify(reopened.body)).toBe(200);
       const closed = await request(app).post(`/work-board/cards/${first}/tap`).set(auth()).send({ action: 'archive', closeAs: 'not-important', note: 'We already chose last week', pin: PIN });
       expect(closed.status, JSON.stringify(closed.body)).toBe(200);
       expect(closed.body.card).toMatchObject({ lane: 'archived', turn: 'nobody', closeout: { as: 'not-important', note: 'We already chose last week' } });

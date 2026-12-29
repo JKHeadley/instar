@@ -1,5 +1,5 @@
 /**
- * Approve and Hold under a Telegram message that links one work card (the owner's decision of 2 December 2026:
+ * Approve, Hold and Decline under a Telegram message that links one work card (the owner's decision of 2 December 2026:
  * approving everyday work costs one tap on any surface, Telegram included).
  *
  * Nothing here is a new kind of approval. A tap ends in the Work Board's own `performOwnerTap`, as the app's and the
@@ -17,7 +17,7 @@ import { classifyAskLinks } from '../core/messageLinks.js';
 
 /** `wb:a:<card id>:<38 hex>` is 63 bytes: as much of the digest as Telegram's 64 bytes of callback_data can hold. */
 const HASH_CHARS = 38;
-const TAP_RE = /^wb:([ah]):(wc_[0-9a-f]{16}):([0-9a-f]{38})$/;
+const TAP_RE = /^wb:([ahd]):(wc_[0-9a-f]{16}):([0-9a-f]{38})$/;
 export const WORK_CARD_TAP_PREFIX = 'wb:';
 /** The label a settled message keeps. It carries no card, so tapping it can change nothing. */
 const INERT = 'wb:x';
@@ -30,11 +30,12 @@ function tapDigest(v: CardView, topicId: number): string {
   return sha256Hex(canonicalJson([v.card.materialHash, v.card.lastMaterialIdx, v.card.taps.map((t) => t.id), topicId])).slice(0, HASH_CHARS);
 }
 
-export type WorkCardTap = { action: 'approve' | 'hold'; cardId: string; hash: string };
+const TAP_ACTION = { a: 'approve', h: 'hold', d: 'decline' } as const;
+export type WorkCardTap = { action: typeof TAP_ACTION[keyof typeof TAP_ACTION]; cardId: string; hash: string };
 
 export function parseWorkCardTap(data: unknown): WorkCardTap | null {
   const m = typeof data === 'string' ? TAP_RE.exec(data) : null;
-  return m ? { action: m[1] === 'a' ? 'approve' : 'hold', cardId: m[2], hash: m[3] } : null;
+  return m ? { action: TAP_ACTION[m[1] as keyof typeof TAP_ACTION], cardId: m[2], hash: m[3] } : null;
 }
 
 /**
@@ -59,11 +60,11 @@ const titleStandsAsWritten = (v: CardView): boolean => { const own = v.card.titl
 
 const waits = (v: CardView): boolean => v.status === 'needs-approval' || v.status === 'not-started';
 
-/** The two buttons for a message that links this card, or none. */
+/** The three buttons for a message that links this card, or none. */
 export function workCardButtons(v: CardView | null, phoneOnly: boolean, topicId: number): Array<{ text: string; data: string }> {
   if (!v || !isEverydayCard(v, phoneOnly) || !waits(v) || !titleStandsAsWritten(v) || !/^[0-9a-f]{64}$/.test(v.card.materialHash)) return [];
   const tail = `${v.card.cardId}:${tapDigest(v, topicId)}`;
-  return [{ text: 'Approve', data: `wb:a:${tail}` }, { text: 'Hold', data: `wb:h:${tail}` }];
+  return [{ text: 'Approve', data: `wb:a:${tail}` }, { text: 'Hold', data: `wb:h:${tail}` }, { text: 'Decline', data: `wb:d:${tail}` }];
 }
 
 const ACT_WORDS: Partial<Record<OwnerAct, string>> = { work: 'everyday work', plan: 'a plan', merge: 'a merge', restart: 'a restart', pairing: 'a pairing' };
@@ -71,7 +72,7 @@ const ACT_WORDS: Partial<Record<OwnerAct, string>> = { work: 'everyday work', pl
 /** The server's own line above the buttons, so the message always says which card they decide, whatever the agent wrote. */
 export function workCardButtonLine(v: CardView): string {
   const title = shownTitle(v.card.title);
-  return `\n\nApprove and Hold are for the card “${title}” (${ACT_WORDS[v.card.act as OwnerAct] ?? 'work'}).`;
+  return `\n\nApprove, Hold and Decline are for the card “${title}” (${ACT_WORDS[v.card.act as OwnerAct] ?? 'work'}).`;
 }
 
 /** One yes for several named tasks: the message links 2 to 10 cards and stays in one Telegram part, links and list together. */
@@ -175,6 +176,7 @@ export const TAP_TEXT = {
   failed: 'That could not be saved, so nothing changed. Tap again in a minute.',
   didApprove: 'Approved. The work can start.',
   didHold: 'On hold. Nothing starts until you release it.',
+  didDecline: 'Declined. Nothing starts. If you like, reply to this message and say why.',
   listChanged: 'One of these tasks has changed or was already decided since this message, so nothing was approved. Open each one with its link above.',
   listDecided: 'These tasks are already decided, so nothing changed. Open them to change that.',
   listUnreadable: 'This message could not be read, so nothing was approved. Open each task with its link above.',
@@ -197,7 +199,7 @@ export function judgeWorkCardTap(tap: WorkCardTap, v: CardView | null, phoneOnly
   if (!waits(v)) return no(TAP_TEXT.decided);
   if (!isEverydayCard(v, phoneOnly)) return no(TAP_TEXT.inApp);
   if (tapDigest(v, topicId) !== tap.hash) return no(TAP_TEXT.changed);
-  // Also for a button sent before this rule: its line may have shown other words. Hold only stops work and stays.
+  // Also for a button sent before this rule: its line may have shown other words. Hold and Decline only stop work and stay.
   if (tap.action === 'approve' && !titleStandsAsWritten(v)) return no(TAP_TEXT.inApp);
   return { ok: true };
 }
@@ -238,9 +240,12 @@ export async function answerWorkCardTap(d: WorkCardTapDeps, t: { data: string; f
   const verdict = judgeWorkCardTap(tap, view, d.phoneOnly(tap.cardId), t.topicId);
   if (!verdict.ok || !view) return refuse('judged', verdict.ok ? TAP_TEXT.gone : verdict.text, null);
   // Read, judged and written in one go: nothing waits between the view above and the board's own write.
-  const r = await d.apply(svc, tap.cardId, { action: tap.action, materialHash: view.card.materialHash, titleHash: sha256Hex(view.card.title) },
+  // A decline is the board's own close. What the owner writes afterwards is an ordinary message: only the tap declines.
+  const act = tap.action === 'decline' ? { action: 'archive', closeAs: 'not-important' } : { action: tap.action };
+  const r = await d.apply(svc, tap.cardId, { ...act, materialHash: view.card.materialHash, titleHash: sha256Hex(view.card.title) },
     { kind: 'person', personKey, proof: 'telegram', isOwner: true });
   if (r.status !== 200) return refuse(`apply-${r.status}`, r.status === 409 ? TAP_TEXT.changed : TAP_TEXT.failed);
   d.log?.('work-card-tap-taken', { action: tap.action, cardId: tap.cardId });
+  if (tap.action === 'decline') return { text: TAP_TEXT.didDecline, row: { text: '✓ Declined · reply to say why', data: INERT } };
   return tap.action === 'approve' ? { text: TAP_TEXT.didApprove, row: { text: '✓ Approved', data: INERT } } : { text: TAP_TEXT.didHold, row: { text: '⏸ On hold', data: INERT } };
 }

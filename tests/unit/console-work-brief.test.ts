@@ -397,7 +397,7 @@ describe('the page', () => {
       expect(answers.previousElementSibling.textContent).toBe(question);
       expect(answers.previousElementSibling.previousElementSibling.textContent).toContain('Approve');
       expect(answers.textContent).toBe(options.length ? 'LinenGloss' : 'Send answer');
-      expect(answers.nextElementSibling.textContent).toContain('Not important');
+      expect(answers.nextElementSibling.textContent).toContain('Decline');
     }
     const { main } = await render({ ...printCard(), question: null });
     expect(main.querySelector('.work-open-answer')).toBeNull();
