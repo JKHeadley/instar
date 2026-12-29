@@ -78,10 +78,17 @@ describe('autonomous SKILL.md task-list format', () => {
     const hook = path.join(dir, '.claude/skills/autonomous/hooks/autonomous-stop-hook.sh');
     fs.mkdirSync(path.dirname(hook), { recursive: true });
     fs.writeFileSync(hook, before('.claude/skills/autonomous/hooks/autonomous-stop-hook.sh'));
-    expect(run(dir).errors).toEqual([]);
+    // An update runs both steps; the second one brings the exact sentences that changed later.
+    const update = () => {
+      const result = run(dir);
+      const migrator = new PostUpdateMigrator({ projectDir: dir, stateDir: path.join(dir, '.instar'), port: 4040, hasTelegram: false, projectName: 'test' });
+      (migrator as unknown as { migrateApprovalWhereRequired(r: Result): void }).migrateApprovalWhereRequired(result);
+      return result;
+    };
+    expect(update().errors).toEqual([]);
     expect(fs.readFileSync(hook, 'utf8')).toBe(fs.readFileSync(path.resolve('.claude/skills/autonomous/hooks/autonomous-stop-hook.sh'), 'utf8'));
     expect(fs.readFileSync(dst, 'utf8')).toBe(`${bundled}\nMy own made-up paragraph.\n`);
-    expect(run(dir).upgraded).toEqual([]);
+    expect(update().upgraded).toEqual([]);
   });
 
   it('leaves a customized skill untouched', () => {

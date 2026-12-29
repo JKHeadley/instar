@@ -35,7 +35,7 @@ LEVEL_UP="false"
 TASKS=""
 COMPLETION_PROMISE=""
 COMPLETION_CONDITION=""   # verifiable end-state; an independent judge decides "done" (mirrors /goal). Preferred over the self-declared promise.
-REPORT_INTERVAL="30m"
+REPORT_INTERVAL="90m"
 VERIFICATION_COMMAND=""   # opt-in real check (ACT-152): the stop-hook RUNS this on a met:true verdict and gates the exit on exit-0.
 VERIFICATION_CWD=""       # directory the verification command runs in (resolves verification_cwd → work_dir → agent home).
 DECLARED_DELIVERABLES=""  # SCOPE_ACCRETION: comma-separated repo-relative paths the run is EXPECTED to
@@ -338,7 +338,7 @@ You are in AUTONOMOUS MODE. The stop hook will prevent you from exiting until:
 - Do NOT declare victory early — check EVERY task
 - When you think you're done, re-read the task list and verify each item
 - If time remains after completing tasks, look for related improvements
-- Send progress reports every $REPORT_INTERVAL to topic $REPORT_TOPIC
+- Every $REPORT_INTERVAL by day, tell topic $REPORT_TOPIC in two or three plain sentences what is different now and what comes next. At night only what is urgent, unless the person named an interval, asked for night reports or wrote in the last two hours
 
 ### Emergency Stop
 The user can always stop you via:

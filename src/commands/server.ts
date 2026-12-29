@@ -1432,6 +1432,7 @@ const _orchestratorSpawnInFlight = new Set<string>();
  *  a topic's brief on any spawn the orchestrator did not start, so an old
  *  task never reaches a later session that reuses the same tmux name. */
 let _topicSpawnBriefsRef: TopicSpawnBriefStore | null = null;
+let _runReview: ((topic: string, fromPerson: boolean) => Promise<{ text: string; accepted(): void }>) | undefined;
 /** §5.3 "possibly stale" read disclosure — once per (topic, process). */
 const _pendingPullStaleDisclosed = new Set<string>();
 /** Default framework for sessions when no per-topic override is set. */
@@ -2198,6 +2199,17 @@ export async function spawnSessionForTopic(
     }
   }
 
+  const review = !silentStart && bootstrapMessage !== undefined && _runReview
+    ? await _runReview(String(topicId), hasLatestMessage && !firstLabel && !internalNoticeBlock && !carriedBriefBlock)
+      .catch(err => {
+        // @silent-fallback-ok — keep the run record for the next start and let the person's message through.
+        console.warn('[run-end] review lookup failed', (err as Error)?.name);
+        return undefined;
+      })
+    : undefined;
+  if (review?.text) bootstrapMessage = '--- Private context from this conversation, not a message from the person ---\n'
+    + review.text + '\n--- End private context ---\n' + bootstrapMessage;
+
   // Large bootstrap messages (e.g. CONTINUATION context with full thread history)
   // can exceed tmux send-keys limits. Write to a temp file and inject a reference,
   // same pattern as injectTelegramMessage's FILE_THRESHOLD.
@@ -2329,8 +2341,9 @@ export async function spawnSessionForTopic(
     // R2.8/L13: per-spawn cwd from the resume-queue entry. Unset = projectDir.
     ...(spawnOpts?.avoidAccountId ? { avoidAccountId: spawnOpts.avoidAccountId } : {}),
     ...(spawnOpts?.cwd ? { cwd: spawnOpts.cwd } : {}),
-    ...(spawnOpts?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
+    ...(review?.text || spawnOpts?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
     ...(spawnOpts?.answerTap ? { answerTap: true } : {}),
+    ...(review?.text ? { onBootstrapHandoff: review.accepted } : {}),
   });
 
   // Clear the resume entry after successful spawn to prevent stale reuse
@@ -23437,6 +23450,12 @@ export async function startServer(options: StartOptions): Promise<void> {
         return r.phase === 'delivered' || r.phase === 'read';
       },
     });
+    const { AutonomousRunStore: ReviewStore } = await import('../core/AutonomousRunStore.js');
+    const reviews = new ReviewStore(config.stateDir);
+    _runReview = (topic, fromPerson) => reviews.reviewForStart(topic, async id => {
+      const delivery = (await messageRouter.getMessage(id))?.delivery;
+      return delivery && { phase: delivery.phase, at: delivery.transitions.find(t => t.to === 'delivered')?.at };
+    }, fromPerson);
 
     // Pick up any messages received via git-sync while offline (Phase 4: cross-machine)
     const localMachineId = coordinator.identity?.machineId;

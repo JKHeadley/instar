@@ -20,7 +20,7 @@ import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
 import { OWNER_WORD_NOTE_MAX } from '../core/ChiefOfStaffStore.js';
 import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
-import { openWorkNotice, parseTelegramInboundStatusNotice } from '../messaging/userNotices.js';
+import { parseTelegramInboundStatusNotice } from '../messaging/userNotices.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
 import { promotionMismatchReason, unavailableConsumerPromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
@@ -815,7 +815,7 @@ import type { TrustElevationTracker } from '../core/TrustElevationTracker.js';
 import type { AutonomousEvolution } from '../core/AutonomousEvolution.js';
 import type { AutonomyProfileLevel } from '../core/types.js';
 import {
-  listAutonomousJobs,
+  readAutonomousRunMarkers, listAutonomousJobs,
   canStartAutonomousJob,
   stopAutonomousTopic,
   stopAllAutonomousJobs,
@@ -5517,6 +5517,18 @@ export function createRoutes(ctx: RouteContext): Router {
   // routes) can reference it lexically; the gate/route logic lives with the
   // other /autonomous routes below.
   const autonomousRunStore = new AutonomousRunStore(ctx.config.stateDir);
+  async function reviewEndedRun(rec: import('../core/AutonomousRunStore.js').AutonomousRunRecord, goal: string, reason: string) {
+    const marker = /^-?[0-9]+$/.test(rec.topicId) ? readAutonomousRunMarkers(ctx.config.stateDir, rec.topicId) : null;
+    const stopped = (marker?.stopped && (marker.stoppedAtMs == null || marker.stoppedAtMs >= Date.parse(rec.startedAt)))
+      || /^(emergency-stop|stopped)/.test(rec.endReason ?? reason) || /^(emergency-stop|stopped)/.test(reason);
+    const session = !stopped && ctx.telegram?.getSessionForTopic?.(Number(rec.topicId));
+    const router = ctx.messageRouter;
+    const agent = ctx.config.projectName ?? 'self';
+    await autonomousRunStore.reviewEnd(rec, goal, session && router ? body => router.send(
+      router.forceLocalSender({ agent, session: 'server', machine: 'local' }),
+      { agent, session, machine: 'local' }, 'handoff', 'medium', 'Review the files from the ended task', body,
+    ) : undefined, stopped);
+  }
   const fileWriters = new FileWriterRecord(ctx.config.stateDir);
   const goalRealignmentLedger = new PriorityLedger({ stateDir: ctx.config.stateDir });
 
@@ -10673,6 +10685,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const reaped = autonomousRunStore.dailySweep();
       for (const rec of reaped) {
         logUnbuilt(rec, rec.lastUnbuilt ?? [], 'expired >24h ago (daily-sweep backstop)');
+        void reviewEndedRun(rec, '', 'expired').catch(err => console.warn('[run-end] sweep review unavailable', err.name));
       }
     } catch { /* @silent-fallback-ok — the backstop is best-effort; the next call retries */ }
   };
@@ -10982,18 +10995,12 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     let unbuiltEnumerated = 0;
-    let openWork = '';
     if (scopeAccretionEffective(rec)) {
       try {
         const comp = await computeAccretion(rec);
         if (comp.unbuilt.length > 0) {
           logUnbuilt(comp.rec, comp.unbuilt, `run-end: ${reason}`);
           unbuiltEnumerated = comp.unbuilt.length;
-          // The person hears once, without a list, that work is left; the stop hook says this in place of its own
-          // last line. Not after a stop by the person, nor beside a message that already names what the run needs.
-          if (rec.status !== 'ended' && !/^(emergency-stop|hard-blocker)/.test(reason)) {
-            openWork = openWorkNotice(comp.unbuilt.length, reason.startsWith('duration-expiry'));
-          }
         }
       } catch (err) {
         // The advisory sweep must never block the exit (R44) — record + proceed.
@@ -11001,13 +11008,17 @@ export function createRoutes(ctx: RouteContext): Router {
         scopeAccretionMetric('error', 'run-end-sweep');
       }
     }
-    autonomousRunStore.markTerminal(rec.topicId, rec.runId, 'ended', reason);
+    const ended = autonomousRunStore.markTerminal(rec.topicId, rec.runId, 'ended', reason);
+    if (ended) {
+      // bounded-input-reviewed: context only, never the condition used for judgment.
+      const goal = typeof body.goal === 'string' ? body.goal.slice(0, 4000) : '';
+      void reviewEndedRun(ended, goal, reason).catch(err => console.warn('[run-end] review unavailable', err.name));
+    }
     res.json({
       ok: true,
       runId: rec.runId,
       terminal: true,
       unbuiltEnumerated,
-      ...(openWork ? { openWorkNotice: openWork } : {}),
       realcheckAnnotation,
       ...(rawRealcheck !== undefined && !realcheckPayloadValid ? { realcheckPayloadInvalid: true } : {}),
     });
