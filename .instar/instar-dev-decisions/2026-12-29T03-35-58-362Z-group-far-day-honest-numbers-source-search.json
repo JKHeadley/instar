@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-29T03:35:58.362Z",
+  "slug": "group-far-day-honest-numbers-source-search",
+  "headCommit": "b6b3e8f258c625cbebe643722c4f5cc23902cc95",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 59,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/attribution/attributionRuntime.ts",
+      "src/core/attribution/peerFanout.ts",
+      "src/core/attribution/sourceLookup.ts",
+      "src/core/poolRouteGet.ts",
+      "src/monitoring/DegradationReporter.ts",
+      "src/orders/orderModel.ts",
+      "src/server/attributionRoutes.ts",
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/orderRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 44,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "304d367ff33518a5a49a9f238f26a0d63ecdf8efd9c7fff1509f54ddceac48d7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more line in an existing answer, two labels in an internal record, and new fields for one permitted question.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T03-35-34-754Z-group-far-day-honest-numbers-source-search-96f1a7c4.json",
+      "hash": "52111b5b56a96c24cc30d199cb4ff1f1218260ca",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-far-day-honest-numbers-source-search.md",
+      "hash": "29fe6adb256fd4ba92a961f427485cd0f22bfd6e",
+      "stagedHash": "29fe6adb256fd4ba92a961f427485cd0f22bfd6e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 50
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/attribution/attributionRuntime.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "62fce539e2a3d12cf3cde0f6cf7ba4f175008e74",
+        "stagedBlob": "666c3a795a0ca603581da17c168a9f035eb2b707"
+      },
+      {
+        "path": "src/core/attribution/peerFanout.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "e86740d560171362e476e6f3239821c6c372ef4a",
+        "stagedBlob": "4c2a2fbc4ee3eedafc2f69461053529ebeb20afa"
+      },
+      {
+        "path": "src/core/attribution/sourceLookup.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2a93b8135e3578880ddc752097b983ca37f447a5",
+        "stagedBlob": "9e69ca2073049d71576b79c90057e7c9a7af22ba"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "15e9d0e040e56c7da27a11375bee7e941d6cf0a1",
+        "stagedBlob": "6db84089210d95b51a426ac627bc4961900779f2"
+      },
+      {
+        "path": "src/monitoring/DegradationReporter.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "6ffdb845e12ebfb8f3d5280cb565d61b6a595e5e",
+        "stagedBlob": "1c66ddbbdb2bb06738db109bd28acb910b26b974"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "755746a32ba344b490f78cc2a472e946a502ff4b",
+        "stagedBlob": "91d6a858ab93231af4afd78181e5cd6c783985d7"
+      },
+      {
+        "path": "src/server/attributionRoutes.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "d4b37a82d8f92d2e851cb62f5dc3f1ab0a56f348",
+        "stagedBlob": "706a8bb36b48350677befaee49d68f0bf9660628"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "679580ef41ed72b0b7bc424bc6bff0d376cf7bad",
+        "stagedBlob": "c37d867d30d090d9681ca12095ee8644fd457db3"
+      },
+      {
+        "path": "src/server/orderRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "fb463742ed53e9bbcc168bf528017304e66c66c9",
+        "stagedBlob": "26b9c109c43efda24f1cc052d5666718ed683d56"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "1a3eb01f005d65d30b3aa0e51059aa529c47f08a",
+        "stagedBlob": "68902c42babbc59087446b1fca3a9f3ef412bbe8"
+      }
+    ]
+  }
+}

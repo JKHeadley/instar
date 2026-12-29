@@ -141,8 +141,7 @@ export function createAttributionRoutes(runtime: () => AttributionRuntime | null
       ...(typeof topicId === 'string' && /^-?\d+$/.test(topicId) ? { topicId: Number(topicId) } : {}),
     };
     if (scope === 'local') {
-      const raw = req.query.phrase;
-      const phrases = (Array.isArray(raw) ? raw : [raw]).filter((p): p is string => typeof p === 'string').slice(0, 5).map(p => p.slice(0, 200));
+      const phrases = [0, 1, 2, 3, 4].map((i) => req.query[`phrase${i}`]).filter((p): p is string => typeof p === 'string').map(p => p.slice(0, 200));
       res.json({ candidates: await live.findLocal({ person, claim, around, before, phrases, automatic: before === undefined && req.query.automatic === '1' }) });
       return;
     }

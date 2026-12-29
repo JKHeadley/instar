@@ -505,7 +505,9 @@ export class DegradationReporter {
       if (age > this.neverSilentEscalateMs &&
           (d.lastEscalatedAt === null || now - d.lastEscalatedAt > this.neverSilentEscalateMs)) {
         d.lastEscalatedAt = now;
-        featureEvidence.record('intelligence.degradationLadder.neverSilent', { kind: 'error', reason: 'persistent degradation escalated', context: { component: d.component, framework: d.framework, durationMs: age, retryAttempts: d.retryAttempts, notifyUser: this.notifyUser } });
+        // Notices off: nothing was to be sent, the record is the whole task. Notices on: the sender only
+        // queues, so whether the notice went out is not known here, and an unclear outcome is an error.
+        featureEvidence.record('intelligence.degradationLadder.neverSilent', { kind: this.notifyUser ? 'error' : 'held', reason: 'persistent degradation escalated', context: { component: d.component, framework: d.framework, durationMs: age, retryAttempts: d.retryAttempts, notifyUser: this.notifyUser } });
         this.escalatePersistentDegradation(d, age);
       }
     }

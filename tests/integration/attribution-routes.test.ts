@@ -16,6 +16,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createRoutes } from '../../src/server/routes.js';
 import { AttributionRuntime, type AttributionRuntimeDeps } from '../../src/core/attribution/attributionRuntime.js';
+import { poolRouteGetAllowed } from '../../src/core/poolRouteGet.js';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -38,7 +39,7 @@ afterEach(async () => {
 });
 
 describe('imported source suggestions', () => {
-  async function fixture(remote: boolean, later = false) {
+  async function fixture(remote: boolean, later = false, phrases?: string[]) {
     const agent = makeAgent();
     const host = remote ? makeAgent() : agent;
     for (const a of [host, agent]) fs.writeFileSync(path.join(a.stateDir, 'config.json'), JSON.stringify({ threadline: { ownerName: 'Mira' } }));
@@ -59,8 +60,13 @@ describe('imported source suggestions', () => {
       const peer = await serve(host, { attribution: runtimeFor(host, async () => '', extra) });
       extra.topicMemory = () => null;
       extra.peers = () => [{ machineId: 'mini', url: peer.url, kind: 'lan' }];
+      // Between real machines only a question on the list is let through. A new field that is missing there fails here.
+      extra.fetchImpl = (async (input: string, init?: RequestInit) => poolRouteGetAllowed(String(input).slice(peer.url.length))
+        ? fetch(input, init) : new Response('', { status: 403 })) as typeof fetch;
     }
-    const runtime = runtimeFor(agent, async () => claims([credit({ person: 'Mira', span: 'Mira said', markerIndex: 0 })]), extra);
+    const evaluate = async (prompt: string) => phrases && prompt.includes('{"phrases":') ? JSON.stringify({ phrases, date: null }) : claims([credit({ person: 'Mira', span: 'Mira said', markerIndex: 0 })]);
+    // Rewordings are asked for only where a subscription is signed in.
+    const runtime = runtimeFor(agent, evaluate, { ...extra, ...(phrases ? { intelligence: { evaluate, singleSubscription: true } } : {}) });
     return serve(agent, { attribution: runtime });
   }
 
@@ -86,6 +92,24 @@ describe('imported source suggestions', () => {
       const reply = await getJson(url + '/attribution/resolve?channel=telegram&conversation=7&message=' + id + '&date=2026-04-03');
       expect(reply.body.row).toBeUndefined();
     }
+  });
+
+  it('asks another machine with the rewordings too, in a question that machine accepts', async () => {
+    const long = Array.from({ length: 4 }, () => 'ü'.repeat(200));
+    const { url } = await fixture(true, false, ['seedlings in\nthe greenhouse', ...long]);
+    const result = await getJson(url + '/attribution/find?person=Mira&claim=' + encodeURIComponent('young plants\nunder glass' + ' zz'.repeat(200)));
+    expect(result.body.failed).toEqual([]);
+    expect(result.body.suggestions).toMatchObject([{ ref: { message: '11' } }]);
+  });
+
+  it('says that an empty answer proves nothing, and that a machine could not be asked', async () => {
+    const agent = makeAgent();
+    const extra: Partial<AttributionRuntimeDeps> = { peers: () => [{ machineId: 'mini', url: 'http://10.0.0.1', kind: 'lan' }],
+      fetchImpl: (async () => new Response('', { status: 503 })) as typeof fetch };
+    const { url } = await serve(agent, { attribution: runtimeFor(agent, async () => '', extra) });
+    const result = await getJson(url + '/attribution/find?person=Mira&claim=greenhouse');
+    expect(result.body).toMatchObject({ suggestions: [], failed: ['mini'] });
+    expect(result.body.warnings.at(-1)).toBe('Nothing found. That does not prove it was never said, and 1 other machine(s) could not be asked.');
   });
 
   it('keeps the imported warning across peer search and resolution', async () => {

@@ -142,6 +142,25 @@ describe('order routes', () => {
     expect(next.body).toMatchObject({ orders: [], more: false });
   });
 
+  it('a day more than 24 hours ahead gets one line when it is first given, never on a move, and nothing is refused', async () => {
+    const { app } = await boot({ enabled: true });
+    const give = (hours: number, retryId: string) => request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')
+      .send({ assignee: 'telegram:202', softDeadlineAt: later(hours), expectedResult: 'Water the made-up garden', kind: 'routine', retryId });
+    const near = await give(23, 'near');
+    const far = await give(25, 'far');
+    expect([near.status, far.status]).toEqual([201, 201]);
+    expect(near.body).not.toHaveProperty('farDay');
+    expect(far.body.farDay).toMatch(/more than 24 hours ahead/);
+    // The rest of the answer is the same for both, and the day stays as given.
+    expect(Object.keys(far.body).filter((k) => k !== 'farDay')).toEqual(Object.keys(near.body));
+    expect(far.body.dueAt).toBe(far.body.originalDueAt);
+    // A move names its reason already.
+    const moved = await request(app).post(`/orders/${near.body.orderId}/reschedule`).set(auth).set('X-Instar-Session', 'echo-assignee').send({ newTime: later(48), reason: 'The made-up seeds arrive then' });
+    expect(moved.status).toBe(200);
+    expect(moved.body).not.toHaveProperty('farDay');
+    expect((await request(app).get(`/orders/${far.body.orderId}`).set(auth)).body).not.toHaveProperty('farDay');
+  });
+
   it('compares recorded delivery to the original deadline after a move', async () => {
     const { app } = await boot({ enabled: true });
     const due = later(-2);
@@ -215,6 +234,18 @@ describe('order routes', () => {
     expect(named.slice(1)).toEqual([res.body.orderRecorded, due]);
     const done = await request(app).post(`/orders/${named[1]}/deliver`).set(auth).set('X-Instar-Session', 'echo-assignee').send({ evidence: 'made-up proof' });
     expect(done.body.state).toBe('delivered');
+  });
+
+  it('a letter that gives a day more than 24 hours ahead gets the line; one that made no order gets none', async () => {
+    const { app } = await boot({ enabled: true });
+    expect((await letter(app, 'A made-up near task.', { orderDueAt: later(23) })).body).not.toHaveProperty('farDay');
+    const far = await letter(app, 'A made-up far task.', { orderDueAt: later(25) });
+    expect(far.body).toMatchObject({ orderRecorded: expect.stringMatching(/^ord_/), farDay: expect.stringContaining('24 hours') });
+    // The one who owes it reads the letter as before.
+    expect(routed[1].body).not.toContain('24 hours');
+    const none = await letter(app, 'A made-up task for nobody.', { orderDueAt: later(25) }, 'echo-unknown');
+    expect(none.body).toHaveProperty('orderNotRecorded');
+    expect(none.body).not.toHaveProperty('farDay');
   });
 
   it('an order letter that waits in the line of a busy conversation is answered as queued, and no second message follows it', async () => {

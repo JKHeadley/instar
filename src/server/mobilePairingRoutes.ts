@@ -3376,7 +3376,10 @@ export function deviceAuthenticator(svc: MobilePairingService) {
       rule.statuses, svc.replay, Date.now(), rule.sendRoute === true,
     );
     if (!v.ok && host && peek?.addressKind !== 'same-network') {
-      featureEvidence.recordAtMostEvery('mobilePairing.multiRoute', `signature-refused|${v.reason}|${host}`, 60_000, { kind: v.reason === 'rate-limited' ? 'held' : 'error', reason: `signature refused on an own name: ${v.reason}`, context: { signatureReason: v.reason, host, routeKind: svc.ownNames?.listed().find((n) => n.host === host)?.kind ?? 'unknown' } });
+      // The apps never sign two requests with one time, so their replay is a copy of a request already admitted.
+      // A browser signs with the plain clock: its replay can be a second real request, and stays an error.
+      const kind = v.reason === 'rate-limited' || (v.reason === 'replay' && !browserDevice) ? 'held' : 'error';
+      featureEvidence.recordAtMostEvery('mobilePairing.multiRoute', `signature-refused|${v.reason}|${kind}|${host}`, 60_000, { kind, reason: `signature refused on an own name: ${v.reason}`, context: { signatureReason: v.reason, host, routeKind: svc.ownNames?.listed().find((n) => n.host === host)?.kind ?? 'unknown' } });
     }
     if (!v.ok && browserDevice && (v.reason === 'stale' || v.reason === 'replay' || v.reason === 'rate-limited')) {
       svc.browser.noteRefusal(peek!.id, v.reason === 'stale' ? 'stale-time' : v.reason);

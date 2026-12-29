@@ -158,6 +158,9 @@ function firstCommitHolding(file: string, text: string): Promise<string | null> 
 /** A machine busy with tests can stand still for 20 seconds; nobody waits for this answer. */
 const OWNER_WORDS_DEADLINE_MS = 25_000;
 
+/** Text for one field of a question to another machine, where a line break is refused. */
+const oneLine = (text: string): string => text.replace(/[\u0000-\u001f]+/g, ' ');
+
 export class AttributionRuntime {
   readonly ledger: AttributionLedger;
   readonly pins: PinStore;
@@ -511,12 +514,17 @@ export class AttributionRuntime {
   }
 
   private async askPeersFind(options: FindOptions) {
-    const query = new URLSearchParams({ scope: 'local', person: options.person, claim: boundedHead(options.claim, 500) });
+    const query = new URLSearchParams({ scope: 'local', person: options.person, claim: oneLine(boundedHead(options.claim, 500)) });
     if (options.before !== undefined) query.set('before', options.before);
     if (options.automatic) query.set('automatic', '1');
-    for (const phrase of options.phrases ?? []) query.append('phrase', phrase);
     if (options.around?.date) query.set('date', options.around.date);
     if (options.around?.topicId !== undefined) query.set('topicId', String(options.around.topicId));
+    // Each field here must also stand in core/poolRouteGet.ts, or every machine refuses the whole question. A rewording
+    // that would make the question too long is left out. The judge already keeps each one within 200 characters.
+    (options.phrases ?? []).slice(0, 5).forEach((phrase, i) => {
+      query.set(`phrase${i}`, oneLine(phrase));
+      if (query.toString().length > 1900) query.delete(`phrase${i}`);
+    });
     const answers = await this.peers.getAll(`/attribution/find?${query.toString()}`);
     return answers.map((answer) => ({
       machine: answer.machine,

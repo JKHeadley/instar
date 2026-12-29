@@ -114,7 +114,7 @@ import { pageProofOf } from './everydayCards.js';
 import { resolveCallerSession } from './callerConversation.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
-import { captureRetryId, cleanOrderText, closeOrderLine, isClosed, ORDER_ID_RE, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
+import { captureRetryId, cleanOrderText, closeOrderLine, farDay, isClosed, ORDER_ID_RE, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
@@ -45751,9 +45751,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         dateMissing = buildDateMissingHint(commitment, Date.now(), detectPromisedTime,
           ctx.liveConfig?.get?.<string | undefined>('commitments.promisedUpdateCapture.timeZone', undefined) ?? null);
       } catch { /* @silent-fallback-ok — an advisory hint must never fail the record */ }
+      // What it waits for is already said: something outside, or a person.
+      const waitNamed = commitment.owner === 'user' || (commitment.blockedOn ?? 'none') !== 'none';
       res.status(201).json({ ...commitment, classReviewAdmission: {
         wouldRefuse: classReviewAdmission.wouldRefuse, reason: classReviewAdmission.reason,
-      }, ...(dateMissing ? { dateMissing } : {}), ...(derivedCardId ? { cardId: derivedCardId, cardPending: true } : {}), ...(noRequestMessage ? { cardReason: 'no-request-message' } : {}) });
+      }, ...(dateMissing ? { dateMissing } : {}), ...(waitNamed ? {} : farDay([commitment.nextUpdateDueAt, commitment.softDeadlineAt, commitment.hardDeadlineAt], Date.now())), ...(derivedCardId ? { cardId: derivedCardId, cardPending: true } : {}), ...(noRequestMessage ? { cardReason: 'no-request-message' } : {}) });
     } catch (err) {
       // C1+C2 well-formedness gate failures are client errors (400), not 500;
       // typed conversation-binder refusals are conflicts (409), not 500.
@@ -50741,7 +50743,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // S11 §5: purposeReplyOf on the stored session-to-session message (metadata only; after the send).
       stampPurposeReply('messages-send', null, typeof from?.session === 'string' ? from.session : null, (result as { messageId?: unknown }).messageId, req.body?.purposeReplyOf);
       const senderNotice = ctx.messageRouter.senderSessionNotice?.(from) ?? undefined;
-      res.status(201).json({ ...result, ...order, ...closed, ...(senderNotice ? { senderNotice } : {}) });
+      res.status(201).json({ ...result, ...order, ...(orderDue && order && 'orderRecorded' in order ? farDay([orderDue.dueAt], Date.now()) : {}), ...closed, ...(senderNotice ? { senderNotice } : {}) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Send failed' });
     }

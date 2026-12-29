@@ -139,5 +139,7 @@ export async function lookupSources(deps: LocalFindDeps & { judge: AttributionJu
   const ranking = await deps.judge.rerank(input.claim, best.map(r => r.text), true);
   if (!ranking) warnings.push('Ranking unavailable. Suggestions use word matches and dates.');
   const suggestions = ranking ? [...new Set(ranking)].map(i => best[i]) : best.slice(0, 3);
-  return { suggestions, warnings, note: suggestions.length ? 'found' : 'no-literal-match', failed: peers.filter(p => !p.answered).map(p => p.machine) };
+  const failed = peers.filter(p => !p.answered).map(p => p.machine);
+  if (!suggestions.length) warnings.push(`Nothing found. That does not prove it was never said${failed.length ? `, and ${failed.length} other machine(s) could not be asked` : ''}.`);
+  return { suggestions, warnings, note: suggestions.length ? 'found' : 'no-literal-match', failed };
 }

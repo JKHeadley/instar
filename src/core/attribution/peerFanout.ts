@@ -4,7 +4,7 @@
  * as no answer, so an older peer's 404 reads `unreachable` and never as absence.
  */
 import type { PeerEndpointKind } from '../../server/peerUrlGuard.js';
-import { peerReadAllowed, poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from '../../server/poolPeerFetch.js';
+import { peerReadAllowed, poolPeerFetch, poolRouteGoesSigned, type PoolPeerTarget, type RopeResultRecorder } from '../../server/poolPeerFetch.js';
 import type { SourceRef } from './marker.js';
 import type { LocalLookup, PeerAnswer } from './SourceResolver.js';
 
@@ -53,7 +53,9 @@ export class PeerFanout {
   async getAll(pathWithQuery: string, deadlineMs?: number): Promise<PeerJson[]> {
     const peers = this.deps.peers();
     const signal = AbortSignal.timeout(deadlineMs ?? this.deps.deadlineMs ?? PEER_DEADLINE_MS);
-    const token = this.deps.authToken();
+    // A signed question sends no token. poolPeerFetch only takes that way for a call that names one, so a machine without a
+    // token names a word here; it never leaves this machine.
+    const token = this.deps.authToken() || (poolRouteGoesSigned(pathWithQuery) ? 'signed' : undefined);
     const asked = peers.slice(0, MAX_PEERS).map(async (peer): Promise<PeerJson> => {
       if (!peerReadAllowed({ url: peer.url, kind: peer.kind as PeerEndpointKind }, pathWithQuery)) {
         return { machine: peer.machineId, answered: false };

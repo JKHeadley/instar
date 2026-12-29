@@ -187,6 +187,8 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       expect(routed[routed.length - 1].body).toContain(`This letter is order ${given.body.orderRecorded}, due `);
       const closed = await request(app).post(`/orders/${given.body.orderRecorded}/withdraw`).set(auth()).set('X-Instar-Session', 'echo-cos').send({ reason: 'end of the case' });
       expect(closed.status).toBe(200);
+      expect(given.body).not.toHaveProperty('farDay');
+      expect((await send({ orderDueAt: new Date(Date.now() + 25 * 60 * 60_000).toISOString() })).body.farDay).toContain('24 hours');
     } finally {
       await server.stop();
       sessions.pop();
