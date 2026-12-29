@@ -126,9 +126,9 @@ export function foldLedger(records: Iterable<IntentRecord>): LedgerFold {
     req.evidence = st.evidence; req.checkedAt = st.checkedAt; req.lastOutcomeChangeAt = st.lastOutcomeChangeAt;
     req.link = st.link; req.ownerSession = st.ownerSession; req.waits = st.waits ?? null; req.expectedAt = st.expectedAt; req.rank = st.rank; req.rankReason = st.rankReason;
   }
-  // A challenge reopens at once (§3 floors), before any review: a done request challenged later is not done.
+  // A challenge reopens at once (§3 floors), before any review: a done request challenged later is not done, and one that was over is not over.
   for (const req of requests.values()) {
-    if (req.state === 'done' && req.challengedAt && (!req.confirmedAt || req.challengedAt > req.confirmedAt) && (!req.checkedAt || req.challengedAt > req.checkedAt)) req.state = 'stalled';
+    if ((req.state === 'done' || req.state === 'over') && req.challengedAt && (!req.confirmedAt || req.challengedAt > req.confirmedAt) && (!req.checkedAt || req.challengedAt > req.checkedAt)) req.state = 'stalled';
     if (req.withdrawnAt && (!req.checkedAt || req.withdrawnAt > req.checkedAt)) req.state = 'withdrawn';
   }
   return { requests, aliases, receipts, replies, episodes, cursors, passes, spend, tombstones, merges };
@@ -149,5 +149,5 @@ export const waitsLate = (r: Pick<IntentRequest, 'waits'>, now: number): boolean
 
 /** Is a request open for routing and review (not closed)? */
 export function isOpen(req: Pick<IntentRequest, 'state'>): boolean {
-  return req.state !== 'done' && req.state !== 'withdrawn' && req.state !== 'standing-rule';
+  return req.state !== 'done' && req.state !== 'withdrawn' && req.state !== 'standing-rule' && req.state !== 'over';
 }

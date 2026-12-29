@@ -16,6 +16,19 @@ describe('UpdateGate', () => {
     expect(gate.getStatus().blockingSessions).toEqual([]);
   });
 
+  it('keeps an idle job when the process sample is unavailable without a blocking lookup', () => {
+    let reads = 0;
+    const result = new UpdateGate().canRestart({
+      listRunningSessions: () => [{ name: 'job-watch', tmuxSession: 'watch', jobSlug: 'watch' }],
+      observeProcesses: () => undefined,
+      hasActiveProcesses: () => { reads++; return false; },
+    });
+    expect(reads).toBe(0);
+    expect(result.allowed).toBe(false);
+    expect(result.blockingSessions).toEqual(['job-watch']);
+    expect(result.nonBlockingJobSessions).toBeUndefined();
+  });
+
   it('still blocks restart while a background job is actively executing', () => {
     const gate = new UpdateGate();
     const result = gate.canRestart({

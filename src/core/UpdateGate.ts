@@ -124,6 +124,8 @@ export interface UpdateGateStatus {
 export interface SessionManagerLike {
   listRunningSessions(): SessionInfo[];
   hasActiveProcesses?(tmuxSession: string): boolean;
+  warmProcessTable?(): Promise<void>;
+  observeProcesses?<T>(read: () => T): T | undefined;
 }
 
 /** Minimal interface for SessionMonitor — only what we need */
@@ -365,7 +367,8 @@ export class UpdateGate {
     if (!session.jobSlug || !session.tmuxSession || !sessionManager.hasActiveProcesses) {
       return false;
     }
-    return !sessionManager.hasActiveProcesses(session.tmuxSession);
+    const active = () => sessionManager.hasActiveProcesses!(session.tmuxSession!);
+    return (sessionManager.observeProcesses ? sessionManager.observeProcesses(active) : active()) === false;
   }
 
   /**

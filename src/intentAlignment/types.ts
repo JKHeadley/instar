@@ -17,7 +17,7 @@ export type AskKind = typeof ASK_KINDS[number];
 export const TARGETED_KINDS: ReadonlySet<AskKind> = new Set(['more-of', 'check-in', 'challenges-done', 'confirmed-done', 'withdrawal']);
 
 /** Request states (§2, §6). */
-export const REQUEST_STATES = ['open', 'in-progress', 'landed-not-live', 'stalled', 'done', 'withdrawn', 'standing-rule', 'unknown'] as const;
+export const REQUEST_STATES = ['open', 'in-progress', 'landed-not-live', 'stalled', 'done', 'withdrawn', 'standing-rule', 'over', 'unknown'] as const;
 export type RequestState = typeof REQUEST_STATES[number];
 
 export type Provider = 'telegram' | 'slack' | 'app';

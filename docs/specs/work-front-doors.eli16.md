@@ -48,6 +48,8 @@ Nothing new. Justin approved the spec with option C on 2026-11-15; the board's a
 
 **One row when a project moved into another (28 December).** When a project goes on under another one, the Work page shows only that other one. Its row says which project is now part of it, lists the cards of both and still opens the earlier conversation. If the earlier project is waiting on you, it keeps its own row until that is settled.
 
+**Where work continues.** A quiet project can still have work happening elsewhere. When the agent records a link, the row can name the active project you can see or show when the last scheduled review finished successfully. Both projects keep their own rows. If a review falls behind or fails, the time disappears.
+
 **Paused projects (26 December).** Projects at rest were missing from the list, so nobody could choose there which one starts again. Now they stand in one closed line at the end, "Paused" with their number. Open it and each project shows its name and since when it rests. For older pauses the day was never written down; the row says so until somebody enters it.
 
 **One list for the cards too (27 December).** A request card learned its project only from the short list of projects that are checked. For all other projects the card had no project, although the chat clearly belonged to one. Now the card uses the same list as the Work page. And a chat can hold more than one goal: finishing one of them no longer makes the whole project vanish from the list while another goal is still open.

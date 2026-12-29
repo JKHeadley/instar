@@ -52,15 +52,19 @@ export interface ReadSeams {
 /** One request whose parts somebody opened the proofs of (docs/specs/user-intent-alignment.eli16.md, "Closed by an opened proof"). */
 export interface CheckedRequest {
   request: string;
-  verdict: 'finished' | 'lasting-rule';
+  /** `replaced`: a later message of the person took its place. `moment-passed`: the thing itself can no longer be done or used. Neither is finished. */
+  verdict: 'finished' | 'lasting-rule' | 'replaced' | 'moment-passed';
   reader: string;
   /** Who did the work: never the reader. */
   worker: string;
   day: string;
-  rows: Array<{ finished: boolean; proof: string; at: string }>;
+  /** For `replaced` one row: the number of that message. For `moment-passed` one row: `why`, and when somebody looked. */
+  rows: Array<{ finished: boolean; proof: string; at: string; why?: string }>;
 }
 /** A pull request given as a proof (`#1234`, or `owner/name#1234` from a link), or null when the proof is something else. */
 const pullRequestOf = (proof: string): string | null => { const m = /^(?:https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/|#)(\d+)(?:[/?#].*)?$/.exec(proof); return m ? `${m[1] ?? ''}#${m[2]}` : null; };
+/** The number of a message, with its conversation or alone. */
+const MESSAGE = /^(?:([a-z]+:-?\d+)\/)?(\d{1,20})$/;
 /** Something a reader can open again: a link, a pull request (#1234) or the number of a message. */
 const OPENS = /^(?:https:\/\/\S+|#\d{2,7}|(?:[a-z]+:-?\d+\/)?\d{1,20})$/;
 
@@ -96,19 +100,26 @@ export class IntentReads {
    * The checked result for one request, if it holds. A merged request has several ids, and each needs its own entry:
    * nobody opened a proof for the part that came in later. An entry is read by somebody else than who did the work; for
    * `finished` every part is finished, with a proof that opens and is newer than `lastSaidAt` and not from the future.
+   * `laterWord` gives the time of a message this person really wrote, null for any other number.
    */
-  checkedResult(ids: string[], lastSaidAt: string): { verdict: CheckedRequest['verdict']; words: string; proofs: string; pullRequests: string[] } | null {
+  checkedResult(ids: string[], lastSaidAt: string, laterWord: (nativeId: string, conversationKey: string | null) => string | null = () => null): { verdict: CheckedRequest['verdict']; words: string; proofs: string; pullRequests: string[] } | null {
     const all = this.checked();
     const entries = ids.map((id) => all?.get(id));
     const name = (x: unknown) => (typeof x === 'string' ? x.trim() : '');
     const rowsOf = (c: CheckedRequest) => (Array.isArray(c.rows) ? c.rows : []);
     const newEnough = (at: string) => Date.parse(at) > Date.parse(lastSaidAt) && Date.parse(at) <= this.now();
+    const one = (c: CheckedRequest) => (rowsOf(c).length === 1 ? rowsOf(c)[0] : null);
+    // The message that took its place may be the last word about it, never an older one.
+    const replaced = (c: CheckedRequest) => { const m = MESSAGE.exec(name(one(c)?.proof)); const at = m && laterWord(m[2], m[1] ?? null); return !!at && Date.parse(at) >= Date.parse(lastSaidAt); };
+    const passed = (c: CheckedRequest) => { const r = one(c); return !!r && name(r.why).length >= 10 && newEnough(r.at); };
     const holds = (c: CheckedRequest | undefined): c is CheckedRequest => !!c && !!name(c.reader) && !!name(c.worker) && !!name(c.day) && name(c.reader).toLowerCase() !== name(c.worker).toLowerCase()
-      && (c.verdict === 'lasting-rule' || (c.verdict === 'finished' && rowsOf(c).length > 0 && rowsOf(c).every((r) => r?.finished === true && OPENS.test(name(r.proof)) && newEnough(r.at))));
+      && (c.verdict === 'lasting-rule' || (c.verdict === 'replaced' && replaced(c)) || (c.verdict === 'moment-passed' && passed(c)) || (c.verdict === 'finished' && rowsOf(c).length > 0 && rowsOf(c).every((r) => r?.finished === true && OPENS.test(name(r.proof)) && newEnough(r.at))));
     if (!entries.every(holds) || new Set(entries.map((c) => c.verdict)).size !== 1) return null;
     const words = [...new Set(entries.map((c) => `checked by ${name(c.reader)} on ${name(c.day)}`))].join(' and ');
-    const proofs = [...new Set(entries.flatMap((c) => rowsOf(c).map((r) => name(r.proof))))];
-    return { verdict: entries[0].verdict, words, proofs: proofs.join(', '), pullRequests: proofs.map(pullRequestOf).filter((n): n is string => n !== null) };
+    const verdict = entries[0].verdict;
+    const shown = [...new Set(entries.flatMap((c) => rowsOf(c).map((r) => name(r[verdict === 'moment-passed' ? 'why' : 'proof']))))];
+    // Only something finished has to be used first: a request that was replaced or whose moment has passed claims no result.
+    return { verdict, words, proofs: shown.join(', '), pullRequests: verdict === 'finished' ? shown.map(pullRequestOf).filter((n): n is string => n !== null) : [] };
   }
 
   /** False when this server has no way to read pull requests or releases at all. */
