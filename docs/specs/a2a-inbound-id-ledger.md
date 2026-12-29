@@ -239,15 +239,16 @@ duplicate, counted (`postAcceptWriteFailed`).
   `reason`); `/threadline/messages/receive` before `res.json` and its
   ack/thread calls; `/messages/relay-agent` after the relay-chain-loop check,
   immediately before `messageRouter.relay`. **On `/messages/relay-agent` the
-  ledger is consulted before the content window**: a request whose id
-  already has a row skips `relayContentDedup.shouldProcess` (the ledger
-  answers, or re-admits it), and recording `handoff-failed` or `refused` on
-  this route calls `relayContentDedup.forget` on the same key — the
-  background chain captures the `(sender, thread, content)` triple when it
-  starts, and calls `forget` only after its conditional write succeeds, so a
-  superseded attempt never releases the window — so a retry of a known id is
-  never stopped by the content window. The content window
-  still answers `dedupBy: 'content'` for a new id with recent text.
+  ledger is consulted before the content window.** A known id skips
+  `relayContentDedup.shouldProcess` unless its row says `handoff-failed`.
+  For a pending injection (`deliveryPending`) or a queued start
+  (`spawnQueued`), that row records uncertainty while the local window
+  keeps the sender, thread and content reserved for 60 seconds from first
+  arrival. Neither a new id nor the same id starts that work again in this
+  window. Later failure does not shorten it. A refusal or failed handoff
+  without pending work calls `relayContentDedup.forget` on the captured
+  triple after the conditional write succeeds. A superseded attempt cannot
+  release it. The window is local to the process and ends on restart.
 - **Refusals.** A refusal before the commit writes no row. A refusal decided
   after the commit is recorded `refused`, visible on the read route, and a
   `refused` row is **never** answered as a duplicate: a retry re-runs every
@@ -502,8 +503,7 @@ The table is unchanged by §1's cross-namespace label: a row under another
 namespace never selects a row of this table; it only adds the notice to a
 copy the table already delivers.
 
-The content window still answers `dedupBy: 'content'` for a *new* id with
-recent text. **Implicit ack on a duplicate**: the peer-liveness bump is
+The content window still answers `dedupBy: 'content'` for matching recent text under a new id or one recorded as `handoff-failed`. **Implicit ack on a duplicate**: the peer-liveness bump is
 suppressed; `recordAckByThread` still runs for the **admitted row's**
 `thread_id` (never the retry's), bounded to rows sent before the immutable
 `admitted_at` (`recordAckByThread(threadId, ackedAt?, { notAfter })`), and
@@ -663,7 +663,7 @@ tracker row. Both are v2's to build; this spec only defines the contract.
 | Cross-machine reads annotate and never suppress | invariant | Peer answers are unauthenticated; suppression on them would be the only loss path. |
 | No readmission cap; the `unverified:` space-exhausted case delivers without a row | invariant | A transient failure or a full namespace must never become a loss. |
 | Id bound (≤128), `protocolVersion: 2`, the `unverified:` caps (1,000 / 50), the backup exclusion, the resent-copy notice text and placement, the 409 in-flight answer, `resend` inside the message body | invariant | Published or safety-bearing constants and shapes. |
-| `retentionDays`, `threadline.inboundIdLedger.enabled`, prune cadence and batch | invariant — cheap-to-change-after (dev-gated; off = today's behaviour; floor 2 d above the sender bound) | Retention only sets how long a durable hand-off answers resends as duplicates; after it, a resend is delivered again (a duplicate); it never re-identifies a message. |
+| `retentionDays`, `threadline.inboundIdLedger.enabled`, prune cadence and batch | invariant — cheap-to-change-after (enabled by default, explicit false preserved, minimum retention of two days) | Retention only sets how long a durable hand-off answers resends as duplicates; after it, a resend is delivered again (a duplicate); it never re-identifies a message. |
 
 ## Multi-machine posture
 
@@ -721,7 +721,8 @@ tracker row. Both are v2's to build; this spec only defines the contract.
     wait: one waiter per key, 8 per sender, 256 process-wide (above it,
     re-admit, counted `waitCeilingReadmit`), 30 s; HTTP in-flight answer
     `409`; on `/messages/relay-agent` the ledger is consulted before the
-    content window.**
+    content window. A failed handoff checks that window again. Only pending
+    injections and queued starts retain the reservation on failure.**
 11. **Cross-machine: the `?scope=pool` read and an annotate-only peer read
     for marked resends (`annotatePeerHandoff`: 8 peers, 500 ms, 16 in
     flight, breaker); never suppression; dedup across machines owned by
@@ -890,8 +891,10 @@ fingerprint and is not labelled this way."
   pair-verify unchanged; existing replay tests pass in dark mode; a
   `content.messageId`-only message is keyed; a `resume-pending` topic outcome
   is `handoff-failed`; a known id on `/messages/relay-agent` bypasses the
-  content window and a `handoff-failed` there calls `forget`, so a retry
-  within 60 s is re-admitted; a superseded attempt's `finally` does not
+  content window unless its row says `handoff-failed`. Exercise retries
+  with both the same and a fresh id. Pending injections and queued starts
+  keep their window, while a failed topic attempt without pending work
+  releases it immediately after the write succeeds. Verify that a superseded attempt's `finally` does not
   clear the owning attempt's in-flight entry or waiter; a same-id local
   repeat over a terminal local-namespace row is re-admitted; the waiter
   ceilings (8 per sender, 256 total); the refusal log traces every refusal,
@@ -950,15 +953,15 @@ fingerprint and is not labelled this way."
 ## Maturation plan
 
 - **test-agent-live:** the integration matrix against a real restart, on a
-  test agent with the gate on, before any dev-agent flip.
-- **dev-agent-live:** gate on for this agent (dev-gated by default) for one
-  week; review `dedupById`, `readmitted`, `handoffFailed`, `unkeyedInbound`,
+  test agent with the setting omitted. Verify that an explicit opt-out survives updates.
+- **dev-agent-live:** observe the enabled ledger for one week. Review `dedupById`, `readmitted`, `handoffFailed`, `unkeyedInbound`,
   `ledgerError`, `postAcceptWriteFailed`, `peerAnnotated`,
   `crossNamespaceLabelled` and
   `peerCheckUnavailable` against inbound volume, with `weakPathRedelivered`
   showing how many labelled duplicates the non-durable paths cost.
-- **fleet:** flip `threadline.inboundIdLedger.enabled` fleet-wide after the
-  graduation criterion holds; backup routes v2 is gated on this flip.
+- **fleet:** after the graduation criterion holds, enable the ledger by default.
+  Keep explicit choices, including `threadline.inboundIdLedger.enabled: false`.
+  The separate backup routes feature still depends on this rollout.
 - **graduation criterion:** `ledgerError` is zero for seven consecutive days
   on the development agent and every `dedupById` is explained by a known
   redelivery.
