@@ -352,6 +352,7 @@ export interface SessionReaperDeps {
   transcriptProjectDir?: () => string;
   /** Awaited before each session: reads the process table without blocking for the probes that follow. Must not throw. */
   warmProcessTable?: () => Promise<void>;
+  observeProcesses?: <T>(read: () => T) => T | undefined;
   isRecoveryActive: (session: Session) => boolean;
   isRelayLeaseActive: (sessionId: string) => boolean;
   hasPendingInjection: (tmuxSession: string) => boolean;
@@ -473,7 +474,7 @@ export interface SessionReaperDeps {
    *  such a session IS reaped under pressure the reap carries the strong
    *  `background-shell` evidence so the resume queue revives it. Absent ⇒ the
    *  prior behavior (stale-idle relaxes every child). */
-  hasLiveToolShell?: (tmuxSession: string) => boolean;
+  hasLiveToolShell?: (tmuxSession: string, fresh?: boolean) => boolean;
   protectedSessions: () => string[];
   pressure: () => PressureReading;
   /** `opts.bypassActiveProcessKeep` lets the reaper carry its already-made
@@ -908,9 +909,9 @@ export class SessionReaper extends EventEmitter {
   /** `hasLiveToolShell` dep, fail-safe for the KEEP decision: a throwing probe
    *  (unreadable tree) reads as "shell alive" — never relax a veto below
    *  critical memory on a tree we could not inspect. Absent dep ⇒ false. */
-  private hasLiveToolShell(session: Session): boolean {
+  private hasLiveToolShell(session: Session, fresh = false): boolean {
     if (!this.#deps.hasLiveToolShell) return false;
-    try { return this.#deps.hasLiveToolShell(session.tmuxSession); }
+    try { return this.#deps.hasLiveToolShell(session.tmuxSession, fresh); }
     catch { return true; }
   }
 
@@ -1909,10 +1910,15 @@ export class SessionReaper extends EventEmitter {
         // CPU-progress probe for the active-process keep-tightening. Sampled here
         // (once per session per tick) so the cross-tick delta lives in one place;
         // undefined off-pressure / when the feature is off ⇒ evaluate() unchanged.
-        const cpuFlat = this.cpuProgressFlat(session, pressure.tier);
         let evaln: SessionEvaluation;
         try {
-          evaln = this.evaluate(session, { cpuFlat, tier: memoryTier(pressure) });
+          const read = () => {
+            const cpuFlat = this.cpuProgressFlat(session, pressure.tier);
+            return this.evaluate(session, { cpuFlat, tier: memoryTier(pressure) });
+          };
+          const result = this.#deps.observeProcesses ? this.#deps.observeProcesses(read) : read();
+          if (!result) throw new Error('Process observation unavailable');
+          evaln = result;
         } catch {
           // A protect-signal threw — we cannot reason about this session, so
           // KEEP it (abort any reap-pending) and reset candidacy. Never reap on
@@ -2051,7 +2057,7 @@ export class SessionReaper extends EventEmitter {
     try {
       const memoryShort = memoryTier(pressure) === 'critical';
       // The shell may have started after this pass judged the session: look once more, right before the end.
-      if (relaxedActiveProcess && !memoryShort && this.hasLiveToolShell(session)) {
+      if (relaxedActiveProcess && !memoryShort && this.hasLiveToolShell(session, true)) {
         this.audit('reap-skipped', session, { ...detail, skipped: 'background-shell' });
         return;
       }

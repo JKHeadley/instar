@@ -3659,7 +3659,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * *request* a kill — the authority refuses to end a guarded session. Operator
    * kills bypass the guard. Unset (tests/standalone) → no guard consult.
    */
-  setReapGuard(guard: ReapGuard): void {
+  setReapGuard(guard: ReapGuard, finalProcessCheck?: (tmux: string) => boolean): void {
+    this.finalProcessCheck = finalProcessCheck;
     this.reapGuard = guard;
   }
 
@@ -3759,7 +3760,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     void killThresholdMinutes; // threshold already applied by the caller
     if (this.idleKillBackoff) {
       // ENABLED — veto-backoff path.
-      const verdict = this.computeIdleZombieReapVerdict(session, now);
+      // The production guard consults the process table even on a cooldown tick.
+      // Without a sample, leave the cooldown and the session alone.
+      const read = () => this.computeIdleZombieReapVerdict(session, now);
+      if (this.finalProcessCheck) await this.warmProcessTable();
+      const verdict = this.finalProcessCheck ? this.observeProcesses(read) : read();
+      if (!verdict) return;
       // Unkeyable fail-open (R4-4): a truthy veto with no usable reason string →
       // re-evaluate this tick rather than gate on a fabricated key.
       const unkeyable = verdict.blocked != null && verdict.reasonKey == null;
@@ -4664,6 +4670,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
         if (blocked) {
           this.emit('reapBlocked', { session, reason, skipped: blocked.reason, origin });
           return { terminated: false, skipped: blocked.reason };
+        }
+        // A cooldown look is only advisory. Once the lease and other vetoes
+        // have cleared, check again even for a precomputed idle verdict.
+        if (!bypassedReasons.includes('active-process') && this.finalProcessCheck?.(session.tmuxSession)) {
+          this.emit('reapBlocked', { session, reason, skipped: 'active-process', origin });
+          return { terminated: false, skipped: 'active-process' };
         }
       }
     }
@@ -8579,7 +8591,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return nonClaude.length > 0;
   }
 
-  hasActiveProcesses(tmuxSession: string): boolean {
+  hasActiveProcesses(tmuxSession: string, fresh = false): boolean {
     try {
       // Get the tmux pane's shell PID
       const panePid = withSyncOp(() => execFileSync(
@@ -8592,7 +8604,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
       // Get all descendant processes of the pane PID
       // Use ps to find all processes whose parent is in our tree
-      const psOutput = this.psTableSync('pid,ppid,command');
+      const psOutput = this.psTableSync('pid,ppid,command', fresh);
 
       return this.computeHasActiveProcesses(panePid, psOutput);
     } catch {
@@ -8614,14 +8626,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * evidence collector omits the signal (never records `background-shell` on
    * a failed probe).
    */
-  hasLiveToolShell(tmuxSession: string): boolean {
+  hasLiveToolShell(tmuxSession: string, fresh = false): boolean {
     const panePid = withSyncOp(() => execFileSync(
       this.config.tmuxPath,
       ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_pid}'],
       { encoding: 'utf-8', timeout: 5000 }
     )).trim();
     if (!panePid || !/^\d+$/.test(panePid)) return false;
-    const psOutput = this.psTableSync('pid,ppid,command');
+    const psOutput = this.psTableSync('pid,ppid,command', fresh);
     return SessionManager.computeHasLiveToolShell(panePid, psOutput);
   }
 
@@ -8912,7 +8924,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *  loops across a wave) must never fan out one `ps` fork per probe — every
    *  concurrent caller within the TTL reuses ONE process-table read (the §4.1
    *  one-ps-per-TTL mandate; the wiring test pins it). */
-  private psSnapshotShared: { atMs: number; promise: Promise<string | null> } | null = null;
+  private finalProcessCheck?: (tmux: string) => boolean;
+  private psSnapshotShared: { pending: boolean; atMs: number; promise: Promise<string | null> } | null = null;
   private psSnapshotForkCount = 0;
   private readonly psSnapshotTtlMs = 2_000;
 
@@ -8924,10 +8937,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   private getPsSnapshotShared(maxAgeMs = this.psSnapshotTtlMs): Promise<string | null> {
     const now = Date.now();
-    if (this.psSnapshotShared && now - this.psSnapshotShared.atMs < maxAgeMs) {
+    if (this.psSnapshotShared && (this.psSnapshotShared.pending || (now >= this.psSnapshotShared.atMs && now - this.psSnapshotShared.atMs < maxAgeMs))) {
       return this.psSnapshotShared.promise;
     }
     this.psSnapshotForkCount += 1;
+    const prior = this.psTableSyncCache.get(PS_TABLE_COLUMNS);
     const promise = execFileAsync('ps', ['-eo', PS_TABLE_COLUMNS], {
       timeout: 5000,
       killSignal: 'SIGKILL' as const,
@@ -8936,22 +8950,39 @@ rm()  { "${shimRunner}" rm  "$@"; }
       .then(({ stdout }) => {
         // The sync probes ask for the same table; without this each starts its own `ps` and blocks for it.
         // Counted from its arrival: on a busy machine `ps` itself takes seconds, and a table already too old would be read again, blocking.
+        if (!stdout.trim()) return null;
+        // A direct check during the read takes precedence over this older sample.
+        if (this.psTableSyncCache.get(PS_TABLE_COLUMNS) !== prior) return this.psTableSyncCache.get('pid,ppid,command')?.out ?? null;
         return this.rememberPsTable(Date.now(), stdout);
       })
       .catch(() => null);
-    this.psSnapshotShared = { atMs: now, promise };
+    const shared = { atMs: now, pending: true, promise };
+    this.psSnapshotShared = shared;
+    void promise.then(() => { shared.pending = false; });
     return promise;
   }
 
   /**
    * Read the process table without blocking, so that the synchronous probes of the session a pass looks at next find
    * it (27 Dec 2026: they waited up to 4.4 s for `ps` with the whole server standing still). At half its lifetime it
-   * is read anew, so it does not run out between those probes. Never throws; after a failed read they ask as before.
+   * is read anew, so it does not run out between those probes. A failed warm-up leaves the observer without a new sample.
    */
   async warmProcessTable(): Promise<void> {
     const half = this.psSnapshotTtlMs / 2;
     const known = this.psTableSyncCache.get(PS_TABLE_COLUMNS);
     if (!known || Date.now() - known.atMs >= half) await this.getPsSnapshotShared(half);
+  }
+
+  // Pin a single table for one synchronous evaluation. No await or action belongs inside.
+  // Refuse the entire observation on a miss so no CPU or idle baseline advances.
+  private observingProcesses = false;
+  observeProcesses<T>(read: () => T): T | undefined {
+    const at = this.psTableSyncCache.get(PS_TABLE_COLUMNS)?.atMs;
+    const now = Date.now();
+    if (at == null || now < at || now - at >= this.psSnapshotTtlMs) return undefined;
+    const previous = this.observingProcesses;
+    this.observingProcesses = true;
+    try { return read(); } finally { this.observingProcesses = previous; }
   }
 
   /** Sync twin of the shared snapshot, for the synchronous per-session probes:
@@ -8964,12 +8995,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
   private psTableSync(columns: string, fresh = false): string {
     const now = Date.now();
     const hit = this.psTableSyncCache.get(columns);
-    if (!fresh && hit && now - hit.atMs < this.psSnapshotTtlMs) return hit.out;
+    if (!fresh && this.observingProcesses) {
+      if (!hit || (columns !== PS_TABLE_COLUMNS && columns !== 'pid,ppid,command')) throw new Error('No sampled process table');
+      return hit.out;
+    }
+    if (!fresh && hit && now >= hit.atMs && now - hit.atMs < this.psSnapshotTtlMs) return hit.out;
     const readColumns = columns === 'pid,ppid,command' ? PS_TABLE_COLUMNS : columns;
     const out = withSyncOp(() => execFileSync(
       'ps', ['-eo', readColumns],
       { encoding: 'utf-8', timeout: 5000, maxBuffer: PS_TABLE_MAX_BUFFER },
-    ));
+    ), readColumns === PS_TABLE_COLUMNS ? 'ps' : 'ps.comm');
     if (readColumns !== PS_TABLE_COLUMNS) {
       this.psTableSyncCache.set(columns, { atMs: now, out });
       return out;

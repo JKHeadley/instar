@@ -33,7 +33,7 @@
  * finishes in reasonable wall-time while the stub still genuinely sleeps 15s
  * (proving the bound is what returns, not the stub finishing).
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -170,6 +170,32 @@ describe('tmux Event-Loop Resilience — slow-stub integration (GROUP G)', () =>
       if (priorHome === undefined) delete process.env.HOME;
       else process.env.HOME = priorHome;
       SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tmux-resilience-slow-stub.test.ts' });
+    });
+
+    it('serves health while two observation rounds wait for one slow ps', async () => {
+      const folder = fs.mkdtempSync(path.join(tmpDir, 'process-'));
+      fs.writeFileSync(path.join(folder, 'ps'), '#!/bin/sh\nwhile [ ! -e "$0.release" ]; do sleep 0.05; done\necho "1000 1 00:00 bash"\n', { mode: 0o700 });
+      const prior = process.env.PATH;
+      const probe = new SessionManager(smConfig(tmpDir, writeSlowTmuxStub(folder)), new StateManager(path.join(tmpDir, '.instar')));
+      let finished = false;
+      const run = () => {
+        process.env.PATH = folder + path.delimiter + prior;
+        try { return probe.warmProcessTable(); } finally { process.env.PATH = prior; }
+      };
+      const first = run().then(() => { finished = true; });
+      try {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1100);
+        const second = (() => { try { return run(); } finally { clock.mockRestore(); } })();
+        expect((await request(app).get('/health')).status).toBe(200);
+        expect(finished).toBe(false);
+        expect(probe.psSnapshotForks).toBe(1);
+        fs.writeFileSync(path.join(folder, 'ps.release'), '');
+        await second;
+      } finally {
+        fs.writeFileSync(path.join(folder, 'ps.release'), '');
+        await first;
+        probe.stopMonitoring();
+      }
     });
 
     it('GET /health answers 200 fast (cache-served, never hits the slow tmux)', async () => {
