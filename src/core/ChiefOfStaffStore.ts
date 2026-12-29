@@ -1417,7 +1417,7 @@ export interface CheckStateConfig {
   breakerRestartsPerWeek: number;
   /** The loop leaves ineligible projects on normal check cadence even if they use Momentum. */
   stalledRetries?: boolean;
-  momentumObservation?: { at: number; state: 'stalled' | 'waiting' | 'other'; reason: string };
+  momentumObservation?: { at: number; quietUntil?: number; released?: boolean; state: 'stalled' | 'waiting' | 'other'; reason: string };
   /** Deterministic jitter seed (0..1) applied as ±10% to the cadence. */
   jitter?: number;
   /**
@@ -1610,7 +1610,9 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   let lastCredited = -1;
   for (let i = 0; i < attempts.length; i++) if (followed(i)) lastCredited = i;
   const unparkAt = bindingState?.lastUnparkAt ?? null;
-  const sinceProgress = attempts.filter((a, i) => i > lastCredited && (!lastProgressAt || a.at > lastProgressAt) && (!unparkAt || a.at > unparkAt) && !bgLive.has(a.intentKey));
+  // A background task can excuse a failed attempt, but cannot undo a delivery.
+  const afterProgress = attempts.filter((a, i) => i > lastCredited && (!lastProgressAt || a.at > lastProgressAt) && (!unparkAt || a.at > unparkAt));
+  const sinceProgress = afterProgress.filter(a => !bgLive.has(a.intentKey));
   const nowMs = now.getTime();
   // A progress-followed attempt never counts toward the weekly breaker (s12 §7, amending parent §2.7).
   const inWindow = attempts.filter((a, i) => nowMs - Date.parse(a.at) <= WEEK_MS && (!unparkAt || a.at > unparkAt) && !followed(i) && !bgLive.has(a.intentKey));
@@ -1695,7 +1697,20 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     // sequence over. Corrections never increase the wake count or trigger a notice.
     const corrections = letters.filter(a => a.action === 'redirect' && deliveryTime(a) > lastWake).length;
     const delay = 30 * 60_000 * 2 ** Math.min(3, Math.max(0, wakes.length - 1, corrections));
-    nextActionAllowedAt = Number.isFinite(latest) ? new Date(latest + delay).toISOString() : null;
+    // A new episode does not reset the minimum distance. Keep the ordinary
+    // retry sequence independent of background work and of refused attempts.
+    let deadline = latest + delay;
+    if (!observation?.released) {
+      for (const a of afterProgress) {
+        if (bgLive.has(a.intentKey) && a.action !== 'redirect' && delivered(a)) {
+          deadline = Math.max(deadline, deliveryTime(a) + 30 * 60_000);
+        }
+      }
+      if (observation?.quietUntil !== undefined && observation.quietUntil > nowMs) {
+        deadline = Math.max(deadline, observation.quietUntil);
+      }
+    }
+    nextActionAllowedAt = Number.isFinite(deadline) ? new Date(deadline).toISOString() : null;
     // When a due check could not deliver, avoid scheduling every subsequent tick in the past.
     const checked = last ? Date.parse(last.at as string) : observation?.at ?? nowMs;
     const due = nextActionAllowedAt && (!last || Date.parse(nextActionAllowedAt) > checked)
