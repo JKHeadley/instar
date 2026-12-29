@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { addAgentSpeedDeadlines } from '../scaffold/agentSpeedDeadlines.js';
+import { ANSWER_PEOPLE_COMMAND } from '../messaging/shared/answerPeople.js';
 
 // ---------------------------------------------------------------------------
 // Framework conventions
@@ -117,7 +118,7 @@ export interface RenderIdentityOptions {
   /**
    * When true, append a framework-aware Telegram-relay reminder section to
    * the rendered shadow. Codex CLI has no SessionStart-hook analog to the
-   * Claude Code shell hook that injects "MANDATORY: relay back" — so the
+   * Claude Code shell hook that injects the relay instruction — so the
    * reminder has to live in AGENTS.md to survive past the first message
    * within a long-running session. Defaults to false; callers that know
    * Telegram is configured should pass true. Detection logic stays in the
@@ -245,8 +246,8 @@ function buildCodexContinuationAppendix(): string {
  * (`buildTelegramRelayBlock`) but is phrased for the system-prompt context
  * rather than the per-message turn.
  *
- * For Claude Code, the SessionStart shell hook already injects "MANDATORY:
- * After EVERY response, relay…" — but rendering it into CLAUDE.md too is
+ * For Claude Code, the SessionStart shell hook already injects the same
+ * sentence — but rendering it into CLAUDE.md too is
  * harmless redundancy that survives hook removal or misconfiguration.
  *
  * For Codex CLI, this is the ONLY persistent mechanism — Codex has no
@@ -269,7 +270,7 @@ function buildPersistentRelayAppendix(framework: string): string {
   return [
     `## Telegram Relay (MANDATORY)`,
     ``,
-    `Every Telegram message you receive arrives prefixed \`[telegram:N "topic name" from User]\`. After responding, you MUST run this exact bash command to send the user your reply — without it, the user only sees sentinel messages and thinks you ignored them:`,
+    `Every Telegram message you receive arrives prefixed \`[telegram:N "topic name" from User]\`. ${ANSWER_PEOPLE_COMMAND}`,
     ``,
     '```bash',
     `cat <<'EOF' | .instar/scripts/telegram-reply.sh N`,
@@ -285,7 +286,7 @@ function buildPersistentRelayAppendix(framework: string): string {
     `- Relay ONLY conversational text — not tool output, raw logs, or internal reasoning.`,
     `- Send a short ACK first ("Got it, looking into this…"), then do the work, then send the full reply.`,
     isHooklessFramework
-      ? `- ${FRAMEWORK_DISPLAY_NAMES[framework] ?? framework} specifically: this convention applies to EVERY turn in a Telegram-spawned session, not just the first one. There's no SessionStart hook reminder beyond this shadow-file section.`
+      ? `- ${FRAMEWORK_DISPLAY_NAMES[framework] ?? framework} specifically: this convention applies to EVERY message from a person in a Telegram-spawned session, not just the first one. There's no SessionStart hook reminder beyond this shadow-file section.`
       : `- Claude Code specifically: the SessionStart hook reinforces this on session start; this section is the durable backup.`,
   ].join('\n');
 }
