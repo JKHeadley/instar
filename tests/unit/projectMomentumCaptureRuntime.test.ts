@@ -1,10 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { buildCaptureRuntime, type CaptureRuntimeDeps } from '../../src/server/projectMomentumCaptureRuntime.js';
 import type { CaptureRecord } from '../../src/core/MomentumCaptureService.js';
+import { MomentumOwnerFixService } from '../../src/core/MomentumOwnerFixService.js';
+import { foldCosRequests } from '../../src/core/MomentumOwnerFix.js';
+import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 
 function deps(over: Partial<CaptureRuntimeDeps> = {}) {
   const bus = new EventEmitter();
@@ -45,6 +48,64 @@ describe('projectMomentumCaptureRuntime wiring', () => {
     bus.emit('Stop', { event: 'Stop', instar_session: 'echo-x', instar_session_id: 'inc-1' });
     expect(await rt.queue.consume(async () => true)).toBe(0);
     rt.stop();
+  });
+
+  describe('since when nobody could read a project', () => {
+    const PROJECT = 'telegram:703';
+    const START = Date.parse('2026-11-29T08:00:00Z');
+    const MIN = 60_000;
+    let seq = 0;
+    const entry = (origin: string, recordType: string, body: Record<string, unknown>): MomentumUnionEntry => ({ origin, data: { recordType, writerRole: recordType === 'milestone-node' ? 'project-session' : 'server',
+      conversationKey: PROJECT, recordKey: String(++seq), op: 'put', hlc: { physical: START + seq, logical: 0, node: origin }, body } } as MomentumUnionEntry);
+    const step = () => entry('m-a', 'milestone-node', { conversationKey: PROJECT, nodeId: 'n1', parentId: 'root', title: 't', result: 'r', check: { type: 'pr-merged', spec: '1' }, target: null, forecast: 'f', status: 'active', confidence: 'medium', dependsOn: [] });
+    /** Two machines, each with a journal of its own; `both` is what replication gives either of them. */
+    function pool(ownerOf: () => string | null, readable: () => boolean, runsOn: string) {
+      const journals: Record<string, MomentumUnionEntry[]> = { 'm-a': [step()], 'm-b': [] };
+      const both = () => ({ complete: true, entries: [...journals['m-a'], ...journals['m-b']] });
+      const asked = vi.fn((keys: ReadonlyArray<string>) => new Set(readable() ? keys : []));
+      const write = (id: string) => (r: CaptureRecord) => { journals[id].push({ ...entry(id, r.type, r.body), data: { ...entry(id, r.type, r.body).data, conversationKey: r.conversationKey } }); return { outcome: 'emitted' }; };
+      const machine = (id: string, holder: boolean) => buildCaptureRuntime(deps({
+        machineId: id, holdsLease: () => holder, union: () => ({ complete: true, entries: journals[id] }), write: write(id), linkedProgressAttempt: () => null,
+        unread: { union: both, ownerOf, readable: asked },
+        runningSessions: () => id === runsOn ? [{ tmuxSession: 'sample', telegramTopicId: 703, startedAt: '' }] : [],
+      }).d);
+      return { journals, both, asked, write, a: machine('m-a', true), b: machine('m-b', false) };
+    }
+    const notes = (entries: MomentumUnionEntry[]) => entries.filter((e) => (e.data.body as { kind?: string }).kind === 'unread').map((e) => e.data.body);
+
+    for (const [who, owner, runsOn, noted] of [
+      ['its own machine', 'm-b', '', true], ['nobody, although its session runs there', null, 'm-b', true], ['nobody, and no session runs', null, '', false],
+    ] as const) it('a machine without the lease notes a project of ' + who + ': ' + noted, async () => {
+      const p = pool(() => owner, () => false, runsOn);
+      try { await p.b.leasePass(); expect(notes(p.journals['m-b'])).toHaveLength(noted ? 1 : 0); }
+      finally { p.a.stop(); p.b.stop(); }
+    });
+
+    it('one letter at 30 minutes although the project moved at 20 without a turn, and its new machine ends it', async () => {
+      let minute = 0;
+      const p = pool(() => minute < 20 ? 'm-a' : 'm-b', () => minute >= 60, 'm-b');
+      const sentAt: number[] = [];
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        for (; minute <= 90; minute += 3) {
+          vi.setSystemTime(START + minute * MIN);
+          await p.b.leasePass();
+          await p.a.leasePass();
+          await new MomentumOwnerFixService({
+            enabled: () => true, gateOpen: () => true, holdsLease: () => true, leaseEpoch: () => 1, readUnion: p.both, write: p.write('m-a') as never, resourcesConfig: () => [],
+            resolveChiefOfStaff: async () => null, resolveAlarm: async () => ({ conversationKey: 'telegram:4', machineId: 'm-a', session: 'diagnosis' }), resolveConversation: async () => null,
+            sendRequest: async () => { sentAt.push(minute); return { delivered: true }; }, wake: async () => ({ sent: false }), isOwnerPaused: () => false, isParked: () => false,
+          }).tick();
+        }
+        expect(sentAt).toEqual([30]);
+        expect([...foldCosRequests(p.both().entries).values()].map((r) => r.state)).toEqual(['withdrawn']);
+        expect(notes(p.journals['m-a'])).toEqual([{ kind: 'unread', since: START, at: START, readAt: 0 }]);
+        // The machine without the lease wrote these two notes and nothing else: no look, no stop record, no heartbeat.
+        expect(p.journals['m-b'].map((e) => e.data.body)).toEqual([
+          { kind: 'unread', since: START, at: START + 30 * MIN, readAt: 0 }, { kind: 'unread', since: null, at: START + 60 * MIN, readAt: START + 60 * MIN }]);
+        expect(p.asked).toHaveBeenCalledTimes(31); // one question per pass, for all projects of that machine together
+      } finally { p.a.stop(); p.b.stop(); vi.useRealTimers(); }
+    });
   });
 
   it('readers are real deps: a fingerprint read goes to the reader for its source type', async () => {

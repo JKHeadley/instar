@@ -94,6 +94,7 @@ export type CosRejectReason =
   | 'transfer-barrier'
   | 'operator-lease-expired'
   | 'next-action-not-allowed'
+  | 'retry-held'
   | 'lagging-fold'
   | 'other-intent-open'
   | 'stand-down'
@@ -233,7 +234,7 @@ export interface CosProtocolDeps {
   /** The operator check-in lease (§4), derived by PR 3; PR 2 takes it as a dep. */
   operatorLeaseLive(): boolean;
   /** Derived `nextActionAllowedAt` ISO for the conversation (null = none) and the newest check age in ms. */
-  actionGate(conversationKey: string): { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused?: boolean; allowedBy?: CosAdmittedBy };
+  actionGate(conversationKey: string): { retryHeld?: boolean; nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused?: boolean; allowedBy?: CosAdmittedBy };
   /** Freshness ceiling for the fold at execution (§2.4 step 2c): 2 ticks. */
   laggingFoldMs: number;
   withConversationLock<T>(conversationKey: string, fn: () => Promise<T>): Promise<T>;
@@ -457,6 +458,7 @@ export class ChiefOfStaffActionProtocol {
     try { gate = this.d.actionGate(cmd.conversationKey); } catch { /* @silent-fallback-ok: resolves to the SAFE side by design (refuse / stand down / no side effect) — the Chief of Staff action protocol must never act on an unreadable seam; every refusal is recorded or returned, never swallowed into action (docs/specs/chief-of-staff-topic.md §2.4) */ return 'lagging-fold'; }
     if (gate.newestCheckAgeMs !== null && gate.newestCheckAgeMs > this.d.laggingFoldMs) return 'lagging-fold';
     if (gate.nextActionAllowedAt && Date.parse(gate.nextActionAllowedAt) > this.d.now()) return 'next-action-not-allowed';
+    if (gate.retryHeld && (cmd.action === 'restart-inject' || cmd.action === 'restart-run')) return 'retry-held';
     if (requireUnpaused && gate.paused !== false) return 'owner-paused';
     return null;
   }
@@ -508,6 +510,10 @@ export class ChiefOfStaffActionProtocol {
         const g = this.d.actionGate(cmd.conversationKey);
         // An unreadable union reads as an infinitely old fold: refuse rather than read "not paused".
         if (g.newestCheckAgeMs === Number.POSITIVE_INFINITY) { await this.writeOutcome(key, 'rejected', 'ownership-machine', 'lagging-fold'); return { outcome: 'rejected', reason: 'lagging-fold' }; }
+        if (g.retryHeld && (cmd.action === 'restart-inject' || cmd.action === 'restart-run')) {
+          await this.writeOutcome(key, 'rejected', 'ownership-machine', 'retry-held');
+          return { outcome: 'rejected', reason: 'retry-held' };
+        }
         paused = g.paused === true;
       } catch { /* @silent-fallback-ok: resolves to the SAFE side by design (refuse / stand down / no side effect) — an unreadable gate refuses (docs/specs/chief-of-staff-topic.md §2.4) */ await this.writeOutcome(key, 'rejected', 'ownership-machine', 'lagging-fold'); return { outcome: 'rejected', reason: 'lagging-fold' }; }
       if (paused) { await this.writeOutcome(key, 'rejected', 'ownership-machine', 'owner-paused'); return { outcome: 'rejected', reason: 'owner-paused' }; }

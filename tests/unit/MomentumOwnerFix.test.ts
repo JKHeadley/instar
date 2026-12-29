@@ -5,6 +5,7 @@
  * facet (S12a exactly with no owner wait and no remedy), the remedy id, untrusted quoting and the audiences.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { buildS12bDeps, type S12bServerHandles } from '../../src/server/projectMomentumS12bWiring.js';
 import { MomentumOwnerFixService } from '../../src/core/MomentumOwnerFixService.js';
 import {
   clampOwnerFixLimits, OWNER_FIX_DEFAULTS, fixRecheckMs, remedyNodeId, isRemedyNodeId, rootIdleLineage, episodeIdOf, cosRequestId, momentumCardId, boardCardIdFor,
@@ -13,7 +14,7 @@ import {
   type OwnerWaitInfo, type OwnerCardState, type RemedyNode, type RegistryState,
 } from '../../src/core/MomentumOwnerFix.js';
 import type { ProjectWaitStates } from '../../src/core/MomentumWaitStates.js';
-import { projectMomentumStoreSchema } from '../../src/core/ProjectMomentumRecords.js';
+import { acceptanceHash, deliveryStuckLineage, projectMomentumStoreSchema } from '../../src/core/ProjectMomentumRecords.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 
 const KEY = 'telegram:150870';
@@ -278,5 +279,423 @@ describe('typed messages (§2a, §3): typed fields, the judge\'s step only as qu
     expect(fixWakeBrief(ep, 'add an independent stop')).toMatch(/\[momentum-episode fix\.1\] \[momentum-wake [0-9a-f]{16}\]/);
     expect(fixWakeBrief(ep, 'x')).toContain(FIX_KIND_TEXT['handoff-to-owning-session']);
     expect(releaseWakeBrief(['n1'], 'release:n1@1')).toMatch(/\[momentum-wake [0-9a-f]{16}\]/);
+  });
+});
+
+describe('one project alarm across repairs and unreadable evidence', () => {
+  const id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const other = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  function fixture() {
+    const entries: MomentumUnionEntry[] = [];
+    let now = T0;
+    const sent: string[] = [];
+    const daily = vi.fn();
+    const chief = { conversationKey: 'telegram:3', machineId: 'm', session: 'chief' };
+    const diagnosis = { conversationKey: 'telegram:4', machineId: 'm', session: 'diagnosis' };
+    const send = vi.fn(async (to: typeof chief) => { sent.push(to.session); return { delivered: true }; });
+    const resolve = vi.fn(async (route: 'chief' | 'diagnosis'): Promise<typeof chief | null> => route === 'chief' ? chief : diagnosis);
+    const state: { paused: () => boolean; parked: boolean; closed: boolean } = { paused: () => false, parked: false, closed: false };
+    const service = (sendRequest: ReturnType<typeof buildS12bDeps>['sendRequest'] = send) => new MomentumOwnerFixService({
+      enabled: () => true, gateOpen: () => true, holdsLease: () => true, leaseEpoch: () => 1, now: () => now,
+      readUnion: () => ({ complete: true, entries }), resourcesConfig: () => [],
+      write: r => { entries.push(rec(r.type, r.body, now, r.conversationKey)); return { outcome: 'emitted' }; },
+      resolveChiefOfStaff: async () => chief, resolveAlarm: resolve, resolveConversation: async () => null,
+      sendRequest, dailyNote: daily, wake: async () => ({ sent: false }), isOwnerPaused: () => state.paused(), isParked: () => state.parked, isClosed: () => state.closed,
+    });
+    const add = (requestId: string, fields: Record<string, unknown>) => entries.push(rec('cos-request',
+      { requestId, kind: 'escalation', lineage: L1, sendAttempts: 0, state: 'pending', ...fields }, now));
+    const repair = (requestId: string, deliveryId = id) => add(requestId,
+      { cause: 'delivery-stuck', deliveryId, subCause: 'input-present', step: 'respawn' });
+    const unknown = () => add('probe', { cause: 'unknown', lineage: L2, alarmSource: cosRequestId(['pr:1']) });
+    const receipt = (deliveryId = id, scan = 'complete', key = KEY) => entries.push(rec('wake-receipt', {
+      framework: 'claude-code', binding: { kind: 'claude-session', claudeSessionId: 'sample' }, captureMachineId: 'm',
+      instarSessionId: 'session', turnId: 'turn', turnSeq: 1, turnEndAt: now, turnEndEventId: 'ended',
+      deliveries: [{ id: deliveryId, source: 'momentum', markerAt: now, kind: 'new-turn' }], episodeKeys: [], linkedProgress: false, scan,
+    }, now, key));
+    const node = (dropped = false) => {
+      const body = { conversationKey: KEY, nodeId: 'n1', parentId: 'root', title: 't', result: 'r', check: { type: 'pr-merged', spec: '1' }, target: null, forecast: 'f', status: dropped ? 'dropped' : 'active', confidence: 'medium', dependsOn: [] };
+      const put = (recordType: string, writerRole: string, b: Record<string, unknown>) => entries.push({ origin: 'm', data: { recordType, writerRole, conversationKey: KEY, recordKey: recordType, op: 'put', hlc: { physical: now, logical: ++seq, node: 'm' }, body: b } });
+      put('milestone-node', 'project-session', body);
+      if (dropped) put('done-judgment', 'judge', { conversationKey: KEY, kind: 'drop', nodeId: 'n1', acceptanceHash: acceptanceHash(body as never), verdict: 'accepted' });
+    };
+    // What a machine notes about reading the project: a failed look says since when, a successful one ends it.
+    let readAt = 0;
+    const look = (since: number | null) => { if (since === null) readAt = now; entries.push(rec('momentum-state', { kind: 'unread', since, readAt }, now)); };
+    return { service, entries, sent, resolve, daily, send, add, repair, unknown, receipt, chief, state, node, look, now: () => now,
+      advance: (ms = MIN) => { now += ms; }, requests: () => foldCosRequests(entries) };
+  }
+
+  for (const first of ['repair', 'probe']) it('keeps one alarm after an acknowledgment and restart, starting with ' + first, async () => {
+    const f = fixture();
+    if (first === 'repair') f.repair('repair'); else f.unknown();
+    const svc = f.service();
+    await svc.tick();
+    expect(svc.ackRequest(first, { conversationKeys: [first === 'repair' ? 'telegram:3' : 'telegram:4'], session: 'recipient' }).outcome).toBe('acked');
+    f.advance(25 * H);
+    if (first === 'repair') f.unknown(); else f.repair('repair');
+    await f.service().tick();
+    f.repair('repeat');
+    await f.service().tick();
+    expect(f.sent.sort()).toEqual(['chief', 'diagnosis']);
+    const rows = [...f.requests().values()];
+    expect(rows.map(r => r.fields.alarmId)).toEqual([first, first, first]);
+    expect(rows.find(r => r.requestId === 'repeat')?.fields).toMatchObject({ deliveryId: id, step: 'respawn' });
+    expect(f.daily).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first dispatch uncertain when the router accepts then throws across restart', async () => {
+    const f = fixture();
+    const routerSend = vi.fn(async () => { f.sent.push('chief'); throw new Error('response lost'); });
+    const wire = () => buildS12bDeps({ routerSend, projectName: 'garden', selfMachineId: 'm' } as unknown as S12bServerHandles);
+    f.repair('one');
+    await f.service(wire().sendRequest).tick();
+    f.advance(10 * MIN);
+    await f.service(wire().sendRequest).tick();
+    expect(f.sent).toEqual(['chief']);
+    expect(f.requests().get('one')?.fields.alarmSending).toBe(true);
+  });
+
+  it('joins a second cause before retiring the first across restart', async () => {
+    const f = fixture();
+    f.repair('one');
+    const svc = f.service();
+    await svc.tick();
+    expect(svc.ackRequest('one', { conversationKeys: ['telegram:3'], session: 'recipient' }).outcome).toBe('acked');
+    f.advance(); f.repair('two', other);
+    f.advance(); f.receipt();
+    await f.service().tick();
+    expect(f.requests().get('one')?.state).toBe('withdrawn');
+    expect(f.requests().get('two')?.fields.alarmId).toBe('one');
+    expect(f.sent).toEqual(['chief']);
+  });
+
+  it('allows a new alarm when the receipt came before the next cause between passes', async () => {
+    const f = fixture();
+    f.repair('one');
+    await f.service().tick();
+    f.advance(); f.receipt();
+    f.advance(); f.repair('two', other);
+    await f.service().tick();
+    expect(f.sent).toEqual(['chief', 'chief']);
+    expect(f.requests().get('two')?.fields.alarmId).toBe('two');
+  });
+
+  it('ends only the cancelled delivery and allows a new cause', async () => {
+    const f = fixture();
+    f.repair('one');
+    await f.service().tick();
+    f.advance();
+    f.entries.push(rec('delivery-reservation', { ownerMachineId: 'm', generation: 1, mode: 's10',
+      deliveryId: id, source: 'momentum', state: 'cancelled' }, T0 + MIN));
+    f.advance(); f.repair('two', other);
+    await f.service().tick();
+    expect(f.requests().get('one')?.state).toBe('withdrawn');
+    expect(f.sent).toEqual(['chief', 'chief']);
+  });
+
+  it('requires a fence specific to each takeover of the same conversation', async () => {
+    const f = fixture();
+    const takeover = (name: string, lineage: string) => f.add(name, { cause: 'delivery-stuck',
+      subCause: 'takeover-unfenced', step: 'fence-wait', lineage });
+    takeover('one', L1);
+    await f.service().tick();
+    f.advance();
+    f.entries.push(rec('delivery-reservation', { ownerMachineId: 'm', generation: 1, mode: 's10',
+      deliveryId: id, source: 'momentum', state: 'consumed', fencedTakeover: L1 }, T0 + MIN));
+    f.advance(); takeover('two', L2);
+    await f.service().tick();
+    expect(f.requests().get('one')?.state).toBe('withdrawn');
+    expect(f.requests().get('two')?.state).toBe('sent');
+    expect(f.sent).toEqual(['chief', 'chief']);
+  });
+
+  for (const kind of ['written', 'idle', 'dependency', 'owner', 'unsettled']) it('allows a fresh alarm after the ' + kind + ' wait ends', async () => {
+    const f = fixture();
+    let at = T0 - MIN;
+    const project = (recordType: string, body: Record<string, unknown>) => f.entries.push({ origin: 'm', data: {
+      recordType, conversationKey: KEY, recordKey: recordType + f.entries.length, writerRole: 'project-session', op: 'put',
+      hlc: { physical: at, logical: f.entries.length, node: 'm' }, body: { conversationKey: KEY, ...body },
+    } });
+    const node = (nodeId: string, dependsOn: string[]) => project('milestone-node', { nodeId,
+      parentId: nodeId === 'n1' ? null : 'n1', title: 'Plant herbs', result: 'Planted',
+      check: { type: 'pr-merged', spec: '1' }, target: '2026-12-01T00:00:00Z', forecast: 'soon',
+      status: 'active', confidence: 'medium', dependsOn });
+    const wait = (ref: string, reviewDeadline: string, accountableParty = kind === 'owner' ? 'owner' : 'outside-party') => project('momentum-wait', { waitId: 'garden',
+      objective: 'Check soil', accountableParty, reason: 'external', holds: ['n1'],
+      evidence: [{ type: 'pr', ref }], reviewDeadline });
+    const cyclic = kind === 'idle' || kind === 'unsettled';
+    node('n1', cyclic ? ['n2'] : kind === 'dependency' ? ['telegram:456:n2'] : []);
+    if (cyclic) node('n2', ['n1']);
+    if (kind === 'written' || kind === 'owner') wait('1', '2026-12-01T00:00:00Z');
+    const pr = f.service().readProject(f.entries, KEY, T0, null);
+    const prev = pr.view.waits[0];
+    const lineage = pr.states.waits.find(w => w.waitId === prev.waitId)!.lineage;
+    f.add('old', { cause: kind === 'owner' ? 'owner-not-confirmed' : 'cap-reached', lineage, ...(kind === 'written' ? {} :
+      { alarmWait: cosRequestId([prev.waitId]), alarmRevision: cosRequestId([prev.revision]) }) });
+    f.repair('first');
+    await f.service().tick();
+    f.advance(); at += 2 * MIN;
+    f.receipt();
+    if (kind === 'unsettled') wait('1', '2026-12-02T00:00:00Z');
+    if (kind === 'written' || kind === 'owner') wait('1', '2026-12-02T00:00:00Z');
+    await f.service().tick();
+    expect(f.requests().get('old')?.state).not.toBe('withdrawn');
+    f.advance(); at += MIN;
+    if (kind === 'unsettled') {
+      const garden = f.service().readProject(f.entries, KEY, at, null).view.waits.find(w => w.waitId === 'garden')!;
+      f.entries.push({ origin: 'm', data: { recordType: 'wait-judgment', writerRole: 'judge',
+        recordKey: 'unavailable', conversationKey: KEY, op: 'put', hlc: { physical: at, logical: 0, node: 'm' },
+        body: { conversationKey: KEY, waitId: 'garden', waitRevision: garden.revision, dispositions: { n1: 'couldnt-check' },
+          category: 'external', reason: 'unavailable', recheckAt: null, couldNotCheck: 'evidence-unreadable' } } });
+      await f.service().tick();
+      expect(f.requests().get('old')?.state).not.toBe('withdrawn');
+      f.advance(); at += MIN;
+      node('n2', []);
+    } else if (kind === 'written') wait('2', '2026-12-02T00:00:00Z');
+    else if (kind === 'owner') wait('1', '2026-12-02T00:00:00Z', 'outside-party');
+    else node('n1', []);
+    await f.service().tick();
+    expect(f.requests().get('old')?.state).toBe('withdrawn');
+    f.advance(25 * H); f.repair('next', other);
+    await f.service().tick();
+    expect(f.sent.filter(target => target === 'chief')).toHaveLength(2);
+  });
+
+  it('leaves an unattributable legacy takeover in history', async () => {
+    const f = fixture();
+    f.add('legacy', { cause: 'delivery-stuck', subCause: 'takeover-unfenced',
+      step: 'fence-wait', lineage: deliveryStuckLineage(KEY, 'takeover') });
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    f.advance(); f.repair('new');
+    await f.service().tick();
+    expect(f.requests().get('new')?.state).toBe('sent');
+    expect(f.requests().get('legacy')?.fields.alarmId).toBeUndefined();
+  });
+
+  it('diagnoses new failed streaks on both sources after a legacy acknowledgment', async () => {
+    const f = fixture();
+    const project = (recordType: string, body: Record<string, unknown>) => f.entries.push({ origin: 'm', data: {
+      recordType, conversationKey: KEY, recordKey: recordType, writerRole: 'project-session', op: 'put',
+      hlc: { physical: T0 - MIN, logical: 0, node: 'm' }, body: { conversationKey: KEY, ...body },
+    } });
+    project('milestone-node', { nodeId: 'n1', parentId: null, title: 'Plant herbs', result: 'Planted',
+      check: { type: 'pr-merged', spec: '1' }, target: '2026-12-01T00:00:00Z', forecast: 'soon',
+      status: 'active', confidence: 'medium', dependsOn: [] });
+    project('momentum-wait', { waitId: 'garden', objective: 'Check soil', accountableParty: 'outside-party',
+      reason: 'external', holds: ['n1'], evidence: [{ type: 'pr', ref: '1' }, { type: 'pr', ref: '2' }],
+      reviewDeadline: '2026-12-01T00:00:00Z' });
+    const wait = f.service().readProject(f.entries, KEY, T0, null).states.waits.find(w => w.waitId === 'garden')!;
+    const lineage = wait.lineage;
+    f.add('old', { cause: 'unknown', lineage, state: 'sent', sentTo: 'telegram:3', sendAttempts: 1 });
+    f.entries.push(rec('cos-request-ack', { requestId: 'old', byConversation: 'telegram:3', bySession: 'reader' }, T0));
+    let slot = 0;
+    const probe = (sourceId: string, outcome: 'failed' | 'ok') => {
+      f.advance();
+      f.entries.push(rec('source-probe', { lineage, sourceId, slot: ++slot, outcome }, T0 + slot * MIN));
+    };
+    for (const source of wait.sourceIds) {
+      probe(source, 'ok');
+      for (let i = 0; i < 3; i++) probe(source, 'failed');
+      await f.service().tick();
+      await f.service().tick();
+      probe(source, 'ok');
+      await f.service().tick();
+    }
+    expect(f.sent).toEqual(['diagnosis', 'diagnosis']);
+    expect(f.requests().get('old')?.fields.alarmId).toBeUndefined();
+  });
+
+  it('leaves unlinked acknowledged history outside the current alarm', async () => {
+    const f = fixture();
+    f.add('old', { cause: 'owner-not-confirmed', state: 'sent', sentTo: 'telegram:3', sendAttempts: 1 });
+    f.entries.push(rec('cos-request-ack', { requestId: 'old', byConversation: 'telegram:3', bySession: 'reader' }, T0));
+    f.advance(); f.repair('new');
+    await f.service().tick();
+    expect(f.requests().get('old')?.fields.alarmId).toBeUndefined();
+    expect(f.sent).toEqual(['chief']);
+  });
+
+  it('tries a definite refusal again after an hour on the same request', async () => {
+    const f = fixture();
+    f.repair('one');
+    for (let i = 0; i < 3; i++) {
+      f.send.mockResolvedValueOnce({ delivered: false });
+      await f.service().tick();
+      f.advance(3 * MIN);
+    }
+    await f.service().tick();
+    expect(f.send).toHaveBeenCalledTimes(3);
+    f.advance(H);
+    await f.service().tick();
+    expect(f.sent).toEqual(['chief']);
+    expect(f.requests().get('one')?.sendAttempts).toBe(3);
+  });
+
+  it('serializes simultaneous requests and retires only the proven delivery before a later recurrence', async () => {
+    const f = fixture();
+    f.repair('one'); f.repair('two', other);
+    await Promise.all([f.service().tick(), f.service().tick()]);
+    expect(f.sent).toEqual(['chief']);
+    f.advance(); f.receipt();
+    await f.service().tick();
+    expect(f.requests().get('one')?.state).toBe('withdrawn');
+    expect(f.requests().get('two')?.state).not.toBe('withdrawn');
+    expect(f.sent).toEqual(['chief']);
+    f.advance(); f.receipt(other);
+    await f.service().tick();
+    f.advance(); f.repair('three', 'new-delivery');
+    await f.service().tick();
+    expect(f.sent).toEqual(['chief', 'chief']);
+    expect(f.requests().get('three')?.fields.alarmId).toBe('three');
+  });
+
+  it('suppresses an alarm after receipt, consumption and turn start for the same delivery', async () => {
+    const f = fixture();
+    f.repair('queuedSample');
+    f.advance(); f.receipt();
+    f.entries.push(rec('delivery-reservation', { ownerMachineId: 'm', generation: 1, mode: 's10',
+      deliveryId: id, source: 'momentum', state: 'consumed' }, T0 + MIN + 1));
+    f.entries.push(rec('wake-intent', { id, episodeKey: KEY + '@1', attempt: 1, mintedAt: T0, sentAt: T0,
+      checkBackAt: T0 + 3 * MIN, state: 'turn-started' }, T0 + MIN + 2));
+    f.advance(3 * MIN);
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    expect(f.requests().get('queuedSample')?.state).toBe('withdrawn');
+  });
+
+  it('rechecks a receipt before sending an alarm, preserving a different delivery and ignoring incomplete scans', async () => {
+    const f = fixture();
+    f.repair('queuedSample');
+    f.advance(1); // Resolve queuedSample first. Equal timestamps would put other first by request ID.
+    f.repair('other', other);
+    f.receipt(other, 'unknown'); f.receipt(other, 'complete', 'telegram:99');
+    f.resolve.mockImplementationOnce(async () => { f.receipt(); return f.chief; });
+    await f.service().tick();
+    expect(f.requests().get('queuedSample')?.state).toBe('withdrawn');
+    expect(f.requests().get('other')?.state).toBe('sent');
+    expect(f.sent).toEqual(['chief']);
+  });
+
+  it('checks consumption before retry and never forwards an unavailable diagnosis to the Chief or daily note', async () => {
+    const f = fixture();
+    f.repair('retry');
+    f.send.mockResolvedValueOnce({ delivered: false });
+    await f.service().tick();
+    f.advance();
+    f.entries.push(rec('delivery-reservation', { ownerMachineId: 'm', generation: 1, mode: 's10', deliveryId: id,
+      source: 'momentum', state: 'consumed' }, T0 + MIN));
+    f.unknown(); f.add('missing', {}); f.add('incomplete', { cause: 'delivery-stuck', subCause: 'input-present' });
+    f.resolve.mockResolvedValue(null);
+    await f.service().tick();
+    expect(f.requests().get('retry')?.state).toBe('withdrawn');
+    expect(f.requests().get('probe')?.state).toBe('pending');
+    f.advance(25 * H);
+    await f.service().tick();
+    expect(f.requests().get('probe')?.state).toBe('pending');
+    expect(f.send).toHaveBeenCalledTimes(1);
+    expect(f.daily).not.toHaveBeenCalled();
+  });
+
+  it('sends one internal letter when a project could not be read for 30 minutes, and one more only after somebody read it', async () => {
+    const f = fixture();
+    f.node(); f.look(T0);
+    f.advance(30 * MIN - 1); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    f.advance(1); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis']);
+    expect(f.send.mock.calls[0]).toMatchObject([{ session: 'diagnosis' }, { subject: 'A tracked project could not be read for 30 minutes', body: expect.stringContaining(new Date(T0).toISOString()) }]);
+    f.advance(5 * H); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toHaveLength(1);
+    f.advance(); f.look(null);
+    await f.service().tick();
+    expect([...f.requests().values()].map(r => r.state)).toEqual(['withdrawn']);
+    f.advance(); const again = f.now(); f.look(again);
+    f.advance(30 * MIN); f.look(again);
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis', 'diagnosis']);
+    expect(f.daily).not.toHaveBeenCalled();
+  });
+
+  it('an older end that arrives late gives no second letter; a new time after a real end does, also when both arrive together', async () => {
+    const f = fixture();
+    const note = (since: number | null, at: number, readAt: number) => f.entries.push({ origin: 'b', data: { recordType: 'momentum-state', writerRole: 'server', conversationKey: KEY, recordKey: 'late' + at, op: 'put',
+      hlc: { physical: at, logical: 0, node: 'b' }, body: { kind: 'unread', since, at, readAt } } } as never);
+    const at = (minute: number) => T0 + minute * MIN;
+    f.node(); f.advance(40 * MIN);
+    note(at(10), at(40), 0);
+    await f.service().tick();
+    f.advance(MIN);
+    note(null, at(5), at(5)); note(at(8), at(8), at(5));
+    await f.service().tick(); await f.service().tick();
+    expect([...f.requests().values()].map(r => r.state)).toEqual(['sent']);
+    expect(f.sent).toEqual(['diagnosis']);
+    f.advance(40 * MIN);
+    note(null, at(45), at(45)); note(at(50), at(80), at(45));
+    await f.service().tick(); await f.service().tick();
+    expect([...f.requests().values()].map(r => r.state)).toEqual(['withdrawn', 'sent']);
+    expect(f.sent).toEqual(['diagnosis', 'diagnosis']);
+  });
+
+  it('sends that letter beside another open alarm, and also when the pause cannot be read', async () => {
+    const f = fixture();
+    f.unknown();
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis']);
+    f.state.paused = () => { throw new Error('unreadable'); };
+    f.node(); f.advance(30 * MIN); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis', 'diagnosis']);
+  });
+
+  for (const rest of ['paused', 'parked', 'closed', 'finished'] as const) it('sends no such letter for a project that is ' + rest, async () => {
+    const f = fixture();
+    if (rest === 'paused') f.state.paused = () => true; else if (rest !== 'finished') f.state[rest] = true;
+    f.node(rest === 'finished'); f.advance(30 * MIN); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    expect(f.requests().size).toBe(0);
+  });
+
+  it('keeps that letter while it has no recipient and sends it only if the project still needs it then', async () => {
+    const f = fixture();
+    let rests = false;
+    f.state.paused = () => rests;
+    f.resolve.mockResolvedValue(null);
+    f.node(); f.advance(30 * MIN); f.look(T0);
+    await f.service().tick();
+    expect([...f.requests().values()].map(r => r.state)).toEqual(['pending']);
+    // The project is paused while the recipient is being looked up.
+    f.resolve.mockImplementation(async () => { rests = true; return f.chief; });
+    f.advance(25 * H); f.look(T0);
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    rests = false;
+    f.resolve.mockResolvedValue({ conversationKey: 'telegram:4', machineId: 'm', session: 'diagnosis' });
+    f.node(true);
+    await f.service().tick();
+    expect(f.sent).toEqual([]);
+    f.advance(); f.node();
+    await f.service().tick();
+    await f.service().tick();
+    expect(f.sent).toEqual(['diagnosis']);
+  });
+
+  it('requires a successful probe for the same source and leaves approval and credential requests separate', async () => {
+    const f = fixture();
+    f.unknown();
+    f.add('approval', { kind: 'approval', cause: 'owner-approval' });
+    f.add('credential', { kind: 'credential', cause: 'owner-credential' });
+    await f.service().tick();
+    expect(f.sent.sort()).toEqual(['chief', 'chief', 'diagnosis']);
+    for (const sourceId of ['pr:2', 'pr:1']) {
+      f.advance();
+      f.entries.push(rec('source-probe', { lineage: L2, sourceId, slot: 1, outcome: 'ok' }, T0 + MIN));
+      await f.service().tick();
+      expect(f.requests().get('probe')?.state).toBe(sourceId === 'pr:1' ? 'withdrawn' : 'sent');
+    }
   });
 });

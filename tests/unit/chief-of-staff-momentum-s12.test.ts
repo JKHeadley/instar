@@ -338,6 +338,18 @@ describe('ChiefOfStaffLoop: a project confirmed on another machine', () => {
     bind(w, 'm_b');
     expect(l.linkedProgressAttempt(CK)!.key).not.toBe(before.key);
   });
+  it('answers which of many projects can be read on one read of the records', () => {
+    const w = world(); bind(w);
+    let reads = 0, whole = true;
+    const other = 'telegram:9911';
+    const l = loop(w, { ...twoMachines(w, () => { reads++; return whole ? w.j.entries.slice() : null; }), momentumOwnedLocally: (k) => k !== 'telegram:9912' });
+    expect([...l.linkedProgressReadable([CK, other, 'telegram:9912'])]).toEqual([CK]);
+    expect(reads).toBe(1);
+    whole = false;
+    expect(l.linkedProgressReadable([CK]).size).toBe(0);
+    expect(l.linkedProgressReadable(['telegram:9912']).size).toBe(0);
+    expect(reads).toBe(2);
+  });
   it('one machine that cannot be read: could not check, even with a binding here', () => {
     const w = world(); bind(w);
     const l = loop(w, twoMachines(w, () => null));

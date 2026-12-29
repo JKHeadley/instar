@@ -115,6 +115,8 @@ export const MOMENTUM_PACING_DEFAULTS = { repeatWakeFloorHours: 1, floorWakesPer
 
 /** The pacing keys as configured (`projectMomentum.repeatWakeFloorHours` and the two weekly caps), any of them absent. */
 export interface MomentumPacingInput {
+  /** Read only at the point of considering a repeat or an alarm. */
+  retryEvidence?: (after: number) => 'actionable' | 'movement' | 'unknown';
   observation?: CheckStateConfig['momentumObservation'];
   repeatWakeFloorHours?: unknown; floorWakesPerWeek?: unknown; fixWakesPerWeek?: unknown;
   /** s10 §7.2: `projectMomentum.chainedWakesPerDay` (clamped [0, 48], default 24). */
@@ -847,6 +849,17 @@ export class ChiefOfStaffLoop {
     this.pendingNote.push({ kind: 'needs-you', text: line }); // the last voice of a request that may be the owner's: never only logged
   }
 
+  private retrySupported(p: BoundProject, state: ProjectCheckState, entries: UnionEntry[], now: number): boolean {
+    const after = state.stalledRetry?.latestWakeAt;
+    if (after === undefined) return true;
+    const live = this.momentumEnrollment(p.conversationKey);
+    if (!live || typeof live === 'string') return false;
+    if (live.observation && (live.observation.state !== 'stalled' || live.observation.at <= after)) return false;
+    const at = this.verifiedProgress(p, entries, now).lastProgressAt;
+    if (at && Date.parse(at) > after) return false;
+    return !live.retryEvidence || live.retryEvidence(after) === 'actionable';
+  }
+
   /** Only the project owner can prove the delivery history. A tail can suggest a check,
    * but only complete authority and evidence reads can authorize a new notice. */
   private async notifyStall(p: BoundProject, cfg: ChiefOfStaffLoopConfig, now: number): Promise<void> {
@@ -861,7 +874,7 @@ export class ChiefOfStaffLoop {
     if (facet?.ownerWait || facet?.facet) return;
     const state = foldProjectCheckState(local, p.conversationKey, this.stateCfg(cfg, current, p.conversationKey), new Date(now), current.binding);
     const retry = state.stalledRetry;
-    if (!retry?.thirdIntent) return;
+    if (!retry?.thirdIntent || !this.retrySupported(current, state, local, now)) return;
     const key = sha256('stall:' + retry.thirdIntent);
     const reserved = ({ data }: UnionEntry) => data.recordType === 'note' && data.kind === 'stall' &&
       Array.isArray(data.itemKeys) && data.itemKeys.includes(key);
@@ -924,7 +937,7 @@ export class ChiefOfStaffLoop {
   ownerGoOnAt(conversationKey: string): string { return ownerGoOnTime(this.d.journal.loadUnion(), conversationKey); }
 
   /** §2.4 step 2(c) input for the protocol: the derived action gate for one conversation. */
-  actionGate(conversationKey: string): { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused: boolean; allowedBy?: import('./ChiefOfStaffStore.js').CosAdmittedBy } {
+  actionGate(conversationKey: string): { retryHeld?: boolean; nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused: boolean; allowedBy?: import('./ChiefOfStaffStore.js').CosAdmittedBy } {
     let union: UnionEntry[] = [];
     try { union = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: an unreadable union reads as a lagging fold ⇒ the protocol rejects (safe side) */ return { nextActionAllowedAt: null, newestCheckAgeMs: Number.POSITIVE_INFINITY, paused: false }; }
     const cfg = this.d.config();
@@ -946,13 +959,20 @@ export class ChiefOfStaffLoop {
     // The binding and the pause are authority, so both may come from another machine; the evidence stays local.
     const binding = foldBindingState(authorityUnion).get(conversationKey);
     const st = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey, enrollment), new Date(this.d.now()), binding);
+    // Momentum's own wake reaches the protocol without going through checkProject.
+    // Stop before minting, and also on the protocol's last read before injection.
+    let retryHeld = false;
+    if (st.stalledRetry?.latestWakeAt !== undefined && enrollment?.retryEvidence) {
+      const current = boundProjects(authorityUnion).find(x => x.conversationKey === conversationKey);
+      retryHeld = !current || !this.retrySupported(current, st, union, this.d.now());
+    }
     const paused = !!binding?.pausedBy;
     const checkAge = st.lastCheckAt ? this.d.now() - Date.parse(st.lastCheckAt) : null;
     let momentumAge: number | null = null;
     try { const at = this.d.momentumFreshAt?.(conversationKey) ?? null; momentumAge = at !== null && Number.isFinite(at) ? Math.max(0, this.d.now() - at) : null; } catch { momentumAge = null; } // @silent-fallback-ok: an unreadable freshness leaves the Chief of Staff's own check age, the existing behaviour
     // The newer of the two counts; with no check-event at all the gate keeps its existing null (passes).
     const newestCheckAgeMs = checkAge === null ? checkAge : momentumAge === null ? checkAge : Math.min(checkAge, momentumAge);
-    return { nextActionAllowedAt: st.nextActionAllowedAt, newestCheckAgeMs, paused, ...(st.allowedBy ? { allowedBy: st.allowedBy } : {}) };
+    return { nextActionAllowedAt: st.nextActionAllowedAt, newestCheckAgeMs, paused, ...(retryHeld ? { retryHeld } : {}), ...(st.allowedBy ? { allowedBy: st.allowedBy } : {}) };
   }
 
   /** True when the owner has paused this conversation's project (reconciler / backstop stand-down, spec §3.3).
@@ -2271,6 +2291,7 @@ export class ChiefOfStaffLoop {
         prev = foldProjectCheckState(complete, p.conversationKey, this.stateCfg(cfg, current, p.conversationKey), new Date(now), current.binding);
       }
       if (prev?.stalledRetry && prev.nextActionAllowedAt && now < Date.parse(prev.nextActionAllowedAt)) return { restarted: false };
+      if (verdict === 'stalled' && prev?.stalledRetry && (progress || !this.retrySupported(p, prev, union, now))) return { restarted: false };
       if (prev?.parked || prev?.breakerTripped) {
         this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${prev.restartsWithoutProgress} restarts without progress${prev.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
       } else if (!leaseLive) {

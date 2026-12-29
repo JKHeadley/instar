@@ -190,6 +190,7 @@ export function buildS10Runtime(d: S10RuntimeDeps) {
     const snap = ledger.snapshot(key);
     const r = snap.current;
     gatedWrite({ type: 'delivery-reservation', conversationKey: key, keyParts: ['reservation', key], body: {
+      ...(snap.takeover?.fenced ? { fencedTakeover: deliveryStuckLineage(key, JSON.stringify([d.machineId, snap.takeover.since])) } : {}),
       conversationKey: key, ownerMachineId: d.machineId, mode: snap.mode, generation: snap.generation, deliveryId: r?.deliveryId ?? null, aliases: r?.aliases ?? [],
       source: r?.source ?? null, episodeKey: r?.episodeKey ?? null, state: r?.state ?? null, ...(r?.heldUnresolved ? { heldUnresolved: r.heldUnresolved.subCause } : {}), ...(r?.settledAt ? { settledAt: r.settledAt } : {}), at: Date.now(),
     } });
@@ -650,7 +651,9 @@ export function buildS10Runtime(d: S10RuntimeDeps) {
     if (active() && ledger.takeoverOverdue(key)) {
       // R105: no fence within the bound. The binding stays held and one repair request is raised (the overdue flag is the
       // once-guard); there may be no reservation yet, so it is written directly.
-      const lineage = deliveryStuckLineage(key, 'takeover');
+      const takeover = ledger.snapshot(key).takeover;
+      if (!takeover) return;
+      const lineage = deliveryStuckLineage(key, JSON.stringify([d.machineId, takeover.since]));
       const w = gatedWrite({ type: 'cos-request', conversationKey: key, keyParts: ['cos-request', lineage, String(Date.now())], body: {
         conversationKey: key, requestId: `ds-${lineage.slice(0, 24)}-${Date.now().toString(36)}`.slice(0, 64), kind: 'escalation', cause: 'delivery-stuck', subCause: 'takeover-unfenced', step: 'fence-wait', lineage, sendAttempts: 0, state: 'pending', at: Date.now(),
       } });
