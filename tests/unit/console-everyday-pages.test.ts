@@ -5,10 +5,12 @@
 // @ts-nocheck — the modules are browser-native ESM (.js), no types.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
+import { endPage } from '../helpers/endPage.js';
 
 const SOON = () => new Date(Date.now() + 900_000).toISOString();
 let dom; let sent; let unlocks; let live; let needsPin; let reads;
 const open = (hash) => {
+  dom?.window.close(); // a page left open would draw itself again after the test
   dom = new JSDOM('<!doctype html><body><main id="main"></main></body>', { url: `http://localhost/dashboard/console/${hash}`, pretendToBeVisual: true });
   const w = dom.window;
   for (const k of ['window', 'document', 'location', 'history', 'localStorage', 'sessionStorage', 'HTMLElement', 'Node', 'CSS', 'MutationObserver', 'getSelection']) vi.stubGlobal(k, k === 'window' ? w : w[k]);
@@ -34,7 +36,7 @@ beforeEach(() => {
     return proof ? reply(200, { ok: true }) : reply(403, { error: 'Operator PIN required', proof: 'sign-in' });
   }));
 });
-afterEach(async () => { (await ui()).closeSheet(); dom?.window.close(); vi.unstubAllGlobals(); });
+afterEach(async () => { (await ui()).closeSheet(); await endPage(dom); });
 
 const ui = () => import('../../dashboard/console/ui.js');
 const settle = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -55,6 +57,23 @@ async function ideas() {
 const commits = () => sent.filter((s) => s.url.endsWith('/commit'));
 /** A plan needs no proof: it changes nothing. */
 const planning = (rendered) => { const before = globalThis.fetch; vi.stubGlobal('fetch', async (url, o) => (url.endsWith('/plan') ? { ok: true, status: 200, json: async () => ({ planId: 'p1', nonce: 'n1', renderedText: rendered }) } : before(url, o))); };
+
+describe('the end of a page a test drew', () => {
+  it('a second page closes the one before, so that no timer of it draws after the test', () => {
+    const first = open('#/settings/ideas');
+    open('#/work');
+    expect(first.isConnected).toBe(false);
+  });
+
+  it('an answer that comes late still finds the document', async () => {
+    open('#/work');
+    let found;
+    void Promise.resolve().then(() => Promise.resolve()).then(() => { found = typeof document; });
+    await endPage(dom);
+    expect(found).toBe('object');
+    expect(typeof document).toBe('undefined');
+  });
+});
 
 describe('one sign-in, every everyday page', () => {
   it('two answers on two pages: one PIN in all, its sentence says for how long, and it never travels with an answer', async () => {
