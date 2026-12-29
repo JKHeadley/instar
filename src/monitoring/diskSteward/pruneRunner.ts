@@ -49,6 +49,7 @@ export interface PruneRequest {
   measure: boolean;
   /** Also measure the whole home folder by owner (§3.7a). */
   wholeDisk?: boolean;
+  storedOwnBytes?: number;
   requestedBy?: { sessionId?: string; topicId?: number } | null;
 }
 
@@ -80,6 +81,7 @@ export class PruneRunner {
       // Old transcripts do not come back, so their switch holds for every run. A run somebody asks for, and a plan
       // (it offers such a run), take Xcode build files without their switch: those are built again.
       skip: (this.cfg.autoSkip?.() ?? []).filter((c) => c === 'context-archive' || (req.trigger === 'auto' && !req.dryRun)),
+      storedOwnBytes: req.storedOwnBytes,
       measure: req.measure, wholeDisk: req.wholeDisk ?? false, runDeadlineAt: record.deadline, resultPath: record.resultPath, auditPath: this.cfg.auditPath,
     };
     // Intent first: a crash between here and the spawn is resolvable at boot by the run id.
