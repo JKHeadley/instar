@@ -144,6 +144,9 @@ export function oldRequests(fold: ReturnType<IntentStore['fold']>): (r: IntentRe
   return (r) => r.sources.length > 0 && r.sources.every((s) => rescued.has(s.sourceKey));
 }
 
+/** How many earlier rows one look opens at most once our last message is found. */
+const CONTEXT_ROWS_OPENED = 100;
+
 export class IntentIntake {
   readonly queue: LaneQueue;
   readonly stats = { receipted: 0, skippedMirror: 0, judged: 0, pendingRetry: 0, unknownAfterRejudge: 0, replies: 0, promises: 0, errors: 0, deferredBudget: 0, reidentified: 0 };
@@ -410,21 +413,25 @@ export class IntentIntake {
     return v && wordsWithOurs(v).length ? wordsWithOurs(v).join(' / ').slice(0, 400) : 'words unavailable';
   }
 
+  /** The words before this message, newest first until the space is used. Each row opens a key file, so what lies further back only counts as left out. */
   private contextFor(conversationKey: string, beforeIso: string, fold: ReturnType<IntentStore['fold']>, budgetChars = 4000): { lines: Array<{ who: 'person' | 'agent'; text: string }>; omitted: number } {
     const rows = [
       ...fold.receipts.filter((r) => r.conversationKey === conversationKey && r.at < beforeIso).map((r) => ({ at: r.at, who: 'person' as const, sk: r.sourceKey, blob: r.sealedText })),
       ...fold.replies.filter((r) => r.conversationKey === conversationKey && r.at < beforeIso).map((r) => ({ at: r.at, who: 'agent' as const, sk: r.sourceKey, blob: r.sealedText })),
     ].sort((a, b) => (a.at < b.at ? 1 : -1));
-    const lines: Array<{ who: 'person' | 'agent'; text: string }> = []; let used = 0; let omitted = 0; let ours = false;
+    const lines: Array<{ who: 'person' | 'agent'; text: string }> = []; let used = 0; let opened = 0; let ours = false;
     for (const r of rows) {
+      // Our last message is wanted even over the budget, so without it the look goes on.
+      if (lines.length >= 12 || (ours && (used >= budgetChars || opened >= CONTEXT_ROWS_OPENED))) break;
+      opened++;
       const key = this.s.keys.get(r.sk); const t = key && r.blob ? unseal<string>(key, r.blob) : null;
-      if (!t) { omitted++; continue; }
+      if (!t) continue;
       // Our last message stays whole: what it offers or asks usually stands at its end, and the person's message answers it.
-      if (r.who === 'agent' && !ours && lines.length < 12) { ours = true; lines.unshift({ who: 'agent', text: plain(t).slice(-budgetChars) }); used += Math.min(t.length, 1200); continue; }
-      if (used + t.length > budgetChars || lines.length >= 12) { omitted++; continue; }
+      if (r.who === 'agent' && !ours) { ours = true; lines.unshift({ who: 'agent', text: plain(t).slice(-budgetChars) }); used += Math.min(t.length, 1200); continue; }
+      if (used + t.length > budgetChars) continue;
       lines.unshift({ who: r.who, text: (r.who === 'agent' ? plain(t) : t).slice(0, 1200) }); used += t.length;
     }
-    return { lines, omitted };
+    return { lines, omitted: rows.length - lines.length };
   }
 
   /** Classify one receipt. `frontier` = the re-judge. Failure keeps it pending; a second failure after the re-judge records `unknown`. */

@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-old-notes-checked-and-records-read-once",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T22:56:27.274Z",
+  "artifactPath": "upgrades/side-effects/group-old-notes-checked-and-records-read-once.md",
+  "artifactSha256": "7b583fa0ac63f8871897645fc4484c62260b3b1e1a8c3be12700a6fa38864485",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/CoherenceJournal.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/intentAlignment/IntentIntake.ts",
+    "src/scaffold/templates.ts",
+    "tests/unit/CoherenceJournal-read-complete.test.ts",
+    "tests/unit/approval-where-required-skill-text.test.ts",
+    "tests/unit/intent-alignment-intake.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more step in an existing review of notes, and a kept read of files that have not changed; nothing gains authority.",
+  "eli16Path": "upgrades/side-effects/old-notes-checked-and-records-read-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-old-notes-checked-and-records-read-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f9f77761c836bded501c322dddb7d3fec842ac18a55d2944f4285a5720807358",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T22:56:27.974Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

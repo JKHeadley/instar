@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-29T22:57:24.135Z",
+  "slug": "group-old-notes-checked-and-records-read-once",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 92,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/intentAlignment/IntentIntake.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 83,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f9f77761c836bded501c322dddb7d3fec842ac18a55d2944f4285a5720807358",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more step in an existing review of notes, and a kept read of files that have not changed; nothing gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T22-56-27-274Z-group-old-notes-checked-and-records-read-once-31473dd0.json",
+      "hash": "fecf8ecbfeafc83a37c7ab4fbff55606bd85e418",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-old-notes-checked-and-records-read-once.md",
+      "hash": "b722866f0119ba8becd1051fa870a8f250cb4477",
+      "stagedHash": "b722866f0119ba8becd1051fa870a8f250cb4477"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 114
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "24d3a7b833cd090000f64c7e2c96cb898e456134",
+        "stagedBlob": "fb01f1701af7ba52da131e92d676768c3008022c"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "1235ff5e68c15f4a425e69c05d7894ade428aef5",
+        "stagedBlob": "560d53b65f1197f0b7d74f1d42533212fc1f7728"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "a660347d8fe30613ef00f74fb691c53da78ce9c5",
+        "stagedBlob": "1c32ed56786b6e0ee802212fdb924c01c02175a4"
+      },
+      {
+        "path": "src/intentAlignment/IntentIntake.ts",
+        "added": 12,
+        "deleted": 5,
+        "baseBlob": "786cdb05522134d4c3f87800b2584eac2a541f2d",
+        "stagedBlob": "a009e28f5ee341862da1b1ade96f0f7c3e343142"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 31,
+        "deleted": 1,
+        "baseBlob": "8eb58e1c7a637410fd67b0bd914d9e8fe503f80c",
+        "stagedBlob": "9a65a4e1536a1bed8ac9ba808e10c0175db782d8"
+      }
+    ]
+  }
+}

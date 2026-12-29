@@ -79,6 +79,8 @@ import { CanonicalState } from '../core/CanonicalState.js';
 import { ManifestIntegrity } from '../security/ManifestIntegrity.js';
 import { buildHttpHookSettings } from '../data/http-hook-templates.js';
 import {
+  MEMORY_NOTE_LINE,
+  MEMORY_REVIEW,
   generateAgentMd,
   generateUserMd,
   generateMemoryMd,
@@ -1631,7 +1633,7 @@ async function autoInstallPackage(pkg: string): Promise<string | null> {
 // ── Shared helpers ────────────────────────────────────────────────────
 
 
-function getAgencyPrinciples(projectName: string, telegramPort?: number): string {
+export function getAgencyPrinciples(projectName: string, telegramPort?: number): string {
   const port = telegramPort || 4040;
   let section = `
 
@@ -1732,7 +1734,7 @@ When a user asks for something you can't do yet, **build it**:
 1. **Need a repeatable workflow?** Create a skill in \`.claude/skills/\` — it becomes a slash command.
 2. **Need periodic checks?** Create a job in \`.instar/jobs.json\` with a cron schedule.
 3. **Need a new integration?** Write a script in \`.claude/scripts/\` and reference it from a job.
-4. **Need to remember something?** Write to \`.instar/MEMORY.md\` or create files in \`.instar/\`.
+${MEMORY_NOTE_LINE}
 5. **Need to notify the user?** Use the messaging API.
 6. **Need external API access?** Write a script that calls the API and process the results.
 
@@ -2652,7 +2654,7 @@ AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar
 
 Read the full file: \\\`cat .instar/MEMORY.md\\\`
 
-Evaluate each entry against these criteria:
+${MEMORY_REVIEW}
 
 ### 1. Staleness
 

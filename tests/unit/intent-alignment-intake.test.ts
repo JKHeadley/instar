@@ -2,12 +2,12 @@
  * User Intent Alignment: identity, intake, promise capture and the ledger fold
  * (docs/specs/user-intent-alignment.md §3, §4, §11). Real store and key store on a temp dir; only the model is faked.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
-import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
+import { SourceKeyStore, newSourceKey, seal } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
 import { identifySource, type IdentifyDeps } from '../../src/intentAlignment/identifySource.js';
 import { fromTelegram, fromApp, fromSlack } from '../../src/intentAlignment/IntentCatchUp.js';
@@ -82,6 +82,36 @@ describe('identifySource', () => {
     expect(identifySource(sl('UOWNER').identifyRow, deps).person?.isOwner).toBe(true);
     expect(identifySource(sl('UOTHER').identifyRow, deps)).toMatchObject({ reason: 'no-requester' });
     expect(identifySource(sl('UOWNER', false).identifyRow, deps)).toMatchObject({ reason: 'agent-row' });
+  });
+});
+
+describe('the words before a message', () => {
+  type Row = { who: 'person' | 'agent'; text: string | null };
+  /** `rows` newest first; a null text is a row whose words are gone. Every key is counted, none is a file. */
+  const look = (rows: Row[]) => {
+    const key = newSourceKey(); const opened = vi.spyOn(keys, 'get').mockReturnValue(key);
+    const all = rows.map((r, i) => ({ who: r.who, conversationKey: 'telegram:42', at: new Date(now - (i + 1) * 60_000).toISOString(), sourceKey: `row-${i}`, sealedText: r.text === null ? null : seal(key, r.text) }));
+    const fold = { receipts: all.filter((r) => r.who === 'person'), replies: all.filter((r) => r.who === 'agent') };
+    const got = (intake as unknown as { contextFor(k: string, at: string, f: unknown): { lines: Array<{ who: string; text: string }>; omitted: number } }).contextFor('telegram:42', new Date(now).toISOString(), fold);
+    const count = opened.mock.calls.length; opened.mockRestore();
+    return { ...got, opened: count };
+  };
+  const many = (n: number, text: (i: number) => string): Row[] => Array.from({ length: n }, (_, i) => ({ who: i % 2 ? 'person' : 'agent', text: text(i) }));
+
+  it('opens a few rows of a long conversation, not all of them, and still counts the rest as left out', () => {
+    const short = look(many(3000, (i) => `Row ${i}`));
+    expect(short.lines).toHaveLength(12); expect(short.lines.at(-1)).toEqual({ who: 'agent', text: 'Row 0' }); expect(short.lines[0]).toEqual({ who: 'person', text: 'Row 11' });
+    expect(short.omitted).toBe(2988); expect(short.opened).toBe(12);
+    const long = look(many(3000, () => 'The roses need water. '.repeat(40)));
+    expect(long.lines).toHaveLength(4); expect(long.omitted).toBe(2996); expect(long.opened).toBe(100);
+  });
+  it('keeps our last message behind long ones of the person, also when that means looking further', () => {
+    const got = look([...Array.from({ length: 150 }, (): Row => ({ who: 'person', text: 'Please look at the hedge. '.repeat(30) })), { who: 'agent', text: 'May I cut the hedge?' }, ...many(50, () => 'Later. '.repeat(700))]);
+    expect(got.lines[0]).toEqual({ who: 'agent', text: 'May I cut the hedge?' }); expect(got.omitted).toBe(201 - got.lines.length);
+  });
+  it('a short conversation reads as before, and words that are gone count as left out', () => {
+    const got = look([{ who: 'agent', text: 'Done.' }, { who: 'person', text: null }, { who: 'person', text: 'Paint the gate.' }]);
+    expect(got).toEqual({ lines: [{ who: 'person', text: 'Paint the gate.' }, { who: 'agent', text: 'Done.' }], omitted: 1, opened: 3 });
   });
 });
 
