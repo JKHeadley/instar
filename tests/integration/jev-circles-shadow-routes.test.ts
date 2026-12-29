@@ -55,6 +55,11 @@ describe('jev-circles-shadow — HTTP pipeline', () => {
     expect(res.status).toBe(503);
   });
 
+  it('the retired second opinion on machine load answers 404, not "switched off"', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-circles-it-'));
+    expect((await request(app(path.join(root, '.instar'))).get('/load-assessment/summary')).status).toBe(404);
+  });
+
   it('five PostToolUse events run one check against the real transcript; the summary reports it', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-circles-it-'));
     const stateDir = path.join(root, '.instar');

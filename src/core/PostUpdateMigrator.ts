@@ -129,7 +129,6 @@ import {
   correctionMeaningGroupingAwareness,
   CORRECTION_GROUPING_CARD_HEADING,
   jevMemoryPickerAwareness,
-  machineLoadAssessmentAwareness,
   jevSignalLiveAwareness,
   jevFirstDecisionAwareness,
   READINESS_PAUSE_ALARM_BULLET,
@@ -929,20 +928,37 @@ export function JEV_REVIEW_FLAG_CARD_RETIRED(port: number): string {
   return '\n\n' + JEV_REVIEW_FLAG_CARD_RETIRED_HEADING + '\n\n' + 'A dark research instrument (spec: jev-review-flag-shadow.md). Once a minute the server reads the newest agent replies in its own Telegram history (`.instar/telegram-messages.jsonl`, conversational sends only, at most 30 minutes old), secret-scrubs each reply and the operator message it answers, and asks Jev (TypeSafe) whether the reply needs the operator\'s review (it claims done without evidence, asks the operator to decide or act, reports a costly step, or misses the ask), is fine, or cannot be told. It only writes a content-free row to `logs/jev-review-flag-shadow.jsonl` (the Telegram message ids, the label, P(needs review), and whether a flag WOULD have been shown). It never sends anything to any session, user or topic. Summary: `curl -H "Authorization: Bearer $AUTH" http://localhost:PORT/jev-review-flag/summary` (checks, would-flags, per-topic counts). Live on a development agent, dark on the fleet (omitted `enabled`); `intelligence.jevReviewFlagShadow.enabled: false` is the kill switch, read live. It needs the vault `typesafe_api_key` and has a daily call cap. If the user asks "could you tell which replies need my eyes?" — this is the measurement; read the summary.'.replace('PORT', String(port)) + '\n';
 }
 
+/** The full heading of the retired machine-load second-opinion card. */
+export const MACHINE_LOAD_CARD_RETIRED_HEADING = '### Machine Load Second Opinion (advisory model label of machine load)';
+
+/** The retired machine-load second-opinion card exactly as the deleted generator rendered it, kept for the same proof. */
+export function MACHINE_LOAD_CARD_RETIRED(port: number): string {
+  return '\n\n' + MACHINE_LOAD_CARD_RETIRED_HEADING + '\n\n' + 'When a machine\'s own load verdict and the outside view of it disagree (it says it is fine but requests to it keep failing), or its own readings contradict each other (much memory reads as available while macOS reports memory pressure; an idle processor with a high load average), the serving machine asks Jev (TypeSafe) to label it: busy but healthy, overloaded, impaired, a network problem, or cannot tell. GPT-6 Luna referees when Jev is unsure. Fifteen minutes later the same pass reads what actually happened (recovered, still overloaded, timed out, restarted) and grades the label right or wrong. It is advisory and log-only: no placement, admission, overload shed, attention item or message reads it; rows go to `logs/machine-load-assessment.jsonl` (numbers and labels only). Summary: `curl -H "Authorization: Bearer $AUTH" http://localhost:PORT/load-assessment/summary` (labels, who decided, triggering conflicts, outcomes, right/wrong grades, accuracy). Live on a development agent, dark on the fleet (omitted `enabled`); `intelligence.jevLoadAssessment.enabled: false` is the kill switch, read live. It needs the vault `typesafe_api_key`, asks at most once per machine every 10-30 minutes, and has a daily call cap. If the user asks "is that machine really overloaded or just busy?" or "can a model tell overload from a network problem?" — read the summary; a label is a second opinion, never a fact.'.replace('PORT', String(port)) + '\n';
+}
+
+/** Every generated card whose feature is gone: taken out of CLAUDE.md and of the Codex/Gemini mirrors. */
+const RETIRED_CARDS: ReadonlyArray<{ name: string; heading: string; card: (port: number) => string }> = [
+  { name: 'Jev review-flag-shadow', heading: JEV_REVIEW_FLAG_CARD_RETIRED_HEADING, card: JEV_REVIEW_FLAG_CARD_RETIRED },
+  { name: 'machine load second-opinion', heading: MACHINE_LOAD_CARD_RETIRED_HEADING, card: MACHINE_LOAD_CARD_RETIRED },
+];
+
+export function stripRetiredJevReviewFlagCard(raw: string, port: number): { content: string; stripped: number; review: boolean } {
+  return stripRetiredCard(raw, JEV_REVIEW_FLAG_CARD_RETIRED_HEADING, JEV_REVIEW_FLAG_CARD_RETIRED(port));
+}
+
 /**
- * Strip the retired Jev review-flag-shadow card from an instruction file (CLAUDE.md or a
+ * Strip one retired generated card from an instruction file (CLAUDE.md or a
  * Codex/Gemini mirror). The card was appended as `'\n\n' + heading + '\n\n' + paragraph + '\n'`
- * and every later append starts with `\n`, so the unit is the blank-line-bounded paragraph after
- * the heading (a heading-bounded compare would swallow a plain paragraph that follows, e.g.
- * "Queued-message review pacing:"). CRLF is normalised and `localhost:<n>` is reduced to
+ * and the paragraph is ONE line, so the unit is that line. What follows it must be an empty line
+ * (every later append starts with `\n`), the next heading (the template set some cards with a
+ * single line break between them) or the end of the file; any other line means the paragraph was
+ * extended, and the card stays. CRLF is normalised and `localhost:<n>` is reduced to
  * `localhost:PORT` before the compare; the heading, the blank line before it and the paragraph
  * are removed only on exact equality with the frozen text. Loops over duplicate headings.
  * A heading whose paragraph differs is left in place and reported (`review: true`).
  * Returns the untouched input when nothing was stripped (line endings are preserved then).
  */
-export function stripRetiredJevReviewFlagCard(raw: string, port: number): { content: string; stripped: number; review: boolean } {
-  const heading = JEV_REVIEW_FLAG_CARD_RETIRED_HEADING;
-  const frozen = JEV_REVIEW_FLAG_CARD_RETIRED(port);
+function stripRetiredCard(raw: string, heading: string, frozen: string): { content: string; stripped: number; review: boolean } {
   const expected = frozen.slice(('\n\n' + heading + '\n\n').length, -1).replace(/localhost:\d+/g, 'localhost:PORT');
   let lf = raw.replace(/\r\n/g, '\n');
   let stripped = 0;
@@ -962,20 +978,22 @@ export function stripRetiredJevReviewFlagCard(raw: string, port: number): { cont
       continue;
     }
     const pStart = lineEnd + 2;
-    const gap = lf.indexOf('\n\n', pStart);
-    const paragraph = gap === -1 ? lf.slice(pStart).replace(/\n$/, '') : lf.slice(pStart, gap);
-    const removeEnd = gap === -1 ? lf.length : gap + 1;
-    if (paragraph.replace(/localhost:\d+/g, 'localhost:PORT') !== expected) {
+    const pEnd = lf.indexOf('\n', pStart);
+    const removeEnd = pEnd === -1 ? lf.length : pEnd + 1;
+    const paragraph = lf.slice(pStart, removeEnd).replace(/\n$/, '');
+    const headingFollows = /^#{1,6} /.test(lf.slice(removeEnd, removeEnd + 7));
+    const cardEnds = removeEnd === lf.length || lf[removeEnd] === '\n' || headingFollows;
+    if (!cardEnds || paragraph.replace(/localhost:\d+/g, 'localhost:PORT') !== expected) {
       review = true;
       from = idx + heading.length;
       continue;
     }
     // Drop the blank line(s) before the heading too (the card's leading `\n\n`),
     // leaving the previous line's own terminator so the neighbours keep one
-    // blank line between them.
+    // blank line between them; a heading that followed directly gets that blank line here.
     let removeStart = idx;
     while (removeStart >= 2 && lf[removeStart - 1] === '\n' && lf[removeStart - 2] === '\n') removeStart -= 1;
-    lf = lf.slice(0, removeStart) + lf.slice(removeEnd);
+    lf = lf.slice(0, removeStart) + (headingFollows && removeStart > 0 ? '\n' : '') + lf.slice(removeEnd);
     stripped += 1;
     from = removeStart;
   }
@@ -11273,7 +11291,7 @@ setTimeout(() => process.exit(0), 2000);
   }
 
   /**
-   * Strip the retired Jev review-flag-shadow card from the Codex/Gemini mirrors
+   * Strip the retired cards (RETIRED_CARDS) from the Codex/Gemini mirrors
    * (spec retire-staged-features-2026-10-25). Kept out of patchClaudeMdContent so
    * that chain stays a pure string transform (it also builds the canonical
    * document for the CLAUDE.md reference layout).
@@ -11290,17 +11308,20 @@ setTimeout(() => process.exit(0), 2000);
         result.errors.push(`${shadowName} read: ${err instanceof Error ? err.message : String(err)}`);
         continue;
       }
-      const s = stripRetiredJevReviewFlagCard(shadow, port);
-      if (s.stripped > 0) {
-        try {
-          fs.writeFileSync(shadowPath, s.content);
-          result.upgraded.push(`${shadowName}: removed the retired Jev review-flag-shadow card (${s.stripped})`);
-        } catch (err) {
-          result.errors.push(`${shadowName} write: ${err instanceof Error ? err.message : String(err)}`);
+      for (const c of RETIRED_CARDS) {
+        const s = stripRetiredCard(shadow, c.heading, c.card(port));
+        if (s.stripped > 0) {
+          try {
+            fs.writeFileSync(shadowPath, s.content);
+            shadow = s.content;
+            result.upgraded.push(`${shadowName}: removed the retired ${c.name} card (${s.stripped})`);
+          } catch (err) {
+            result.errors.push(`${shadowName} write: ${err instanceof Error ? err.message : String(err)}`);
+          }
         }
-      }
-      if (s.review) {
-        result.upgraded.push(`REVIEW: ${shadowName}: the "${JEV_REVIEW_FLAG_CARD_RETIRED_HEADING}" card was edited, so it was not removed; the route it describes no longer exists — delete the card by hand`);
+        if (s.review) {
+          result.upgraded.push(`REVIEW: ${shadowName}: the "${c.heading}" card was edited, so it was not removed; the route it describes no longer exists — delete the card by hand`);
+        }
       }
     }
   }
@@ -12017,22 +12038,16 @@ setTimeout(() => process.exit(0), 2000);
     // place and named in a REVIEW line (repeats at each update until the card is
     // gone — stated, not hidden). Runs before migrateFrameworkShadowCapabilities,
     // whose marker for this card is dropped, so a stripped card is never re-mirrored.
-    {
-      const r = stripRetiredJevReviewFlagCard(content, port);
+    for (const c of RETIRED_CARDS) {
+      const r = stripRetiredCard(content, c.heading, c.card(port));
       if (r.stripped > 0) {
         content = r.content;
         patched = true;
-        result.upgraded.push(`CLAUDE.md: removed the retired Jev review-flag-shadow card (${r.stripped})`);
+        result.upgraded.push(`CLAUDE.md: removed the retired ${c.name} card (${r.stripped})`);
       }
       if (r.review) {
-        result.upgraded.push(`REVIEW: CLAUDE.md: the "${JEV_REVIEW_FLAG_CARD_RETIRED_HEADING}" card was edited, so it was not removed; the route it describes no longer exists — delete the card by hand`);
+        result.upgraded.push(`REVIEW: CLAUDE.md: the "${c.heading}" card was edited, so it was not removed; the route it describes no longer exists — delete the card by hand`);
       }
-    }
-
-    if (!content.includes('### Machine Load Second Opinion')) {
-      content += machineLoadAssessmentAwareness(port);
-      patched = true;
-      result.upgraded.push('CLAUDE.md: added machine load second-opinion awareness card');
     }
 
     if (!content.includes('Queued-message review pacing:')) {
@@ -19682,9 +19697,6 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // Jev circles shadow: a server-side log-only instrument whose summary any
       // framework's agent can read; the card says it measures Claude Code sessions.
       '### Jev Circles Shadow',
-      // Machine load second opinion (trustworthy-machine-load B4): a server-side
-      // advisory log over the pool view; any framework's agent can read its summary.
-      '### Machine Load Second Opinion',
       '### Mesh Rope Health (recovery probe + partition alerts)',
       '### Machine Identity Recovery',
       // A2A inbound message-id ledger: server-side dedup of agent-to-agent

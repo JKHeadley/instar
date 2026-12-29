@@ -1,0 +1,176 @@
+{
+  "ts": "2026-12-29T20:33:18.789Z",
+  "slug": "group-the-second-opinion-on-machine-load-is-removed",
+  "headCommit": "b8bd2cfbfad863375310fefbb33de134afb2dafd",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 747,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/framework-name-ratchet-baseline.json",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts",
+      "src/core/MachineLoadAssessor.ts"
+    ],
+    "addedLines": 52,
+    "deletedLines": 695
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2d309bfa3ff2b5f803a24ce08f20a2233718f820dd3e6ad75283061ada0ce5a2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A removal of a part that only wrote a log, and one paragraph less in agents' instructions by the existing step; an edited paragraph is never removed.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T20-32-17-926Z-group-the-second-opinion-on-machine-load-is-removed-fb108d41.json",
+      "hash": "c530329747dbeeabea711b5be80700f27489ce4e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-second-opinion-on-machine-load-is-removed.md",
+      "hash": "242ed16b6bfc366ca301ae40a2fdaf5a1ef3a065",
+      "stagedHash": "242ed16b6bfc366ca301ae40a2fdaf5a1ef3a065"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 161
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 159
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 109
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 203
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 106
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 136
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 101
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 730
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/framework-name-ratchet-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "933c772bd2956313f0f4f9ed41f4ae2871dfd2f6",
+        "stagedBlob": "7842c5ec7793a00735c43c7d2c726390a5285e93"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 0,
+        "deleted": 35,
+        "baseBlob": "c5b4c443e881429c52cbedd442e4416e1fb05617",
+        "stagedBlob": "093f9dcab29c3ff0f30448910cc08dd89b32a479"
+      },
+      {
+        "path": "src/core/MachineLoadAssessor.ts",
+        "added": 0,
+        "deleted": 571,
+        "baseBlob": "bd023a1b02ed8a0120834570558207f03a14848e",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 50,
+        "deleted": 38,
+        "baseBlob": "4aa819927a7f6711eaa5cc4184d40f73f33afb89",
+        "stagedBlob": "5b022f66319709b076f4357ed92e8012b961491f"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "1b70e2f60f83666b9d7b0346b627c03901a80838",
+        "stagedBlob": "66e9d9fd521df4c01093101749be0c5599bd284b"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 0,
+        "deleted": 19,
+        "baseBlob": "5b6e84319f59ff14815a8ee999696615a7c051e3",
+        "stagedBlob": "d11c050c01e134dbe5942e2f4e2e8e0ff90d930d"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "c2843a6f88f810d590879b8234659de97b031148",
+        "stagedBlob": "756b5666f06af12bb9a05c2ff8b895452d077885"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 0,
+        "deleted": 8,
+        "baseBlob": "8eb58e1c7a637410fd67b0bd914d9e8fe503f80c",
+        "stagedBlob": "18ab2f77c853b29a6eb15770ec142f0298c65c06"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "025d72d0e1a6dc5bd34a3506f894ef04764fdc24",
+        "stagedBlob": "7f80b7dcdb470d6c07db8abfe61c91f45db93d5a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 0,
+        "deleted": 14,
+        "baseBlob": "e8f1885bbc03334721cb5636d78be86c29d66124",
+        "stagedBlob": "9d5c49b4b521733994d33d614d51c5980469afae"
+      }
+    ]
+  }
+}
