@@ -383,6 +383,78 @@ describe('MomentumWakeService', () => {
     return s;
   }
 
+  it('waits for thirty quiet minutes after a turn and checks activity again at delivery', async () => {
+    const s = await stalled();
+    let activity = T0;
+    let checks = 0;
+    const w = wake(s, { stallActivity: () => activity, claim: async input => {
+      expect(input.beforeEffect?.()).toBe(true);
+      activity = T0 + 30 * MIN;
+      expect(input.beforeEffect?.()).toBe(false);
+      checks++;
+      return { outcome: 'rejected', reason: 'turn-running' };
+    } });
+    w.setNow(T0 + 28_000);
+    expect((await w.svc.tick())?.sent).toBe(0);
+    expect(s.written.some(r => r.type === 'wake-intent')).toBe(false);
+    s.write({ type: 'momentum-freshness', conversationKey: KEY, keyParts: ['freshness'],
+      body: { ...latestFreshness(s.entries, KEY)!, at: T0 + 29 * MIN } });
+    w.setNow(T0 + 30 * MIN - 1);
+    await w.svc.tick();
+    expect(checks).toBe(0);
+    w.setNow(T0 + 30 * MIN);
+    await w.svc.tick();
+    expect(checks).toBe(1);
+  });
+
+  it('delivers a released wait without the stall reminder delay', async () => {
+    const s = await stalled();
+    const { svc } = capture(s);
+    expect(await svc.released(KEY, ['n1'])).toBe(true);
+    expect(momentumRetryObservation(s.entries, KEY, T0)).toMatchObject({ released: true });
+    const w = wake(s, { stallActivity: () => T0 });
+    expect(await w.svc.tick()).toMatchObject({ sent: 1 });
+    expect(w.claims[0]).toContain('The wait ended');
+    expect(w.claims[0]).not.toContain('no progress');
+  });
+
+  it('keeps a working turn quiet in both wake paths until the one hour bound', async () => {
+    for (const mode of ['s7', 's10'] as const) {
+      const s = await stalled();
+      const w = wake(s, { stallActivity: () => 'working', s10: { gateOpen: () => true, mode: () => mode } });
+      for (const minutes of [31, 61]) {
+        const now = T0 + minutes * MIN;
+        s.write({ type: 'momentum-freshness', conversationKey: KEY, keyParts: ['freshness'],
+          body: { ...latestFreshness(s.entries, KEY)!, at: now } });
+        w.setNow(now);
+        await w.svc.tick();
+        expect(w.claims).toHaveLength(minutes === 31 ? 0 : 1);
+      }
+    }
+  });
+
+  it('only selects the released step when another wait no longer holds it', async () => {
+    for (const held of [true, false]) {
+      const s = store([node({ title: 'Other step' }), node({ nodeId: 'n2', title: 'Newly ready' })]);
+      const { svc, q } = capture(s);
+      q.append(turnEnd(T0));
+      await svc.drain();
+      if (held) s.entries.push(rec('momentum-wait', { conversationKey: KEY, waitId: 'w', objective: 'o',
+        accountableParty: 'outside-party', reason: 'external', holds: ['n2'], evidence: [{ type: 'pr', ref: '1' }],
+        reviewDeadline: '2026-12-01T00:00:00Z' }));
+      await svc.released(KEY, ['n2']);
+      const observation = momentumRetryObservation(s.entries, KEY, T0);
+      expect(!!observation?.released).toBe(!held);
+      const w = wake(s, { stallActivity: () => T0, s10: { gateOpen: () => true, mode: () => 's10' } });
+      await w.svc.tick();
+      if (held) expect(w.claims).toEqual([]);
+      else {
+        expect(w.claims[0]).toContain('Newly ready');
+        expect(w.claims[0]).not.toContain('Other step');
+      }
+    }
+  });
+
   it('one wake per open episode, through the attempt path, with the intent durable first', async () => {
     const s = await stalled();
     const w = wake(s);
