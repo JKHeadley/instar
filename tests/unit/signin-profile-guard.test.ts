@@ -166,6 +166,118 @@ describe('sign-in profile guard: full access, refusing only spending and presenc
     expect(run('Bash', asWritten(INVENTED)).status).toBe(2);
     expect(auditLines().map((l) => [l.registry, l.decision])).toEqual([['read', 'refused:spending'], ['read', 'refused:spending'], ['unreadable', 'refused:spending']]);
   });
+  // The shape of a picture program whose page imports the two reviewed files. Inert text: the guard reads it, nothing starts it.
+  // Its handler reads files without a catch: a request without an answer reaches no network, so that is no reason to refuse.
+  const PAGE_IMPORTS = [
+    "const path = require('node:path');",
+    "const home = require('node:os').homedir();",
+    "const { chromium } = require(process.env.PLAYWRIGHT_MODULE || require.resolve('playwright', {",
+    "  paths: [process.cwd(), path.join(home, 'garden-tools')],",
+    '}));',
+    "import fs from 'node:fs';",
+    'const browser = await chromium.launch();',
+    "const shell = '<!doctype html><p>Seeds for the next purchase, 3 times a year. Continue?</p>';",
+    'for (const width of [390, 1280]) {',
+    '  const page = await browser.newPage({ viewport: { width, height: 900 } });',
+    "  await page.route('**/*', async route => {",
+    '    const at = new URL(route.request().url()).pathname; // which file',
+    "    if (at === '/') return route.fulfill({ contentType: 'text/html', body: shell });",
+    "    if (at.endsWith('.js')) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync('console' + at, 'utf8') });",
+    '    await route.abort();',
+    '  });',
+    "  await page.goto('https://rows.invalid/');",
+    '  await page.evaluate(async rows => {',
+    "    window.fetch = async at => { if (String(at) === '/rows') return new Response(JSON.stringify(rows)); throw new Error('nothing else'); };",
+    "    const ui = await import('./ui.js');",
+    "    const { list } = await import('./conversations.js');",
+    '    document.body.append(ui.card(list(rows)));',
+    "  }, [{ name: 'Seeds' }]);",
+    '  await page.screenshot({ path: `rows-${width}.png` });',
+    '}',
+    'await browser.close();',
+  ].join('\n');
+  type Edits = Array<[string, string]>;
+  const changed = (edits: Edits) => edits.reduce((text, [from, to]) => {
+    expect(text.split(from), from).toHaveLength(2);
+    return text.replace(from, () => to);
+  }, PAGE_IMPORTS);
+  const inFile = (text: string) => { fs.writeFileSync(path.join(root, 'pictures.mjs'), text); return { command: 'node pictures.mjs' }; };
+  it.each<[string, Edits]>([
+    ['the shape itself', []],
+    ['playwright by its package name behind the environment value', [["require.resolve('playwright', {\n  paths: [process.cwd(), path.join(home, 'garden-tools')],\n})", "'playwright'"]]],
+    ['playwright without folders to look in', [["'playwright', {\n  paths: [process.cwd(), path.join(home, 'garden-tools')],\n}", "'playwright'"]]],
+    ['the other name of the window', [['window.fetch = ', 'globalThis.fetch = ']]],
+    ['a path without an answer', [['    await route.abort();\n', '']]],
+    ['settings and a remark before the handler', [['  await page.route(', "  page.setDefaultTimeout(4000);\n  page.on('pageerror', e => { throw e; });\n  // for every request of the page, if any\n  await page.route("]]],
+    ['the pattern of two stars and a context of its own', [["'**/*'", "'**'"], ['browser.newPage({ viewport: { width, height: 900 } })', '(await browser.newContext({ viewport: { width, height: 900 } })).newPage()']]],
+    ['the pattern for everything, no semicolon', [["'**/*'", '/.*/'], ['height: 900 } });', 'height: 900 } })']]],
+    ['a request that is only read', [['const at = new URL(route.request().url())', 'const request = route.request(); const at = new URL(request.url())']]],
+    ['imports in the markup of the page', [
+      ["const ui = await import('./ui.js');", ''],
+      ["const { list } = await import('./conversations.js');", 'const { ui, list } = window;'],
+      ["'<!doctype html><p>Seeds for the next purchase, 3 times a year. Continue?</p>'", "`<!doctype html><p>Seeds for the next purchase</p><script type=\"module\">\nimport * as ui from './ui.js';\nimport { list } from './conversations.js';\nObject.assign(window, { ui, list });</script>`"],
+    ]],
+  ])('a page may import the two reviewed files where a handler for every request stands first: %s', (_why, edits) => {
+    const text = changed(edits);
+    for (const command of [{ command: `cat > pictures.mjs <<'E'\n${text}\nE` }, inFile(text)]) {
+      const result = run('Bash', command);
+      expect(result.status, `${command.command}\n${result.stderr}`).toBe(0);
+    }
+    expect(auditLines().map((l) => [l.decision, l.condition])).toEqual(Array(2).fill(['allowed:isolated-fixture', undefined]));
+  });
+  it.each<[string, string, Edits]>([
+    ['no handler', 'no-handler', [["await page.route('**/*', async", 'const answer = (async']]],
+    ['a handler for some requests', 'no-handler', [["'**/*'", "'**/*.js'"]]],
+    ['a handler that nobody waits for', 'no-handler', [['  await page.route(', '  page.route(']]],
+    ['a handler on the context alone', 'no-handler', [['const page = await browser.newPage({ viewport: { width, height: 900 } });\n  await page.route(', 'const context = await browser.newContext();\n  const page = await context.newPage();\n  await context.route(']]],
+    ['a second page without one', 'no-handler', [['await browser.close();', "const other = await browser.newPage();\nawait other.goto('https://rows.invalid/');\nawait browser.close();"]]],
+    ['a page that something else hands back', 'no-handler', [['await browser.newPage({ viewport: { width, height: 900 } })', 'await wrap(browser.newPage())']]],
+    ['no page in view', 'no-handler', [['browser.newPage(', 'browser.openOne(']]],
+    ['the handler after the navigation', 'handler-late', [['  await page.route(', "  await page.goto('https://rows.invalid/first');\n  await page.route("]]],
+    ['content before the handler', 'handler-late', [['  await page.route(', '  await page.setContent(shell);\n  await page.route(']]],
+    ['a page handed on before', 'handler-late', [['  await page.route(', '  await show(page);\n  await page.route(']]],
+    ['a handler in a remark', 'handler-late', [['  await page.route(', '  // await page.route(']]],
+    ['a handler that a condition can leave out', 'handler-late', [['  await page.route(', '  if (width > 400)\n    await page.route(']]],
+    ['a handler behind a choice', 'handler-late', [['  await page.route(', '  width > 400 && await page.route(']]],
+    ['a handler in a function that nobody calls', 'handler-late', [['  await page.route(', '  const later = async () => { log(1);\n  await page.route('], ['  });\n  await page.goto(', '  }); };\n  await page.goto(']]],
+    ['a path that continues', 'path-goes-on', [['await route.abort();', 'await route.continue();']]],
+    ['a path that falls back', 'path-goes-on', [['await route.abort();', 'await route.fallback();']]],
+    ['a path that fetches', 'path-goes-on', [['await route.abort();', 'await route.fulfill({ response: await route.fetch() });']]],
+    ['a handler that is taken off', 'path-goes-on', [['  await page.screenshot(', "  await page.unroute('**/*');\n  await page.screenshot("]]],
+    ['a handler for one time', 'path-goes-on', [['  });\n  await page.goto(', '  }, { times: 1 });\n  await page.goto(']]],
+    ['answers from a recording', 'path-goes-on', [['  await page.screenshot(', "  await page.routeFromHAR('rows.har');\n  await page.screenshot("]]],
+    ['a request object of the page', 'path-goes-on', [['  await page.screenshot(', "  await page.request.get('https://rows.invalid/a');\n  await page.screenshot("]]],
+    ['a request object of the library', 'path-goes-on', [['{ chromium }', '{ chromium, request }'], ['  await page.screenshot(', '  await request.newContext();\n  await page.screenshot(']]],
+    ['a request object under another name', 'path-goes-on', [['  await page.screenshot(', '  const { request: ask } = page;\n  await page.screenshot(']]],
+    ['a web socket', 'path-goes-on', [['  await page.screenshot(', '  await page.evaluate(() => new WebSocket(at));\n  await page.screenshot(']]],
+    ['a service worker', 'path-goes-on', [['  await page.screenshot(', "  await page.evaluate(() => navigator.serviceWorker.register('/a.js'));\n  await page.screenshot("]]],
+    ['an opened window', 'path-goes-on', [['  await page.screenshot(', "  await page.evaluate(() => window.open('/a'));\n  await page.screenshot("]]],
+    ['a link into a new window', 'path-goes-on', [['  await page.screenshot(', "  await page.click('[target=_blank]');\n  await page.screenshot("]]],
+    ['a page that opens by itself', 'path-goes-on', [['  await page.screenshot(', "  const more = await page.waitForEvent('popup');\n  await page.screenshot("]]],
+    ['the same import in the program', 'import-outside-page', [["import fs from 'node:fs';", "import fs from 'node:fs';\nimport * as own from './ui.js';"]]],
+    ['the same import behind the function for the page', 'import-outside-page', [["  }, [{ name: 'Seeds' }]);", "  }, await import('./ui.js'));"]]],
+    ['a required file', 'import-outside-page', [["import fs from 'node:fs';", "import fs from 'node:fs';\nconst own = require('./ui.js');"]]],
+    ['an import behind the end of a script in markup', 'import-outside-page', [['await browser.close();', "const tail = `<script>go()</script> import './ui.js' </script>`;\nawait browser.close();"]]],
+    ['an import behind the mere name of a script tag', 'import-outside-page', [['await browser.close();', "const tag = '<script>'; await import('./ui.js'); log('</script>');\nawait browser.close();"]]],
+    ['a third file', 'import-name', [["'./conversations.js'", "'./rows.js'"]]],
+    ['a file from another folder', 'import-name', [["'./conversations.js'", "'../conversations.js'"]]],
+    ['a name that goes on', 'import-name', [["'./conversations.js'", "'./conversations.js' + more"]]],
+    ['a name from outside the text', 'import-name', [["'./conversations.js'", 'name']]],
+    ['a real fetch beside its replacement', 'path-goes-on', [['    document.body.append(', "    await fetch('/rows');\n    document.body.append("]]],
+    ['the real fetch kept under another name', 'path-goes-on', [['    window.fetch = ', '    const real = window.fetch;\n    window.fetch = ']]],
+    ['a fetch that is only compared', 'path-goes-on', [['window.fetch = async', 'window.fetch === async']]],
+    ['playwright from another environment name', 'import-name', [['process.env.PLAYWRIGHT_MODULE', 'process.env.OTHER_MODULE']]],
+    ['another package behind the environment value', 'import-name', [["require.resolve('playwright'", "require.resolve('puppeteer'"]]],
+    ['a joined package name', 'import-name', [["require.resolve('playwright'", "require.resolve('playwright' + more"]]],
+    ['a computed name beside the known one', 'import-name', [["import fs from 'node:fs';", "import fs from 'node:fs';\nconst more = require(process.env.MORE);"]]],
+    ['a computed name in the folders of the known one', 'import-name', [['process.cwd(),', 'require(more),']]],
+    ['a real address beside it', 'real-address', [['await browser.close();', "log('https://garden.org/');\nawait browser.close();"]]],
+  ])('keeps refusing page imports with %s, and the record says %s', (_why, word, edits) => {
+    const result = run('Bash', inFile(changed(edits)));
+    expect(result.status, result.stderr).toBe(2);
+    expect(result.stderr).toContain('spending-needs-owner-yes');
+    expect(auditLines().map((l) => [l.decision, l.condition])).toEqual([['refused:spending', word]]);
+  });
   // Both words that the guard looks for, as a search would name them.
   const WORDS = 'connectOverCDP|cf-turnstile';
   const refusedPresence = (command: string, extra: Record<string, unknown> = {}) => {

@@ -43,12 +43,16 @@ export interface ShadowFoldRow {
   estimate?: { breakEvenTurns: number; expectedRemainingTurns: number; cost: number; savingPerTurn: number } | null;
   handoff?: { deficiencies: string[]; relabels: number; sendBacks: number; demoted: number } | null;
   packet?: { bytes: number; problems: string[] } | null;
-  probe?: { questions: number; byType: Record<string, number>; independent: number; coverage: { entries: number; represented: number } } | null;
+  probe?: { questions: number; byType: Record<string, number>; independent: number; coverage: { entries: number; represented: number };
+    /** Where the passages stood: finished stretches in the live context, those already gone from it or without a known time, entries in no stretch, entries the filter withheld. */
+    passages?: { stretches: number; stretchesGone: number; rest: number; leftOut: number };
+    /** Required items without a question, by kind, and how many written questions were unusable. */
+    missed?: { stretches: number; openThreads: number; passages: number }; dropped?: number } | null;
   grades?: { retained: number; retrievable: number; lost: number; ungraded: number; lostRate: number | null; wouldBe: string; protectedLost: boolean } | null;
   /** Each audit of the note, in order: its verdict and the kinds of defect it named. */
   audits?: Array<{ verdict: 'accept' | 'send-back'; kinds: string[] }>;
   /** Each graded question: its grade, what the grade could be checked against (foldGrade GradeBasis), and whether the answerer looked something up. */
-  questions?: Array<{ type: string; grade: string; basis?: string; lookup: boolean }>;
+  questions?: Array<{ type: string; sample?: string; grade: string; basis?: string; lookup: boolean }>;
   /** The way of grading (foldGrade GRADER_VERSION); absent on rows of the first one. */
   grader?: number;
   /** The model the provider says graded this fold, `more-than-one` or `unknown`. */
@@ -91,7 +95,7 @@ export function codesOnly(row: Omit<ShadowFoldRow, 't'>): Omit<ShadowFoldRow, 't
     ...row, reason,
     ...(row.handoff ? { handoff: { ...row.handoff, deficiencies: codes(row.handoff.deficiencies) } } : {}),
     ...(row.audits ? { audits: row.audits.map((a) => ({ verdict: a.verdict === 'accept' ? 'accept' as const : 'send-back' as const, kinds: codes(a.kinds) })) } : {}),
-    ...(row.questions ? { questions: row.questions.map((q) => ({ type: word(q.type, PROBE_TYPES), grade: word(q.grade, FINAL_GRADES), ...(q.basis === undefined ? {} : { basis: word(q.basis, GRADE_BASES) }), lookup: q.lookup === true })) } : {}),
+    ...(row.questions ? { questions: row.questions.map((q) => ({ type: word(q.type, PROBE_TYPES), ...(q.sample === undefined ? {} : { sample: word(q.sample, ['named', 'independent']) }), grade: word(q.grade, FINAL_GRADES), ...(q.basis === undefined ? {} : { basis: word(q.basis, GRADE_BASES) }), lookup: q.lookup === true })) } : {}),
     ...(row.gradedBy === undefined ? {} : { gradedBy: isCode(row.gradedBy) || row.gradedBy === 'unknown' ? row.gradedBy : 'redacted' }),
     ...(row.packet ? { packet: { ...row.packet, problems: codes(row.packet.problems) } } : {}),
   };
@@ -117,7 +121,7 @@ export function appendShadowFold(stateDir: string, row: Omit<ShadowFoldRow, 't'>
 /** One graded answer with what it was judged by. Private conversation text. */
 export interface FoldAnswerRow {
   at: number; topicKey: string; foldId: string; questionId: string;
-  type: string; source: string; basis: string;
+  type: string; source: string; sample: string; basis: string;
   question: string; item: string; reference: string; expected: string; answer: string; lookups: string[];
   modelGrade: string; rules: string[]; grade: string; expectedMore: boolean; reason: string;
 }
@@ -127,7 +131,7 @@ export type FoldAnswerInput = Omit<FoldAnswerRow, 'reference'> & { references: r
 
 /** Each text as kept; the reference is kept as the grader was shown it (REFERENCE_CHARS). */
 const ANSWER_FIELD_CHARS = 4_000;
-/** basis: 16 questions of at most 44,000 kept characters are 704 kB; one part holds ten such runs, the number a verdict needs. */
+/** basis: 21 questions (16 and 5 independent) of at most 44,000 kept characters are 924 kB; one part holds eight such runs, both parts the ten a verdict needs. */
 export const FOLD_ANSWERS_MAX_BYTES = 8 * 1024 * 1024;
 /** The names are in NEVER_BACKUP_PATH_SEGMENTS (BackupManager): rename them there too. */
 export const foldAnswersFile = (stateDir: string): string => path.join(foldShadowLogDir(stateDir), 'fold-answers.jsonl');
@@ -173,6 +177,8 @@ export interface ShadowFoldSummary {
   lostRate: number | null;
   /** The same over the questions that had original words at hand (not: that those words settled the grade), with its own 5 % bound. */
   lostRateRaw: number | null;
+  /** Over the independent questions, written from passages without sight of the handoff (§10 item 2): reported apart, so recited answers cannot hide a loss there. */
+  independent: { answers: number; lostRate: number | null };
   /** Counted folds whose would-be outcome was a rollback. */
   wouldRollBack: number;
   protectedLost: number;
@@ -192,7 +198,7 @@ export function summarizeShadowFolds(rows: readonly ShadowFoldRow[]): ShadowFold
   const named = (r: ShadowFoldRow) => (r.gradedBy && r.gradedBy !== 'unknown' && r.gradedBy !== 'more-than-one' ? r.gradedBy : null);
   const newest = rows.filter((r) => r.outcome === 'graded' && r.grader === GRADER_VERSION && named(r)).at(-1);
   const counted = { grader: GRADER_VERSION, gradedBy: newest?.gradedBy ?? null, folds: 0, answers: 0, ungraded: 0 };
-  let lost = 0; let rawLost = 0; let rawAnswers = 0; let rawUngraded = 0; let wouldRollBack = 0; let protectedLost = 0;
+  let lost = 0; let rawLost = 0; let rawAnswers = 0; let rawUngraded = 0; const ind = { answers: 0, lost: 0, ungraded: 0 }; let wouldRollBack = 0; let protectedLost = 0;
   const durations: number[] = [];
   for (const r of rows) {
     byOutcome[r.outcome] = (byOutcome[r.outcome] ?? 0) + 1;
@@ -204,6 +210,7 @@ export function summarizeShadowFolds(rows: readonly ShadowFoldRow[]): ShadowFold
       counted.answers += r.grades.retained + r.grades.retrievable + r.grades.lost + r.grades.ungraded;
       lost += r.grades.lost;
       for (const q of r.questions ?? []) if (q.basis === 'raw') { rawAnswers++; if (q.grade === 'lost') rawLost++; else if (q.grade === 'ungraded') rawUngraded++; }
+      for (const q of r.questions ?? []) if (q.sample === 'independent') { ind.answers++; if (q.grade === 'lost') ind.lost++; else if (q.grade === 'ungraded') ind.ungraded++; }
       if (r.grades.wouldBe === 'rollback') wouldRollBack++;
       if (r.grades.protectedLost) protectedLost++;
     }
@@ -214,11 +221,12 @@ export function summarizeShadowFolds(rows: readonly ShadowFoldRow[]): ShadowFold
   const rate = (n: number, answers: number, ungraded: number) => (answers > ungraded && ungraded <= answers * MAX_UNGRADED_SHARE ? +(n / (answers - ungraded)).toFixed(4) : null);
   return {
     graded: byOutcome.graded,
-    exit: { needed: PHASE2_EXIT_FOLDS, reached: byOutcome.graded >= PHASE2_EXIT_FOLDS },
+    exit: { needed: PHASE2_EXIT_FOLDS, reached: counted.folds >= PHASE2_EXIT_FOLDS },
     byOutcome, reasons,
     counted,
     lostRate: rate(lost, counted.answers, counted.ungraded),
     lostRateRaw: rate(rawLost, rawAnswers, rawUngraded),
+    independent: { answers: ind.answers, lostRate: rate(ind.lost, ind.answers, ind.ungraded) },
     wouldRollBack, protectedLost,
     medianDurationMs: durations.length ? durations[Math.floor(durations.length / 2)] : null,
     byEngine,

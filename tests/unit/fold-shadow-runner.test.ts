@@ -36,6 +36,9 @@ const ts = (i: number) => new Date(Date.UTC(2026, 10, 20, 10, i)).toISOString();
 
 const SESSION: LiveTopicSession = { topicKey: T, tmuxSession: 'echo-141133', instarSessionId: 'live-sess-1', claudeSessionId: 'c-1', framework: 'claude-code', model: 'opus' };
 
+/** An entry of the live context, as the transcript reader returns it. */
+const passage = (entryId: string, text: string, timestamp: string | null) => ({ entryId, kind: 'agent-prose' as const, text, messageIds: [], isError: false, hasFilePath: false, timestamp, toolName: null });
+
 function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: boolean; estimateOk?: boolean } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-')); dirs.push(root);
   const stateDir = path.join(root, '.instar');
@@ -80,7 +83,9 @@ function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: b
     estimate: () => (o.estimateOk === false ? { status: 'unknown', reason: 'the live context size is behind the ledger poller' } : { status: 'ok', cost: 100, savingPerTurn: 50, breakEvenTurns: 2, expectedRemainingTurns: 20, margin: 1.5, worthAsking: true, belowFloor: false, terms: { handoff: 1, sendBacks: 0, packetWrite: 1, fixed: 1 } }),
     messages: () => [...rows].map(([messageId, r]) => ({ messageId, fromUser: r.fromUser, text: r.text, at: ts(messageId) })),
     archivedEntryIds: () => new Set(['e1']),
-    foldedSpans: () => [{ index: 0, outcome: 'Built the store.', entries: [{ entryId: 'e1', kind: 'user-message', text: 'Never cut an operator quote.', messageIds: [3], isError: false, hasFilePath: false, timestamp: null, toolName: null }] }],
+    // The runner asked the archive before; kept so that these cases also run against it.
+    ...({ foldedSpans: () => [{ index: 0, outcome: 'Built the store.', entries: [passage('e1', 'Never cut an operator quote.', null)] }] } as object),
+    livePassages: async () => ({ entries: [passage('e1', 'Never cut an operator quote.', ts(3))], leftOut: 0 }),
     artifactSignals: () => ({ signals: [], mergedNotMentioned: [] }),
     packetInputs: () => ({ store, rows: { getRow: (_t, id) => { const r = rows.get(id); return r ? { text: r.text, timestamp: ts(id) } : null; }, countMessagesAfter: () => ({ total: 0, fromUser: 0 }), lastAgentMessage: () => ({ messageId: 6, timestamp: ts(6) }) }, intent: null, anchorText: 'Build the context budget.', ledgerText: '', ledgerItems: [], ledgerDecisions: [] }),
     intelligence: o.noJudge ? null : model,
@@ -246,9 +251,46 @@ describe('runShadowFoldOnStop', () => {
       return JSON.stringify({ questions: [{ type: 'constraint', source: 'span', sourceRef: null, spanIndex: 0, sample: 'named', question: 'What must never be cut?', expected: 'An operator quote must never be cut.', referenceEntryIds: ['e1'] }] });
     } };
     const row = await runSampled({ ...h.d, intelligence });
-    expect(row).toMatchObject({ outcome: 'aborted', reason: 'probe-floor-unmet' });
+    // The row says what was missing, in counts.
+    expect(row).toMatchObject({ outcome: 'aborted', reason: 'probe-floor-unmet', probe: { missed: { stretches: 0, openThreads: 1, passages: 0 }, dropped: 0 } });
     expect(h.events.some((e) => e.startsWith('answerer-spawn'))).toBe(false);
     expect(listStagedFoldPackets(h.stateDir)).toEqual([]);
+  });
+
+  it('without a passage of the conversation nothing is measured: the run is not graded and no model writes questions', async () => {
+    for (const [livePassages, reason] of [[async () => null, 'transcript-unread'], [async () => ({ entries: [], leftOut: 2 }), 'no-passages']] as const) {
+      const h = harness();
+      expect(await runSampled({ ...h.d, livePassages } as never)).toMatchObject({ outcome: 'aborted', reason });
+      expect(h.events.filter((e) => e === 'model FoldProbe')).toEqual([]);
+      expect(h.events).toContain('hold-released');
+    }
+    const h = harness();
+    const asked: unknown[] = [];
+    const livePassages = async (...a: unknown[]) => { asked.push(a[1]); return null; };
+    await runSampled({ ...h.d, livePassages } as never);
+    expect(asked).toEqual(['e-last']); // read only up to the entry before the handoff request
+    const lost = harness();
+    expect(await runSampled({ ...lost.d, transcript: { ...lost.d.transcript, lastEntryId: () => null } })).toMatchObject({ outcome: 'aborted', reason: 'transcript-unread' });
+  });
+
+  it('asks about passages the handoff did not name, apart from the rest, and a stretch that already left the context needs no question', async () => {
+    const h = harness();
+    const real = h.d.intelligence!;
+    const outside = `The second import failed because the lock file was older than the store: ${'details '.repeat(10)}`;
+    const prompts: string[] = [];
+    const intelligence: IntelligenceProvider = { evaluate: async (prompt, opts) => {
+      if (prompt.includes('You write quiz questions about single passages')) { prompts.push(prompt); return JSON.stringify({ questions: [{ type: 'detail', question: 'Why did the second import fail?', expected: 'The lock file was older than the store.', referenceEntryIds: ['e2'] }] }); }
+      return real.evaluate(prompt, opts);
+    } };
+    const row = await runSampled({ ...h.d, intelligence, livePassages: async () => ({ entries: [passage('e1', 'Never cut an operator quote.', ts(3)), passage('e2', outside, ts(6))], leftOut: 1 }) });
+    expect(row).toMatchObject({ outcome: 'graded', probe: { questions: 3, independent: 1, coverage: { entries: 2, represented: 2 }, passages: { stretches: 1, stretchesGone: 0, rest: 1, leftOut: 1 } } });
+    expect(row.questions!.map((q) => [q.sample, q.basis])).toEqual([['named', 'raw'], ['named', 'note'], ['independent', 'raw']]);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain(outside);
+    expect(prompts[0]).not.toContain('wire the probe'); // the writer of these never sees the notes
+    const gone = harness();
+    const only = { ...gone.d, livePassages: async () => ({ entries: [passage('e2', outside, ts(6))], leftOut: 0 }), intelligence: { evaluate: async (prompt: string, opts: never) => (prompt.includes('You write held-out') ? JSON.stringify({ questions: [{ type: 'open-thread', source: 'open-thread', sourceRef: '0', spanIndex: null, question: 'What is open?', expected: 'The probe.', referenceEntryIds: [] }] }) : intelligence.evaluate(prompt, opts)) } };
+    expect(await runSampled(only as never)).toMatchObject({ outcome: 'graded', probe: { passages: { stretches: 0, stretchesGone: 1, rest: 1 } } });
   });
 
   it('a send-back never carries the audit\'s free text into the live session', async () => {
@@ -311,8 +353,8 @@ describe('runShadowFoldOnStop', () => {
     await runSampled(h.d);
     const rows = readShadowFolds(h.stateDir);
     // The open thread has no original words behind it: only the session's own note.
-    expect(rows[0].questions).toEqual([{ type: 'constraint', grade: 'retained', basis: 'raw', lookup: false }, { type: 'open-thread', grade: 'retained', basis: 'note', lookup: false }]);
-    expect(rows[0]).toMatchObject({ grader: 2, gradedBy: 'unknown' });
+    expect(rows[0].questions).toEqual([{ type: 'constraint', sample: 'named', grade: 'retained', basis: 'raw', lookup: false }, { type: 'open-thread', sample: 'named', grade: 'retained', basis: 'note', lookup: false }]);
+    expect(rows[0]).toMatchObject({ grader: 3, gradedBy: 'unknown' });
     expect(rows[0].durations).toHaveProperty('grade');
     expect(JSON.stringify(rows)).not.toContain('operator quote');
   });
@@ -380,8 +422,8 @@ describe('runShadowFoldOnStop', () => {
 
   it('the log refuses words in the new fields', () => {
     const { stateDir } = harness();
-    appendShadowFold(stateDir, { at: 1, topicKey: T, engine: 'claude-code', foldId: 'fm-1', outcome: 'graded', reason: null, audits: [{ verdict: 'the green lantern', kinds: ['green lantern', 'decision-dropped'] }], questions: [{ type: 'lantern', grade: 'lantern', basis: 'lantern', lookup: true, text: 'lantern' }], gradedBy: 'the green lantern' } as never);
-    expect(readShadowFolds(stateDir)[0]).toMatchObject({ audits: [{ verdict: 'send-back', kinds: ['decision-dropped'] }], questions: [{ type: 'redacted', grade: 'redacted', basis: 'redacted', lookup: true }] });
+    appendShadowFold(stateDir, { at: 1, topicKey: T, engine: 'claude-code', foldId: 'fm-1', outcome: 'graded', reason: null, audits: [{ verdict: 'the green lantern', kinds: ['green lantern', 'decision-dropped'] }], questions: [{ type: 'lantern', sample: 'lantern', grade: 'lantern', basis: 'lantern', lookup: true, text: 'lantern' }], gradedBy: 'the green lantern' } as never);
+    expect(readShadowFolds(stateDir)[0]).toMatchObject({ audits: [{ verdict: 'send-back', kinds: ['decision-dropped'] }], questions: [{ type: 'redacted', sample: 'redacted', grade: 'redacted', basis: 'redacted', lookup: true }] });
     expect(JSON.stringify(readShadowFolds(stateDir))).not.toContain('lantern');
   });
 

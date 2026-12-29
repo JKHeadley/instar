@@ -145,12 +145,20 @@ describe('ratchet: every test file that starts a real Chrome joins the browser l
     return out;
   }
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  // Its launches are texts given to a check that reads commands; none is started.
+  const TEXTS_ONLY = 'tests/unit/signin-profile-guard.test.ts';
   const browserFiles = testFiles(path.join(root, 'tests'))
     .map((f) => path.relative(root, f).split(path.sep).join('/'))
-    .filter((f) => f !== 'tests/unit/browser-lane.test.ts' && REAL_BROWSER.test(fs.readFileSync(path.join(root, f), 'utf8')));
+    .filter((f) => f !== 'tests/unit/browser-lane.test.ts' && f !== TEXTS_ONLY && REAL_BROWSER.test(fs.readFileSync(path.join(root, f), 'utf8')));
 
   it('finds the real-browser files (guards against a scan that finds nothing)', () => {
     expect(browserFiles.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('the one file left out imports no browser library and asks for no real Chrome', () => {
+    const imports = fs.readFileSync(path.join(root, TEXTS_ONLY), 'utf8').split('\n').filter((line) => line.startsWith('import '));
+    expect(imports.length).toBeGreaterThan(0);
+    expect(imports.filter((line) => /playwright|puppeteer|resolveChromeExecutable/.test(line))).toEqual([]);
   });
 
   it.each(browserFiles)('%s calls useBrowserLane()', (f) => {

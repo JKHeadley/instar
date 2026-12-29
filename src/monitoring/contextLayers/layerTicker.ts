@@ -56,18 +56,23 @@ export interface LayerTickerDeps {
  * no longer holds a window's start but still holds its end, the window is
  * open from the tail's first line. Lines without a uuid follow their window.
  */
-export function dropLockWindows(lines: readonly string[], windows: ReadonlyArray<{ fromEntry?: string; toEntry?: string; closedAt?: number }>): string[] {
-  const ws = windows.filter((w) => (typeof w.fromEntry === 'string' && w.fromEntry.length > 0) || typeof w.toEntry === 'string');
-  if (ws.length === 0) return [...lines];
+export function dropLockWindows(lines: readonly string[], windows: ReadonlyArray<LockWindowBounds>): string[] {
   // The entry's own top-level uuid and timestamp (never values nested inside its content).
-  const parse = (line: string): { uuid: string | null; ts: number | null } => {
+  const keep = outsideLockWindows(lines.map((line) => {
     try {
       const r = JSON.parse(line) as { uuid?: unknown; timestamp?: unknown };
       const ts = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) : NaN;
       return { uuid: typeof r.uuid === 'string' ? r.uuid : null, ts: Number.isFinite(ts) ? ts : null };
     } catch { return { uuid: null, ts: null }; } // @silent-fallback-ok — a torn line has no uuid; it follows its neighbours in or out of a window
-  };
-  const parsed = lines.map(parse);
+  }), windows);
+  return lines.filter((_, i) => keep[i]);
+}
+
+type LockWindowBounds = { fromEntry?: string; toEntry?: string; closedAt?: number };
+
+/** The same rule on lines already read: true for each line outside every window. */
+export function outsideLockWindows(parsed: ReadonlyArray<{ uuid: string | null; ts: number | null }>, windows: ReadonlyArray<LockWindowBounds>): boolean[] {
+  const ws = windows.filter((w) => (typeof w.fromEntry === 'string' && w.fromEntry.length > 0) || typeof w.toEntry === 'string');
   const present = new Set(parsed.map((p) => p.uuid).filter((u): u is string => !!u));
   type Open = { toEntry?: string; closedAt?: number };
   // A window whose start scrolled out of the tail but whose end is still in it: open from the top.
@@ -75,18 +80,15 @@ export function dropLockWindows(lines: readonly string[], windows: ReadonlyArray
     const w = ws.find((x) => x.toEntry && present.has(x.toEntry) && !(x.fromEntry && present.has(x.fromEntry)));
     return w ? { toEntry: w.toEntry } : null;
   })();
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const { uuid, ts } = parsed[i];
+  return parsed.map(({ uuid, ts }) => {
     if (open) {
-      if (open.toEntry !== undefined) { if (uuid === open.toEntry) open = null; continue; }
-      if (open.closedAt !== undefined && ts !== null && ts > open.closedAt) { open = null; } else continue;
+      if (open.toEntry !== undefined) { if (uuid === open.toEntry) open = null; return false; }
+      if (open.closedAt !== undefined && ts !== null && ts > open.closedAt) { open = null; } else return false;
     }
-    out.push(lines[i]);
     const w = uuid ? ws.find((x) => x.fromEntry === uuid) : undefined;
     if (w) open = { ...(w.toEntry ? { toEntry: w.toEntry } : {}), ...(w.toEntry === undefined && typeof w.closedAt === 'number' ? { closedAt: w.closedAt } : {}) };
-  }
-  return out;
+    return true;
+  });
 }
 
 export interface LayerTickerStatus {

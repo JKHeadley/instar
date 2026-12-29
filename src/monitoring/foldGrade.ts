@@ -40,7 +40,7 @@ export const GRADE_COMPONENT = 'FoldProbe';
  * the rules or the question writer: rates of two versions are never pooled. A new model behind the same
  * tier name is caught by the row's `gradedBy` (foldShadowLog summarizeShadowFolds).
  */
-export const GRADER_VERSION = 2;
+export const GRADER_VERSION = 3;
 /** One grader for every answer. A second look only at losses could only ever lower the lost rate. */
 export const GRADE_MODEL = 'capable' as const;
 const GRADE_TIMEOUT_MS = 120_000;

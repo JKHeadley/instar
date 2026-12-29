@@ -55,6 +55,7 @@ export interface SocketDisconnectSentinelDeps {
    * self-driving `start()` loop; without it the sentinel is event-driven only
    * (caller invokes `scanSession`/`report`). The server wiring supplies this.
    */
+  observePass?: (names: string[]) => Promise<(name: string) => string | undefined>;
   listSessionNames?: () => string[];
   /** Override Date.now (tests). */
   now?: () => number;
@@ -154,14 +155,19 @@ export class SocketDisconnectSentinel extends EventEmitter {
     const pass = {};
     this.pass = pass;
     void (async () => {
+      const sample = this.deps.observePass
+        ? await this.deps.observePass(names.filter(name => !this.states.has(name)))
+        : undefined;
       for (const name of names) {
+        if (this.pass !== pass) return;
         if (this.states.has(name)) continue; // already handling
-        const output = await read(name).catch(() => null); // @silent-fallback-ok: an unreadable pane is read again at the next tick
+        const output = sample?.(name) ?? await read(name).catch(() => null); // @silent-fallback-ok: an unreadable pane is read again at the next tick
         if (this.pass !== pass) return; // stopped while reading
         if (output !== null && detectSocketDisconnect(output)) this.report(name);
       }
-      this.pass = null;
-    })();
+    })().catch(() => { // @silent-fallback-ok: warn below and retry the screen read on the next tick
+      console.warn('[SocketDisconnectSentinel] Could not read the session screens this round.');
+    }).finally(() => { if (this.pass === pass) this.pass = null; });
   }
 
   /** The pass that is reading panes now; `shutdown` drops it, so a late answer starts nothing. */

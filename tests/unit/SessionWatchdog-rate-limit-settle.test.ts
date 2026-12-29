@@ -97,6 +97,26 @@ describe('SessionWatchdog settled-throttle backstop', () => {
       await wd.checkSession('sess');
     };
 
+    it('confirms a sampled limit directly before a possible restart', async () => {
+      const wd = watchdog as any;
+      wd.getClaudePid = async () => 4242;
+      wd.getChildProcesses = async () => [];
+      wd.checkCompactionIdle = async () => {};
+      const calm = 'Continuing where I left off.';
+      const direct = vi.fn(async () => calm);
+      sessionManager.captureOutputMaybeAsync = direct;
+      const wall = vi.fn();
+      watchdog.on('usage-wall', wall);
+      await wd.checkSession('sess', () => calm);
+      expect(direct).not.toHaveBeenCalled();
+      for (const frame of ["  ⎿  You've hit your limit · resets 5pm\n❯ ", STUCK_THROTTLE_PANE]) {
+        for (let i = 0; i < 3; i++) await wd.checkSession('sess', () => frame);
+      }
+      expect(direct).toHaveBeenCalledTimes(6);
+      expect(wall).not.toHaveBeenCalled();
+      expect(emitted).toEqual([]);
+    });
+
     it('finds the throttle with the background capture and never captures synchronously', async () => {
       sessionManager.captureOutputMaybeAsync = vi.fn().mockResolvedValue(STUCK_THROTTLE_PANE);
       await round();

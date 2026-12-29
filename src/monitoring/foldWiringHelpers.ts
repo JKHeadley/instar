@@ -1,50 +1,13 @@
 /**
  * Wiring helpers for the shadow fold runner (context-budget-layered-summaries
- * §10 item 2, §9.7; Phase 2 slice P2-4b): reading the folded stretches back out
- * of the transcript archive, bounded.
- *
- * A finished stretch is named by TopicMemory message ids (the session never
- * sees entry ids). The archive indexes which spans carry each message id
- * (`spansForMessage`); the stretch's entries are the entries of those spans
- * whose own message ids fall inside the stretch, plus the agent and tool
- * entries between them in span order. Bounded: at most `maxEntries` per
- * stretch, the newest kept (the sampler then applies its own ceiling).
+ * §10 item 2, §9.7; Phase 2 slice P2-4b): the Anchor and ledger inputs, the
+ * provider pin and the topic row. The passages come from foldPassages.ts.
  */
-import type { TranscriptArchive } from './contextLayers/TranscriptArchive.js';
-import { spanEntriesFromArchive, type SpanEntry } from './contextLayers/spanSampler.js';
-import type { FoldedSpan } from './foldProbe.js';
 import type { TopicMessage } from '../memory/TopicMemory.js';
 import { classifyRow, type OperatorResolver } from './contextLayers/userCorpus.js';
 import type { IntelligenceProvider } from '../core/types.js';
 import { IntelligenceRouter } from '../core/IntelligenceRouter.js';
 import { CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
-
-export const FOLDED_SPAN_MAX_ENTRIES = 4_000;
-
-export function foldedSpansFromArchive(archive: Pick<TranscriptArchive, 'spansForMessage' | 'readSpan'>, topicKey: string, finished: ReadonlyArray<{ fromMessageId: number; toMessageId: number; outcome: string }>, knownMessageIds: readonly number[], o: { maxEntries?: number } = {}): FoldedSpan[] {
-  const cap = o.maxEntries ?? FOLDED_SPAN_MAX_ENTRIES;
-  return finished.map((f, index) => {
-    const spanIds = new Set<string>();
-    // Every known message inside the stretch, not just its ends: a long stretch crosses several spans.
-    for (const id of knownMessageIds) if (id >= f.fromMessageId && id <= f.toMessageId) for (const s of archive.spansForMessage(topicKey, id)) spanIds.add(s);
-    const entries: SpanEntry[] = [];
-    for (const spanId of spanIds) {
-      const read = archive.readSpan(topicKey, spanId);
-      if (!read) continue;
-      const all = spanEntriesFromArchive(read);
-      // From the first entry carrying a message id in the stretch to the last one.
-      const inside = (e: SpanEntry) => e.messageIds.some((m) => m >= f.fromMessageId && m <= f.toMessageId);
-      const first = all.findIndex(inside);
-      if (first < 0) continue;
-      let last = first;
-      for (let i = all.length - 1; i >= first; i--) if (inside(all[i])) { last = i; break; }
-      entries.push(...all.slice(first, last + 1));
-    }
-    const seen = new Set<string>();
-    const unique = entries.filter((e) => (seen.has(e.entryId) ? false : (seen.add(e.entryId), true)));
-    return { index, outcome: f.outcome, entries: unique.slice(-cap) };
-  });
-}
 
 /**
  * The Anchor and live-ledger inputs the audit and the probe read (§7.4, §10):

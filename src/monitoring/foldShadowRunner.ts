@@ -21,7 +21,7 @@
  *   6. RELEASE the live session at once (hold, ITS marker only, inbound), then
  *      `prepared → shadow-probing`: from here the live session is untouched;
  *   7. the packet built, verified and staged (staged-fold-packet carrier);
- *      probe material, questions, the throwaway answerer, grades, roll-up;
+ *      the live context's own passages (none ⇒ aborted, never graded), questions, the throwaway answerer, grades, roll-up;
  *   8. one record row; `shadow-probing → aborted` with reason `shadow-graded`
  *      (aborted-by-design: settle releases the staged packet and the
  *      answerer's marker).
@@ -39,7 +39,8 @@ import type { SpanEntry } from './contextLayers/spanSampler.js';
 import type { TopicIntentFile } from '../core/TopicIntent.js';
 import { parseHandoff, verifyHandoff, buildHandoffRequest, type ContextMessage, type IndexMessage, type Handoff } from './foldHandoff.js';
 import { buildFoldPacket, verifyFoldPacket, stageFoldPacket, type TailItem } from './foldPacket.js';
-import { selectProbeMaterial, generateProbeQuestions, type ProbeItems, type FoldedSpan, type ProbeQuestion } from './foldProbe.js';
+import { selectProbeMaterial, generateProbeQuestions, type ProbeItems, type ProbeQuestion } from './foldProbe.js';
+import { passagesByStretch, type LivePassages } from './foldPassages.js';
 import { gradeAnswer, gradeBasis, joinReferences, rollUp, GRADER_VERSION, type GradeResult } from './foldGrade.js';
 import { runShadowAnswerer, type AnswererDeps } from './foldShadowAnswerer.js';
 import { auditHandoff, checkSignals, nextAuditStep, droppedDecisions, AUDIT_KIND_QUESTIONS, type AuditKind, type ArtifactSignal, type LedgerDecision } from './foldAudit.js';
@@ -106,8 +107,8 @@ export interface ShadowRunnerDeps {
   /** TopicMemory rows of the topic (bounded, oldest first). */
   messages(topicKey: string, limit: number): Array<ContextMessage & IndexMessage>;
   archivedEntryIds(topicKey: string): ReadonlySet<string>;
-  /** Archived span entries for each finished stretch the verified handoff names. */
-  foldedSpans(topicKey: string, finished: Handoff['finished']): FoldedSpan[];
+  /** The live context up to and including `fromEntry` (foldPassages.ts), or null when it cannot be read. */
+  livePassages(s: LiveTopicSession, fromEntry: string, scrub: (text: string) => string): Promise<LivePassages | null>;
   artifactSignals(topicKey: string, h: Handoff): { signals: ArtifactSignal[]; mergedNotMentioned: string[] };
   packetInputs(topicKey: string): { store: LayerStore; rows: PacketRowSource; intent: TopicIntentFile | null; anchorText: string; ledgerText: string; ledgerItems: ProbeItems['ledger']; ledgerDecisions: LedgerDecision[] };
   intelligence: IntelligenceProvider | null;
@@ -132,6 +133,12 @@ export function sendBackQuestions(deficiencyCodes: readonly string[], droppedDec
   if (droppedDecisions > 0) out.push(`${droppedDecisions} recorded decision(s) sit in a stretch you called finished but are not quoted or kept.`);
   return out;
 }
+
+/** How many required items have no question, by kind (counts only: a gap names an entry). */
+const missedByKind = (gaps: readonly string[]) => {
+  const n = (prefix: string) => gaps.filter((g) => g.startsWith(prefix)).length;
+  return { stretches: n('span '), openThreads: n('open-thread '), passages: n('passage ') };
+};
 
 export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSession): Promise<Row | null> {
   if (!d.enabled() || s.framework !== CLAUDE_CODE_FRAMEWORK || !/^\d{1,15}$/.test(s.topicKey)) return null;
@@ -292,23 +299,31 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     durations.packet = d.now() - t1;
 
     const t2 = d.now();
-    const spans = d.foldedSpans(s.topicKey, finished);
+    // Without a passage of the conversation the quiz could only ask what the packet repeats: that run
+    // measures nothing, so it is never graded.
+    const live = fromEntry ? await d.livePassages(s, fromEntry, (t) => inputs.store.scrubSummaryText(t)) : null;
+    if (!live) return end('aborted', 'transcript-unread', { packet: packetRow, handoff: handoffRow });
+    if (live.entries.length === 0) return end('aborted', 'no-passages', { packet: packetRow, handoff: handoffRow });
+    const { spans: stretches, rest } = passagesByStretch(live.entries, finished, messages);
+    // A stretch with nothing in the live context left it at an earlier compaction: this fold cannot lose it.
+    const spans = stretches.filter((x) => x.entries.length > 0);
     const ledgerIds = v.decisions.flatMap((x) => (x.boundMessageId === null ? [] : [x.boundMessageId]));
     const keptOperator = v.items.flatMap((x) => (x.origin === 'user' && x.messageId !== undefined ? [x.messageId] : []));
     const keptTool = v.items.flatMap((x) => (x.origin === 'tool' && x.entryId ? [x.entryId] : []));
-    const material = selectProbeMaterial({ foldId, spans, floorMessageIds: [...ledgerIds, ...keptOperator], floorEntryIds: keptTool });
-    const items: ProbeItems = { ledger: inputs.ledgerItems, stillNeeded: v.items.map((x) => x.text), openThreads: handoff!.openThreads, nextStep: handoff!.nextStep, finished: finished.map((f, i) => ({ index: i, outcome: f.outcome })) };
-    calls.FoldProbe++;
+    const material = selectProbeMaterial({ foldId, spans, rest, floorMessageIds: [...ledgerIds, ...keptOperator], floorEntryIds: keptTool });
+    const items: ProbeItems = { ledger: inputs.ledgerItems, stillNeeded: v.items.map((x) => x.text), openThreads: handoff!.openThreads, nextStep: handoff!.nextStep, finished: spans.map((x) => ({ index: x.index, outcome: x.outcome })) };
+    const passages = { stretches: spans.length, stretchesGone: stretches.length - spans.length, rest: rest.length, leftOut: live.leftOut };
     const gen = await generateProbeQuestions({ intelligence: d.intelligence }, material, items, { foldId });
-    calls.FoldProbe += gen.calls > 1 ? gen.calls - 1 : 0;
+    calls.FoldProbe += gen.calls;
+    if (gen.status === 'too-many-points') return end('aborted', 'too-many-points', { packet: packetRow, handoff: handoffRow });
     if (gen.status === 'no-judge') return end('aborted', gen.reason ? `no-judge: ${gen.reason}` : 'no-judge', { packet: packetRow, handoff: handoffRow });
     if (gen.status === 'error' || gen.status === 'unparseable') return end('aborted', `probe-${gen.status}`, { packet: packetRow, handoff: handoffRow });
-    // A quiz that could not cover every required item must not count as a graded fold toward the exit.
-    if (gen.status === 'floor-unmet') return end('aborted', 'probe-floor-unmet', { packet: packetRow, handoff: handoffRow });
     const qs: ProbeQuestion[] = gen.questions;
     const byType: Record<string, number> = {};
     for (const q of qs) byType[q.type] = (byType[q.type] ?? 0) + 1;
-    const probeRow = { questions: qs.length, byType, independent: gen.validation.independentQuestions, coverage: material.coverage };
+    const probeRow = { questions: qs.length, byType, independent: gen.validation.independentQuestions, coverage: material.coverage, passages, missed: missedByKind(gen.validation.floorGaps), dropped: gen.validation.dropped.length };
+    // A quiz that could not cover every required item must not count as a graded fold toward the exit.
+    if (gen.status === 'floor-unmet') return end('aborted', 'probe-floor-unmet', { packet: packetRow, handoff: handoffRow, probe: probeRow });
 
     calls.answerer++;
     const ans = await runShadowAnswerer(d.answerer, { topicKey: s.topicKey, foldId, packetText: packet.text, questions: qs, model: s.model });
@@ -323,7 +338,7 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
         case 'ledger': return items.ledger.find((l) => l.key === q.sourceRef)?.text ?? '';
         case 'still-needed': return items.stillNeeded[at] ?? '';
         case 'open-thread': return items.openThreads[at] ?? '';
-        case 'finished': return items.finished[at]?.outcome ?? '';
+        case 'finished': return items.finished.find((f) => f.index === at)?.outcome ?? '';
         case 'h1-next': return items.nextStep;
         case 'span': return '';
       }
@@ -347,8 +362,8 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       if (g.modelGrade === 'no-judge') return end('aborted', 'no-judge', { packet: packetRow, handoff: handoffRow, probe: probeRow, questions: questionRows });
       grades.push(g);
       const basis = gradeBasis({ reference, item, operatorItem: protectedSource(q) });
-      questionRows.push({ type: q.type, grade: g.final, basis, lookup: a.lookups.length > 0 });
-      answerRows.push({ at: d.now(), topicKey: s.topicKey, foldId, questionId: q.id, type: q.type, source: q.source, basis, question: q.question, item, references: refTexts(q), expected: q.expected, answer: a.answer, lookups: a.lookups, modelGrade: g.modelGrade, rules: g.rules, grade: g.final, expectedMore: g.expectedMore === true, reason: g.reason });
+      questionRows.push({ type: q.type, sample: q.sample, grade: g.final, basis, lookup: a.lookups.length > 0 });
+      answerRows.push({ at: d.now(), topicKey: s.topicKey, foldId, questionId: q.id, type: q.type, source: q.source, sample: q.sample, basis, question: q.question, item, references: refTexts(q), expected: q.expected, answer: a.answer, lookups: a.lookups, modelGrade: g.modelGrade, rules: g.rules, grade: g.final, expectedMore: g.expectedMore === true, reason: g.reason });
     }
     durations.grade = d.now() - t3;
     // The evidence a person needs to check a grade. Without it the run still counts, but the gap is reported.

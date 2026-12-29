@@ -1200,16 +1200,12 @@ function resolveNodeCandidates(): string[] {
     if (fs.existsSync(p)) candidates.add(p);
   }
 
-  // 4. Homebrew cellar (follows any installed version)
-  try {
-    const brewPrefix = execFileSync('brew', ['--prefix', 'node'], {
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-      timeout: 5000,
-    }).trim();
-    const brewNode = path.join(brewPrefix, 'bin', 'node');
+  // 4. The opt link follows Homebrew upgrades. Asking brew can download its index during setup.
+  for (const prefix of [process.env.HOMEBREW_PREFIX, '/opt/homebrew', '/usr/local', '/home/linuxbrew/.linuxbrew']) {
+    if (!prefix || !path.isAbsolute(prefix)) continue;
+    const brewNode = path.join(prefix, 'opt', 'node', 'bin', 'node');
     if (fs.existsSync(brewNode)) candidates.add(brewNode);
-  } catch { /* brew not installed or node not installed via brew */ }
+  }
 
   return [...candidates];
 }

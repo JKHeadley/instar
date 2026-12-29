@@ -417,9 +417,15 @@ export class StuckInputSentinel {
       const running = this.sessionManager.listRunningSessions();
       // Before the reads: a session that starts while they run is not in this list and must keep its marker.
       this.dropGoneSessions(new Set(running.map((s) => s.tmuxSession)));
+      // Only the first sighting can use a sample. A repeated prompt can lead
+      // to a keypress, so it always gets its own current pane.
+      const candidates = running.filter(s => !this.readOnlyForDraft(s.framework) && !this.records.has(s.tmuxSession));
+      const observe = await this.sessionManager.observeScreens?.(candidates.map(s => s.tmuxSession));
       for (const { tmuxSession, framework } of running) {
-        // Codex is read only while a tracked draft waits: evaluateSession decides that and reads it itself.
-        const pane = this.readOnlyForDraft(framework) ? undefined : await this.sessionManager.captureOutputAsync(tmuxSession, 30);
+        if (this.pass !== pass) return;
+        const sample = !this.records.has(tmuxSession) && !this.sessionManager.getStrandedDraftMarker(tmuxSession)
+          ? observe?.(tmuxSession, 30) : undefined;
+        const pane = this.readOnlyForDraft(framework) ? undefined : sample ?? await this.sessionManager.captureOutputAsync(tmuxSession, 30);
         if (this.pass !== pass) return; // stopped while reading
         this.evaluateSession(tmuxSession, framework, pane);
       }

@@ -21,7 +21,8 @@
 import fs from 'node:fs';
 import { CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
 import { runShadowFoldOnStop, type LiveTopicSession, type ShadowRunnerDeps } from './foldShadowRunner.js';
-import { foldedSpansFromArchive } from './foldWiringHelpers.js';
+import { readLivePassages } from './foldPassages.js';
+import { readLockWindows } from './FoldCoordinator.js';
 import { openBackgroundTasks } from './foldCleanStop.js';
 import { HANDOFF_SCHEMA } from './foldHandoff.js';
 import { redact } from '../messaging/secret-patterns.js';
@@ -52,7 +53,7 @@ export interface ShadowRunnerBootDeps {
   /** The `Stop` hook events: subscribe; the payload carries instar_session_id and last_assistant_message. */
   onStop(cb: (payload: { instar_session_id?: string; session_id?: string; last_assistant_message?: string }) => void): () => void;
   /** Everything the runner needs that is not session- or trigger-specific. */
-  base: Omit<ShadowRunnerDeps, 'enabled' | 'session' | 'transcript' | 'estimate' | 'answerer' | 'foldedSpans' | 'stateDir' | 'now'> & {
+  base: Omit<ShadowRunnerDeps, 'enabled' | 'session' | 'transcript' | 'estimate' | 'answerer' | 'livePassages' | 'stateDir' | 'now'> & {
     sessionOps: {
       exists(tmux: string): boolean;
       workState(tmux: string): Promise<'working' | 'idle' | 'indeterminate'>;
@@ -61,8 +62,8 @@ export interface ShadowRunnerBootDeps {
       pendingInjection(tmux: string): boolean;
       inject(tmux: string, text: string): boolean;
     };
-    archive: Parameters<typeof foldedSpansFromArchive>[0];
-    /** Not read any more: size and pace come from the transcript (`sizeAndPace`). server.ts still passes it; it goes with the next change there. */
+    /** Neither is read any more: size, pace and passages come from the transcript. server.ts still passes both; they go with the next change there. */
+    archive?: unknown;
     ledger?: Record<string, (claudeSessionId: string) => unknown> | null;
     /** Estimated packet size in tokens (the standing packet's full size is the floor of a fold packet). */
     packetTokens(topicKey: string): number;
@@ -175,7 +176,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
     return {
       ...b, stateDir: d.stateDir, enabled: d.enabled, now,
       estimate,
-      foldedSpans: (topicKey, finished) => foldedSpansFromArchive(b.archive, topicKey, finished, b.messages(topicKey, 500).map((m) => m.messageId)),
+      livePassages: async (s, fromEntry, scrub) => { const p = d.transcriptPath(raw); return p ? readLivePassages(p, { fromEntry, scrub, windows: readLockWindows(d.stateDir, s.topicKey) }) : null; },
       answerer: b.answerer,
       session: {
         exists: (s) => b.sessionOps.exists(s.tmuxSession),
