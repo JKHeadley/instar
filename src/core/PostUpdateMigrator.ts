@@ -169,7 +169,7 @@ import {
   APPROVAL_NOT_CHORE_TRAP_MARKER,
   OUTBOUND_REVIEW_GUIDANCE,
 } from '../scaffold/templates.js';
-import { generateClaudeMd, INBOX_SUMMARY_LINE, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
+import { MEMORY_NOTE_LINE, MEMORY_REVIEW, generateClaudeMd, INBOX_SUMMARY_LINE, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
   CLAUDE_MD_DIFFERING_LINES_REL,
   CLAUDE_MD_LEGACY_BACKUP_REL,
@@ -4842,6 +4842,9 @@ export class PostUpdateMigrator {
     const memory = {
       skill: 'memory-hygiene',
       changes: [{
+        prior: '\nEvaluate each entry against these criteria:\n',
+        next: '\n' + MEMORY_REVIEW + '\n',
+      }, {
         prior: `-d '{"category":"memory","insight":"...","confidence":"high"}'`,
         next: `-d '{"category":"memory","title":"Duplicate entries","description":"Describe the repeated pattern and what to keep."}'`,
       }],
@@ -11571,6 +11574,12 @@ setTimeout(() => process.exit(0), 2000);
     let content = migrateConversationSearchGuidance(heldFeatureNotes.text);
     let patched = content !== heldFeatureNotes.text;
     if (patched) result.upgraded.push('CLAUDE.md: replaced legacy memory search pointers with conversation search');
+    const oldMemoryLine = '4. **Need to remember something?** Write to `.instar/MEMORY.md`.';
+    if (content.split('\n').includes(oldMemoryLine)) {
+      content = content.split('\n').map(line => line === oldMemoryLine ? MEMORY_NOTE_LINE : line).join('\n');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: date memory notes and explain how to verify them');
+    }
     // Keep the legacy file as a prefix if appending would leave the heading inside a fence.
     const withDeadlines = addAgentSpeedDeadlines(content, { appendOnly: true });
     if (withDeadlines !== content) {

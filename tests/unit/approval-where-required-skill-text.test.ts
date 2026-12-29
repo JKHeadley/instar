@@ -15,6 +15,7 @@
  *    are equal, and a full-layout CLAUDE.md is reworded in place once.
  */
 import { describe, it, expect, afterEach } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,6 +65,49 @@ describe('memory-hygiene learning example', () => {
   };
   const file = (root: string, folder: string) => path.join(root, folder, 'skills/memory-hygiene/SKILL.md');
   const payload = (text: string) => text.split('/evolution/learnings')[1].match(/-d '([^']+)'/)![1];
+
+  it('lists undated and overdue lines without editing memory', () => {
+    const root = fresh();
+    const text = fs.readFileSync(file(root, '.claude'), 'utf8');
+    const script = text.split("python3 - <<'MEMORY_LINES'\n")[1]?.split('\nMEMORY_LINES')[0];
+    expect(script).toBeTruthy();
+    const day = (age: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() - age);
+      return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+    };
+    const notes = ['Waiting for a build', day(15) + ' OPEN', day(14) + ' open', 'reopened', '2025-02-30 waiting', day(1) + ' waiting'].join('\n');
+    const memory = path.join(root, '.instar/MEMORY.md');
+    fs.writeFileSync(memory, notes);
+    expect(execFileSync('python3', ['-'], { input: script!, cwd: root, encoding: 'utf8' })).toBe('1\n2\n5\n');
+    expect(fs.readFileSync(memory, 'utf8')).toBe(notes);
+  });
+
+  it('adds the review to installed skills once and keeps local additions', () => {
+    const root = fresh();
+    const copy = file(root, '.claude');
+    const current = fs.readFileSync(copy, 'utf8');
+    const prior = current.replace(/### Review unresolved notes[\s\S]*?Evaluate the rest of the file against these criteria:/, 'Evaluate each entry against these criteria:');
+    fs.writeFileSync(copy, prior + '\nLocal addition');
+    expect(run(root).errors).toEqual([]);
+    const updated = fs.readFileSync(copy, 'utf8');
+    expect(updated).toContain('### Review unresolved notes');
+    expect(updated).toBe(current + '\nLocal addition');
+    expect(run(root).upgraded).toEqual([]);
+  });
+
+  it('teaches dated notes on fresh installs and upgrades', () => {
+    const projectDir = fresh();
+    const migrator = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: false, projectName: 'test' });
+    const line = generateClaudeMd('test', 'Test', 4042, false).split('\n').find(row => row.startsWith('4. **Need to remember'));
+    expect(line).toContain('YYYY-MM-DD');
+    expect(line).toContain('older than 14 days');
+    const patch = (c: string) => (migrator as unknown as { patchClaudeMdContent(c: string, r: Result): { content: string } })
+      .patchClaudeMdContent(c, { upgraded: [], skipped: [], errors: [] }).content;
+    const updated = patch('4. **Need to remember something?** Write to `.instar/MEMORY.md`.\n');
+    expect(updated).toContain(line!);
+    expect(patch(updated)).toBe(updated);
+  });
 
   it('supplies the required fields and enough context to derive evidence', () => {
     const text = fs.readFileSync(file(fresh(), '.claude'), 'utf8');
