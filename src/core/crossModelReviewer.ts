@@ -65,6 +65,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { KNOWN_CLAUDE_MODEL_IDS } from './ModelTierEscalation.js';
 import { detectCodexPath, detectGeminiPath, detectClaudePath, detectGrokPath } from './Config.js';
 import {
   resolveGrokHome,
@@ -115,7 +116,6 @@ import { validateRule1 } from '../providers/adapters/openai-codex/credentials.js
 import { resolveCliModelFlag } from '../providers/adapters/openai-codex/models.js';
 import { codexModelForCli, codexModelForCliAsync } from './codexCapabilities.js';
 import { resolveCliModelFlag as resolveGeminiModelFlag } from '../providers/adapters/gemini-cli/models.js';
-import { resolveDevAgentGate } from './devAgentGate.js';
 import { ClaudeForbiddenError } from './claudeForbiddenGuard.js';
 import { DESIGN_LANE_CLAUDE_CODE, DESIGN_LANE_GEMINI_CLI } from './designLane.js';
 import {
@@ -1419,6 +1419,8 @@ export interface ReviewerResult {
   framework?: ReviewerFrameworkId;
   /** Concrete model used. */
   model?: string;
+  /** A concrete id confirmed by the provider, when available. */
+  servedModel?: string;
   /** Parsed verdict, when the review returned. */
   verdict?: ReviewVerdict;
   /** Structured findings (one record), folded alongside internal reviewers. */
@@ -1448,11 +1450,8 @@ export interface ReviewerResult {
 }
 
 /**
- * The minimal agent-config shape the reviewer layer reads (REVIEWER-DOOR-REWIRING
- * §1.5): the developmentAgent gate flag + the `specConverge.reviewers` block. The
- * driver reads `.instar/config.json` and threads this in; production callers pass
- * it, tests inject it. Absent ⇒ the Anthropic clean-door family is DARK on the
- * fleet (byte-identical `[codex, gemini]`) and LIVE on a development agent.
+ * Reviewer preferences are independent of development mode. Detection also
+ * checks the allowed frameworks, the executable and the login directory.
  */
 export interface ReviewerConfig {
   /** During a recorded Codex review, a routine fallback must stay on this login. */
@@ -1469,7 +1468,7 @@ export interface ReviewerConfig {
   specConverge?: {
     reviewers?: {
       anthropic?: {
-        /** Omitted ⇒ developmentAgent gate (live-on-dev / dark-fleet); explicit wins. */
+        /** Enabled by default. An explicit false skips Claude. */
         enabled?: boolean;
         /** Optional concrete allowlisted model override, validated in §1.3. */
         model?: string;
@@ -1884,13 +1883,15 @@ const claudeReviewer: SupportedReviewerFramework = {
       };
     }
 
+    let servedModel: string | undefined;
     let raw: string;
     try {
       raw = await provider.evaluate(args.promptText, {
         // The CONCRETE pin travels via reviewerHardening.model (§1.4) — never
         // options.model (a tier word). reviewerHardening also flips the claude
         // provider into the inbound-safety lockdown.
-        reviewerHardening: { model },
+        reviewerHardening: { model, subscriptionOnly: true },
+        onServedModel: info => { servedModel = info.model; },
         timeoutMs: args.timeoutMs,
         attribution: { component: 'crossModelReviewer' },
       });
@@ -1906,11 +1907,22 @@ const claudeReviewer: SupportedReviewerFramework = {
       };
     }
 
+    if (servedModel && servedModel !== model) {
+      // A substitute cannot confirm access to the requested model.
+      const known = KNOWN_CLAUDE_MODEL_IDS.some(id => id === servedModel);
+      return {
+        status: 'degraded', framework: 'claude-code', model, crossFamily: false,
+        ...(known ? { servedModel } : {}),
+        reason: 'model-resolution-canary',
+        flag: `clean-door-anthropic-review: claude-code:${model} (degraded: different model served)`,
+      };
+    }
     const parsed = parseReviewerReply(raw, tag);
     return {
       status: 'ok',
       framework: 'claude-code',
       model,
+      ...(servedModel ? { servedModel } : {}),
       verdict: parsed.verdict,
       findings: [parsed],
       // A clean-door second read gets its OWN disclosure field — NEVER the
@@ -2753,10 +2765,7 @@ export const SUPPORTED_REVIEWER_FRAMEWORKS: SupportedReviewerFramework[] = [
   // registry unconditionally (classification), ACTIVE only when detection
   // passes (binary + live subscription session + no metered key).
   grokReviewer,
-  // The Anthropic clean-door family (REVIEWER-DOOR-REWIRING §1). ALWAYS in the
-  // registry (so `isCrossFamilyReviewerFramework` can classify its id), but the
-  // ACTIVE set filters it by the developmentAgent config gate
-  // (`resolveActiveReviewerFrameworks`) — dark on the fleet, live on a dev agent.
+  // Claude is a second read and never counts as a cross-family opinion.
   claudeReviewer,
   // gemini-payg §2: the metered gemini-api DOOR. ACTIVE only when the agent's door is
   // configured (resolveActiveReviewerFrameworks), so the fleet's active set is
@@ -2770,24 +2779,12 @@ export const SUPPORTED_REVIEWER_FRAMEWORKS: SupportedReviewerFramework[] = [
   antigravityReviewer,
 ];
 
-/**
- * Is the Anthropic clean-door reviewer family enabled on this agent
- * (REVIEWER-DOOR-REWIRING §1.5)? Resolves through the standard developmentAgent
- * gate: `specConverge.reviewers.anthropic.enabled` OMITTED ⇒ live on a
- * development agent, dark on the fleet; an explicit value always wins. Absent
- * config ⇒ fleet-dark (byte-identical `[codex, gemini]`).
- */
+/** A preference never grants access to a disabled framework. */
 export function isAnthropicReviewerEnabled(config?: ReviewerConfig): boolean {
-  return resolveDevAgentGate(config?.specConverge?.reviewers?.anthropic?.enabled, config);
+  return config?.specConverge?.reviewers?.anthropic?.enabled ?? true;
 }
 
-/**
- * The reviewer frameworks ACTIVE for this agent, config-gated. codex + gemini
- * are always active; the claude clean-door family is active only when
- * `isAnthropicReviewerEnabled(config)`. This is the seam the detection paths
- * iterate — so a fleet agent (no dev flag, no explicit enable) never sees the
- * claude family, preserving today's exact `[codex, gemini]` behavior.
- */
+/** Select candidates before each framework checks access and availability. */
 export function resolveActiveReviewerFrameworks(
   config?: ReviewerConfig,
   inputs?: Pick<CrossModelDetectInputs, 'geminiApiDoor' | 'enabledFrameworks'>,
