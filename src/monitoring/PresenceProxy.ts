@@ -576,10 +576,15 @@ export function isBriefAck(text: string | null | undefined): boolean {
   if (t.length === 0) return false;
   if (t.length > 200) return false;
   if (t.length <= 12) return true; // very short = ack regardless
+  return opensAsReceipt(t);
+}
+
+/** Short, and its opening only confirms or announces ("Got it, looking into this"). "Yes." and "Done." are answers here. */
+export function opensAsReceipt(text: string | null | undefined): boolean {
+  const t = (text ?? '').trim();
   // Only match ack patterns in the opening of the message — a substantive
   // reply may casually contain "I will …" later but won't START that way.
-  const opening = t.slice(0, 60);
-  return BRIEF_ACK_PATTERNS.some(p => p.test(opening));
+  return t.length <= 200 && BRIEF_ACK_PATTERNS.some(p => p.test(t.slice(0, 60)));
 }
 
 // ─── Snapshot Delta vs Baseline ─────────────────────────────────────────────
