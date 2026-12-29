@@ -78,6 +78,7 @@ async function servingMachine(opts: { verb: boolean; topics?: () => unknown[]; s
     if (req.headers.authorization !== `Bearer ${SERVER_TOKEN}`) { res.status(403).json({ error: 'token refused' }); return; }
     next();
   });
+  app.get('/notifications/quiet', (_req, res) => { res.json({ unread: 1 }); });
   app.get('/jobs', (_req, res) => { res.json({ jobs: [{ slug: 'nightly', note: `carries ${SERVER_TOKEN}` }] }); });
   app.get('/repos', (_req, res) => { res.redirect(302, '/jobs'); });
   app.get('/telegram/topics', (_req, res) => { res.json({ topics: opts.topics?.() ?? [] }); });
@@ -174,6 +175,16 @@ describe('pool-route-get between machines with different tokens', () => {
     const { MESH_VERB_FENCE_CLASS } = await import('../../src/core/meshVerbFenceClass.js');
     expect(MESH_VERB_FENCE_CLASS[cmd.type].cls).toBe('authority');
     expect(hits).toEqual([]);
+  });
+
+  it('reads a quiet page with the signed transport only', async () => {
+    const { srv } = await servingMachine({ verb: true });
+    const a = asker(srv);
+    const r = await a.read('/notifications/quiet?limit=50&unread=true');
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ unread: 1 });
+    await expect(a.read('/notifications/quiet?limit=50&scope=pool')).rejects.toThrow(/query shape/);
+    expect(a.bearerCalls).toEqual([]);
   });
 
   it('an allowed read succeeds signed, redacted, and no token is sent', async () => {

@@ -88,7 +88,8 @@ export class CredentialSweepRunner {
   private firstPassBytesChecked = 0;
   private firstPassBytesSkipped = 0;
   private heldByLoad = false;
-  private budgetWindow = { startedAt: 0, used: 0 };
+  /** `minutes`: the time since the window before it began, which this one may make up for. */
+  private budgetWindow = { startedAt: 0, minutes: 1, used: 0 };
   private readonly now: () => number;
 
   constructor(private readonly deps: SweepRunnerDeps) {
@@ -185,10 +186,14 @@ export class CredentialSweepRunner {
     // Pace: the first-pass budget for this pass from the per-minute rate (§4.3).
     const verdict = this.safeVerdict();
     const perMinute = firstPassBytesPerMinute(verdict);
-    if (now - this.budgetWindow.startedAt >= 60_000) this.budgetWindow = { startedAt: now, used: 0 };
+    // A pass takes several minutes on a busy machine, so a new window is worth the minutes since the one before it began,
+    // up to what one pass may read. The first pass after a start, and a clock that was set back, get one minute's worth.
+    const since = this.budgetWindow.startedAt ? now - this.budgetWindow.startedAt : -1;
+    if (since < 0 || since >= 60_000) this.budgetWindow = { startedAt: now, minutes: Math.max(1, since / 60_000), used: 0 };
     // The server's event loop is shared: at most PER_TICK_MAX_BYTES per pass, read in calls of at most
     // PER_CALL_MAX_BYTES with a yield between files, so no single synchronous stretch is long.
-    let budget = Math.min(PER_TICK_MAX_BYTES, Number.isFinite(perMinute) ? Math.max(0, perMinute - this.budgetWindow.used) : PER_TICK_MAX_BYTES);
+    const allowed = Math.max(perMinute, Math.min(PER_TICK_MAX_BYTES, perMinute * this.budgetWindow.minutes));
+    let budget = Math.min(PER_TICK_MAX_BYTES, Number.isFinite(perMinute) ? Math.max(0, allowed - this.budgetWindow.used) : PER_TICK_MAX_BYTES);
 
     const waiting = (r: RootClass): boolean => (this.rootRetry.get(r)?.nextAt ?? 0) > now;
     for (const r of ROOTS) if (!waiting(r)) this.roots[r]!.bytesPending = 0;

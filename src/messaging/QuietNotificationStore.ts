@@ -7,6 +7,8 @@ export interface QuietNotification {
   id: string; machineId: string; category: string; sourceContext: string; topicId?: number;
   topicIds?: number[]; text: string; count: number; createdAt: string; updatedAt: string; read: boolean;
   coalescedApprox?: boolean;
+  /** Pool view only. The remote acknowledgement requires a separate route. */
+  canMarkRead?: boolean;
 }
 /** Single server writer; bounded index, append-only acknowledgements, bounded coalescing keys. */
 export class QuietNotificationStore {

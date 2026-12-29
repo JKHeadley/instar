@@ -5,6 +5,14 @@ import { plainReferenceText, verifiedDisplayName } from './display-identity.js';
 import { topicNameMap } from './topic-names.js';
 import { conversationHref } from './projects-model.js';
 
+function readOnlySummary(feed) {
+  const count = feed?.items?.filter(item => item.canMarkRead === false && !item.read).length;
+  if (!count) return '';
+  const here = feed.unread ? `${feed.unread} unread you can mark here.` : 'Nothing new here.';
+  const elsewhere = count === 1 ? '1 unread on another computer' : `${count} unread on other computers`;
+  return `${here} This page shows ${elsewhere}.`;
+}
+
 async function request(url, options = {}) {
   const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${localStorage.getItem('instar_token') || ''}`,
     'Content-Type': 'application/json', ...cardProofHeaders() } });
@@ -35,9 +43,9 @@ function noticeLink(topicId, shown, names) {
 /** `feed` is null when the notices were not read, `choices` false when the choices were not: neither gets a tile. */
 export function notificationsGlanceSpec(feed, activate = {}, choices = true) {
   return { headline: !feed ? 'The notices could not be read.' : feed.unavailable?.length ? 'Some machines did not answer. Open notices to review what is available.'
-    : feed.unread > 0 ? 'Quiet reports are waiting for you to review.' : 'No unread reports from the machines that answered.',
+    : readOnlySummary(feed) || (feed.unread > 0 ? 'Quiet reports are waiting for you to review.' : 'No unread reports from the machines that answered.'),
     tiles: [
-      ...(feed ? [{ key: 'notices', label: 'Unread notices', value: String(feed.unread), onActivate: activate.notices }] : []),
+      ...(feed ? [{ key: 'notices', label: readOnlySummary(feed) ? 'Unread you can mark here' : 'Unread notices', value: String(feed.unread), onActivate: activate.notices }] : []),
       ...(choices ? [{ key: 'preferences', label: 'Push choices', value: 'Review', onActivate: activate.preferences }] : []),
     ] };
 }
@@ -92,7 +100,7 @@ export async function renderNotifications(main, ctx, view) {
     const filter = el('input', { type: 'checkbox', 'aria-label': 'Only unread notices' }); filter.checked = notificationView.unread;
     filter.addEventListener('change', () => renderNotifications(main, ctx, { unread: filter.checked, cursors: undefined }));
     root.append(el('label', { style: 'display:flex;align-items:center;gap:12px;min-height:48px' }, filter, 'Only unread notices'));
-    const notices = el('section', {}, el('h2', { text: feed ? `${feed.unread} unread notices` : 'Notices' }));
+    const notices = el('section', {}, el('h2', { text: readOnlySummary(feed) ? (feed.unavailable?.length ? readOnlySummary(feed) : 'Notices') : (feed ? `${feed.unread} unread notices` : 'Notices') }));
     const glance = el('section', { class: 'glance-root' });
     root.append(glance, notices);
     if (!feed) notices.append(notRead('the notices', noticesRead.error));
@@ -105,7 +113,11 @@ export async function renderNotifications(main, ctx, view) {
         el('strong', { text: status?.categories.find(c => c.id === item.category)?.description || 'Automated notice' }),
         // Names, not ids: humanize once, then retain the same safe text in the disclosure.
         noticeBody(plainReferenceText(item.text, { topicNames, machineNames })), el('small', { text: [item.count > 1 ? `${item.count} occurrences` : null, new Date(item.updatedAt).toLocaleString()].filter(Boolean).join(' · ') }));
-      row.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Mark read', onclick: async () => {
+      if (item.canMarkRead === false) {
+        const computer = verifiedDisplayName(machineNames[item.machineId], item.machineId) || 'another computer';
+        row.append(el('p', { text: item.read ? `Read on ${computer}.` : `Unread on ${computer}. Mark it as read there.` }));
+      }
+      if (item.canMarkRead !== false) row.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Mark read', onclick: async () => {
         try { await request(`/notifications/quiet/${encodeURIComponent(item.id)}?machineId=${encodeURIComponent(item.machineId)}`, { method: 'PATCH', body: '{}' }); await refresh(); }
         catch (error) { feedback.textContent = error.message; }
       } }));
@@ -122,6 +134,9 @@ export async function renderNotifications(main, ctx, view) {
     renderGlance(document, glance, notificationsGlanceSpec(feed, {
       // A tile leads to its section. Without a line of its own the opened part would say "Nothing here".
       notices: ({ drilldown }) => {
+        const summary = readOnlySummary(feed);
+        if (summary) drilldown.append(el('p', { text: summary }));
+        else
         drilldown.append(el('p', { text: feed.unread ? `${feed.unread} unread notice${feed.unread === 1 ? '' : 's'} across the machines that answered.` : 'No unread notices from the machines that answered.' }));
         if (feed.unavailable?.length) drilldown.append(el('p', { text: 'Some machines did not answer. Their notices are unknown until they return.' }), computerLinks(feed.unavailable, listed, machineNames));
         arrivalScroll(notices, { key: `notifications-click:${++notificationClick}` });

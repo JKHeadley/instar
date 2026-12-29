@@ -15,6 +15,8 @@ import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js
 
 // Built the way each caller builds it (Stewardship's list on cdc9d4bd, plus both /jobs readers).
 const CALLER_PATHS = [
+  '/notifications/quiet?limit=1',
+  '/notifications/quiet?limit=200&unread=false&category=job-report&topicId=-22&before=2026-01-02T12%3A00%3A00.000Z%7C01234567-1234-4321-8123-123456789abc',
   '/messages/aaaaaaaa-0000-4000-8000-000000000001?part=delivery',
   '/mobile/conversations?limit=200&reader=owner',
   '/mobile/conversations?limit=1&cursor=%7Cslack%3A-9&reader=msp%3Am2%3Atest',
@@ -109,6 +111,13 @@ const CALLER_PATHS = [
 
 // Managed routes with a query no caller sends: refused on both sides, never by bearer.
 const MANAGED_REFUSED: Array<[string, string]> = [
+  ['quiet notices require a limit', '/notifications/quiet'],
+  ['quiet notices reject zero', '/notifications/quiet?limit=0'],
+  ['quiet notices reject oversized pages', '/notifications/quiet?limit=201'],
+  ['quiet notices reject recursive reads', '/notifications/quiet?limit=5&scope=pool'],
+  ['quiet notices reject duplicate filters', '/notifications/quiet?limit=5&unread=true&unread=false'],
+  ['quiet notices reject extra filters', '/notifications/quiet?limit=5&extra=1'],
+  ['quiet notices reject invalid cursors', '/notifications/quiet?limit=5&before=bad'],
   ['the whole order list at once', '/orders?scope=local'],
   ['the orders of every machine', '/orders?scope=pool&after='],
   ['a page that starts after something else', '/orders?scope=local&after=ord_1'],
@@ -247,7 +256,6 @@ const LEFT_OUT: ReadonlyArray<[path: string, why: string]> = [
   ['/benchmark-divergence', 'not seen refused'],
   ['/updates/running-version', 'belongs to an update sent over the bearer route'],
   ['/blocker-lifecycle/', 'not seen refused'],
-  ['/notifications/quiet', 'its switch is written over the bearer route'],
   ['/attention/', 'one item, then acted on over the bearer route'],
 ];
 

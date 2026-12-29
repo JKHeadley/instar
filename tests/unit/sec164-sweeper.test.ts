@@ -419,6 +419,33 @@ describe('SEC-164 1d: the runner', () => {
     r.stop();
   });
 
+  // One minute's worth is 20 MB, and a pass finishes the piece of 4 MB it has begun.
+  const MINUTE = 24 * MB;
+  it('a pass that comes late makes up for the minutes since the one before, one directly behind it does not', async () => {
+    for (let i = 0; i < 12; i++) big(`backlog-${i}.log`, 600 + i);
+    const { r, clock } = runner({ loadVerdict: () => 'saturated' });
+    const read = async (later: number) => { const before = r.status().firstPass.bytesChecked; clock.t += later; await r.tick(); return r.status().firstPass.bytesChecked - before; };
+    const first = await read(0);
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThanOrEqual(MINUTE);
+    expect(await read(15_000)).toBe(0);
+    expect(await read(8 * 60_000)).toBeGreaterThan(MINUTE);
+    r.stop();
+  });
+
+  it('a clock that was set back gives one minute of reading, not a standstill', async () => {
+    for (let i = 0; i < 10; i++) big(`backlog-${i}.log`, 600 + i);
+    const { r, clock } = runner({ loadVerdict: () => 'saturated' }, { t: 10_000_000 });
+    await r.tick();
+    const before = r.status().firstPass.bytesChecked;
+    clock.t -= 3_600_000;
+    await r.tick();
+    const more = r.status().firstPass.bytesChecked - before;
+    expect(more).toBeGreaterThan(0);
+    expect(more).toBeLessThanOrEqual(MINUTE);
+    r.stop();
+  });
+
   it('opens a file with a line too long to check only once, and goes on counting it as not checked', async () => {
     const f = path.join(stateDir, 'logs', 'long.jsonl');
     fs.writeFileSync(f, '{}\n' + 'x'.repeat(33 * MB));

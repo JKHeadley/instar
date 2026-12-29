@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-29T08:46:54.479Z",
+  "slug": "group-cleaner-pace-and-paired-notices",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 68,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/notifications.js",
+      "src/core/credentialSweepRunner.ts",
+      "src/core/poolRouteGet.ts",
+      "src/messaging/QuietNotificationStore.ts",
+      "src/server/notificationPoolRead.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "63eb9da6fcfdd43420b20edb723171568ecce772d9ac2b157ad8a82e19384e63",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One window for an amount, and one way of asking.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T08-46-26-432Z-group-cleaner-pace-and-paired-notices-16c2f16a.json",
+      "hash": "67263c412d0b262b83eb5c66f823eb36e806b3ae",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-cleaner-pace-and-paired-notices.md",
+      "hash": "ce7084b41df52abb326c554e670715febea84c10",
+      "stagedHash": "ce7084b41df52abb326c554e670715febea84c10"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 104
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 536
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 727
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/notifications.js",
+        "added": 19,
+        "deleted": 4,
+        "baseBlob": "af92638b13c906ba57f3f814717b0ad3b65a96bc",
+        "stagedBlob": "194acece53b31d6345eb6bfa7de905fb2df54f3b"
+      },
+      {
+        "path": "src/core/credentialSweepRunner.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "3e13f7734bdf5668ab71528065396cafac40a39f",
+        "stagedBlob": "de39fefb5b6462780d234c586d3d0a673e249587"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "cd4e4378691fa59280b5a9b523ef3c028a3bbcc8",
+        "stagedBlob": "c3576a4b1ed3e08bc2433f76ca6b5dac6b432156"
+      },
+      {
+        "path": "src/messaging/QuietNotificationStore.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "78e8298db928f3874a7cca059c12ee2b6e692937",
+        "stagedBlob": "7cba11eceff2501a1484a4593d03f8babf2508ca"
+      },
+      {
+        "path": "src/server/notificationPoolRead.ts",
+        "added": 10,
+        "deleted": 6,
+        "baseBlob": "28c29e6004c180fe4c7881c77a9d0a846f415998",
+        "stagedBlob": "f8591c0f1cbaa96c5815965a0a4ac0593bfdb2c8"
+      }
+    ]
+  }
+}

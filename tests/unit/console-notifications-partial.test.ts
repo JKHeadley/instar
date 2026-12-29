@@ -52,6 +52,21 @@ const button = (words: string) => [...main.querySelectorAll('button')].find((b) 
 const reads = () => calls.filter((c) => c.method === 'GET' && c.url.includes('/quiet'));
 
 describe('the Notifications page keeps the half that arrived', () => {
+  it('shows a read-only notice without an acknowledgement button', async () => {
+    notices = { body: { ...FEED, unread: 0, items: [{ ...ITEM, canMarkRead: false }] } };
+    await render(main);
+    expect(text()).toContain(ITEM.text);
+    expect(text()).not.toContain('Mark read');
+    expect(text()).toContain('Unread on another computer. Mark it as read there.');
+    expect(text()).toContain('Nothing new here.');
+    expect(text()).toContain('1 unread on another computer.');
+    expect(text()).not.toContain('No unread reports');
+    notices = { body: { ...FEED, unread: 0, items: [{ ...ITEM, canMarkRead: false, read: true }] } };
+    await render(main, {}, { unread: false });
+    expect(text()).toContain('Read on another computer.');
+    expect(text()).not.toContain('Mark it as read there.');
+  });
+
   it('both arrive: the page as before', async () => {
     await render(main);
     expect(cards()).toBe(1);

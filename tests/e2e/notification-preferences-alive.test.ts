@@ -1,5 +1,7 @@
 /** CI-owned AgentServer composition test. Never run a test agent on the operator laptop. */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { readPeerNotifications } from '../../src/server/notificationPoolRead.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +17,29 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
 describe('notification preferences — production registration', () => {
+  it('keeps a signed-only peer on the signed route with an empty token', async () => {
+    const direct = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected direct request'));
+    const ctx = { config: { authToken: '' } as InstarConfig,
+      resolvePeerUrls: () => [{ machineId: 'sample-peer', url: 'https://example.invalid', kind: 'last-known-url' as const }] };
+    const read = () => readPeerNotifications(ctx, new URLSearchParams({ limit: '10' }));
+    try {
+      const signed = vi.fn(async () => ({ ok: true, status: 200, result: { ok: true, status: 200, body: '{"items":[]}' } }));
+      installPoolRouteGet(signed);
+      expect((await read()).unavailable).toEqual([]);
+      expect(signed).toHaveBeenCalledTimes(1);
+      const refused = vi.fn(async () => ({ ok: false, status: 503 }));
+      installPoolRouteGet(refused);
+      expect((await read()).unavailable).toEqual(['sample-peer']);
+      expect(refused).toHaveBeenCalledTimes(1);
+      installPoolRouteGet(null);
+      expect((await read()).unavailable).toEqual(['sample-peer']);
+      expect(direct).not.toHaveBeenCalled();
+    } finally {
+      installPoolRouteGet(null);
+      direct.mockRestore();
+    }
+  });
+
   it('uses the sole writer through the real read-only route context and protects fixed reply floors', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quiet-preferences-alive-'));
     const stateDir = path.join(root, '.instar');
@@ -36,12 +61,32 @@ describe('notification preferences — production registration', () => {
     fs.writeFileSync(jobsFile, JSON.stringify([{ slug: 'instar2-checkin', name: 'Check-in', description: 'Reports status', schedule: '0 * * * *', priority: 'medium', model: 'sonnet', enabled: true, execute: { type: 'prompt', value: 'Report status' } }]));
     const state = new StateManager(stateDir);
     const scheduler = new JobScheduler({ jobsFile, enabled: false, maxParallelJobs: 1, quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } }, sessionManager, state, stateDir);
-    const server = new AgentServer({ config, sessionManager, state, telegram, liveConfig, scheduler });
+    const peers: Array<{ machineId: string; url: string; kind: 'last-known-url' }> = [];
+    const server = new AgentServer({ config, sessionManager, state, telegram, liveConfig, scheduler, resolvePeerUrls: () => peers });
     try {
       const app = server.getApp(); // No CLI agent or native session is started.
       const unlock = await request(app).post('/dashboard/unlock').send({ pin: '123456' });
       expect(unlock.status).toBe(200);
       const auth = (q: request.Test) => q.set('Authorization', 'Bearer ci-token').set('X-Instar-AgentId', config.projectName);
+      const outgoing = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected direct request'));
+      peers.push({ machineId: 'sample-peer', url: 'https://example.invalid', kind: 'last-known-url' });
+      try {
+        const notice = { id: 'example', text: 'Sample notice', category: 'job-status', createdAt: '2026-01-02T12:00:00.000Z' };
+        installPoolRouteGet(async () => ({ ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify({ unread: 1, items: [notice] }) } }));
+        const feed = await auth(request(app).get('/notifications/quiet?scope=pool'));
+        expect(feed.body.unavailable).toEqual([]);
+        expect(feed.body.unread).toBe(0);
+        expect(feed.body.items).toContainEqual(expect.objectContaining({ machineId: 'sample-peer', canMarkRead: false }));
+        expect((await auth(request(app).patch('/notifications/quiet/example?machineId=sample-peer').send({}))).status).toBe(503);
+        installPoolRouteGet(async () => ({ ok: false, status: 503 }));
+        const silent = await auth(request(app).get('/notifications/quiet?scope=pool'));
+        expect(silent.body.unavailable).toEqual(['sample-peer']);
+        expect(outgoing).not.toHaveBeenCalled();
+      } finally {
+        peers.length = 0;
+        installPoolRouteGet(null);
+        outgoing.mockRestore();
+      }
       const changed = await auth(request(app).post('/notifications/categories/job-status/push')).set('X-Instar-Operator-Session', unlock.body.operatorSessionToken).send({ enabled: true, confirmedBy: 'dashboard-pin' });
       expect(changed.status).toBe(200);
       expect(liveConfig.get('notifications.selectivity.push.categories.job-status', false)).toBe(true);
