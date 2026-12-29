@@ -56,7 +56,7 @@ Payload (no item text):
 
 ```json
 { "aps": { "alert": { "title": "<agent name>", "body": "Something needs you" }, "sound": "default",
-           "mutable-content": 1, "thread-id": "<agent name>" },
+           "mutable-content": 1, "thread-id": "<agent name; for a reply, a hash of agent and conversation, so each chat has its own pile>" },
   "instar": { "kind": "item" | "notice" | "aggregate", "agentId": "<agent id>", "deviceId": "<device id>",
               "itemId": "<only when kind is item>", "machine": "<only when kind is item>", "count": 1 } }
 ```

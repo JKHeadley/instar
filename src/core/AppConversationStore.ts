@@ -202,6 +202,14 @@ const PROVIDER_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
  */
 export const PLATFORM_CONVERSATION_KEY_RE = /^(telegram:\d+|slack:(_|[A-Za-z0-9]+):[A-Za-z0-9]+(:[0-9.]+)?)$/;
 
+const hasQuestionMark = (text: string): boolean => /[?？؟]/u.test(text);
+/** A request can stand without a question mark: "please", "I need your approval", or the heading an agent puts above what it needs. */
+const hasRequest = (text: string): boolean => /\bplease\b|\bneed (?:from )?your?\b/iu.test(text);
+/** Only an agent's own words, read whole, that ask for nothing: what a muted conversation may keep quiet. */
+export function replyAsksNothing(m: { role: string; text: string; systemSource?: string }): boolean {
+  return m.role === 'agent' && m.systemSource !== 'work-board' && !!m.text.trim() && !hasQuestionMark(m.text) && !hasRequest(m.text);
+}
+
 /** The stable message id (and event id) of the platform-media event for one platform message. */
 export function platformMediaMessageId(conversationKey: string, platformMessageId: string): string {
   return derivedEventId('pm', canonicalConversationKey(conversationKey), platformMessageId);
@@ -981,7 +989,7 @@ export class AppConversationStore {
     // A Work Board status line addresses the owner. An agent progress note need not.
     const agentLine = ev.kind === 'message' && ev.role === 'agent' && ev.systemSource !== 'work-board'
       && !ev.senderPerson && !ev.senderRole
-      && !ev.senderName && !ev.origin && !ev.receivedAt && !ev.receipt && !!ev.text.trim() && !/[?？؟]/u.test(ev.text) ? 1 : 0;
+      && !ev.senderName && !ev.origin && !ev.receivedAt && !ev.receipt && !!ev.text.trim() && !hasQuestionMark(ev.text) ? 1 : 0;
     const ins = this.db.prepare('INSERT OR IGNORE INTO events (canonicalKey, ingestSeq, eventId, messageId, kind, at, machineId, byteOffset, byteLength, agentLine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(canonicalKey, ev.ingestSeq, ev.eventId, 'messageId' in ev ? ev.messageId : null, ev.kind, ev.at, ev.machineId, byteOffset, byteLength, agentLine);
     this.db.prepare('UPDATE files SET nextIngestSeq = MAX(nextIngestSeq, ?) WHERE canonicalKey = ?').run(ev.ingestSeq + 1, canonicalKey);
@@ -1152,7 +1160,13 @@ export class AppConversationStore {
     return !!this.db.prepare('SELECT 1 FROM media_purged WHERE attachmentId = ?').get(attachmentId);
   }
 
+  asksNothing(conversationKey: string, messageId: string): boolean {
+    const ev = this.getMessageEvent(conversationKey, messageId);
+    return !!ev && (ev.kind === 'message' || ev.kind === 'media-message') && replyAsksNothing(ev);
+  }
+
   /** The stored message event by message id (the attachment lookup behind app-media-path). */
+
   getMessageEvent(conversationKey: string, messageId: string): StoredAppEvent | null {
     const row = this.db.prepare('SELECT eventId FROM messages WHERE messageId = ?').get(messageId) as { eventId: string } | undefined;
     return row ? this.getEvent(conversationKey, row.eventId) : null;
@@ -1644,7 +1658,7 @@ export class AppConversationStore {
    * boundary for callers without a comparable event ID. The page is oldest-first,
    * with `nextBefore` naming the oldest row when older messages remain.
    */
-  browseMessages(conversationKey: string, before: string | { beforeTime: string } | null | undefined, limit = 100): { messages: BrowsedMessage[]; nextBefore: string | null } {
+  browseMessages(conversationKey: string, before: string | { beforeTime: string } | null | undefined, limit = 100): { messages: BrowsedMessage[]; nextBefore: string | null; /** A message of this page could not be read and is left out. */ incomplete?: true } {
     const canonicalKey = canonicalConversationKey(conversationKey);
     const n = Math.max(1, Math.min(100, Math.floor(limit)));
     let rows: Array<{ eventId: string; at: string }>;
@@ -1660,10 +1674,11 @@ export class AppConversationStore {
     const more = rows.length > n;
     const page = rows.slice(0, n);
     const out: BrowsedMessage[] = [];
+    let incomplete = false;
     for (const r of page) {
       const loc = this.db.prepare('SELECT byteOffset, byteLength FROM events WHERE canonicalKey = ? AND eventId = ?').get(canonicalKey, r.eventId) as { byteOffset: number; byteLength: number } | undefined;
       const ev = loc ? this.readEventAt(canonicalKey, loc.byteOffset, loc.byteLength) : null;
-      if (!ev || (ev.kind !== 'message' && ev.kind !== 'media-message')) continue;
+      if (!ev || (ev.kind !== 'message' && ev.kind !== 'media-message')) { incomplete = true; continue; }
       out.push({
         eventId: ev.eventId, messageId: ev.messageId, role: ev.role, text: ev.text, at: ev.at, machineId: ev.machineId,
         deliveryState: this.deliveryState(ev.messageId) ?? 'pending',
@@ -1679,7 +1694,7 @@ export class AppConversationStore {
     }
     out.reverse();
     const oldest = page[page.length - 1];
-    return { messages: out, nextBefore: more && oldest ? `${oldest.at},${oldest.eventId}` : null };
+    return { messages: out, nextBefore: more && oldest ? `${oldest.at},${oldest.eventId}` : null, ...(incomplete ? { incomplete: true as const } : {}) };
   }
 
   /**

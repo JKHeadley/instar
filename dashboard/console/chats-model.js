@@ -117,6 +117,8 @@ export function listPinnedRows(body) {
   if (!body || !Array.isArray(body.pinnedRows)) return null;
   return listRows({ conversations: body.pinnedRows });
 }
+/** The conversations this person muted, from the first page; null when the server cannot mute (older, or switched off). */
+export function listMutedRefs(body) { return body && Array.isArray(body.mutedRefs) ? new Set(body.mutedRefs) : null; }
 /** The ref the pin route takes for a list row: `app:<uuid>`, `telegram:<topic>`, `slack:<machine>:<id>`. */
 export function listPinRefOf(row) { return row ? readRefOf(row.ref, row.machine) : null; }
 /** Splits the list: the pinned rows first (pin order), then every other row in the list's own order. */

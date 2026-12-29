@@ -1082,6 +1082,11 @@ export class AppConversationService {
     try { this.deps.pauseSession?.(session); return true; } catch { return false; } // @silent-fallback-ok — reported as paused:false
   }
 
+  /** Whether a stored reply asks for nothing. A record that cannot be read may ask something: its notice goes out. */
+  replyAsksNothing(conversationKey: string, messageId: string): boolean {
+    try { return this.store.asksNothing(conversationKey, messageId); } catch (err) { this.report('reading a reply before its notice', err); return false; } // @silent-fallback-ok — reported; the notice goes out
+  }
+
   /** An agent reply landed in the store: the push trigger of §4.7 (increment 3). */
   onAgentReplyAppended(conversationKey: string, messageId: string): void {
     try { this.pushHook?.(conversationKey, messageId); } catch (err) { this.report('push hook', err); }

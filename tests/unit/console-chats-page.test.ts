@@ -916,6 +916,26 @@ describe('Conversations page', () => {
     expect(doc.querySelectorAll('.chat-list-unpin')).toHaveLength(2);
   });
 
+  it('Mute in the open conversation posts the choice signed, and the button turns to Unmute', async () => {
+    const { idb, publicKey } = await seeded();
+    const row = { id: UUID, platform: 'app', title: 'Plans', lastActivity: new Date().toISOString(), lastPreview: '' };
+    let mutedRefs: string[] = [];
+    let call: Call | null = null;
+    const { doc } = await boot((c) => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [row], nextCursor: null, pinnedRefs: [], pinnedRows: [], mutedRefs } };
+      if (c.url === '/mobile/conversations/pins' && c.method === 'POST') { call = c; mutedRefs = [`app:${UUID}`]; return { status: 200, body: { ok: true, changed: true, pinned: [], muted: true } }; }
+      return undefined;
+    }, `#/work/chats?c=app%3A${UUID}`, idb);
+    const button = () => doc.querySelector('.chat-mute') as HTMLButtonElement | null;
+    await vi.waitFor(() => expect(button()?.hidden).toBe(false), { interval: 5 });
+    expect(button()!.textContent).toBe('Mute');
+    button()!.click();
+    await vi.waitFor(() => expect(button()!.textContent).toBe('Unmute'), { interval: 5 });
+    expect(verifySigned(call!, publicKey).ok).toBe(true);
+    expect(JSON.parse(call!.body!)).toEqual({ ref: `app:${UUID}`, muted: true });
+  });
+
   // ── the list grouped by the conversation hierarchy (console-chats-grouped) ──
   async function seeded() {
     const idb = fakeIndexedDB();

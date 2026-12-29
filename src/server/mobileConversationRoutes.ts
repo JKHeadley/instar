@@ -20,7 +20,7 @@ import {DegradationReporter} from '../monitoring/DegradationReporter.js';
  *   GET    /mobile/chat/app/:key/events?cursor=      sync (this machine's ingest order)
  *   POST   /mobile/conversations/read                 read report {marks:[{ref,id,atMs,machine?}]} (mobile-unread-messages §3.5)
  *   GET    /mobile/conversations/read-markers?cursor= this machine's merged read markers (Bearer only; the catch-up between machines)
- *   POST   /mobile/conversations/pins             pin a whole conversation to the top of the list {ref, pinned} (conversation-list-pins)
+ *   POST   /mobile/conversations/pins             pin a whole conversation to the top of the list {ref, pinned}, or mute an app conversation {ref, muted} (conversation-list-pins)
  *
  * Every mutation is idempotent through MobileChatRequestStore keyed on (deviceId, requestId)
  * with an operation-specific payload hash. The send keeps the order of §4.2: authenticate →
@@ -111,6 +111,8 @@ export interface ConversationListRow {
   unreadCount?: number;
   unreadMore?: true;
   readUpTo?: { atMs: number; id: string } | null;
+  /** On a muted row with something unread: when the newest unread message that may ask something was written, null ⇒ none does. Absent ⇒ unknown, so an app raises its notice. */
+  asksAt?: string | null;
   /** Chief of Staff tree (docs/specs/chief-of-staff-topic.md §1.4): the parent conversation key; owner-role callers only. Older apps ignore it. */
   parentConversationKey?: string | null;
   /** The project this row stands under, for display only: no access follows from it. */
@@ -880,14 +882,17 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const reader = readerOf(req);
     if (unread && reader) unread.touchBaseline(reader);
     const self = deps.machineId();
-    const strip = (r: ConversationListRow): ConversationListRow => { const { hasUnread: _h, unreadCount: _c, unreadMore: _m, readUpTo: _r, ...rest } = r; return rest; };
+    const strip = (r: ConversationListRow): ConversationListRow => { const { hasUnread: _h, unreadCount: _c, unreadMore: _m, readUpTo: _r, asksAt: _a, ...rest } = r; return rest; };
+    let muted: Set<string> | null = null;
+    const mutedHere = (): Set<string> => (muted ??= new Set(reader ? listPinsOn()?.mutedFor(reader.key) ?? [] : []));
     const withFields = (rows: ConversationListRow[], keepPeerTelegram: boolean): ConversationListRow[] => rows.map((r) => {
       if (!unread || !reader) return strip(r);
       // App rows are counted here (every machine holds every app conversation); a Telegram row keeps
       // the count of the machine that listed it; a Slack row is always this machine's.
       if (keepPeerTelegram && r.platform === 'telegram' && r.machine && r.machine !== self) return r;
       const f = unread.rowFields(reader, r);
-      return f ? { ...strip(r), ...unreadOut(f) } : strip(r);
+      const asksAt = f?.hasUnread && r.platform === 'app' && mutedHere().has(`app:${String(r.id).toLowerCase()}`) ? unread.unreadAskedAt(reader, String(r.id), r.lastActivity) : undefined;
+      return f ? { ...strip(r), ...unreadOut(f), ...(asksAt !== undefined ? { asksAt } : {}) } : strip(r);
     });
     const totals = (rows: ConversationListRow[], beyond: boolean): Record<string, unknown> => {
       if (!unread || !reader) return {};
@@ -989,8 +994,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       const pinReader = pinReaderOf(req);
       if (!pinReader) return {};
       let refs: PinnedRef[] = [];
-      try { refs = store.pinnedFor(pinReader.key); } catch { return {}; } // @silent-fallback-ok — no pin fields rather than a failed list
-      const shown = refs.filter((p) => !(p.ref.startsWith('app:') && svc!.store.isHiddenConversation?.(p.ref)) && pinReaderMay(req, pinReader, pinAccessRef(p.ref)));
+      let mutedRefs: string[] = [];
+      const visibleRef = (ref: string): boolean => !(ref.startsWith('app:') && svc!.store.isHiddenConversation?.(ref)) && pinReaderMay(req, pinReader, pinAccessRef(ref));
+      try { refs = store.pinnedFor(pinReader.key); mutedRefs = store.mutedFor(pinReader.key).filter(visibleRef); } catch { return {}; } // @silent-fallback-ok — no pin fields rather than a failed list
+      const shown = refs.filter((p) => visibleRef(p.ref));
       const byRef = new Map<string, ConversationListRow>();
       const offer = (r: ConversationListRow) => { const k = canonicalRefOfRow(r); if (k && !byRef.has(k)) byRef.set(k, r); };
       for (const r of rows) offer(r);
@@ -1016,7 +1023,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         }
       }
       const pinnedRows = shown.map((p) => byRef.get(p.ref)).filter((r): r is ConversationListRow => !!r);
-      return { pinnedRefs: shown, pinnedRows };
+      return { pinnedRefs: shown, pinnedRows, mutedRefs };
     };
     if (req.query.scope !== 'pool' || person?.role === 'team') {
       const m = mergeConversationPages([local], limit);
@@ -1165,22 +1172,25 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (!reader) { res.status(403).json({ error: 'operator-device-required' }); return; }
     const body = (req.body ?? {}) as Record<string, unknown>;
     const ref = canonicalConversationRef(body.ref);
-    if (!ref || typeof body.pinned !== 'boolean') { res.status(400).json({ error: 'bad-pin', detail: 'Send ref (app:<id>, telegram:<topic>, or slack:<machine>:<id>) and pinned (true or false).' }); return; }
-    const pinned = body.pinned;
-    // Unpinning what you already pinned is always allowed (a conversation you lost access to can still be cleared).
-    if (pinned || !store.isPinned(reader.key, ref)) {
+    // One choice per call. Only an app conversation can be muted: Telegram and Slack send their own notices.
+    const kind = typeof body.pinned === 'boolean' && body.muted === undefined ? 'pinned' : typeof body.muted === 'boolean' && body.pinned === undefined ? 'muted' : null;
+    if (!ref || !kind) { res.status(400).json({ error: 'bad-pin', detail: 'Send ref (app:<id>, telegram:<topic>, or slack:<machine>:<id>) and either pinned or muted (true or false).' }); return; }
+    if (kind === 'muted' && !ref.startsWith('app:')) { res.status(400).json({ error: 'mute-app-only', detail: 'Only a conversation of the app can be muted here. For the others, mute it in Telegram or Slack.' }); return; }
+    const on = body[kind] === true;
+    // Taking back your own choice is always allowed (a conversation you lost access to can still be cleared).
+    if (on || !(kind === 'pinned' ? store.isPinned(reader.key, ref) : store.isMuted(reader.key, ref))) {
       if (!pinReaderMay(req, reader, pinAccessRef(ref))) { res.status(404).json({ error: 'unknown-conversation' }); return; }
       if (ref.startsWith('app:') && !svc.liveConversation(ref.slice(4))) { res.status(404).json({ error: 'unknown-conversation' }); return; }
     }
     if (!rateIn(pinRate, p.kind === 'device' ? p.deviceId : `token:${reader.key}`)) { res.status(429).json({ error: 'too-many-requests' }); return; }
     let r: ReturnType<ConversationListPinStore['setPinned']>;
-    try { r = store.setPinned(reader.key, ref, pinned); } catch (err) {
+    try { r = store.choose(reader.key, ref, kind === 'muted' ? { muted: on } : { pinned: on }); } catch (err) {
       DegradationReporter.getInstance().report({ feature: 'ConversationListPins.set', primary: 'Pin a conversation to the top of the list', fallback: 'Answer 503; nothing changed', reason: err instanceof Error ? err.message : String(err), impact: 'A pin did not save.', internalOnly: true });
-      res.status(503).json({ error: 'list-pins-unavailable', detail: 'The pin could not be saved. Try again.' });
+      res.status(503).json({ error: 'list-pins-unavailable', detail: 'Your choice could not be saved. Try again.' });
       return;
     }
     if (r.outcome === 'pin-limit') { res.status(409).json({ error: 'pin-limit', detail: `You already have ${MAX_LIST_PINS_PER_READER} pinned conversations. Unpin one first.`, pinned: r.pinned }); return; }
-    res.json({ ok: true, changed: r.outcome === 'changed', pinned: r.pinned });
+    res.json({ ok: true, changed: r.outcome === 'changed', pinned: r.pinned, muted: store.isMuted(reader.key, ref) });
   });
 
   // ── Catch-up between my machines (§3.3): Bearer only, never a phone (not on the device allowlist) ──

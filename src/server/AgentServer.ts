@@ -302,8 +302,8 @@ import type { OwnerChatSurface } from '../messaging/ownerChatTap.js';
 import { MobilePairingService, mountPublicMobilePairingRoutes, createMobilePairingRouter, deviceAuthenticator, DEVICE_ALLOWLIST, isMobileNativeEnabled, isMobileMediaEnabled, isMobileUnreadEnabled, personOfReaderKey, readerRemovedHere, fanOutPushTrigger, isMobilePushEnabled, APPROVE_REFUSAL, principalOf } from './mobilePairingRoutes.js';
 import { createOrgPackRouter, mountPublicOrgPackRoutes } from './orgPackRoutes.js';
 import { ConversationUnreadService, type TelegramRowLike } from '../core/ConversationUnreadService.js';
-import { ConversationReadMarkerStore } from '../core/ConversationReadMarkers.js';
-import { ConversationListPinStore } from '../core/ConversationListPins.js';
+import { ConversationReadMarkerStore, readerKeyFor } from '../core/ConversationReadMarkers.js';
+import { ConversationListPinStore, isConversationListPinsEnabled } from '../core/ConversationListPins.js';
 import { isAppConversationKey } from '../core/appConversationText.js';
 import { HistoryAcquisitionChat } from './historyAcquisitionRoutes.js';
 import { HistoryAcquisitionWorker, type AcquisitionConnection } from '../import/HistoryAcquisitionWorker.js';
@@ -633,6 +633,7 @@ export class AgentServer {
   /** Native app conversations (docs/specs/mobile-native-conversations.md); null when off at boot. */
   private historyAcquisitionWorker: HistoryAcquisitionWorker | null = null;
   appConversations: AppConversationService | null = null;
+  private conversationListPins: ConversationListPinStore | null = null;
   /** native-conversation-base §3c: Telegram files resolved on the serving machine. */
   platformMedia: PlatformMediaForSession | null = null;
   /** Unread counts and read markers (docs/specs/mobile-unread-messages.md); null when native chat or unread is off. */
@@ -666,6 +667,11 @@ export class AgentServer {
   readonly authCallerRecord: AuthCallerRecord;
   private desktopAssertionReplay: DesktopAssertionReplayStore | null = null;
   private dashboardPinVersion: string | null = null;
+
+  /** The conversations this person muted; none while the choice is switched off. */
+  private mutedRefsOf(readerKey: string): string[] {
+    return isConversationListPinsEnabled(this.config) ? this.conversationListPins?.mutedFor(readerKey) ?? [] : [];
+  }
 
   private usesDurableGraphOwnerPolicy(): boolean {
     return this.config.multiMachine?.conversationGraph?.readEnabled===true
@@ -3113,6 +3119,12 @@ export class AgentServer {
         enabled: () => isMobilePushEnabled(this.config),
         // People and roles: a reply push goes only to phones that may use that conversation.
         mayNotify: (deviceId, conversationKey, messageId) => mp.deviceMayUseConversation(deviceId, conversationKey) && mp.deviceMayReadMessage(deviceId, conversationKey, messageId),
+        mutedFor: (deviceId, conversationKey) => {
+          const d = mp.devices.get(deviceId);
+          const person = d ? mp.personOfDevice(d) : null;
+          const key = person?.ok ? readerKeyFor(person, mp.machineId()) : null;
+          return !!key && this.mutedRefsOf(key).includes(`app:${conversationKey.toLowerCase()}`);
+        },
         mayNotifyDocument: (deviceId, docId, commentKey) => this.documentPushAllowed(deviceId, docId, commentKey),
         mayDecideDocument: (deviceId, docId) => this.documentDecidePushAllowed(deviceId, docId),
         receivesNotices: (deviceId) => mp.devices.get(deviceId)?.role !== 'team',
@@ -3124,7 +3136,7 @@ export class AgentServer {
           const person = d ? mp.personOfDevice(d) : null;
           if (!person || !person.ok) return null;
           const reader = u.resolveReader({ person, viaDevice: true });
-          return reader ? u.badgeFor(reader, messageId ? { conversationKey, messageId } : undefined) : null;
+          return reader ? u.badgeFor(reader, messageId ? { conversationKey, messageId } : undefined, this.mutedRefsOf(reader.key)) : null;
         },
         phoneStillCounts: (deviceId) => {
           const d = mp.devices.get(deviceId);
@@ -8095,7 +8107,7 @@ export class AgentServer {
         // Push without Telegram (§4.7): every agent reply appended to an app conversation sends one
         // push through the push service's budgets, folding and dedupe (fanned out to peers).
         const pairing = this.mobilePairing;
-        svc.pushHook = (conversationKey, messageId) => { pairing.push?.onAppReply(conversationKey, messageId); };
+        svc.pushHook = (conversationKey, messageId) => { pairing.push?.onAppReply(conversationKey, messageId, svc.replyAsksNothing(conversationKey, messageId)); };
         // Server voice transcripts get the phone transcript's scan (§4.5.1): a dictated pending
         // pairing code declines that pairing, exactly as in a caption or a phone transcript.
         svc.setInboundScan((text) => pairing.scanInbound(text));
@@ -8844,12 +8856,14 @@ export class AgentServer {
       historyAcquisition = new HistoryAcquisitionChat(this.mobilePairing, this.appConversations, connection ? this.historyAcquisitionWorker : null);
       this.app.use(historyAcquisition.router());
       this.historyAcquisitionWorker?.startPolling(notice => historyAcquisition.publish(notice), !connection);
+      this.conversationListPins = options.conversationListPins !== undefined ? options.conversationListPins
+        : (this.appConversations ? new ConversationListPinStore({ stateDir: options.config.stateDir }) : null);
       const conversationFlatDeps: import('./mobileConversationRoutes.js').MobileConversationRouteDeps = {
         historyAcquisition,
         catchUp: () => options.inboxCatchUp?.available() === true,
         unread: this.conversationUnread,
         // Conversation-list pins: server.ts builds it replicated; a server built without it keeps pins on this machine only.
-        listPins: options.conversationListPins !== undefined ? options.conversationListPins : (this.appConversations ? new ConversationListPinStore({ stateDir: options.config.stateDir }) : null),
+        listPins: this.conversationListPins,
         slackConversations: slackBridge ? () => (slackOwnerUserId(options.config) ? slackListRows(slackBridge) : null) : undefined,
         config: options.config, pairing: this.mobilePairing, service: this.appConversations,
         // SEC-164 §4.5: the removed-key notice, built by createRoutes (it holds Secret Drop).

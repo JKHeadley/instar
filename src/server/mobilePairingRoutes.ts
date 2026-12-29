@@ -2301,6 +2301,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       ...(kind === 'document' ? { itemId: b.itemId as string, commentKey: b.commentKey as string } : {}),
       ...(conversationKey ? { conversationKey } : {}),
       ...(conversationKey && typeof b.messageId === 'string' && /^[a-z0-9._:-]{1,128}$/.test(b.messageId) ? { messageId: b.messageId } : {}),
+      ...(conversationKey && b.asksNothing === true ? { asksNothing: true } : {}),
       ...(typeof b.priority === 'string' ? { priority: b.priority.slice(0, 20) } : {}),
       // An information notice from a peer (never-silent-notice-delivery §2.3): fixed wording looked up here.
       ...(kind === 'notice' && typeof b.infoSubject === 'string' && Object.prototype.hasOwnProperty.call(INFO_SUBJECT_TEXT, b.infoSubject) ? { infoSubject: b.infoSubject as InfoSubject } : {}),
