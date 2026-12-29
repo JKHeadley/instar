@@ -1,6 +1,8 @@
 import { publicationOnly } from '../../src/server/projectMomentumMetricCheck.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
+import { readListMomentum } from '../../src/server/workProjectsRoutes.js';
+import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -23,6 +25,48 @@ const make = (o: Partial<ProjectMetricsDeps> = {}) => new ProjectMetricsService(
 });
 beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'pmetrics-')); fs.writeFileSync(path.join(home, 'read.py'), '#'); now = Date.UTC(2026, 11, 28, 12); ran = []; printed = { list: line(2400), missing: line(0) }; });
 afterEach(() => { SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'tests/unit/ProjectMetricsService.test.ts' }); });
+
+it('shares the journal only within one metrics overview and keeps each project’s own result', async () => {
+  const projects = [KEY, 'telegram:2345', 'telegram:3456'].map((key, i) => ({ key, title: 'Garden ' + i, paused: i === 2 }));
+  define();
+  for (const { key } of projects.slice(1)) {
+    fs.writeFileSync(path.join(home, 'state/project-metrics', key.replace(':', '-') + '.json'),
+      JSON.stringify({ conversationKey: key, picture: 'stopwatch', metrics: [metric(), counter] }));
+  }
+  let reads = 0;
+  const read = createMomentumUnionReader({ selfMachineId: 'local', peers: null,
+    journal: { flush() {}, readKindComplete: () => { reads++; return { complete: true, entries: [] }; } } });
+  const touched: string[] = [];
+  const later: Promise<unknown>[] = [];
+  let target = '2026-12-31T00:00:00Z';
+  const service = make({ projects: () => projects, milestones: key => {
+    touched.push(key);
+    readListMomentum(read);
+    if (touched.length === 1) later.push(Promise.resolve().then(() => readListMomentum(read)));
+    return key === KEY ? [{ nodeId: 'fast', status: 'active', target }] : [];
+  } });
+  const expected = () => projects.filter(p => !p.paused).map(p => service.project(p.key));
+  const first = service.overview();
+  expect(touched).toEqual([KEY, 'telegram:2345']);
+  expect(reads).toBe(1);
+  expect(first).toEqual(expected());
+  expect(reads).toBe(3);
+  target = '2027-01-02T00:00:00Z';
+  const next = service.overview();
+  expect(reads).toBe(4);
+  expect(next).toEqual(expected());
+  expect(next[0].metrics[0].due).toBe(Date.parse(target));
+  expect(next[1]).toEqual(first[1]);
+  expect(reads).toBe(6);
+  await Promise.all(later);
+  expect(reads).toBe(7);
+
+  // The local response includes paused projects measured here, unlike the owner overview.
+  const local = service.own();
+  expect(reads).toBe(8);
+  expect(local).toEqual(projects.map(p => service.view(p.key, p.title)));
+  expect(reads).toBe(11);
+});
 
 describe('readings', () => {
   it('uses the source time and the project’s own rising count without running another reader', async () => {
