@@ -347,9 +347,20 @@ export class IntentReview {
     if (confirmed) reads.push({ readId: 'person-confirmed', kind: 'outcome', measured: true, summary: 'the person confirmed it is done' });
     // Somebody who did not do the work opened the proof of every part. It is never called the person's own word. A later word of theirs, or a later promise of further work, ends it.
     const lastSaidAt = [req.createdAt, ...req.sources.map((s) => s.at), ...(lastFurtherPromise ? [lastFurtherPromise] : [])].sort().pop()!;
-    const checked = confirmed || req.withdrawnAt ? null : this.s.reads.checkedResult([req.id, ...req.aliases], lastSaidAt);
+    let checked = confirmed || req.withdrawnAt ? null : this.s.reads.checkedResult([req.id, ...req.aliases], lastSaidAt);
     // What the check knew of: a message that was read late changes this number, whatever time it carries.
     const said = `said-${req.sources.length}-${req.promises.length}`;
+    // A landed change to something people see is no proof yet that it works for them: somebody uses it first and names the
+    // page or the message. What is done already stays done, as long as nothing more was said.
+    const stays = confirmed || !!req.withdrawnAt || checked?.verdict === 'lasting-rule' || (req.state === 'done' && !prev?.evidence.some((e) => e.readId.startsWith('said-') && e.readId !== said));
+    const landed = checked ? checked.pullRequests : reads.filter((r) => r.readId.startsWith('release-pr') && r.measured && r.detail === 'in=true').map((r) => `#${r.readId.slice('release-pr'.length)}`);
+    const unused = stays ? [] : await this.s.reads.seenByPeople(landed);
+    // An unread change closes nothing by an opened proof; the judge decides without it, as before.
+    let notUsed = !!unused?.length || (unused === null && !!checked);
+    if (unused === null || unused.length) reads.push({ readId: 'not-used-yet', kind: 'movement', measured: unused !== null, summary: unused ? `landed, but no use of it is named yet: ${unused.join(', ')}` : 'could not read what the landed change touches' });
+    if (notUsed) checked = null;
+    // Another outcome beside the release that can close a request (an answered question) leaves the judge its choice.
+    if (reads.some((r) => canClose(r) && !r.readId.startsWith('release-pr'))) notUsed = false;
     if (checked) reads.unshift({ readId: CHECKED, kind: checked.verdict === 'finished' ? 'outcome' : 'movement', measured: true, summary: checked.verdict === 'finished' ? `${checked.words}, not yet confirmed by the person; proof: ${checked.proofs}` : `a lasting rule, ${checked.words}` },
       { readId: said, kind: 'movement', measured: true, summary: `messages of the person about it: ${req.sources.length}; promises to them: ${req.promises.length}` });
     // The file itself can't be read: what it settled stays, as long as nothing more was said.
@@ -385,12 +396,13 @@ export class IntentReview {
     else if (checked) allowed = ['standing-rule'];
     else {
       allowed = ['open', 'in-progress'];
-      if (merged.length || measuredMiss) allowed.push('landed-not-live');
+      // A released change nobody has used yet is live: "not live yet" would be a false word to the person.
+      if (measuredMiss || (merged.length && !(notUsed && outcomeReads.some((r) => r.detail === 'in=true')))) allowed.push('landed-not-live');
       if (reads.some(canClose) && !(measuredMiss && merged.length)) allowed.push('done');
       if (!anyMeasuredOutcome) allowed.push('unknown');
       // An item he named still visible on the surface he named means not done: the judge decides from the detail;
       // a surface source that could not be checked never lets "gone" count.
-      if (surfaceIncomplete) allowed = allowed.filter((s) => s !== 'done');
+      if (surfaceIncomplete || notUsed) allowed = allowed.filter((s) => s !== 'done');
     }
     // A challenge holds the request stalled until a read of what he challenged changes after it (or his later confirmation).
     const challengeOpen = !!req.challengedAt && !confirmed && !checked;
@@ -422,7 +434,7 @@ export class IntentReview {
       } catch {
         // @silent-fallback-ok — the labelled fallback applies and the pass record counts it.
         fallback = true; this.stats.fallbacks++;
-        state = measuredMiss && allowed.includes('landed-not-live') ? 'landed-not-live' : merged.length && allowed.includes('landed-not-live') ? 'landed-not-live' : [...prStates.values()].some((p) => p.state === 'open') ? 'in-progress' : !anyMeasuredOutcome ? 'unknown' : 'open';
+        state = measuredMiss && allowed.includes('landed-not-live') ? 'landed-not-live' : merged.length && allowed.includes('landed-not-live') ? 'landed-not-live' : merged.length || [...prStates.values()].some((p) => p.state === 'open') ? 'in-progress' : !anyMeasuredOutcome ? 'unknown' : 'open';
         expectedHours = MAX_EXPECTED_HOURS; reason = 'judge unavailable; fallback order applied';
       }
     }
