@@ -80,6 +80,13 @@ describe('promise review lifecycle (e2e)', () => {
     expect(dev.tracker.get(id)!.status).toBe('pending');
     const audit = fs.readFileSync(path.join(dev.stateDir, 'logs', 'promise-review.jsonl'), 'utf-8');
     expect(audit).toContain('"outcome":"would-apply"');
+
+    // Told to a person: refused, and the row stays.
+    await dev.tracker.mutate(id, (x) => ({ ...x, topicId: 42 }));
+    const no = await request(dev.app).post('/commitments/review/apply').set(auth)
+      .send({ runId: 'e2e-2', decisions: [{ id, action: 'archive', kind: 'obsolete', origin: 'told', reason: 'nothing left to check here' }] }).expect(200);
+    expect(no.body.results[0]).toMatchObject({ outcome: 'refused', refusal: 'told-is-not-given-up' });
+    expect(dev.tracker.get(id)!.status).toBe('pending');
   });
 
   it('is dark on the fleet', async () => {

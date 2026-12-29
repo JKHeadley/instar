@@ -852,7 +852,7 @@ import {
 import type { MemoryPressureMonitor } from '../monitoring/MemoryPressureMonitor.js';
 import type { CoherenceMonitor } from '../monitoring/CoherenceMonitor.js';
 import type { SystemReviewer } from '../monitoring/SystemReviewer.js';
-import { CommitmentPersistenceError, CommitmentTracker, priorityRank } from '../monitoring/CommitmentTracker.js';
+import { COMMITMENT_STATUSES, CommitmentPersistenceError, CommitmentTracker, priorityRank } from '../monitoring/CommitmentTracker.js';
 import { PromiseReview, PromiseReviewError, resolvePromiseReviewConfig, type PromiseReviewConfig } from '../monitoring/PromiseReview.js';
 import type { SemanticMemory } from '../memory/SemanticMemory.js';
 import type { SessionActivitySentinel } from '../monitoring/SessionActivitySentinel.js';
@@ -44709,7 +44709,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.json({ enabled: false, commitments: [] });
       return;
     }
-    const status = req.query.status as string | undefined;
+    // `active` (what still counts), or one status exactly as the records name it. Any other word is refused:
+    // ignoring it would send closed promises to a caller who asked for a part.
+    const status = req.query.status;
+    const words: readonly unknown[] = ['active', ...COMMITMENT_STATUSES];
+    if (status !== undefined && !words.includes(status)) {
+      res.status(400).json({ error: `status must be one of ${words.join(', ')}` });
+      return;
+    }
+    const byStatus = <T,>(rows: T[]): T[] => status === undefined || status === 'active' ? rows : rows.filter((c) => (c as { status?: unknown }).status === status);
     // promise-review-and-priority §2.1 — ?priority=high[,normal|low|unset]; absent → unchanged.
     let priorityFilter: Set<string> | null = null;
     if (typeof req.query.priority === 'string') {
@@ -44732,7 +44740,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // (own rows only); a dark replica layer degrades mesh scope to own
     // rows too (200, never 503 — single-machine agents answer normally).
     if (req.query.scope === 'mesh') {
-      res.json({ enabled: true, scope: 'mesh', commitments: byPriority(await commitmentsMeshRows(status === 'active')).map(projectCommitmentDeadlines) });
+      res.json({ enabled: true, scope: 'mesh', commitments: byStatus(byPriority(await commitmentsMeshRows(status === 'active'))).map(projectCommitmentDeadlines) });
       return;
     }
     // agent-work-cards-default §3 Detectors: the requests whose card is not written yet (a retryable gap), never zero by omission.
@@ -44741,7 +44749,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (status === 'active') {
       res.json({ enabled: true, commitments: byCardPending(byPriority(ctx.commitmentTracker.getActive())).map(projectCommitmentDeadlines) });
     } else {
-      res.json({ enabled: true, commitments: byCardPending(byPriority(ctx.commitmentTracker.getAll())).map(projectCommitmentDeadlines) });
+      res.json({ enabled: true, commitments: byCardPending(byPriority(byStatus(ctx.commitmentTracker.getAll()))).map(projectCommitmentDeadlines) });
     }
   });
 
@@ -45283,7 +45291,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       service: () => ctx.orderRuntime?.service ?? null,
       ticker: () => ctx.orderRuntime?.ticker ?? null,
       selfMachineId: selfId,
-      noteLineFor: (key) => (/^telegram:\d{1,15}$/.test(key) ? getPromiseReview()?.noteLineFor(Number(key.slice(9))) ?? null : null),
       waitingPromises: (key) => {
         if (!/^telegram:\d{1,15}$/.test(key)) return [];
         const topicId = Number(key.slice(9));

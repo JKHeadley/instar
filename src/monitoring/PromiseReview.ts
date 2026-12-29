@@ -39,8 +39,6 @@ const execFile = promisify(execFileCb);
 export interface PromiseReviewConfig {
   enabled?: boolean;
   closureDryRun?: boolean;
-  /** Practice for the sentence of a given-up promise: it is recorded, and no session is asked to say it. */
-  noteDryRun?: boolean;
   oldAfterDays?: number;
   batchSize?: number;
   maxClosuresPerRun?: number;
@@ -53,7 +51,6 @@ export interface PromiseReviewConfig {
 export interface ResolvedPromiseReviewConfig {
   enabled: boolean;
   closureDryRun: boolean;
-  noteDryRun: boolean;
   oldAfterDays: number;
   batchSize: number;
   maxClosuresPerRun: number;
@@ -65,7 +62,6 @@ export interface ResolvedPromiseReviewConfig {
 
 export const PROMISE_REVIEW_DEFAULTS: Omit<ResolvedPromiseReviewConfig, 'enabled'> = {
   closureDryRun: true,
-  noteDryRun: true,
   oldAfterDays: 21,
   batchSize: 30,
   maxClosuresPerRun: 15,
@@ -78,7 +74,6 @@ export const PROMISE_REVIEW_DEFAULTS: Omit<ResolvedPromiseReviewConfig, 'enabled
 export const MAX_DECISIONS_PER_APPLY = 50;
 export const MAX_QUEUE_LIMIT = 50;
 const MIN_REASON = 12;
-const NOTE_LINE_MAX = 300;
 /** A new day lies at most this far ahead: a later one would be a way of forgetting. */
 const REDATE_MAX_DAYS = 90;
 /** Refusals after which a row comes back at the next run, not a week later. */
@@ -106,7 +101,6 @@ export function resolvePromiseReviewConfig(raw: PromiseReviewConfig | undefined,
   return {
     enabled,
     closureDryRun: typeof r.closureDryRun === 'boolean' ? r.closureDryRun : PROMISE_REVIEW_DEFAULTS.closureDryRun,
-    noteDryRun: typeof r.noteDryRun === 'boolean' ? r.noteDryRun : PROMISE_REVIEW_DEFAULTS.noteDryRun,
     oldAfterDays: posNum(r.oldAfterDays, PROMISE_REVIEW_DEFAULTS.oldAfterDays),
     batchSize: Math.min(posNum(r.batchSize, PROMISE_REVIEW_DEFAULTS.batchSize), MAX_QUEUE_LIMIT),
     maxClosuresPerRun: posNum(r.maxClosuresPerRun, PROMISE_REVIEW_DEFAULTS.maxClosuresPerRun),
@@ -140,8 +134,6 @@ export interface ReviewDecision {
   origin?: PromiseOrigin;
   originMessage?: string;
   searched?: string;
-  /** `told`: the one sentence for the next note of that conversation. */
-  note?: string;
 }
 
 export type DecisionOutcome = 'applied' | 'refused' | 'capped' | 'would-apply';
@@ -195,9 +187,9 @@ export interface PromiseReviewDeps {
 const SLIM_FIELDS = [
   'id', 'type', 'createdAt', 'topicId', 'source', 'owner', 'blockedOn', 'externalKey',
   'hardDeadlineAt', 'nextUpdateDueAt', 'checkInAt', 'priority', 'priorityReason', 'everHigh',
-  'lastReviewedAt', 'reviewCount', 'supersededBy', 'duplicateCandidateOf', 'prioritySetAt', 'prioritySetBy', 'sourceMessageId', 'askedMessageId', 'reviewDateAt', 'reviewDateCount', 'noteLineAt', 'reopenedAt', 'reopenReason', 'reopenCount',
+  'lastReviewedAt', 'reviewCount', 'supersededBy', 'duplicateCandidateOf', 'prioritySetAt', 'prioritySetBy', 'sourceMessageId', 'askedMessageId', 'reviewDateAt', 'reviewDateCount', 'personWasTold', 'reopenedAt', 'reopenReason', 'reopenCount',
 ] as const;
-const SLIM_TEXT = ['userRequest', 'agentResponse', 'behavioralRule', 'priorityReason', 'reopenReason', 'reviewDateReason', 'noteLine'] as const;
+const SLIM_TEXT = ['userRequest', 'agentResponse', 'behavioralRule', 'priorityReason', 'reopenReason', 'reviewDateReason'] as const;
 
 function redact(text: unknown, max: number): string | undefined {
   if (typeof text !== 'string' || !text) return undefined;
@@ -278,36 +270,17 @@ export class PromiseReview {
    * A promise in a conversation is given up only after a look into it. Returns the refusal, or null when it may close.
    * The server checks that a named message exists in THIS conversation and who wrote it; what it means is the review's word.
    */
-  private giveUpRefusal(row: Commitment, d: ReviewDecision): { refusal: string; noteLine?: string; askedMessageId?: string } | null {
+  private giveUpRefusal(row: Commitment, d: ReviewDecision): { refusal: string; told?: true; askedMessageId?: string } | null {
     if (typeof row.topicId !== 'number' || row.order || row.relatedAgent) return null;
     const find = (ref: string | undefined) => this.findIn(row, ref);
-    const cited = d.evidenceRef?.kind === 'message' ? find(d.evidenceRef.ref) : null;
     if (this.ownerEndedIt(row, d.evidenceRef)) return null;
     const needsWord = 'request-needs-proof-or-word';
     if (row.sourceMessageId || row.askedMessageId) return { refusal: needsWord };
-    if (row.noteLine) {
-      const sentAt = Date.parse(row.noteLineAt ?? '');
-      const plain = (s: string) => s.replace(/[\s*_`]+/g, ' ').trim().toLowerCase();
-      if (cited?.fromAgent && cited.at > sentAt && plain(cited.text ?? '').includes(plain(row.noteLine))) return null;
-      return { refusal: 'waits-for-the-note' };
-    }
+    // The mark stays, so it is set only on a message of ours that stands in this conversation.
+    if (d.origin === 'told' || row.personWasTold) return { refusal: 'told-is-not-given-up', ...(d.origin === 'told' && find(d.originMessage)?.fromAgent ? { told: true as const } : {}) };
     if (d.origin === 'asked') return find(d.originMessage)?.fromOwner ? { refusal: needsWord, askedMessageId: d.originMessage } : { refusal: 'origin-message-not-found' };
-    if (d.origin === 'told') {
-      if (!find(d.originMessage)?.fromAgent) return { refusal: 'origin-message-not-found' };
-      const note = typeof d.note === 'string' ? d.note.trim() : '';
-      return note.length < MIN_REASON || note.length > NOTE_LINE_MAX ? { refusal: 'told-needs-note' } : { refusal: 'waits-for-the-note', noteLine: redact(note, NOTE_LINE_MAX) };
-    }
     if (d.origin === 'neither') return (typeof d.searched === 'string' ? d.searched.trim() : '').length < MIN_REASON ? { refusal: 'neither-needs-searched' } : null;
     return { refusal: 'give-up-needs-origin' };
-  }
-
-  /** The one sentence that belongs in the next note of a conversation: the most important first, then the oldest. */
-  noteLineFor(topicId: number): { id: string; text: string } | null {
-    const cfg = this.deps.config();
-    if (!cfg.enabled || cfg.noteDryRun) return null;
-    const rows = this.deps.tracker.getAll().filter((c) => c.status === 'pending' && c.topicId === topicId && !!c.noteLine)
-      .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || Date.parse(a.createdAt) - Date.parse(b.createdAt));
-    return rows[0] ? { id: rows[0].id, text: rows[0].noteLine! } : null;
   }
 
   /** The review just assessed this row for the first time (or nearly); it comes back next run. */
@@ -324,7 +297,6 @@ export class PromiseReview {
     // obsolete on first sight closes one cycle later, not a week later.
     // ~5 h, under the 6-hourly cadence minus a run's length, so it is due at the NEXT run.
     if (this.isFirstAssessmentFollowUp(c) || COMES_BACK.includes(c.shadowDecision ?? '')) return FOLLOW_UP_DAYS;
-    if (c.noteLine) return cfg.highRereviewAfterDays;
     // Standing rules change rarely; re-reading them weekly is pure spend.
     if (c.type === 'behavioral') return cfg.rereviewAfterDays * 4;
     if (c.priority === 'low') return cfg.rereviewAfterDays * 2;
@@ -517,7 +489,7 @@ export class PromiseReview {
 
 
     type Plan = { d: ReviewDecision; row: Commitment; refResolved?: boolean | null };
-    const planned: Array<{ plan?: Plan; result: DecisionResult; before?: Commitment; storePriority?: { priority: CommitmentPriority; reason?: string }; noteLine?: string; askedMessageId?: string }> = [];
+    const planned: Array<{ plan?: Plan; result: DecisionResult; before?: Commitment; storePriority?: { priority: CommitmentPriority; reason?: string }; told?: true; askedMessageId?: string }> = [];
 
     // ── Pass 1: validate (async evidence checks happen here, BEFORE any mutation) ──
     for (const raw of decisions) {
@@ -559,7 +531,7 @@ export class PromiseReview {
         continue;
       }
       // An old promise is not simply kept: a new day, done with proof, or given up. A first priority is still taken (it closes nothing).
-      if ((action === 'keep' || action === 'prioritize') && this.isOldWithoutDay(row) && !(d.priority && !row.priority) && !row.noteLine) {
+      if ((action === 'keep' || action === 'prioritize') && this.isOldWithoutDay(row) && !(d.priority && !row.priority)) {
         refuse('old-promise-needs-date', row);
         continue;
       }
@@ -608,7 +580,7 @@ export class PromiseReview {
       if (action === 'archive' && d.kind === 'obsolete') {
         const no = this.giveUpRefusal(row, { ...d, evidenceRef: ref });
         if (no) {
-          planned.push({ result: { id, action, outcome: 'refused', refusal: no.refusal }, before: row, noteLine: no.noteLine, askedMessageId: no.askedMessageId });
+          planned.push({ result: { id, action, outcome: 'refused', refusal: no.refusal }, before: row, told: no.told, askedMessageId: no.askedMessageId });
           continue;
         }
         ownerWord = this.ownerEndedIt(row, ref);
@@ -640,7 +612,7 @@ export class PromiseReview {
         if (!p.plan) {
           // Refused: stamp so the same row does not spin back next run (not for missing / non-pending rows).
           if (r.refusal !== 'not-own-pending' && r.refusal !== 'bad-id' && r.refusal !== 'duplicate-decision' && p.before) {
-            tracker.stampReview(r.id, { runId, at, shadowDecision: `refused:${r.refusal}`, noteLine: p.noteLine, askedMessageId: p.askedMessageId,
+            tracker.stampReview(r.id, { runId, at, shadowDecision: `refused:${r.refusal}`, told: p.told, askedMessageId: p.askedMessageId,
               ...(p.storePriority ? { priority: p.storePriority.priority, priorityReason: p.storePriority.reason, guard: (now) => !now.priority } : {}) });
           }
           continue;
@@ -648,7 +620,7 @@ export class PromiseReview {
         const { d, row, refResolved } = p.plan;
         if (d.action === 'keep' || d.action === 'redate' || d.action === 'prioritize') {
           const s = tracker.stampReview(row.id, { runId, at, priority: d.priority, priorityReason: d.reason || undefined,
-            ...(d.action === 'redate' ? { redate: { at: d.date!, reason: redact(d.reason, 500) ?? '' }, noteLine: null } : {}),
+            ...(d.action === 'redate' ? { redate: { at: d.date!, reason: redact(d.reason, 500) ?? '' } } : {}),
             ...(COMES_BACK.includes(row.shadowDecision ?? '') ? { shadowDecision: '' } : {}),
             guard: (now) => now.priority === row.priority && !!now.everHigh === !!row.everHigh });
           if (!s) { r.outcome = 'refused'; r.refusal = 'changed-under-review'; }
@@ -697,7 +669,6 @@ export class PromiseReview {
         feature: 'promiseReview', at, runId, id: r.id, action: r.action, outcome: r.outcome,
         ...(r.refusal ? { refusal: r.refusal } : {}),
         ...(d.origin ? { origin: String(d.origin).slice(0, 20) } : {}),
-        ...(p.noteLine ? { noteLine: p.noteLine, noteDryRun: cfg.noteDryRun } : {}),
         source: p.before?.source ?? null,
         type: p.before?.type ?? null,
         statusBefore: p.before?.status ?? null,

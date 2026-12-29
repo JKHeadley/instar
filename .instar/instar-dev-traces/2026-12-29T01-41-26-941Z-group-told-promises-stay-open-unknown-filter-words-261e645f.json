@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-told-promises-stay-open-unknown-filter-words",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T01:41:26.941Z",
+  "artifactPath": "upgrades/side-effects/group-told-promises-stay-open-unknown-filter-words.md",
+  "artifactSha256": "7b2b4c33c4c1f98f6df2e743906d4fb926896541b1522541164787c371ef15ae",
+  "coveredFiles": [
+    "src/config/ConfigDefaults.ts",
+    "src/core/CommitmentsSync.ts",
+    "src/core/types.ts",
+    "src/data/awareness/commitment-reopen-own-close.md",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/monitoring/PromiseReview.ts",
+    "src/scaffold/templates/jobs/instar/promise-review.md",
+    "src/server/CapabilityIndex.ts",
+    "src/server/orderRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/commitments-api-lifecycle.test.ts",
+    "tests/e2e/promise-review-lifecycle.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/integration/promise-review-giving-up-routes.test.ts",
+    "tests/unit/PromiseReview-giving-up.test.ts",
+    "tests/unit/commitment-routes.test.ts",
+    "tests/unit/promise-priority-surfaces.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One way to close a promise is taken out, and one check of a word on two addresses that exist.",
+  "eli16Path": "upgrades/side-effects/told-promises-stay-open-unknown-filter-words.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-told-promises-stay-open-unknown-filter-words.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "da34fe96da84e0d0cfdfd3cafa8e791031fac214c4171064c095476b963c7335",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T01:41:27.882Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
