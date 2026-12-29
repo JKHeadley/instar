@@ -673,7 +673,7 @@ const STOP_SIGNALS: ReadonlySet<string> = new Set(['SIGTERM', 'SIGKILL', 'SIGHUP
 export const PAIRED_FIXTURES = Object.freeze({
   'tests/integration/pi-framework-real-binary.test.ts': 'b924d422b1d8ab30a70533607155a88c13d2b4219e4104ac21581c7ad2986bed',
   'tests/integration/pi-rpc-adapter-real-binary.test.ts': '3a08c3a46a79cd392997cd402be1197b55d2bcb7b7791f41975af88ad3c94baf',
-  'tests/setup/browserLane.ts': '5c6541bb61c8e0339ac38cb5eebea2e15cab7bcb26230c02fc543eb48f56e1fa',
+  'tests/setup/browserLane.ts': 'cb482f532da5fc4177dd5b927b5393e6239ea277570f95655ca956ea30a491b1',
 });
 
 /** `handOut` receives a green result before the run's folders are deleted; the promise still ends only after the deletion. */
