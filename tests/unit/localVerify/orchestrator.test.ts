@@ -944,6 +944,58 @@ describe('runVerify — failures', () => {
     expect(f.execCalls.some((c) => c.command.endsWith('vitest'))).toBe(false);
   });
 
+  // The build script of 28 December 2026, frozen like the list above.
+  const build = 'node scripts/generate-builtin-manifest.cjs && node node_modules/typescript-native/bin/tsc && node scripts/install-cli-entry.mjs && node scripts/package-recovery-root.mjs && node scripts/build-native-desktop-host.mjs && node scripts/generate-standards-registry-asset.mjs && chmod 0755 dist/cli.js && node scripts/sign-instar-lockfile.mjs'; // in-place-build-ok: text only, the stand-in runs no command
+  // It reads a file that the build writes, so it runs last and alone.
+  const behind = 'node scripts/lint-migration-consumer-completeness.js';
+
+  it.each([
+    ['both pass', null, 'success', ''],
+    ['a check fails', commands[5], 'failure', 'lint-failed:'],
+    ['the build fails', splitScript(build)[1], 'failure', 'build-failed:'],
+    ['both fail', 'both', 'failure', 'build-failed:'],
+    ['the check behind the build fails', behind, 'failure', 'lint-failed:'],
+  ] as const)('runs the reviewed checks beside the reviewed build, after its first command (%s)', async (_name, bad, outcome, reason) => {
+    const f = fake({ runFiles: { 'package.json': JSON.stringify({ scripts: { build, lint } }) } });
+    const exec = f.seams.exec;
+    const steps = splitScript(build);
+    const isBad = (cmd: string) => cmd === bad || (bad === 'both' && (cmd === steps[1] || cmd === commands[5]));
+    const started: string[] = [];
+    const active = new Set<string>();
+    let besideCompiler = 0;
+    let peak = 0;
+    let firstAlone = true;
+    f.seams.exec = async (command, args, opts) => {
+      if (command !== 'sh') {
+        if (command.endsWith('vitest')) expect(active.size).toBe(0);
+        return exec(command, args, opts);
+      }
+      const cmd = args[1];
+      if (active.has(steps[0])) firstAlone = false;
+      started.push(cmd);
+      active.add(cmd);
+      peak = Math.max(peak, [...active].filter((c) => commands.includes(c)).length);
+      // The compiler is the long command: the checks that start meanwhile are the point of the change.
+      if (cmd === steps[1]) { for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setImmediate(resolve)); }
+      else if (active.has(steps[1])) besideCompiler++;
+      const r = await exec(command, args, opts);
+      active.delete(cmd);
+      return isBad(cmd) ? { ...r, status: 1 } : r;
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe(outcome);
+    if (reason) expect(r.kind === 'record' && r.reasons[0].startsWith(reason)).toBe(true);
+    expect(active.size).toBe(0);
+    expect(firstAlone).toBe(true);
+    expect(besideCompiler).toBeGreaterThan(0);
+    expect(peak).toBe(8);
+    const last = started.indexOf(behind);
+    if (!bad || last >= 0) expect(last).toBe(started.length - 1);
+    if (bad && bad !== behind) expect(last).toBe(-1);
+    if (!bad) expect([...started].sort()).toEqual([...steps, ...commands].sort());
+    else expect(f.execCalls.some((c) => c.command.endsWith('vitest'))).toBe(false);
+  });
+
   it('a lint step failure is a failure that stops before the lanes', async () => {
     const f = fake({ lintStatus: 1 });
     const r = await runVerify(input(), f.seams);
