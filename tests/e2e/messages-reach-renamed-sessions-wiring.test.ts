@@ -55,6 +55,9 @@ describe('messages-reach-renamed-sessions wiring', () => {
     expect(src).toMatch(/const senderNotifier = new SenderNotifier\(\{/);
     expect(src).toMatch(/const r = await messageDelivery\.deliverToSession\(session, notice\);/);
     expect(src).toMatch(/senderNotifier\.recover\(envs\.filter\(\(e\) => e\.delivery\.noticePending && !e\.delivery\.noticeSentAt\)\)/);
+    // A letter that was given up lies in another folder: its marks and its waiting notice go through the store too.
+    expect(src).toMatch(/await messageStore\.markNotice\(messageId, patch\);/);
+    expect(src).toMatch(/void senderNotifier\.recover\(messageStore\.givenUpWithWaitingNotice\(\)\);/);
   });
 
   it('the production send entry point checks the destination before forwarding', () => {

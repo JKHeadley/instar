@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Cluster, FeedbackItem } from '../../src/feedback-factory/processor/types.js';
 import type { AgreedTexts } from '../../src/feedback-factory/agreedReports.js';
 import { ReportTextInbox } from '../../src/threadline/ReportTextInbox.js';
+import { REPORT_TEXT_USE } from '../../src/threadline/ReportTextQuestion.js';
 import { REPORT_TEXT_OP, approvalDigest } from '../../src/threadline/reportTextWire.js';
 
 /** Every group gets one report, and its owner agreed to it. */
@@ -16,8 +17,8 @@ export function everyGroupAgreed(processing: { activeClusters(): Cluster[]; feed
 }
 
 /** Puts an approved text into the locked folder, the way it arrives from its sender. */
-export function keepAgreedText(stateDir: string, reportId: string, title: string, text: string, opts: { from?: string; aiMayRead?: boolean } = {}): string {
-  const report = { title, text, use: 'An AI reads it to sort it.', aiMayRead: opts.aiMayRead ?? true };
+export function keepAgreedText(stateDir: string, reportId: string, title: string, text: string, opts: { from?: string; aiMayRead?: boolean; use?: string } = {}): string {
+  const report = { title, text, use: opts.use ?? REPORT_TEXT_USE, aiMayRead: opts.aiMayRead ?? true };
   const digest = approvalDigest(report);
   const receipt = new ReportTextInbox(stateDir).take(opts.from ?? 'a'.repeat(32), REPORT_TEXT_OP,
     { reportId, digest, ...report, type: 'bug', instarVersion: '1.0.0', expiresAt: new Date(Date.now() + 3_600_000).toISOString() });

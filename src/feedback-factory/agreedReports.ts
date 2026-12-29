@@ -1,11 +1,13 @@
 /**
- * The only report words a model may see: those whose owner approved exactly this text for reading by an AI.
+ * The only report words a model may see: those whose owner approved exactly this text for reading by an AI, for exactly
+ * the use our own question names. A yes to any other sentence counts as no.
  *
  * They come from the locked folder of approved texts and are read anew at every run, so a text taken back is gone from
  * the next one. What the store of received reports holds under the same number is never used, nor is a sender's name.
  */
 import { createHash } from 'node:crypto';
 import { ReportTextInbox } from '../threadline/ReportTextInbox.js';
+import { REPORT_TEXT_USE } from '../threadline/ReportTextQuestion.js';
 import type { Cluster, FeedbackItem } from './processor/types.js';
 
 export type AgreedTexts = ReadonlyMap<string, { title: string; text: string }>;
@@ -15,7 +17,7 @@ export function readAgreedTexts(stateDir: string): AgreedTexts {
   const twice = new Set<string>();
   for (const t of new ReportTextInbox(stateDir).kept(Infinity).texts) {
     if (texts.has(t.reportId)) twice.add(t.reportId);
-    if (t.aiMayRead) texts.set(t.reportId, { title: t.title, text: t.text });
+    if (t.aiMayRead && t.use === REPORT_TEXT_USE) texts.set(t.reportId, { title: t.title, text: t.text });
     else twice.add(t.reportId);
   }
   // Two senders used one number: which of them a received report belongs to is unknown.

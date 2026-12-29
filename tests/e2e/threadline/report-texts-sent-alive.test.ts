@@ -69,4 +69,29 @@ describe('approved report texts — sent, confirmed and taken back', () => {
     await vi.waitFor(() => expect(outbox.list()).toMatchObject([{ state: 'withdrawn' }]), { timeout: 20_000, interval: 20 });
     expect(JSON.stringify(there())).not.toContain('Invented words');
   }, 60_000);
+
+  it('switched off again, the collector opens no new text and still takes back what it holds', async () => {
+    const { ReportTextOutbox } = await import('../../../src/threadline/ReportTextOutbox.js');
+    const { ReportTextInbox } = await import('../../../src/threadline/ReportTextInbox.js');
+    const home = createTempProject(), p = createTempProject(), LATER = 'fb-1a1b2c3d-4e5';
+    const on = await boot('collector-on', { receiveReportTexts: true }, home);
+    const receiver = on.client.publicKey!.toString('hex');
+    const outbox = new ReportTextOutbox({ stateDir: p.stateDir, version: '9.9.9', receiver: () => receiver, maySend: () => true,
+      report: () => ({ title: 'An invented title', description: 'Invented words for the collector.', type: 'feature' }) });
+    const them = await boot('sender-off', { reportTextOutbox: outbox }, p);
+    const send = (id: string) => { const o = outbox.preview(id, USE, false); if (typeof o === 'string') throw new Error(o); return outbox.approve({ reportId: id, use: USE, aiMayRead: false, mark: o.mark }); };
+    const state = (id: string) => (outbox.list().find((r) => r.reportId === id) as { state: string }).state;
+    send(ID);
+    await vi.waitFor(() => expect(state(ID)).toBe('kept'), { timeout: 20_000, interval: 20 });
+    await boots.splice(boots.findIndex((b) => b.relayClient === on.client), 1)[0].shutdown();
+
+    const off = await boot('collector-on', {}, home);
+    expect(off.client.publicKey!.toString('hex')).toBe(receiver);
+    send(LATER);
+    outbox.withdraw(ID);
+    await vi.waitFor(() => expect(state(ID)).toBe('withdrawn'), { timeout: 20_000, interval: 20 });
+    const inbox = new ReportTextInbox(off.stateDir);
+    expect(inbox.read(them.client.fingerprint!, ID)).toMatchObject({ state: 'withdrawn' });
+    expect([inbox.read(them.client.fingerprint!, LATER), state(LATER)]).toEqual([null, 'sending']);
+  }, 60_000);
 });

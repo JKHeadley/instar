@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-29T19:36:13.168Z",
+  "slug": "group-one-card-own-sentence-senders-told-second-start",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 214,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/WorkBoardRequestGate.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/workBoardViews.ts",
+      "src/core/workSourceCards.ts",
+      "src/feedback-factory/agreedReports.ts",
+      "src/messaging/MessageStore.ts",
+      "src/monitoring/SessionMonitor.ts",
+      "src/testing/selfActionRegistry.ts",
+      "src/threadline/ThreadlineBootstrap.ts"
+    ],
+    "addedLines": 182,
+    "deletedLines": 32
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "914b54dee2fe93de13fabaee043d35bfd8c3dc5445b03ddaee309697a282f83b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections in places that exist; none of them gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T19-35-50-156Z-group-one-card-own-sentence-senders-told-second-start-8a4b0b7c.json",
+      "hash": "8968946fc193dcfa66170b85c2bf2bf37bfb60ed",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-card-own-sentence-senders-told-second-start.md",
+      "hash": "9fa0b4c9244bc1b7fc042bea63b75a8ce55480b2",
+      "stagedHash": "9fa0b4c9244bc1b7fc042bea63b75a8ce55480b2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 168
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "a2fd8e13311e3edfe84d9b1555d351d0da37ce42",
+        "stagedBlob": "8d7fb2bc041da31183ee0f71b355f750cc73cd3c"
+      },
+      {
+        "path": "src/core/WorkBoardRequestGate.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "fb6af5f2f5c124d6a13213b68d00dffe4fb7be7c",
+        "stagedBlob": "901efd3251bc499034d03dcd0719b4fc3185c431"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 76,
+        "deleted": 7,
+        "baseBlob": "0558d2e395c4f46a18402e7cda909951618664fa",
+        "stagedBlob": "cd36ea37b02d3f665c27b1703e77332dd7effb22"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "0cb9f181921012fade5248e240e1d3a0a5cbe2dd",
+        "stagedBlob": "e0e3780f1536ba7d03e869064f2b61debc6e6bd2"
+      },
+      {
+        "path": "src/core/workSourceCards.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "723693391ccf5802155a51a7ce8f7f5c214aab9e",
+        "stagedBlob": "82fa0fac9a128e68ae0962fabd87c7d73c17cd90"
+      },
+      {
+        "path": "src/feedback-factory/agreedReports.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "67ba8f538b97426097e03aec9608a6bf3c6b096f",
+        "stagedBlob": "814d778b32215324b8ee0c49fdffd2770b2eb3ba"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 42,
+        "deleted": 0,
+        "baseBlob": "3991f8df8a2a108af2af537629936c0cbbb1c482",
+        "stagedBlob": "d103921672ff218edd40f0235434e011b586cacc"
+      },
+      {
+        "path": "src/monitoring/SessionMonitor.ts",
+        "added": 27,
+        "deleted": 7,
+        "baseBlob": "e44f0caae02bf6c6027d94dfb38da3dbaa48cb06",
+        "stagedBlob": "750e954cfb26705ae110271f38737cb98b95f203"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 9,
+        "deleted": 9,
+        "baseBlob": "f664ea3924bd8d71c0e83e9c014b642bfb465089",
+        "stagedBlob": "0a1f6896c5ef0f2781a8a59d3c938aa430db13b8"
+      },
+      {
+        "path": "src/threadline/ThreadlineBootstrap.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "ca63de6ea9bd94495fd01902fca36872b11a3a38",
+        "stagedBlob": "ec8e581011ed4d9397470f48d5638eaac4d92289"
+      }
+    ]
+  }
+}

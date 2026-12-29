@@ -310,6 +310,37 @@ describe('agent work cards over HTTP', () => {
     expect(rt.svc.view(first.body.cardId)!.card.refs.map(r => r.id)).toEqual([`m1:${first.body.id}`, `m1:${next.body.id}`]);
   });
 
+  it('joins an earlier duplicate without losing its HTTP address or its history', async () => {
+    telegramRows.set('42:510', { text: 'Arrange the samples', fromUser: true, forwarded: false, telegramUserId: 777 });
+    const record = () => request(app).post('/commitments').set(auth()).send({ type: 'one-time-action',
+      userRequest: 'Arrange the samples', agentResponse: 'I will arrange the samples', topicId: 42, source: 'agent',
+      sourceMessageId: '510', followThroughOptOutReason: 'tracked on the work board' });
+    const first = await record().expect(201);
+    await waitFor(() => rt.svc.cardIds().includes(first.body.cardId));
+    await request(app).post(`/commitments/${first.body.id}/withdraw`).set(auth()).send({ reason: 'Replaced' }).expect(200);
+    const gate = rt.gate!;
+    const original = gate.linkRepeat;
+    let id: string;
+    try {
+      gate.linkRepeat = () => null;
+      const second = await record().expect(201);
+      id = second.body.cardId;
+      await waitFor(() => rt.svc.cardIds().includes(id));
+    } finally { gate.linkRepeat = original; }
+    expect(id).not.toBe(first.body.cardId);
+    const before = rt.svc.recordsOf(id);
+    gate.sweep();
+    const get = (key: string) => request(app).get('/work-board/cards/' + key).set(auth()).expect(200);
+    expect((await get(id)).body.card).toMatchObject({ joinedInto: first.body.cardId,
+      needLine: 'Joined with the other card of the same request', archives: [] });
+    expect((await get(first.body.cardId)).body.card.joinedCards).toEqual([id]);
+    expect(rt.svc.recordsOf(id)).toEqual(before);
+    const list = await request(app).get('/work-board').set(auth()).expect(200);
+    const ids = list.body.lanes.flatMap((l: { cards: { id: string }[] }) => l.cards.map(c => c.id));
+    expect(ids).toContain(first.body.cardId);
+    expect(ids).not.toContain(id);
+  });
+
   it('returns the recorded promise even when linking fails before the response', async () => {
     const gate = rt.gate!;
     const before = tracker.getAll().length;

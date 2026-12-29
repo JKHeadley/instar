@@ -47,7 +47,7 @@ import { IdentityFileInvalidError } from '../identity/IdentityKeyFile.js';
 import { detectMachineName } from '../core/MachineIdentity.js';
 import { decodePlaintextPayload } from './autoAck.js';
 import { detectJoinedMesh } from './client/JoinedMeshDetector.js';
-import { REPORT_TEXT_OPS, REPORT_TEXT_RECEIPT_OP } from './reportTextWire.js';
+import { REPORT_TEXT_OPS, REPORT_TEXT_RECEIPT_OP, REPORT_TEXT_WITHDRAW_OP } from './reportTextWire.js';
 import { ReportTextInbox } from './ReportTextInbox.js';
 import type { ReportTextOutbox } from './ReportTextOutbox.js';
 import {
@@ -751,7 +751,8 @@ export async function bootstrapThreadline(
             if (receipt) reportTextOutbox.receipt(receipt.keyHex, receipt.body);
             return;
           }
-          if (!config.receiveReportTexts) return; // Only the collecting agent opens a text.
+          // Only the collecting agent opens a text. With receiving off again, what it still holds can be taken back all the same.
+          if (!config.receiveReportTexts && !(op === REPORT_TEXT_WITHDRAW_OP && reportTexts.hasRecords())) return;
           const opened = relayClient?.openReportMessage(fromFp, op, sealed);
           const receipt = opened && reportTexts.take(fromFp, op, opened.body);
           if (receipt) relayClient!.sendReportMessage(opened.keyHex, REPORT_TEXT_RECEIPT_OP, { ...receipt });
