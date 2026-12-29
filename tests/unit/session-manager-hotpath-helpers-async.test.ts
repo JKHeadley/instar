@@ -36,7 +36,8 @@ let syncHandlers: Record<string, (args: string[]) => SyncResult> = {};
 const asyncCalls: Array<{ cmd: string; args: string[]; opts: Record<string, unknown> }> = [];
 const syncCalls: Array<{ cmd: string; args: string[] }> = [];
 
-vi.mock('node:child_process', () => {
+vi.mock('node:child_process', async () => {
+  const { promisify } = await vi.importActual<typeof import('node:util')>('node:util');
   const execFile = (
     cmd: string,
     args: string[],
@@ -62,6 +63,13 @@ vi.mock('node:child_process', () => {
       else callback?.(null, { stdout: r.ok, stderr: '' });
     });
   };
+  // As in Node: promisify(execFile) starts the program outside the promise, so a refused start throws at once.
+  Object.defineProperty(execFile, promisify.custom, { value: (cmd: string, args: string[], opts: unknown) => {
+    let done!: (r: { stdout: string; stderr: string }) => void; let fail!: (e: Error) => void;
+    const result = new Promise<{ stdout: string; stderr: string }>((resolve, reject) => { done = resolve; fail = reject; });
+    execFile(cmd, args, opts, (e, r) => (e ? fail(e) : done(r)));
+    return result;
+  } });
   const execFileSync = vi.fn().mockImplementation((cmd: string, args?: string[]) => {
     syncCalls.push({ cmd, args: args ?? [] });
     if (!args) return '';
@@ -298,11 +306,27 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
     expect(psCalls()).toHaveLength(1);
   });
 
+  it('a ps the system refuses to start is a failed read like any other: no error leaves, and the next read works', async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      asyncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => { throw Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }); } };
+      await expect(manager.warmProcessTable()).resolves.toBeUndefined();
+      expect(await helpers(manager).hasActiveProcessesAsync('s')).toBe(true); // unread: assume active
+      now += 2_000;
+      asyncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: IDLE_TREE }) };
+      await manager.warmProcessTable();
+      expect(await helpers(manager).hasActiveProcessesAsync('s')).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('a failing ps is not remembered: each probe keeps its failure answer and the next call retries', () => {
     syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ reject: new Error('ps failed') }) };
     expect(probes(manager).hasActiveProcesses('s')).toBe(true); // fail-safe: assume active
     expect(() => probes(manager).hasLiveToolShell('s')).toThrow('ps failed'); // unknown, not "no shell"
-    expect(probes(manager).descendantCpuSeconds('s')).toBe(0);
+    expect(probes(manager).descendantCpuSeconds('s')).toBeNaN(); // unknown, not "used no CPU"
     expect(psCalls()).toHaveLength(3);
 
     syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: IDLE_TREE }) };
