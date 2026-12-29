@@ -143,6 +143,31 @@ describe('SessionManager tmux async wrapper — tri-state (§A)', () => {
     }).join('');
   }
 
+  it('shares 58 routine observations and refuses old or changed panes', async () => {
+    const group = Array.from({ length: 58 }, (_, i) => 'plant-' + i);
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+    try {
+      script.handler = async ({ args }) => {
+        if (args[0] === 'list-panes') return facts(group);
+        return args.map((arg, i) => {
+          if (!arg.includes('#{history_size}')) return '';
+          const name = args[i - 1].slice(1, -1);
+          const index = group.indexOf(name);
+          return arg.split(' ')[0] + ' 2 1 1 ' + (100 + index) + ' %' + (index === 2 ? 900 : index) + ' ' + name + '||/room\nold\nrecent\n' + name + '\n';
+        }).join('');
+      };
+      expect(manager.observeScreens).toBeTypeOf('function');
+      const [first, second] = await Promise.all([manager.observeScreens(group), manager.observeScreens(group)]);
+      expect(recordedCalls.filter(c => c.args.includes('capture-pane'))).toHaveLength(3);
+      expect(first(group[0], 1)).toBe('recent\nplant-0\n');
+      expect(second(group[57], 30)).toBe('old\nrecent\nplant-57\n');
+      expect(first(group[2], 10)).toBeUndefined();
+      expect(first(group[0], 201)).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1001);
+      expect(second(group[57], 10)).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('shares one facts read for forty sessions and one screen per pane between observers', async () => {
     script.handler = async ({ args }) => args[0] === 'list-panes' ? facts(names) : screens(args);
     expect(manager.watchPanes).toBeTypeOf('function');

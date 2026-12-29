@@ -86,6 +86,7 @@ export interface ContextWedgeSentinelDeps {
   notifyFn: (sessionName: string, text: string) => Promise<void>;
   /** List the session names to scan each tick. Without it the sentinel is
    *  event-driven only (caller invokes scanSession/report). */
+  observePass?: (names: string[]) => Promise<(name: string) => string | undefined>;
   listSessionNames?: () => string[];
   /** Override Date.now (tests). */
   now?: () => number;
@@ -252,6 +253,21 @@ export class ContextWedgeSentinel extends EventEmitter {
     this.lastTickAt = Date.now();
     const generation = this.scanGeneration;
     const names = this.deps.listSessionNames?.() ?? [];
+    if (this.deps.observePass) {
+      this.tickInFlight = true;
+      void this.deps.observePass(names.filter(name => !this.states.has(name))).then(async read => {
+        for (const name of names) {
+          if (this.scanGeneration !== generation) break;
+          if (this.states.has(name)) continue;
+          const output = read(name);
+          if (output === undefined) await this.scanSession(name);
+          else this.scanFrame(name, output);
+        }
+      }).catch(() => {
+        console.warn('[ContextWedgeSentinel] Could not read the session screens this round.');
+      }).finally(() => { this.tickInFlight = false; });
+      return;
+    }
     for (const [index, name] of names.entries()) {
       const result = this.scanSession(name);
       if (!result) continue;
