@@ -78,7 +78,7 @@ export interface PendingNoticeRender {
   outcome?: 'started' | 'succeeded' | 'refused' | 'exhausted' | null;
   target?: string | null;
   askReason?: 'pinned' | 'replay';
-  waitingReason?: 'restarting-sign-in' | 'nobody-asked';
+  waitingReason?: 'restarting-sign-in' | 'nobody-asked' | 'not-looked-yet';
 }
 export type PhoneRouteState = 'none' | 'dispatching' | 'accepted' | 'queued' | 'fanned' | 'unconfirmed' | 'suppressed' | 'over-ceiling' | 'unrouted';
 export interface PendingNotice {
@@ -98,6 +98,8 @@ export interface PendingNotice {
     lateSpacingMs?: number;
     /** Parked only because the per-platform brake was set: tried as soon as it clears. */
     parkedByBrake?: boolean;
+    /** The last try's own number, stored before it goes out: its outcome is read before any new try. */
+    sendId?: string;
     /** `gone` because another machine took the conversation (undone when that stops being true). */
     handedOff?: boolean;
   };
