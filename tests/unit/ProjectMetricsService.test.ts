@@ -1,3 +1,4 @@
+import { publicationOnly } from '../../src/server/projectMomentumMetricCheck.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -340,4 +341,17 @@ describe('a project measured on another machine', () => {
       expect((await ask(s, one)).body.state).toBe('ok');
     } finally { for (const o of [good, off, odd]) o.close(); }
   });
+});
+
+it('keeps a real measured step out of publication checks even when the primary number reaches its target', async () => {
+  define();
+  printed.list = line(240);
+  printed.missing = line(0, 2);
+  const metrics = make();
+  await metrics.tick();
+  expect(publicationOnly(KEY, 'fast', metrics)).toBe(false);
+  expect(publicationOnly(KEY, 'report', metrics)).toBe(true);
+  expect(publicationOnly(KEY, 'fast', make())).toBe(false);
+  expect(publicationOnly(KEY, 'report', null)).toBeNull();
+  expect(metrics.project(KEY)?.metrics.find(m => m.id === 'response')?.steps[0].reachedAt).toBeNull();
 });
