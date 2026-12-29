@@ -8,6 +8,8 @@ import crypto from 'node:crypto';
 import request from 'supertest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createDesignReviewRoutes, type DesignReviewRouteDeps } from '../../src/server/designReviewRoutes.js';
+import { runRecordedDesignReview } from '../../src/core/designReviewRun.js';
+import { assembleReviewerPrompt, SUPPORTED_REVIEWER_FRAMEWORKS } from '../../src/core/crossModelReviewer.js';
 import { designFingerprint } from '../../src/core/designReviewRecord.js';
 import { designReviewLedgerPath, readDesignReviewLedger } from '../../src/core/designReviewLedger.js';
 
@@ -56,6 +58,35 @@ describe('design review routes', () => {
     if (session) r.set('X-Instar-Session-Id', session);
     return r.send(body as object);
   };
+
+  it('records the confirmed Claude model on two drafts without crediting a substitute', async () => {
+    const claude = SUPPORTED_REVIEWER_FRAMEWORKS.find(entry => entry.id === 'claude-code')!;
+    for (const served of ['claude-opus-5-6', 'claude-opus-5-5']) {
+      fs.appendFileSync(doc, 'Another design detail.\n');
+      const assembled = assembleReviewerPrompt({ reviewerTemplate: 'Review {SPEC_PATH}.',
+        specMarkdown: fs.readFileSync(doc, 'utf8'), specPath: 'plan.md' });
+      const run = await runRecordedDesignReview({
+        framework: 'claude-code', assembled, config: { enabledFrameworks: ['claude-code'] },
+        detectInputs: { claudePathDetected: '/fixture/claude', claudeConfigHomePresent: true },
+        review: async args => claude.review({
+          promptText: args.assembled.promptText, timeoutMs: 1000, reviewerConfig: args.config,
+          hardeningSupportedOverride: true,
+          providerOverride: { evaluate: async (_prompt, options) => {
+            options?.onServedModel?.({ model: served, framework: 'claude-code' });
+            return 'Verdict: CLEAN';
+          } },
+        }),
+      });
+      expect((await post(report({ runId: run.runId, passes: run.passes }))).status).toBe(201);
+      const runs = readDesignReviewLedger(stateDir).runs;
+      const matched = served === 'claude-opus-5-6';
+      expect(runs).toHaveLength(matched ? 1 : 2);
+      expect(runs.find(row => row.runId === run.runId)?.passes.find(pass => pass.family === 'claude')).toMatchObject({
+        model: served, modelBasis: 'reported', status: matched ? 'ok' : 'degraded',
+        attempts: [{ askedModel: 'claude-opus-5-6', outcome: matched ? 'ok' : 'failed' }],
+      });
+    }
+  });
 
   it('a report delivered twice is recorded once; the same run id with another fingerprint is refused', async () => {
     const r = report();

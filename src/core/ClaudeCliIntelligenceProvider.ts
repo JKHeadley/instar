@@ -64,10 +64,13 @@ const REVIEWER_ENV_ALLOW_PREFIXES = ['LC_', 'ANTHROPIC_'] as const;
 export function buildClaudeReviewerChildEnv(
   parentEnv: NodeJS.ProcessEnv = process.env,
   structuredOutput = false,
+  subscriptionOnly = false,
 ): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(parentEnv)) {
     if (v === undefined) continue;
+    // Subscription reviews must not inherit a metered key or proxy credentials. Keep the configured endpoint.
+    if (subscriptionOnly && k.startsWith('ANTHROPIC_') && k !== 'ANTHROPIC_BASE_URL') continue;
     if (REVIEWER_ENV_ALLOW_EXACT.has(k) || REVIEWER_ENV_ALLOW_PREFIXES.some((p) => k.startsWith(p))) {
       out[k] = v;
     }
@@ -88,7 +91,7 @@ export function buildClaudeReviewerChildEnv(
  * `--strict-mcp-config` refuses user MCP servers. `--setting-sources user`
  * excludes project/local CLAUDE.md (kept from the base door).
  */
-export function buildClaudeReviewerArgs(model: string, jsonSchema?: string, noTools = false): string[] {
+export function buildClaudeReviewerArgs(model: string, jsonSchema?: string, noTools = false, subscriptionOnly = false): string[] {
   return [
     '--print',
     // An empty allow-list still lets a model ATTEMPT a tool; --tools '' offers it none.
@@ -98,7 +101,7 @@ export function buildClaudeReviewerArgs(model: string, jsonSchema?: string, noTo
     '--model', model,
     '--max-turns', '1',
     '--output-format', 'json',
-    '--setting-sources', 'user',
+    '--setting-sources', subscriptionOnly ? '' : 'user',
     ...(jsonSchema ? ['--json-schema', jsonSchema] : []),
   ];
 }
@@ -179,7 +182,7 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
 
     return new Promise((resolve, reject) => {
       const args = hardened
-        ? buildClaudeReviewerArgs(model, hardened.jsonSchema, hardened.noTools === true)
+        ? buildClaudeReviewerArgs(model, hardened.jsonSchema, hardened.noTools === true, hardened.subscriptionOnly)
         : [
             '-p', prompt,
             '--model', model,
@@ -201,7 +204,7 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
       // The configured sign-in key goes on after the allowlist: it is what `claude -p` itself needs
       // on an agent with no stored login (spec cloud-key-internal-calls).
       const childEnv = applyClaudeChildAuth(hardened
-        ? applyClaudeReviewerLogin(buildClaudeReviewerChildEnv(process.env, Boolean(hardened.jsonSchema)))
+        ? applyClaudeReviewerLogin(buildClaudeReviewerChildEnv(process.env, Boolean(hardened.jsonSchema), hardened.subscriptionOnly))
         : (() => {
             const e = { ...process.env };
             delete e.CLAUDECODE;

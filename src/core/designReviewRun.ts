@@ -84,7 +84,8 @@ export async function runRecordedDesignReview(args: RunRecordedDesignReviewArgs)
   // door per family, preferring the session itself when it can review.
   const detected = SUPPORTED_REVIEWER_FRAMEWORKS.flatMap(entry => {
     if (entry.id === 'gemini-api') return [];
-    const enabled = entry.id === CLAUDE_CODE_FRAMEWORK ? isAnthropicReviewerEnabled(config) : enabledFrameworks.includes(entry.id);
+    const enabled = enabledFrameworks.includes(entry.id)
+      && (entry.id !== CLAUDE_CODE_FRAMEWORK || isAnthropicReviewerEnabled(config));
     const d: CrossModelDetectionResult = enabled ? (args.detectFor?.(entry.id) ?? entry.detect(detectInputs)) : { available: false, reason: 'no-supported-framework' };
     return [{ ...d, framework: entry.id }];
   });
@@ -108,8 +109,14 @@ export async function runRecordedDesignReview(args: RunRecordedDesignReviewArgs)
       const forced = frameworkId === CLAUDE_CODE_FRAMEWORK && lane ? {
         ...config, specConverge: { ...config.specConverge, reviewers: { ...config.specConverge?.reviewers, anthropic: { ...config.specConverge?.reviewers?.anthropic, model } } },
       } : config;
-      const result = await review({ assembled: args.assembled, family: frameworkId, detectionOverride: { ...detection, model },
-        config: forced, detectInputs, timeoutMs: args.timeoutMs });
+      let result: ReviewerResult;
+      try {
+        result = await review({ assembled: args.assembled, family: frameworkId, detectionOverride: { ...detection, model },
+          config: forced, detectInputs, timeoutMs: args.timeoutMs });
+      } catch { // @silent-fallback-ok — the failed call is recorded in the pass
+        // Keep the failed attempt, including a refusal that preceded a failed retry.
+        result = { status: 'degraded', model, reason: 'error', flag: 'Review failed' };
+      }
       answers[family] = result;
       if (result.status === 'ok' && (!result.verdict || result.verdict === 'UNKNOWN' || (lane && result.model !== model))) {
         return { ...result, status: 'degraded', reason: 'call-failed' };
@@ -138,15 +145,14 @@ export async function runRecordedDesignReview(args: RunRecordedDesignReviewArgs)
       return {
         family, door: frameworkId, attempts,
         model: final.model ?? finalModel,
-        // The module's concrete-model check runs before every call, but no CLI
-        // output naming the model is read here, so the basis is what was requested.
-        modelBasis: 'requested',
+        modelBasis: final.servedModel ? 'reported' : 'requested',
         status: 'ok',
         verdict: final.verdict ?? 'UNKNOWN',
       };
     }
     const last = attempts[attempts.length - 1];
-    return { family, door: frameworkId, attempts, model: null, modelBasis: 'requested', status: final.status === 'unavailable' ? 'unavailable' : 'degraded', reason: last.reason ?? 'call-failed' };
+    return { family, door: frameworkId, attempts, model: final.servedModel ?? null,
+      modelBasis: final.servedModel ? 'reported' : 'requested', status: final.status === 'unavailable' ? 'unavailable' : 'degraded', reason: last.reason ?? 'call-failed' };
   };
 
   const passes = await Promise.all([...byFamily].map(([family, detection]) => passFor(family, detection).catch((): ReviewPass => ({

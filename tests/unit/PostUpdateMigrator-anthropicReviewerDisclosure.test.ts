@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -47,6 +48,22 @@ describe('bundled spec-converge SKILL carries the clean-door reviewer content', 
 });
 
 describe('migrateSpecConvergeAnthropicReviewerDisclosure', () => {
+  it('explains the Claude default once on new and upgraded agents', () => {
+    const projectDir = tmpProject();
+    const stateDir = path.join(projectDir, '.instar');
+    fs.mkdirSync(stateDir);
+    const file = path.join(projectDir, 'CLAUDE.md');
+    fs.writeFileSync(file, '# Local instructions\n');
+    const migrator = new PostUpdateMigrator({ projectDir, stateDir, port: 4042 } as ConstructorParameters<typeof PostUpdateMigrator>[0]);
+    const result = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
+    const marker = 'Claude participates by default';
+    for (let pass = 0; pass < 2; pass++) {
+      (migrator as unknown as { migrateClaudeMd(r: typeof result): void }).migrateClaudeMd(result);
+      expect(fs.readFileSync(file, 'utf8').split(marker)).toHaveLength(2);
+    }
+    expect(generateClaudeMd('test', 'TestAgent', 4042, false)).toContain(marker);
+  });
+
   it('upgrades a stock installed copy to the bundled version (and is idempotent)', () => {
     const projectDir = tmpProject();
     const p = path.join(projectDir, '.claude', ...SKILL_REL);

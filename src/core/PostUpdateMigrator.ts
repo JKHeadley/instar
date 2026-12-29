@@ -1627,6 +1627,8 @@ export function MOBILE_PLANS_PEOPLE_LINE(port: number): string {
   return `- The app's native Plans, What I've learned about you and Other agents screens read \`GET /mobile/plans\`, \`GET /mobile/learned\` and \`GET /mobile/agents\` (read-only; an owner phone or my token; an MSP phone gets 403 \`owner-phone-required\`): trimmed summaries of what the console's Plans, What I've learned about you and Other agents pages show, plus this machine's channel registry verdicts (no record ids, paths, fingerprints, invite material, message bodies or raw errors). Plans and corrections cover every machine that answers (a machine that didn't is named). When the operator asks "what does my phone show for plans?" or "why does the app say an agent isn't answering?", read the same answer: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/mobile/agents\`.`;
 }
 export const MOBILE_PLANS_PEOPLE_MARKER = 'GET /mobile/plans';
+export const DESIGN_REVIEW_GUIDANCE = 'For each recorded design review, I ask one reviewer from each enabled model family with an available login. Claude participates by default unless specConverge.reviewers.anthropic.enabled is false. Only the session’s own reviewer may retry once after a refusal. I distinguish the model requested from the model the provider confirms.';
+
 /**
  * GET /preferences — the structured learned-preference list the console's Learned page reads.
  * One bullet, shared by generateClaudeMd (new agents) and migrateClaudeMd (existing agents).
@@ -17691,6 +17693,12 @@ That envelope is deliberate: learned preferences are **signals, not authoritativ
       content += '\n' + pooledPrefsLine;
       patched = true;
       result.upgraded.push('CLAUDE.md: added pooled-preferences (WS2.1) awareness (Correction & Preference Learning multi-machine extension)');
+    }
+
+    if (!content.includes(DESIGN_REVIEW_GUIDANCE)) {
+      content += `\n\n${DESIGN_REVIEW_GUIDANCE}\n`;
+      patched = true;
+      result.upgraded.push('CLAUDE.md added design reviewer selection and model reporting');
     }
 
     // GET /preferences (structured, dated learned preferences): runs AFTER the Preferences section
