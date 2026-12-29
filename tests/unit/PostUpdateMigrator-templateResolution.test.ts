@@ -83,12 +83,8 @@ describe('PostUpdateMigrator template resolution', () => {
     const relay = (migrator as unknown as {
       loadRelayTemplate(filename: string): string | null;
     }).loadRelayTemplate('telegram-reply.sh');
-    const convergence = (migrator as unknown as {
-      getConvergenceCheck(): string;
-    }).getConvergenceCheck();
 
     expect(relay).toContain('telegram-reply.sh');
-    expect(convergence).toContain('Lightweight convergence check');
   });
 
   it('regression guard: free-text guard no longer performs a single direct dist/templates read', () => {

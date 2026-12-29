@@ -137,7 +137,7 @@ This toolkit is meant to be tested against real Claude Code projects. The flow:
   - **Session-start hooks** inject context automatically — agents don't need to remember to read files
   - **Programmatic gates** enforce required steps — critical choices happen in code, not in skill prompts
   - **Dispatch tables** route decisions to the right source — agents see "when X → look at Y" at every session start
-  - **Behavioral hooks** guard against anti-patterns — deferral detection, grounding-before-messaging, dangerous-command-guard
+  - **Behavioral hooks** guard against anti-patterns — deferral detection, dangerous-command-guard
   - If a behavior matters, enforce it structurally. A 1,000-line prompt is a wish. A 10-line hook is a guarantee.
   - This principle applies to ALL design decisions in Instar. When choosing between "add it to the docs" and "enforce it in code" — always choose code.
 

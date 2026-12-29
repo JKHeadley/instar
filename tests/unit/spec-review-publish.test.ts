@@ -2,7 +2,6 @@
  * Unit tests for the spec-review ELI16-tunnel-link delivery tooling.
  *
  * Covers the pure logic of:
- *  - the backstop detector (scripts/check-spec-review-link.mjs)
  *  - the publisher's message composition + frontmatter/title parsing
  *    (skills/spec-converge/scripts/publish-spec-review.mjs)
  *
@@ -11,56 +10,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { messageLacksReviewLink } from '../../scripts/check-spec-review-link.mjs';
 import {
   composeReviewMessage,
   extractFrontmatter,
   specTitle,
 } from '../../skills/spec-converge/scripts/publish-spec-review.mjs';
-
-describe('messageLacksReviewLink — backstop detector', () => {
-  it('flags a PR handed over for review with no rendered view link', () => {
-    const text =
-      'Spec is up for your review — PR https://github.com/JKHeadley/instar/pull/670. ' +
-      'Nothing builds until you approve it.';
-    expect(messageLacksReviewLink(text)).toBe(true);
-  });
-
-  it('passes when a rendered tunnel /view link IS present', () => {
-    const text =
-      'Spec ready for review.\n' +
-      'ELI16: https://echo.dawn-tunnel.dev/view/b0df2aa3-c4e6-4636-b97f-2e6ea4e32af9?sig=abc\n' +
-      'Full spec: https://github.com/JKHeadley/instar/pull/670';
-    expect(messageLacksReviewLink(text)).toBe(false);
-  });
-
-  it('flags a docs/specs file referenced for sign-off without a view link', () => {
-    const text = 'Please sign off on docs/specs/FOO-SPEC.md when you get a chance.';
-    expect(messageLacksReviewLink(text)).toBe(true);
-  });
-
-  it('ignores ordinary messages that merely mention a PR (no review intent)', () => {
-    const text = 'CI is green on https://github.com/JKHeadley/instar/pull/670, merging now.';
-    // mentions a PR but no review/approve/spec/eli16 intent word
-    expect(messageLacksReviewLink(text)).toBe(false);
-  });
-
-  it('does NOT fire on an ordinary code-PR review (no spec involved)', () => {
-    const text = 'Can you please review https://github.com/JKHeadley/instar/pull/500 when you get a chance?';
-    // a PR for review, but not a spec — narrow scope must not over-block
-    expect(messageLacksReviewLink(text)).toBe(false);
-  });
-
-  it('ignores messages with neither a PR nor a spec-file reference', () => {
-    expect(messageLacksReviewLink('Please review my approach to the cache.')).toBe(false);
-  });
-
-  it('is safe on empty / undefined input', () => {
-    expect(messageLacksReviewLink('')).toBe(false);
-    // @ts-expect-error testing defensive guard
-    expect(messageLacksReviewLink(undefined)).toBe(false);
-  });
-});
 
 describe('composeReviewMessage — operator-facing review message', () => {
   it('leads with the rendered ELI16 link and includes the PR', () => {
