@@ -3,13 +3,14 @@ import { JSDOM } from 'jsdom';
 import { accountLayoutPreferences, buildAccountsPage, layoutAccounts } from '../../dashboard/console/accounts-model.js';
 import { renderAccounts } from '../../dashboard/console/accounts.js';
 import { closeSheet } from '../../dashboard/console/ui.js';
+import { endPage } from '../helpers/endPage.js';
 const NOW = Date.parse('2026-11-23T20:00:00Z');
 const iso = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString();
 const windowAt = (minutes: number, pct = 20) => ({ utilizationPct: pct, resetsAt: iso(minutes) });
 const account = (id: string, over: Record<string, any> = {}) => ({ id: `acct-${id}`, nickname: id, email: `${id.toLowerCase().replaceAll(' ', '-')}@example.test`, framework: 'claude-code', status: 'active', loginCheck: 'ok', machineId: 'studio', machineNickname: 'Studio', lastQuota: { measuredAt: iso(-1), sevenDay: windowAt(60) }, ...over });
 const page = (rows: any[], now = NOW) => buildAccountsPage({ ok: true, data: { enabled: true, accounts: rows, pool: { failed: [] } } }, now);
 let dom: JSDOM;
-afterEach(() => { closeSheet(); dom?.window.close(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { closeSheet(); await endPage(dom); vi.restoreAllMocks(); });
 describe('Accounts default reset ordering', () => {
   it('orders across services by reset rather than grouping services or putting highest use first', () => {
     const rows = [account('Claude Later', { lastQuota: { measuredAt: iso(-1), sevenDay: windowAt(90, 100) } }), account('Codex Soon', { framework: 'codex-cli', lastQuota: { measuredAt: iso(-1), secondary: windowAt(10, 5) } })];

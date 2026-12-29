@@ -11,6 +11,7 @@ import { JSDOM } from 'jsdom';
 import { renderAccounts } from '../../dashboard/console/accounts.js';
 import { createLifecycle } from '../../dashboard/console/page-lifecycle.js';
 import { closeSheet } from '../../dashboard/console/ui.js';
+import { endPage } from '../helpers/endPage.js';
 
 const AGY_PATH = '/subscription-pool/antigravity/quota';
 const mins = (m) => new Date(Date.now() + m * 60_000).toISOString();
@@ -54,11 +55,10 @@ beforeEach(() => {
   life = createLifecycle();
   ctx = life.begin('capacity/accounts');
 });
-afterEach(() => {
+afterEach(async () => {
   life.dispose();
   closeSheet();
-  dom.window.close();
-  vi.unstubAllGlobals();
+  await endPage(dom);
 });
 
 function detailsPanel() {
