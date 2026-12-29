@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-29T09:14:39.593Z",
+  "slug": "group-one-usage-question-and-one-card-reminder",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 211,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/WorkBoardRuntime.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/monitoring/UsageLedger.ts"
+    ],
+    "addedLines": 183,
+    "deletedLines": 28
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "821827c10eb53d3df79904e4f80f942fa8310e77cd2075adf9bb577fff12a734",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One list in place of many questions, and one private letter before a hold ends.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T09-14-13-867Z-group-one-usage-question-and-one-card-reminder-81c9f471.json",
+      "hash": "a9dd11ac665ee3723bc4e652843442889e590a2d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-usage-question-and-one-card-reminder.md",
+      "hash": "ed3830cd40e9dbcb86a7fe0033c6127a02e370d5",
+      "stagedHash": "ed3830cd40e9dbcb86a7fe0033c6127a02e370d5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 61
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 42,
+        "deleted": 5,
+        "baseBlob": "d0cc429ff551414ad47044ceb66c3cc1fb1b5b6b",
+        "stagedBlob": "c86d329fd57ac87781786082aaae55862a61a507"
+      },
+      {
+        "path": "src/core/WorkBoardRuntime.ts",
+        "added": 113,
+        "deleted": 9,
+        "baseBlob": "56f5518470f6cc0fa29cd241e384dc3cdd6a6c31",
+        "stagedBlob": "999a5a32331825a35198cdf201f75a734c9bf1a9"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "8773d2dd3e96f4d62c52eebea52f8e8f5f3c294f",
+        "stagedBlob": "9b7fc96034181cac13af24cc9f33a4abc74926fc"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 11,
+        "deleted": 7,
+        "baseBlob": "b17416c10f572381d1890ac04d4891538346a51c",
+        "stagedBlob": "348d9fba7604a6d1220c9d8bf647c7565c700473"
+      },
+      {
+        "path": "src/monitoring/UsageLedger.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "b3d209923efd3a88b6c197e07a2350649ce06b59",
+        "stagedBlob": "f8709400721272d9af716702e9800e8749bf13ed"
+      }
+    ]
+  }
+}

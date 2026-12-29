@@ -128,21 +128,57 @@ describe('UsageLedger.scanTickAsync', () => {
     expect(asyncLedger.totals(T0 - DAY)).toEqual(syncLedger.totals(T0 - DAY));
   });
 
-  it('compares any number of files with one prepared question per root, and still sees the one that grew', async () => {
+  it('compares any number of files with one checkpoint snapshot across all roots, and still sees the one that grew', async () => {
     for (let i = 0; i < 40; i++) transcript(claudeA, home, `many-${i}.jsonl`, line(`many-${i}`, home));
     const db = new Database(':memory:');
     const ledger = newLedger({ databaseFactory: () => db });
     expect((await ledger.scanTickAsync()).filesRead).toBe(45);
 
     const prepare = vi.spyOn(db, 'prepare');
-    const asked = (): number => prepare.mock.calls.filter(([sql]) => sql === 'SELECT inode, offset FROM checkpoints WHERE path = ?').length;
+    const asked = (): number => prepare.mock.calls.filter(([sql]) => sql === 'SELECT path, inode, offset FROM checkpoints').length;
     expect((await ledger.scanTickAsync()).filesRead).toBe(0);
-    expect(asked()).toBe(3); // the three roots that hold files; the two empty ones ask nothing
+    expect(asked()).toBe(1);
+    expect(prepare.mock.calls.some(([sql]) => sql === 'SELECT inode, offset FROM checkpoints WHERE path = ?')).toBe(false);
 
     fs.appendFileSync(path.join(claudeA, 'projects', encodeClaudeProjectDir(home), 'many-7.jsonl'), line('many-7', home));
     expect((await ledger.scanTickAsync()).filesRead).toBe(1);
     expect((await ledger.scanTickAsync()).filesRead).toBe(0);
-    expect(asked()).toBe(9);
+    expect(asked()).toBe(3);
+  });
+
+  it('matches live totals after growth, shrinkage, a new inode and a write just after a size check', async () => {
+    const sync = newLedger(), ledger = newLedger();
+    const file = path.join(claudeA, 'projects', encodeClaudeProjectDir(home), 's1.jsonl');
+    const compare = async () => {
+      expect(await ledger.scanTickAsync()).toEqual(sync.scanTick());
+      expect(ledger.totals(T0 - DAY)).toEqual(sync.totals(T0 - DAY));
+    };
+    await compare();
+    await compare();
+    fs.appendFileSync(file, line('s1', home));
+    await compare();
+    fs.writeFileSync(file, line('s1', home));
+    await compare();
+    fs.writeFileSync(file + '.next', fs.readFileSync(file));
+    fs.renameSync(file + '.next', file);
+    await compare();
+    const stat = fs.promises.stat;
+    let appended = false;
+    const spy = vi.spyOn(fs.promises, 'stat').mockImplementation((async (p: fs.PathLike) => {
+      const st = await stat(p);
+      if (p === file && !appended) {
+        appended = true;
+        fs.appendFileSync(file, line('s1', home));
+      }
+      return st;
+    }) as typeof fs.promises.stat);
+    await ledger.scanTickAsync();
+    spy.mockRestore();
+    expect(appended).toBe(true);
+    sync.scanTick();
+    await ledger.scanTickAsync();
+    expect(ledger.totals(T0 - DAY)).toEqual(sync.totals(T0 - DAY));
+    await compare();
   });
 
   it('ends without an error when the ledger closes while it lists', async () => {

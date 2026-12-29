@@ -950,13 +950,12 @@ export class UsageLedger {
     return out.sort();
   }
 
-  /** fileChanged() over a list, with the stats off the event loop and one statement for the whole list. Same rule. */
-  private async filterChangedAsync(files: string[], cov: CoverageRoot): Promise<string[]> {
+  /** fileChanged() over a list, using the scan snapshot only to choose files. The reader still uses live checkpoints. */
+  private async filterChangedAsync(files: string[], cov: CoverageRoot, checkpoints: ReadonlyMap<string, Pick<TranscriptCheckpoint, 'inode' | 'offset'>>): Promise<string[]> {
     if (this.closed || files.length === 0) return [];
-    const checkpoint = this.db.prepare('SELECT inode, offset FROM checkpoints WHERE path = ?');
     const keep = await mapInBatches(files, async (file) => {
       if (this.closed) return false;
-      const cp = checkpoint.get(file) as { inode: number; offset: number } | undefined;
+      const cp = checkpoints.get(file);
       if (!cp) return true;
       try {
         const st = await fs.promises.stat(file);
@@ -1032,12 +1031,15 @@ export class UsageLedger {
     const claudeRoots = [...this.roots.values()];
     const codexRoots = [...this.codexRoots.values()];
     const queues: ScanQueue[] = [];
+    const rows = this.db.prepare('SELECT path, inode, offset FROM checkpoints').all() as
+      Array<{ path: string } & Pick<TranscriptCheckpoint, 'inode' | 'offset'>>;
+    const checkpoints = new Map(rows.map(row => [row.path, row] as const));
     // Roots one after another: the walk inside a root already overlaps its stats.
     for (const r of claudeRoots) {
-      queues.push(this.finishListing(r, 'claude', await this.filterChangedAsync(await this.listRootFilesAsync(r.root), r)));
+      queues.push(this.finishListing(r, 'claude', await this.filterChangedAsync(await this.listRootFilesAsync(r.root), r, checkpoints)));
     }
     for (const r of codexRoots) {
-      queues.push(this.finishListing(r, 'codex', await this.filterChangedAsync(await this.listCodexFilesAsync(r.root), r)));
+      queues.push(this.finishListing(r, 'codex', await this.filterChangedAsync(await this.listCodexFilesAsync(r.root), r, checkpoints)));
     }
     if (this.closed) return report;
     // The listing took time: a one-shot that finished meanwhile needs its binding before its transcript is read.

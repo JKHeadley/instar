@@ -578,7 +578,7 @@ const KNOWN_FIELDS = [
   'for', 'attempt', 'machineId', 'outcome', 'recovery', 'causeKind',
   'day', 'decision', 'metrics',
   // agent-work-cards-default: request-to-card fields, notes, holds, re-pickups and the gate's first run.
-  'refs', 'requester', 'requestTextHash', 'recordedAsHash', 'pickupHold', 'eventId', 'eventIds', 'writerBinding', 'teamKey', 'newestAgentRecordId',
+  'refs', 'requester', 'requestTextHash', 'recordedAsHash', 'pickupHold', 'eventId', 'eventIds', 'writerBinding', 'teamKey', 'newestAgentRecordId', 'hold',
   // needs-you-owner-source-adapters §6: the stamped question writer and the wait episode it is bound to.
   'writer', 'waitRef', 'leaseEpoch',
   // bound-board-policy-approval: the owner's Face-ID-bound approval of an exact cohort (rows 4-5, 9).
@@ -660,7 +660,9 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
       case 'quiet-repickup': {
         if (by.kind !== 'system') return null;
         if (!isRecordId(r.newestAgentRecordId)) return null;
-        return { ...base, newestAgentRecordId: r.newestAgentRecordId };
+        // `hold`: the one reminder to the running session that still holds the card, not a re-pickup.
+        if (r.hold !== undefined && r.hold !== true) return null;
+        return { ...base, newestAgentRecordId: r.newestAgentRecordId, ...(r.hold ? { hold: true } : {}) };
       }
       case 'edited': {
         if (by.kind === 'system') return null;
@@ -770,7 +772,7 @@ export type Build = (hlc: HlcTimestamp, origin: string, observed?: HlcTimestamp)
  * before it ticks the clock, for its witness read); `created` is fixed per card, and the
  * pickup controller's records are derived from the cause and attempt so a repeat is a no-op.
  */
-export function mintRecordKey(recordType: WorkRecordType, cardId: string | null, extra?: { for?: string; attempt?: number; outcome?: string; eventId?: string; teamKey?: string; newestAgentRecordId?: string }): string {
+export function mintRecordKey(recordType: WorkRecordType, cardId: string | null, extra?: { for?: string; attempt?: number; outcome?: string; eventId?: string; teamKey?: string; newestAgentRecordId?: string; hold?: boolean }): string {
   const rnd = randomBytes(8).toString('hex');
   switch (recordType) {
     case 'policy': return `wb-policy:${rnd}`;
@@ -781,7 +783,7 @@ export function mintRecordKey(recordType: WorkRecordType, cardId: string | null,
     // A card is never re-held (§3), so its one lift has one key: two holders racing on a split lease write one record.
     case 'hold-lifted': return `wc:${cardId}:hl:once`;
     // Idempotent per newest agent-written record (§3 "Quiet"): a park's own system record cannot mint a new key.
-    case 'quiet-repickup': return `wc:${cardId}:qr:${shortId(extra?.newestAgentRecordId ?? rnd)}`;
+    case 'quiet-repickup': return `wc:${cardId}:${extra?.hold ? 'hr' : 'qr'}:${shortId(extra?.newestAgentRecordId ?? rnd)}`;
     case 'created': return `wc:${cardId}:created`;
     case 'edited': return `wc:${cardId}:e:${rnd}`;
     case 'waiting-on': return `wc:${cardId}:q:${rnd}`;
@@ -973,6 +975,8 @@ export interface CardFold {
   notes: Array<{ id: string; eventIds: string[]; at: string }>;
   /** `quiet-repickup` records in fold order. */
   quietRepickups: Array<{ id: string; newestAgentRecordId: string; at: string }>;
+  /** The reminders sent to the running session that holds the card: one per quiet time. */
+  holdReminders: Array<{ id: string; newestAgentRecordId: string; at: string }>;
   /** The `hold-lifted` record, when one exists. */
   holdLifted: { id: string; reason: HoldLiftReason; at: string } | null;
 }
@@ -1033,7 +1037,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
     approvalRequired: true, approvalValid: false, approvedBy: null, withdrawn: false, currentClaim: null, needsConfirm: false, done: false, doneByAgentOwnEvidence: false,
     unknown: [], newestRecordAt: 0, newestAgentRecordAt: 0, newestAgentRecordId: null, newestHlc: null, lastMaterialChangeFields: [], lastMaterialIdx: -1, workable: false, policy: 'every-agent-card',
     refs: [], requester: null, requestTextHash: null, recordedAsHash: null, pickupHold: null, pickupHeld: false, needLockedToRequest: false, requestApproved: false, requestApprovedAtCreation: false,
-    recordedInAgentWords: false, changedSinceAsked: false, agentWork: false, notes: [], quietRepickups: [], holdLifted: null,
+    recordedInAgentWords: false, changedSinceAsked: false, agentWork: false, notes: [], quietRepickups: [], holdReminders: [], holdLifted: null,
     seenPolicy: null,
   };
   const validate = workCardRecordStoreSchema.validate;
@@ -1157,7 +1161,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
       }
       case 'quiet-repickup': {
         if (!f.created) break;
-        f.quietRepickups.push({ id: rec.id, newestAgentRecordId: String(v.newestAgentRecordId), at });
+        (v.hold ? f.holdReminders : f.quietRepickups).push({ id: rec.id, newestAgentRecordId: String(v.newestAgentRecordId), at });
         break;
       }
       case 'waiting-on': {
@@ -1478,7 +1482,7 @@ export function derivePickupCauses(cardId: string, records: FoldRecord[], polici
     // The holder's one automatic re-pickup (§3 "Quiet"): a work cause on a card that is already workable,
     // keyed by the record id so the churn brake and foldPickups see it.
     if (type === 'quiet-repickup') {
-      if (f.workable) causes.push({ id: rec.id, cardId, kind: 'work', agentCaused: true, at, hlc: rec.hlc, by, repickup: true });
+      if (f.workable && rec.d.hold !== true) causes.push({ id: rec.id, cardId, kind: 'work', agentCaused: true, at, hlc: rec.hlc, by, repickup: true });
       prevWorkable = f.workable; prevDone = f.done; last = f;
       continue;
     }

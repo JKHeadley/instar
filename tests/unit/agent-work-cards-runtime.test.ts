@@ -12,7 +12,7 @@ import { describe, it, expect, onTestFinished } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { StateManager } from '../../src/core/StateManager.js';
-import { WorkBoardRuntime, isRecordingSessionLive, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
+import { WorkBoardRuntime, RecordingSessionElsewhere, isRecordingSessionLive, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
 import { workCardRecordStoreSchema, requestCardId, requestTextHashOf, NOTE_EVENT_PREFIX, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import type { WorkPrincipal } from '../../src/core/WorkBoardService.js';
 
@@ -21,12 +21,13 @@ const AGENT: WorkPrincipal = { kind: 'agent' };
 const SERVER: WorkPrincipal = { kind: 'agent', server: true };
 const TEXT = 'Please fix the venue list before Friday.';
 
-function machine(opts: { live?: () => boolean | null; rateLimit?: () => boolean; settings?: Record<string, unknown>; holder?: string } = {}) {
+function machine(opts: { live?: (ck: string) => boolean | null | 'asking'; letter?: () => 'told' | 'waiting' | 'lost'; rateLimit?: () => boolean; settings?: Record<string, unknown>; holder?: string } = {}) {
   const journal: UnionEntry[] = [];
   const world = { clock: Date.parse('2026-11-20T20:00:00Z'), logical: 0 };
   const events = new Map<string, Array<{ eventId: string; text: string; at: string; writer: string }>>();
   const briefs: Array<{ ck: string; text: string }> = [];
   const logs: string[] = [];
+  const letters: Array<{ to: string; subject: string; text: string }> = [];
   let holder = opts.holder ?? 'm1';
   const seams: WorkBoardRuntimeSeams = {
     machineId: 'm1', enabled: () => true, rawSettings: () => opts.settings ?? {}, saveSettings: () => true,
@@ -48,18 +49,20 @@ function machine(opts: { live?: () => boolean | null; rateLimit?: () => boolean;
       },
       noteEvent: (ck, eventId) => { const e = events.get(ck)?.find((x) => x.eventId === eventId); return e ? { text: e.text, at: e.at } : null; },
       noteEventIds: (ck) => (events.get(ck) ?? []).map((e) => ({ eventId: e.eventId, at: e.at })),
-      recordingSessionLive: (ck) => (opts.live ? opts.live() : false) ?? (ck ? null : null),
+      recordingSessionLive: (ck) => (opts.live ? opts.live(ck) : false) ?? (ck ? null : null),
+      letterToRecordingSession: async (ck, subject, text) => { letters.push({ to: ck, subject, text }); return `letter-${letters.length}`; },
+      letterState: async () => opts.letter?.() ?? 'told',
     },
     relayReady: () => true, capacityProbe: () => ({ ok: true }), ownerPersonKey: () => 'justin', displayName: () => 'Justin', timezone: () => 'UTC',
     detectCredential: (t) => (/sk-ant-[A-Za-z0-9]{10,}/.test(t) ? 'anthropic-api-key' : null), ledgerNote: () => {}, degradation: () => {},
     leaseHolder: () => holder, now: () => world.clock, log: (e, d) => logs.push(`${e} ${JSON.stringify(d)}`),
   };
   const rt = new WorkBoardRuntime(seams); rt.start();
-  const ownerCard = (id = 'CMT-001') => {
-    const r = rt.svc.createCard(SERVER, { title: 'Fix the venue list', need: TEXT, doneWhen: [{ id: 'd1', text: 'Tidy', certify: 'agent-may-certify' }], outward: false, source: { conversationKey: 'telegram:42', messageId: '1001' }, requester: { personKey: 'justin', isOwner: true }, requestTextHash: requestTextHashOf(TEXT), recordedAsHash: requestTextHashOf(TEXT), pickupHold: { kind: 'recording-session', conversationKey: 'telegram:42' }, refs: [{ kind: 'commitment', id: `m1:${id}` }] }, { cardId: requestCardId('m1', id) });
+  const ownerCard = (id = 'CMT-001', conversationKey = 'telegram:42') => {
+    const r = rt.svc.createCard(SERVER, { title: 'Fix the venue list', need: TEXT, doneWhen: [{ id: 'd1', text: 'Tidy', certify: 'agent-may-certify' }], outward: false, source: { conversationKey, messageId: '1001' }, requester: { personKey: 'justin', isOwner: true }, requestTextHash: requestTextHashOf(TEXT), recordedAsHash: requestTextHashOf(TEXT), pickupHold: { kind: 'recording-session', conversationKey }, refs: [{ kind: 'commitment', id: `m1:${id}` }] }, { cardId: requestCardId('m1', id) });
     if (!r.ok) throw new Error(r.error); return r.cardId;
   };
-  return { rt, journal, events, briefs, logs, world, ownerCard, advance: (ms: number) => { world.clock += ms; }, setHolder: (h: string) => { holder = h; } };
+  return { rt, journal, events, briefs, logs, letters, world, ownerCard, advance: (ms: number) => { world.clock += ms; }, setHolder: (h: string) => { holder = h; } };
 }
 
 describe('progress notes', () => {
@@ -146,6 +149,84 @@ describe('the pickup hold', () => {
     await m.rt.controller.tick();
     expect(m.rt.svc.view(b)!.card.pickupHeld).toBe(false);
     expect(m.briefs).toHaveLength(2);
+  });
+  it('a running session gets one reminder that names the card; after a second quiet time it is told that the hold ends, and only then another session gets the card', async () => {
+    let letter: 'told' | 'waiting' = 'waiting';
+    const m = machine({ live: () => true, letter: () => letter, settings: { quietAfterHours: 1 } });
+    const id = m.ownerCard();
+    const look = async () => { await m.rt.controller.tick(); await new Promise((r) => setImmediate(r)); };
+    await look();
+    expect(m.letters).toHaveLength(0);
+    m.advance(61 * 60_000);
+    await look(); await look();
+    expect(m.letters).toHaveLength(1);
+    expect(m.letters[0]).toMatchObject({ to: 'telegram:42', text: expect.stringContaining(id) });
+    // a restart on another holder does not repeat it
+    const after = new WorkBoardRuntime({ ...(m.rt as unknown as { seams: WorkBoardRuntimeSeams }).seams });
+    after.start(); await after.controller.tick();
+    expect(m.letters).toHaveLength(1);
+    // a note starts the quiet time anew: a new reminder, not the end of the hold
+    expect(m.rt.writeNote(AGENT, id, 'Half of the list is done', 'bearer:agent').ok).toBe(true);
+    await look();
+    m.advance(61 * 60_000);
+    await look();
+    expect(m.letters).toHaveLength(2);
+    expect(m.letters[1].subject).toBe(m.letters[0].subject);
+    m.advance(61 * 60_000);
+    await look(); await look();
+    expect(m.letters).toHaveLength(3); // one letter that the hold ends, sent once while it is on its way
+    expect(m.letters[2].text).toContain('do not answer the person');
+    expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(true);
+    expect(m.briefs).toHaveLength(0);
+    letter = 'told';
+    await look();
+    expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(false);
+    expect(m.letters).toHaveLength(3);
+    await look();
+    expect(m.briefs).toHaveLength(1);
+  });
+  it('keeps the hold when the session writes while that letter is on its way, and leaves a card alone that waits for a person', async () => {
+    let letter: 'told' | 'waiting' = 'waiting';
+    const m = machine({ live: () => true, letter: () => letter, settings: { quietAfterHours: 1 } });
+    const look = async () => { await m.rt.controller.tick(); await new Promise((r) => setImmediate(r)); };
+    const id = m.ownerCard();
+    for (let i = 0; i < 2; i++) { m.advance(61 * 60_000); await look(); }
+    expect(m.letters).toHaveLength(2);
+    expect(m.rt.writeNote(AGENT, id, 'Still on it', 'bearer:agent').ok).toBe(true);
+    letter = 'told';
+    await look();
+    expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(true);
+    expect(m.rt.svc.setWaitingOn(AGENT, id, { principal: { personKey: 'justin' }, question: { text: 'Which hall?' } }).ok).toBe(true);
+    for (let i = 0; i < 3; i++) { m.advance(61 * 60_000); await look(); }
+    expect(m.letters).toHaveLength(2);
+    expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(true);
+  });
+  it('a last letter that never arrives holds up no other card, and one that is lost is written again after an hour, not at every look', async () => {
+    let letter: 'waiting' | 'lost' = 'waiting';
+    const m = machine({ live: (ck) => ck === 'telegram:42', letter: () => letter, settings: { quietAfterHours: 1 } });
+    const look = async () => { await m.rt.controller.tick(); await new Promise((r) => setImmediate(r)); };
+    const older = m.ownerCard();
+    for (let i = 0; i < 2; i++) { m.advance(61 * 60_000); await look(); }
+    expect(m.letters).toHaveLength(2);
+    const newer = m.ownerCard('CMT-002', 'telegram:43'); // its session has ended
+    m.advance(61 * 60_000);
+    await look();
+    expect(m.rt.svc.view(newer)!.card.pickupHeld).toBe(false);
+    expect(m.rt.svc.view(older)!.card.pickupHeld).toBe(true);
+    letter = 'lost';
+    for (let i = 0; i < 119; i++) { m.advance(60_000); await look(); }
+    expect(m.letters).toHaveLength(3);
+    expect(m.rt.svc.view(older)!.card.pickupHeld).toBe(true);
+  });
+  it('sees the session on the paired machine that owns the conversation; no answer stays unknown, never "not running"', async () => {
+    let now = 0; let rows: unknown = [{ conversationRef: 'telegram:42', tmuxSession: 'example-hall' }];
+    const other = new RecordingSessionElsewhere(async () => { if (rows instanceof Error) throw rows; return rows; }, () => now);
+    const look = async () => { const first = other.look('telegram:42', 'm2'); await new Promise((r) => setImmediate(r)); return [first, other.look('telegram:42', 'm2')]; };
+    expect(await look()).toEqual([{ live: 'asking' }, { live: true, session: 'example-hall' }]);
+    now += 11 * 60_000; rows = [{ conversationRef: 'telegram:43', tmuxSession: 'example-garden' }];
+    expect((await look())[1]).toEqual({ live: false });
+    now += 11 * 60_000; rows = new Error('no answer');
+    expect((await look())[1]).toEqual({ live: null });
   });
   it('stays while the stored list of sessions shows the recording conversation running, and is lifted once it does not', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recording-session-'));

@@ -15,7 +15,7 @@ import {
 } from './WorkBoardService.js';
 import { WorkBoardPickupController, type DeliverOutcome } from './WorkBoardPickupController.js';
 import { WorkBoardRequestGate, type RequestGateDeps } from './WorkBoardRequestGate.js';
-import { WORK_CARD_RECORD_KIND, cardConversationKey, workCardRecordStoreSchema, isAgentInternalCard, type UnionEntry, type WorkRecordType, type Build } from './WorkCardStore.js';
+import { WORK_CARD_RECORD_KIND, cardConversationKey, workCardRecordStoreSchema, isAgentInternalCard, type CardFold, type UnionEntry, type WorkRecordType, type Build } from './WorkCardStore.js';
 import type { AppCreationContext } from './AppCreationContext.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import type { Session } from './types.js';
@@ -29,12 +29,52 @@ export function isRecordingSessionLive(conversationKey: string, running: readonl
   topicOf: (tmuxSession: string) => number | null | undefined;
   appSessionOf: (conversationKey: string) => string | null | undefined;
 }): boolean | null {
-  const topic = /^telegram:(-?\d+)$/.exec(conversationKey);
-  if (topic) return running.some((s) => s.telegramTopicId === Number(topic[1]) || find.topicOf(s.tmuxSession) === Number(topic[1]));
-  if (conversationKey.startsWith('slack:')) return null;
-  const name = find.appSessionOf(conversationKey);
-  return !!name && running.some((s) => s.tmuxSession === name);
+  const name = recordingSessionName(conversationKey, running, find);
+  return name === undefined ? null : name !== null;
 }
+
+/** The terminal name of that session; null when none runs here, undefined when it cannot be told. */
+export function recordingSessionName(conversationKey: string, running: readonly Session[], find: Parameters<typeof isRecordingSessionLive>[2]): string | null | undefined {
+  const topic = /^telegram:(-?\d+)$/.exec(conversationKey);
+  if (topic) return running.find((s) => s.telegramTopicId === Number(topic[1]) || find.topicOf(s.tmuxSession) === Number(topic[1]))?.tmuxSession ?? null;
+  if (conversationKey.startsWith('slack:')) return undefined;
+  const name = find.appSessionOf(conversationKey);
+  return name && running.some((s) => s.tmuxSession === name) ? name : null;
+}
+
+/** After a last letter that did not arrive, the next one goes out this much later. */
+const LETTER_AGAIN_MS = 60 * 60_000;
+
+/** How long another machine's answer counts. Longer than the slowest tick, so an answer is there to be used by the next look. */
+const PEER_ANSWER_MS = 10 * 60_000;
+
+/**
+ * The same look on the paired machine that owns the conversation. The tick does not wait for the network: the first look asks
+ * and says 'asking', a later one reads the answer. A machine that does not answer is `null` (unknown), never "not running".
+ */
+export class RecordingSessionElsewhere {
+  private readonly answers = new Map<string, { at: number; session: string | null | undefined; asking: boolean }>();
+  constructor(private readonly sessionsOf: (machineId: string) => Promise<unknown>, private readonly now: () => number) {}
+  look(conversationKey: string, machineId: string): { live: boolean | null | 'asking'; session?: string } {
+    const key = `${machineId} ${conversationKey}`;
+    const known = this.answers.get(key);
+    if (known && (known.asking || this.now() - known.at <= PEER_ANSWER_MS)) {
+      if (known.asking) return { live: 'asking' };
+      return known.session === undefined ? { live: null } : known.session === null ? { live: false } : { live: true, session: known.session };
+    }
+    const entry = { at: this.now(), session: undefined as string | null | undefined, asking: true };
+    this.answers.set(key, entry);
+    void this.sessionsOf(machineId).then((rows) => {
+      if (!Array.isArray(rows)) return;
+      const row = (rows as Array<Record<string, unknown>>).find((s) => s.conversationRef === conversationKey || s.conversationRef === `app:${conversationKey}`);
+      entry.session = typeof row?.tmuxSession === 'string' ? row.tmuxSession : null;
+    }).catch(() => { /* @silent-fallback-ok: no answer stays unknown, which the look reports as null */ })
+      .finally(() => { entry.asking = false; entry.at = this.now(); });
+    return { live: 'asking' };
+  }
+}
+
+const recordingConversation = (c: CardFold): string | null => (c.pickupHold?.kind === 'recording-session' ? c.pickupHold.conversationKey : null);
 
 export interface WorkBoardConversationSeam {
   /** Create the card's conversation with a derived key (idempotent). */
@@ -63,7 +103,11 @@ export interface WorkBoardConversationSeam {
   /** Every `work-board-note` event id on the conversation, oldest first (the drain's boot seed; bounded by the conversation's event count). */
   noteEventIds?: (conversationKey: string) => Array<{ eventId: string; at: string }>;
   /** Is the RECORDING conversation's session live (app, Telegram topic or Slack thread)? null = this wiring cannot tell (treated as live: no second worker is ever started on a guess). */
-  recordingSessionLive?: (conversationKey: string) => boolean | null;
+  recordingSessionLive?: (conversationKey: string) => boolean | null | 'asking';
+  /** One private letter to that session, on whichever machine it runs; null when it could not be sent. */
+  letterToRecordingSession?: (conversationKey: string, subject: string, text: string) => Promise<string | null>;
+  /** Has the session got the letter? 'waiting' = still on its way, 'lost' = it will not arrive. */
+  letterState?: (messageId: string) => Promise<'told' | 'waiting' | 'lost'>;
 }
 
 /** Locally held immutable card evidence; a proposal source, never placement authority. */
@@ -129,7 +173,7 @@ export class WorkBoardRuntime {
   private creationEvidenceVersion = 0;
   private creationEvidenceReady = false;
   private creationEvidenceItems: ReadonlyArray<WorkBoardCreationEvidence> = Object.freeze([]);
-  readonly holderStats = { sweeps: 0, cardsSwept: 0, notesDrained: 0, notesCoalesced: 0, holdsLifted: 0, quietRepickups: 0, lastPassAt: null as number | null, lastSweep: null as Record<string, unknown> | null };
+  readonly holderStats = { sweeps: 0, cardsSwept: 0, notesDrained: 0, notesCoalesced: 0, holdsLifted: 0, quietRepickups: 0, holdReminders: 0, lastPassAt: null as number | null, lastSweep: null as Record<string, unknown> | null };
 
   constructor(private readonly seams: WorkBoardRuntimeSeams) {
     this.now = seams.now ?? Date.now;
@@ -330,31 +374,91 @@ export class WorkBoardRuntime {
   /**
    * §3 "Pickup hold": the oldest held card whose hold should lift — a person's or the system's cause with no live
    * recording session, or no agent record for `quietAfterHours` (the quiet lift) — gets ONE `hold-lifted` record.
+   * A session that still runs is asked first: one reminder that names the card, and after a second quiet time a letter
+   * that its hold ends. The hold ends only once that letter has arrived, so two sessions never answer the same person.
    */
   private liftOneHold(): boolean {
     const s = this.settings();
     const quietMs = s.quietAfterHours * 3_600_000;
-    const held: Array<{ id: string; at: string; reason: 'quiet' | 'person-cause' }> = [];
+    const held: Array<{ id: string; at: string; reason: 'quiet' | 'person-cause' | 'remind' }> = [];
     for (const id of this.svc.cardIds()) {
       const v = this.svc.view(id); if (!v) continue;
       const c = v.card;
       if (!c.created || !c.pickupHeld || c.redacted || c.archives.length || c.done) continue;
       if (!this.seams.conversation.serves(c.conversationKey)) continue;
-      const recording = c.pickupHold?.kind === 'recording-session' ? c.pickupHold.conversationKey : null;
+      const recording = recordingConversation(c);
       const live = recording ? (this.seams.conversation.recordingSessionLive?.(recording) ?? null) : false;
       const quiet = this.now() - c.newestAgentRecordAt > quietMs;
       // A person's cause (an approve or an answer after creation) lifts the hold only when no live session can take it.
       const personCause = c.taps.some((t) => t.by.kind === 'person' && (t.action === 'approve' || t.action === 'answer' || t.action === 'retry') && Date.parse(t.at) >= Date.parse(c.createdAt ?? ''));
       if (personCause && live === false) { held.push({ id, at: c.createdAt ?? '', reason: 'person-cause' }); continue; }
       // No cause: the hold lifts only when the recording conversation has gone quiet (a long silent tool run is not a dead session, so `live === true` waits).
-      if (quiet && live !== true) held.push({ id, at: c.createdAt ?? '', reason: 'quiet' });
+      if (!quiet || live === 'asking') continue;
+      if (live !== true) { held.push({ id, at: c.createdAt ?? '', reason: 'quiet' }); continue; }
+      // A card that waits for a person is not the session's to move.
+      if (this.holdWaitsForPerson(c)) continue;
+      const reminder = c.holdReminders.find((h) => h.newestAgentRecordId === c.newestAgentRecordId);
+      if (!reminder) held.push({ id, at: c.createdAt ?? '', reason: 'remind' });
+      else if (this.now() - Date.parse(reminder.at) > quietMs) this.sayHoldEnds(id); // beside the one place per look: a letter that does not arrive holds up no other card
     }
     if (!held.length) return false;
     held.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
     const pick = held[0];
+    if (pick.reason === 'remind') return this.remindHold(pick.id);
     const r = this.svc.liftHold(pick.id, pick.reason);
     if (r.ok) { this.holderStats.holdsLifted++; this.seams.log?.('work-board-hold-lifted', { cardId: pick.id, reason: pick.reason }); }
     return r.ok;
+  }
+
+  private holdWaitsForPerson(c: CardFold): boolean {
+    return (!!c.openQuestion && typeof c.openQuestion.principal === 'object') || (c.approvalRequired && !c.approvalValid);
+  }
+
+  /** The record first, then the letter: a restart in between loses the reminder, it never doubles it. */
+  private remindHold(id: string): boolean {
+    const c = this.svc.view(id)!.card;
+    const r = this.svc.remindHold(id);
+    if (!r.ok || r.duplicate) return false;
+    this.holderStats.holdReminders++;
+    this.seams.log?.('work-board-hold-reminder', { cardId: id });
+    const letter = this.seams.conversation.letterToRecordingSession?.(recordingConversation(c)!, 'A card you hold has had no word for a while',
+      `You recorded the card "${c.title}" (${id}) in this conversation and still hold it. Nothing has been written on it for a while. `
+      + 'If you are working on it, write on the card what is different now, what comes next and by when. If it is done, write the result with its evidence. '
+      + 'To give it back, write nothing: the hold then ends by itself after the same time again and another session takes the card. Send the person nothing because of this letter.');
+    void letter?.catch((err: unknown) => { this.seams.log?.('work-board-hold-letter-failed', { cardId: id, error: (err as Error)?.message }); }); // @silent-fallback-ok — logged here, and the last letter comes before the hold ends
+    return true;
+  }
+
+  /** The last letters: which one is on its way for which card, and from when on another may be sent after a failure. */
+  private readonly lastLetters = new Map<string, { newest: string | null; letter?: string; busy?: boolean; notBefore?: number }>();
+
+  /** One step per look: send the letter, or read whether it has arrived. Only then the hold ends. */
+  private sayHoldEnds(id: string): void {
+    const c = this.svc.view(id)!.card;
+    const newest = c.newestAgentRecordId;
+    const { letterToRecordingSession, letterState } = this.seams.conversation;
+    if (!letterToRecordingSession || !letterState) return;
+    let mine = this.lastLetters.get(id);
+    if (mine?.busy) return;
+    if (!mine || mine.newest !== newest) this.lastLetters.set(id, mine = { newest });
+    if (this.now() < (mine.notBefore ?? 0)) return;
+    const step = mine;
+    const again = (): void => { step.letter = undefined; step.notBefore = this.now() + LETTER_AGAIN_MS; };
+    step.busy = true;
+    void (async () => {
+      step.letter ??= await letterToRecordingSession(recordingConversation(c)!, 'Your hold on a card ends',
+        `Your hold on the card "${c.title}" (${id}) ends now, because nothing was written on it for a long time. Another session takes it. `
+        + 'Do no more work on it and do not answer the person about it. If you have a result already, write it on the card. If a part is done, write on the card where it lies, so that nobody builds it a second time. Send the person nothing because of this letter.') ?? undefined;
+      const state = step.letter ? await letterState(step.letter) : 'lost';
+      if (state === 'lost') again();
+      if (state !== 'told') return;
+      // The session may have written while the letter was on its way: then the card is still its own.
+      const now = this.svc.view(id)?.card;
+      if (!now?.pickupHeld || now.newestAgentRecordId !== newest || !this.holdsLease() || this.holdWaitsForPerson(now)) return;
+      const r = this.svc.liftHold(id, 'quiet');
+      if (r.ok) { this.lastLetters.delete(id); this.holderStats.holdsLifted++; this.seams.log?.('work-board-hold-lifted', { cardId: id, reason: 'quiet' }); }
+    })().catch((err: unknown) => { again(); this.seams.log?.('work-board-hold-letter-failed', { cardId: id, error: (err as Error)?.message }); })
+      .finally(() => { step.busy = false; });
   }
 
   /**
