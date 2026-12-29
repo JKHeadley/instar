@@ -1,0 +1,181 @@
+{
+  "ts": "2026-12-29T03:15:32.396Z",
+  "slug": "group-used-unread-fresh-and-language",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 219,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "src/core/LiveTestGate.ts",
+      "src/core/TopicAwareness.ts",
+      "src/core/TopicIntentExtractor.ts",
+      "src/data/awareness/user-intent-alignment.md",
+      "src/intentAlignment/IntentReads.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/monitoring/contextLayers/inboxCatchUp.ts",
+      "src/monitoring/contextLayers/layerCadence.ts",
+      "src/monitoring/contextLayers/layerCaptureWiring.ts",
+      "src/monitoring/contextLayers/layerTicker.ts"
+    ],
+    "addedLines": 182,
+    "deletedLines": 37
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "61fb1ba99ad60fe2cdeaffdfe19d9c4220effb066bcc531c0054c8d47a2ed5e8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One stricter proof before a request closes, one line on a page that exists, one update that now reaches busy agents, and other words for one existing call.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T03-14-51-939Z-group-used-unread-fresh-and-language-90485bb3.json",
+      "hash": "a96a531503ec07527f118175e585ecc5ae1857d3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-used-unread-fresh-and-language.md",
+      "hash": "210b8d1b6d0fdd1b9622dfd651dc967126626277",
+      "stagedHash": "210b8d1b6d0fdd1b9622dfd651dc967126626277"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 132
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 570
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 840
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "e59c48765c9b316434a2dc82cdd962f132f2c694",
+        "stagedBlob": "34e980d58311f9ca5e9637ffea4b2cb67e28c204"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 47,
+        "deleted": 5,
+        "baseBlob": "2884382db4fe1a5fc424bcb93a7a35a7c76fa22e",
+        "stagedBlob": "a7f012ae88d225c17f846acc82fa75de4e5b72a8"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "8e6edf9cc129a7f93e35245daf02fb0ba97ddfe3",
+        "stagedBlob": "28a8e6a6fa838d0354830aa9f6aa226b1d35728d"
+      },
+      {
+        "path": "src/core/LiveTestGate.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "cf1d8d4f1729be76bd0caba5c4db34d0123fc035",
+        "stagedBlob": "d6bf20876a2760e47bf7fcb5aa2487f317239792"
+      },
+      {
+        "path": "src/core/TopicAwareness.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "1b5fb0c5d57c42424afa2be585a1ff7e7f96f243",
+        "stagedBlob": "e911f808d18f82aa3ff5ea4e46dfc6eb37c3c6fd"
+      },
+      {
+        "path": "src/core/TopicIntentExtractor.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6144314d297f64015716e72d1fb2b83434cfcb6f",
+        "stagedBlob": "d3c135bd09fb0afc503eb6cbbff40ddfb8e08f47"
+      },
+      {
+        "path": "src/data/awareness/user-intent-alignment.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8de4e13f424138b9b94da184ad589120ff649330",
+        "stagedBlob": "6099aec61e283e5066a911b297777a0816960227"
+      },
+      {
+        "path": "src/intentAlignment/IntentReads.ts",
+        "added": 32,
+        "deleted": 2,
+        "baseBlob": "251dbeace8bf43e12f91d747dd22bc3746149db4",
+        "stagedBlob": "7921a4647190db8dc2ca08d5519fe05c21270069"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 16,
+        "deleted": 4,
+        "baseBlob": "a36e95812ce836cf010d29a70e7bab107eae10d2",
+        "stagedBlob": "6ff450ce10caa458eae3d7f05f3b22104b7d5000"
+      },
+      {
+        "path": "src/monitoring/contextLayers/inboxCatchUp.ts",
+        "added": 18,
+        "deleted": 5,
+        "baseBlob": "4fcd19eea48bce1807faa9d6517e17dcb734c721",
+        "stagedBlob": "cec21cc2ec9b675e8011d520beca66efc12f82f7"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerCadence.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "c57e0c7882bec2e6688acc2e6f53a5baeeb40707",
+        "stagedBlob": "a0f8ddd58297de05b8e5240157deec13e5185ce0"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerCaptureWiring.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "4c209d3839d09c0bc5f5773c8b145ccc64a77761",
+        "stagedBlob": "5fc790cf4b95f049b94f44ba0e90c002e182d270"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerTicker.ts",
+        "added": 7,
+        "deleted": 11,
+        "baseBlob": "a98b34d78c5907e1c64d3a532250f5e61142c78c",
+        "stagedBlob": "327fbf37625fc5ebd5cfe72f3e5a588eb6ec01e3"
+      }
+    ]
+  }
+}

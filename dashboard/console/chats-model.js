@@ -337,6 +337,23 @@ export function readMarkFor(ref, list, machine, lastSent) {
   return { ref: r, id: newest.id, atMs: newest.atMs, ...(machine ? { machine } : {}) };
 }
 
+/** Resolve the opening read position only once history reaches it. A baseline
+ * (empty id) can predate the whole conversation. Never infer it from a count. */
+export function firstUnreadId(cursor, rows, atStart) {
+  if (!cursor) return null;
+  let reached = atStart;
+  let first = null;
+  for (const { id, pos } of rows) {
+    if (!pos || id.startsWith('local:')) continue;
+    if (pos.atMs < cursor.atMs || (pos.atMs === cursor.atMs && pos.id <= cursor.id)) {
+      reached = true;
+    } else if (!first || pos.atMs < first.pos.atMs || (pos.atMs === first.pos.atMs && pos.id < first.pos.id)) {
+      first = { id, pos };
+    }
+  }
+  return reached && first ? first.id : null;
+}
+
 /** Bubbles from one history page, oldest first, de-duplicated by id. */
 export function bubbles(kind, rows, opts = {}) {
   const out = new Map();

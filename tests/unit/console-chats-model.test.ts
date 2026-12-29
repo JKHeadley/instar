@@ -938,3 +938,18 @@ describe('current notices and earlier chats', () => {
     expect(m.mergeListPages([], [rows[0], rows[0], rows[1]])).toEqual(rows);
   });
 });
+
+describe('Unread divider position', () => {
+  it('orders equal times by server id and waits for the page that reaches the cursor', () => {
+    const rows = ['c', 'b'].map(id => ({ id, pos: { id, atMs: 10 } }));
+    const cursor = { id: 'a', atMs: 10 };
+    expect(m.firstUnreadId(cursor, rows, false)).toBeNull();
+    expect(m.firstUnreadId(cursor, [...rows, { id: 'a', pos: cursor }], false)).toBe('b');
+    expect(m.firstUnreadId({ id: 'c', atMs: 10 }, rows, true)).toBeNull();
+    expect(m.firstUnreadId(null, rows, true)).toBeNull();
+  });
+  it('puts a confirmed all-unread baseline above the first server row', () => {
+    const rows = ['local:1', 'a', 'b'].map((id, atMs) => ({ id, pos: { id, atMs } }));
+    expect(m.firstUnreadId({ id: '', atMs: 0 }, rows, true)).toBe('a');
+  });
+});
