@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CoherenceJournal, sanitizeMachineId } from '../../src/core/CoherenceJournal.js';
+import { CoherenceJournal, sanitizeMachineId, type JournalFs } from '../../src/core/CoherenceJournal.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const MACHINE = 'm_read_complete';
@@ -21,8 +21,8 @@ const dir = () => path.join(tmpDir, 'state', 'coherence-journal');
 const file = (suffix = '') => path.join(dir(), `${sanitizeMachineId(MACHINE)}.${KIND}${suffix}.jsonl`);
 const line = (seq: number, extra: Record<string, unknown> = {}) => JSON.stringify({ seq, kind: KIND, data: { n: seq, ...extra } });
 
-function journal(): CoherenceJournal {
-  const j = new CoherenceJournal({ stateDir: tmpDir, machineId: MACHINE, flushIntervalMs: 1_000_000, artifactRoots: [tmpDir] });
+function journal(fsImpl?: JournalFs): CoherenceJournal {
+  const j = new CoherenceJournal({ stateDir: tmpDir, machineId: MACHINE, flushIntervalMs: 1_000_000, artifactRoots: [tmpDir], ...(fsImpl ? { fsImpl } : {}) });
   j.open();
   return j;
 }
@@ -52,6 +52,33 @@ describe('CoherenceJournal.readKindComplete', () => {
     expect(j.readKindComplete(KIND as never)).toMatchObject({ complete: true });
     fs.writeFileSync(file(), `${line(1)}\nnot json\n${line(2)}\n`);
     expect(j.readKindComplete(KIND as never)).toMatchObject({ complete: false });
+    j.close();
+  });
+
+  it('reads unchanged files once, and sees an append, a new archive and a rewrite at the very next call', () => {
+    let reads = 0;
+    const counted = { ...fs, readFileSync: ((f: string, o: never) => { if (String(f).includes(KIND)) reads++; return fs.readFileSync(f, o); }) as typeof fs.readFileSync } as unknown as JournalFs;
+    const j = journal(counted);
+    const numbers = () => { const r = j.readKindComplete(KIND as never); expect(r.complete).toBe(true); return r.entries.map((e) => e.seq); };
+    fs.mkdirSync(dir(), { recursive: true });
+    fs.writeFileSync(file('.1000'), `${line(1)}\n`); fs.writeFileSync(file(), `${line(2)}\n`);
+    j.readKindComplete(KIND as never).entries.length = 0; // a caller may do what it likes with its own list
+    expect(numbers()).toEqual([1, 2]); expect(numbers()).toEqual([1, 2]);
+    expect(reads).toBe(2); // the archive and the current file, once each
+    fs.appendFileSync(file(), `${line(3)}\n`); expect(numbers()).toEqual([1, 2, 3]);
+    fs.renameSync(file(), file('.2000')); expect(numbers()).toEqual([1, 2, 3]);
+    fs.writeFileSync(file(), `${line(4)}\n`); expect(numbers()).toEqual([1, 2, 3, 4]);
+    expect(j.readKindComplete(KIND as never, 10).complete).toBe(false); // the caller's own cap still counts
+    j.close();
+  });
+
+  it('keeps no incomplete read: the same broken files are read again and stay incomplete', () => {
+    const j = journal();
+    fs.mkdirSync(dir(), { recursive: true });
+    fs.writeFileSync(file(), `${line(1)}\nnot json\n${line(2)}\n`);
+    for (let i = 0; i < 2; i++) expect(j.readKindComplete(KIND as never)).toMatchObject({ complete: false });
+    fs.writeFileSync(file(), `${line(1)}\n${line(2)}\n`);
+    expect(j.readKindComplete(KIND as never)).toMatchObject({ complete: true });
     j.close();
   });
 

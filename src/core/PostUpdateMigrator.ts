@@ -168,6 +168,8 @@ import {
   APPROVAL_NOT_CHORE_TRAP,
   APPROVAL_NOT_CHORE_TRAP_MARKER,
   OUTBOUND_REVIEW_GUIDANCE,
+  MEMORY_NOTE_LINE,
+  MEMORY_REVIEW,
 } from '../scaffold/templates.js';
 import { generateClaudeMd, INBOX_SUMMARY_LINE, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
@@ -4861,6 +4863,9 @@ export class PostUpdateMigrator {
     const memory = {
       skill: 'memory-hygiene',
       changes: [{
+        prior: '\nEvaluate each entry against these criteria:\n',
+        next: '\n' + MEMORY_REVIEW + '\n',
+      }, {
         prior: `-d '{"category":"memory","insight":"...","confidence":"high"}'`,
         next: `-d '{"category":"memory","title":"Duplicate entries","description":"Describe the repeated pattern and what to keep."}'`,
       }],
@@ -11625,6 +11630,16 @@ setTimeout(() => process.exit(0), 2000);
       content = withDeadlines;
       patched = true;
       result.upgraded.push('CLAUDE.md: added Agent-speed deadlines guidance');
+    }
+    const oldMemoryLines = new Set([
+      '4. **Need to remember something?** Write to `.instar/MEMORY.md`.',
+      '4. **Need to remember something?** Write to `.instar/MEMORY.md` or create files in `.instar/`.',
+    ]);
+    const datedNotes = content.split('\n').map(line => oldMemoryLines.has(line) ? MEMORY_NOTE_LINE : line).join('\n');
+    if (datedNotes !== content) {
+      content = datedNotes;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: date memory notes and explain how to check open items');
     }
     // Gravity well "Someone Else's Work" (topic 10000002523): a deferral dressed
     // as a scope fact. Inserted after the "Ask Permission" trap when that
