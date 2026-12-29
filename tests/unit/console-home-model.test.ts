@@ -14,6 +14,7 @@ import {
   needAction,
   fillPartial, PARTIAL_GRACE_MS,
 } from '../../dashboard/console/home-model.js';
+import { repairNotice } from '../../dashboard/console/needs-model.js';
 import { topicNameMap } from '../../dashboard/console/topic-names.js';
 
 const NOW = Date.parse('2026-10-25T23:30:00Z');
@@ -439,4 +440,40 @@ it('keeps every machine id when a repair notice is folded twice', () => {
   const result = buildNeeds(ok({ items: [{ ...notice, machineId: 'm1', coalescedFrom: ['m1', 'm2'] }, { ...notice, machineId: 'm3' }] }), NOW);
   expect(result.all).toHaveLength(1);
   expect(result.all[0].repairOrigins).toEqual(expect.arrayContaining(['m1', 'm2', 'm3']));
+});
+
+describe('a sign-in notice the agent could not finish', () => {
+  const link = 'https://sample.invalid/dashboard?tab=subscriptions';
+  const notice = (id: string, conditionKey: string | undefined, over: Record<string, unknown> = {}) => ({
+    id, conditionKey, category: 'subscription-relogin', title: 'Claude Code sign-in repair', priority: 'HIGH', status: 'OPEN',
+    updatedAt: new Date(NOW).toISOString(), machineId: 'm1', machineNickname: 'Station one',
+    description: `Automated sign-in paused and needs you. Open ${link} to continue, or tap Sign in to finish it from your phone.`, ...over,
+  });
+  const cards = (...items: object[]) => buildNeeds(ok({ items, pool: { failed: [] } }), NOW, {}, repairNotice as never).all;
+  const DETAIL = 'If Accounts shows Sign in, you can finish from your phone. You can also leave it signed out.';
+
+  it('names two different accounts as two accounts, on one card', () => {
+    const all = cards(notice('a', 'subscription-relogin:first:m1'), notice('b', 'subscription-relogin:second:m1'));
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ main: 'Sign in to Claude?', sub: '2 accounts · Station one', detail: DETAIL });
+  });
+  it('counts a repeated notice for one of the two accounts once', () => {
+    expect(cards(notice('a', 'subscription-relogin:first:m1'), notice('b', 'subscription-relogin:second:m1'), notice('c', 'subscription-relogin:second:m1'))[0].sub).toBe('2 accounts · Station one');
+  });
+  it('one account says what the person can decide and opens that account', () => {
+    expect(cards(notice('a', 'subscription-relogin:first:m1'))[0]).toMatchObject({
+      main: 'Sign in to Claude?', sub: 'Station one', detail: DETAIL, action: { href: '#/capacity/accounts?s=needs&account=first&machine=m1' },
+    });
+    expect(cards(notice('a', 'subscription-relogin:first:m1', { title: 'Codex sign-in repair' }))[0].main).toBe('Sign in to Codex?');
+  });
+  it('two notices about one account still read as two copies', () => {
+    expect(cards(notice('a', 'subscription-relogin:first:m1'), notice('b', 'subscription-relogin:first:m1'))[0].sub).toBe('2 copies · Station one');
+  });
+  it('makes no claim about accounts when a notice does not name one', () => {
+    expect(cards(notice('a', 'subscription-relogin:first:m1'), notice('b', undefined))[0].sub).toBe('2 copies · Station one');
+  });
+  it('keeps the words of a notice that names its own step', () => {
+    expect(cards(notice('a', 'subscription-relogin:first:m1', { description: `Then open Subscriptions and tap Try repair again: ${link}` }))[0])
+      .toMatchObject({ main: 'Claude Code sign-in repair', detail: 'Then choose Try repair again in Accounts.' });
+  });
 });

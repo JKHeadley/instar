@@ -37,6 +37,14 @@ import { presenceMessage } from '../../src/server/mobileConsoleTicket.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 
+// Only one case sets this: a computer that allows too few processes, whatever computer runs the test.
+const ceiling = vi.hoisted(() => ({ low: false }));
+vi.mock('../../src/core/ProcessCeilingCheck.js', async (original) => {
+  const real = await original<typeof import('../../src/core/ProcessCeilingCheck.js')>();
+  return { ...real, evaluateProcessCeiling: (input: Parameters<typeof real.evaluateProcessCeiling>[0]) => real.evaluateProcessCeiling(
+    ceiling.low ? { ...input, platform: 'darwin', effective: 100, plistCeilings: [], plistPresent: true } : input) };
+});
+
 const AUTH = 'test-e2e-work-board';
 const PIN = '482913';
 const tmpDirs: string[] = [];
@@ -365,6 +373,24 @@ describe('Work Board E2E (feature is alive)', () => {
       rig.journal.flush();
       expect(workCardJournalFiles(stateDir).some((f) => f.endsWith('.work-card-record.jsonl'))).toBe(true);
     } finally { rig.runtime.stop(); await server.stop(); rig.journal.close(); }
+  });
+
+  it('a notice at the start that cannot be written leaves the server running and one line in the log', async () => {
+    const { config, stateDir } = mkConfig(false);
+    const telegram = Object.assign(Object.create(TelegramAdapter.prototype) as TelegramAdapter, {
+      config: { chatId: '-100555' }, onTopicMessage: () => {}, stop: async () => {}, createAttentionItem: async () => { throw new Error('the list is read-only'); },
+    });
+    const uncaught: unknown[] = []; const note = (e: unknown) => { uncaught.push(e); };
+    const warn = vi.spyOn(console, 'warn'); process.on('unhandledRejection', note); ceiling.low = true;
+    let server: AgentServer | undefined;
+    try {
+      server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), telegram });
+      await server.start();
+      expect((await request(server.getApp()).get('/work-board').set(auth())).body.error).toBe('work-board-disabled');
+      const lines = warn.mock.calls.map((c) => c.join(' ')).filter((l) => l.startsWith('[attention]'));
+      expect(lines).toEqual(['[attention] the process-ceiling notice could not be written: the list is read-only']);
+      expect(uncaught).toEqual([]);
+    } finally { ceiling.low = false; process.off('unhandledRejection', note); warn.mockRestore(); await server?.stop(); }
   });
 
   it('three everyday tasks named in one Telegram message are approved by one tap on the booted server and handed over', async () => {

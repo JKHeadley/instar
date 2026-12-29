@@ -288,6 +288,23 @@ describe('automatic sign-in repairs', () => {
     } });
     await check(sample(['m1', 'm2'], ['m1', 'm2'], ['m1', 'm2']), false);
   });
+  it('shows two accounts as two only while their self-repairing machine cannot be read', async () => {
+    for (const readable of [true, false]) {
+      const { app, feeds } = fixture(['m1', 'm1'], ['m1'], readable ? ['m1'] : [], readable ? [] : ['m1']);
+      const notices = (feeds['/attention?scope=pool&status=OPEN'].body as { items: Array<Record<string, unknown>> }).items;
+      for (const [i, account] of ['first', 'second'].entries()) Object.assign(notices[i], {
+        title: 'Claude Code sign-in repair', conditionKey: `subscription-relogin:${account}:m1`,
+        description: 'Automated sign-in paused and needs you. Open https://sample.invalid/dashboard?tab=subscriptions to continue, or tap Sign in to finish it from your phone.',
+      });
+      for (const contract of [undefined, 'in-place-v1', 'in-place-v2']) {
+        const { body } = await liveIds(app, contract);
+        const rows = body.items.filter((i: { id: string }) => i.id.startsWith('subscription-relogin|'));
+        expect(rows).toHaveLength(readable ? 0 : 1);
+        if (!readable) expect(rows[0]).toMatchObject({ title: 'Sign in to Claude?', why: '2 accounts · Same label',
+          detail: 'If Accounts shows Sign in, you can finish from your phone. You can also leave it signed out.' });
+      }
+    }
+  });
   it('keeps a folded notice when one machine needs approval despite identical notice labels', async () => {
     await check(sample(['m1', 'm2'], ['m1'], ['m1', 'm2']), true, true);
   });

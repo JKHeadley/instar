@@ -5666,7 +5666,7 @@ export class AgentServer {
       this.feedbackDrainPosture = { state: 'unavailable', reason: 'initialization-failure' };
       const errorText = err instanceof Error ? err.message : String(err);
       if (options.config.stateDir && /(corrupt|malformed|integrity|database disk image|wal)/i.test(errorText)) {
-        void this.telegramAdapter?.createAttentionItem?.({
+        this.raiseNotice('feedback-drain', {
           id: `feedback-drain-critical:${createHash('sha256').update(errorText).digest('hex').slice(0, 16)}`,
           title: 'Feedback drain integrity failure',
           description: 'The operated feedback drain stopped before making further changes because its durable state failed an integrity check. Operator repair or restore is required.',
@@ -5726,7 +5726,7 @@ export class AgentServer {
         console.warn(
           `[process-ceiling] effective ${ceilingVerdict.effective} vs floor ${ceilingVerdict.floor} — ${why}`,
         );
-        void this.telegramAdapter?.createAttentionItem?.({
+        this.raiseNotice('process-ceiling', {
           id: ceilingVerdict.dedupeKey,
           title: notice.title,
           description: notice.body,
@@ -5794,7 +5794,7 @@ export class AgentServer {
       const localItems = new IdentityAttentionItems({
         list: () => (this.telegramAdapter?.getAttentionItems?.() ?? []).map((i) => ({ id: i.id, status: i.status, description: i.summary })),
         create: (i) => {
-          void this.telegramAdapter?.createAttentionItem?.({
+          this.raiseNotice('agent-identity', {
             id: i.id,
             title: i.title,
             // The whole text rides `summary`: the hub truncates `description` at 500 chars.
@@ -10878,6 +10878,13 @@ export class AgentServer {
       console.error(`[instar] supervised restart request could not be written: ${String(err)}`);
       return false;
     }
+  }
+
+  /** Sends off a notice nobody waits for. One that cannot be written must never end the server: it leaves a line in the log. */
+  private raiseNotice(kind: string, item: Parameters<NonNullable<AgentServer['telegramAdapter']>['createAttentionItem']>[0]): void {
+    void Promise.resolve(this.telegramAdapter?.createAttentionItem?.(item)).catch((err: unknown) => {
+      console.warn(`[attention] the ${kind} notice could not be written:`, err instanceof Error ? err.message : String(err));
+    });
   }
 
   /**

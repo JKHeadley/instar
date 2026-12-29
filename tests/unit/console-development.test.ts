@@ -285,7 +285,8 @@ describe('Feedback', () => {
   it('the fix worker’s one-time OK and a held secret-shaped fix are plan to-dos with their attempt id', () => {
     const f = buildFeedback(feedbackOk({ execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance: true, live: 0, openPrs: 0, attempts: [{ attemptId: 'at-1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['.env.example'] }] }) }), NOW);
     expect(f.todos.map((t) => [t.kind, t.action])).toEqual([['plan', 'accept-approver-dependence'], ['plan', 'publish-secret-shape'], ['link', undefined]]);
-    expect(f.todos[1].attemptId).toBe('at-1');
+    expect(f.todos[0]).toMatchObject({ button: 'Approve', sentence: 'The fix worker needs your one-time OK to run.', detail: 'You approve that the fix worker runs although this agent could use the GitHub account that approves fixes. Every fix still needs an approval from that account. You see the full wording before you confirm.' });
+    expect(f.todos[1]).toMatchObject({ attemptId: 'at-1', button: 'Review and publish…' });
     expect(f.todos[1].detail).toContain('.env.example');
     expect(f.settings.executor).toContain('waiting for your one-time OK');
   });
