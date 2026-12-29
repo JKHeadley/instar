@@ -15,6 +15,8 @@ the machine's shared spawn slots until it times out.
 This feature lets you hold **more than one** Codex login, and lets Instar move work
 off one that has gone slow.
 
+Before you add a second account, read [what the providers' terms say about several accounts](/features/account-follow-me/#what-the-providers-terms-say-about-several-accounts).
+
 ## Enrolling a Codex account
 
 The subscription pool refuses to add an account whose credential slot it cannot

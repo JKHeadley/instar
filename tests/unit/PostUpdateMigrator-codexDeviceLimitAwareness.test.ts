@@ -43,6 +43,38 @@ function install(content: string) {
   fs.writeFileSync(skillFile(), content);
 }
 
+
+describe('Guidance before a second account', () => {
+  it('updates only the shipped explanation and inserts the same warning once on both updates', () => {
+    const before = "**Cross-Machine Account Follow-Me (WS5.2 — seamless account/quota sharing)** — When I run on more than one machine, \"log in once, the account works everywhere\" is delivered the ToS-SAFE way: each machine RE-MINTS its OWN login (operator approves once per machine; Mechanism B — default), and NO Claude OAuth token is ever copied between machines (Anthropic's ToS forbids relocating a Claude login). Only a redacted, credential-free METADATA projection of each account (id, nickname, email, provider, framework, status, quota) replicates so a peer KNOWS an account's depth/quota — the login LOCATION (configHome) and every credential field are STRIPPED and never cross the wire. A cross-machine credential SHARE (Mechanism A, sealed-transport) is fully designed but REFUSED for Anthropic by default (per-provider allowlist, default empty). Authorization is operator-mandate-gated (deny-by-default; a peer can NEVER enroll an account onto itself via the mesh), the cross-machine mandate carries an asymmetric Ed25519 issuance signature (the local HMAC proof is machine-local), de-pairing ROTATES the recipient key so old sealed credentials die, and per-account spend is lease-sliced (sum-of-leases bound). Ships DARK on the fleet, LIVE on a development agent (dogfooding); gate: `multiMachine.accountFollowMe`. Spec: `docs/specs/ws52-account-follow-me-security.md`.";
+    const custom = before.replace('the ToS-SAFE way', 'according to my own instructions');
+    const generated = generateClaudeMd('test', 'Test', 4040, false);
+    const marker = '- **Before a second account of the same provider**';
+    const warning = lineOf(generated, marker).trim();
+    expect(warning).toContain('once per owner');
+    expect(warning).toContain('already uses several accounts');
+    const current = lineOf(generated, '**Cross-Machine Account Follow-Me (WS5.2').trim();
+    expect(current).not.toContain('ToS-SAFE');
+    for (const name of ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']) {
+      const heading = name === 'GEMINI.md' ? custom : before;
+      fs.writeFileSync(path.join(dir, name), [POOL_HEADING, '- **Enroll a new account from your phone**', heading, ''].join('\n'));
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      expect(runClaudeMd().errors).toEqual([]);
+      const result: MigrationResult = { upgraded: [], skipped: [], errors: [] };
+      (migrator() as unknown as { migrateFrameworkShadowCapabilities(r: MigrationResult): void }).migrateFrameworkShadowCapabilities(result);
+      expect(result.errors).toEqual([]);
+      for (const name of ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']) {
+        const text = fs.readFileSync(path.join(dir, name), 'utf8');
+        expect(text.split(marker)).toHaveLength(2);
+        expect(text).toContain(warning);
+        expect(text).toContain(name === 'GEMINI.md' ? custom : current);
+        expect(text).not.toContain(before);
+      }
+    }
+  });
+});
+
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-devlimit-mig-'));
   fs.mkdirSync(path.join(dir, '.instar'), { recursive: true });
