@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-29T05:36:59.041Z",
+  "slug": "group-refused-look-and-withdrawn-machine",
+  "headCommit": "4891e11116ca9e4ce9c64b35bd4c52dc78ea2fad",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/SessionReaper.ts matches session reaper"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 61,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CommitmentsSync.ts",
+      "src/core/SessionManager.ts",
+      "src/monitoring/SessionReaper.ts",
+      "src/monitoring/StaleSessionBackstop.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 49,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7c1cd844d849f795c138436db336bbcdf3b9090a5ee68e78f8ec484a87be5006",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three more catches where a look is started, and one filter in the one function that hands out the copies.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T05-36-35-616Z-group-refused-look-and-withdrawn-machine-403dfa48.json",
+      "hash": "055376883a814debf34dee63a4e735756a0c0d93",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-refused-look-and-withdrawn-machine.md",
+      "hash": "b4182eeb9d94a26fc8bc46488fe1ca4b69e0cd4c",
+      "stagedHash": "b4182eeb9d94a26fc8bc46488fe1ca4b69e0cd4c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 61
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CommitmentsSync.ts",
+        "added": 24,
+        "deleted": 2,
+        "baseBlob": "efaad159a495b228dcdd5c93fe6e52e0e2996dbd",
+        "stagedBlob": "f7249fd75da422a6002d28f4254b2b2b66795035"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 7,
+        "deleted": 7,
+        "baseBlob": "14a36e356577595539266e2a68716dc7b086585d",
+        "stagedBlob": "3456a36403d302cce91ccccce25ce8287252bee5"
+      },
+      {
+        "path": "src/monitoring/SessionReaper.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "06e90f80b0c202f36bb8a53438f5cccb209800c1",
+        "stagedBlob": "cfdc819c620596d58769fb55dcfe22101fbe4192"
+      },
+      {
+        "path": "src/monitoring/StaleSessionBackstop.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "99873a03114f861f3e8ce40dbb30bd9db5f62d91",
+        "stagedBlob": "c53c2a41381e507eaa65c2b3477b8475a69ea242"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c090e5091f9bb9a7c20bf78a0181f24a6bd3cb40",
+        "stagedBlob": "561d2d023e562206dfe6de34114e3321d9684de9"
+      }
+    ]
+  }
+}

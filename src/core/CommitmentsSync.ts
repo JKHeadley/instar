@@ -30,6 +30,7 @@
 import fs from 'node:fs';
 import { validatePeerBlock, withoutCommitmentDeadlines } from '../orders/orderModel.js';
 import path from 'node:path';
+import { MachineIdentityManager } from './MachineIdentity.js';
 import { isDeepStrictEqual } from 'node:util';
 
 import { redactForLiveTail } from './liveTailRedaction.js';
@@ -285,6 +286,7 @@ export interface ApplyResult {
  */
 export class CommitmentReplicaStore {
   private readonly dir: string;
+  private readonly stateDir: string;
   private readonly now: () => Date;
   private readonly logger: (msg: string) => void;
   private cache = new Map<string, ReplicaFileShape>();
@@ -298,6 +300,7 @@ export class CommitmentReplicaStore {
   private confirmedAt = new Map<string, string>();
 
   constructor(config: { stateDir: string; now?: () => Date; logger?: (msg: string) => void }) {
+    this.stateDir = config.stateDir;
     this.dir = path.join(config.stateDir, 'state', 'commitment-replicas');
     this.now = config.now ?? (() => new Date());
     this.logger = config.logger ?? (() => {});
@@ -380,9 +383,28 @@ export class CommitmentReplicaStore {
     return true;
   }
 
-  /** Every replica's rows, tagged with owner + receivedAt. */
+  /**
+   * Machines the registry names as withdrawn. Nobody can close a promise there any more, so their
+   * copies stay on disk but leave every read. Only that word counts: a machine that is off, silent
+   * or not listed stays in, and an unreadable list leaves out nobody.
+   */
+  private withdrawnMachines(): string[] {
+    try {
+      return new MachineIdentityManager(this.stateDir).revokedMachineIds();
+    } catch { /* @silent-fallback-ok: without a readable machine list every copy is shown, as before */
+      return [];
+    }
+  }
+
+  /** How many withdrawn machines still have a copy here that the reads leave out. */
+  withdrawnLeftOut(): number {
+    return this.withdrawnMachines().filter((id) => this.load(id) !== null).length;
+  }
+
+  /** Every replica's rows, tagged with owner + receivedAt; a withdrawn machine is left out. */
   allReplicas(): { ownerMachineId: string; receivedAt: string; records: ReplicatedCommitment[] }[] {
     const out: { ownerMachineId: string; receivedAt: string; records: ReplicatedCommitment[] }[] = [];
+    const withdrawn = new Set(this.withdrawnMachines());
     let names: string[] = [];
     try {
       names = fs.readdirSync(this.dir).filter((n) => n.endsWith('.json') && !n.includes('.corrupt-'));
@@ -392,7 +414,7 @@ export class CommitmentReplicaStore {
       const owner = name.replace(/\.json$/, '');
       if (name === 'pending-mutations.json') continue; // sibling store, not a replica
       const r = this.load(owner);
-      if (!r) continue;
+      if (!r || withdrawn.has(r.ownerMachineId)) continue;
       const confirmed = this.confirmedAt.get(r.ownerMachineId);
       const receivedAt = confirmed && Date.parse(confirmed) > Date.parse(r.receivedAt) ? confirmed : r.receivedAt;
       out.push({ ownerMachineId: r.ownerMachineId, receivedAt, records: Object.values(r.records) });
