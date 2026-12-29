@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { BackupManager, NEVER_BACKUP_PATH_SEGMENTS } from '../../src/core/BackupManager.js';
+import { appendFoldAnswers, foldAnswersFile } from '../../src/monitoring/foldShadowLog.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 function resolveIncluded(bm: BackupManager): string[] {
@@ -71,6 +72,18 @@ describe('BackupManager — never-backup judgment-provenance segments', () => {
     const snap = bm.createSnapshot('manual');
     expect(snap.files).toContain('custom-note.md');
     expect(snap.files.some((f) => f.includes('fold-records') || f.includes('fold-leases'))).toBe(false);
+  });
+
+  it('never snapshots the evidence behind the practice-fold grades, before or after its rotation', () => {
+    const row = { at: 1, topicKey: '1', foldId: 'f', questionId: 'f-q0', type: 'detail', source: 'span', basis: 'raw', question: 'q', item: '', references: ['r'], expected: 'e', answer: 'a', lookups: [], modelGrade: 'lost', rules: [], grade: 'lost', expectedMore: false, reason: 'x' };
+    appendFoldAnswers(stateDir, [row], (t) => t, 10);
+    appendFoldAnswers(stateDir, [row], (t) => t, 10); // over 10 bytes: the first segment is rotated
+    const file = foldAnswersFile(stateDir);
+    fs.writeFileSync(path.join(path.dirname(file), 'folds.jsonl'), '{}');
+    expect([fs.existsSync(file), fs.existsSync(`${file}.1`)]).toEqual([true, true]);
+    const snap = new BackupManager(stateDir, { includeFiles: ['state/', 'state/context-layers/'] }).createSnapshot('manual');
+    expect(snap.files.some((f) => f.endsWith('folds.jsonl'))).toBe(true); // the folder itself is copied
+    expect(snap.files.filter((f) => f.includes('fold-answers'))).toEqual([]);
   });
 
   it('drops provenance includeFiles entries UNCONDITIONALLY while keeping normal files', () => {

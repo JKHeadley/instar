@@ -10,7 +10,7 @@ import path from 'node:path';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
 import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
-import { IntentCatchUp } from '../../src/intentAlignment/IntentCatchUp.js';
+import { IntentCatchUp, fromApp } from '../../src/intentAlignment/IntentCatchUp.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 /** How many old receipts one step may rescue. */
@@ -58,6 +58,14 @@ describe('IntentCatchUp', () => {
     expect(cur.unverifiedSince).toBe(new Date(now).toISOString());
     expect(cur.unverifiedUntil).toBe(new Date(now).toISOString());
     expect(cur.machineId).toBe('m1');
+  });
+
+  it('an app message with a file waits for our answer; one whose text is the spoken words does not', () => {
+    const ev = (eventId: string, text: string, attachments: object[]) => fromApp({ eventId, kind: 'media-message', conversationKey: 'c1', at: new Date(now).toISOString(), machineId: 'm1', role: 'operator', text, attachments, origin: { deviceId: 'dev-1' } } as never)!;
+    intake.receipt(ev('e1', 'Please repair it', [{ kind: 'image' }]));
+    now += 60_000;
+    intake.receipt(ev('e2', 'Water the fern', [{ kind: 'audio', transcript: 'Water the fern' }]));
+    expect(store.fold(false).receipts.map((r) => r.attachment ?? null)).toEqual(['waiting', null]);
   });
 
   it('app events are taken only when this machine accepted them', () => {

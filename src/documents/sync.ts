@@ -14,6 +14,7 @@ import { FORMAT, blobHashesOf, rowKeyOf, streamOf, validateRow, type DocRow } fr
 
 export { blobHashesOf };
 import type { DocumentStore } from './store.js';
+import type { FormerStatement } from './formerOrigin.js';
 
 export interface SyncPage {
   purged: string[];
@@ -22,6 +23,8 @@ export interface SyncPage {
   blobs: Array<{ docId: string; hash: string; blob: Blob }>;
   /** The responder's vector, so the receiver knows whether more pages remain. */
   vector: Record<string, number>;
+  /** What this machine and others say about finished rows of former machine identities (formerOrigin.ts). */
+  former?: FormerStatement[];
 }
 
 /** Build one page for a peer. Bounded by bytes; blobs ride with the rows that name them. */
@@ -59,7 +62,8 @@ export function buildSyncPage(store: DocumentStore, have: Record<string, number>
     for (const b of extra) { blobs.push(b); sent.add(`${b.docId}|${b.hash}`); }
     bytes += rowBytes + extraBytes;
   }
-  return { purged, pruned, rows, blobs, vector: store.have() };
+  const former = store.formerStatements();
+  return { purged, pruned, rows, blobs, vector: store.have(), ...(former.length ? { former } : {}) };
 }
 
 export interface ApplyResult { applied: number; pending: number; ignored: number; blobs: number }
@@ -95,6 +99,7 @@ export async function applySyncPage(store: DocumentStore, input: unknown): Promi
   const out: ApplyResult = { applied: 0, pending: 0, ignored: 0, blobs: 0 };
   if (!input || typeof input !== 'object') return out;
   const page = input as Partial<SyncPage>;
+  store.takeFormer(page.former);
   const rows = Array.isArray(page.rows) ? (page.rows as DocRow[]) : [];
   const blobs = new Map<string, SyncPage['blobs'][number]>();
   for (const b of Array.isArray(page.blobs) ? page.blobs : []) {
@@ -169,6 +174,7 @@ export class DocumentPuller {
             const behind = Object.entries(theirs).some(([s, n]) => (store.have()[s] ?? 0) < n);
             if (!behind || JSON.stringify(store.have()) === before || applied.applied === 0) break;
           }
+          await this.fetchFormer(store, peer);
           await this.fetchMissingText(store, peer);
           this.failures.delete(peer.machineId);
         } catch (err) {
@@ -178,6 +184,17 @@ export class DocumentPuller {
       }
     } finally {
       this.running = false;
+    }
+  }
+
+  /** Waiting rows do not move `have`, so a former identity's rows beyond the first page are asked for from the last one here. */
+  private async fetchFormer(store: DocumentStore, peer: DocumentPeer): Promise<void> {
+    let before = '';
+    for (let page = 0; page < this.maxPages; page++) {
+      const wanted = store.formerWanted();
+      if (Object.keys(wanted).length === 0 || JSON.stringify(wanted) === before) return;
+      before = JSON.stringify(wanted);
+      await applySyncPage(store, await peer.fetchPage({ ...store.have(), ...wanted }));
     }
   }
 

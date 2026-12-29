@@ -19,8 +19,9 @@ import { FoldRecordStore, readLockWindows } from '../../src/monitoring/FoldCoord
 import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { foldMarkerPath, listFoldMarkers } from '../../src/monitoring/foldMarker.js';
 import { listStagedFoldPackets } from '../../src/monitoring/foldPacket.js';
-import { appendShadowFold, readShadowFolds } from '../../src/monitoring/foldShadowLog.js';
+import { appendFoldAnswers, appendShadowFold, foldAnswersFile, readShadowFolds } from '../../src/monitoring/foldShadowLog.js';
 import { HANDOFF_SCHEMA } from '../../src/monitoring/foldHandoff.js';
+import { NoEligibleLoginError } from '../../src/core/internalCallLogin.js';
 import { finalAssistantText } from '../../src/scheduler/jobTranscriptEvidence.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -305,26 +306,82 @@ describe('runShadowFoldOnStop', () => {
     expect(JSON.stringify(rows)).not.toContain('lantern');
   });
 
-  it('a graded fold keeps for each question its type, its grade, whether the packet held the item and whether it was looked up, and no words', async () => {
+  it('a graded fold keeps for each question its type, its grade, what it was checked against and whether it was looked up, and no words', async () => {
     const h = harness();
     await runSampled(h.d);
-    const rows = readShadowFolds(h.stateDir) as unknown as Array<{ probe: { questions: number }; questions: Array<Record<string, unknown>> }>;
-    expect(rows[0].questions).toHaveLength(rows[0].probe.questions);
-    // Both expected answers are paraphrases; what the packet is searched for is the item itself.
-    expect(rows[0].questions).toEqual([{ type: 'constraint', grade: 'retained', present: true, lookup: false }, { type: 'open-thread', grade: 'retained', present: true, lookup: false }]);
+    const rows = readShadowFolds(h.stateDir);
+    // The open thread has no original words behind it: only the session's own note.
+    expect(rows[0].questions).toEqual([{ type: 'constraint', grade: 'retained', basis: 'raw', lookup: false }, { type: 'open-thread', grade: 'retained', basis: 'note', lookup: false }]);
+    expect(rows[0]).toMatchObject({ grader: 2, gradedBy: 'unknown' });
+    expect(rows[0].durations).toHaveProperty('grade');
+    expect(JSON.stringify(rows)).not.toContain('operator quote');
   });
 
-  it('an item the packet does not hold is logged as not present', async () => {
+  it('the grader is shown the item, and the row names the model that served', async () => {
     const h = harness();
-    const spans = h.d.foldedSpans(T, []).map((x) => ({ ...x, entries: x.entries.map((e) => ({ ...e, text: 'A tool answer that stays in the archive.' })) }));
-    await runSampled({ ...h.d, foldedSpans: () => spans });
-    expect(readShadowFolds(h.stateDir)[0]).toMatchObject({ questions: [{ type: 'constraint', present: false }, { type: 'open-thread', present: true }] });
+    const real = h.d.intelligence!;
+    const prompts: string[] = [];
+    const intelligence: IntelligenceProvider = { evaluate: async (prompt, opts) => {
+      if (prompt.includes('You grade whether')) { prompts.push(prompt); opts?.onServedModel?.({ model: 'claude-opus-5-6' }); }
+      return real.evaluate(prompt, opts);
+    } };
+    expect(await runSampled({ ...h.d, intelligence })).toMatchObject({ gradedBy: 'claude-opus-5-6' });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('<item>\nwire the probe\n</item>');
+  });
+
+  it('a login outage while grading ends the run as no-judge; a grader that fails otherwise leaves it graded', async () => {
+    const run = async (err: Error, after = 0) => {
+      let asked = 0;
+      const h = harness();
+      const real = h.d.intelligence!;
+      const intelligence: IntelligenceProvider = { evaluate: async (prompt, opts) => { if (prompt.includes('You grade whether') && ++asked > after) throw err; return real.evaluate(prompt, opts); } };
+      return runSampled({ ...h.d, intelligence });
+    };
+    expect(await run(new NoEligibleLoginError('all-cooling-down'))).toMatchObject({ outcome: 'aborted', reason: 'no-judge', questions: [] });
+    // What was graded before the outage stays countable beside the rate.
+    expect(await run(new NoEligibleLoginError('all-cooling-down'), 1)).toMatchObject({ outcome: 'aborted', reason: 'no-judge', questions: [{ grade: 'retained' }] });
+    expect(await run(new Error('timed out'))).toMatchObject({ outcome: 'graded', grades: { ungraded: 2 } });
+  });
+
+  it('keeps the evidence of every grade beside the log: owner-only, scrubbed before it is cut, left out when the filter fails', async () => {
+    const h = harness();
+    await runSampled(h.d);
+    const file = foldAnswersFile(h.stateDir);
+    const kept = fs.readFileSync(file, 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(kept).toHaveLength(2);
+    expect(kept[0]).toMatchObject({ question: 'What must never be cut?', reference: 'Never cut an operator quote.', expected: 'An operator quote must never be cut.', answer: 'An operator quote must never be cut.', grade: 'retained', modelGrade: 'retained', reason: 'ok', expectedMore: false });
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+
+    const secret = 'violet-anchor-99';
+    // The secret stands exactly where a 4,000-character text is cut.
+    const long = `${'a'.repeat(1_990)}${secret}${'b'.repeat(6_000)}`;
+    const { reference: _shown, ...rest } = kept[0];
+    const row = { ...rest, question: long, item: long, references: [long, `${'c'.repeat(3_000)} the second passage`], expected: long, answer: long, reason: long, lookups: [long] };
+    appendFoldAnswers(h.stateDir, [row], (t) => t.split(secret).join('[REDACTED]'));
+    appendFoldAnswers(h.stateDir, [{ ...row, grade: 'lost' }], () => { throw new Error('no filter'); });
+    const raw = fs.readFileSync(file, 'utf-8');
+    expect(raw).not.toMatch(/violet|anchor-99/);
+    const rows = raw.trim().split('\n').map((l) => JSON.parse(l));
+    // A person checking the grade sees every passage the grader saw, each cut by itself.
+    expect(rows[2].reference).toMatch(/^a+[^]*b+[^]*c{3000} the second passage$/);
+    expect(rows[2].references).toBeUndefined();
+    const last = rows.at(-1);
+    expect(last).toMatchObject({ grade: 'lost', answer: '[left out: the filter failed]', reference: '[left out: the filter failed]', lookups: ['[left out: the filter failed]'] });
+  });
+
+  it('evidence that cannot be written is reported, and the fold still ends graded', async () => {
+    const h = harness();
+    fs.mkdirSync(foldAnswersFile(h.stateDir), { recursive: true });
+    const degraded: string[] = [];
+    expect(await runSampled({ ...h.d, onDegraded: (e) => { degraded.push(e.reason); } })).toMatchObject({ outcome: 'graded' });
+    expect(degraded).toEqual(['release-threw: answers Error']);
   });
 
   it('the log refuses words in the new fields', () => {
     const { stateDir } = harness();
-    appendShadowFold(stateDir, { at: 1, topicKey: T, engine: 'claude-code', foldId: 'fm-1', outcome: 'graded', reason: null, audits: [{ verdict: 'the green lantern', kinds: ['green lantern', 'decision-dropped'] }], questions: [{ type: 'lantern', grade: 'lantern', present: 'lantern', lookup: true, text: 'lantern' }] } as never);
-    expect(readShadowFolds(stateDir)[0]).toMatchObject({ audits: [{ verdict: 'send-back', kinds: ['decision-dropped'] }], questions: [{ type: 'redacted', grade: 'redacted', present: false, lookup: true }] });
+    appendShadowFold(stateDir, { at: 1, topicKey: T, engine: 'claude-code', foldId: 'fm-1', outcome: 'graded', reason: null, audits: [{ verdict: 'the green lantern', kinds: ['green lantern', 'decision-dropped'] }], questions: [{ type: 'lantern', grade: 'lantern', basis: 'lantern', lookup: true, text: 'lantern' }], gradedBy: 'the green lantern' } as never);
+    expect(readShadowFolds(stateDir)[0]).toMatchObject({ audits: [{ verdict: 'send-back', kinds: ['decision-dropped'] }], questions: [{ type: 'redacted', grade: 'redacted', basis: 'redacted', lookup: true }] });
     expect(JSON.stringify(readShadowFolds(stateDir))).not.toContain('lantern');
   });
 

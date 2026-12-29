@@ -57,6 +57,7 @@ function validPromise(p: unknown): p is PromiseEntry {
   const x = p as Record<string, unknown>;
   if (!isId(x.requestId) || !optIso(x.dueAt) || typeof x.claim !== 'boolean') return false;
   if (x.sealed !== undefined && !validSealed(x.sealed)) return false;
+  if (!optId(x.movedFrom)) return false;
   if (x.commitment !== undefined && x.commitment !== null) {
     const c = x.commitment as Record<string, unknown>;
     if (!isId(c.originMachineId) || !isId(c.id)) return false;
@@ -90,6 +91,10 @@ export function validateIntentRecord(raw: unknown): IntentRecord | null {
       if (!isNum(r.identityPasses, 0, 1000)) return null;
       if (!arr(r.asks, 12) || !r.asks.every(validAsk)) return null;
       if (r.sealedText !== undefined && !validSealed(r.sealedText)) return null;
+      if (r.attachment !== undefined && !['waiting', 'read', 'unread'].includes(r.attachment as string)) return null;
+      if (r.answersRead !== undefined && !isNum(r.answersRead, 0, 1000)) return null;
+      if (r.partOf !== undefined && !isId(r.partOf)) return null;
+      if (r.earlier !== undefined && (!arr(r.earlier, 4) || !r.earlier.every((e) => { const x = e as { at?: unknown; asks?: unknown } | null; return !!x && isIso(x.at) && arr(x.asks, 12) && x.asks.every(validAsk); }))) return null;
       return r as unknown as IntentRecord;
     }
     case 'reply': {

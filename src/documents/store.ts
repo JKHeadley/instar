@@ -19,7 +19,8 @@ import path from 'node:path';
 import type { MachineKeyLookup, MachineSigner } from '../core/AppRecordSignatures.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { BlobStore, checkBlob, type Blob } from './blobs.js';
-import { rowHash, signRow, verifyRowSignature } from './chain.js';
+import { rowHash, signRow, signedWith, verifyRowSignature } from './chain.js';
+import { FormerOrigins, type FormerRange, type FormerStatement, type MachineStanding } from './formerOrigin.js';
 import { blobHashesOf, rowKeyOf, streamOf, validateRow, type DocRow, type RowBody, type RowKey, type UnsignedDocRow, type Vector } from './rows.js';
 
 export const docKeyOf = (docId: string): string => crypto.createHash('sha256').update(docId, 'utf8').digest('hex');
@@ -88,12 +89,18 @@ export class DocumentStore {
   private pruned = new Map<string, Set<string>>();
   private ignored: Record<string, number> = {};
   private incarnation: string;
+  /** Finished ranges of former machine identities that two machines vouch for. Null: this store asks for none. */
+  private readonly former: FormerOrigins | null;
+  /** What this machine says about a former identity's stream, kept while its head stays the same. */
+  private ownWord = new Map<string, { hash: string; key: string | null }>();
 
   constructor(stateDir: string, private readonly opts: {
     signer: MachineSigner | null;
     keyLookup: MachineKeyLookup;
     standing: StandingCheck;
     incarnation?: string;
+    /** Which machines are listed, and the agent a statement about a former identity is bound to (formerOrigin.ts). */
+    machines?: { agent: string; standing: MachineStanding };
     /** Re-checks the device signature behind a person or owner row (originCheck.ts). Production always sets it. */
     origin?: (row: DocRow, usedRequestIds: ReadonlySet<string>) => 'ok' | 'denied' | 'pending' | 'held';
     /** Told of each row once it is readable here (written here, synced in, or verified late). Never throws into the store. */
@@ -111,6 +118,7 @@ export class DocumentStore {
     this.blobs = new BlobStore(path.join(this.dir, 'blobs'));
     this.incarnationFile = path.join(this.dir, 'incarnation.json');
     this.incarnation = opts.incarnation ?? readJson<string>(this.incarnationFile) ?? 'i1';
+    this.former = opts.machines ? new FormerOrigins(path.join(this.dir, 'former-origins.json'), { ...opts.machines, keyLookup: opts.keyLookup }) : null;
     this.load();
   }
 
@@ -263,7 +271,14 @@ export class DocumentStore {
     if (!check.ok) return this.ignore(check.reason);
     const sig = verifyRowSignature(row, this.opts.keyLookup);
     if (sig === 'bad') return this.ignore('bad-signature');
-    if (sig === 'unknown') return this.hold(row);
+    const former = this.former?.range(streamOf(row)) ?? null;
+    if (former && row.seq > former.lastSeq) return this.hold(row); // a finished range never grows
+    if (sig === 'unknown') {
+      if (!former) return this.hold(row);
+      if (!signedWith(row, former.publicKey)) return this.ignore('bad-signature');
+      if (former.rows && former.rows[row.seq - 1] !== rowHash(row)) return this.ignore('fork'); // only the rows that were checked
+      if (!former.rows || !this.former!.vouched(streamOf(row))) return this.hold(row); // nothing before the whole range matches
+    }
     const head = this.heads.get(streamOf(row));
     if (head && row.seq <= head.seq) return this.ignore('seq-conflict');
     if (head && row.seq === head.seq + 1 && row.prevHash !== head.hash) return this.ignore('broken-chain');
@@ -307,6 +322,7 @@ export class DocumentStore {
   /** The same re-check, one row per step, so a caller can let the server do other work in between. */
   *recheckSteps(): Generator<void, number> {
     let applied = yield* this.recheckHidden();
+    for (const range of this.former?.unchecked() ?? []) { this.checkFormer(range); yield; }
     let again = true;
     while (again) {
       again = false;
@@ -321,6 +337,83 @@ export class DocumentStore {
     }
     if (this.pending.size !== this.pendingOnDisk) this.writePending();
     return applied;
+  }
+
+  /** Rows of a former identity that are here: 1 up to this number without a hole, taken in or waiting. */
+  private formerUpTo(r: FormerRange): number {
+    const stream = streamOf(r);
+    let n = Math.min(this.heads.get(stream)?.seq ?? 0, r.lastSeq);
+    while (n < r.lastSeq && this.pending.has(`${stream}#${n + 1}`)) n++;
+    return n;
+  }
+
+  /** The whole range has to be here, linked from its first row to the agreed last one, each row under the agreed key. */
+  private checkFormer(r: FormerRange): void {
+    if (this.formerUpTo(r) < r.lastSeq) return;
+    const stream = streamOf(r);
+    const head = this.heads.get(stream);
+    let from = 0;
+    let last: string | null = null;
+    const rows: string[] = [];
+    if (head) {
+      from = Math.min(head.seq, r.lastSeq);
+      for (let seq = 1; seq <= from; seq++) rows.push(last = this.hashes.get(`${stream}#${seq}`) ?? '');
+    }
+    for (let seq = from + 1; seq <= r.lastSeq; seq++) {
+      const row = this.pending.get(`${stream}#${seq}`)!;
+      if (row.prevHash !== last || !signedWith(row, r.publicKey)) return;
+      rows.push(last = rowHash(row));
+    }
+    if (last === r.lastHash) this.former!.markChecked(stream, rows);
+  }
+
+  /** Statements about former identities, from a page of a peer. */
+  takeFormer(statements: unknown): void { this.former?.take(statements); }
+
+  /** The statements this machine gives its peers. Its own word covers only what it took in under a key it knows itself. */
+  formerStatements(): FormerStatement[] {
+    if (!this.former || !this.opts.machines) return [];
+    const own: Array<Omit<FormerRange, 'agent'>> = [];
+    for (const [stream, head] of this.heads) {
+      const [origin, incarnation] = stream.split('/');
+      if (this.opts.machines.standing(origin) !== 'missing') continue;
+      const agreed = this.former.range(stream);
+      const lastSeq = agreed?.lastSeq ?? head.seq;
+      const lastHash = this.hashes.get(`${stream}#${lastSeq}`);
+      if (!lastHash || (!agreed && [...this.pending.values()].some((r) => streamOf(r) === stream))) continue;
+      const publicKey = this.ownKeyOf(stream, lastHash);
+      if (publicKey) own.push({ origin, incarnation, publicKey, lastSeq, lastHash });
+    }
+    return this.former.statements(own, this.opts.signer);
+  }
+
+  /**
+   * The one key all rows of a stream were signed with, if this machine knows it from the identity itself. The last row
+   * (`hash`) is checked against it here: a row that came back from a backup was taken in without that check.
+   */
+  private ownKeyOf(stream: string, hash: string): string | null {
+    const known = this.ownWord.get(stream);
+    if (known?.hash === hash && known.key) return known.key;
+    const signed = new Set<string>();
+    let last: DocRow | null = null;
+    for (const rows of this.byDoc.values()) for (const r of rows) {
+      if (streamOf(r) !== stream) continue;
+      signed.add(r.machineSig.signerKeyHash);
+      if (this.hashes.get(rowKeyOf(r)) === hash) last = r;
+    }
+    let key: string | null = null;
+    if (signed.size === 1 && last && verifyRowSignature(last, this.opts.keyLookup) === 'ok') {
+      try { const k = this.opts.keyLookup(stream.split('/')[0], [...signed][0], Date.now()); if (k.status === 'ok') key = k.publicKeyPem; } catch { key = null; } // @silent-fallback-ok — without the key this machine says nothing
+    }
+    this.ownWord.set(stream, { hash, key });
+    return key;
+  }
+
+  /** Where to go on asking for a former identity's rows when one page did not hold them all: stream → last row that is here. */
+  formerWanted(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const r of this.former?.unchecked() ?? []) { const n = this.formerUpTo(r); if (n < r.lastSeq) out[streamOf(r)] = n; }
+    return out;
   }
 
   /** Re-check rows hidden for an origin that was not verifiable yet. Returns how many became readable. */

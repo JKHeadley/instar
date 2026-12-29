@@ -39,7 +39,7 @@ export interface ReceiptAsk {
   projectTag?: string | null;
   /** Resolved due time from the stated timing, in the requester's timezone; null when none was stated. */
   dueAt?: string | null;
-  /** Sealed { quotes, priorityWords, timing, reason } and, for a go-ahead, `proposed`: our own words it says yes to. */
+  /** Sealed { quotes, priorityWords, timing, reason }; for a go-ahead `proposed`, our own words it says yes to; for a message with an attachment `understood`, our own words on what it shows, or `unread`. */
   sealed?: SealedBlob;
   /** Count of priority words (an unsealed ranking fact; the words themselves stay sealed). */
   priorityWeight?: number;
@@ -71,6 +71,14 @@ export interface ReceiptRecord {
   /** Was this row receipted by catch-up rather than live intake? */
   backfill: boolean;
   identityPasses: number;
+  /** The message came with something the judge cannot see. `waiting`: it is judged once our answer shows what that was. */
+  attachment?: 'waiting' | 'read' | 'unread';
+  /** How many of our answers the judge has already found to say nothing about the attachment. */
+  answersRead?: number;
+  /** A picture without words sent within seconds of another message of the person is a part of that message (its source key). */
+  partOf?: string;
+  /** Earlier verdicts, oldest first, when the message was judged again on request. */
+  earlier?: Array<{ at: string; asks: ReceiptAsk[] }>;
   /** The whole scrubbed message, sealed under its source key (re-judging reads it; deletion makes it unreadable). */
   sealedText?: SealedBlob;
 }
@@ -83,6 +91,8 @@ export interface PromiseEntry {
   /** A claim of finished work (never counts as an outcome) vs a promise of future work. */
   claim: boolean;
   commitment?: { originMachineId: string; id: string } | null;
+  /** The request it stood at before the message was judged again. */
+  movedFrom?: string;
 }
 
 export interface ReplyRecord {

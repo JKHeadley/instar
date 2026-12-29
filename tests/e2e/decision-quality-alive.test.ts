@@ -117,6 +117,18 @@ describe('Decision-Quality E2E lifecycle (feature is alive)', () => {
     }, { timeout: 5_000 });
   });
 
+  it('the running server shows an older check without the beginning of its answer', async () => {
+    const day = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const file = path.join(stateDir, 'state', 'judgment-provenance', `${day.toISOString().slice(0, 10)}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ id: 'jp-older', ts: day.toISOString(), kind: 'decision', decisionPoint: 'messaging-tone-gate',
+      contextRedacted: JSON.stringify({ size: 7, rawResponseHead: 'the copper lantern' }) }) + '\n');
+    const res = await request(app).get('/judgment-provenance?limit=1000').set(auth());
+    expect(res.status).toBe(200);
+    expect((res.body.rows as Array<Record<string, unknown>>).find((r) => r.id === 'jp-older')?.contextRedacted).toBe('{"size":7}');
+    expect(JSON.stringify(res.body)).not.toContain('copper lantern');
+  });
+
   it('production Jev factory keeps the commitment scan alive with one provider and real metrics wiring', async () => {
     const bootSource = fs.readFileSync(path.join(__dirname, '../../src/commands/server.ts'), 'utf8');
     expect(bootSource).toMatch(/buildCommitmentJevFirst\(/);

@@ -12,7 +12,7 @@ review-convergence: "2026-12-03T05:16:03.633Z"
 review-iterations: 8
 review-completed-at: "2026-12-03T05:16:03.633Z"
 review-report: "docs/specs/reports/user-intent-alignment-convergence.md"
-related-work-review-sha256: 14f321e9a32de6f024555fa7dca38a1371ca76ac4aeec1f91a449fff8fd9451c
+related-work-review-sha256: 5a671dc70122838b85e412ae5b6cfe8720345fb37643561bd4e999ea2df9c3e3
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 6
@@ -72,6 +72,10 @@ Each request has a permanent id from creation; a merged request's id stays resol
 **Model.** Justin: "It should use a model like Luna or perferrably Jev" (152766). The judge runs on the Jev-first route (`JevFirstDecision`) where its evidence rules allow, else the fast tier; re-judging is frontier.
 
 **Floors.** Ids must be in the requester's candidate set and quotes exact substrings of the verified text; otherwise the receipt stays pending, and one still failing after the re-judge becomes a `new-request` in `unknown`, listed for confirmation. Nothing defaults to `conversation`: the full pass re-judges the day's `conversation`, `standing-rule` and `answer-or-approval` verdicts at the frontier tier, owner first, batched per conversation. `challenges-done` reopens at once; `withdrawal` and `confirmed-done` act only after the re-judge, and withdrawals are listed on the summary. In doubt between repeat and new, new.
+
+**A message that came with an attachment** (a picture, a voice note without its words, a file, a bare link; an app message with a file). The judge cannot see it, and `[photo]` alone looks like every other `[photo]`. So the receipt waits (`attachment: waiting`) for what the agent, who could open it, answers. The judge then reads the message with our answers of the 30 minutes after it, fenced apart as `ANSWER`, and says whether they show what the attachment was about; a mere "looking at it" does not, and the message waits on. Our answers are never quoted as the person's: quotes, priority words and timing still come from the message alone; the pieces of our answer the verdict rests on are kept beside them (`understood`) and shown marked as ours. If there is no answer after 30 minutes, no model is asked; if there are answers, the judge reads them a last time. Without a useful one the message is a `new-request` of its own, marked as not read, never a repeat or a check-in. A useful answer within the next day lifts that mark. A picture without words within ten seconds of another message of the same person is a part of that message (`partOf`): one verdict, and a commitment made for the picture belongs to it. A picture that was missing from an earlier message is put with that one. The timer reads only the record, so a restart loses no waiting message. These verdicts use the frontier tier; a message without an attachment is judged at once, with the prompt it always had. The text inside a picture is not read here.
+
+**A second judging.** `POST /intent/messages/judge-again {conversationKey, messageId}` has one filed message judged again, for agent-wide readers; anybody else gets the answer of a message that does not exist, and so does everybody for a message from a confined place. The verdict before stays on the record (`earlier`), commitments follow the message to its new request; promises in our answers move only if the message now has one single ask, unless their old request is gone; and a verdict that would take away a request other messages build on is not written. Nobody can write a verdict, a state or words.
 
 **Confined places** (memory-privacy design): their words never reach an agent-wide output.
 

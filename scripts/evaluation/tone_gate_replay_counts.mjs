@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { verdictFromRow } from './tone_gate_verdict.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -28,21 +29,6 @@ if (!Number.isFinite(days) || days <= 0) {
 const { assessToneGateReplayEligibility, TONE_REPLAY_CAPTURE_VERSION } = await import(
   pathToFileURL(path.join(ROOT, 'dist', 'core', 'MessagingToneGate.js')).href
 );
-
-/** The gate's verdict as the model gave it, read from the row's served response head. */
-function verdictFromRow(row) {
-  let ctx;
-  try {
-    ctx = typeof row.contextRedacted === 'string' ? JSON.parse(row.contextRedacted) : row.contextRedacted;
-  } catch {
-    return { verdict: 'unreadable' };
-  }
-  const head = ctx && typeof ctx.rawResponseHead === 'string' ? ctx.rawResponseHead : '';
-  const m = head.match(/"pass"\s*:\s*(true|false)/);
-  if (!m) return { verdict: 'unreadable' };
-  const rule = head.match(/"rule"\s*:\s*"([A-Z0-9_]*)"/)?.[1] ?? '';
-  return { verdict: m[1] === 'true' ? 'PASS' : 'BLOCK', rule };
-}
 
 const counts = { rows: 0, captured: 0, replayable: 0, exact: 0, scrubbed: 0, incomplete: 0, refused: {}, verdicts: {} };
 const since = Date.now() - days * 86_400_000;

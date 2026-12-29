@@ -25,7 +25,7 @@ import { FoldRecordStore } from '../../src/monitoring/FoldCoordinator.js';
 import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { foldMarkerPath, listFoldMarkers } from '../../src/monitoring/foldMarker.js';
 import { listStagedFoldPackets } from '../../src/monitoring/foldPacket.js';
-import { readShadowFolds, summarizeShadowFolds } from '../../src/monitoring/foldShadowLog.js';
+import { foldAnswersFile, readShadowFolds, summarizeShadowFolds } from '../../src/monitoring/foldShadowLog.js';
 import { projectNativeHookEvent } from '../../src/monitoring/NativeHookEvents.js';
 import { HANDOFF_SCHEMA } from '../../src/monitoring/foldHandoff.js';
 import { finalAssistantText } from '../../src/scheduler/jobTranscriptEvidence.js';
@@ -146,7 +146,9 @@ describe('the shadow fold runner on the production trigger path', () => {
     runner.stop();
     const rows = readShadowFolds(h.stateDir);
     expect(rows.map((r) => [r.outcome, r.reason])).toEqual([['graded', null]]);
-    expect(summarizeShadowFolds(rows)).toMatchObject({ graded: 1, lostRate: 0 });
+    expect(summarizeShadowFolds(rows)).toMatchObject({ graded: 1, lostRate: 0, lostRateRaw: 0, counted: { grader: 2, folds: 1, ungraded: 0 } });
+    // What a person needs to check a grade is kept beside the log, one line for each question.
+    expect(fs.readFileSync(foldAnswersFile(h.stateDir), 'utf-8').trim().split('\n')).toHaveLength(rows[0].questions!.length);
     expect(new FoldRecordStore(h.stateDir).list(T).map((r) => [r.state, r.reason])).toEqual([['aborted', 'shadow-graded']]);
     expect(listStagedFoldPackets(h.stateDir)).toEqual([]);
     expect(listFoldMarkers(h.stateDir)).toEqual([]);

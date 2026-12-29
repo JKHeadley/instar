@@ -110,6 +110,12 @@ describe('User Intent Alignment E2E', () => {
     expect(JSON.stringify(caps.body)).toContain('/intent/requests');
   });
 
+  it('the route that has a message judged again is alive and gives nothing away', async () => {
+    const again = (h: Record<string, string>) => request(on.getApp()).post('/intent/messages/judge-again').set({ Authorization: `Bearer ${AUTH}`, ...h }).send({ conversationKey: 'telegram:42', messageId: 987 });
+    expect((await again({})).status).toBe(403);
+    expect(await again({ 'X-Instar-Request': '1' })).toMatchObject({ status: 404, body: { error: 'not-found' } });
+  });
+
   it('the off agent answers 503 on every route', async () => {
     // The runtime holder is process-wide; the off agent's routes read the same holder, so check with it cleared.
     const rt = getIntentAlignmentRuntime()!;

@@ -38,6 +38,11 @@ export function signRow(row: UnsignedDocRow, signer: MachineSigner): DocRow {
 
 export type SigVerdict = 'ok' | 'bad' | 'unknown';
 
+/** Whether a row carries this key's signature: for a finished range two machines vouch for (formerOrigin.ts). */
+export function signedWith(row: DocRow, publicKeyPem: string): boolean {
+  return verifyRowSignature(row, () => ({ status: 'ok', publicKeyPem })) === 'ok';
+}
+
 /** Verify a row's machine signature. `unknown` when the signer's key can't be looked up yet. */
 export function verifyRowSignature(row: DocRow, lookup: MachineKeyLookup): SigVerdict {
   if (row.machineSig?.machineId !== row.origin) return 'bad';

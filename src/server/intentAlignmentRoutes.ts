@@ -1,7 +1,7 @@
 /**
  * User Intent Alignment routes (docs/specs/user-intent-alignment.md §2 "Routes", §9, §10, §11).
  *
- * Read-only. Bearer auth like every route; a scoped session sees only requests from its own place, a team member
+ * Read-only, but for one route that has a filed message judged again. Bearer auth like every route; a scoped session sees only requests from its own place, a team member
  * only their own requests. Confined places' words never reach an agent-wide reader. No route lets a session set a
  * state, close a request or edit words.
  */
@@ -9,6 +9,7 @@ import { Router, type Request, type Response } from 'express';
 import type { IntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { visibleTo, isOpen, waiting, waitsLate } from '../intentAlignment/IntentLedger.js';
 import { unseal, WORDS_UNAVAILABLE } from '../intentAlignment/SealedQuotes.js';
+import type { AskWords } from '../intentAlignment/IntentIntake.js';
 import type { IntentRequest, RequestState } from '../intentAlignment/types.js';
 import { REQUEST_STATES } from '../intentAlignment/types.js';
 
@@ -65,11 +66,13 @@ function requestJson(r: IntentRequest, rt: IntentAlignmentRuntime, withWords: bo
     sources: r.sources.map((s) => {
       const rc = fold.receipts.find((x) => x.sourceKey === s.sourceKey);
       const base: Record<string, unknown> = { sourceKey: s.sourceKey, kind: s.kind, at: s.at, conversationKey: s.conversationKey, nativeId: rc?.nativeId ?? null };
+      if (rc?.attachment === 'unread') base.attachment = 'not read';
+      if (rc?.earlier) base.judgedBefore = rc.earlier.map((e) => ({ at: e.at, kinds: e.asks.map((a) => a.kind) }));
       if (withWords && rc) {
         const key = rt.keys.get(rc.sourceKey);
         const ask = rc.asks.find((a) => [r.id, ...r.aliases].includes((a.requestId ?? a.targetId) ?? ''));
-        const v = key && ask?.sealed ? unseal<{ quotes: string[]; priorityWords: string[]; timing: string | null; reason: string; proposed?: string[] }>(key, ask.sealed) : null;
-        base.words = v ? { quotes: v.quotes, priorityWords: v.priorityWords, timing: v.timing, ...(v.proposed ? { agentHadOffered: v.proposed } : {}) } : WORDS_UNAVAILABLE;
+        const v = key && ask?.sealed ? unseal<AskWords & { priorityWords: string[]; timing: string | null; reason: string }>(key, ask.sealed) : null;
+        base.words = v ? { quotes: v.quotes, priorityWords: v.priorityWords, timing: v.timing, ...(v.proposed ? { agentHadOffered: v.proposed } : {}), ...(v.understood ? { agentUnderstood: v.understood } : {}) } : WORDS_UNAVAILABLE;
       }
       return base;
     }),
@@ -148,6 +151,22 @@ export function mountIntentAlignmentRoutes(router: Router, get: () => IntentAlig
     // Not found and not visible answer the same, so nobody can probe.
     if (!x || !readerSees(reader, x)) { res.status(404).json({ error: 'not-found' }); return; }
     res.json({ request: requestJson(x, r, true), ...(canonical !== id ? { mergedInto: canonical } : {}) });
+  });
+
+  // Judge one filed message again. The verdict before stays on the record; nobody writes a state, a request or words.
+  router.post('/intent/messages/judge-again', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (req.headers['x-instar-request'] !== '1') { res.status(403).json({ error: 'missing-request-header' }); return; }
+    const r = rt(res); if (!r) return;
+    const reader = readerOf(req, res);
+    const { conversationKey, messageId } = (req.body ?? {}) as { conversationKey?: unknown; messageId?: unknown };
+    if (typeof conversationKey !== 'string' || !/^[\w.-]{1,200}$/.test(String(messageId ?? ''))) { res.status(400).json({ error: 'conversationKey and messageId required' }); return; }
+    const rc = reader.kind === 'agent-wide' ? r.store.fold().receipts.find((x) => x.conversationKey === conversationKey && x.nativeId === String(messageId) && !x.confined) : undefined;
+    const result = rc ? r.intake.judgeAgain(rc.sourceKey) : 'not-found';
+    // Not found and not visible answer the same, so nobody can probe.
+    if (result === 'not-found') { res.status(404).json({ error: 'not-found' }); return; }
+    if (result === 'queued') { res.status(202).json({ result }); return; }
+    res.status(409).json({ error: result });
   });
 
   router.get('/intent/watchlist', (req, res) => {

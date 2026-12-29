@@ -6,7 +6,7 @@
  * passes the replay sha check and the verdict head the model returned.
  */
 
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -157,6 +157,25 @@ describe('GET /judgment-provenance never serves the captured stop reason (CMT-22
     expect(assessStopGateReplayEligibility(local.contextFull, { rowTruncated: local.truncated })).toMatchObject({ eligible: true, exact: true });
     // The verdict the model gave rides on the same row, so a replay has its label.
     expect(String(local.contextFull.rawResponseHead)).toContain('"decision":"allow"');
+  });
+});
+
+describe('an answer is not shown by its first characters', () => {
+  it('neither a new row of this machine nor one from a machine with an older version shows them', async () => {
+    const { router } = makeRouter(JSON.stringify({ decision: 'allow', rule: 'U_LEGIT_COMPLETION', evidence_pointer: {}, rationale: 'the violet kettle' }));
+    await new UnjustifiedStopGate({ intelligence: router, recordReplayInput: true, selfDeferralGuardEnabled: true, clientTimeoutMs: 5_000 }).evaluate({
+      evidenceMetadata: { artifacts: [], signals: {}, sessionStartTs: 1 }, untrustedContent: { stopReason: 'done', recentTurns: [] },
+    });
+    const older = { id: 'jp-old', kind: 'decision', decisionPoint: DP_UNJUSTIFIED_STOP_GATE, contextRedacted: JSON.stringify({ size: 7, rawResponseHead: 'an older kettle' }) };
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ rows: [older, { ...older, id: 'jp-odd', contextRedacted: { rawResponseHead: 'an odd kettle' } }] }) }));
+    try {
+      const ctx = { ...ctxWith(), resolvePeerUrls: () => [{ machineId: 'peer-1', url: 'http://127.0.0.1:9099' }] } as unknown as RouteContext;
+      const res = await request(appWith(ctx)).get('/judgment-provenance?limit=50&scope=pool').set('Authorization', `Bearer ${AUTH}`);
+      const rows = res.body.rows as Array<Record<string, unknown>>;
+      expect(rows.map((r) => [r.decisionPoint, r.machineId ?? 'here'])).toEqual([[DP_UNJUSTIFIED_STOP_GATE, 'here'], [DP_UNJUSTIFIED_STOP_GATE, 'peer-1'], [DP_UNJUSTIFIED_STOP_GATE, 'peer-1']]);
+      expect(rows.slice(1).map((r) => r.contextRedacted)).toEqual(['{"size":7}', undefined]);
+      expect(JSON.stringify(res.body)).not.toContain('kettle');
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 

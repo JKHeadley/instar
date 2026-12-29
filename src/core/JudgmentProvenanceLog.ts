@@ -62,6 +62,19 @@ const REDACTED_CONTEXT_CLAMP = 2_000;
  */
 export const CONTENT_FULL_KEY = '_contentFull';
 
+/** The first characters of a model's answer. Kept in `contextFull` for local grading; no served copy carries them. */
+const ANSWER_HEAD_KEY = 'rawResponseHead';
+const SERVED_ANSWER_HEAD = /(,)?"rawResponseHead":"(?:[^"\\]|\\.)*(?:"|\\?$)(,)?/g;
+
+/**
+ * Takes the answer's head out of the served context of an older row or an older machine, also where the text was cut
+ * inside it. A context that is no text cannot be cleaned, so it is left out.
+ */
+export function dropAnswerHead(row: { contextRedacted?: unknown }): void {
+  if (typeof row.contextRedacted !== 'string') { delete row.contextRedacted; return; }
+  row.contextRedacted = row.contextRedacted.replace(SERVED_ANSWER_HEAD, (_match, before?: string, after?: string) => (before && after ? ',' : ''));
+}
+
 /** Flush the append buffer at this many rows or this many ms, whichever first. */
 const FLUSH_MAX_ROWS = 50;
 const FLUSH_INTERVAL_MS = 1_000;
@@ -559,7 +572,7 @@ export class JudgmentProvenanceLog {
         // content puts it there and nowhere else. Non-content metadata ABOUT that content
         // (redaction kinds, truncation flags) stays in the visible envelope, because those
         // are exactly the fields a reader needs in order to trust the row.
-        const { [CONTENT_FULL_KEY]: _contentFull, ...redactable } = context;
+        const { [CONTENT_FULL_KEY]: _contentFull, [ANSWER_HEAD_KEY]: _answerHead, ...redactable } = context;
         return JSON.stringify(scrub(redactable)).slice(0, REDACTED_CONTEXT_CLAMP);
       } catch {
         return '[unserializable-context]';
@@ -657,7 +670,7 @@ export class JudgmentProvenanceLog {
         const cleaned = copy.value;
         // Served projection: the cleaned context minus the private key, scrubbed over inert containers.
         const redactable = newInertObject();
-        for (const k of Object.keys(cleaned)) if (k !== CONTENT_FULL_KEY) defineInert(redactable, k, cleaned[k]);
+        for (const k of Object.keys(cleaned)) if (k !== CONTENT_FULL_KEY && k !== ANSWER_HEAD_KEY) defineInert(redactable, k, cleaned[k]);
         try {
           contextRedacted = JSON.stringify(inertScrub(redactable)).slice(0, REDACTED_CONTEXT_CLAMP);
         } catch {
@@ -938,6 +951,8 @@ export class JudgmentProvenanceLog {
           const row = JSON.parse(line) as ProvenanceRow;
           if (sinceMs && Date.parse(row.ts) < sinceMs) continue;
           const { contextFull: _full, ...redacted } = row;
+          // Rows written before the head left the served copy are cleaned here; the file stays as it is.
+          dropAnswerHead(redacted);
           out.push(redacted);
         } catch {
           /* @silent-fallback-ok: a torn/corrupt row is skipped — the read surface is observability. */

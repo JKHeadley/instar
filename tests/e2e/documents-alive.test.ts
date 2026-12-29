@@ -18,7 +18,12 @@ import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
-import type { InstarConfig } from '../../src/core/types.js';
+import type { InstarConfig, MachineIdentity } from '../../src/core/types.js';
+import { identityKeyLookup, loadMachineSigner, machineStandingIn } from '../../src/core/AppRecordSignatures.js';
+import { DocumentStore } from '../../src/documents/store.js';
+import { DocumentService, type Caller } from '../../src/documents/service.js';
+import type { TeamView } from '../../src/documents/access.js';
+import { applySyncPage, buildSyncPage } from '../../src/documents/sync.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PrivateViewer } from '../../src/publishing/PrivateViewer.js';
 import { MemoryPrivacy } from '../../src/users/MemoryPrivacy.js';
@@ -103,6 +108,39 @@ describe('Instar Documents — feature is alive', () => {
     const graph = await request(app).get(`/docs/graph?from=doc:${id}`).set(auth());
     expect(graph.status).toBe(200);
     expect(graph.body.edges).toContainEqual({ from: `doc:${id}`, to: 'telegram:7', kind: 'primary' });
+  });
+
+  it('a computer that joined later shows the documents of a former identity once two listed machines vouch for them', async () => {
+    const { app, stateDir, server } = await boot({ developmentAgent: true });
+    const here = new MachineIdentityManager(stateDir);
+    const other = async (name: string, knows: MachineIdentity[] = []) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-e2e-other-')); dirs.push(dir);
+      const m = new MachineIdentityManager(dir);
+      const identity = await m.generateIdentity({ name });
+      for (const k of knows) m.storeRemoteIdentity(k);
+      m.registerMachine(identity);
+      const machines = { agent: 'documents-e2e', standing: machineStandingIn(dir) };
+      return { identity, store: new DocumentStore(dir, { signer: loadMachineSigner(dir), keyLookup: identityKeyLookup(dir), standing: () => 'ok', machines }) };
+    };
+    const page = (s: DocumentStore) => JSON.parse(JSON.stringify(buildSyncPage(s, {})));
+    const former = await other('before the move');
+    const team: TeamView = { personMay: () => false, ownerOnly: () => true, sessionInPlace: () => false, teamRefusal: () => null, sendReachesOwner: () => false };
+    const caller: Caller = { principal: { kind: 'bearer' }, actor: { type: 'agent', placeKey: 'owner-reach' }, access: {}, reader: { kind: 'owner' } };
+    const { id } = new DocumentService(former.store, team).create(caller, { title: 'Orchard', markdown: '# Orchard\n\nTwelve trees.\n', primary: 'telegram:7' });
+    const mine = (server as unknown as { openDocuments(d: string): { store: DocumentStore } }).openDocuments(stateDir).store;
+    const read = () => request(app).get(`/docs/${id}/data`).set(auth());
+    const waiting = async () => (await request(app).get('/docs/health').set(auth())).body.pending as number;
+    for (const name of ['first', 'second']) {
+      const witness = await other(name, [former.identity]);
+      await applySyncPage(witness.store, page(former.store));
+      here.storeRemoteIdentity(witness.identity);
+      here.registerMachine(witness.identity);
+      expect((await read()).status).toBe(404);
+      await applySyncPage(mine, page(witness.store));
+      if (name === 'first') expect(await waiting()).toBeGreaterThan(0);
+    }
+    expect((await read()).body.markdown).toBe('# Orchard\n\nTwelve trees.\n');
+    expect(await waiting()).toBe(0);
   });
 
   it('a document made from the owner\'s own topic lives in that topic, so a decision asked on it is answered there (CMT-2751)', async () => {

@@ -40,11 +40,11 @@ import type { TopicIntentFile } from '../core/TopicIntent.js';
 import { parseHandoff, verifyHandoff, buildHandoffRequest, type ContextMessage, type IndexMessage, type Handoff } from './foldHandoff.js';
 import { buildFoldPacket, verifyFoldPacket, stageFoldPacket, type TailItem } from './foldPacket.js';
 import { selectProbeMaterial, generateProbeQuestions, type ProbeItems, type FoldedSpan, type ProbeQuestion } from './foldProbe.js';
-import { gradeAnswer, itemPresent, rollUp, type GradeResult } from './foldGrade.js';
+import { gradeAnswer, gradeBasis, joinReferences, rollUp, GRADER_VERSION, type GradeResult } from './foldGrade.js';
 import { runShadowAnswerer, type AnswererDeps } from './foldShadowAnswerer.js';
 import { auditHandoff, checkSignals, nextAuditStep, droppedDecisions, AUDIT_KIND_QUESTIONS, type AuditKind, type ArtifactSignal, type LedgerDecision } from './foldAudit.js';
 import { cleanStop, brakeOnStop, recordAsk, recordBackoff, type CleanStopEvidence, type Tri } from './foldCleanStop.js';
-import { appendShadowFold, readShadowFolds, type ShadowFoldRow } from './foldShadowLog.js';
+import { appendFoldAnswers, appendShadowFold, readShadowFolds, type FoldAnswerInput, type ShadowFoldRow } from './foldShadowLog.js';
 import { writeFoldMarker, removeFoldMarkerFor } from './foldMarker.js';
 import type { BenefitEstimate } from './foldBenefit.js';
 
@@ -331,18 +331,32 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     const protectedSource = (q: ProbeQuestion) => q.source === 'ledger' || (q.source === 'still-needed' && v.items[Number(q.sourceRef)]?.origin === 'user');
     const grades: GradeResult[] = [];
     const questionRows: NonNullable<Row['questions']> = [];
+    const answerRows: FoldAnswerInput[] = [];
+    const servedBy = new Set<string>();
+    const t3 = d.now();
     for (const q of qs) {
       const a = ans.answers.find((x) => x.questionId === q.id) ?? { questionId: q.id, answer: '', lookups: [] };
       calls.FoldProbe++;
       const itemBytes = q.source === 'still-needed' ? v.items[Number(q.sourceRef)]?.text ?? null : null;
-      const g = await gradeAnswer({ intelligence: d.intelligence }, { question: q, answer: a, reference: refTexts(q).join('\n'), packetText: packet.text, itemBytes, protectedClass: protectedSource(q) });
+      const item = itemText(q);
+      const reference = joinReferences(refTexts(q));
+      const g = await gradeAnswer({ intelligence: d.intelligence, onServedModel: (m) => servedBy.add(m) }, { question: q, answer: a, reference, item, packetText: packet.text, itemBytes, protectedClass: protectedSource(q) });
+      // No login fit to grade: an outage, which says nothing about the answers. The run ends as the question
+      // writer's does; the grades it already had stay in the row, so no loss goes with it unseen.
+      // A timeout or an unreadable reply never ends here: hard questions could cause those.
+      if (g.modelGrade === 'no-judge') return end('aborted', 'no-judge', { packet: packetRow, handoff: handoffRow, probe: probeRow, questions: questionRows });
       grades.push(g);
-      const present = [itemText(q), ...refTexts(q)].some((t) => t !== '' && itemPresent(packet.text, t, ''));
-      questionRows.push({ type: q.type, grade: g.final, present, lookup: a.lookups.length > 0 });
+      const basis = gradeBasis({ reference, item, operatorItem: protectedSource(q) });
+      questionRows.push({ type: q.type, grade: g.final, basis, lookup: a.lookups.length > 0 });
+      answerRows.push({ at: d.now(), topicKey: s.topicKey, foldId, questionId: q.id, type: q.type, source: q.source, basis, question: q.question, item, references: refTexts(q), expected: q.expected, answer: a.answer, lookups: a.lookups, modelGrade: g.modelGrade, rules: g.rules, grade: g.final, expectedMore: g.expectedMore === true, reason: g.reason });
     }
+    durations.grade = d.now() - t3;
+    // The evidence a person needs to check a grade. Without it the run still counts, but the gap is reported.
+    guard('answers', () => { appendFoldAnswers(d.stateDir, answerRows, (t) => inputs.store.scrubSummaryText(t)); });
     const verdict = rollUp(grades);
     return end('graded', 'shadow-graded', {
       packet: packetRow, handoff: handoffRow, probe: probeRow, audits, questions: questionRows,
+      grader: GRADER_VERSION, gradedBy: servedBy.size === 1 ? [...servedBy][0] : servedBy.size > 1 ? 'more-than-one' : 'unknown',
       grades: { retained: verdict.counts.retained, retrievable: verdict.counts.retrievable, lost: verdict.counts.lost, ungraded: verdict.counts.ungraded, lostRate: verdict.lostRate, wouldBe: verdict.outcome, protectedLost: grades.some((g) => g.final === 'lost' && g.protectedClass) },
     });
   } catch (e) {

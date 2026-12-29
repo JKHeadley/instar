@@ -121,7 +121,7 @@ describe('foldSuppression and shadow-probing', () => {
 describe('the shadow-fold log', () => {
   const row = (outcome: 'graded' | 'skipped' | 'declined' | 'aborted', over: Record<string, unknown> = {}) => ({
     at: 1, topicKey: T, foldId: 'f', engine: 'claude-code', outcome, reason: outcome === 'graded' ? null : 'not-sampled',
-    ...(outcome === 'graded' ? { grades: { retained: 8, retrievable: 1, lost: 1, ungraded: 0, lostRate: 0.1, wouldBe: 'correct-and-reprobe', protectedLost: false }, durations: { handoff: 1000, probe: 2000 } } : {}),
+    ...(outcome === 'graded' ? { grader: 2, grades: { retained: 8, retrievable: 1, lost: 1, ungraded: 0, lostRate: 0.1, wouldBe: 'correct-and-reprobe', protectedLost: false }, durations: { handoff: 1000, probe: 2000 } } : {}),
     ...over,
   });
 
@@ -135,6 +135,55 @@ describe('the shadow-fold log', () => {
     expect(s).toMatchObject({ graded: 4, exit: { needed: PHASE2_EXIT_FOLDS, reached: false }, wouldRollBack: 1, protectedLost: 1, reasons: { 'not-sampled': 1, 'no-judge': 1 }, byEngine: { 'claude-code': 4 } });
     expect(s.lostRate).toBeCloseTo(5 / 32, 4);
     expect(fs.statSync(path.join(dir, 'state', 'context-layers', '_fold-shadow', 'folds.jsonl')).mode & 0o777).toBe(0o600);
+  });
+
+  it('rates only the folds graded the present way, and those with original words apart', () => {
+    const dir = stateDir();
+    const q = (grade: string, basis: string) => ({ type: 'constraint', grade, basis, lookup: false });
+    const g = (retained: number, lost: number, ungraded = 0, over = {}) => ({ grades: { retained, retrievable: 0, lost, ungraded, lostRate: null, wouldBe: lost ? 'rollback' : 'pass', protectedLost: lost > 0 }, ...over });
+    appendShadowFold(dir, row('graded', g(0, 10, 0, { grader: undefined }))); // the first way of grading
+    appendShadowFold(dir, row('graded', g(0, 10, 0, { grader: 1 })));
+    expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ graded: 2, counted: { grader: 2, folds: 0, answers: 0, ungraded: 0 }, lostRate: null, lostRateRaw: null, wouldRollBack: 0, protectedLost: 0 });
+    appendShadowFold(dir, row('graded', g(3, 1, 0, { questions: [q('retained', 'raw'), q('lost', 'raw'), q('retained', 'note'), q('retained', 'expected')] })));
+    expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ graded: 3, counted: { folds: 1, answers: 4, ungraded: 0 }, lostRate: 0.25, lostRateRaw: 0.5, wouldRollBack: 1, protectedLost: 1 });
+  });
+
+  it('a rate never pools two grading models: only the runs of the newest one count', () => {
+    const dir = stateDir();
+    const by = (gradedBy: string, retained: number, lost: number) => row('graded', { gradedBy, grades: { retained, retrievable: 0, lost, ungraded: 0, lostRate: null, wouldBe: 'pass', protectedLost: false } });
+    appendShadowFold(dir, by('claude-opus-5-6', 0, 10));
+    appendShadowFold(dir, by('claude-opus-6', 9, 1));
+    expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ graded: 2, lostRate: 0.1, counted: { gradedBy: 'claude-opus-6', folds: 1, answers: 10 } });
+  });
+
+  it('a run that names no single model keeps its losses in the rate', () => {
+    const dir = stateDir();
+    const by = (gradedBy: string, retained: number, lost: number) => row('graded', { gradedBy, grades: { retained, retrievable: 0, lost, ungraded: 0, lostRate: null, wouldBe: 'pass', protectedLost: false } });
+    appendShadowFold(dir, by('claude-opus-5-6', 10, 0));
+    appendShadowFold(dir, by('more-than-one', 4, 6));
+    appendShadowFold(dir, by('claude-opus-5-6', 10, 0));
+    expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ lostRate: 0.2, counted: { gradedBy: 'claude-opus-5-6', folds: 3, answers: 30 } });
+  });
+
+  it('the rate over original words has its own bound on answers without a grade', () => {
+    const dir = stateDir();
+    const q = (n: number, grade: string, basis: string) => Array.from({ length: n }, () => ({ type: 'detail', grade, basis, lookup: false }));
+    appendShadowFold(dir, row('graded', { grades: { retained: 95, retrievable: 0, lost: 0, ungraded: 5, lostRate: 0, wouldBe: 'incomplete', protectedLost: false }, questions: [...q(5, 'ungraded', 'raw'), ...q(5, 'retained', 'raw'), ...q(90, 'retained', 'note')] }));
+    expect(summarizeShadowFolds(readShadowFolds(dir))).toMatchObject({ lostRate: 0, lostRateRaw: null });
+  });
+
+  it('the median time is the whole run, not the run plus its own steps', () => {
+    const dir = stateDir();
+    appendShadowFold(dir, row('graded', { durations: { handoff: 1000, probe: 2000, grade: 500, total: 4000 } }));
+    expect(summarizeShadowFolds(readShadowFolds(dir)).medianDurationMs).toBe(4000);
+  });
+
+  it('gives no rate when more than 5 % of the answers have no grade', () => {
+    const grades = (ungraded: number) => ({ grades: { retained: 20 - ungraded, retrievable: 0, lost: 0, ungraded, lostRate: 0, wouldBe: 'incomplete', protectedLost: false } });
+    const at = stateDir(); appendShadowFold(at, row('graded', grades(1)));
+    expect(summarizeShadowFolds(readShadowFolds(at)).lostRate).toBe(0);
+    const over = stateDir(); appendShadowFold(over, row('graded', grades(2)));
+    expect(summarizeShadowFolds(readShadowFolds(over))).toMatchObject({ lostRate: null, counted: { answers: 20, ungraded: 2 } });
   });
 
   it('writes codes only: detail text after a reason, and non-code list entries, never reach the log', () => {

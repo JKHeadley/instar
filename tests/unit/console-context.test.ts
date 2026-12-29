@@ -374,6 +374,11 @@ describe('practice folds, every branch', () => {
     const r = practiceLines(ok({ ...PRACTICE, lostRate: 0.2, protectedLost: 2 }));
     expect(r.lines.filter((l: any) => l.tone === 'attn').map((l: any) => l.text)).toEqual(['In those, 20% of the quiz answers would have been lost. 1 run would have been undone.', '2 runs would have lost your own words or a decision.']);
   });
+  it('says how many runs the share is read from when older ones were graded another way', () => {
+    const line = (folds: number) => practiceLines(ok({ ...PRACTICE, lostRate: 0.2, wouldRollBack: 0, counted: { grader: 2, folds, answers: 15, ungraded: 0 } })).lines[1].text;
+    expect(line(1)).toBe('In the 1 run graded the present way, 20% of the quiz answers would have been lost.');
+    expect(line(3)).toBe('In those, 20% of the quiz answers would have been lost.');
+  });
   it('the exit reached reads ok; no record yet reads 0 of 40', () => {
     expect(practiceLines(ok({ ...PRACTICE, graded: 41, exit: { needed: 40, reached: true } })).lines[0]).toEqual({ tone: 'ok', text: '41 practice runs graded of the 40 needed before anything goes further.' });
     expect(practiceLines(ok({ graded: 0, exit: { needed: 40, reached: false }, lostRate: null, reasons: {} })).lines[0].text).toBe('0 practice runs graded of the 40 needed before anything goes further.');
