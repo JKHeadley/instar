@@ -16038,7 +16038,7 @@ By default this is HOUSEKEEPING — the user never sees it. Every transition (de
 - The server log (\`logs/server.log\`) as \`[sentinel:KIND] sentinel/sessionName — detail\` lines.
 - A structured audit trail at \`logs/sentinel-events.jsonl\` (one JSON entry per transition).
 
-Telegram delivery of escalations is OFF by default. When a genuinely-stuck session truly fails recovery and the user should know, set \`monitoring.sentinelTelegramEscalation: true\` in \`.instar/config.json\` — then escalations are COALESCED into ONE consolidated message and posted to the existing system (lifeline) topic. They are never per-event new topics. This default-off + single-topic design is the post-2026-05-22 fix for the topic-spam flood.
+A lost connection that could not be restored is told once in that session's own conversation. Other Telegram delivery of escalations is OFF by default. When a genuinely-stuck session truly fails recovery and the user should know, set \`monitoring.sentinelTelegramEscalation: true\` in \`.instar/config.json\` — then escalations are COALESCED into ONE consolidated message and posted to the existing system (lifeline) topic. They are never per-event new topics. This default-off + single-topic design is the post-2026-05-22 fix for the topic-spam flood.
 
 If a user asks "are my sentinels alerting?" or "why isn't the watchdog notifying me?" — read \`logs/sentinel-events.jsonl\` for the full audit trail and explain that Telegram is opt-in via the flag above. Spec: \`docs/specs/silently-stopped-trio.md\`.
 `;
@@ -16046,7 +16046,12 @@ If a user asks "are my sentinels alerting?" or "why isn't the watchdog notifying
       patched = true;
       result.upgraded.push('CLAUDE.md: added Sentinel Notifications section');
     } else {
-      result.skipped.push('CLAUDE.md: Sentinel Notifications section already present');
+      const before = '\nTelegram delivery of escalations is OFF by default. When a genuinely-stuck';
+      if (content.includes(before)) {
+        content = content.replace(before, "\nA lost connection that could not be restored is told once in that session's own conversation. Other Telegram delivery of escalations is OFF by default. When a genuinely-stuck");
+        patched = true;
+        result.upgraded.push('CLAUDE.md: Sentinel Notifications names the notice in the own conversation');
+      } else result.skipped.push('CLAUDE.md: Sentinel Notifications section already present');
     }
 
     // Honest turn-receipts — the standby (🔭) system now classifies a
