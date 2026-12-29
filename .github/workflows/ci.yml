@@ -57,6 +57,12 @@ concurrency:
   # the evidence a merge was sound. Only branch/PR runs supersede.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Git gives up on a download that stays under 1 MB a second for a minute, in every job, and checkout tries again
+# (up to three times). Without it checkouts hung until their job was ended, on 26, 27 and 28 December 2026.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+
 # EVERY JOB DECLARES timeout-minutes (ACT-059). Without one a job inherits
 # GitHub's 6-hour default, and on 2026-10-08 a hung unit shard held PR 2141
 # BLOCKED for 6h00m while every other check was green. Limits are about twice
@@ -259,8 +265,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-        # A download that hangs is ended and tried again, as in the jobs below. The guard this job
-        # runs expects exactly these two values. It hung for 15 minutes on 27 December 2026.
+        # The same two values as for the whole file: the guard this job runs expects them exactly here.
         env:
           GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
           GIT_HTTP_LOW_SPEED_TIME: '60'
@@ -451,11 +456,6 @@ jobs:
         # set this for the same reason.
         with:
           fetch-depth: 0
-        # A download that hangs is ended after a minute under 1 MB a second, and checkout tries
-        # again (up to three times). Two hung for half an hour on 26 December 2026.
-        env:
-          GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
-          GIT_HTTP_LOW_SPEED_TIME: '60'
       - uses: actions/setup-node@v4
         with:
           node-version: 20
