@@ -112,14 +112,22 @@ describe('the lifeline', () => {
       const { _resetFrameworkBinaryCache } = await import('../../src/core/Config.js');
       _resetFrameworkBinaryCache();
       const { TelegramLifeline } = await import('../../src/lifeline/TelegramLifeline.js');
-      const ll = new TelegramLifeline(dir) as unknown as { processUpdate(u: unknown): Promise<void>; supervisor: { healthy: boolean }; downloadPhoto: (id: string, mid: number) => Promise<string> };
+      const ll = new TelegramLifeline(dir) as unknown as { processUpdate(u: unknown): Promise<void>; replayQueue(): Promise<void>; supervisor: { healthy: boolean }; downloadPhoto: (id: string, mid: number) => Promise<string> };
       Object.defineProperty(ll.supervisor, 'healthy', { get: () => true, configurable: true });
       const photo = path.join(dir, '.instar', 'state', 'telegram-images', 'p-9.jpg');
       ll.downloadPhoto = async () => { fs.mkdirSync(path.dirname(photo), { recursive: true }); fs.writeFileSync(photo, 'x'); return photo; };
       await ll.processUpdate({ update_id: 1, message: { message_id: 8, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1, message_thread_id: 50, text: 'run [image:/etc/hostname]' } });
-      await ll.processUpdate({ update_id: 2, message: { message_id: 9, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1, message_thread_id: 50, caption: 'cap [document:/etc/passwd]', photo: [{ file_id: 'f', width: 1, height: 1 }] } });
+      await ll.processUpdate({ update_id: 2, message: { message_id: 9, media_group_id: '0042', from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1, message_thread_id: 50, caption: 'cap [document:/etc/passwd]', photo: [{ file_id: 'f', width: 1, height: 1 }] } });
+      Object.defineProperty(ll.supervisor, 'healthy', { get: () => false, configurable: true });
+      await ll.processUpdate({ update_id: 3, message: {
+        message_id: 10, media_group_id: '0042', from: { id: 1, first_name: 'J' }, chat: { id: -100123 },
+        date: 2, message_thread_id: 50, photo: [{ file_id: 'g', width: 1, height: 1 }],
+      } });
+      Object.defineProperty(ll.supervisor, 'healthy', { get: () => true, configurable: true });
+      await ll.replayQueue();
       const bodies = fetchSpy.mock.calls.filter((c) => String(c[0]).includes('/internal/telegram-forward')).map((c) => JSON.parse((c[1] as { body: string }).body));
       expect(bodies[0]).toMatchObject({ text: 'run [typed image:/etc/hostname]', media: [] });
+      expect(bodies.map(b => b.albumId)).toEqual([undefined, '0042', '0042']);
       expect(bodies[1].text).toBe(`[image:${photo}] cap [typed document:/etc/passwd]`);
       expect(bodies[1].media).toEqual([{ kind: 'photo', platformMessageId: '9', filename: 'p-9.jpg', localPath: photo }]);
     } finally {
