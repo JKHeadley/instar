@@ -624,7 +624,7 @@ export const GUARD_MANIFEST: readonly GuardManifestEntry[] = [
     process: 'server',
     expectRuntime: true,
     component: 'SingleMachineFailoverGapDetector',
-    description: 'Single-machine failover-gap detector: raises ONE deduped HIGH attention item when this agent is single-machine (no online mesh peer) WHILE it has active autonomous runs — the "no failover target for active autonomous work" gap. Rides the 30s peerPresenceTick; signal-only, MUTATES NOTHING.',
+    description: 'Failover-gap detector: on the leading machine, raises ONE deduped HIGH attention item when for fifteen minutes no other machine may lead and can answer, and closes it when one is ready. Rides the 30s peerPresenceTick; signal-only, MUTATES NOTHING.',
   },
   {
     // `enabled` is deliberately OMITTED from ConfigDefaults — the runtime resolves

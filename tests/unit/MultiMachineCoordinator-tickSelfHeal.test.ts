@@ -52,7 +52,7 @@ function seedIdentity(stateDir: string, machineId: string) {
   return identity;
 }
 
-function makeCoord(dir: string, leaseSelfHeal: Record<string, unknown>, clock = { now: 2_000 }, observed: LeaseTransport['observed'] = () => ({ lease: null, lastNonceByHolder: {} })) {
+function makeCoord(dir: string, leaseSelfHeal: Record<string, unknown>, clock = { now: 2_000 }, observed: LeaseTransport['observed'] = () => ({ lease: null, lastNonceByHolder: {} }), more: Record<string, unknown> = {}) {
   const machineId = `m_${crypto.randomBytes(8).toString('hex')}`;
   const identity = seedIdentity(dir, machineId);
   const mgr = new MachineIdentityManager(dir);
@@ -69,6 +69,7 @@ function makeCoord(dir: string, leaseSelfHeal: Record<string, unknown>, clock = 
     tunnel,
     presumedDeadHolders: () => new Set(),
     now: () => clock.now,
+    ...more,
   });
   const state = new StateManager(dir);
   const coord = new MultiMachineCoordinator(state, {
@@ -243,6 +244,62 @@ describe('MultiMachineCoordinator F1 — tick self-heal', () => {
       c.leaseCoordinator.isHolderHealthy = () => false; // preferred down ⇒ no stranding
       expect(c.shouldDeferToPreferred()).toBe(false);
       coord.stop();
+    });
+  });
+
+  describe('a machine that cannot answer, through the ticks', () => {
+    const START = Date.parse('2026-01-01T00:00:00Z');
+    const studio = new FencedLease(crypt('m_studio'), { leaseTtlMs: TTL, failoverThresholdMs: 15 * 60_000 });
+    const build = async (more: Record<string, unknown> = {}) => {
+      const mod = await import('../../src/core/readierFirst.js').catch(() => null) as any; // absent before this change: nothing holds back
+      const clock = { now: START };
+      const seen = { lease: studio.signLease(4, new Date(START - 5 * TTL).toISOString(), new Date(START - TTL).toISOString(), 5) };
+      const readierFirst = mod && new mod.ReadierFirst({
+        lacks: () => ['owner'], others: () => [{ machineId: 'C', name: 'Gamma', ready: 'yes', reasons: [] }], ordinaryWaitMs: () => TTL, log: () => {},
+      }, () => clock.now);
+      const coord = makeCoord(dir, { preferredAwakeMachineId: 'm_studio' }, clock,
+        () => ({ lease: seen.lease, lastNonceByHolder: { m_studio: seen.lease.nonce } }), { monotonicNow: () => clock.now, readierFirst, ...more });
+      const c = coord as any;
+      const settle = async () => { while (c.leaseTicking) await new Promise((r) => setImmediate(r)); };
+      const tick = async (): Promise<boolean> => { await settle(); await c.tickLease(); return c.leaseCoordinator.holdsLease(); };
+      const leads = (epoch: number, nonce: number) => { seen.lease = studio.signLease(epoch, new Date(clock.now).toISOString(), new Date(clock.now + TTL).toISOString(), nonce); };
+      return { coord, clock, tick, leads };
+    };
+
+    for (const [how, epoch] of [['claims anew', 5], ['only renews', 4]] as const) {
+      it(`waits again in the next gap when the preferred machine ${how} in between, and the limit still ends each wait`, async () => {
+        const w = await build();
+        try {
+          expect(await w.tick()).toBe(false);
+          w.clock.now += TTL;
+          w.leads(epoch, 9);
+          expect(await w.tick()).toBe(false); // defers to the preferred machine, no claim is asked for
+          w.clock.now += 4 * TTL;             // the second gap, long after the first wait would have ended
+          expect(await w.tick()).toBe(false);
+          w.clock.now += TTL;
+          expect(await w.tick()).toBe(false);
+          w.clock.now += TTL;
+          expect(await w.tick()).toBe(true);
+        } finally { w.coord.stop(); }
+      });
+    }
+
+    it('does not report that it may lead while one of the live rules refuses it', async () => {
+      const rule = { eligible: true, held: false };
+      const w = await build({ isLeaseEligible: () => rule.eligible, acquireHeldBack: () => rule.held });
+      const c = w.coord as any;
+      try {
+        expect(c.mayTakeLead).toBe(true);
+        rule.eligible = false;
+        expect(c.mayTakeLead).toBe(false);
+        rule.eligible = true; rule.held = true;
+        expect(c.mayTakeLead).toBe(false);
+        rule.held = false;
+        c.setLeaseHold(() => true);
+        expect(c.mayTakeLead).toBe(false);
+        c.setLeaseHold(() => false);
+        expect(c.mayTakeLead).toBe(true);
+      } finally { w.coord.stop(); }
     });
   });
 

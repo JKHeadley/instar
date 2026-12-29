@@ -49,7 +49,7 @@ function noRemoteStore(self: string, opts: { final: boolean; registry?: MachineR
   return { store, box };
 }
 
-function rig(opts: { heldBack?: () => boolean; self?: string; final?: boolean; solo?: boolean; named?: boolean; preferred?: boolean; gone?: boolean; noPeers?: boolean }) {
+function rig(opts: { readierFirst?: (mono: () => number) => any; heldBack?: () => boolean; self?: string; final?: boolean; solo?: boolean; named?: boolean; preferred?: boolean; gone?: boolean; noPeers?: boolean }) {
   const self = opts.self ?? 'B';
   const clock = { mono: 1_000, wall: 1_000_000 };
   const { store, box } = noRemoteStore(self, { final: opts.final ?? true });
@@ -68,6 +68,7 @@ function rig(opts: { heldBack?: () => boolean; self?: string; final?: boolean; s
     survivorMayHold: () => !(opts.named ?? false) && !(opts.noPeers ?? false),
     allPeersPresumedGone: () => opts.gone ?? false,
     acquireHeldBack: () => opts.heldBack?.() ?? false,
+    readierFirst: opts.readierFirst?.(() => clock.mono),
   });
   const advance = (ms: number) => { clock.mono += ms; clock.wall += ms; };
   return { lc, store, box, tunnel, suspends, advance };
@@ -263,5 +264,83 @@ describe('a joined machine with no proved link', () => {
     proved = true;
     expect(await r.lc.acquireIfEligible()).toBe(true);
     expect(r.lc.holdsLease()).toBe(true);
+  });
+});
+
+describe('a machine that cannot answer lets a ready one lead first', () => {
+  const ready = { machineId: 'A', name: 'Beta', ready: 'yes', reasons: [] };
+  const setup = async (lacks: string[], others: object[]) => {
+    const mod = await import('../../src/core/readierFirst.js').catch(() => null) as any; // absent before this change: nothing holds back
+    const said: string[] = [];
+    const r = rig({ readierFirst: (mono) => mod && new mod.ReadierFirst({ lacks: () => lacks, others: () => others, ordinaryWaitMs: () => TTL, log: (l: string) => said.push(l) }, mono) });
+    r.box.reg.lease = expiredLeaseFromA(7, 1_000_000);
+    return { ...r, said };
+  };
+
+  it('without the owner record it waits at most two lease lifetimes, then leads and says what is missing', async () => {
+    const r = await setup(['owner'], [ready]);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    r.advance(2 * TTL - 1);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    r.advance(1);
+    expect(await r.lc.acquireIfEligible()).toBe(true);
+    expect(r.said).toEqual(['readier-first: lets Beta go first: owner missing here', 'readier-first: claims without owner: the ready machine did not take the lead']);
+  });
+
+  it('when the ready one takes the lead it stays behind, and a later gap starts a new wait', async () => {
+    const r = await setup(['model'], [ready]);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    const a = new FencedLease(crypt('A'), { leaseTtlMs: TTL, failoverThresholdMs: FAILOVER });
+    r.tunnel.peer = a.signLease(8, new Date(1_000_000).toISOString(), new Date(1_000_000 + TTL).toISOString(), 6);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    r.advance(3 * TTL);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    r.advance(2 * TTL);
+    expect(await r.lc.acquireIfEligible()).toBe(true);
+  });
+
+  it('a machine that leads at the same number ends the wait as well: after it, the ready one goes first again', async () => {
+    const r = await setup(['owner'], [ready]);
+    const own = new FencedLease(crypt('B'), { leaseTtlMs: TTL, failoverThresholdMs: FAILOVER });
+    r.box.reg.lease = own.signLease(7, new Date(1_000_000 - 10 * TTL).toISOString(), new Date(1_000_000 - TTL).toISOString(), 5);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    const a = new FencedLease(crypt('A'), { leaseTtlMs: TTL, failoverThresholdMs: FAILOVER });
+    const rival = a.signLease(7, new Date(1_000_000).toISOString(), new Date(1_000_000 + 3 * TTL).toISOString(), 6);
+    (r.tunnel as any).observedByPeer = () => new Map([['A', { lease: rival, observedAtMs: 1_000 }]]);
+    r.advance(TTL);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    r.advance(3 * TTL);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    r.advance(2 * TTL);
+    expect(await r.lc.acquireIfEligible()).toBe(true);
+  });
+
+  it('a holder that must be replaced and goes on renewing does not stretch the wait', async () => {
+    const r = await setup(['owner'], [ready]);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    r.advance(2 * TTL);
+    const a = new FencedLease(crypt('A'), { leaseTtlMs: TTL, failoverThresholdMs: FAILOVER });
+    r.tunnel.peer = a.signLease(7, new Date(1_000_000 - 10 * TTL).toISOString(), new Date(1_000_000 - 1).toISOString(), 99);
+    expect(await r.lc.acquireIfEligible()).toBe(true);
+  });
+
+  it('a machine that no rule lets claim says so, as the claim itself does', async () => {
+    let held = true;
+    const r = rig({ heldBack: () => held });
+    expect((r.lc as any).mayClaim).toBeTypeOf('function');
+    expect((r.lc as any).mayClaim()).toBe(false);
+    expect(await r.lc.acquireIfEligible()).toBe(false);
+    held = false;
+    expect((r.lc as any).mayClaim()).toBe(true);
+    expect(await r.lc.acquireIfEligible()).toBe(true);
+  });
+
+  it('it leads at once when no other machine is ready, or when nothing is missing', async () => {
+    const alone = await setup(['telegram', 'owner'], [{ ...ready, ready: 'unknown', reasons: ['no-report'] }]);
+    expect(await alone.lc.acquireIfEligible()).toBe(true);
+    expect(alone.said).toEqual(['readier-first: claims without telegram, owner: no other machine is ready']);
+    const complete = await setup([], [ready]);
+    expect(await complete.lc.acquireIfEligible()).toBe(true);
+    expect(complete.said).toEqual([]);
   });
 });

@@ -48,6 +48,7 @@ interface Harness {
   set: {
     holdsLease: (v: boolean) => void;
     healthy: (v: boolean) => void;
+    eligible: (v: boolean) => void;
     boundary: (v: { inFlightForwards?: boolean; queuedInbound?: number; msSinceLastIngress?: number | null }) => void;
     latchUntil: (v: number | null) => void;
     churn: (v: boolean) => void;
@@ -62,6 +63,7 @@ function makeHarness(cfg?: Partial<LeaseHandbackConfig>): Harness {
   let mono = 100_000;
   let holdsLease = true;
   let healthy = true;
+  let eligible = true;
   let boundary = { inFlightForwards: false, queuedInbound: 0, msSinceLastIngress: null as number | null };
   let latchUntil: number | null = null;
   let churn = false;
@@ -79,7 +81,7 @@ function makeHarness(cfg?: Partial<LeaseHandbackConfig>): Harness {
     preferredAwakeMachineId: () => PREFERRED,
     holdsLease: () => holdsLease,
     currentEpoch: () => 7,
-    preferredHealth: () => ({ heartbeatFresh: healthy, ropeReachable: healthy ? true : undefined, leaseEligible: true, quotaOk: true }),
+    preferredHealth: () => ({ heartbeatFresh: healthy, ropeReachable: healthy ? true : undefined, leaseEligible: eligible, quotaOk: true }),
     cleanBoundary: () => ({ ...boundary }),
     kickInboundDrain: () => drains.push(1),
     splitBrainActive: () => splitBrain,
@@ -113,6 +115,7 @@ function makeHarness(cfg?: Partial<LeaseHandbackConfig>): Harness {
     set: {
       holdsLease: (v) => (holdsLease = v),
       healthy: (v) => (healthy = v),
+      eligible: (v) => (eligible = v),
       boundary: (v) => (boundary = { ...boundary, ...v }),
       latchUntil: (v) => (latchUntil = v),
       churn: (v) => (churn = v),
@@ -463,5 +466,35 @@ describe('handbackLatch — the machine-local operator-flip marker (R-r2-5)', ()
 
   it('the consent-token TTL constant stays short (one offer round-trip plus slack)', () => {
     expect(HANDBACK_CONSENT_TTL_MS).toBeLessThanOrEqual(120_000);
+  });
+});
+
+describe('LeaseHandbackReconciler: the preferred machine that cannot answer does not get the lead back', () => {
+  const NOW = Date.parse('2026-01-01T12:00:00Z');
+  const peer = (lacks: string[], ageMs = 1_000) => ({
+    machineId: PREFERRED, online: true, seamlessnessFlags: { takeover: { mayLead: true, lacks, unsure: [] } },
+    seamlessnessFlagsReceivedAt: new Date(NOW - ageMs).toISOString(),
+  });
+  const offersFor = async (cap: any, ownLacks: any[] = []) => {
+    const { mayTakeLeadBack } = await import('../../src/core/takeoverReadiness.js') as any;
+    expect(mayTakeLeadBack).toBeTypeOf('function');
+    const h = makeHarness();
+    h.set.eligible(mayTakeLeadBack(cap, NOW, ownLacks));
+    armWindow(h);
+    await flush();
+    return h.offers.length;
+  };
+
+  it('no offer while it lacks the owner record or the Telegram key, an offer once nothing is missing', async () => {
+    expect(await offersFor(peer(['owner']))).toBe(0);
+    expect(await offersFor(peer(['telegram']))).toBe(0);
+    expect(await offersFor(peer([]))).toBe(1);
+  });
+
+  it('an older version, an old report or an owner record that nobody has changes nothing', async () => {
+    expect(await offersFor({ machineId: PREFERRED, online: true })).toBe(1);
+    expect(await offersFor(peer(['owner'], 3_600_000))).toBe(1);
+    expect(await offersFor(peer(['owner']), ['owner'])).toBe(1);
+    expect(await offersFor(undefined)).toBe(0);
   });
 });
