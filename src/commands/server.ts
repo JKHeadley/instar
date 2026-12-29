@@ -1692,7 +1692,7 @@ let _metricsMomentum: (() => import('../core/ProjectMomentumUnion.js').MomentumU
 let _projectAppCustom: import('../server/ProjectAppCustomSource.js').ProjectAppCustomSource | null = null;
 let _projectAppSandbox: import('../server/ProjectAppSandbox.js').ProjectAppSandbox | null = null;
 /** Late-bound seams the Work Board reads from parts built after it (the shared ledger) or in AgentServer (the team owner). */
-const _workBoardLate: { letters?: import('../messaging/MessageRouter.js').MessageRouter; ledgerNote: ((cardId: string, causeId: string) => void) | null; ownerPersonKey: (() => string | null) | null; displayName: ((personKey: string) => string) | null } = { ledgerNote: null, ownerPersonKey: null, displayName: null };
+const _workBoardLate: { letters?: import('../messaging/MessageRouter.js').MessageRouter; letterToSession?: (conversationKey: string, subject: string, text: string) => Promise<string | null>; ledgerNote: ((cardId: string, causeId: string) => void) | null; ownerPersonKey: (() => string | null) | null; displayName: ((personKey: string) => string) | null } = { ledgerNote: null, ownerPersonKey: null, displayName: null };
 /** The last reason a message-free start refused, per conversation (words for the create answer). */
 const _appStartRefusals = new Map<string, import('../core/appInboundDispatch.js').AppStartRefusal>();
 let _appSessionStarter: ((conversationKey: string, resolved: import('../core/appInboundDispatch.js').AppProfile, opts?: import('../core/appInboundDispatch.js').AppStartOptions) => Promise<import('../core/appInboundDispatch.js').AppProfile | null>) | null = null;
@@ -11845,6 +11845,13 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (!owner || owner === wbSelf) return { live: false };
               return { ...recordingElsewhere.look(conversationKey, owner), machine: owner };
             };
+            _workBoardLate.letterToSession = async (conversationKey, subject, text) => {
+              const to = findRecordingSession(conversationKey);
+              if (!to.session || !_workBoardLate.letters) return null;
+              const sent = await _workBoardLate.letters.send({ agent: config.projectName, session: 'instar-server', machine: wbSelf },
+                { agent: config.projectName, session: to.session, machine: to.machine ?? 'local' }, 'handoff', 'medium', subject, text);
+              return sent.phase === 'failed' ? null : sent.messageId;
+            };
             const wbRuntime = new WorkBoardRuntime({
               machineId: wbSelf,
               enabled: () => resolveDevAgentGate(liveConfig.get<boolean | undefined>('workBoard.enabled', undefined), config),
@@ -11953,13 +11960,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // the running sessions; Slack cannot be told here yet (null ⇒ treated as live: no second worker on a guess).
                 // A conversation that another paired machine owns is looked up there.
                 recordingSessionLive: (conversationKey) => findRecordingSession(conversationKey).live,
-                letterToRecordingSession: async (conversationKey, subject, text) => {
-                  const to = findRecordingSession(conversationKey);
-                  if (!to.session || !_workBoardLate.letters) return null;
-                  const sent = await _workBoardLate.letters.send({ agent: config.projectName, session: 'instar-server', machine: wbSelf },
-                    { agent: config.projectName, session: to.session, machine: to.machine ?? 'local' }, 'handoff', 'medium', subject, text);
-                  return sent.phase === 'failed' ? null : sent.messageId;
-                },
+                letterToRecordingSession: _workBoardLate.letterToSession,
                 letterState: async (messageId) => {
                   const letter = await _workBoardLate.letters?.getMessage(messageId);
                   const phase = letter?.delivery.phase;
@@ -34458,6 +34459,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 projects: () => withMetrics() ?? [],
                 milestones: (ck) => (_metricsMomentum ? foldProjectMomentum(ck, readListMomentum(_metricsMomentum).entries).nodes : []),
                 onReading: (ck) => { _projectAppsRuntime?.invalidateWork(); void _projectAppsRuntime?.ensureMetricsPin(ck); },
+                // Only the machine that leads asks, so a project on several machines hears it once.
+                tell: async (ck, subject, text) => paLease.holdsLease() && !!(await _workBoardLate.letterToSession?.(ck, subject, text)),
               });
               void _projectAppsRuntime.process();
               console.log(pc.dim('  [project-apps] runtime wired (dev-gated)'));
