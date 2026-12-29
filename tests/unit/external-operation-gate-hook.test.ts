@@ -33,7 +33,7 @@ async function runHook(toolName: string, toolInput: Record<string, unknown> = {}
     return { status: 200, json: async () => ({ action: 'block', reason: 'made-up refusal' }) };
   };
   new Function('process', 'fetch', HOOK)(standInProcess, standInFetch);
-  listeners.data(JSON.stringify({ tool_name: toolName, tool_input: toolInput }));
+  listeners.data(JSON.stringify({ session_id: 'conversation-1', tool_name: toolName, tool_input: toolInput }));
   await Promise.resolve(listeners.end()).catch(() => { /* the stand-in exit */ });
   expect(asked.length).toBeLessThanOrEqual(1);
   return { exitCode: exitCodes[0], asked: asked[0] };
@@ -72,6 +72,10 @@ describe('MCP tool classification by the gate hook', () => {
     const { exitCode, asked } = await runHook(toolName);
     expect(asked).toMatchObject({ mutability, reversibility, tool_name: toolName });
     expect(exitCode).toBe(2); // the server's refusal is carried out
+  });
+
+  it('tells the server which conversation asks', async () => {
+    expect((await runHook('mcp__codex_apps__automations__update', { jawbone_id: 'r1', is_enabled: false })).asked).toMatchObject({ nativeSessionId: 'conversation-1' });
   });
 
   it('names the service and describes the whole action in plain words', async () => {
