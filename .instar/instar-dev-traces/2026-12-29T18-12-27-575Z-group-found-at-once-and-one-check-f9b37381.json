@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-found-at-once-and-one-check",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T18:12:27.575Z",
+  "artifactPath": "upgrades/side-effects/group-found-at-once-and-one-check.md",
+  "artifactSha256": "50a17b3e8dee251b26924b0b123e03a20ee0af5d18051987a2cc7cc93f3829be",
+  "coveredFiles": [
+    "src/memory/TopicMemory.ts",
+    "tests/e2e/work-board-alive.test.ts",
+    "tests/unit/topic-memory.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One index and one test file; none of them gains authority.",
+  "eli16Path": "upgrades/side-effects/found-at-once-and-one-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-found-at-once-and-one-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ff019e4c3e3ca37055ce7ad5f11e74871679a2ea881e34a15adb1d476c7c54ad",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T18:12:27.851Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
