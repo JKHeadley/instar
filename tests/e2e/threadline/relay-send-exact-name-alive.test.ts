@@ -18,6 +18,10 @@ import { createTempProject, createMockSessionManager } from '../../helpers/setup
 import type { TempProject } from '../../helpers/setup.js';
 import type { InstarConfig } from '../../../src/core/types.js';
 import { useHermeticHome } from '../../setup/hermetic-home.js';
+import { AgentTrustManager } from '../../../src/threadline/AgentTrustManager.js';
+import { ExternalOperationGate } from '../../../src/core/ExternalOperationGate.js';
+import { generateIdentityKeyPair } from '../../../src/threadline/ThreadlineCrypto.js';
+import { computeFingerprint } from '../../../src/threadline/client/MessageEncryptor.js';
 
 // HOME → temp: the machine's registry and the agent tokens live under it.
 useHermeticHome();
@@ -32,7 +36,7 @@ describe('"name:prefix" between two running agents', () => {
   const stores: MessageStore[] = [];
   const handed = vi.fn(async () => ({ handled: true, accepted: true, delivered: true, spawned: true, threadId: 't', path: 'cold' }));
 
-  const start = async (name: string) => {
+  const start = async (name: string, more: (stateDir: string) => object = () => ({})) => {
     const project = createTempProject();
     projects.push(project);
     const dir = path.join(project.stateDir, 'messages');
@@ -57,6 +61,7 @@ describe('"name:prefix" between two running agents', () => {
       messageRouter: new MessageRouter(store, delivery, { localAgent: name, localMachine: 'test-machine', serverUrl: 'http://localhost:0' }),
       handshakeManager: new HandshakeManager(project.stateDir, name),
       threadlineRouter: { handleInboundMessage: handed } as never,
+      ...more(project.stateDir),
     } as never);
     await server.start();
     servers.push(server);
@@ -97,5 +102,32 @@ describe('"name:prefix" between two running agents', () => {
 
     expect(await send(`${RECEIVER}:${receiver.fingerprint.slice(0, 8)}`)).toMatchObject({ status: 200, body: { success: true, deliveryPath: 'local', resolvedAgent: RECEIVER } });
     await vi.waitFor(() => expect(handed).toHaveBeenCalledTimes(1));
+  });
+
+  it('a running server reads the short address of a paired agent and holds the send to that agent', async () => {
+    const paired = generateIdentityKeyPair().publicKey;
+    const fingerprint = computeFingerprint(paired);
+    const other = (fingerprint.startsWith('0') ? '1' : '0') + fingerprint.slice(1);
+    const agent = await start('short-address-sender', stateDir => {
+      const trustManager = new AgentTrustManager({ stateDir });
+      trustManager.markInviteVerified(fingerprint, {
+        peerIdentityPub: paired.toString('hex'), ownIdentityPub: generateIdentityKeyPair().publicKey.toString('hex'),
+        displayName: 'Paired Example', via: 'fixture invite',
+      });
+      return { unifiedTrust: { trustManager }, operationGate: new ExternalOperationGate({ stateDir, services: {}, readOnlyServices: [] }) };
+    });
+    const post = async (route: string, body: object) => {
+      const r = await fetch(`http://127.0.0.1:${agent.port}${route}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer short-address-sender-auth' }, body: JSON.stringify(body),
+      });
+      return { status: r.status, body: await r.json() as Record<string, unknown> };
+    };
+    const short = fingerprint.slice(0, 8);
+    expect(await post('/operations/evaluate', {
+      service: 'threadline', mutability: 'modify', reversibility: 'reversible', description: 'Threadline message',
+      tool_name: 'threadline_send', tool_input: { agentId: short, message: 'hello' },
+    })).toMatchObject({ status: 200, body: { action: 'proceed', recipientFingerprint: fingerprint } });
+    expect(await post('/threadline/relay-send', { targetAgent: `${short}:${other}`, message: 'hello' }))
+      .toMatchObject({ status: 409, body: { error: 'threadline-recipient-changed' } });
   });
 });

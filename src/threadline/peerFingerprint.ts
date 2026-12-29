@@ -42,6 +42,16 @@ export function resolvePeerFingerprint(
   return fp ? fp.toLowerCase() : null;
 }
 
+/**
+ * The agents a short address may mean: 4 or more characters from the beginning of a fingerprint, as the list of
+ * agents shows them. Exactly one makes the address usable; the caller decides what several mean.
+ */
+export function agentsAtShortAddress<T>(agents: Iterable<T>, fingerprintOf: (agent: T) => string, address: string): T[] {
+  if (!/^[0-9a-f]{4,64}$/i.test(address)) return [];
+  const prefix = address.toLowerCase();
+  return [...agents].filter(agent => fingerprintOf(agent).toLowerCase().startsWith(prefix));
+}
+
 // Directory presence can corroborate an existing verified profile for local
 // chat. It cannot create trust. Keep missing fingerprints visible for ambiguity.
 export function readLocalPeerAddresses(stateDir: string, complete = false): Array<{ name: string; fingerprint?: string }> | null {

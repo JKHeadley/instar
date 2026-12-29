@@ -296,6 +296,11 @@ export interface OrdinarySendDeps {
   profileOf(fp: string): AgentTrustProfile | null | undefined;
   threadPeer(id: string): string | null;
   resolveName(name: string): string | null;
+  /**
+   * The full fingerprint of the paired agent that a short address means. Null: it cannot be used, and no name is tried
+   * instead. Undefined: it is no short address, or it is the name of an agent the caller may see.
+   */
+  resolveShortAddress?(address: string): string | null | undefined;
   knownLocal?(fp: string): boolean;
   /** The recorded peer of the thread's latest message, when that message is this authenticated inbound; else null. */
   latestInboundPeer?(threadId: string, messageId: string): string | null;
@@ -355,7 +360,9 @@ function isPlainSend(toolName: string, input: Record<string, unknown>): boolean 
 function pairedSendVerdict(toolName: string, input: Record<string, unknown>, deps: OrdinarySendDeps): 'ordinary' | 'governed' | 'mismatch' {
   if (!isPlainSend(toolName, input)) return 'governed';
   const address = input.agentId as string;
-  const fp = /^[a-f0-9]{16,64}$/i.test(address) ? address.toLowerCase() : deps.resolveName(address);
+  const short = deps.resolveShortAddress?.(address);
+  if (short === null) return 'governed';
+  const fp = short ?? (/^[a-f0-9]{16,64}$/i.test(address) ? address.toLowerCase() : deps.resolveName(address));
   if (!fp || !STANDING_FP_RE.test(fp)) return 'governed';
   const profile = deps.profileOf(fp);
   if (!profile || profile.blockedOperations?.includes('message')
@@ -363,7 +370,8 @@ function pairedSendVerdict(toolName: string, input: Record<string, unknown>, dep
   // Relay contact is evidence for ordinary chat only. Creating a default profile
   // is insufficient. Pending, failed, inherited and paused pairings never qualify here.
   const owner = input.threadId ? deps.threadPeer(input.threadId as string) : null;
-  const contact = profile.fingerprint === fp && profile.source !== 'mutual-verified'
+  // A short address reaches proven pairings only.
+  const contact = !short && profile.fingerprint === fp && profile.source !== 'mutual-verified'
     && profile.allowedOperations?.includes('message')
     && ['verified', 'trusted', 'autonomous'].includes(profile.level)
     && profile.pairingState === undefined && profile.pairingMethod === undefined

@@ -93,6 +93,79 @@ describe('sign-in profile guard: full access, refusing only spending and presenc
       expect(result.stderr).toContain('site-human-presence-check-refused');
     }
   });
+  // A program for pictures of invented rows, one of which speaks of a purchase. Nothing here is run: the guard reads it as text.
+  const pictures = (line: string) => `import { chromium } from 'playwright';\nconst page = await (await chromium.${'launch'}()).newPage();\nawait page.setContent('<p>Seeds for the next purchase</p>');\n${line}`;
+  const INVENTED = "await page.goto('https://rows.invalid/list');";
+  const asWritten = (line: string) => ({ command: `cat > pictures.mjs <<'E'\n${pictures(line)}\nE` });
+  const asFile = (line: string, file = 'pictures.mjs') => { fs.writeFileSync(path.join(root, file), pictures(line)); return { command: `node ${file}` }; };
+  it('a program that opens only invented pages may speak of a purchase, and is recorded with its own word', () => {
+    const lines = [
+      INVENTED,
+      "const home = 'https://rows.invalid';\nawait page.goto(home, { waitUntil: 'load' });",
+      'await page.goto(`https://rows.test/list?w=${width}`);',
+      "await page.goto('https://a.rows.example:8443/'); await page.route('https://b.rows.test/**', r => r.abort());",
+      "const pw = require('/opt/tools/node_modules/playwright'); await page.goto('https://rows.invalid/');",
+      `${INVENTED} const name = state.store + window.app + config.dev;`,
+      `${INVENTED} const map = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"></svg>'; document.createElementNS('http://www.w3.org/1999/xhtml', 'p');`,
+    ];
+    for (const command of [...lines.map(asWritten), asFile(INVENTED), asFile(INVENTED.replace('await ', ''), 'bundle.cjs')]) {
+      const result = run('Bash', command);
+      expect(result.status, `${command.command}\n${result.stderr}`).toBe(0);
+    }
+    expect(auditLines().map((l) => l.decision)).toEqual(Array(9).fill('allowed:isolated-fixture'));
+  });
+  it.each([
+    ['no address', ''],
+    ['a real address beside it', `${INVENTED} await page.goto('https://garden.org/');`],
+    ['a real site named without a scheme', `${INVENTED} const next = 'garden.com';`],
+    ['a real site that ends like a property', `${INVENTED} const next = 'garden.app';`],
+    ['only a declared markup language', `await page.setContent('<svg xmlns="http://www.w3.org/2000/svg"></svg>');`],
+    ['the names of markup languages in a plain list', `${INVENTED} const names = ['http://www.w3.org/2000/svg', 'http://www.w3.org/1999/xhtml', "http://www.w3.org/1999/xlink"];`],
+    ['the name of a markup language as the place of a request', `${INVENTED} await fetch('http://www.w3.org/2000/svg');`],
+    ['another address of that site', `${INVENTED} const next = 'http://www.w3.org/2000/garden';`],
+    ['a site that exists', "await page.goto('https://example.com/');"],
+    ['this computer', `${INVENTED} await page.goto('http://localhost:4000/');`],
+    ['this computer by number', `${INVENTED} const at = '127.0.0.1';`],
+    ['a payment site', `${INVENTED} const p = 'checkout.stripe.com';`],
+    ['a file', `${INVENTED} await page.goto('file:///tmp/a.html');`],
+    ['a host that goes on after the quote', "await page.goto('https://rows.invalid' + '.garden');"],
+    ['a host that goes on in a name', 'await page.goto(`https://rows.invalid${more}`);'],
+    ['a sign-in part before the real host', "await page.goto('https://rows.invalid@garden/');"],
+    ['an address that cannot be parsed', "await page.goto('https://rows.invalid:99999/');"],
+    ['a host from a name', INVENTED + ' await page.goto(`https://${host}/`);'],
+    ['a scheme in parts', `${INVENTED} const u = 'https:' + rest;`],
+    ['an address without a scheme', `${INVENTED} const u = '//garden/pay';`],
+    ['an address from outside the text', "const home = 'https://rows.invalid'; await page.goto(process.env.PAGE);"],
+    ['an address from outside right behind an invented one', `${INVENTED} await page.goto(process.env.PAGE);`],
+    ['a name that is set twice', "let home = 'https://rows.invalid'; home = read(); await page.goto(home);"],
+    ['a decoded address', `${INVENTED} const u = atob(code);`],
+    ['own code that is not in view', "import { open } from './shop.mjs'; const u = 'https://rows.invalid/'; await open(page);"],
+    ['a running browser', "const u = 'https://rows.invalid/'; const b = await chromium.connect(at);"],
+    ['a debugging port', "const u = 'https://rows.invalid/'; const args = ['--remote-debugging-port=9222'];"],
+    ['a user data folder', "const u = 'https://rows.invalid/'; await chromium.launchPersistentContext('/tmp/empty');"],
+    ['saved sign-ins', "const u = 'https://rows.invalid/'; await b.newContext({ storageState: 'a.json' });"],
+  ])('keeps refusing the word beside %s, in a command, a script and a bundle', (_why, line) => {
+    for (const command of [asWritten(line), asFile(line), asFile(line, 'bundle.cjs')]) {
+      const result = run('Bash', command);
+      expect(result.status, command.command).toBe(2);
+      expect(result.stderr).toContain('spending-needs-owner-yes');
+    }
+    expect(auditLines().map((l) => l.decision)).toEqual(Array(3).fill('refused:spending'));
+  });
+  it('needs a registry that was read: an empty one is enough, a missing one is not', () => {
+    fs.writeFileSync(registry, JSON.stringify({ profiles: [] }));
+    expect(run('Bash', asWritten(INVENTED)).status).toBe(0);
+    fs.renameSync(registry, `${registry}.away`);
+    expect(run('Bash', asWritten(INVENTED)).status).toBe(2);
+    expect(auditLines().map((l) => l.decision)).toEqual(['allowed:isolated-fixture', 'refused:spending']);
+  });
+  it('keeps refusing invented pages with a registered profile, from a browser tool and with an unreadable registry', () => {
+    expect(run('Bash', asWritten(`${INVENTED}\nconst id = 'work-google';`)).status).toBe(2);
+    expect(run('mcp__playwright__browser_click', { element: pictures(INVENTED) }).status).toBe(2);
+    fs.writeFileSync(registry, '{');
+    expect(run('Bash', asWritten(INVENTED)).status).toBe(2);
+    expect(auditLines().map((l) => [l.registry, l.decision])).toEqual([['read', 'refused:spending'], ['read', 'refused:spending'], ['unreadable', 'refused:spending']]);
+  });
   // Both words that the guard looks for, as a search would name them.
   const WORDS = 'connectOverCDP|cf-turnstile';
   const refusedPresence = (command: string, extra: Record<string, unknown> = {}) => {
