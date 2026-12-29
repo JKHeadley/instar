@@ -1,7 +1,16 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { MomentumJudgeService, latestOutageSnapshot, checkResultsFor, type MomentumJudgeServiceDeps, type JudgeRecord } from '../../src/core/MomentumJudgeService.js';
 import { acceptanceHash, validateNodeRevision } from '../../src/core/ProjectMomentumRecords.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
+import { PROJECT_MOMENTUM_KIND_REGISTRATION, PROJECT_MOMENTUM_RECORD_KIND } from '../../src/core/ProjectMomentumRecords.js';
+import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
+import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
+import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
+import { ReplicatedPeerStreamReader } from '../../src/core/ReplicatedPeerStreamReader.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const KEY = 'telegram:150870';
 const NOW = Date.parse('2026-11-29T01:00:00Z');
@@ -46,6 +55,41 @@ describe('MomentumJudgeService', () => {
     const { svc, written } = setup({ judge: async () => 'no idea' });
     await svc.runPass();
     expect(written.find((w) => w.type === 'wait-judgment')!.body).toMatchObject({ dispositions: { n1: 'couldnt-check' }, couldNotCheck: 'unparseable-answer' });
+  });
+
+  it('counts each look once: two own unreadable looks are not three, a third from another machine is', async () => {
+    const own = `m_${'a'.repeat(32)}`, peer = `m_${'b'.repeat(32)}`;
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'momentum-own-once-'));
+    try {
+      const dir = path.join(stateDir, 'state', 'coherence-journal');
+      fs.mkdirSync(path.join(dir, 'peers'), { recursive: true });
+      const at = NOW - 3_600_000;
+      const line = (machine: string, seq: number, recordType: string, writerRole: string, body: Record<string, unknown>) => JSON.stringify({
+        seq, ts: new Date(at + seq).toISOString(), machine, kind: PROJECT_MOMENTUM_RECORD_KIND,
+        data: { recordType, writerRole, conversationKey: KEY, body, recordKey: `${recordType}:${seq}`, hlc: { physical: at + seq, logical: 0, node: machine }, op: 'put', origin: machine },
+      }) + '\n';
+      const look = (machine: string, seq: number) => line(machine, seq, 'wait-judgment', 'judge', { waitId: 'w1', waitRevision: `${at + 2}.0.${own}`, dispositions: { n1: 'couldnt-check' }, couldNotCheck: 'evidence-unreadable' });
+      fs.writeFileSync(path.join(dir, `${own}.${PROJECT_MOMENTUM_RECORD_KIND}.jsonl`),
+        line(own, 1, 'milestone-node', 'project-session', nodeBody()) + line(own, 2, 'momentum-wait', 'project-session', waitBody()) + look(own, 3) + look(own, 4));
+      const registry = new ReplicatedKindRegistry();
+      registry.register(PROJECT_MOMENTUM_KIND_REGISTRATION);
+      const journal = new CoherenceJournal({ stateDir, machineId: own });
+      const readUnion = createMomentumUnionReader({
+        journal: { flush: () => {}, readKindComplete: () => journal.readKindComplete(PROJECT_MOMENTUM_RECORD_KIND) },
+        peers: new ReplicatedPeerStreamReader({ stateDir, registry, selfMachineId: own }), selfMachineId: own,
+      });
+      const waitLooks = async (state: string | null = null) => {
+        const s = setup({ readUnion, evidenceFor: () => [{ type: 'pr', ref: '4078', state, changedSinceLastLook: true, readAttempted: true }] });
+        await s.svc.runPass();
+        return s.asked.filter((a) => a === 'wait');
+      };
+      expect(await waitLooks()).toEqual([]);
+      expect(await waitLooks('open')).toEqual(['wait']); // evidence that can be read again waits for no count
+      fs.writeFileSync(path.join(dir, 'peers', `${peer}.${PROJECT_MOMENTUM_RECORD_KIND}.jsonl`), look(peer, 5));
+      expect(await waitLooks()).toEqual(['wait']);
+    } finally {
+      SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/MomentumJudgeService.test.ts' });
+    }
   });
 
   it('a quota clear is written without a model call', async () => {

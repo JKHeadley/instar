@@ -116,7 +116,7 @@ describe('Project Momentum wiring — FUNCTIONAL', () => {
   });
 
   it('the union reader reports an incomplete own read and a failed read, never an empty success', () => {
-    const peers = { peerStreamsReadComplete: () => true, loadAllOriginRecords: () => new Map() };
+    const peers = { peerStreamsReadComplete: () => true, loadPeerOriginRecords: () => new Map(), loadAllOriginRecords: () => new Map() };
     const incomplete = createMomentumUnionReader({ journal: { flush: () => {}, readKindComplete: () => ({ complete: false, entries: [] }) }, peers, selfMachineId: 'm1' })();
     expect(incomplete).toMatchObject({ complete: false, reason: 'own-journal-incomplete' });
     const failed = createMomentumUnionReader({ journal: { flush: () => {}, readKindComplete: () => { throw new Error('disk'); } }, peers, selfMachineId: 'm1' })();
@@ -125,12 +125,24 @@ describe('Project Momentum wiring — FUNCTIONAL', () => {
     expect(peerGap).toMatchObject({ complete: false, reason: 'peer-stream-incomplete' });
   });
 
+  it('a partial own read keeps the newest own record from the replica reader and stays incomplete', () => {
+    const own = { data: { recordType: 'milestone-node', origin: 'm1', recordKey: 'k1' } };
+    const at = (origin: string, recordKey: string) => ({ origin, data: { recordType: 'purpose-final-marker' }, envelope: { recordKey, hlc: { physical: 3, logical: 0, node: origin }, op: 'put' } });
+    const r = createMomentumUnionReader({
+      journal: { flush: () => {}, readKindComplete: () => ({ complete: false, entries: [own] }) },
+      peers: { peerStreamsReadComplete: () => true, loadPeerOriginRecords: () => new Map([['k3', [at('m2', 'k3')]]]), loadAllOriginRecords: () => new Map([['k2', [at('m1', 'k2')]], ['k3', [at('m2', 'k3')]]]) },
+      selfMachineId: 'm1',
+    })();
+    expect(r).toMatchObject({ complete: false, reason: 'own-journal-incomplete' });
+    expect(r.entries.map((e) => e.data.recordKey ?? null)).toEqual(['k1', 'k2', 'k3']);
+  });
+
   it('the union reader merges own and peer records with their envelope fields', () => {
     const own = { data: { recordType: 'milestone-node', origin: 'm1', recordKey: 'k1' } };
     const peerRec = { origin: 'm2', data: { recordType: 'momentum-wait' }, envelope: { recordKey: 'k2', hlc: { physical: 2, logical: 0, node: 'm2' }, op: 'put' } };
     const r = createMomentumUnionReader({
       journal: { flush: () => {}, readKindComplete: () => ({ complete: true, entries: [own] }) },
-      peers: { peerStreamsReadComplete: () => true, loadAllOriginRecords: () => new Map([['m2', [peerRec]]]) },
+      peers: { peerStreamsReadComplete: () => true, loadPeerOriginRecords: () => new Map([['m2', [peerRec]]]), loadAllOriginRecords: () => new Map([['m2', [peerRec]]]) },
       selfMachineId: 'm1',
     })();
     expect(r.complete).toBe(true);
