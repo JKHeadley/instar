@@ -112,7 +112,7 @@ describe('a one-shot run asks, and the answer comes while it works', () => {
     // What the server passes. The old source has no such part, so nothing is remembered there.
     const known = held as { oneShotRunsOf?(a: unknown, b: unknown): unknown };
     router.keepHeldMessages({
-      stateDir: project.stateDir, lookEveryMs: 3_600_000,
+      stateDir: project.stateDir, lookEveryMs: 3_600_000, askSenderNow: () => ({ admit: true }),
       runs: known.oneShotRunsOf?.(sessions, { getSession: (id: string) => records.find((r) => r.id === id) ?? null }),
     } as never);
 

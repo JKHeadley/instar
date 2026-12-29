@@ -63,7 +63,7 @@ function world(topic?: { handler: unknown; entry: Record<string, unknown> }) {
     );
     if (topic) r.setTopicLinkageHandler(topic.handler as never);
     r.keepHeldMessages({
-      stateDir: dir, lookEveryMs: 3_600_000,
+      stateDir: dir, lookEveryMs: 3_600_000, askSenderNow: () => ({ admit: true }),
       runs: {
         running: (name: string) => (runs.get(name)?.working ? runs.get(name)!.id : null),
         transcript: (id: string) => { const run = [...runs.values()].find((x) => x.id === id); return run && !run.job ? run.transcript ?? null : null; },

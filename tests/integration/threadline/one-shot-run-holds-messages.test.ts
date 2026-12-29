@@ -108,7 +108,7 @@ describe('messages for a conversation, by the kind of its session', () => {
         getBySessionName: () => [], getBySessionUuid: () => [], listActive: () => [],
       } as never, {} as never, { localAgent: 'local', localMachine: 'here' }, delivery,
     );
-    (router as { keepHeldMessages?: (o: { stateDir: string }) => void }).keepHeldMessages?.({ stateDir: dir });
+    (router as { keepHeldMessages?: (o: { stateDir: string; askSenderNow: () => { admit: true } }) => void }).keepHeldMessages?.({ stateDir: dir, askSenderNow: () => ({ admit: true }) });
     manager.on('sessionComplete', (s: Session) => router.onSessionComplete(s.tmuxSession, s.claudeSessionId));
 
     typed.length = 0;

@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-list-warning-waiting-trust",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T14:26:13.233Z",
+  "artifactPath": "upgrades/side-effects/group-list-warning-waiting-trust.md",
+  "artifactSha256": "bb4d9e519af927ab32d286ea46a66f9d4d9ff6ac33292c86949ae187d253c756",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/documents/service.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/server/routes.ts",
+    "src/threadline/ThreadlineEndpoints.ts",
+    "src/threadline/ThreadlineRouter.ts",
+    "src/threadline/heldForRun.ts",
+    "src/threadline/heldSenderAdmission.ts",
+    "src/threadline/httpPeerTrust.ts",
+    "src/threadline/localRouteTrust.ts",
+    "tests/e2e/threadline/asking-run-alive.test.ts",
+    "tests/e2e/threadline/local-handoff-receipt-alive.test.ts",
+    "tests/e2e/threadline/one-shot-run-hold-alive.test.ts",
+    "tests/integration/threadline/answer-goes-to-the-asking-run.test.ts",
+    "tests/integration/threadline/one-shot-run-holds-messages.test.ts",
+    "tests/unit/documents-list-skips-other-conversations.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/threadline/answer-to-an-asking-run.test.ts",
+    "tests/unit/threadline/held-for-one-shot-run.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One earlier stop, one better name for a warning, and one question asked a second time.",
+  "eli16Path": "upgrades/side-effects/list-warning-waiting-trust.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-list-warning-waiting-trust.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bfe659e86a35dcc149d6563a9a249e7bdb35252585b475d8e8294efd9e0a5fdf",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T14:26:14.090Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

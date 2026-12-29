@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ThreadlineRouter, type RelayMessageContext, type ThreadlineHandleResult } from '../../../src/threadline/ThreadlineRouter.js';
 import { outcomeFromRouterResult } from '../../../src/threadline/InboundIdLedger.js';
+import { AgentTrustManager } from '../../../src/threadline/AgentTrustManager.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import type { MessageEnvelope } from '../../../src/messaging/types.js';
 
@@ -63,18 +64,21 @@ function world() {
   const deliverToSession = vi.fn(async (_session: string, _envelope: MessageEnvelope): Promise<Record<string, unknown>> => ({ success: true, phase: 'delivered', shouldRetry: false }));
   const problems: unknown[] = [];
   const windowGone = { value: false };
+  const door: { now: ((sender: Record<string, unknown>) => { admit: boolean; level?: string } | null) | null } = { now: () => ({ admit: true }) };
+  const asked: Array<Record<string, unknown>> = [];
   const router = (): Router => {
     const r: Router = new ThreadlineRouter(
       { getThread: async () => null } as never, { evaluate, handleDenial } as never, map as never, {} as never,
       { localAgent: 'local', localMachine: 'here' },
       { deliverToSession, isOneShotRun: (name: string) => oneShot.has(name) } as never, undefined, () => clock.now,
     );
-    r.keepHeldMessages?.({ stateDir: dir, isWindowGone: () => windowGone.value, onProblem: (p: unknown) => problems.push(p), lookEveryMs: 3_600_000 });
+    r.keepHeldMessages?.({ stateDir: dir, isWindowGone: () => windowGone.value, onProblem: (p: unknown) => problems.push(p), lookEveryMs: 3_600_000,
+      ...(door.now ? { askSenderNow: (sender: Record<string, unknown>) => { asked.push(sender); return door.now!(sender); } } : {}) });
     return r;
   };
   const end = (r: Router, name: string, uuid = 'uuid-1') => { oneShot.delete(name); r.onSessionComplete(name, uuid); };
   const prompts = () => evaluate.mock.calls.map(([q]) => q.context);
-  return { entries, oneShot, clock, evaluate, handleDenial, deliverToSession, problems, windowGone, router, end, prompts };
+  return { entries, oneShot, clock, evaluate, handleDenial, deliverToSession, problems, windowGone, door, asked, router, end, prompts };
 }
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 const expectHeld = (r: ThreadlineHandleResult) => {
@@ -337,6 +341,168 @@ describe('who speaks stays with each message', () => {
     expect(w.evaluate).toHaveBeenCalledTimes(2);
     expect(w.prompts()[1]).toContain('text m2');
     expect(w.prompts()[1]).toMatch(/untrusted/i);
+  });
+});
+
+describe('the sender is admitted once more when its messages go out', () => {
+  type Answer = { admit: boolean; level?: string } | null;
+  const heldBy = async (now: Answer, arrived: RelayMessageContext['trustLevel'] = 'trusted') => {
+    const w = world(); w.door.now = () => now;
+    const r = w.router();
+    const answer = await r.handleInboundMessage(message('m1', 'please water the beans'), from({ trustLevel: arrived }));
+    return { w, r, answer };
+  };
+
+  it.each([
+    ['unchanged', 'trusted', 'trusted', 'trusted'], ['one step lower', 'trusted', 'verified', 'verified'], ['higher', 'verified', 'trusted', 'verified'],
+  ] as const)('trust %s: the message goes out with the lower of the two levels', async (_what, arrived, level, shown) => {
+    const { w, r } = await heldBy({ admit: true, level }, arrived);
+    w.end(r, 'run-0'); await settle();
+    expect(w.asked).toEqual([{ doors: ['relay', 'relay-plain'], registryFingerprint: 'peer-a', assertedFingerprint: null, senderName: 'peer-a', body: 'please water the beans' }]);
+    expect(w.prompts()[0]).toContain('please water the beans');
+    expect(w.prompts()[0]).toContain(`Trust: ${shown}`);
+  });
+
+  it('a sender that may not send any more starts nothing, and the message leaves the hold with its reason', async () => {
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { w, r, answer } = await heldBy({ admit: false });
+    w.end(r, 'run-0'); await settle();
+    const lines = said.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('stay in the inbox'));
+    said.mockRestore();
+    await expect(Promise.race([answer.deliveryPending, settle()])).resolves.toEqual({ delivered: false, reason: 'sender-no-longer-admitted' });
+    expect(w.evaluate).not.toHaveBeenCalled();
+    expect(r.holdsMessagesFor?.(THREAD)).toBe(false);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('beans');
+  });
+
+  it.each([['nobody can say', () => null], ['the record cannot be read', () => { throw new Error('unreadable'); }]] as const)(
+    'while %s the message waits, and it goes out once when the trust is there again', async (_what, unavailable) => {
+      const { w, r } = await heldBy({ admit: true, level: 'trusted' });
+      const there = w.door.now;
+      w.door.now = unavailable;
+      w.end(r, 'run-0'); await settle();
+      await r.lookAtHeldMessages?.(); await settle();
+      expect(w.evaluate).not.toHaveBeenCalled();
+      expect(r.holdsMessagesFor?.(THREAD)).toBe(true);
+      w.door.now = there;
+      await r.lookAtHeldMessages?.(); await settle();
+      expect(w.evaluate).toHaveBeenCalledTimes(1);
+      expect(w.prompts()[0]).toContain('please water the beans');
+    });
+
+  it('a server that cannot ask starts nothing, and the message waits', async () => {
+    const w = world(); w.door.now = null;
+    const r = w.router();
+    await r.handleInboundMessage(message('m1'), from());
+    w.end(r, 'run-0'); await settle();
+    expect(w.evaluate).not.toHaveBeenCalled();
+    expect(r.holdsMessagesFor?.(THREAD)).toBe(true);
+  });
+
+  it('only the same-machine route proves itself on a message from before the door was kept', async () => {
+    const w = world(); const r = w.router();
+    await r.handleInboundMessage(message('m1'), undefined, { inboundSenderFingerprint: 'peer-a' });
+    w.end(r, 'run-0'); await settle();
+    expect(w.asked.map((q) => q.doors)).toEqual([['local']]);
+  });
+
+  it('the door is remembered over a restart, and messages of two doors never go out as one', async () => {
+    const w = world(); w.door.now = () => ({ admit: true });
+    const r = w.router();
+    await r.handleInboundMessage(message('m1'), undefined, { door: 'http', memoryPeerFingerprint: 'peer-a' } as never);
+    await r.handleInboundMessage(message('m2'), undefined, { door: 'local', memoryPeerFingerprint: 'peer-a' } as never);
+    const after = w.router();
+    w.end(after, 'run-0'); await settle();
+    expect(w.asked.map((q) => [q.doors, q.registryFingerprint, q.body])).toEqual([[['http'], 'peer-a', 'text m1']]);
+    w.end(after, 'run-1'); await settle();
+    expect(w.asked.map((q) => q.doors)).toEqual([['http'], ['local']]);
+  });
+});
+
+describe('the rule of each door, by the real trust record', () => {
+  const FP = 'a1'.repeat(16);
+  type Mode = { enabled: boolean; dryRun: boolean };
+  const enforcing: Mode = { enabled: true, dryRun: false };
+  const observing: Mode = { enabled: true, dryRun: true };
+  const door = async (over: Record<string, unknown> = {}) => {
+    const load = async (name: string) => await import(/* @vite-ignore */ path.resolve(`src/threadline/${name}.ts`)).catch(() => ({})) as Record<string, (...a: unknown[]) => unknown>;
+    const { askHeldSender } = await load('heldSenderAdmission');
+    const { httpPeerTrustOf } = await load('httpPeerTrust');
+    expect(askHeldSender).toBeTypeOf('function');
+    const trust = new AgentTrustManager({ stateDir: dir, pairingPolicyGuard: () => {} });
+    const trustManager = (over.trustManager as (() => unknown) | undefined) ?? (() => trust);
+    const rules = { trustManager, localMode: () => enforcing, plainMode: () => enforcing, http: httpPeerTrustOf({ config: over.config ?? {}, trustManager }), ...over };
+    const ask = (name: string, sender: Record<string, unknown> = {}) => askHeldSender(rules, { doors: name.split(' '), registryFingerprint: FP, assertedFingerprint: null, senderName: 'gardener', body: 'text', ...sender });
+    return { trust, ask, rules, askHeldSender };
+  };
+
+  it('a granted sender is admitted at every door with its level, and refused at every door once the grant is gone', async () => {
+    const { trust, ask } = await door();
+    trust.setTrustLevelByFingerprint(FP, 'trusted', 'user-granted');
+    const doors = ['relay', 'relay-plain', 'http', 'local'];
+    expect(doors.map((d) => ask(d))).toEqual([{ admit: true, level: 'trusted' }, { admit: true, level: 'trusted' }, { admit: true, level: 'trusted' }, { admit: true, level: 'verified' }]);
+    trust.setTrustLevelByFingerprint(FP, 'untrusted', 'user-granted');
+    expect(doors.map((d) => ask(d))).toEqual(doors.map(() => ({ admit: false })));
+  });
+
+  it('the direct route wants a decided level: neither a first contact nor a grant by name is enough', async () => {
+    const { trust, ask } = await door();
+    trust.getOrCreateProfileByFingerprint(FP); // `verified`, but nobody decided it
+    trust.setTrustLevel('gardener', 'trusted', 'user-granted');
+    expect(ask('http')).toEqual({ admit: false });
+    expect(ask('local')).toEqual({ admit: true, level: 'verified' });
+    expect(ask('local', { registryFingerprint: null })).toEqual({ admit: true, level: 'verified' });
+  });
+
+  it('a message from before the door was kept, on the direct route: the local check is off, the direct trust decides', async () => {
+    const off: Mode = { enabled: false, dryRun: true };
+    const { trust, rules, askHeldSender } = await door({ localMode: () => off });
+    let there: unknown = trust;
+    const now = { ...rules, trustManager: () => there, http: { ...(rules.http as object), resolve: (fp: string, type: string) => (there ? (rules.http as { resolve: (f: string, t: string) => unknown }).resolve(fp, type) : null) } };
+    const waiting = async (id: string) => {
+      const w = world(); w.door.now = (sender) => askHeldSender(now, sender) as never;
+      await w.router().handleInboundMessage(message(id), undefined, { memoryPeerFingerprint: FP, localTrustLevel: 'trusted' });
+      const after = w.router(); // the server that has the update reads the file of the one before
+      w.end(after, 'run-0'); await settle();
+      return { w, after };
+    };
+    trust.setTrustLevelByFingerprint(FP, 'trusted', 'user-granted');
+    there = null;
+    const { w, after } = await waiting('m1');
+    expect(w.asked[0]).toMatchObject({ doors: ['local', 'http'], registryFingerprint: FP });
+    expect(w.evaluate).not.toHaveBeenCalled();
+    expect(after.holdsMessagesFor?.(THREAD)).toBe(true);
+    there = trust;
+    await after.lookAtHeldMessages?.(); await settle();
+    expect(w.evaluate).toHaveBeenCalledTimes(1);
+
+    trust.setTrustLevelByFingerprint(FP, 'untrusted', 'user-granted');
+    const gone = await waiting('m2');
+    expect(gone.w.evaluate).not.toHaveBeenCalled();
+    expect(gone.after.holdsMessagesFor?.(THREAD)).toBe(false);
+  });
+
+  it('of several doors one refusal is enough, and the lowest level counts', async () => {
+    const { trust, ask } = await door();
+    trust.setTrustLevelByFingerprint(FP, 'trusted', 'user-granted');
+    expect(ask('local http')).toEqual({ admit: true, level: 'verified' });
+    expect(ask('http local')).toEqual({ admit: true, level: 'verified' });
+    trust.setTrustLevelByFingerprint(FP, 'untrusted', 'user-granted');
+    const half = await door({ localMode: () => observing, trustManager: () => trust });
+    expect(half.ask('local')).toEqual({ admit: true });
+    expect(half.ask('local http')).toEqual({ admit: false });
+  });
+
+  it('without a trust record every checking door says "not now"; a switched-off or observing door asks nothing', async () => {
+    const none = { trustManager: () => null };
+    const checking = await door(none);
+    for (const d of ['relay', 'relay-plain', 'http', 'local']) expect(checking.ask(d)).toBeNull();
+    for (const mode of [observing, { enabled: false, dryRun: false }]) {
+      const open = await door({ ...none, localMode: () => mode, plainMode: () => mode, config: { threadline: { httpPeerTrust: { enabled: false } } } });
+      for (const d of ['relay-plain', 'http', 'local']) expect(open.ask(d)).toMatchObject({ admit: true });
+      expect(open.ask('relay')).toBeNull();
+    }
   });
 });
 

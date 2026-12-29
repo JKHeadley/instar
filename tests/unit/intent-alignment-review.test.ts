@@ -1236,3 +1236,100 @@ describe('IntentReview — a request closes by a proof that somebody opened', ()
     expect(isOpen(get(id))).toBe(true);
   });
 });
+
+describe('stuck notice identity', () => {
+  async function fixture() {
+    const id = await askAndMerge('Update the garden list');
+    const fold = store.fold(false);
+    const req = fold.requests.get(id)!;
+    req.ownerSession = 'echo-devices';
+    req.state = 'in-progress';
+    req.lastOutcomeChangeAt = null;
+    req.promises = [{ replySourceKey: 'sample', at: new Date(now - 5000).toISOString(), dueAt: null, claim: true, commitment: null }];
+    const next = () => { fold.episodes = store.fold(false).episodes; return review.route(fold, false); };
+    return { id, req, fold, next };
+  }
+
+  it('keeps one claim notice across evidence changes and retries the same pending episode', async () => {
+    const { req, next } = await fixture();
+    accept = false;
+    expect(await next()).toBe(1);
+    accept = true;
+    req.lastOutcomeChangeAt = new Date(now).toISOString();
+    expect(await next()).toBe(0);
+    expect(sent.map(x => x.ep)).toEqual([sent[0].ep, sent[0].ep]);
+    expect(await next()).toBe(0);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('waits for a dated promise, reports each new missed promise once and keeps the evidence safeguard', async () => {
+    const { req, next, fold } = await fixture();
+    const promise = { ...req.promises[0], claim: false, dueAt: new Date(now + 1000).toISOString() };
+    req.promises.push(promise);
+    expect(await next()).toBe(0);
+    now += 1000;
+    expect(await next()).toBe(1);
+    expect(await next()).toBe(0);
+    req.state = 'stalled';
+    fold.episodes = store.fold(false).episodes;
+    expect(await review.route(fold, true)).toBe(0);
+    req.promises.push({ ...promise, at: new Date(now).toISOString(), dueAt: new Date(now + 1000).toISOString() });
+    now += 1000;
+    expect(await next()).toBe(1);
+    expect(await next()).toBe(0);
+    req.lastOutcomeChangeAt = new Date(now).toISOString();
+    req.state = 'in-progress';
+    req.promises = req.promises.filter(p => !p.claim);
+    expect(review.stuck(fold, false)).toEqual([]);
+  });
+
+  it('waits only for a fresh pending commitment with the exact machine, id and a future date', async () => {
+    const { req, next, fold } = await fixture();
+    req.link.commitment = 'm1/CMT-7';
+    const c = { originMachineId: 'm1', id: 'CMT-7', status: 'pending', createdAt: req.createdAt, agentResponse: 'I will check.' };
+    const future = new Date(now + 1000).toISOString();
+    for (const field of ['hardDeadlineAt', 'nextUpdateDueAt', 'checkInAt']) {
+      promised = [{ ...c, [field]: future }];
+      expect(review.stuck(fold, false)).toHaveLength(0);
+    }
+    const stale = new IntentReview({ ...(review as unknown as { s: ReviewSeams }).s, commitments: () => ({ rows: promised, fresh: false }) });
+    expect(stale.stuck(fold, false)).toHaveLength(1);
+    for (const row of [c, { ...c, status: 'delivered', checkInAt: future }, { ...c, originMachineId: 'm2', checkInAt: future }]) {
+      promised = [row];
+      expect(review.stuck(fold, false)).toHaveLength(1);
+    }
+    promised = [{ ...c, checkInAt: future }];
+    expect(await next()).toBe(0);
+    now += 1000;
+    expect(await next()).toBe(1);
+    expect(await next()).toBe(0);
+  });
+
+  it('replaces an old key without a reason once and reports a later claim separately', async () => {
+    const { req, id, next } = await fixture();
+    const at = new Date(now).toISOString();
+    store.put({ t: 'episode', episodeId: 'ue-existing', session: 'echo-devices', requestIds: [id + '@never'], status: 'accepted', attempts: 1, createdAt: at, updatedAt: at, handoffId: null });
+    req.lastOutcomeChangeAt = at;
+    expect(await next()).toBe(1);
+    expect(await next()).toBe(0);
+    req.promises.push({ ...req.promises[0], at: new Date(now + 1000).toISOString() });
+    now += 1000;
+    expect(await next()).toBe(1);
+    expect(await next()).toBe(0);
+  });
+
+  it('hands off only the unchanged finding after twenty hours, even when the evidence moved', async () => {
+    const { id, req, fold } = await fixture();
+    const second = { ...req, id: 'ir-aaaaaaaaaaaa' };
+    fold.requests.set(second.id, second);
+    expect(await review.route(fold, false)).toBe(2);
+    fold.episodes = store.fold(false).episodes;
+    second.state = 'done';
+    now += 21 * 3600000;
+    req.lastOutcomeChangeAt = new Date(now).toISOString();
+    const handed: string[][] = [];
+    const later = new IntentReview({ ...(review as unknown as { s: ReviewSeams }).s, momentumHandoff: async x => { handed.push(x.requestIds); return 'h1'; } });
+    expect(await later.route(fold, true)).toBe(0);
+    expect(handed).toEqual([[id]]);
+  });
+});

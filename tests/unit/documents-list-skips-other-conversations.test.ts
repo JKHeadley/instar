@@ -64,3 +64,55 @@ describe('DocumentService.listForConversation', () => {
     expect([...asked].sort()).toEqual([OWN, SHARED].sort());
   });
 });
+
+describe('DocumentService.listAll', () => {
+  it('returns the same ordered first 200 after access and search, reading each document once', () => {
+    // Use actual created/version rows as the history for each invented id. The store
+    // returns only visible rows, in its original order, including ties for activity.
+    const kp = generateSigningKeyPair();
+    const signer: MachineSigner = { machineId: () => 'A', signerKeyHash: () => signerKeyHashOf(kp.publicKey), sign: (p) => ({ machineId: 'A', signerKeyHash: signerKeyHashOf(kp.publicKey), sig: edSign(p, kp.privateKey) }) };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doclist-')); tmp.push(dir);
+    const store = new DocumentStore(dir, { signer, keyLookup: () => ({ status: 'ok', publicKeyPem: kp.publicKey }), standing: () => 'ok' });
+    const team: TeamView = {
+      personMay: () => false, ownerOnly: (ref) => ref === OWN,
+      sessionInPlace: (key, ref) => key === 'place:' + ref, teamRefusal: () => null, sendReachesOwner: () => false,
+    };
+    const svc = new DocumentService(store, team);
+    svc.create(bearer, { title: 'Private', markdown: MD, primary: OWN });
+    svc.create(sharedAgent, { title: 'Shared', markdown: MD, primary: SHARED });
+    const [own, shared] = store.docIds();
+    const histories = [store.rowsOf(own), store.rowsOf(shared)];
+    const ids = Array.from({ length: 1000 }, (_, i) => '44444444-4444-4444-8444-' + String(i).padStart(12, '0'));
+    const index = (id: string) => Number(id.slice(-12));
+    const when = (i: number) => new Date(Math.floor(i / 2) * 1000).toISOString();
+    const sharedAt = new Set([1, 27, 92]);
+    let reads = 0, titles = 0;
+    const blob = store.getBlob.bind(store);
+    store.docIds = () => ids;
+    store.isPurged = (id) => index(id) === 999;
+    store.rowsOf = (id) => {
+      reads++;
+      const i = index(id);
+      if (i === 998) return []; // all rows hidden
+      return histories[Number(sharedAt.has(i))].map(r => ({ ...r, docId: id, receivedAt: when(i) }));
+    };
+    store.getBlob = (id, hash) => { titles++; return blob(sharedAt.has(index(id)) ? shared : own, hash); };
+    const phone: Caller = { ...bearer, principal: { kind: 'owner-device', client: 'phone', approvedVia: 'phone' } };
+    for (const caller of [phone, sharedAgent, bearer]) {
+      for (const query of [undefined, '  ShArEd  ', 'private']) {
+        const expected = ids.slice(0, 998)
+          .filter(id => caller !== sharedAgent || sharedAt.has(index(id)))
+          .map(id => svc.metadata(id, caller))
+          .filter(m => !query || m.title?.toLowerCase().includes(query.trim().toLowerCase()))
+          .sort((a, b) => when(index(b.id)).localeCompare(when(index(a.id)))).slice(0, 200);
+        reads = titles = 0;
+        const result = svc.listAll(caller, query);
+        expect(result).toEqual(expected);
+        if (caller === sharedAgent && !query) expect(result).toHaveLength(3);
+        if (caller === bearer && query?.includes('ShArEd')) expect(result).toEqual([]);
+        if (!query) expect(titles).toBeLessThanOrEqual(200);
+        expect(reads).toBe(ids.length);
+      }
+    }
+  });
+});

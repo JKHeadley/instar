@@ -184,6 +184,7 @@ describe('handoff receipt between two agents on one machine', () => {
         } as never, {} as never, { localAgent: works.name, localMachine: 'test-machine' },
         delivery as IMessageDelivery,
       );
+      router.keepHeldMessages({ stateDir: works.project.stateDir, askSenderNow: () => ({ admit: true }) });
       works.handle.mockImplementationOnce(async (envelope) => {
         const { threadId } = (envelope as { message: { threadId: string } }).message;
         entries.set(threadId, { uuid: 'uuid-1', sessionName: 'window-1', remoteAgent: asks.name, subject: 'Garden plan', state: 'active', messageCount: 1 });

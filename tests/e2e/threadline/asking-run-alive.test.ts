@@ -49,7 +49,7 @@ describe('across a server restart, with the real start records', () => {
         } as never, {} as never, { localAgent: 'self', localMachine: 'here' },
         { isOneShotRun: (n: string) => running.listRunningSessions().some((s) => s.tmuxSession === n && s.launchLane === 'headless'), deliverToSession: vi.fn() } as never,
       ) as ThreadlineRouter & { rememberAsker?(t: string, n: string, p: string, q: string): unknown };
-      r.keepHeldMessages({ stateDir: dir, lookEveryMs: 3_600_000, runs: known.oneShotRunsOf?.(running, state) } as never);
+      r.keepHeldMessages({ stateDir: dir, askSenderNow: () => ({ admit: true }), lookEveryMs: 3_600_000, runs: known.oneShotRunsOf?.(running, state) } as never);
       return { r, state };
     };
     expect(start().r.rememberAsker?.('thread-asked', 'proof-report', 'peer-fp', 'is the gate shut?')).toBeTypeOf('function');

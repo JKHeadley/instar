@@ -26,6 +26,13 @@ describe('server.ts', () => {
     expect(call).toContain('stateDir: config.stateDir');
     expect(call).toContain('isWindowGone: (name) => !sessionManager.isSessionAlive(name)');
     expect(call).toContain("feature: 'Threadline.heldForRun'");
+    expect(call).toContain('askSenderNow: (sender) => askHeldSender({');
+  });
+  it('every door names itself, so that its own rule is asked again', () => {
+    const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../../../src', file), 'utf8');
+    expect(src.match(/handleInboundMessage\(envelope, relayContext, \{\s+door,/g)).toHaveLength(2);
+    expect(read('server/routes.ts')).toMatch(/handleInboundMessage\(envelope, undefined, \{\s+door: 'local',/);
+    expect(read('threadline/ThreadlineEndpoints.ts')).toMatch(/handleInboundMessage\(envelope, undefined, \{\s+door: 'http',/);
   });
   it('queues no second start for a conversation that holds messages, and asks before typing into a remembered session', () => {
     expect(src).toContain('!threadlineRouterForResume?.holdsMessagesFor(threadMatch.threadId)');
@@ -49,8 +56,8 @@ describe('across a server restart, with the real recovery', () => {
           getBySessionName: () => [], getBySessionUuid: () => [], listActive: () => [],
         } as never, {} as never, { localAgent: 'self', localMachine: 'here' },
         { deliverToSession, isOneShotRun: (n: string) => oneShot.has(n) } as never,
-      ) as ThreadlineRouter & { keepHeldMessages?(o: { stateDir: string }): void; lookAtHeldMessages?(): Promise<void> };
-      r.keepHeldMessages?.({ stateDir: dir });
+      ) as ThreadlineRouter & { keepHeldMessages?(o: { stateDir: string; askSenderNow: () => { admit: true } }): void; lookAtHeldMessages?(): Promise<void> };
+      r.keepHeldMessages?.({ stateDir: dir, askSenderNow: () => ({ admit: true }) });
       return r;
     };
     const listener = new ListenerSessionManager(dir, 'token');

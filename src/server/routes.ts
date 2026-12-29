@@ -943,7 +943,7 @@ import {
   localRouteTrustLogLine,
   localRouteTrustEvidence,
   resolveLocalRouteTrust,
-  resolveLocalRouteTrustMode,
+  localRouteTrustModeOf,
   statedLocalTrustLevel,
 } from '../threadline/localRouteTrust.js';
 import {
@@ -965,7 +965,7 @@ import {
   relayUnknownSenderTrustCounters,
   resolveRelayUnknownSenderTrustMode,
 } from '../threadline/relayUnknownSenderTrust.js';
-import { resolveHttpPeerTrust, httpPeerTrustCounters } from '../threadline/httpPeerTrust.js';
+import { httpPeerTrustOf, httpPeerTrustCounters } from '../threadline/httpPeerTrust.js';
 import {
   encryptToPinnedCounters,
   encryptToPinnedModeName,
@@ -5485,13 +5485,7 @@ export function createRoutes(ctx: RouteContext): Router {
   const telegramCallbackDedupe = new TelegramCallbackDedupe(ctx.config.stateDir);
   const telegramCallbackDedupeUnproven = new TelegramCallbackDedupe(null);
   const localRouteTrustCounters = createLocalRouteTrustCounters();
-  const localRouteTrustMode = () => resolveLocalRouteTrustMode(
-    {
-      enabled: ctx.liveConfig?.get<boolean | undefined>('threadline.localRouteTrust.enabled', undefined),
-      dryRun: ctx.liveConfig?.get<boolean | undefined>('threadline.localRouteTrust.dryRun', undefined),
-    },
-    ctx.config as { developmentAgent?: boolean; threadline?: { localRouteTrust?: { enabled?: boolean; dryRun?: boolean } } },
-  );
+  const localRouteTrustMode = () => localRouteTrustModeOf(ctx.liveConfig, ctx.config);
 
   // ── PR-REVIEW-HARDENING kill-switch (Phase A) ─────────────────────
   //
@@ -51593,6 +51587,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           ledgerChainStarted = true;
           void ctx.threadlineRouter
             .handleInboundMessage(envelope, undefined, {
+              door: 'local',
               ...inboundSender,
               resentNotice: ledgerNotice,
               ...(localTrustLevel ? { localTrustLevel } : {}),
@@ -52264,18 +52259,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           const boot = (ctx.config.threadline as { directPeerProtocol?: { enabled?: boolean } } | undefined)?.directPeerProtocol?.enabled;
           return (live ?? boot) === true;
         },
-        httpPeerTrust: {
-          enabled: () => {
-            let live: boolean | undefined;
-            try { live = ctx.liveConfig?.get<boolean | undefined>('threadline.httpPeerTrust.enabled', undefined); } catch { live = undefined; /* @silent-fallback-ok: an unreadable live value falls back to the boot value */ }
-            const boot = (ctx.config.threadline as { httpPeerTrust?: { enabled?: boolean } } | undefined)?.httpPeerTrust?.enabled;
-            return (live ?? boot) !== false;
-          },
-          resolve: (fingerprint: string, wireType: unknown) => {
-            const tm = ctx.unifiedTrust?.trustManager;
-            return tm ? resolveHttpPeerTrust(tm, fingerprint, typeof wireType === 'string' ? wireType : 'message') : null;
-          },
-        },
+        httpPeerTrust: httpPeerTrustOf({ live: ctx.liveConfig, config: ctx.config, trustManager: () => ctx.unifiedTrust?.trustManager }),
         // peer-conversation-homebase-topic §2.6 — user-meant messages land in the peer's topic.
         peerHomebaseRelay: ctx.peerHomebaseRelay,
         conversationBound: (threadId: string) => ctx.conversationStore?.get(threadId)?.boundTopicId != null,
