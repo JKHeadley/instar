@@ -547,4 +547,16 @@ describe('B. AgentServer — /messages/relay-agent and GET /a2a/inbound-ids', ()
     const back = await request(app).get('/a2a/inbound-ids?id=x').set('Authorization', `Bearer ${AUTH}`);
     expect(back.status).toBe(200);
   });
+
+  it('serves the ledger when the live switch is absent on an ordinary agent', async () => {
+    const block = config.threadline!.inboundIdLedger!;
+    const previous = block.enabled;
+    try {
+      delete block.enabled;
+      const read = await request(app).get('/a2a/inbound-ids?id=missing').set('Authorization', 'Bearer ' + AUTH);
+      expect(read.status).toBe(200);
+    } finally {
+      block.enabled = previous;
+    }
+  });
 });
