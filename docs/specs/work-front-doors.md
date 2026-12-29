@@ -380,3 +380,13 @@ project is paused, while its topic has another open project, and
 where the project it names has no row or itself goes on elsewhere. Only this
 recorded link counts, never similar names. Like the whole list, `earlier` is
 answered to the owner alone.
+
+A quiet project can continue elsewhere while keeping its own row and cards.
+Add one registry link with `ref` set to `work-goes-on-in:<project id>` or
+`work-goes-on-in:job:<slug>`. Only a moving project the owner can see may
+be named. The time of a successful review stays until the next scheduled
+run. While that run is in progress it can stay until the following scheduled
+time. A failed review, a disabled job or unreadable history removes the time.
+These details leave the quiet date and project state unchanged. A recorded
+pause takes precedence over activity inferred from a message, while a checked
+wait or completion by measurement keeps its own wording.
