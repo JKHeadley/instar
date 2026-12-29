@@ -45922,13 +45922,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         ...(typeof recommendation === 'string' ? { recommendation } : {}),
         ...(typeof whyYou === 'string' ? { whyYou } : {}),
       });
-      // The derived card id rides in the response (derivable before the write); the gate runs after the response is sent.
+      // Link a repeated request before naming its card. New cards still wait for the response to finish.
       const gateApplies = !!requestGate && !!sourceConversationKey && !noRequestMessage && (commitment.source === 'agent' || commitment.source === 'manual') && requestGate.cardFor({ id: commitment.id, originMachineId: commitment.originMachineId ?? (ctx.meshSelfId ?? 'local') }) === null;
-      const derivedCardId = gateApplies ? requestCardIdFor(commitment.originMachineId ?? (ctx.meshSelfId ?? 'local'), commitment.id) : null;
+      const row = { ...commitment, originMachineId: commitment.originMachineId ?? (ctx.meshSelfId ?? 'local') };
+      let linkedCardId: string | null = null;
       if (gateApplies && requestGate) {
-        const row = commitment;
+        try { linkedCardId = requestGate.linkRepeat(row as never, true); }
+        catch (err) { console.warn(`[work-board] request-card link failed for ${row.id}: ${err instanceof Error ? err.message : String(err)}`); }
+      }
+      const derivedCardId = gateApplies ? linkedCardId ?? requestCardIdFor(row.originMachineId, row.id) : null;
+      if (gateApplies && requestGate && !linkedCardId) {
         res.once('finish', () => {
-          try { requestGate.onRecorded({ ...row, originMachineId: row.originMachineId ?? (ctx.meshSelfId ?? 'local') } as never); }
+          try { requestGate.onRecorded(row as never); }
           catch (err) { console.warn(`[work-board] request-card gate failed for ${row.id}: ${err instanceof Error ? err.message : String(err)}`); }
         });
       }
@@ -45964,7 +45969,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const waitNamed = commitment.owner === 'user' || (commitment.blockedOn ?? 'none') !== 'none';
       res.status(201).json({ ...commitment, classReviewAdmission: {
         wouldRefuse: classReviewAdmission.wouldRefuse, reason: classReviewAdmission.reason,
-      }, ...(dateMissing ? { dateMissing } : {}), ...(waitNamed ? {} : farDay([commitment.nextUpdateDueAt, commitment.softDeadlineAt, commitment.hardDeadlineAt], Date.now())), ...(derivedCardId ? { cardId: derivedCardId, cardPending: true } : {}), ...(noRequestMessage ? { cardReason: 'no-request-message' } : {}) });
+      }, ...(dateMissing ? { dateMissing } : {}), ...(waitNamed ? {} : farDay([commitment.nextUpdateDueAt, commitment.softDeadlineAt, commitment.hardDeadlineAt], Date.now())), ...(derivedCardId ? { cardId: derivedCardId, cardPending: !linkedCardId } : {}), ...(noRequestMessage ? { cardReason: 'no-request-message' } : {}) });
     } catch (err) {
       // C1+C2 well-formedness gate failures are client errors (400), not 500;
       // typed conversation-binder refusals are conflicts (409), not 500.

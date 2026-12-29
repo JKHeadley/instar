@@ -329,6 +329,14 @@ export class WorkBoardService {
     this.refsByCard.set(cardId, keys);
   }
 
+  /** Read folded fields without computing pickup state or reading the clock for every card. */
+  *openPromiseCards() {
+    for (const { card } of this.views.values()) {
+      if (card.created && !card.redacted && !card.done && !card.archives.length &&
+          card.refs.some(r => r.kind === 'commitment')) yield card;
+    }
+  }
+
   cardIds(): string[] { return [...this.views.keys()]; }
   policy(): ApprovalPolicy { const last = this.policies[this.policies.length - 1]; return last && last.d.policy === 'outward-only' ? 'outward-only' : 'every-agent-card'; }
   recordsOf(cardId: string): FoldRecord[] { return this.byCard.get(cardId) ?? []; }

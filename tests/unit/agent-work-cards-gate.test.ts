@@ -385,3 +385,83 @@ describe('deliver', () => {
     expect(t.notes.at(-1)!.text).toBe('Delivered: I replied');
   });
 });
+
+describe('one card per verified request', () => {
+  function pair(t: ReturnType<typeof rig>, second: Partial<GateCommitmentRow> = {}) {
+    t.telegramRows.set('42:1001', native());
+    const ask = { sourceMessageId: '1001', ...t.gate.verifySource('telegram:42', '1001') };
+    const a = t.commitment(ask);
+    const id = t.gate.onRecorded(a)!.cardId;
+    const before = t.svc.view(id)!.card;
+    const b = t.commitment({ ...ask, ...second });
+    const linked = t.gate.onRecorded(b)!;
+    return { a, b, id, before, linked };
+  }
+
+  it('links a second promise without changing the request approval or its material', () => {
+    const t = rig();
+    const { id, before, linked, b } = pair(t, { userRequest: '  PLEASE fix the venue list  ' });
+    expect(linked).toMatchObject({ cardId: id, linked: true, written: false });
+    expect(t.gate.cardFor(b)).toBe(id);
+    expect(b.cardReason).toBe('card-exists-linked');
+    expect(t.svc.view(id)!.card).toMatchObject({ materialHash: before.materialHash, approvedBy: before.approvedBy, approvalValid: true });
+    expect(t.svc.view(id)!.card.refs).toHaveLength(2);
+  });
+
+  it('keeps other work, messages, conversations, senders and unverified requests separate', () => {
+    for (const change of [{ userRequest: 'Sort the list' }, { sourceMessageId: '22' }, { topicId: 23 },
+      { requesterPersonKey: 'member', requesterIsOwner: false }, { sourceVerified: false }]) {
+      const t = rig();
+      expect(pair(t, change).linked.written).toBe(true);
+      expect(t.svc.cardIds()).toHaveLength(2);
+    }
+  });
+
+  it('leaves a claim awaiting confirmation separate from a new promise', () => {
+    const t = rig();
+    t.telegramRows.set('42:1001', native());
+    const ask = { sourceMessageId: '1001', ...t.gate.verifySource('telegram:42', '1001') };
+    const a = t.commitment(ask);
+    const id = t.gate.onRecorded(a)!.cardId;
+    t.gate.onDeliver(a, { itemId: 'm1', evidence: 'Sorted' });
+    const claimId = t.svc.view(id)!.card.currentClaim!.id;
+    expect(t.svc.tap(OWNER, id, { action: 'reopen', claimId }).ok).toBe(true);
+    t.gate.onDeliver(a, { itemId: 'm1', evidence: 'Checked the order again' });
+    expect(t.svc.view(id)!.card.needsConfirm).toBe(true);
+    expect(t.gate.onRecorded(t.commitment(ask))!.written).toBe(true);
+  });
+
+  it('does not extend approval to an outward promise', () => {
+    const t = rig();
+    const { id, linked } = pair(t, { outward: true });
+    expect(linked.cardId).not.toBe(id);
+    expect(t.svc.view(linked.cardId)!.card.approvalValid).toBe(false);
+  });
+
+  it('keeps the first delivery as evidence until the last promise is delivered', () => {
+    const t = rig();
+    const { id, a, b } = pair(t);
+    a.status = 'delivered';
+    expect(t.gate.onDeliver(a, { itemId: 'm1', evidence: 'Sorted' })).toMatchObject({ noted: true, evidenced: true, claimed: false });
+    expect(t.svc.view(id)!.card.done).toBe(false);
+    b.status = 'delivered';
+    expect(t.gate.onDeliver(b, {}).claimed).toBe(true);
+    expect(t.svc.view(id)!.card.done).toBe(true);
+    expect(t.svc.cardIds()).toEqual([id]);
+  });
+
+  it('waits for a missing promise and claims once after its withdrawal arrives', () => {
+    const t = rig();
+    const { id, a, b } = pair(t);
+    t.rows.delete(b.id);
+    a.status = 'delivered';
+    t.gate.onDeliver(a, { itemId: 'm1', evidence: 'Sorted' });
+    t.gate.sweep();
+    expect(t.svc.view(id)!.card.done).toBe(false);
+    t.rows.set(b.id, { ...b, status: 'withdrawn' });
+    t.gate.sweep();
+    t.gate.sweep();
+    expect(t.svc.view(id)!.card.done).toBe(true);
+    expect(t.svc.view(id)!.card.claims).toHaveLength(1);
+  });
+});
