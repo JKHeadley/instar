@@ -818,9 +818,11 @@ describe('file, handle registration, controller and config', () => {
     expect(degradations).toHaveLength(1);
   });
 
-  it('enabled omitted ⇒ the development-agent gate', () => {
+  it('records receipts by default on ordinary agents and respects either explicit choice', () => {
     expect(resolveInboundIdLedgerEnabled(undefined, true)).toBe(true);
-    expect(resolveInboundIdLedgerEnabled(undefined, false)).toBe(false);
+    expect(resolveInboundIdLedgerEnabled(undefined, false)).toBe(true);
+    expect(resolveInboundIdLedgerEnabled({ retentionDays: 14 }, undefined)).toBe(true);
+    expect(resolveInboundIdLedgerEnabled({ enabled: false }, false)).toBe(false);
     expect(resolveInboundIdLedgerEnabled({ enabled: false }, true)).toBe(false);
     expect(resolveInboundIdLedgerEnabled({ enabled: true }, false)).toBe(true);
   });
