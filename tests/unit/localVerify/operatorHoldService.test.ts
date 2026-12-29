@@ -147,6 +147,7 @@ describe('hold: the moment of decision', () => {
     await h.runTimers(); // the first dispatch pass reserves it; give it back so the next pass re-reads its base
     expect(h.peer.runs()).toHaveLength(1);
     h.peer.setResult(() => ({ state: 'unknown' }));
+    await h.svc.tick();
     h.advance(6 * MIN);
     await h.svc.tick(); // the peer forgot the attempt: abandoned, the entry is unreserved again
     expect(h.svc.snapshot().peers.reserved).toEqual([]);
@@ -225,6 +226,7 @@ describe('hold: a run that comes back without a result goes to held, not back to
     await h.runTimers();
     await hold(h, 1);
     h.peer.setResult(() => ({ state: 'unknown' })); // the peer restarted and no longer knows the attempt
+    await h.svc.tick();
     h.advance(3 * MIN);
     await h.svc.tick();
     await h.runTimers();

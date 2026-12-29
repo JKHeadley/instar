@@ -413,7 +413,7 @@ function fakePeer() {
       const digest = requestDigest(req);
       return { ...r, requestDigest: digest, sig: signPeerResult(peerSigner(signAs === 'self' ? p.machineId : signAs), { record: r.record, run: r.run, requestDigest: digest }) };
     },
-    cancel: async (_p, id) => { calls.push({ kind: 'cancel', arg: id }); },
+    cancel: async (_p, id) => { calls.push({ kind: 'cancel', arg: id }); return true; },
   };
   return {
     client, calls,
@@ -2198,6 +2198,7 @@ describe('coordinator — results', () => {
 
     // The attempt ends: the row goes, and so does its kept answer.
     c.peer.setResult(() => ({ state: 'unknown' }));
+    c.advance(PEER_LIMITS.pollMs + 1);
     await c.svc.tick();
     c.advance(PEER_LIMITS.unknownGraceMs + PEER_LIMITS.pollMs);
     await c.svc.tick();
