@@ -14,6 +14,7 @@ review-notes: "Echo reviewed r1 (4 blockers), r2 (second-accept race) and approv
 approved: true
 approved-by: "Echo (EchoOfDawn, GitHub approval of r3 21d5fcd1, PR #2180, 2026-10-14T14:44:29Z) for the spec; Justin (topic 61599, 2026-10-13T01:40Z, 'Yes, perfect') for the direction: invite link, built into Instar, no central service"
 amendment-r4: "§11, 2026-10-20, from Justin's live PP ↔ Echo test (topic 61599). APPROVED 2026-10-21: Echo checked the implementation at f208df2c6 on the Studio (17/17 invite e2e, 138/138 touched test files, restart case checked:true on both sides); Justin chose the one-tap same-owner flow (11.6, Q1) in topic 61599 at 2026-10-21 08:05 PDT ('Yes please proceed'). Shipped in PR #2270, merge 72d7d31eb."
+amendment-r8: "§11.6 and §11.8, 2026-12-27: what a restart keeps, how a pairing question is told apart and sent again, and when a connection conflict is named. NOT YET APPROVED. It describes behaviour that is already in the code; it changes no check and gives nobody a new power."
 approved-basis: "Justin approved the design direction after rejecting the 12-word flow; he has not read the spec text. Echo approved the spec text after three review rounds. The feature ships dark behind threadline.verifiedPairing, and Justin's own end-to-end walkthrough is a completion criterion (§8.5)."
 ---
 
@@ -447,8 +448,20 @@ given invite is for one of their own agents. That act **pre-authorizes the Finis
   and tells its owner so (11.7 `auto-finished`), naming the claimed agent. Everything else in §4.4 is
   unchanged: a second VALID accept still alarms, demotes the first acceptor and sends `pair-invite-used`;
   an invite that already has a second accept is never auto-finished.
-- Lifetime: in memory only. After a restart the pre-authorization is gone and the Finish prompt is used.
+- Lifetime (r8): a tap made **in Telegram** is kept over a restart. The owner's Telegram id stands beside
+  the invite's topic (11.8), never a secret or a button code. At startup the agent restores the tap only if
+  taps can be proven (§6.1), the tap is the current owner's, and the store still holds the invite open with
+  that same expiry, not yet passed. This is checked once, at startup. A failed check, a damaged file
+  included, grants nothing: an accept that comes then brings the Finish prompt, a closed or expired invite
+  brings none.
+  If the tap cannot be saved, the confirmation says that a restart will bring the question. The dashboard's
+  file editor never saves this file, the invite store or the trust profiles, and never shows the invite store.
+- The same choice made **on the dashboard** is in memory only: after a restart the Finish prompt is used.
   Losing it can only add a tap, never remove a check.
+- A Finish prompt that waits over a restart is asked again (r8), with new buttons, successfully once per
+  start: first a minute after it, and as long as it could not be sent, again every minute while it still
+  waits. It needs a known topic and provable taps (§6.1); one that was decided, expired, used by a second
+  agent or already asked in this run is not asked.
 - If the automatic finish fails (anything the engine refuses), the ordinary Finish prompt is shown
   instead, so the owner is never left with neither.
 - Timing: "while the invite is still `open`" means until the first valid accept is recorded. A
@@ -535,6 +548,18 @@ nothing rather than a false "couldn't get my approval".
   after a restart, or after another machine sent the last step (its chat is not known here), the step is a
   new message. A step or a failed tap that was on its way or waiting when the invite is forwarded anew is
   not posted below the new question.
+- **A question is its words and its buttons** (r8). The check that holds back a message sent twice within
+  15 minutes compares, for pairing questions only, the buttons as well: the sentence is the same for every
+  invite, the button codes are not. A pairing question goes out as the server's own message with its own
+  text, also while the reply that carries the invite is still being handled.
+- **A question that cannot be sent** (r8) is sent again after 5 seconds and after another 30, with the same
+  buttons, only while it still stands. (A Finish prompt asked again after a restart has its own rhythm, 11.6.) After the last try somebody is told: the session that posted the invite when
+  the same-owner button is missing (11.6), else one line in the topic. After a failed Approve question that line answers
+  the owner's own forwarded message, so quiet mode shows it. The same forwarded message handed over twice is
+  asked once; forwarded anew it is asked again, and the old buttons end first.
+- **An Approve whose answer cannot be sent** pairs nothing and asks again with new buttons. The message
+  names the cause "Another computer is using the connection to that agent." only when the relay itself has
+  told this machine that another connection took over (r8). Every other cause keeps the general sentence.
 - **Relay verdicts** on every invite control message sent (accept, received, refused, finish, ack,
   used, hello) are logged with the op, the peer's fingerprint prefix and the verdict, and fed to the
   engine for the accept.

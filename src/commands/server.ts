@@ -30031,14 +30031,14 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // ── Machine self-maintenance, watch-only (docs/specs/machine-self-maintenance.md) ──
     // On for every agent (fleet rung): only an explicit enabled:false is off. The wedge sampler and
-    // the owner-facing parts stay on the development agent (fleetScope.ts). No throwaway runs it.
+    // the owner-facing parts need the development agent or a set `byItself` (fleetScope.ts). No throwaway runs it.
     try {
       const mmScope = await import('../monitoring/machineMaintenance/fleetScope.js');
       const mmEnabled = () => mmScope.isMachineMaintenanceEnabled(liveConfig.get<boolean | undefined>('machineMaintenance.enabled', undefined));
       const projectDir = path.dirname(config.stateDir);
       const { classifyLocation, readThrowawayRecord } = await import('../core/ThrowawayAgentGuard.js');
       const throwaway = classifyLocation({ projectDir, record: readThrowawayRecord(projectDir) }).throwaway;
-      const mmPlan = mmScope.machineCarePlan({ enabledRaw: liveConfig.get<boolean | undefined>('machineMaintenance.enabled', undefined), developmentAgent: config.developmentAgent, throwaway });
+      const mmPlan = mmScope.machineCarePlan({ enabledRaw: liveConfig.get<boolean | undefined>('machineMaintenance.enabled', undefined), developmentAgent: config.developmentAgent, byItselfRaw: liveConfig.get<unknown>('machineMaintenance.byItself', undefined), throwaway });
       if (mmPlan.watch) {
         const { DrainRehearsal, readHostCensus, setActiveDrainRehearsal } = await import('../monitoring/machineMaintenance/DrainRehearsal.js');
         const { getActiveWedgeMonitor: getActiveWedgeMonitorRef } = await import('../monitoring/machineMaintenance/WedgeMonitor.js');

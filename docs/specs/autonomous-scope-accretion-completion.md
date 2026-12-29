@@ -20,6 +20,7 @@ single-run-completable: true
 frontloaded-decisions: 12
 cheap-to-change-tags: 0
 contested-then-cleared: 1
+amendment-r8: "§3.1, December 28, 2026: what the person hears when a run ends with open work, and how the person changes the goal of a running run (R36, R39, R40, R44). NOT YET APPROVED. It describes behaviour that is already in the code; what holds a run back is unchanged."
 approved: true
 approved-basis: "Operator preapproval for spec approvals in this session (topic 29836, 2026-07-02): 'Full preapproval granted … spec approvals, server restarts, deployment, and all in-scope reversible decisions.' Recorded transparently, not silently self-granted."
 ---
@@ -303,7 +304,8 @@ tamper-shaped and say so). Only a server with ZERO active registered runs treats
 topic-less call as a true legacy caller (gate inert, logged). Similarly, when a run
 is registered, the judge evaluates the SERVER-REGISTERED condition text (R36 — the
 body `condition` is used only for legacy callers; a divergence between body and
-registered condition is logged + flagged, closing the weakened-condition bypass).
+registered condition is logged + flagged, closing the weakened-condition bypass; the
+registered condition changes only on a message of the person: §3.1).
 
 Two ratification paths, both terminating in server-owned records:
 
@@ -428,8 +430,8 @@ preserve the no-wedge guarantee). The set hash changing, or any new corroboratio
 resets the counter. The session's honest early exit for a genuinely blocked artifact
 remains the existing `<hard-blocker>` path, unchanged.
 
-**Post-trip semantics (R39) — and the guarantee named honestly (R46, round 4):**
-after the breaker trips and the loud item is raised, the accretion gate DISENGAGES
+**Post-trip semantics (R39, as amended in §3.1) — and the guarantee named honestly (R46, round 4):**
+after the breaker trips and the trip is written to the log, the accretion gate DISENGAGES
 for that run (subsequent evaluations fall through to the judge as today) — the exit
 is permitted, the label is the deterrent, and the no-wedge guarantee holds. The
 precise guarantee is therefore NOT "accreted work always joins the completion bar";
@@ -439,7 +441,8 @@ operator on every exit surface, R40). That is the honest ceiling for a machine t
 cannot compel work; requiring ratification to release the breaker would reintroduce
 the wedge the no-trap guarantee forbids.
 
-**EVERY exit is loud, not just the breaker's (R40 — round 3 caught the clock-out
+**EVERY exit is loud, not just the breaker's (what "loud" means for the person: §3.1, which
+replaces the enumerated notice and the attention item in this paragraph) (R40 — round 3 caught the clock-out
 bypass; R44 wires the trigger round 4 found missing).** Every run-end surface —
 breaker trip, `<hard-blocker>` exit, DURATION EXPIRY, and the normal met-path final
 notice — runs a non-blocking advisory sweep and, when the unbuilt accreted set is
@@ -457,6 +460,45 @@ and a run ended by emergency-stop with a non-empty unbuilt set is enumerated
 IDENTICALLY (named in §6 — the one-step bypass is thereby as loud as the two-step).
 With R40+R44, §3's claim is true as stated: the incident's SILENT exit is
 structurally impossible on every path.
+
+### 3.1 What the person hears (r8, December 28, 2026)
+
+A list of file names told the person nothing, and the attention item said the same thing a
+second time. Both are gone. What holds a run back (R25, R39) is unchanged: the run hears the
+full list as the reason why it is not done yet, and the breaker releases it after K holds.
+
+- **One sentence at the end.** When a run ends at its goal or at its time limit while work it
+  began is open, the run's last message says so in place of its usual last line: how many pieces
+  are open, that the person may ask which, and that "finish them" continues the work.
+  The breaker lets a run end through these same two ways, so it needs no message of its own.
+- **Where this sentence does not come.** Native goal mode is the normal start of a run with a goal
+  and a topic: the framework's own `/goal` loop decides that the goal is met. The hook makes no
+  run-end call there, so such an end brings neither this sentence nor the usual last line; in
+  that mode only the time limit and the emergency stop are covered. The message goes to Telegram only. It is best
+  effort: if the server does not answer the run-end call within eight seconds, the usual last
+  line goes out and says nothing of open work.
+- **The list goes to the server log and stays in the run's record** (`lastUnbuilt`), so the
+  next session can answer "which ones?" in plain words.
+- **Emergency stop.** The person already gets the message that the run was stopped. The open
+  pieces are written to the log and to the record; no second message follows, because the
+  person has just ended the work on purpose. The same holds when a session writes the stop
+  file itself: the stop message goes out, so this exit is not silent either.
+- **Hard blocker.** The message already names what the run needs; the open pieces are logged only.
+- **A run that crashed.** The daily sweep writes the open pieces to the log. The person hears
+  of the crash from the watch over stopped runs, not from this gate.
+- **Changing the goal (R36).** `POST /autonomous/:topic/condition` takes the new goal and the
+  number of the person's message. The server accepts it only if it received that message itself,
+  live, from the verified operator of that conversation, after the run began and after the last
+  change. The old goal, the person's words and the time are kept, and the judge sees the words
+  beside the new goal. A run needs a new message of the person for each change;
+  whether that message asks for this change is for the judge, who sees both. In native goal mode
+  the new goal goes to `/goal` without those words, so nothing compares the two there. The end time, the declared
+  files, a stop and a pause are not touched.
+
+So the guarantee of R46 reads: accreted work holds completion back K times; after that it can be
+left, and the person is told on Telegram that work is open, or that the run was stopped or is
+blocked, within the limits named above (native goal mode, other channels, a server that does not
+answer). In those cases the list stands in the server log if the server was reached, else nowhere.
 
 ## 4. Config, migration parity + awareness
 
@@ -540,8 +582,8 @@ transcript read. Integration: evaluate-completion round-trips topicId → hold �
 ratify → met-path; both PIN routes (auth, contract, persistence); timeout/degraded
 corroboration path. E2E (feature-alive): a run that creates `docs/specs/foo.md` VIA
 BASH HEREDOC (the required evasion-shaped case) and presents a met-looking transcript
-does NOT exit until corroborated/ratified; and the breaker-exit E2E asserting the
-loud labeled item. Wiring-integrity: reporter payload carries a real `file_path`
+does NOT exit until corroborated/ratified; and the breaker-exit E2E asserting that
+the trip is recorded and the exit is released (r8: no item for the person, §3.1). Wiring-integrity: reporter payload carries a real `file_path`
 end-to-end into the advisory ledger on both template copies; Codex PostToolUse group
 fires.
 
@@ -640,8 +682,8 @@ fires.
   then requires the merged-PR arm or ratification. Fail direction: keep-working,
   breaker-bounded.
 - **Emergency-stop as exit lever:** `touch`ing the emergency-stop file ends the run
-  in one step — but per R44 it is a covered exit surface: the unbuilt set is
-  enumerated identically, so the lever buys a faster exit, never a quieter one.
+  in one step. It is a covered exit surface (R44, §3.1): the person gets the stop
+  message, and the unbuilt set is written to the log and kept in the run's record.
 
 ## Open questions
 

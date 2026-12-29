@@ -48,8 +48,15 @@ that can be edited afterward).
   read by its meaning: "I don't approve" or "ok, but wait till Friday" is not a yes,
   and when it is unclear the question simply stays open.
 - **Every exit is loud.** Breaker, hard blocker, running out the clock, even the
-  emergency stop: any way a run ends with unbuilt accreted work produces one clear
-  notice naming what was left undone. The silent clock-out is gone.
+  emergency stop: a run that ends with unbuilt accreted work says so. What exactly
+  you hear, and when you do not, is in "Change r8" below.
+
+## Change r8 (December 2026): one sentence instead of a list of files
+
+- **You hear one sentence.** If a run ends at its goal or its time limit and work it began is still open, its last message says how many pieces are open. You can ask which ones, or write "finish them". A list of file names no longer comes; it is kept in the record, so the agent can explain each piece in plain words.
+- **When you do not hear it.** The sentence comes in Telegram only. It is missing when the coding tool's own goal loop ended the run, which is the usual way for a run with a goal, and when the server did not answer in time.
+- **After an emergency stop** you hear that the run was stopped, and nothing more. You ended it on purpose; the open pieces are kept in the record.
+- **You can change the goal of a running run.** The agent registers the new goal with the number of your message. The server accepts it only if it received that message itself from you, so a run needs a new message of yours for it. Whether your message really asks for the change is judged by the check that decides "done", which sees both. In the coding tool's own goal loop nothing compares the two.
 
 ## The safeguards
 
