@@ -35,6 +35,7 @@ import {
   peerDarkItemId,
   peerLabel,
   relayUnreachableItemId,
+  createRelayNoticeLetter,
   resolvePeerDarkNoticeConfig,
   queuedDarkAfterMsFor,
   createPeerDarkAuditWriter,
@@ -630,6 +631,79 @@ describe('A2ARedeliverySentinel — §3 reworked dark path', () => {
     const r2 = await h.sentinel.tick();
     expect(h.resolved[0].id).toBe(relayUnreachableItemId('echo'));
     expect(r2.darkRaised.sort()).toEqual([PEER, PEER2].sort());
+  });
+
+  it('the letter about my relay hears every pass that finds it down and every one that finds it back, and nothing on a standby', async () => {
+    const heard: string[] = [];
+    const h = harness({ noOperatorItems: true });
+    const deps = (h.sentinel as unknown as { deps: Record<string, unknown> }).deps;
+    deps.reconnectRelay = () => { /* stays down */ };
+    deps.relayLetter = { down: async (peers: number, messages: number) => { heard.push(`down ${peers} ${messages}`); }, over: async () => { heard.push('over'); } };
+    queued(tracker, 'a', NOW - 3 * H, PEER);
+    h.set.relay = 'disconnected';
+    h.set.awake = false;
+    await h.sentinel.tick();
+    h.set.awake = true;
+    await h.sentinel.tick();
+    h.set.relay = 'connected';
+    await h.sentinel.tick();
+    expect(heard).toEqual(['down 1 1', 'over']);
+  });
+
+  it('my relay is down: the named session gets one letter across a restart, one line when it is back, and is never started for it', async () => {
+    const saved = new Map<string, unknown>();
+    const letters: string[] = [];
+    let running = false;
+    let named: string | null = 'keeper';
+    const start = () => {
+      const h = harness({ noOperatorItems: true, dryRun: true });
+      const deps = (h.sentinel as unknown as { deps: Record<string, unknown> }).deps;
+      deps.reconnectRelay = () => { /* stays down */ };
+      deps.relayLetter = createRelayNoticeLetter({
+        session: () => named, isRunning: () => running,
+        send: async (session, subject, body) => { letters.push(`${session}: ${subject}. ${body}`); return { phase: 'queued' }; },
+        store: { get: <T>(k: string) => (saved.get(k) ?? null) as T | null, set: (k, v) => { saved.set(k, v); }, delete: (k) => saved.delete(k) },
+        warn: () => {},
+      });
+      return h;
+    };
+    queued(tracker, 'a', NOW - 3 * H, PEER);
+    queued(tracker, 'b', NOW - 3 * H, PEER2);
+    let h = start();
+    h.set.relay = 'disconnected';
+    await h.sentinel.tick();
+    expect(letters).toEqual([]); // not running: it waits
+    running = true;
+    await h.sentinel.tick();
+    await h.sentinel.tick();
+    expect(letters).toEqual([expect.stringContaining('Without an answer: 2 messages to 2 agents.')]);
+    h = start(); // the server started anew in the middle of it
+    h.set.relay = 'disconnected';
+    await h.sentinel.tick();
+    expect(letters).toHaveLength(1);
+    h.set.relay = 'connected';
+    running = false;
+    await h.sentinel.tick();
+    expect(letters).toHaveLength(1);
+    running = true;
+    await h.sentinel.tick();
+    await h.sentinel.tick();
+    expect(letters.slice(1)).toEqual([expect.stringContaining('keeper: The agent relay is reachable again.')]);
+    h.set.relay = 'disconnected';
+    await h.sentinel.tick();
+    h.set.relay = 'connected';
+    running = false; // its reader is gone for good: the next incident is told all the same
+    await h.sentinel.tick();
+    named = 'next keeper';
+    running = true;
+    h.set.relay = 'disconnected';
+    await h.sentinel.tick();
+    expect(letters.map((l) => l.split(':')[0])).toEqual(['keeper', 'keeper', 'keeper', 'next keeper']);
+    named = null; // as shipped: nobody is named
+    h.set.relay = 'disconnected';
+    await h.sentinel.tick();
+    expect(letters).toHaveLength(4);
+    expect(h.raised).toEqual([]);
   });
 
   it('a standby runs NO heal and raises nothing (reason `standby`), even with a dark peer', async () => {
