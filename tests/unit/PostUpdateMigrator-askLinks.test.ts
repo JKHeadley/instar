@@ -17,9 +17,13 @@ import {
   ASK_LINKS_CLAUDEMD_MARKER,
   SURFACE_REFERRAL_CLAUDEMD_SECTION,
   migrateAskLinksParagraph,
+  CHECK_BEFORE_CLAUDEMD_SECTION,
 } from '../../src/core/PostUpdateMigrator.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
+import { MESSAGING_GUIDE } from '../../src/scaffold/messagingGuide.js';
+import { CODEX_READ_LIMIT_BYTES } from '../../src/core/codexFirstRules.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ANSWER_PEOPLE } from '../../src/messaging/shared/answerPeople.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
 
@@ -29,12 +33,12 @@ function count(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
 }
 
-function newMigrator(projectDir: string): PostUpdateMigrator {
+function newMigrator(projectDir: string, hasTelegram = false): PostUpdateMigrator {
   return new PostUpdateMigrator({
     projectDir,
     stateDir: path.join(projectDir, '.instar'),
     port: 4042,
-    hasTelegram: false,
+    hasTelegram,
     projectName: 'test',
   });
 }
@@ -140,5 +144,88 @@ describe('Every ask carries its links — CLAUDE.md line', () => {
     expect(markerBlock.indexOf("'**Every ask carries its links.**'")).toBeGreaterThan(
       markerBlock.indexOf("'**Sending the operator to a page: link, words, and look first'"),
     );
+  });
+
+  it('every agent reads once: check before sending, no row of corrections, honest when asked', () => {
+    const lead = '**Check before you send; no torrent of corrections.**';
+    const fresh = generateClaudeMd('test', 'Test', 4042, false);
+    expect(count(fresh, lead)).toBe(1);
+    expect(fresh).toContain(CHECK_BEFORE_CLAUDEMD_SECTION);
+    for (const words of ['BEFORE I send it', 'I send no correction', 'EXTREMELY CRITICAL', 'Asked directly, I answer honestly at once, the error included']) {
+      expect(CHECK_BEFORE_CLAUDEMD_SECTION, words).toContain(words);
+    }
+    // The pointer leads to the five points.
+    expect(MESSAGING_GUIDE).toMatch(/\n\*\*Corrections:\*\* [\s\S]*\n1\. [\s\S]*\n5\. /);
+    expect(MESSAGING_GUIDE).toContain('still open is corrected in its place before they answer');
+    expect(MESSAGING_GUIDE).toContain('do not act on such an approval until they know');
+
+    // Existing agents: without the paragraph, with a text of their own that begins alike, and with an older line of ours.
+    const own = '**Check before you send** the invoice: is the sum right?\nAsk the shop.';
+    for (const old of ['# CLAUDE.md\n\nMy own notes.\n', `# CLAUDE.md\n\nMy own notes.\n\n${own}\n`, `# CLAUDE.md\n\nMy own notes.\n\n${lead} Older words.\nTheir second line.\n\nMore notes.\n`]) {
+      fs.writeFileSync(claudeMdPath, old);
+      expect(migrateClaudeMd(projectDir).errors).toEqual([]);
+      const after = fs.readFileSync(claudeMdPath, 'utf-8');
+      expect(count(after, CHECK_BEFORE_CLAUDEMD_SECTION)).toBe(1);
+      expect(count(after, lead)).toBe(1);
+      expect(after).not.toContain('Older words.');
+      expect(after).toContain('My own notes.');
+      for (const kept of [own, 'Their second line.', 'More notes.']) if (old.includes(kept)) expect(after).toContain(kept);
+      migrateClaudeMd(projectDir);
+      expect(fs.readFileSync(claudeMdPath, 'utf-8')).toBe(after);
+    }
+  });
+
+  it('an agent of another framework gets the paragraph once, and Codex inside the part it reads', () => {
+    const fresh = generateClaudeMd('test', 'Test', 4042, false);
+    fs.writeFileSync(claudeMdPath, fresh);
+    const run = () => {
+      const result: MigrationResult = { upgraded: [], skipped: [], errors: [] };
+      (newMigrator(projectDir) as unknown as { migrateFrameworkShadowCapabilities(r: MigrationResult): void }).migrateFrameworkShadowCapabilities(result);
+      expect(result.errors).toEqual([]);
+    };
+    const gate = '### Outbound Message Gate\n\nMessages pass a check before they send.\n';
+    const notes = 'My own notes.\n';
+    for (const old of [`# Agent\n\n${notes}`, `# Agent\n\n${notes}\n${gate}\n## Later\n\nMore notes.\n`]) {
+      for (const text of [old, old.replace(/\n/g, '\r\n')]) {
+        for (const name of ['AGENTS.md', 'GEMINI.md']) fs.writeFileSync(path.join(projectDir, name), text);
+        run();
+        const read = () => ['AGENTS.md', 'GEMINI.md'].map(name => fs.readFileSync(path.join(projectDir, name), 'utf-8'));
+        const [codex, gemini] = read();
+        for (const after of [codex, gemini]) {
+          expect(count(after, CHECK_BEFORE_CLAUDEMD_SECTION)).toBe(1);
+          expect(after).toContain('My own notes.');
+        }
+        expect(Buffer.byteLength(codex.slice(0, codex.indexOf(CHECK_BEFORE_CLAUDEMD_SECTION) + CHECK_BEFORE_CLAUDEMD_SECTION.length))).toBeLessThanOrEqual(CODEX_READ_LIMIT_BYTES);
+        run();
+        expect(read()).toEqual([codex, gemini]);
+      }
+    }
+  });
+
+  it('an update gives existing instructions the words on whom to answer, above and below our part, and once', () => {
+    const old = 'After responding, you MUST run this exact bash command to send the user your reply — without it, the user only sees sentinel messages and thinks you ignored them:';
+    const section = `## Telegram Relay (MANDATORY)\n\nMessages arrive with a prefix. ${old}\n\n\`\`\`bash\ntelegram-reply.sh N\n\`\`\`\n`;
+    const own = 'My own notes. After responding, I water the plants.\n';
+    const files = ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md'].map(name => path.join(projectDir, name));
+    const read = () => files.map(file => fs.readFileSync(file, 'utf-8'));
+    const update = () => {
+      const result: MigrationResult = { upgraded: [], skipped: [], errors: [] };
+      const migrator = newMigrator(projectDir) as unknown as Record<'migrateClaudeMd' | 'migrateFrameworkShadowCapabilities' | 'migrateClaudeMdReferenceLayout', (r: MigrationResult) => void>;
+      migrator.migrateClaudeMd(result); migrator.migrateFrameworkShadowCapabilities(result); migrator.migrateClaudeMdReferenceLayout(result);
+      expect(result.errors).toEqual([]);
+    };
+    for (const file of files) fs.writeFileSync(file, `# Agent\n\n${own}\n${section}`);
+    update();
+    // The owner's part of CLAUDE.md now stands below ours: an old copy that lands there is renewed too.
+    fs.appendFileSync(files[0], `\n${section}`);
+    update();
+    const after = read();
+    for (const text of after) {
+      expect(text).not.toContain(old);
+      expect(text).toContain(ANSWER_PEOPLE);
+      expect(text).toContain('My own notes. After responding, I water the plants.');
+    }
+    update();
+    expect(read()).toEqual(after);
   });
 });
