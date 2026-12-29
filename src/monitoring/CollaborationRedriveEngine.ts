@@ -327,7 +327,7 @@ export class CollaborationRedriveEngine {
       if (lastNudge && jaccard3gram(lastNudge, nudgeText) >= this.cfg.dedupeJaccard) {
         result.skipped[c.id] = 'novelty-guard-near-dup';
         recordHeld('nudge nearly repeats the last one', { commitmentId: c.id, peer });
-        await this.escalateCapHit(c, 'novelty-guard near-duplicate nudges');
+        await this.escalateCapHit(c, 'This reminder was held back because it repeats the last one.');
         continue;
       }
 
@@ -406,7 +406,8 @@ export class CollaborationRedriveEngine {
 
       const newCount = mutatedCommitment?.redriveCount ?? 0;
       if (newCount >= this.cfg.maxRedrives) {
-        await this.escalateCapHit(c, `cap reached (${newCount}/${this.cfg.maxRedrives})`);
+        // The count also rises when a send fails, so this says tried, not sent.
+        await this.escalateCapHit(c, `Reminders tried without an answer: ${newCount}. No further reminder goes out by itself.`);
       }
     }
 
@@ -495,7 +496,7 @@ export class CollaborationRedriveEngine {
       : `Hi ${peer} — second follow-up; the thread has been quiet for a while.`;
     const closing = attemptNumber === 1
       ? `Could you confirm where this stands or share a concrete next step? If you're blocked, what would unblock you?`
-      : `Could you confirm where this stands? If you're blocked or this isn't a priority right now, just say so — I'll escalate to the operator and stop pinging. (This is my last automated nudge on this thread.)`;
+      : `Could you confirm where this stands? If you're blocked or this isn't a priority right now, just say so and I'll stop pinging. (This is my last automated nudge on this thread.)`;
     return [
       opener,
       ``,
@@ -507,12 +508,12 @@ export class CollaborationRedriveEngine {
     ].join('\n');
   }
 
-  private async escalateCapHit(c: Commitment, reason: string): Promise<void> {
+  private async escalateCapHit(c: Commitment, happened: string): Promise<void> {
     if (!this.deps.raiseAttention) return;
     try {
       await this.deps.raiseAttention({
-        title: `collaboration with ${c.relatedAgent ?? 'remote'} stalled — your call`,
-        body: `${reason}. Commitment ${c.id}: "${c.userRequest.slice(0, 200)}". I sent the bounded follow-ups and have stopped; the operator decides next.`,
+        title: `No answer yet from ${c.relatedAgent ?? 'another agent'}`,
+        body: `${happened} Commitment ${c.id}: "${c.userRequest.slice(0, 200)}". The conversation that made the promise decides what happens next.`,
         priority: 'medium',
         source: 'collaboration-redrive',
       });

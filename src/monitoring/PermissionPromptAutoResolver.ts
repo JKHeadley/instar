@@ -806,7 +806,7 @@ export class PermissionPromptAutoResolver {
         fingerprint: approval.stableFingerprint,
         matchedPatternNames: approval.matchedPatternNames,
         reason:
-          'a session is wedged on an approval prompt I could not auto-clear (the host may have changed its prompt UI) — it needs a look',
+          `session ${session} is wedged on an approval prompt I could not auto-clear (the host may have changed its prompt UI)`,
       });
       this.audit(
         now,
@@ -933,9 +933,9 @@ export class PermissionPromptAutoResolver {
         // answer it yourself" — so asserting the first when it is the second
         // sends them looking for a fault that does not exist.
         reason:
-          'a session is wedged on a menu I did not auto-clear — either the prompt is ' +
+          `session ${session} is wedged on a menu I did not auto-clear — either the prompt is ` +
           'unrecognized or drifted, or it is a framework whose menu I deliberately do ' +
-          'not answer. Either way it needs a person.',
+          'not answer.',
       });
     }
   }

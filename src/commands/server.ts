@@ -10028,6 +10028,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               category: 'session',
               priority: 'NORMAL',
               sourceContext: 'permission-prompt-auto-resolver',
+              lane: 'agent-health', // the agents' own work: recorded for them, not sent to the owner
             });
           } catch { /* observability must never throw into the floor */ }
         },
