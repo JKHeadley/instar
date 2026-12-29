@@ -174,6 +174,7 @@ describe('detectCrossModelReviewer (registry walk)', () => {
     const r = detectCrossModelReviewer({
       codexPathDetected: null,
       geminiPathDetected: null,
+      claudePathDetected: null,
       env: {},
     });
     expect(r.available).toBe(false);
@@ -318,7 +319,7 @@ describe('runCrossModelReview — the three outcome states', () => {
   it('unavailable: no framework → status unavailable, never throws/blocks', async () => {
     const r = await runCrossModelReview({
       assembled,
-      detectInputs: { codexPathDetected: null, geminiPathDetected: null, env: {} },
+      detectInputs: { codexPathDetected: null, geminiPathDetected: null, claudePathDetected: null, env: {} },
     });
     expect(r.status).toBe('unavailable');
     expect(r.flag).toBe('cross-model-review: unavailable');

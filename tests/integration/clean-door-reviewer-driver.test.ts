@@ -63,8 +63,8 @@ describe('driver --family claude-code path (enabled)', () => {
     expect(r.flag).not.toContain('cross-model-review:');
   });
 
-  it('on the FLEET (no config) --family claude-code is refused — trusted-egress ≠ enabled', async () => {
-    const r = await runFamily('claude-code', {}, stub('x'));
+  it('an explicit opt-out refuses a direct Claude request', async () => {
+    const r = await runFamily('claude-code', { specConverge: { reviewers: { anthropic: { enabled: false } } } }, stub('x'));
     expect(r).toEqual({ refused: 'no-supported-framework' });
   });
 
@@ -91,9 +91,9 @@ describe('driver --detect-only path — family present only when enabled', () =>
     expect(all.some((d) => d.framework === 'claude-code')).toBe(true);
   });
 
-  it('FLEET (no config): detect-only does NOT carry claude-code', () => {
+  it('an ordinary agent detects an installed Claude reviewer without a preference', () => {
     const all = detectAllCrossModelReviewers(inputs, {});
-    expect(all.some((d) => d.framework === 'claude-code')).toBe(false);
+    expect(all.some((d) => d.framework === 'claude-code')).toBe(true);
   });
 });
 
@@ -124,7 +124,7 @@ describe('runCrossModelReview honors the config gate', () => {
     expect(r.flag).not.toContain('cross-model-review:');
   });
 
-  it('on the FLEET (no config) with only claude installed, the run is unavailable (claude not active)', async () => {
+  it('an installed Claude reviewer stays unavailable when the framework is disabled', async () => {
     const assembled = assembleReviewerPrompt({
       reviewerTemplate: 'Review {SPEC_PATH}.',
       specMarkdown: '# spec',
@@ -133,7 +133,8 @@ describe('runCrossModelReview honors the config gate', () => {
     const r = await runCrossModelReview({
       assembled,
       config: {},
-      detectInputs: { codexPathDetected: null, geminiPathDetected: null, claudePathDetected: '/bin/claude', claudeConfigHomePresent: true },
+      providerOverride: stub('Verdict: CLEAN'),
+      detectInputs: { enabledFrameworks: ['codex-cli'], codexPathDetected: null, geminiPathDetected: null, claudePathDetected: '/bin/claude', claudeConfigHomePresent: true },
     });
     expect(r.status).toBe('unavailable');
   });
