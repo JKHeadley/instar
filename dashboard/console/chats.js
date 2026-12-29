@@ -18,6 +18,7 @@ import { frontCouldNotReach } from './net-state.js';
 import { savedChats, savedPage, savedThread, savedWords, savedPosition, restorePosition } from './saved-chats.js';
 import { sendPageAct } from './owner-send.js';
 import { conversationSession } from './conversation-session.js';
+import { ChatSearch } from './chat-search.js';
 import { isLinkedToken } from './linked-dashboard.js';
 import { beginConsoleOutbox, getConsoleOutbox, tryLiveStop, isOutboxStorageFailure, captureSignInFence, signInFenceMatches } from './outbox-runner.js';
 import {
@@ -604,6 +605,7 @@ class ChatsPage {
     this.sortSelect = sort.querySelector('select');
     this.sourceSelect = source.querySelector('select');
     this.listFilters = el('div', { class: 'chat-filter-options', hidden: true }, sort, source);
+    this.search = new ChatSearch(this, shortTime);
     this.stopChatLinks?.();
     this.requestHost = document.getElementById('needsStrip');
     const updateLinks = () => { if (this.live) this.paintList(true); };
@@ -628,6 +630,7 @@ class ChatsPage {
         this.needCard(),
         el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Work · Conversations' }), el('h1', { class: 'page-title', text: 'Conversations' })),
         skew ? el('p', { class: 'card-line chat-note', text: `Your computer's clock is ${Math.abs(skew)} minutes off.` }) : null,
+        this.search.el,
         this.viewToggleEl, this.listFilters,
         el('div', { class: 'chat-list-actions' }, newBtn),
         this.pendingEl, this.listPinNoteEl, this.listStatusEl, this.listRetryEl, this.failedEl, this.listEl, this.moreBtn, el('div', { class: 'chat-browser-settings' }, forget)),
@@ -640,6 +643,7 @@ class ChatsPage {
     void this.ensureOutbox().catch((error) => { this.outboxError = error; this.paintPendingSends(); });
   }
   teardownApp() {
+    this.search?.close(); this.search = null;
     this.firstGrouping = null;
     this.listRequest?.controller?.abort();
     this.releaseLeadership();

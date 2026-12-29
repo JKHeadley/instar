@@ -1408,6 +1408,18 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .chat-rows { display: flex; flex-direction: column; }
 .chat-row { display: flex; gap: var(--s-3); align-items: center; text-decoration: none; color: inherit; padding: var(--s-3) var(--s-2); border-radius: var(--r-md); }
 .chat-row.open { background: var(--accent-wash); }
+/* Search over all conversations: while an answer is shown it stands in place of the list. */
+.chat-search { margin: var(--s-2) 0; }
+.chat-search-form { display: flex; gap: var(--s-2); }
+.chat-search-input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border-radius: var(--r-md); border: 1px solid var(--hairline-strong); background: var(--surface-solid); color: var(--text); font: inherit; font-size: 16px; }
+.chat-search-form .btn-quiet, .chat-search-modes .chip { min-height: 44px; }
+.chat-search-modes:not([hidden]) { display: flex; gap: var(--s-2); margin: var(--s-2) 0; }
+.chat-search-modes .chip[aria-pressed="true"] { border-color: var(--accent); color: var(--text-strong); background: var(--accent-wash); font-weight: 700; }
+.chat-search .card-line { margin: var(--s-1) 0 0; }
+.chat-search-results { list-style: none; margin: 0; padding: 0; }
+.chat-search-results .chat-row-preview { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.chat-search-results mark { background: var(--accent-wash); color: var(--text-strong); font-weight: 600; border-radius: 3px; }
+.chat-list > .chat-search.active ~ *:not(.chat-pending) { display: none; }
 /* Conversations pinned to the top of the list (conversation-list-pins) */
 .chat-row-wrap { display: flex; align-items: center; gap: var(--s-1); }
 .chat-row-wrap > .chat-row { flex: 1; min-width: 0; }

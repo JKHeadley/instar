@@ -116,6 +116,7 @@ it('reads the journal a few times in a round over the projects, not once more fo
   const bound = keys.map((key) => ({ data: buildBindingPut({ conversationKey: key, goal: `Sample ${key}`, checkCadenceHours: 24, doneDefinition: [{ id: 'a', kind: 'judgment', text: 'Done' }],
     linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date(at).toISOString() } as never)(hlc, 'home')!, origin: 'home' }));
   let reads = 0;
+  let complete = true;
   let pacing: (key: string) => never = () => null as never;
   const cos = new ChiefOfStaffLoop({ now: () => Date.now(), machineId: 'home', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
     momentumPacing: (key: string) => pacing(key), journal: { loadUnion: () => bound } } as never);
@@ -125,7 +126,7 @@ it('reads the journal a few times in a round over the projects, not once more fo
   vi.useFakeTimers();
   try {
     const runtime = await startProjectMomentumForServer(() => ({
-      journal: { flush() {}, readKindComplete: () => { reads += 1; return { complete: true, entries }; } },
+      journal: { flush() {}, readKindComplete: () => { reads += 1; return { complete, entries }; } },
       registry, selfMachineId: 'home',
       s12Pool: { machines: () => [], selfReceive: () => advertises },
       onReady: pm => { pacing = pm.pacing as never; },
@@ -135,6 +136,17 @@ it('reads the journal a few times in a round over the projects, not once more fo
           resolveChiefOfStaff: async () => null, resolveConversation: async () => null, sendRequest: async () => ({ delivered: false }), wake: async () => ({ sent: false }) } } as never,
     }));
     expect(cos.projectsSummary()).toHaveLength(20);
+    // A list of all projects reads the journal once, also an unreadable one, and says of each project what a question about it alone says.
+    for (const readable of [true, false]) {
+      complete = readable;
+      expect(cos.projectsSummary()).toEqual(keys.map((key) => cos.projectsSummary(key)[0]));
+      for (const list of [() => cos.projectsSummary(), () => cos.projectsOverview()!]) {
+        reads = 0;
+        expect(list()).toHaveLength(20);
+        expect(reads).toBe(1);
+      }
+    }
+    complete = true;
     parkedAsked.mockClear();
     holds = true;
     reads = 0;
