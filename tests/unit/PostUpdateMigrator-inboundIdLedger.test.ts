@@ -106,9 +106,33 @@ describe('PostUpdateMigrator — A2A inbound message-id ledger', () => {
     expect(md).toContain('http://localhost:4040/a2a/inbound-ids?sender=');
   });
 
-  it('config default backfills retentionDays and omits enabled (dev gate decides)', () => {
+  it('updates the old ledger explanation once and preserves an explicit opt-out across two updates', () => {
+    const stateDir = path.join(projectDir, '.instar');
+    const file = path.join(stateDir, 'config.json');
+    fs.writeFileSync(file, JSON.stringify({ threadline: { inboundIdLedger: { enabled: false, retentionDays: 21 } } }));
+    fs.writeFileSync(claudeMdPath, '### A2A inbound message-id ledger\n\nI keep a two-week list of every agent-to-agent message id I accept. It lives behind the development-agent gate.\n');
+    const m = new PostUpdateMigrator({ projectDir, stateDir, port: 4321, hasTelegram: false, projectName: 'test' });
+    const shadow = path.join(projectDir, 'AGENTS.md');
+    fs.copyFileSync(claudeMdPath, shadow);
+    for (let n = 0; n < 2; n++) {
+      const result: MigrationResult = { upgraded: [], skipped: [], errors: [] };
+      (m as unknown as { migrateConfig(r: MigrationResult): void }).migrateConfig(result);
+      expect(result.errors).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(file, 'utf8')).threadline.inboundIdLedger).toEqual({ enabled: false, retentionDays: 21 });
+      expect(run().errors).toEqual([]);
+      (m as unknown as { migrateFrameworkShadowCapabilities(r: MigrationResult): void }).migrateFrameworkShadowCapabilities(result);
+      expect(result.errors).toEqual([]);
+    }
+    expect(fs.readFileSync(shadow, 'utf8').split('The ledger is on by default.')).toHaveLength(2);
+    const md = fs.readFileSync(claudeMdPath, 'utf8');
+    expect(md).not.toContain('It lives behind the development-agent gate.');
+    expect(md.split('The ledger is on by default.')).toHaveLength(2);
+    expect(generateClaudeMd('test', 'Test', 4040, false)).toContain('The ledger is on by default.');
+  });
+
+  it('backfills retention without creating a development switch', () => {
     const d = getMigrationDefaults('standalone') as { threadline?: { inboundIdLedger?: Record<string, unknown> } };
     expect(d.threadline?.inboundIdLedger).toEqual({ retentionDays: 14 });
-    expect(DEV_GATED_FEATURES.some((f) => f.configPath === 'threadline.inboundIdLedger.enabled')).toBe(true);
+    expect(DEV_GATED_FEATURES.some((f) => f.configPath === 'threadline.inboundIdLedger.enabled')).toBe(false);
   });
 });

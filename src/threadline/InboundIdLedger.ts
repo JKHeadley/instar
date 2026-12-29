@@ -1196,11 +1196,10 @@ export class InboundIdLedgerController {
 export interface InboundIdLedgerConfigBlock { enabled?: boolean; retentionDays?: number }
 
 /**
- * `threadline.inboundIdLedger.enabled` omitted ⇒ the development-agent gate
- * (live on a dev agent, dark on the fleet). Mirrors resolveDevAgentGate.
+ * Enabled unless explicitly disabled. Keep the second argument for older callers.
  */
-export function resolveInboundIdLedgerEnabled(block: InboundIdLedgerConfigBlock | undefined | null, developmentAgent: boolean | undefined): boolean {
-  return block?.enabled ?? !!developmentAgent;
+export function resolveInboundIdLedgerEnabled(block: InboundIdLedgerConfigBlock | undefined | null, _developmentAgent: boolean | undefined): boolean {
+  return block?.enabled ?? true;
 }
 
 /**
