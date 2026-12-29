@@ -731,27 +731,15 @@ describe('action list (§5)', () => {
     expect(sent.sent).toBe(true);
     expect(h.attention[0].description).toContain('https://agent.example/dashboard?tab=feedback-drain');
   });
-  it('carries serious needs-review holds once each, at most 10 plus a count line, to the configured topic', async () => {
+  it('reports held for review are agent work: however many and however serious, they make no list', async () => {
     h = await createHarness({ config: { actionTopicId: 4242, maxBatchChars: 200_000 } });
     h.second.verdict = false;
     for (let i = 0; i < 12; i++) await h.addItem(`v${i}`, { reports: 2 });
-    await h.addItem('quiet', { reports: 1 });
-    h.decide.fn = (packets) => packets.map((p) => decisionRow(p.clusterId, { disposition: 'ignore', reason: 'not-a-defect', severity: p.clusterId === 'quiet' ? 'medium' : 'high' }));
-    // 'quiet' is a medium, one-report needs-review only if a keyword fires; give it one.
-    h.reports.get('quiet')![0].description = 'possible leak';
+    h.decide.fn = (packets) => packets.map((p) => decisionRow(p.clusterId, { disposition: 'ignore', reason: 'not-a-defect', severity: 'high' }));
     await h.service.tick();
-    const result = await h.service.sendActionList();
-    expect(result.sent).toBe(true);
-    expect(h.sent).toHaveLength(1);
-    const lines = h.sent[0].text.split('\n').filter((l) => l.startsWith('• '));
-    expect(lines.filter((l) => l.includes('Held for review'))).toHaveLength(10);
-    expect(h.sent[0].text).toContain('…and 2 more');
-    expect(h.sent[0].text).toContain('1 other item(s) are held for review');
-    expect(h.sent[0].text).toContain('https://agent.example/dashboard?tab=feedback-drain');
-    h.now.value += DAY;
-    await h.service.sendActionList();
-    const second = h.sent[1]?.text ?? '';
-    expect(second.split('\n').filter((l) => l.includes('Held for review'))).toHaveLength(2);
+    expect(h.store.inState('hold').filter((r) => r.reason === 'needs-review')).toHaveLength(12);
+    expect(await h.service.sendActionList()).toMatchObject({ sent: false, reason: 'nothing-new' });
+    expect(h.sent).toHaveLength(0);
   });
 });
 
@@ -904,24 +892,18 @@ describe('review fixes: deadlines, generations, quota order, sampling, action-li
     expect(h.calls.length).toBe(calls);
   });
 
-  it('the action list stamps exactly the items it showed (authority line first, the rest wait)', async () => {
+  it('an approval that needs the PIN is listed alone, without the held reports beside it', async () => {
     h = await createHarness({ config: { maxBatchChars: 200_000 } });
     h.second.verdict = false;
     for (let i = 0; i < 12; i++) await h.addItem(`v${i}`, { reports: 2 });
     h.decide.fn = (packets) => packets.map((p) => decisionRow(p.clusterId, { disposition: 'ignore', reason: 'not-a-defect', severity: 'high' }));
     await h.service.tick();
     h.approve('revoke');
-    const first = await h.service.sendActionList();
-    expect(first.sent).toBe(true);
-    const text = h.attention.at(-1)!.description!;
-    const shownHolds = text.split('\n').filter((l) => l.includes('Held for review')).length;
-    expect(text).toContain('Approve the feedback sorting model');
-    expect(shownHolds).toBe(9);
-    expect(h.store.inState('hold').filter((r) => r.notifiedAt !== null)).toHaveLength(9);
+    expect(await h.service.sendActionList()).toMatchObject({ sent: true, items: 1 });
+    const lines = h.attention.at(-1)!.description!.split('\n').filter((l) => l.startsWith('• '));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('Approve the feedback sorting model');
     h.now.value += DAY;
-    await h.service.sendActionList();
-    const second = h.attention.at(-1)!.description!;
-    expect(second).not.toContain('Approve the feedback sorting model');
-    expect(second.split('\n').filter((l) => l.includes('Held for review'))).toHaveLength(3);
+    expect(await h.service.sendActionList()).toMatchObject({ sent: false, reason: 'nothing-new' });
   });
 });
