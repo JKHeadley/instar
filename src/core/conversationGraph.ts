@@ -129,8 +129,23 @@ export function sha256Hex(text: string): string {
   return crypto.createHash('sha256').update(text).digest('hex');
 }
 
-/** The internal map key for a node: its canonical JSON. */
-export function nodeKey(ref: NodeRef): string { return canonicalJson(ref); }
+/**
+ * The internal map key for a node: its canonical JSON. Telegram and app chats, nearly every node, are written out
+ * directly, because one tree reading asks for tens of thousands of keys; any other shape takes the general way.
+ */
+export function nodeKey(ref: NodeRef): string {
+  if (ref.kind === 'conversation') {
+    let fields = 0;
+    for (const _ in ref) fields += 1;
+    if (ref.platform === 'telegram' && fields === 4 && typeof ref.chatId === 'string' && Number.isSafeInteger(ref.topicId)) {
+      return `{"chatId":${JSON.stringify(ref.chatId)},"kind":"conversation","platform":"telegram","topicId":${ref.topicId}}`;
+    }
+    if (ref.platform === 'app' && fields === 3 && typeof ref.conversationKey === 'string') {
+      return `{"conversationKey":${JSON.stringify(ref.conversationKey)},"kind":"conversation","platform":"app"}`;
+    }
+  }
+  return canonicalJson(ref);
+}
 
 /** Route parameter form: base64url(canonical JSON NodeRef). */
 export function encodeRouteRef(ref: NodeRef): string {

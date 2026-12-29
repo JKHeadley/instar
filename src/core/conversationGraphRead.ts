@@ -68,6 +68,8 @@ export const MAX_PROPOSED_CARDS = 50;
 export const TREE_MAX_DEPTH = 4;
 export const TREE_CHILD_LIMIT = 20;
 export const TREE_NODE_BUDGET = 400;
+/** At most this many trees are held for their later pages; the oldest goes first and its reader starts again. */
+const MAX_FROZEN_TREES = 8;
 
 /**
  * A tracked project the tree may label an effort with: its conversation, the project's title and the
@@ -141,8 +143,27 @@ interface Snapshot {
 
 const MAX_SNAPSHOTS = 1000;
 
+type TreeSection = 'projects' | 'groups' | 'ungrouped';
+/** One row of the whole tree in reading order, with the place of its parent and of its last child in that order. */
+interface TreeRow { node: TreeNode; section: TreeSection; parent: number; lastChild: number }
+/** The whole tree as its first page read it. Later pages are cut from it, so no chat is lost or shown twice. */
+interface FrozenTree {
+  principalKey: string;
+  grantVersion: string;
+  expiresAt: number;
+  revision: string;
+  groups: TreeNode[];
+  rows: TreeRow[];
+  /** Every chat and group that a row, a count, a project label or a proposed card of this tree came from. */
+  refs: NodeRef[];
+  /** Where in `rows` each page begins, then the end. */
+  starts: number[];
+  pages: number;
+}
+
 export class ConversationGraphReadModel {
   private readonly snapshots = new Map<string, Snapshot>();
+  private readonly trees = new Map<string, FrozenTree>();
   private readonly cursorKey = crypto.randomBytes(32);
   private readonly pageSize: number;
   private readonly ttlMs: number;
@@ -271,7 +292,11 @@ export class ConversationGraphReadModel {
   /**
    * The phone's tree (work-front-doors stage 2, "Mobile hierarchy routes"; hierarchy v3 §7.4): the viewer's root
    * efforts, paged like the Overview but without its five-row cut, each with its visible children nested down to
-   * TREE_MAX_DEPTH, at most TREE_CHILD_LIMIT children a node and TREE_NODE_BUDGET nodes a response. Everything comes
+   * TREE_MAX_DEPTH. `items` holds at most TREE_CHILD_LIMIT children a node and TREE_NODE_BUDGET nodes a response.
+   * `sections` holds the whole placement, however large: at most TREE_NODE_BUDGET rows a page, each row once. A branch
+   * that goes on names its ancestors again on the next page and has `childrenComplete` on the page of its last child.
+   * All pages come from one reading and carry the same `placementRevision`; `placementComplete` stands on the last.
+   * A tree that fits on one page has neither. Everything comes
    * from the same viewer-filtered projection as roots() and node(), built once: a hidden node is never counted,
    * nested, proposed or used to label a project. A node whose children are cut says so (`childrenComplete: false`);
    * the phone opens it with node(), which pages the rest.
@@ -287,8 +312,11 @@ export class ConversationGraphReadModel {
   private treeUnscoped(viewer: GraphViewer, q: { cursor?: string | null; projects?: TreeProject[] | null }): ReadResult {
     const ready = this.source.readiness();
     if (!ready.ready) return this.unavailable(ready.reason);
+    const later = q.cursor ? this.laterTreePage(viewer, q.cursor) : null;
+    if (later) return later;
     const { projection, graph, revision, partialReasons } = this.project(viewer);
-    const page = this.page(viewer, 'tree', q.cursor ?? null, () => projection.list('overview', null));
+    const allRoots = q.cursor ? null : projection.list('overview', null);
+    const page = this.page(viewer, 'tree', q.cursor ?? null, () => allRoots ?? []);
     if ('status' in page) return page;
     const tracked = new Map<string, { title: string; conversationKey: string; registry: boolean }>();
     for (const p of q.projects ?? []) {
@@ -297,11 +325,9 @@ export class ConversationGraphReadModel {
         tracked.set(nodeKey(ref), { title: p.title, conversationKey: p.conversationKey, registry: p.source === 'registry' });
       }
     }
-    let budget = TREE_NODE_BUDGET;
     // The card record is read once per tree, not once per effort.
     const placements = this.source.cardPlacements ? this.source.cardPlacements() : null;
     const flat = (item: ProjectionItem): TreeNode => {
-      budget -= 1;
       const out: TreeNode = { ref: item.ref, routeRef: encodeRouteRef(item.ref), title: item.title, kind: item.kind, role: item.role,
         sourceFreshness: item.sourceFreshness, visibleChildCount: item.visibleChildCount };
       if (item.placedBy) out.placedBy = item.placedBy;
@@ -327,30 +353,26 @@ export class ConversationGraphReadModel {
       if (depth >= TREE_MAX_DEPTH) complete = childRefs.length === 0;
       else {
         for (const r of childRefs) {
-          if (children.length >= TREE_CHILD_LIMIT || budget <= 0) { complete = false; break; }
           const child = projection.item(r);
           if (child) children.push(build(child, depth + 1));
         }
       }
       out.children = children;
       out.childrenComplete = complete;
-      const proposed: TreeNode[] = [];
-      for (const p of this.proposedFor(effortRef, graph, projection, placements)) {
-        if (budget <= 0) { out.proposedComplete = false; break; }
-        proposed.push(flat(p));
-      }
+      const proposed = this.proposedFor(effortRef, graph, projection, placements).map(flat);
       if (proposed.length) out.proposed = proposed;
       return out;
     };
-    const items: TreeNode[] = [];
-    for (const r of page.refs) {
+    const roots: TreeNode[] = [];
+    for (const r of allRoots ?? page.refs) {
       const item = projection.item(r);
-      if (item) items.push(build(item, 1));
+      if (item) roots.push(build(item, 1));
     }
+    const { items, cut } = cutItems(roots.slice(0, this.pageSize));
     // The Chief of Staff conversation heads the tree, as it heads the Overview (first page only).
     const rootRef = (q.cursor ?? '') === '' ? this.rootRef() : null;
     const rootItem = rootRef ? projection.item(rootRef) : null;
-    const groups = items.filter((item) => item.kind === 'effort');
+    const groups = roots.filter((item) => item.kind === 'effort');
     const projects: TreeNode[] = [];
     const ungrouped: TreeNode[] = [];
     const refs = projection.list('all', null).filter((ref) => ref.kind === 'conversation');
@@ -358,11 +380,11 @@ export class ConversationGraphReadModel {
       .map((p) => p.conversationKey));
     const membership = this.source.treeProjectMembership?.(refs, registryKeys);
     let placementComplete = false;
-    if (membership && q.projects && !q.cursor && !page.nextCursor && partialReasons.length === 0) {
+    if (membership && q.projects && !q.cursor && partialReasons.length === 0) {
       const projectRows = new Map<string, TreeNode>();
       const wholeBranch = (row: TreeNode): boolean => row.childrenComplete !== false && row.proposedComplete !== false
         && (row.children?.every(wholeBranch) ?? true);
-      placementComplete = groups.every(wholeBranch) && refs.length <= TREE_NODE_BUDGET
+      placementComplete = groups.every(wholeBranch)
         && graph.conflicts.length === 0 && refs.every((ref) => membership.has(nodeKey(ref)));
       // Registry projects the tree cannot show as a project row (not in this viewer's tree, ancestry withheld, in an
       // owner group, where the owner's placement wins, or inside another project, which places it as its child)
@@ -378,7 +400,7 @@ export class ConversationGraphReadModel {
           skippedRegistry.add(project.conversationKey);
           continue;
         }
-        if (!item || budget <= 0 || projectRows.has(project.conversationKey)) { placementComplete = false; continue; }
+        if (!item || projectRows.has(project.conversationKey)) { placementComplete = false; continue; }
         const row = flat(item);
         row.project = { title: project.title, conversationKey: project.conversationKey };
         row.projectConversationKey = project.conversationKey;
@@ -417,14 +439,12 @@ export class ConversationGraphReadModel {
           const project = projectRows.get(key);
           if (!project || !project.children) { placementComplete = false; continue; }
           if (nodeKey(project.ref) !== nodeKey(ref)) {
-            if (budget <= 0) { placementComplete = false; continue; }
             const parent = typeof assignment === 'object' && assignment !== null ? assignment.parentNodeKey : nodeKey(project.ref);
             const children = childrenByParent.get(parent) ?? [];
             children.push({ ...flat(item), projectConversationKey: key });
             childrenByParent.set(parent, children);
           }
         } else if (!grouped) {
-          if (budget <= 0) { placementComplete = false; continue; }
           ungrouped.push(flat(item));
         }
       }
@@ -435,11 +455,11 @@ export class ConversationGraphReadModel {
         childrenByParent.delete(key);
         row.visibleChildCount = children.length;
         row.children = [];
-        row.childrenComplete = depth < TREE_MAX_DEPTH && children.length <= TREE_CHILD_LIMIT;
+        row.childrenComplete = depth < TREE_MAX_DEPTH;
         if (!row.childrenComplete) placementComplete = false;
         if (depth >= TREE_MAX_DEPTH) return;
         const path = new Set([...ancestors, key]);
-        for (const child of children.slice(0, TREE_CHILD_LIMIT)) {
+        for (const child of children) {
           if (path.has(nodeKey(child.ref)) || child.projectConversationKey !== row.projectConversationKey) {
             placementComplete = false;
             row.childrenComplete = false;
@@ -458,12 +478,46 @@ export class ConversationGraphReadModel {
           project.descendantConversationCount = count(project) - 1;
         }
       }
-
     }
-    return { status: 200, body: { ...this.envelope(revision, partialReasons), ...(rootItem ? { root: flat(rootItem) } : {}),
-      items, nextCursor: page.nextCursor, projects: q.projects ? 'known' : 'unknown',
-      sections: { projects, groups, ungrouped: placementComplete ? ungrouped : [] }, placementComplete,
-      limits: { depth: TREE_MAX_DEPTH, childrenPerNode: TREE_CHILD_LIMIT, nodes: TREE_NODE_BUDGET } } };
+    const root = rootItem ? { root: flat(rootItem) } : {};
+    const head = { ...this.envelope(revision, partialReasons), ...root };
+    if (placementComplete) {
+      const rows = treeRows({ projects, groups, ungrouped });
+      const starts = pageStarts(rows);
+      const pages = Math.max(starts.length - 1, Math.ceil(roots.length / this.pageSize));
+      if (pages <= 1) return { status: 200, body: { ...head, ...treeBody({ items, nextCursor: null, sections: { projects, groups, ungrouped }, placementComplete }) } };
+      const id = crypto.randomBytes(16).toString('base64url');
+      const tree: FrozenTree = { principalKey: viewer.principalKey, grantVersion: viewer.grantVersion, revision,
+        expiresAt: this.source.now().getTime() + this.ttlMs, groups: roots, rows, refs: refsOf(rows), starts, pages };
+      this.trees.set(id, tree);
+      if (this.trees.size > MAX_FROZEN_TREES) this.trees.delete(this.trees.keys().next().value!);
+      return { status: 200, body: { ...head, ...this.treePage(id, tree, 0) } };
+    }
+    // Not everything could be placed for sure: what is known, within the limits of one page.
+    return { status: 200, body: { ...head, ...treeBody({ items, nextCursor: page.nextCursor, projects: q.projects ? 'known' : 'unknown',
+      sections: { projects: cut(projects), groups: items.filter((item) => item.kind === 'effort'), ungrouped: [] }, placementComplete }) } };
+  }
+
+  private treePage(id: string, tree: FrozenTree, page: number): Record<string, unknown> {
+    const last = page === tree.pages - 1;
+    return { ...treeBody({ items: cutItems(tree.groups.slice(page * this.pageSize, (page + 1) * this.pageSize)).items,
+      nextCursor: last ? null : encodeCursor(id, String(page + 1), this.cursorKey),
+      sections: sectionPage(tree.rows, tree.starts[page] ?? tree.rows.length, tree.starts[page + 1] ?? tree.rows.length),
+      placementComplete: last }), placementRevision: id };
+  }
+
+  /** A later page of a tree held from its first page; null when the cursor is not one of these. */
+  private laterTreePage(viewer: GraphViewer, cursor: string): ReadResult | null {
+    const parsed = decodeCursor(cursor, this.cursorKey);
+    const tree = parsed && this.trees.get(parsed.snapshotId);
+    if (!parsed || !tree) return null;
+    const refuse = (reason: 'grant-changed' | 'snapshot-expired'): ReadResult => { this.trees.delete(parsed.snapshotId); return stale(reason); };
+    if (tree.expiresAt <= this.source.now().getTime()) return refuse('snapshot-expired');
+    if (tree.principalKey !== viewer.principalKey || tree.grantVersion !== viewer.grantVersion) return refuse('grant-changed');
+    // Rights are asked again for the whole tree, not only for this page's rows: a group's project label and its counts can
+    // come from a chat on another page. One chat that is gone makes the reader start anew.
+    if (!tree.refs.every((ref) => viewer.mayView(ref))) return refuse('grant-changed');
+    return { status: 200, body: { ...this.envelope(tree.revision, []), ...this.treePage(parsed.snapshotId, tree, Number(parsed.lastKey)) } };
   }
 
   /**
@@ -599,8 +653,94 @@ export class ConversationGraphReadModel {
   }
 
   private sweep(now: number): void {
-    for (const [id, s] of this.snapshots) if (s.expiresAt <= now) this.snapshots.delete(id);
+    for (const held of [this.snapshots, this.trees]) for (const [id, s] of held) if (s.expiresAt <= now) held.delete(id);
   }
+}
+
+function treeBody(b: { items: TreeNode[]; nextCursor: string | null; projects?: 'known' | 'unknown';
+  sections: Record<TreeSection, TreeNode[]>; placementComplete: boolean }): Record<string, unknown> {
+  return { items: b.items, nextCursor: b.nextCursor, projects: b.projects ?? 'known', sections: b.sections, placementComplete: b.placementComplete,
+    limits: { depth: TREE_MAX_DEPTH, childrenPerNode: TREE_CHILD_LIMIT, nodes: TREE_NODE_BUDGET } };
+}
+
+/** `items` for one answer: at most TREE_CHILD_LIMIT children a node and TREE_NODE_BUDGET nodes, and what is cut says so. */
+function cutItems(roots: TreeNode[]): { items: TreeNode[]; cut(more: TreeNode[]): TreeNode[] } {
+  // Every root of the page has its place first, because the next page goes on behind the last of them.
+  let budget = TREE_NODE_BUDGET - roots.length;
+  const one = (node: TreeNode): TreeNode => {
+    const out: TreeNode = { ...node };
+    if (node.children) {
+      out.children = [];
+      for (const child of node.children) {
+        if (out.children.length >= TREE_CHILD_LIMIT || budget <= 0) { out.childrenComplete = false; break; }
+        budget -= 1;
+        out.children.push(one(child));
+      }
+    }
+    if (node.proposed) {
+      out.proposed = node.proposed.slice(0, Math.max(0, budget));
+      budget -= out.proposed.length;
+      if (out.proposed.length < node.proposed.length) out.proposedComplete = false;
+      if (!out.proposed.length) delete out.proposed;
+    }
+    return out;
+  };
+  return { items: roots.map(one), cut: (more) => more.flatMap((node) => { if (budget <= 0) return []; budget -= 1; return [one(node)]; }) };
+}
+
+/** The whole tree as rows, depth first: projects, groups, chats in no group. */
+function treeRows(sections: Record<TreeSection, TreeNode[]>): TreeRow[] {
+  const rows: TreeRow[] = [];
+  const add = (node: TreeNode, section: TreeSection, parent: number): void => {
+    const at = rows.length;
+    rows.push({ node, section, parent, lastChild: -1 });
+    if (parent >= 0) rows[parent].lastChild = at;
+    for (const child of node.children ?? []) add(child, section, at);
+  };
+  for (const section of ['projects', 'groups', 'ungrouped'] as const) for (const node of sections[section]) add(node, section, -1);
+  return rows;
+}
+
+function refsOf(rows: TreeRow[]): NodeRef[] {
+  const refs = new Map<string, NodeRef>();
+  const add = (n: TreeNode): void => { for (const r of [n.ref, n.frontDoor]) if (r) refs.set(nodeKey(r), r); n.proposed?.forEach(add); };
+  for (const { node } of rows) add(node);
+  return [...refs.values()];
+}
+
+const rowsAbove = (rows: TreeRow[], at: number): number[] => {
+  const above: number[] = [];
+  for (let p = rows[at]?.parent ?? -1; p >= 0; p = rows[p].parent) above.unshift(p);
+  return above;
+};
+
+/** Where each page begins: at most TREE_NODE_BUDGET rows a page, with the ancestors named again and an effort's proposals counted. */
+function pageStarts(rows: TreeRow[]): number[] {
+  const starts = [0];
+  let used = 0;
+  rows.forEach((row, at) => {
+    const size = 1 + (row.node.proposed?.length ?? 0);
+    if (used + size > TREE_NODE_BUDGET) { starts.push(at); used = rowsAbove(rows, at).length; }
+    used += size;
+  });
+  return [...starts, rows.length];
+}
+
+/** The rows from `from` up to `to`, nested again under their ancestors. */
+function sectionPage(rows: TreeRow[], from: number, to: number): Record<TreeSection, TreeNode[]> {
+  const sections: Record<TreeSection, TreeNode[]> = { projects: [], groups: [], ungrouped: [] };
+  const placed = new Map<number, TreeNode>();
+  const place = (at: number, again: boolean): void => {
+    const { node, section, parent, lastChild } = rows[at];
+    const out: TreeNode = { ...node };
+    if (node.children) { out.children = []; out.childrenComplete = lastChild < to; }
+    if (again) delete out.proposed; // shown on the page before
+    placed.set(at, out);
+    (parent >= 0 ? placed.get(parent)!.children! : sections[section]).push(out);
+  };
+  if (from < to) for (const at of rowsAbove(rows, from)) place(at, true);
+  for (let at = from; at < to; at += 1) place(at, false);
+  return sections;
 }
 
 function stale(reason: 'grant-changed' | 'snapshot-expired' | 'cursor-invalid'): Extract<ReadResult, { status: 409 }> {
