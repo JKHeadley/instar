@@ -119,18 +119,38 @@ describe('MessageDelivery tmux send — framework-aware submit', () => {
     expect(marker?.marker).toBe(SessionManager.extractInjectionMarker(MULTI_LINE));
   });
 
-  it('codex-cli single-line message: two Enters and the stranded-draft marker', async () => {
+  it('codex-cli single-line message: pasted too, so that Codex completes no word of it', async () => {
     frameworks.set('codex-b', 'codex-cli');
     const ops = createMessageDeliveryTmuxOps({ sessionManager: manager, tmuxBin: TMUX });
-    expect(ops.sendKeys('codex-b', SINGLE_LINE)).toBe(true);
+    const text = 'count: for i in $(seq 1 3); do echo $i; done';
+    expect(ops.sendKeys('codex-b', text)).toBe(true);
+    expect(keystrokes().map((c) => c[c.length - 1])).toEqual(['\x1b[200~', text, '\x1b[201~']);
     const enters = () => keystrokes().filter((c) => c[c.length - 1] === 'Enter');
-    // Typed (not pasted): the first Enter is synchronous, so its failure still returns false.
-    expect(enters()).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(299);
-    expect(enters()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(enters()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
+    expect(enters()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(300);
     expect(enters()).toHaveLength(2);
     expect(manager.getStrandedDraftMarker('codex-b')?.framework).toBe('codex-cli');
+  });
+
+  it("codex-cli: one of Codex's own commands is typed", () => {
+    frameworks.set('codex-b', 'codex-cli');
+    expect(manager.sendInput('codex-b', '/goal clear')).toBe(true);
+    expect(keystrokes().map((c) => c[c.length - 1])).toEqual(['/goal clear', 'Enter']);
+  });
+
+  it.each([['2'], ['n']])('codex-cli: what a person types may answer a menu, so %s is typed', (answer) => {
+    frameworks.set('codex-b', 'codex-cli');
+    expect(manager.sendInput('codex-b', answer, undefined, true)).toBe(true);
+    expect(keystrokes().map((c) => c[c.length - 1])).toEqual([answer, 'Enter']);
+  });
+
+  it('codex-cli: the empty text is only a Return, at once and without an empty paste', () => {
+    frameworks.set('codex-b', 'codex-cli');
+    expect(manager.sendInput('codex-b', '')).toBe(true);
+    expect(keystrokes().map((c) => c[c.length - 1]).filter((key) => key !== '')).toEqual(['Enter']);
   });
 
   it('codex-cli: SEC-137 cleaning still applies before the inject', () => {
