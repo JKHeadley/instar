@@ -1303,6 +1303,31 @@ export const PR_LINK_REVIEW_SECTION_BODY = `When a reply I send (Telegram, Slack
 - **When to use** (PROACTIVE): just send the link — never tell the user "I've requested your review" from memory, and never ask them to approve a PR nothing requires them to approve. If the reply came back with "could not confirm … as a reviewer", fix the cause (GitHub login, repo access) before asking again. Turn it off with \`prLinkReviewRequest.enabled: false\` in \`.instar/config.json\`; \`prLinkReviewRequest.requestWhenNotRequired: true\` requests on every PR again.`;
 
 /**
+ * Check a fact before sending it, and send no row of corrections. Every agent has this paragraph in the part it
+ * always reads. The five points behind it stand in the writing guide (src/scaffold/messagingGuide.ts).
+ */
+export const CHECK_BEFORE_CLAUDEMD_SECTION = `**Check before you send; no torrent of corrections.** I hold each number, cause, date and "done" against its source BEFORE I send it, and I say plainly what is not known yet. If something turns out different later, I send no correction: I fix it at its source, and the right fact goes into the next ordinary message. Only when the new information is EXTREMELY CRITICAL, so that the person would otherwise act to their harm, do I send one message about it, checked a second time first. Asked directly, I answer honestly at once, the error included. The five points are in "Writing for Telegram and Slack" in the messaging reference.`;
+
+/**
+ * Bring a CLAUDE.md, AGENTS.md or GEMINI.md to that paragraph. One line with exactly our title is an older version
+ * and is replaced; a text of somebody else that begins alike stays. Otherwise the paragraph goes
+ * after the first paragraph of the message section, which Codex files carry inside the part Codex reads; a file
+ * without that section gets it at the end. Exported for tests.
+ */
+export function migrateCheckBeforeParagraph(content: string): { content: string; changed: boolean; replaced: boolean } {
+  if (content.includes(CHECK_BEFORE_CLAUDEMD_SECTION)) return { content, changed: false, replaced: false };
+  const older = /^\*\*Check before you send; no torrent of corrections\.\*\*[^\r\n]*/m;
+  if (older.test(content)) return { content: content.replace(older, () => CHECK_BEFORE_CLAUDEMD_SECTION), changed: true, replaced: true };
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const opening = /^### Outbound Message Gate[ \t]*\r?\n(?:\r?\n)*(?!#)(?:[^\r\n]+\r?\n)+/m.exec(content);
+  if (opening) {
+    const at = opening.index + opening[0].length;
+    return { content: `${content.slice(0, at)}${eol}${CHECK_BEFORE_CLAUDEMD_SECTION}${eol}${content.slice(at)}`, changed: true, replaced: false };
+  }
+  return { content: `${content.trimEnd()}${eol}${eol}${CHECK_BEFORE_CLAUDEMD_SECTION}${eol}`, changed: true, replaced: false };
+}
+
+/**
  * "Every ask carries its links." — named clause under Agent Proposes, Operator
  * Approves (ratified by Justin, topic 141868, 2026-11-11). Emitted in the CLAUDE.md
  * template right before SURFACE_REFERRAL_CLAUDEMD_SECTION and inserted for existing
@@ -12479,6 +12504,14 @@ setTimeout(() => process.exit(0), 2000);
       }
     }
 
+    // Check before sending, no row of corrections: the same words for every agent.
+    const checkBefore = migrateCheckBeforeParagraph(content);
+    if (checkBefore.changed) {
+      content = checkBefore.content;
+      patched = true;
+      result.upgraded.push(`CLAUDE.md: ${checkBefore.replaced ? 'renewed' : 'added'} "Check before you send"`);
+    }
+
     // Agent Awareness Standard + Migration Parity: an existing agent that does not
     // know about `toneAdvisoryAckReason` / `toneAdvisoryComplied` will keep treating
     // a nudge as a wall and will never produce the override evidence the whole
@@ -20154,6 +20187,12 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       if (claudeMd.includes('**Private job transfer approvals**')) {
         const next = applyJobMeshGuide(appended, jobTransferGuide(this.config.port));
         if (next !== appended) { appended = next; mirrored++; }
+      }
+
+      // After the marker loop: a copy that had no message section has it now, this paragraph included.
+      if (claudeMd.includes(CHECK_BEFORE_CLAUDEMD_SECTION)) {
+        const checkBefore = migrateCheckBeforeParagraph(appended);
+        if (checkBefore.changed) { appended = checkBefore.content; mirrored++; }
       }
 
       let safeForReminder = copyNotesBlock.state !== 'broken';
