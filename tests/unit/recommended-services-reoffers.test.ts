@@ -16,7 +16,7 @@ import type { MachineKeyLookup, MachineSigner } from '../../src/core/AppRecordSi
 import { RecommendedServicesLedger, foldChoice, validateRow } from '../../src/recommended/RecommendedServicesLedger.js';
 import { RECOMMENDED_SERVICE_CATALOG, type CatalogRow } from '../../src/recommended/catalog.js';
 import {
-  EVENT_FRESH_MS, PROBLEM_KINDS, REOFFER_DAILY_WINDOW_MS, REOFFER_PENDING_TTL_MS, cooloffMs, eventBlock, isDuplicateEvent,
+  reviewDeclines, EVENT_FRESH_MS, PROBLEM_KINDS, REOFFER_DAILY_WINDOW_MS, REOFFER_PENDING_TTL_MS, cooloffMs, eventBlock, isDuplicateEvent,
   ADDRESS_OUTAGE_WINDOW_MS, findUnresolvedSecrets, noteOutage, outageCounter, problemServices, serviceForProblem, nextReoffer, renderReoffer, type ReofferFacts,
 } from '../../src/recommended/reoffers.js';
 import {
@@ -60,6 +60,34 @@ describe('re-offers after a real problem', () => {
     l = make();
   });
   afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/recommended-services-reoffers.test.ts' }));
+
+  it('reviews material releases after the decline only and records whether the change addresses it', () => {
+    l.recordNo({ service: VOICE, shutdown: 'none', reason: 'privacy', origin: 'first-offer' });
+    const row = RECOMMENDED_SERVICE_CATALOG.find(r => r.id === VOICE)!;
+    const at = (offset: number) => new Date(clock + offset).toISOString();
+    const catalog: CatalogRow[] = [{ ...row, materialChanges: [
+      { at: at(0), kind: 'new-capability' }, { at: at(1), kind: 'lower-cost' },
+      { at: at(2), kind: 'less-data' }, { at: at(4), kind: 'simpler-setup' },
+    ] }];
+    const watch = reviewDeclines({ baseline: {}, reviews: [] }, catalog, facts().choice, () => null, clock + 3);
+    expect(watch.reviews.map(r => [r.change, r.wouldOffer])).toEqual([['lower-cost', false], ['less-data', true]]);
+    expect(reviewDeclines(watch, catalog, facts().choice, () => null, clock + 3)).toEqual(watch);
+    expect(decide().action).toBe('none');
+  });
+
+  it('holds an unspecified reason and counts displaced reviews without replaying them', () => {
+    l.recordNo({ service: VOICE, shutdown: 'none', reason: 'none', origin: 'first-offer' });
+    const row = RECOMMENDED_SERVICE_CATALOG.find(r => r.id === VOICE)!;
+    const materialChanges = Array.from({ length: 501 }, (_, i) => ({
+      kind: 'lower-cost' as const, at: new Date(clock + i + 1).toISOString(),
+    }));
+    const catalog = [{ ...row, materialChanges }];
+    const watch = reviewDeclines({ baseline: {}, reviews: [] }, catalog, facts().choice, () => null, clock + 502);
+    expect(watch.displaced).toBe(1);
+    expect(watch.reviews).toHaveLength(500);
+    expect(watch.reviews[0]).toMatchObject({ wouldOffer: false, reason: 'reason-unspecified' });
+    expect(reviewDeclines(watch, catalog, facts().choice, () => null, clock + 503)).toEqual(watch);
+  });
 
   it('re-offer rows validate exactly, replicate to a peer, and never touch the choice fold', () => {
     l.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
