@@ -1,4 +1,5 @@
 /** The default open-PR list must only ever claim a COMPLETE list, or callers misread absence as closed. */
+import { MODEL_REFUSED } from '../../../src/localVerify/hostMain.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -138,6 +139,13 @@ describe('listOpenPrs default seam', () => {
       const cut = await failures(`echo '${JSON.stringify(many)}'`);
       expect([cut!.files.length, cut!.rest]).toEqual([30, ['1 more test files', 'Type Check']]);
       expect(await failures('exit 1')).toBeNull();
+      // The model's host refused the download: the job is not tested, but only if that is all it says.
+      const refused = { path: '.github', title: MODEL_REFUSED, message: 'made up' };
+      const exit = { path: '.github', title: '', message: 'Process completed with exit code 1.' };
+      expect(await failures(`echo '${JSON.stringify([refused, exit])}'`)).toEqual({ files: [], rest: ['Type Check'], untested: ['Unit Tests (part 2)'] });
+      expect(await failures(`echo '${JSON.stringify([exit])}'`)).toEqual({ files: [], rest: ['Type Check', 'Unit Tests (part 2)'] });
+      expect(await failures(`echo '${JSON.stringify([refused, exit, { path: '.github', title: '', message: 'The job was not finished.' }])}'`)).toEqual({ files: [], rest: ['Type Check', 'Unit Tests (part 2)'] });
+      expect(await failures(`echo '${JSON.stringify([refused, notes[0], exit])}'`)).toEqual({ files: ['tests/unit/a.test.ts'], rest: ['Type Check'] });
     });
 
     it('holds on a different ancestor, divergence, or unreadable comparison', async () => {
