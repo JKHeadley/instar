@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-one-row-per-project-and-refused-message",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T23:18:11.698Z",
+  "artifactPath": "upgrades/side-effects/group-one-row-per-project-and-refused-message.md",
+  "artifactSha256": "d68151a74092a9fa6d6cacebcb7ff17f183d2f673accd2682968bec793b0a984",
+  "coveredFiles": [
+    "src/server/mobilePairingRoutes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/mobile-pairing-alive.test.ts",
+    "tests/e2e/work-projects-alive.test.ts",
+    "tests/integration/mobile-native-conversations.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Clearer words for a refusal that stays as it was, and one row less in a list; nothing gains authority.",
+  "eli16Path": "upgrades/side-effects/one-row-per-project-and-refused-message.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-row-per-project-and-refused-message.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7d18d316597f8365952c7c0dcbe5ba73f6f12bc66b7bbf028a8e91d06e2fa7c9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T23:18:12.129Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

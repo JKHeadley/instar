@@ -128,6 +128,8 @@ describe('Projects on the Work door — production wiring', () => {
     const chiefOfStaffLoop = {
       projectsOverview: () => [
         { ...base, conversationKey: 'telegram:101', title: 'Garden', lastVerdict: 'moving' },
+        { ...base, conversationKey: 'telegram:102', title: 'Pots', lastVerdict: 'moving', pausedBy: { who: 'owner', at: '2026-11-13T16:52:00Z', quote: 'pause it', messageRef: 'telegram:102:1' },
+          doneDefinition: [{ id: 'bloom', text: 'The pots bloom', kind: 'judgment', certify: 'owner-confirms' }], doneItems: { bloom: 'unknown' } },
         { ...base, conversationKey: 'telegram:103', title: 'Raised Beds', lastVerdict: 'unknown', lastEvidenceChangeAt: '2001-01-01T00:00:00Z' },
       ],
       closedProjectTimes: () => new Map(), verifiedClosings: () => [],

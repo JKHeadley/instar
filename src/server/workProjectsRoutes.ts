@@ -504,10 +504,11 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
   const all: Array<ProjectRow | UntrackedProjectRow> = [...trackedRows, ...untrackedRows];
   // A project that goes on under another one is named there. Its row stays while it waits on the person, while its home has
   // no row, and while only the home is paused: work that goes on never disappears among the paused ones.
+  // A point the person was to confirm does not keep a paused one: nothing is asked while it rests.
   const folded = new Set<string>();
   for (const [from, to] of registry.partOf ?? []) {
     const row = all.find((p) => p.key === from), home = all.find((p) => p.key === to);
-    if (!row || !home || (home.state === 'paused' && row.state !== 'paused') || row.state === 'waiting-on-you' || row.done.waitingForYou || byKey.get(from)?.some((c) => c.lane === 'waiting-on-you')) continue;
+    if (!row || !home || (home.state === 'paused' && row.state !== 'paused') || row.state === 'waiting-on-you' || (row.state !== 'paused' && row.done.waitingForYou) || byKey.get(from)?.some((c) => c.lane === 'waiting-on-you')) continue;
     folded.add(from);
     (home.earlier ??= []).push({ key: from, title: row.title });
     const cards = [...home.cards, ...row.cards];

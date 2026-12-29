@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sendOutcome } from '../../dashboard/console/chats-model.js';
 import express from 'express';
 import request from 'supertest';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
@@ -92,7 +93,7 @@ function setup(opts: Opts = {}) {
   const c = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
   if (!c.ok) throw new Error('setup');
   pairing.devices.applyConfirm(c.device.id, { ok: true });
-  return { app, dir, svc: svc!, registry, bindAuth, dev, deviceId: c.device.id, dispatched, killed, stopEffects, lease, recording, pairing };
+  return { ctx, app, dir, svc: svc!, registry, bindAuth, dev, deviceId: c.device.id, dispatched, killed, stopEffects, lease, recording, pairing };
 }
 
 let tick = 0;
@@ -114,6 +115,56 @@ async function create(e: Env, title = 'Weekend plans') {
 }
 
 describe('native app conversations — routes', () => {
+  it('keeps Telegram setup private on a signed non-owner device', async () => {
+    const e = setup();
+    e.ctx.telegram = null;
+    vi.spyOn(e.pairing, 'personOfDevice').mockReturnValue({
+      ok: true, role: 'msp', userId: 'helper', name: 'Helper', telegramUserId: null,
+    });
+    const r = await signed(e, 'POST', '/mobile/chat/1', { text: 'Hello', requestId: rid() });
+    expect(r.status).toBe(503);
+    expect(r.body).toEqual({ error: 'chat-unavailable', detail: 'Your message was not sent. Try again later.' });
+  });
+
+  it('keeps Telegram setup private on a signed owner device restricted to documents', async () => {
+    const e = setup();
+    e.ctx.telegram = null;
+    const device = e.pairing.devices.get(e.deviceId)!;
+    expect(e.pairing.personOfDevice(device)).toMatchObject({ ok: true, role: 'owner' });
+    // Model the scope on the signed phone record to exercise the route even after admission.
+    vi.spyOn(e.pairing.devices, 'get').mockReturnValue({ ...device, scope: 'documents' });
+    const r = await signed(e, 'POST', '/mobile/chat/1', { text: 'Hello', requestId: rid() });
+    expect(r.status).toBe(503);
+    expect(r.body).toEqual({ error: 'chat-unavailable', detail: 'Your message was not sent. Try again later.' });
+  });
+
+  it('shows the missing Telegram step and can send in a new app conversation for each refusal', async () => {
+    const e = setup();
+    const inbound = e.ctx.mobileInbound;
+    expect(inbound?.ingest).toBeTypeOf('function');
+    for (const [reason, explanation] of [
+      ['telegram-unavailable', 'no connection to Telegram'],
+      ['inbound-unavailable', 'cannot process messages'],
+      ['operator-unknown', 'which Telegram account'],
+    ] as const) {
+      e.ctx.telegram = reason === 'telegram-unavailable' ? null : {
+        getVerifiedOwner: () => reason === 'operator-unknown' ? undefined : 42,
+        getOwnerUserId: () => undefined,
+      } as unknown as RouteContext['telegram'];
+      e.ctx.mobileInbound = reason === 'inbound-unavailable' ? null : inbound;
+      const r = await signed(e, 'POST', '/mobile/chat/1', { text: 'Please check this topic', requestId: rid() });
+      expect(r.status).toBe(503);
+      expect(r.body).toMatchObject({ error: 'chat-unavailable', reason });
+      const view = sendOutcome(r.status, r.body);
+      expect(view).toMatchObject({ final: true, state: 'refused' });
+      expect(view.label.label).toContain(explanation);
+      expect(view.label.label).toContain('New conversation');
+      const key = await create(e, 'Help with Telegram');
+      const sent = await signed(e, 'POST', `/mobile/chat/app/${key}`, { text: 'Please help with Telegram', requestId: rid() });
+      expect(sent.body).toMatchObject({ deliveryState: 'delivered', conversationKey: key });
+    }
+  });
+
   it('creates idempotently, refuses a reused id with another payload, lists, renames and deletes', async () => {
     const e = setup();
     const id = rid();
