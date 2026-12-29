@@ -6,7 +6,7 @@ import { installBuiltinJobs } from '../../src/scheduler/InstallBuiltinJobs.js';
 import { loadJobs } from '../../src/scheduler/JobLoader.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
-it('installs both daily scripts and gates the active manifest while keeping custom hours and disabled jobs', () => {
+it('installs daily scripts and gates the active manifest while keeping custom hours and disabled jobs', () => {
   const agentStateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-checks-'));
   try {
     const packageRoot = path.join(agentStateDir, 'package');
@@ -20,12 +20,14 @@ it('installs both daily scripts and gates the active manifest while keeping cust
     const relation = 'relationship-maintenance';
     const overdue = 'evolution-overdue-check';
     const digest = 'rope-health-digest';
-    for (const slug of [overdue, digest]) {
+    const pacing = 'token-pacing-daily';
+    expect(load(pacing)).toMatchObject({ enabled: true, runner: 'script', schedule: '15 8 * * *' });
+    for (const slug of [overdue, digest, pacing]) {
       expect(load(slug).execute).toEqual({ type: 'script', value: slug + '.mjs' });
       expect(fs.existsSync(path.join(agentStateDir, 'jobs/instar/scripts', slug + '.mjs'))).toBe(true);
     }
     fs.writeFileSync(file, JSON.stringify([{ ...load(relation), enabled: false, execute: { type: 'prompt', value: 'Legacy' } }]));
-    for (const slug of [relation, overdue, digest]) {
+    for (const slug of [relation, overdue, digest, pacing]) {
       const manifest = path.join(agentStateDir, 'jobs/schedule', slug + '.json');
       const old = JSON.parse(fs.readFileSync(manifest, 'utf8'));
       fs.writeFileSync(manifest, JSON.stringify({ ...old, gate: undefined, execute: { type: 'agentmd' },
@@ -34,7 +36,7 @@ it('installs both daily scripts and gates the active manifest while keeping cust
     for (let n = 0; n < 2; n++) {
       expect(install().errors).toEqual([]);
       expect(load(relation)).toMatchObject({ enabled: true, schedule: '8 9 * * *', gate: expect.stringContaining('relationship-maintenance.mjs') });
-      for (const slug of [overdue, digest]) {
+      for (const slug of [overdue, digest, pacing]) {
         expect(load(slug)).toMatchObject({ enabled: false, schedule: '8 9 * * *', execute: { type: 'script' } });
       }
     }
