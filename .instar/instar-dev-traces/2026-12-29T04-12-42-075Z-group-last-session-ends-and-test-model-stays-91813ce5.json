@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-last-session-ends-and-test-model-stays",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T04:12:42.075Z",
+  "artifactPath": "upgrades/side-effects/group-last-session-ends-and-test-model-stays.md",
+  "artifactSha256": "91d803bf4f8e7c502495fb6486ade08a2610e08ff4fd3ab5aa5043e61c194093",
+  "coveredFiles": [
+    ".github/workflows/main-tests.yml",
+    ".github/workflows/newer-node-daily.yml",
+    ".github/workflows/outside-tests.yml",
+    "src/commands/nuke.ts",
+    "src/core/SessionManager.ts",
+    "src/core/tmuxCleanServer.ts",
+    "src/monitoring/contextBudgetSentinelBoot.ts",
+    "tests/unit/ContextBudgetSentinel.test.ts",
+    "tests/unit/ci-workflow-timeouts.test.ts",
+    "tests/unit/nuke-teardown-narrowing.test.ts",
+    "tests/unit/session-manager-terminate.test.ts",
+    "tests/unit/session-manager-tmux-async-wrapper.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more known answer of tmux read from one function, and one stored download in the test runs.",
+  "eli16Path": "upgrades/side-effects/last-session-ends-and-test-model-stays.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-last-session-ends-and-test-model-stays.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3059379f2cf1f8c5f3414c6a7db4cda48c5366b8c0972eefa3a39a1f67c8f126",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T04:12:42.754Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

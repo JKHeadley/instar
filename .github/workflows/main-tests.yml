@@ -73,6 +73,11 @@ jobs:
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Keep the test model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/instar/test-embeddings-v1
+          key: test-embeddings-${{ hashFiles('tests/setup/real-embedding-cache.mjs') }}
       # vitest shard syntax: --shard=<index>/<total>. Each runner executes a
       # deterministic disjoint slice of the test files; union is the full suite.
       - run: npm test -- --shard=${{ matrix.shard }}/3
@@ -115,6 +120,11 @@ jobs:
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Keep the test model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/instar/test-embeddings-v1
+          key: test-embeddings-${{ hashFiles('tests/setup/real-embedding-cache.mjs') }}
       - run: npm run test:integration -- --shard=${{ matrix.shard }}/3
       - name: Working-tree integrity check
         run: |
@@ -153,6 +163,11 @@ jobs:
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Keep the test model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/instar/test-embeddings-v1
+          key: test-embeddings-${{ hashFiles('tests/setup/real-embedding-cache.mjs') }}
       # E2E subprocesses exercise the compiled CLI and registry in this checkout.
       # The separate build job has its own filesystem and cannot supply dist/.
       - run: npm run build
