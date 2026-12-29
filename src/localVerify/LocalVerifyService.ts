@@ -117,7 +117,7 @@ import { FIRST_PART_LIMITS, boundLikelyFailingWire, parseFirstPartSetting, type 
 import { LikelyFailingStore, type LikelyFailingInfo } from './likelyFailingList.js';
 import { SharedFailureWatch, type SharedFailure } from './sharedFailureWatch.js';
 import { changedSinceText, MainRedNotice, type LineNotice } from './mainRedNotice.js';
-import { HOST_MAIN, hostRedKey, hostRedNotice, type HostMainRun, type HostRedAnswer, type HostRunFailures } from './hostMain.js';
+import { HOST_DAY, HOST_MAIN, hostRedKey, hostRedNotice, hostSinceOf, isHostDay, type HostMainRun, type HostRedAnswer, type HostRunFailures } from './hostMain.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
 import { PLANNED_GAP_DEFERRED_EVENT, type AdmissionDecision, type AdmissionQuery } from './PlannedGapStore.js';
@@ -685,6 +685,8 @@ export interface QueueEntry {
   explicitRerun?: true;
   /** A `main` entry queued to prove a landing: when it began to wait. Placed like an ordinary change (mainKeptForPeer). */
   landingProof?: number;
+  /** Main only, by day: the commit this check first waited for GitHub with, and since when (hostSinceOf). */
+  hostSince?: { sha: string; at: number };
   /** A local diagnostic pending before a possible full main rerun. Never sent to peers. */
   mainFailureFiles?: string[];
   /** The files come from a red run at GitHub: checked on the newest main also before that is proven, and no clear answer starts no full run. */
@@ -1964,7 +1966,8 @@ export class LocalVerifyService {
     }
     this.health = new MainHealth(cfg.stateDir, cfg.machineId, {
       now: this.now,
-      isAncestor: (a, d) => (seams.isAncestor ? seams.isAncestor(a, d) : Promise.resolve(null)),
+      // By day no check runs here, so this machine's clone may lack the newer commit: then GitHub's comparison answers.
+      isAncestor: async (a, d) => await seams.isAncestor?.(a, d) ?? await seams.compareMainHeads?.(a, d) ?? null,
       signal: (k, d) => seams.signal?.(k, d),
       onChange: (snap, prev) => {
         if (snap.state === 'healthy' && snap.redHead === null && this.healthDeclinedGreens.size && !this.recoveryWake) {
@@ -4531,8 +4534,10 @@ export class LocalVerifyService {
       mustRun = true;
       focus = undefined;
     }
-    const i = this.queue.findIndex((e) => e.kind === 'main' && !e.remote
-      && (confirming ? e.headSha === pin : e.headSha !== pin));
+    const pending = (waiting: boolean) => this.queue.findIndex((e) => e.kind === 'main' && !e.remote
+      && (confirming ? e.headSha === pin : e.headSha !== pin) && this.waitsForHostMain(e) === waiting);
+    // A question about a few files stands beside a full check that waits for GitHub: neither replaces the other.
+    const i = !focus && pending(true) >= 0 ? pending(true) : pending(false);
     const d = decideMainEnqueue({
       sha, why,
       inFlightMain: f?.entry.kind === 'main' && !f.entry.mainFailureFiles ? { headSha: f.entry.headSha, cancelled: f.cancelled } : remote ? { headSha: remote.headSha, cancelled: false } : null,
@@ -4561,10 +4566,12 @@ export class LocalVerifyService {
       return;
     }
     let carried = false;
+    let hostSince: QueueEntry['hostSince'];
     if (d.action === 'replace') {
       const old = this.queue[i];
       carried = old.explicitRerun === true; // the replaced entry's must-run intent moves to its replacement
       if (!mustRun) landingProof = old.landingProof; // and so does where it may run, with the time it has waited
+      if (this.waitsForHostMain(old)) hostSince = hostSinceOf(old); // and what GitHub was first asked about: its answers run behind the landings
       this.queue.splice(i, 1); // a newer head replaces a pending one; a running one is never cancelled
       this.audit({ event: 'main-replaced', oldHead: old.headSha, newHead: sha });
     }
@@ -4574,6 +4581,7 @@ export class LocalVerifyService {
       ...(focus && d.action === 'push' ? { mainFailureFiles: focus, ...(hostRed ? { hostRed: true as const } : {}) } : {}),
       ...(mustRun || carried ? { explicitRerun: true as const } : {}),
       ...(landingProof !== undefined ? { landingProof } : {}),
+      ...(hostSince ? { hostSince } : {}),
     });
     // A must-run mark carried over from a replaced entry binds this head as well.
     if (carried) this.voidMainCreditReceiptForMustRun(sha);
@@ -7816,7 +7824,7 @@ export class LocalVerifyService {
     if (!e.stack && e.kind !== 'main' && this.stackDependencyBlocks(e.pr, e.headSha)) return false;
     if (this.repairingBase.size || this.retiringStack(e) || e === this.trainPlanning || !this.parallelChangeAllowed(e, 'peer', peer)) return false;
     if (this.manualMergeDefersMain(e)) return false;
-    if (this.awaitsParentCredit(e)) return false;
+    if (this.awaitsParentCredit(e) || this.waitsForHostMain(e)) return false;
     if (e.kind !== 'main' && this.mergeConflictCheckHead !== null) return false;
     // The replay marker is coordinator-owned and changes state at local child
     // start. Keep these entries local until peer handoff carries that authority.
@@ -10638,6 +10646,7 @@ export class LocalVerifyService {
         return null;
       }
     }
+    admissible = admissible.filter((e) => !this.waitsForHostMain(e));
     // Planned gaps: an entry a binding gap on this machine holds back keeps its place and waits for the gap's end.
     if (this.seams.plannedGapAdmission) {
       const self = this.plannedGapSelfMachineId();
@@ -11464,7 +11473,7 @@ export class LocalVerifyService {
         // Its commit is known and no complete pass ended since it was handed over: nothing to ask GitHub.
         const known = this.trust().survivorLandings?.[pr];
         const pass = this.lastCompletePass();
-        if (known?.mainSha && !(pass && Date.parse(pass.finishedAt) > known.at)) continue;
+        if (known?.mainSha && !(pass && Date.parse(pass.finishedAt) > known.at) && !(this.hostGreen && this.hostGreen.at > known.at)) continue;
         const l = await this.seams.landingOf?.(pr).catch(() => null); // @silent-fallback-ok: unreadable stays open
         if (l?.state === 'merged') {
           landed.set(pr, l.sha);
@@ -11510,11 +11519,13 @@ export class LocalVerifyService {
     return last;
   }
 
-  /** The newest complete pass ran on a main that holds this pull request's landing commit, as GitHub records it. */
+  /** The newest complete pass, or GitHub's green taken by day, ran on a main that holds this pull request's landing commit, as GitHub records it. */
   private async survivorTested(pr: number): Promise<boolean> {
-    const last = this.lastCompletePass();
-    const view = last && await this.seams.prView(pr).catch(() => null); // @silent-fallback-ok: unknown leaves the survivor open
-    return !!last && !!view && await this.seams.mergedPrOnMain?.(pr, last.baseSha, view.headRefOid).catch(() => null) === true; // @silent-fallback-ok: as above
+    const mains = [this.lastCompletePass()?.baseSha, this.hostGreen?.sha].filter((sha) => sha !== undefined);
+    const view = mains.length ? await this.seams.prView(pr).catch(() => null) : null; // @silent-fallback-ok: unknown leaves the survivor open
+    if (!view) return false;
+    for (const main of mains) if (await this.seams.mergedPrOnMain?.(pr, main, view.headRefOid).catch(() => null) === true) return true; // @silent-fallback-ok: as above
+    return false;
   }
 
   /** releaseChain's view of one main commit: a certified release only through releaseCollapsesInto on its own sole parent. */
@@ -14469,7 +14480,7 @@ export class LocalVerifyService {
       this.writeMainFailure(this.mainFailure);
       detail = { ...detail, hold: this.holdLists(this.mainFailure) };
     }
-    if (record.outcome !== 'error') this.noteMainHeadVerified(head);
+    if (record.outcome !== 'error') { this.noteMainHeadVerified(head); this.fullMainAnswerAt = this.now(); }
     if (this.completePass(record)) {
       this.lastMainPass = record;
       void this.settleSurvivors(); // now, while it is the newest: a change that ran on an older main may end next
@@ -14680,21 +14691,7 @@ export class LocalVerifyService {
       // An inconclusive ancestry check cannot clear the watermark. Keep a
       // bounded retry available instead of stranding the newer main behind it.
       if (action === 'stale' && head === this.mainConfirmationHead() && !this.stopped) this.retryMainError(entry);
-      if (this.health.isHealthy()) {
-        this.clearMainFailure();
-        if (this.strandedGreens.size > 0) {
-          for (const [pr, stranded] of this.strandedGreens) {
-            const retryKey = `${pr}:${stranded.headSha}`;
-            if (!this.strandedStatusKeys.has(retryKey) && !this.transientHandoffReady.has(retryKey)) continue;
-            this.strandedRetry.push(stranded);
-            this.strandedGreens.delete(pr);
-            this.strandedStatusKeys.delete(retryKey);
-            this.transientHandoffReady.delete(retryKey);
-          }
-          this.writeStrandedKeys();
-          this.reofferStranded();
-        }
-      }
+      if (this.health.isHealthy()) this.lineHealthyAgain();
       if (action === 'cleared') {
         // Close the main-red row so the next red opens a visibly new item (it stayed open from 20 Nov to 9 Dec).
         try { this.seams.clearSignal?.('local-verify:main-red', `main is green on ${head.slice(0, 12)}`); } catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
@@ -16687,17 +16684,125 @@ export class LocalVerifyService {
           if (++this.hostMainUnread === HOST_MAIN.unreadable) this.audit({ event: 'host-main-unreadable', what: run === null ? 'run' : 'failures', ...(run && run !== 'none' ? { run: run.id, headSha: run.sha } : {}) });
         } else {
           this.hostMainUnread = 0;
+          if (run !== 'none') this.noteHostAnswer(run, failures ?? null);
           if (run !== 'none' && !run.red) this.noteHostGreen(run);
           else if (run !== 'none' && failures) {
             this.hostRed = { run, ...failures, since: this.now(), answer: null };
-            this.audit({ event: 'host-main-red', run: run.id, headSha: run.sha, files: failures.files, rest: failures.rest });
+            this.audit({ event: 'host-main-red', run: run.id, headSha: run.sha, files: failures.files, rest: failures.rest, ...(failures.untested ? { untested: failures.untested } : {}) });
           }
         }
       }
+      await this.takeHostAnswer();
       await this.askHostRed();
     } catch (e) { // @silent-fallback-ok: audited; no answer is no green, and the next round asks again
       this.audit({ event: 'host-main-error', detail: e instanceof Error ? e.message : String(e) });
     } finally { this.readingHostMain = false; }
+  }
+
+  /** GitHub's newest full answer about `main`. `asked`: the waiting check and the reading it was last held against. */
+  private hostAnswer: { run: HostMainRun; rest: string[]; at: number; asked?: string } | null = null;
+  /** When the newest full answer about `main` ended, GitHub's or this machine's. Until one is known, the silence counts from the first question. */
+  private fullMainAnswerAt: number | null = null;
+  private hostAskedSince: number | null = null;
+  /** The newest green of GitHub's that stood in for a check here. In memory: after a restart the next one counts. */
+  private hostGreen: { sha: string; at: number } | null = null;
+
+  /**
+   * By day a full check of `main` is left to GitHub's next run of the whole set: the check stays in the queue and
+   * starts nowhere. It starts as at night when no full answer came for HOST_DAY.silentMs, or none that fits it. Not meant: a check of a
+   * few files, and a full one this machine owes itself (`explicitRerun`: a suspicion, a first failure, the clock's daily
+   * check), which an older green must not answer. A landing's proof carries that mark too, and waits.
+   */
+  private waitsForHostMain(e: QueueEntry): boolean {
+    if (e.kind !== 'main' || e.remote || e.mainFailureFiles || (e.explicitRerun && e.landingProof === undefined) || !this.seams.hostMainRun || !this.mainCheckByClockOn()) return false;
+    const now = this.now();
+    this.hostAskedSince ??= now;
+    return isHostDay(now) && now - Math.min(this.fullMainAnswerAt ?? this.hostAskedSince, hostSinceOf(e).at) < HOST_DAY.silentMs;
+  }
+
+  /**
+   * No answer: a run whose only fault is a job that could not begin its tests, and a red that names test files and
+   * nothing else. Those files are asked here first (askHostRed); if they fail here too, the full check runs here.
+   */
+  private noteHostAnswer(run: HostMainRun, failures: HostRunFailures | null): void {
+    if (this.hostAnswer?.run.id === run.id) return;
+    if (run.at === undefined || (run.red && !failures?.rest.length)) return; // a run without an end time may be older than the question
+    const at = Math.min(run.at, this.now());
+    this.hostAnswer = { run, rest: failures?.rest ?? [], at };
+    this.fullMainAnswerAt = Math.max(this.fullMainAnswerAt ?? at, at);
+  }
+
+  /**
+   * Gives GitHub's answer to the check that waits for it, if it is about the commit the check was first queued for or
+   * a newer one. Landings that came meanwhile are then the clock's, as after any landing on a healthy main; a
+   * landing's proof goes on waiting for its own commit.
+   */
+  private async takeHostAnswer(): Promise<void> {
+    const a = this.hostAnswer;
+    const entry = this.queue.find((e) => this.waitsForHostMain(e));
+    // The commit that failed once is confirmed here before a newer one is answered.
+    if (!a || !entry || this.mainConfirmationHead() || !this.leaseState().holds) return;
+    const head = entry.headSha;
+    const since = hostSinceOf(entry);
+    // A red main asks for a green that ended after the check was queued.
+    if (this.health.snapshot().redHead !== null && a.at <= since.at) return;
+    const key = `${since.sha}:${head}:${this.hostMainReadAt}`;
+    if (a.asked === key) return;
+    a.asked = key;
+    const holds = async (sha: string) => a.run.sha === sha || await this.seams.compareMainHeads?.(sha, a.run.sha).catch(() => null) === true; // @silent-fallback-ok: unknown is no answer; the next reading asks again
+    if (!await holds(since.sha)) return;
+    const covers = head === since.sha || await holds(head);
+    if (this.stopped || !this.leaseState().holds || !this.queue.includes(entry) || entry.headSha !== head || !this.waitsForHostMain(entry)) return;
+    if (a.run.red && this.health.snapshot().redHead !== null) { entry.hostSince = { sha: since.sha, at: a.at }; return; } // still red: that was the answer, the next one counts anew
+    this.audit({ event: 'main-host-answer', headSha: head, run: a.run.id, runSha: a.run.sha, red: a.run.red, why: entry.landingProof !== undefined ? 'landing-proof' : this.health.snapshot().reason });
+    if (a.run.red) await this.takeHostRed(entry, a);
+    else await this.takeHostGreen(entry, a, covers);
+    this.pump();
+  }
+
+  /** A red without a test's name (a build, a lint) is a first failure as here: main is suspect, and this machine confirms it. */
+  private async takeHostRed(entry: QueueEntry, a: { run: HostMainRun; rest: string[] }): Promise<void> {
+    const reasons = [`host-run:${a.run.id}`, ...a.rest.map((job) => `host-job-failed:${job}`)];
+    this.spare = null;
+    this.spareSpent = null;
+    this.mainFailure = mainFailureFromRunDetail(entry.headSha, { reasons, failures: [] }, new Date(this.now()).toISOString());
+    this.writeMainFailure(this.mainFailure);
+    if (await this.health.onVerify(entry.headSha, 'failure', { reasons, hold: this.holdLists(this.mainFailure) }) === 'rerun') this.enqueueMain(entry.headSha, 'rerun');
+  }
+
+  /** As a green check here for main's health and the landings side by side. This machine's own baseline and its daily check stay as they are. */
+  private async takeHostGreen(entry: QueueEntry, a: { run: HostMainRun; at: number }, covers: boolean): Promise<void> {
+    const sha = a.run.sha;
+    const before = this.health.snapshot();
+    if (before.lastGreenHead && before.lastGreenHead !== sha && !await this.canAdvanceCreditedMain(before.lastGreenHead, sha)) {
+      this.audit({ event: 'main-green-retained', headSha: sha, lastGreenHead: before.lastGreenHead, reason: 'descendant-not-proved' });
+      return;
+    }
+    const current = this.mainObs.head;
+    const moved = oldestUnverifiedAfterGreen(this.mainObs.oldestUnverifiedAt,
+      current !== null && (sha === current || this.releaseAlias.get(current) === sha), null,
+      supersededAtFor(sha, this.mainSupersededAt, this.releaseAlias));
+    const age = { oldestUnverifiedAt: moved === null ? null : Math.min(moved, this.now()) };
+    const unchanged = () => {
+      const live = this.health.snapshot();
+      return !this.stopped && live.state === before.state && live.redHead === before.redHead && live.lastGreenHead === before.lastGreenHead;
+    };
+    const action = await this.health.onVerify(sha, 'success', undefined, age, unchanged);
+    if (action === 'stale' || !this.health.isHealthy()) return;
+    this.mainObs.oldestUnverifiedAt = age.oldestUnverifiedAt;
+    this.hostGreen = { sha, at: a.at };
+    const i = this.queue.indexOf(entry);
+    if (i >= 0 && (covers || entry.landingProof === undefined)) this.queue.splice(i, 1);
+    else delete entry.hostSince;
+    this.lineHealthyAgain();
+    if (action === 'cleared') {
+      this.recoveryLift = null;
+      try { this.seams.clearSignal?.('local-verify:main-red', `main is green at GitHub on ${sha.slice(0, 12)}`); } catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
+      this.tellOperator(this.mainRedNotice.onGreen(sha));
+      this.leaveQueuedMainCheckToClock();
+      if (before.redHead) await this.rerunFailures(before.redHead);
+    }
+    await this.settleSurvivors();
   }
 
   private noteHostGreen(run: HostMainRun): void {
@@ -16720,10 +16825,11 @@ export class LocalVerifyService {
     const running = this.inFlight?.entry.kind === 'main';
     // A main check that runs, or a main already red here, gives the answer or the message itself.
     if (health.redHead !== null || running) { red.since = this.now(); return; }
-    if (head && this.health.isHealthy() && health.lastGreenHead === head && !this.mainBaselineRequired()) return this.answerHostRed('passed');
+    // A green taken from GitHub is no answer of this machine to a red there.
+    if (head && this.health.isHealthy() && health.lastGreenHead === head && this.hostGreen?.sha !== head && !this.mainBaselineRequired()) return this.answerHostRed('passed');
     if (red.answer === null && this.now() - red.since >= HOST_MAIN.startMs) await this.answerHostRed('not-started');
     // One main check at a time waits in the line, behind what runs.
-    if (head && this.health.isHealthy() && !this.queue.some((e) => e.kind === 'main')) this.enqueueMain(head, 'head-changed', false, red.files, 'host-red', true, true);
+    if (head && this.health.isHealthy() && !this.queue.some((e) => e.kind === 'main' && !this.waitsForHostMain(e))) this.enqueueMain(head, 'head-changed', false, red.files, 'host-red', true, true);
   }
 
   /** Once per red spell; `held` null: the hold is switched off. */
@@ -16745,7 +16851,7 @@ export class LocalVerifyService {
     if (!red || red.answer === answer) return;
     red.answer = answer;
     this.audit({ event: 'host-main-red-answer', run: red.run.id, headSha: red.run.sha, files: red.files, answer });
-    const key = hostRedKey(answer, red.files, red.rest);
+    const key = hostRedKey(answer, red.files, red.rest, red.untested);
     const told = this.trust().hostRedTold;
     if (answer === 'failed' || (told?.key === key && this.now() - told.at < HOST_MAIN.againMs)) return;
     const changedSince = await this.changedSince(red.run.sha, red.files);
@@ -16792,6 +16898,22 @@ export class LocalVerifyService {
     this.holdSignalled = null;
     this.audit({ event: 'signal-cleared', key: MAIN_RED_HOLD_SIGNAL_KEY, resolution });
     try { this.seams.clearSignal?.(MAIN_RED_HOLD_SIGNAL_KEY, resolution); } catch { /* @silent-fallback-ok: a clear-sink failure never changes the queue; the attention lifecycle still expires the row */ }
+  }
+
+  /** Main is healthy: its last failure is forgotten, and greens that could not be handed over meanwhile are offered again. */
+  private lineHealthyAgain(): void {
+    this.clearMainFailure();
+    if (this.strandedGreens.size === 0) return;
+    for (const [pr, stranded] of this.strandedGreens) {
+      const retryKey = `${pr}:${stranded.headSha}`;
+      if (!this.strandedStatusKeys.has(retryKey) && !this.transientHandoffReady.has(retryKey)) continue;
+      this.strandedRetry.push(stranded);
+      this.strandedGreens.delete(pr);
+      this.strandedStatusKeys.delete(retryKey);
+      this.transientHandoffReady.delete(retryKey);
+    }
+    this.writeStrandedKeys();
+    this.reofferStranded();
   }
 
   private clearMainFailure(): void {
