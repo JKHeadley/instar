@@ -612,6 +612,8 @@ export class TopicMemory {
 
     // Ensure indexes exist (safe for both new and migrated databases)
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(telegram_user_id)');
+    // getOwnerMessagesBetween reads a span of days; by sender alone it fetches every message that person ever wrote.
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_messages_owner_time ON messages(telegram_user_id, timestamp) WHERE from_user = 1');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id)');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_messages_privacy ON messages(privacy_scope)');
     // Context-budget §14: one row per channel message. Partial, so legacy rows
@@ -1139,6 +1141,7 @@ export class TopicMemory {
   /**
    * What one person typed in a topic in a span of time, oldest first, each with the message directly
    * before it. Forwarded, imported and mirrored rows are not his own words and are left out.
+   * The `+` keeps this read on the topic's index: by person it would pass their messages of all topics.
    */
   ownerReplies(topicId: number, ownerUid: string, sinceIso: string, beforeIso: string): OwnerReplyRow[] {
     if (!this.db) return [];
@@ -1149,7 +1152,7 @@ export class TopicMemory {
         SELECT p.id FROM messages p WHERE p.topic_id = h.topic_id AND p.timestamp <= h.timestamp AND p.id <> h.id
         ORDER BY p.timestamp DESC, p.id DESC LIMIT 1)
       WHERE h.topic_id = ? AND h.timestamp >= ? AND h.timestamp < ? AND h.from_user = 1
-        AND h.telegram_user_id = ? AND h.forwarded IS NOT 1 AND h.origin IS NULL
+        AND +h.telegram_user_id = ? AND h.forwarded IS NOT 1 AND h.origin IS NULL
       ORDER BY h.timestamp, h.id
     `).all(topicId, sinceIso, beforeIso, Number(ownerUid)) as Array<Record<string, unknown>>;
     return rows.map((r) => ({
