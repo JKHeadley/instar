@@ -164,6 +164,7 @@ interface TelegramUpdate {
     chat: { id: number; type?: string };
     message_thread_id?: number;
     text?: string;
+    media_group_id?: string;
     caption?: string;
     forum_topic_created?: { name?: string };
     forum_topic_edited?: { name?: string };
@@ -1763,6 +1764,7 @@ export class TelegramLifeline {
       id: `tg-${msg.message_id}`,
       topicId,
       text: content,
+      albumId: msg.media_group_id,
       fromUserId: msg.from.id,
       fromUsername: msg.from.username,
       fromFirstName: msg.from.first_name,
@@ -1878,6 +1880,7 @@ export class TelegramLifeline {
       id: `tg-${msg.message_id}`,
       topicId,
       text: content,
+      albumId: msg.media_group_id,
       fromUserId: msg.from.id,
       fromUsername: msg.from.username,
       fromFirstName: msg.from.first_name,
@@ -2261,6 +2264,7 @@ export class TelegramLifeline {
         fromUsername: rawMsg.from.username,
         fromFirstName: rawMsg.from.first_name,
         messageId: rawMsg.message_id,
+        albumId: rawMsg.media_group_id,
         ...(lifelineUpdateIds.has(rawMsg) ? { updateId: lifelineUpdateIds.get(rawMsg) } : {}),
         timestamp: new Date(rawMsg.date * 1000).toISOString(),
         senderIsBot,
@@ -2728,6 +2732,7 @@ export class TelegramLifeline {
         },
         chat: { id: parseInt(this.config.chatId, 10) },
         message_thread_id: msg.topicId,
+        media_group_id: msg.albumId,
         text: msg.text,
         date: Math.floor(new Date(msg.timestamp).getTime() / 1000),
       }, replayAck, undefined, msg.credentialRemovedKinds, msg.stopOrigin ?? null);
