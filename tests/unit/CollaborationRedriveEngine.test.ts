@@ -195,6 +195,34 @@ describe('CollaborationRedriveEngine — reply-independent durable cap (the roun
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/CollaborationRedriveEngine.test.ts cleanup' });
   });
 
+  it('after the last reminder one entry says who decides, and nothing is handed to the owner', async () => {
+    const raised: Array<{ title: string; body: string }> = [];
+    (engine as unknown as { deps: { raiseAttention: unknown } }).deps.raiseAttention = async (item: { title: string; body: string }) => { raised.push(item); };
+    const c = recordThreadlineReplyCommitment(tracker, { lastReplyAt: '2026-05-28T18:00:00Z' });
+    await tracker.mutate(c.id, (p) => ({ ...p, redriveCount: 1 } as Commitment));
+    await engine.tick();
+    expect(relay.sent).toHaveLength(1);
+    expect(raised).toHaveLength(1);
+    expect(raised[0].title).toBe('No answer yet from dawn');
+    expect(raised[0].body).toContain('Reminders tried without an answer: 2. No further reminder goes out by itself.');
+    expect(raised[0].body).toContain('The conversation that made the promise decides');
+    expect(`${raised[0].title} ${raised[0].body} ${relay.sent[0].text}`).not.toMatch(/your call|operator/i);
+  });
+
+  it('a reminder that repeats the last one is held back, and the entry does not say reminders have ended', async () => {
+    const raised: Array<{ title: string; body: string }> = [];
+    const inner = engine as unknown as { deps: { raiseAttention: unknown }; buildNudge: (c: unknown, n: number) => string };
+    inner.deps.raiseAttention = async (item: { title: string; body: string }) => { raised.push(item); };
+    const c = recordThreadlineReplyCommitment(tracker, { lastReplyAt: '2026-05-28T18:00:00Z' });
+    await tracker.mutate(c.id, (p) => ({ ...p, redriveCount: 1, lastRedriveText: inner.buildNudge(c, 2) } as Commitment));
+    await engine.tick();
+    expect(relay.sent).toHaveLength(0);
+    expect(raised).toHaveLength(1);
+    expect(raised[0].body).toContain('held back because it repeats the last one');
+    expect(raised[0].body).toContain('The conversation that made the promise decides');
+    expect(raised[0].body).not.toMatch(/No further reminder|tried without an answer/);
+  });
+
   it('quotes a long ask with an in-band disclosure the peer can read, and a short ask whole (bounded-input review)', () => {
     const build = (userRequest: string) =>
       (engine as unknown as { buildNudge: (c: unknown, n: number) => string }).buildNudge({ relatedAgent: 'dawn', userRequest }, 1);

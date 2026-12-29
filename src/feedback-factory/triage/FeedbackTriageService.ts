@@ -1114,9 +1114,9 @@ export class FeedbackTriageService {
   // ── action list (§5) ─────────────────────────────────────────────────────────
 
   /** Compose the operator action list; null when nothing new needs the operator. */
-  composeActionList(): { text: string; itemIds: string[]; metaKeys: string[] } | null {
-    // Each entry carries the id or meta key it stamps, so only what is actually shown is stamped.
-    const entries: Array<{ line: string; itemId?: string; metaKey?: string }> = [];
+  composeActionList(): { text: string; metaKeys: string[] } | null {
+    // Each entry carries the meta key it stamps, so only what is actually shown is stamped.
+    const entries: Array<{ line: string; metaKey: string }> = [];
     const link = this.opts.dashboardLink();
     if (link === null) return null;
     const state = this.authorityState();
@@ -1126,17 +1126,7 @@ export class FeedbackTriageService {
         entries.push({ line: `Approve the feedback sorting model (one PIN tap) so triage can start: ${link}`, metaKey: key });
       }
     }
-    const holds = this.opts.store.inState('hold').filter((r) => r.reason === 'needs-review');
-    const clusters = new Map(this.opts.processing.activeClusters().map((c) => [c.clusterId, c]));
-    const initiatives = new Map(this.feedbackInitiatives().map((i) => [i.id, i]));
-    let quietCount = 0;
-    for (const row of holds) {
-      if (row.notifiedAt !== null) continue;
-      const serious = row.severity === 'critical' || row.severity === 'high' || reportCountOf(clusters.get(row.clusterId)) >= 2;
-      if (!serious) { quietCount++; continue; }
-      const title = initiatives.get(row.initiativeId)?.title ?? row.clusterId;
-      entries.push({ line: `Held for review (${row.severity ?? 'unrated'}): ${title.slice(0, 120)} — ${link}`, itemId: row.initiativeId });
-    }
+    // A report held for review is the agent's own work: it stays in the triage queue and is never listed here.
     if (this.ignoreLiveEvidence().recommended && !this.ignoreLive() && !this.opts.store.meta('action_list:ignore-live-recommended')) {
       const e = this.ignoreLiveEvidence();
       entries.push({ line: `Ignore decisions look ready to go live: ${e.graded} checked (${e.strong} strong, ${e.medium} medium), ${e.wrong} wrong. Turn on with your PIN: ${link}`, metaKey: 'action_list:ignore-live-recommended' });
@@ -1150,15 +1140,13 @@ export class FeedbackTriageService {
     const sent = entries.slice(0, 10);
     const shown = sent.map((entry) => entry.line);
     if (entries.length > 10) shown.push(`…and ${entries.length - 10} more in the triage queue: ${link}`);
-    if (quietCount > 0) shown.push(`${quietCount} other item(s) are held for review; see the queue: ${link}`);
     return {
       text: ['Feedback triage — things that need you:', ...shown.map((l) => `• ${l}`)].join('\n'),
-      itemIds: sent.flatMap((entry) => (entry.itemId ? [entry.itemId] : [])),
-      metaKeys: sent.flatMap((entry) => (entry.metaKey ? [entry.metaKey] : [])),
+      metaKeys: sent.map((entry) => entry.metaKey),
     };
   }
 
-  /** Send the action list at most once a day, never in the quiet window; stamps notifiedAt only after delivery. */
+  /** Send the action list at most once a day, never in the quiet window; stamps what it showed only after delivery. */
   async sendActionList(): Promise<{ sent: boolean; recorded?: boolean; reason?: string; items?: number }> {
     if (!this.opts.isCanonicalOwner()) return { sent: false, reason: 'not-canonical-owner' };
     const cfg = this.opts.config();
@@ -1184,16 +1172,15 @@ export class FeedbackTriageService {
     }
     if (isQuietReceipt(receipt) || !!receipt && typeof receipt === 'object' && 'hubHeld' in receipt && receipt.hubHeld === true) {
       this.opts.store.fenced(epoch, () => this.opts.store.setMeta('action_list:last_recorded_day', day));
-      this.opts.audit.append('action-list-recorded', { items: composed.itemIds.length, extra: composed.metaKeys.length });
-      return { sent: false, recorded: true, reason: 'quiet-recorded', items: composed.itemIds.length + composed.metaKeys.length };
+      this.opts.audit.append('action-list-recorded', { items: composed.metaKeys.length });
+      return { sent: false, recorded: true, reason: 'quiet-recorded', items: composed.metaKeys.length };
     }
-    this.opts.store.markNotified(epoch, composed.itemIds);
     this.opts.store.fenced(epoch, () => {
       for (const key of composed.metaKeys) this.opts.store.setMeta(key, String(this.now()));
       this.opts.store.setMeta('action_list:last_day', day);
     });
-    this.opts.audit.append('action-list-sent', { items: composed.itemIds.length, extra: composed.metaKeys.length, viaTopic: cfg.actionTopicId !== undefined });
-    return { sent: true, items: composed.itemIds.length + composed.metaKeys.length };
+    this.opts.audit.append('action-list-sent', { items: composed.metaKeys.length, viaTopic: cfg.actionTopicId !== undefined });
+    return { sent: true, items: composed.metaKeys.length };
   }
 
   // ── PIN-bound authorities (§7, Frontloaded Decision 7) ───────────────────────
