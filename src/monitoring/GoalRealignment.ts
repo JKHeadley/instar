@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runTimer } from '../core/runTimer.js';
 import type { DecisionProvenanceBlock } from '../core/decisionQualityTypes.js';
 import { buildTranscriptSliceIdentityContext } from '../core/JudgmentProvenanceLog.js';
 import { scrubForStore } from '../core/durableSecretScrub.js';
@@ -1705,8 +1706,8 @@ export class GoalRealignmentCoordinator {
 
   start(): void {
     if (this.timer) return;
-    void this.reconcileHistory().then(() => this.tick());
-    this.timer = setInterval(() => { void this.tick(); }, this.cadenceMs);
+    runTimer('GoalRealignment.start', () => this.reconcileHistory().then(() => this.tick()));
+    this.timer = setInterval(() => runTimer('GoalRealignment.tick', () => this.tick()), this.cadenceMs);
     this.timer.unref?.();
   }
 

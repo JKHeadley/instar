@@ -8,6 +8,7 @@
  * prevent; a duplicate copy is accepted and said on the page.
  */
 import crypto from 'node:crypto';
+import { runTimer } from '../core/runTimer.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -114,6 +115,10 @@ export class EmailService {
   private queue: Promise<void> = Promise.resolve();
   private readonly pollTimers = new Map<string, NodeJS.Timeout>();
   private readonly retryTimers = new Map<string, NodeJS.Timeout>();
+  // Keep only the receipt, never the report text. A retry after acceptance
+  // may finish the local writes, but must not submit the copy again.
+  private readonly receipts = new Map<string, { patch: Partial<OutboxRow>; line: boolean }>();
+  private readonly delivering = new Set<string>();
   private stopped = false;
   private checkpointTimer: NodeJS.Timeout | null = null;
   private checkpointDropped = 0;
@@ -412,10 +417,21 @@ export class EmailService {
     this.scheduleFallback(id, 0);
   }
 
-  private scheduleFallback(id: string, delayMs: number): void {
+  private scheduleFallback(id: string, delayMs: number, firstFailure?: number): void {
     if (this.stopped) return;
     clearTimeout(this.retryTimers.get(id));
-    const t = setTimeout(() => { this.retryTimers.delete(id); void this.fallBack(id); }, delayMs);
+    const t = setTimeout(() => {
+      this.retryTimers.delete(id);
+      runTimer('EmailService.fallBack', () => this.fallBack(id), () => {
+        // A failed outbox read may leave us without even the row timestamp.
+        // Keep one clock across this chain of exceptions until a resume event.
+        if (this.retryTimers.has(id)) return;
+        const now = this.now();
+        const since = firstFailure ?? now;
+        const retry = fallbackRetryDelayMs(0, since, now);
+        if (retry !== null) this.scheduleFallback(id, retry, since);
+      });
+    }, delayMs);
     t.unref?.();
     this.retryTimers.set(id, t);
   }
@@ -438,9 +454,29 @@ export class EmailService {
 
   /** Carries the topic copy: Telegram's acknowledgment ends it; otherwise the relay queue; otherwise retry with backoff. */
   async fallBack(id: string): Promise<void> {
-    const row = this.deps.outbox.get(id);
-    if (!row || row.status !== 'falling-back') return;
-    if (!this.deps.holdsLease()) return;
+    if (this.delivering.has(id)) return;
+    this.delivering.add(id);
+    try {
+      const row = this.deps.outbox.get(id);
+      if (!row) { this.receipts.delete(id); return; }
+      if (!this.deps.holdsLease()) return;
+      if (this.receipts.has(id)) return this.finishReceipt(row);
+      if (row.status === 'falling-back') await this.sendFallback(row);
+    } finally {
+      this.delivering.delete(id);
+    }
+  }
+
+  private finishReceipt(row: OutboxRow): void {
+    const receipt = this.receipts.get(row.id);
+    if (!receipt) return;
+    if (row.status === 'falling-back') this.deps.outbox.update(row.id, receipt.patch);
+    if (receipt.line) this.noteLine(row);
+    this.receipts.delete(row.id);
+  }
+
+  private async sendFallback(row: OutboxRow): Promise<void> {
+    const id = row.id;
     const line = this.lineFor(row);
     const text = line ? `${row.topicText}\n\n${line}` : row.topicText;
     let sent: TopicDeliveryResult = { ok: false };
@@ -450,8 +486,8 @@ export class EmailService {
       this.deps.report?.('EmailService.fallback', err instanceof Error ? err.message : String(err));
     }
     if (sent.ok) {
-      if (line) this.noteLine(row);
-      this.deps.outbox.update(id, { status: 'fallen-back', ...(sent.messageId !== undefined ? { messageId: String(sent.messageId) } : {}) });
+      this.receipts.set(id, { line: !!line, patch: { status: 'fallen-back', ...(sent.messageId !== undefined ? { messageId: String(sent.messageId) } : {}) } });
+      this.finishReceipt(row);
       return;
     }
     const relayTries = (row.relayTries ?? 0) + 1;
@@ -462,8 +498,8 @@ export class EmailService {
       try { queued = this.deps.relayEnqueue?.(row, relayId, text) ?? false; } catch { queued = false; } // @silent-fallback-ok — not queued: the row stays falling-back and retries
     }
     if (queued) {
-      if (line) this.noteLine(row);
-      this.deps.outbox.update(id, { status: 'relay-queued', relayId, relayTries });
+      this.receipts.set(id, { line: !!line, patch: { status: 'relay-queued', relayId, relayTries } });
+      this.finishReceipt(row);
       return;
     }
     const tries = (row.fallbackTries ?? 0) + 1;
@@ -482,7 +518,10 @@ export class EmailService {
 
   /** The live row whose current relay entry is this one. */
   private rowForRelay(relayId: string): OutboxRow | null {
-    return this.deps.outbox.liveRows().find((r) => r.status === 'relay-queued' && r.relayId === relayId) ?? null;
+    return this.deps.outbox.liveRows().find((r) =>
+      (r.status === 'relay-queued' && r.relayId === relayId) ||
+      (r.status === 'falling-back' && this.receipts.get(r.id)?.patch.relayId === relayId)
+    ) ?? null;
   }
 
   /**
@@ -494,7 +533,11 @@ export class EmailService {
     if (!row) return;
     const id = row.id;
     // The 24-hour clock keeps its first start: a relay give-up never restarts it.
-    this.deps.outbox.update(id, { status: 'falling-back', relayId: undefined });
+    // A relay can finish before its receipt reaches the outbox. Retire that
+    // receipt first and preserve its attempt number so the next id is fresh.
+    const relayTries = this.receipts.get(id)?.patch.relayTries;
+    this.receipts.delete(id);
+    this.deps.outbox.update(id, { status: 'falling-back', relayId: undefined, ...(relayTries !== undefined ? { relayTries } : {}) });
     this.scheduleFallback(id, 60_000);
   }
 

@@ -57,6 +57,7 @@ import { availablePeerSlot, pairMemoryFloor, peerAttemptExited, pairTerminalExit
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runTimer } from '../core/runTimer.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { exitSeenPath, MERGE_HANDOFF_RESTART_HOLD_MS, mergeHoldPath, peerEntryHoldBound, peerHoldPath, plannedRestartBypassesHolds, readPlannedRestartVerifyState, VERIFY_RESTART_HOLD_MS } from '../core/PlannedRestartVerifyGuard.js';
 import { carrierScale, isValidDeadlineScale, PEER_IMPORT_GRACE_MS, peerAttemptHoldUntil, sameEffectiveLimits, scaledPeerLimits } from './peerDeadlineScale.js';
@@ -5870,6 +5871,9 @@ export class LocalVerifyService {
     this.trialRecoveryPending = true;
     this.trialHealthySince = null;
     let previousSample = -Infinity;
+    const again = () => { if (!this.stopped) setTimeout(run, 1000).unref(); };
+    // A failed look counts as not healthy: the time starts anew and the looks go on.
+    const run = () => runTimer('LocalVerify.peerMemory', sample, () => { this.trialHealthySince = null; again(); });
     const sample = async () => {
       if (this.stopped) return;
       const value = await readSmallPeerMemory();
@@ -5881,9 +5885,9 @@ export class LocalVerifyService {
       if (this.trialHealthySince !== null && now - this.trialHealthySince >= policy.recoveryMs) {
         SafeFsExecutor.safeRmSync(marker, { force: true, operation: 'local-verify:small-peer-recovered' });
         this.trialRecoveryPending = false;
-      } else setTimeout(() => void sample(), 1000).unref();
+      } else again();
     };
-    void sample();
+    run();
   }
 
   private configuredPeers(): PeerTarget[] {
