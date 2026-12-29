@@ -1,0 +1,317 @@
+{
+  "ts": "2026-12-29T14:53:12.077Z",
+  "slug": "group-one-alarm-documents-notices",
+  "headCommit": "bdd039bdba8970d05a52079740e8aa8824d2f950",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 30,
+  "loc": 778,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/notifications.js",
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffActionProtocol.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/MomentumCaptureService.ts",
+      "src/core/MomentumCheckService.ts",
+      "src/core/MomentumJudgeService.ts",
+      "src/core/MomentumJudgment.ts",
+      "src/core/MomentumOwnerFix.ts",
+      "src/core/MomentumOwnerFixService.ts",
+      "src/core/MomentumSelfJudge.ts",
+      "src/core/ProjectMomentumFold.ts",
+      "src/core/ProjectMomentumRecords.ts",
+      "src/data/stageBCertifiedSet.ts",
+      "src/documents/fold.ts",
+      "src/documents/service.ts",
+      "src/messaging/QuietNotificationStore.ts",
+      "src/messaging/ownReports.ts",
+      "src/server/AgentServer.ts",
+      "src/server/ProjectMetricsService.ts",
+      "src/server/notificationPoolRead.ts",
+      "src/server/notificationRoutes.ts",
+      "src/server/projectMomentumCaptureRuntime.ts",
+      "src/server/projectMomentumChecksRuntime.ts",
+      "src/server/projectMomentumMetricCheck.ts",
+      "src/server/projectMomentumRoutes.ts",
+      "src/server/projectMomentumRuntime.ts",
+      "src/server/projectMomentumS10Runtime.ts",
+      "src/server/projectMomentumS12bWiring.ts"
+    ],
+    "addedLines": 696,
+    "deletedLines": 82
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1b9a8273a6f3a69db0f34b0b3a6e53796c0647d7af7e615abe3bebc065ff004f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One alarm for one problem, one reader for a check that the guide already describes, one shorter way to the same order, and one list that is sorted.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T14-52-46-744Z-group-one-alarm-documents-notices-daa22302.json",
+      "hash": "ba126b35f59fa632e905b7b41e6f07cac1135f95",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-alarm-documents-notices.md",
+      "hash": "d6de2b49cca247192be3e3d7424b84cab80d7694",
+      "stagedHash": "d6de2b49cca247192be3e3d7424b84cab80d7694"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 203
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1393
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1290
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/notifications.js",
+        "added": 33,
+        "deleted": 4,
+        "baseBlob": "194acece53b31d6345eb6bfa7de905fb2df54f3b",
+        "stagedBlob": "66cebd6838f22f7fd2f7001f8ffe5cf856f25fd1"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "352c7f2eb9326e04cb6c17cc45e7d0bc4ec85cd4",
+        "stagedBlob": "311335b2645e042bbcce8fbd3f6065a167f59643"
+      },
+      {
+        "path": "src/core/ChiefOfStaffActionProtocol.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "193ed5e3960f8e831ccae63311945ed12cb07496",
+        "stagedBlob": "febe22a84428f309709bc3d9c3cf4dac37bafaa7"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 24,
+        "deleted": 3,
+        "baseBlob": "40b9e1b490429e84a6afca11c7415abc0951302a",
+        "stagedBlob": "8cb7659e2f0357aff43b94abc908e86d7ff17f25"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6b4306bcc3e2b1ba7e0539d4d7f70b0d160cdcfd",
+        "stagedBlob": "51dfc1bebb5dab52f9c59da1b3a6b5435155706d"
+      },
+      {
+        "path": "src/core/MomentumCaptureService.ts",
+        "added": 28,
+        "deleted": 3,
+        "baseBlob": "1e12c01e3cfb855e934af735805ef24c3035efcb",
+        "stagedBlob": "93ce86941d35fd9d4b5777534755e4bdff19654e"
+      },
+      {
+        "path": "src/core/MomentumCheckService.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "78d4cb10af6210ec03e94bd3675ce49d472e6d76",
+        "stagedBlob": "7d2ed7a549a077607ed66220a7a2dc483de65a56"
+      },
+      {
+        "path": "src/core/MomentumJudgeService.ts",
+        "added": 22,
+        "deleted": 3,
+        "baseBlob": "1eb8188e0a924d58e9551df6f5868f32745c5bb1",
+        "stagedBlob": "dfad9f9131b0a3af08ec89c9e566dda6b70892ba"
+      },
+      {
+        "path": "src/core/MomentumJudgment.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "5a99df42767364159862bc4e5a24e545e7c86c77",
+        "stagedBlob": "1e870a49f6afb247362713671d0ae850931afd96"
+      },
+      {
+        "path": "src/core/MomentumOwnerFix.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "a0c3d4805d32b2eac8b1133cc525c7c967f03dce",
+        "stagedBlob": "232e7b5000f4c003122a9ed86e45c4057a7bb633"
+      },
+      {
+        "path": "src/core/MomentumOwnerFixService.ts",
+        "added": 281,
+        "deleted": 18,
+        "baseBlob": "108368ea7394a06dc4c7987bb0ffb8f76d9f1050",
+        "stagedBlob": "e993d9c87d1a2de3ed9c194bd0fd0416fa91c084"
+      },
+      {
+        "path": "src/core/MomentumSelfJudge.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "1479823907612b0cbf803c810bf3bd75117ac8aa",
+        "stagedBlob": "77f5d36b1596f00b01d4bf3ae0c1211b11b06848"
+      },
+      {
+        "path": "src/core/ProjectMomentumFold.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "bdeb9b93c0c587d351bdb95081f1b64406ad9e44",
+        "stagedBlob": "104e11a24f6dd5abfebac7f41c21b53fc74229d4"
+      },
+      {
+        "path": "src/core/ProjectMomentumRecords.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "3c4590619d70e46f4a04c3718f3d3d6c176dc0ce",
+        "stagedBlob": "4ec3359471c03cd2ff1b7800761e8dcb10168ade"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "8c72d835f44ee62ce098cab2ebbd97e8e505f54e",
+        "stagedBlob": "10b0ef5aacd9f17d0e720f2ac6ccf7179333b35f"
+      },
+      {
+        "path": "src/documents/fold.ts",
+        "added": 35,
+        "deleted": 19,
+        "baseBlob": "70669b2aa95d60e1aaf8196095744160f78ea505",
+        "stagedBlob": "d78a8a6876d6cd8759c0a91a0d184462971a5bc7"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "3a69e07c332cf6e7ca2d5e5f0a95490a0126f641",
+        "stagedBlob": "6b9b3e90dfab3a1d1bc8dbb1968eeefde8ab94cc"
+      },
+      {
+        "path": "src/messaging/QuietNotificationStore.ts",
+        "added": 18,
+        "deleted": 7,
+        "baseBlob": "7cba11eceff2501a1484a4593d03f8babf2508ca",
+        "stagedBlob": "ec98c1851cb2a8ae83618724e13953c32f642897"
+      },
+      {
+        "path": "src/messaging/ownReports.ts",
+        "added": 98,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "333e4f8b606e92a1424699ae39da3890bad08507"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "4ed5609ab353352db18b70ab7fae693f6deaef12",
+        "stagedBlob": "936dd6e3f3a9abfdce087d989c9ae7e6149acb41"
+      },
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 23,
+        "deleted": 0,
+        "baseBlob": "763423e3483a34aac59b1a377486128d8ac7be20",
+        "stagedBlob": "2e41b8674eb5abfaea3ceeaaab7dae4cc265b4ef"
+      },
+      {
+        "path": "src/server/notificationPoolRead.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "f8591c0f1cbaa96c5815965a0a4ac0593bfdb2c8",
+        "stagedBlob": "6996513b4c9b6899f97b419d0a5f63d671567e5c"
+      },
+      {
+        "path": "src/server/notificationRoutes.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "676c97c99c49770ef0052fe11dfd0c3e3c9aa81b",
+        "stagedBlob": "8330a2b66e096ab8be20283ad1428723598fe332"
+      },
+      {
+        "path": "src/server/projectMomentumCaptureRuntime.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "25bcb7c76a6cc1cd9e48424685152e6f9c707a28",
+        "stagedBlob": "b9c14300f3d050ddff0443ce213726784853ea8d"
+      },
+      {
+        "path": "src/server/projectMomentumChecksRuntime.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "32d87712916e8de5ff59eb0ad5e62ae105741be2",
+        "stagedBlob": "607e43819baeebdefd391445d16d197cff2055d5"
+      },
+      {
+        "path": "src/server/projectMomentumMetricCheck.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "9d2619d13efeb8121350aaa9c1e7969d0b40e702",
+        "stagedBlob": "b98e64dcf5435268cb2c54c19d69ba997dc0e019"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "fed38d56e431ffa42a015b7b7649d99cc29f5c6a",
+        "stagedBlob": "0b54b2220c87f8407c4462af65a51105752ff25b"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 29,
+        "deleted": 3,
+        "baseBlob": "82e004567ca1b250c76df3f02f7c003b970b1fbf",
+        "stagedBlob": "dc98f193e62962274c1cc2b9d1fe06a0dbb06cdd"
+      },
+      {
+        "path": "src/server/projectMomentumS10Runtime.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "86afea0a8379310f5d313ea788be53b406dada24",
+        "stagedBlob": "290dc25a04b32281dc00f2cc100f9b438497ecdc"
+      },
+      {
+        "path": "src/server/projectMomentumS12bWiring.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "e0cfb9c7bfa156e31f5280a0d57ad4fb16d4ec9c",
+        "stagedBlob": "6155e21bb54b99dba54d9705e1fd72584e89ceb3"
+      }
+    ]
+  }
+}

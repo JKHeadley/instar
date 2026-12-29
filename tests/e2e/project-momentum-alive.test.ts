@@ -75,7 +75,8 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
     enabled: () => enabled, gateOpen: () => true, holdsLease: () => true, leaseEpoch: () => 1, readUnion: union,
     write: (r) => { entries.push({ origin: 'm1', data: { recordType: r.type, writerRole: 'server', conversationKey: r.conversationKey, recordKey: `${r.type}:${r.keyParts.join('/')}`, op: 'put', hlc: { physical: now + ++seq, logical: 0, node: 'm1' }, body: { ...r.body, at: Number(r.body.at ?? now) } } }); return { outcome: 'emitted' }; },
     resourcesConfig: () => [], resolveChiefOfStaff: async () => null, resolveConversation: async () => null,
-    sendRequest: async () => ({ delivered: false }), wake: async () => ({ sent: false }), isOwnerPaused: () => false, isParked: () => false,
+    resolveAlarm: async route => route === 'chief' ? { conversationKey: KEY, machineId: 'm1', session: 'chief' } : null,
+    sendRequest: async (_to, msg) => { routed?.push(msg.body); return { delivered: true }; }, wake: async () => ({ sent: false }), isOwnerPaused: () => false, isParked: () => false,
   }) : undefined;
   if (s12b) entries.push({ origin: 'm1', data: { recordType: 'cos-request', writerRole: 'server', conversationKey: KEY, recordKey: 'cos-request:e2e', op: 'put', hlc: { physical: now, logical: 1, node: 'm1' }, body: { conversationKey: KEY, requestId: 'req.e2e', kind: 'approval', cause: 'owner-approval', lineage: 'a'.repeat(32), sendAttempts: 1, state: 'sent', sentTo: KEY, at: now } } });
   const tracker = new InitiativeTracker(stateDir);
@@ -87,7 +88,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
     chiefOfStaffLoop: { closedProjectTimes: () => new Map(), bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
     replicatedRecordEmitter: emitter as never } as never);
   servers.push(server);
-  return { app: server.getApp() as express.Express, config: config as { dashboardPin?: string }, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
+  return { ownerFix, app: server.getApp() as express.Express, config: config as { dashboardPin?: string }, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
 }
 
 afterAll(async () => {
@@ -299,4 +300,22 @@ it('reads the active registry and the current shared file without writing moment
   fs.writeFileSync(file, '{"schemaVersion":2,"projects":{}}');
   expect(await read()).toMatchObject({ watched: 0, missing: null, couldNotCheck: ['the shared milestones'] });
   expect(JSON.stringify(entries)).toBe(before);
+});
+
+it('the running server retains an acknowledged delivery alarm when another repair arrives', async () => {
+  const routed: string[] = [];
+  const { app, entries, ownerFix, bindToken } = boot(true, true, true, routed);
+  const alarm = (requestId: string, step: string) => entries.push({ origin: 'm1', data: { recordType: 'cos-request',
+    writerRole: 'server', conversationKey: KEY, recordKey: 'cos-request:' + requestId, op: 'put',
+    hlc: { physical: Date.now(), logical: entries.length, node: 'm1' }, body: { conversationKey: KEY,
+      requestId, kind: 'escalation', cause: 'delivery-stuck', subCause: 'input-present', step,
+      deliveryId: 'fixture-delivery', lineage: 'b'.repeat(32), sendAttempts: 0, state: 'pending', at: Date.now() } } });
+  alarm('alarm1', 'clear');
+  await ownerFix!.tick();
+  await request(app).post('/work/projects/momentum/requests/alarm1/ack').set(auth).set('X-Instar-Bind-Token', bindToken).expect(200);
+  alarm('alarm2', 'respawn');
+  await ownerFix!.tick();
+  expect(routed.filter(text => text.includes('delivery-stuck'))).toHaveLength(1);
+  expect(entries.some(e => e.data.recordType === 'cos-request' &&
+    (e.data.body as Record<string, unknown>).alarmId === 'alarm1' && (e.data.body as Record<string, unknown>).step === 'respawn')).toBe(true);
 });

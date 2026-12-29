@@ -383,6 +383,28 @@ describe('MomentumWakeService', () => {
     return s;
   }
 
+  it('refreshes a stale assessment before consulting the repeat hold', async () => {
+    for (const mode of ['s7', 's10'] as const) {
+      const s = await stalled();
+      let checks = 0;
+      const w = wake(s, {
+        retryHeld: () => { checks++; return true; },
+        s10: { gateOpen: () => true, mode: () => mode },
+      });
+      w.setNow(T0 + 20 * MIN);
+      await w.svc.tick();
+      expect(latestFreshness(s.entries, KEY)?.at).toBe(T0 + 20 * MIN);
+      expect(w.claims).toEqual([]);
+      const ready = wake(s, {
+        retryHeld: () => { checks++; return false; },
+        s10: { gateOpen: () => true, mode: () => mode },
+      });
+      ready.setNow(T0 + 20 * MIN);
+      expect(await ready.svc.tick()).toMatchObject({ sent: 1 });
+      expect(checks).toBeGreaterThan(0);
+    }
+  });
+
   it('one wake per open episode, through the attempt path, with the intent durable first', async () => {
     const s = await stalled();
     const w = wake(s);
@@ -791,6 +813,22 @@ describe('S12b N2: the resource references follow the S12b gate, carry-forward i
     await svc.reassess(KEY);
     expect([...s.written].reverse().find((w) => w.type === 'momentum-freshness')!.body).not.toHaveProperty('resourceRefs');
   });
+});
+
+it('requires a fresh actionable stall after the wake even when a measurement is due later', async () => {
+  const mod = await import('../../src/core/MomentumCaptureService.js');
+  expect('actionableStall' in mod).toBe(true);
+  const { actionableStall } = mod;
+  const future = new Date(T0 + 24 * 60 * MIN).toISOString();
+  const rows = [node({ target: future, check: { type: 'metric-reached', spec: 'sample#1234567890abcdef' } }),
+    rec('momentum-freshness', { at: T0, conversationKey: KEY, verdict: 'stalled', stalledNodes: ['n1', 'n2'] }, 'server')];
+  expect(actionableStall(rows, KEY, T0 - MIN, T0)).toBe(true);
+  rows[0] = node({ target: future, check: { type: 'owner-confirms', spec: 'review' } });
+  expect(actionableStall(rows, KEY, T0 - MIN, T0)).toBe(false);
+  rows.push(node({ nodeId: 'n2', target: future, parentId: 'n1' }));
+  expect(actionableStall(rows, KEY, T0 - MIN, T0)).toBe(true);
+  expect(actionableStall(rows, KEY, T0, T0)).toBe(false);
+  expect(actionableStall(rows, KEY, T0 - MIN, T0 + 20 * MIN)).toBe(false);
 });
 
 it('checks the live stalled step again when a named wait arrives after assessment', () => {

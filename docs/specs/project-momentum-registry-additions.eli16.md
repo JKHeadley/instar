@@ -44,3 +44,7 @@ Momentum still receives a turn-end event from the same source, and the same shar
 ## Note added with S10 (29 November)
 
 The turn-end continuation step (S10) changes three things. When a session finishes a turn and work is still waiting, Momentum checks right away. A productive run of turns can be nudged at each turn end, up to a daily cap. And every automated nudge goes through one slot on the machine running the session, so a session is never nudged twice for the same thing. The registry spec now points to S10 in the places where it changes how a stall is woken and checked back on.
+
+## Note on document steps (29 December)
+
+A step can say "this document is published". The server now looks for itself: the document must be complete, new enough and readable in the project's own conversation. A page that only reports a number does not finish a step that asks for the number itself; that step still needs the measurement. If the server can't tell which steps ask for a number, the step stays open.

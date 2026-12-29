@@ -2,6 +2,14 @@
  * Project Momentum read route over real HTTP (docs/specs/project-momentum-registry-additions.md §7).
  * Off ⇒ 503; bearer ⇒ the owner view; an incomplete union ⇒ couldNotCheck, never an empty "fine".
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
+import { MomentumOwnerFixService } from '../../src/core/MomentumOwnerFixService.js';
+import { foldCosRequests } from '../../src/core/MomentumOwnerFix.js';
+import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -117,4 +125,45 @@ describe('GET /work/projects/:key/momentum', () => {
     expect((await request(app({ enabled: true, read: { complete: true, entries: [] }, waitCheck: status })).get('/work/projects/momentum/wait-check')).status).toBe(403);
     expect((await request(app({ enabled: false, read: { complete: true, entries: [] }, waitCheck: status })).get('/work/projects/momentum/wait-check').set('Authorization', `Bearer ${TOKEN}`)).status).toBe(503);
   });
+});
+
+it('an authenticated acknowledgment does not close an alarm or send another alert after a restart', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alarm-ack-'));
+  try {
+    const auth = createConversationBindAuth(dir);
+    const token = auth.mint('chief', [703]);
+    const entries: MomentumUnionEntry[] = [];
+    const readUnion = () => ({ complete: true as const, entries });
+    const append = (type: string, body: Record<string, unknown>) => entries.push({ origin: 'm', data: {
+      recordType: type, writerRole: 'server', conversationKey: KEY, op: 'put', recordKey: type + entries.length,
+      hlc: { physical: Date.now(), logical: entries.length, node: 'm' }, body: { conversationKey: KEY, at: Date.now(), ...body },
+    } });
+    const recipient = { session: 'chief', machineId: 'm', conversationKey: 'telegram:703' };
+    let sent = 0;
+    const service = () => new MomentumOwnerFixService({
+      enabled: () => true, holdsLease: () => true, leaseEpoch: () => 1, gateOpen: () => true, readUnion,
+      write: r => { append(r.type, r.body); return { outcome: 'emitted' }; }, resourcesConfig: () => [],
+      resolveChiefOfStaff: async () => recipient, resolveAlarm: async () => recipient, resolveConversation: async () => null,
+      sendRequest: async () => { sent++; return { delivered: true }; }, wake: async () => ({ sent: false }),
+      isOwnerPaused: () => false, isParked: () => false,
+    });
+    const alarm = (requestId: string) => append('cos-request', { requestId, kind: 'escalation', cause: 'delivery-stuck',
+      subCause: 'input-present', step: 'clear', deliveryId: 'delivery-1', lineage: 'a'.repeat(32), sendAttempts: 0, state: 'pending' });
+    alarm('first');
+    const svc = service();
+    await svc.tick();
+    const router = express.Router();
+    mountProjectMomentumRoutes(router, { enabled: () => true, syncOn: () => true, readUnion, bearerOk: req => req.method === 'GET', s12bGateOpen: () => true,
+      ownerFix: () => svc, bindLookups: { verifyBindToken: t => auth.verify(t), conversationKeyForId: id => 'telegram:' + id,
+        runningSession: () => ({ startedAt: new Date(Date.now() - 60_000).toISOString() }) },
+    });
+    await request(express().use(router)).post('/work/projects/momentum/requests/first/ack')
+      .set('X-Instar-Bind-Token', token).expect(200);
+    alarm('again');
+    await service().tick();
+    expect(sent).toBe(1);
+    const view = await request(express().use(router)).get('/work/projects/' + encodeURIComponent(KEY) + '/momentum').expect(200);
+    expect(view.body.alarmCauses).toContainEqual({ cause: 'delivery-stuck', state: 'pending' });
+    expect(foldCosRequests(entries).get('again')?.fields.alarmId).toBe('first');
+  } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/project-momentum-routes.test.ts' }); }
 });

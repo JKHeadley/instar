@@ -365,6 +365,81 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
     check(0); wake(1, 0);
     return { w, deps, check, wake, notices, bindingHlc, at };
   }
+  it('withholds the direct alarm and retry while output rises or is unknown and finds an actionable stall later', async () => {
+    const { w, deps, wake, notices } = stalledWorld();
+    wake(2, 0.5); wake(3, 1.5);
+    let evidence: 'movement' | 'unknown' | 'actionable' = 'movement';
+    const times: number[] = [];
+    deps.momentumPacing = () => ({ observation: { state: 'stalled', at: w.now, reason: 'Review' },
+      retryEvidence: after => { times.push(after); return evidence; } });
+    w.now = T0 + 3.5 * H;
+    await loop(w, {}, deps).tick();
+    expect(notices).toEqual([]);
+    expect(w.claims).toHaveLength(0);
+    expect(times).toContain(T0 + 1.5 * H);
+    w.now += H;
+    evidence = 'unknown';
+    await loop(w, {}, deps).tick();
+    expect(notices).toEqual([]);
+    expect(w.claims).toHaveLength(0);
+    w.now += H;
+    evidence = 'actionable';
+    await loop(w, {}, deps).tick();
+    expect(notices).toHaveLength(1);
+    expect(w.claims).toHaveLength(1);
+  });
+
+  it('holds the Momentum service repeat at the action gate after three deliveries until a child can act', async () => {
+    const { MomentumWakeService, actionableStall } = await import('../../src/core/MomentumCaptureService.js');
+    const { w, deps, wake } = stalledWorld();
+    wake(2, 0.5); wake(3, 1.5);
+    w.now = T0 + 4 * H;
+    const at = w.now - 60_000;
+    const entry = (recordType: string, body: Record<string, unknown>, writerRole = 'server') => ({
+      origin: 'm1', data: { recordType, writerRole, conversationKey: CK, body, op: 'put',
+        recordKey: recordType + String(body.nodeId ?? ''), hlc: { physical: at - 1, logical: 0, node: 'm1' } },
+    });
+    const step = (nodeId: string, parentId: string, type: string) => entry('milestone-node', {
+      conversationKey: CK, nodeId, parentId, title: 'Water garden', result: 'Plants watered',
+      check: { type, spec: '["node","water.js"]', artifact: 'water.js' },
+      target: new Date(w.now + 24 * H).toISOString(), forecast: 'tomorrow', status: 'active',
+      confidence: 'medium', dependsOn: [],
+    }, 'project-session');
+    const entries = [
+      step('garden', 'root', 'owner-confirms'),
+      entry('momentum-freshness', { at, conversationKey: CK, verdict: 'stalled', stalledNodes: ['water'],
+        eventId: 'garden-turn', lastTurnEndAt: at - H, fingerprintScope: 'unbound' }),
+      entry('stop-record', { episodeKey: 'garden-stop', conversationKey: CK, lastEventId: 'garden-turn',
+        idleStartMs: at - H, lastTurnEndMs: at - H, turnEnds: 1, stalledNodes: ['water'], closedAtMs: null }),
+    ];
+    let rising = true;
+    deps.momentumPacing = () => ({
+      observation: { state: 'stalled', at, reason: 'Review' },
+      retryEvidence: after => rising ? 'movement' : actionableStall(entries, CK, after, w.now) ? 'actionable' : 'unknown',
+    });
+    const chief = loop(w, {}, deps);
+    const sent: string[] = [];
+    const service = new MomentumWakeService({
+      now: () => w.now, intervalMs: 180_000, enabled: () => true, holdsLease: () => true,
+      readUnion: () => ({ complete: true, entries }), linkedProgressAttempt: () => ({ key: 'unbound', attemptKey: null }),
+      isOwnerPaused: () => false, isParked: () => false, retryHeld: key => !!chief.actionGate(key).retryHeld,
+      s10: { gateOpen: () => true, mode: () => 's10' },
+      write: () => ({ outcome: 'emitted' }),
+      claim: async i => { sent.push(i.payload.text); return { outcome: 'started' }; },
+    });
+    entries.push(step('water', 'garden', 'command'));
+    expect(chief.actionGate(CK).retryHeld).toBe(true);
+    expect(chief.actionGate(CK).newestCheckAgeMs).not.toBe(Infinity);
+    expect(await service.tick()).toMatchObject({ sent: 0 });
+    expect(sent).toEqual([]);
+    rising = false;
+    entries.pop();
+    expect(chief.actionGate(CK).retryHeld).toBe(true);
+    entries.push(step('water', 'garden', 'command'));
+    expect(await service.tick()).toMatchObject({ sent: 1 });
+    expect(sent[0]).toContain('Water garden');
+  });
+
   it('actually attempts a fourth wake on the two hour boundary without waiting for a daily check', async () => {
     const { w, deps, wake } = stalledWorld();
     wake(2, 0.5); wake(3, 1.5);

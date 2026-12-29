@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
+import { isOwnReport } from './ownReports.js';
 
 export interface QuietNotification {
   id: string; machineId: string; category: string; sourceContext: string; topicId?: number;
@@ -17,6 +18,8 @@ export class QuietNotificationStore {
   private mutations: Promise<unknown> = Promise.resolve();
   private writes: Promise<void> = Promise.resolve();
   private bytes = 0;
+  /** A row's text never changes, so each row is judged once. */
+  private judged = new WeakMap<QuietNotification, boolean>();
   private timer: ReturnType<typeof setInterval>;
   readonly ready: Promise<void>;
   readonly file: string;
@@ -88,8 +91,10 @@ export class QuietNotificationStore {
     const prefix = input.category + ':';
     const source = input.sourceContext.slice(0, 160);
     const categoryKeys = [...this.windows.keys()].filter(key => key.startsWith(prefix));
-    let key = prefix + source + ':' + (input.topicId ?? 'unbound');
-    if (!this.windows.has(key) && categoryKeys.length >= 100) key = prefix + '*';
+    // A row shows its first text only, so a report that folds and one that stays on top never share a row, nor the overflow row.
+    const fold = isOwnReport({ ...input, sourceContext: source, text: input.text.slice(0, 16000) }) ? 'own:' : 'top:';
+    let key = prefix + fold + source + ':' + (input.topicId ?? 'unbound');
+    if (!this.windows.has(key) && categoryKeys.length >= 100) key = prefix + fold + '*';
     const window = this.windows.get(key);
     const row = window && this.rows.get(window.id);
     if (row) { if (input.topicId !== undefined && !row.topicIds?.includes(input.topicId)) row.topicIds = [...(row.topicIds ?? [row.topicId!]), input.topicId].slice(-1000); row.count++; row.updatedAt = new Date(now).toISOString(); row.read = false; window!.dirty = true; return { ...row }; }
@@ -101,9 +106,14 @@ export class QuietNotificationStore {
     this.prune();
     return { ...created };
   }
-  list(options: { category?: string; unread?: boolean; topicId?: number; limit?: number; before?: string } = {}): QuietNotification[] {
+  private own(row: QuietNotification): boolean {
+    let own = this.judged.get(row); if (own === undefined) { own = isOwnReport(row); this.judged.set(row, own); } return own;
+  }
+  /** `own`: true = only the agent's own reports, false = without them, absent = all. */
+  list(options: { category?: string; own?: boolean; unread?: boolean; topicId?: number; limit?: number; before?: string } = {}): QuietNotification[] {
     this.prune();
     return [...this.rows.values()].filter(row => (!options.category || row.category === options.category)
+      && (options.own === undefined || this.own(row) === options.own)
       && (!options.unread || !row.read) && (options.topicId === undefined || (row.topicId === options.topicId || row.topicIds?.includes(options.topicId)))
       && (!options.before || row.createdAt < options.before.split('|')[0] || (row.createdAt === options.before.split('|')[0] && row.id < (options.before.split('|')[1] ?? ''))))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
@@ -119,10 +129,11 @@ export class QuietNotificationStore {
     for (const row of this.rows.values()) if (Date.parse(row.createdAt) >= since) counts[row.category] = (counts[row.category] ?? 0) + row.count;
     return counts;
   }
-  counters(): { unread: number; unreadAging: number; total: number } {
-    const rows = [...this.rows.values()];
-    return { total: rows.length, unread: rows.filter(row => !row.read).length,
-      unreadAging: rows.filter(row => !row.read && this.now() - Date.parse(row.createdAt) > 72 * 3600000).length };
+  /** The agent's own unread reports are counted apart: they wait for no person. */
+  counters(): { unread: number; unreadAging: number; total: number; ownReports: number; ownReportsAll: number } {
+    const all = [...this.rows.values()], unread = all.filter(row => !row.read), rows = unread.filter(row => !this.own(row));
+    return { total: this.rows.size, unread: rows.length, ownReports: unread.length - rows.length, ownReportsAll: all.filter(row => this.own(row)).length,
+      unreadAging: rows.filter(row => this.now() - Date.parse(row.createdAt) > 72 * 3600000).length };
   }
   flush(): Promise<void> { return this.serialize(() => this.flushSerial()); }
   private async flushSerial(force = true): Promise<void> {

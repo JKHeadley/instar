@@ -27,30 +27,46 @@ export function orderRows(rows: ReadonlyArray<DocRow>): DocRow[] {
   for (const r of rows) if (!unique.has(rowKeyOf(r))) unique.set(rowKeyOf(r), r);
   const all = [...unique.values()].sort((a, b) => (tieKey(a) < tieKey(b) ? -1 : tieKey(a) > tieKey(b) ? 1 : 0));
   const n = all.length;
-  // Each row's stream name is built once and "placed" is a flag per position. Building a key string
-  // for every comparison made one fold of a 580-row document cost tens of milliseconds on the
-  // server's only thread, and every document list folds every document.
-  const streams = all.map((r) => streamOf(r));
-  const isPlaced = new Array<boolean>(n).fill(false);
-  /** `docSaw(all[i], all[j])`, without rebuilding either stream name. */
-  const saw = (i: number, j: number): boolean =>
-    streams[i] === streams[j] ? all[j].seq < all[i].seq : (all[i].docDeps[streams[j]] ?? 0) >= all[j].seq;
+  // Only the lowest remaining sequence in a stream can be ready. Keep tie positions
+  // separately because the padded tie key can sort a 16-digit sequence before a smaller one.
+  const groups = new Map<string, number[]>();
+  all.forEach((row, i) => {
+    const stream = streamOf(row);
+    const indices = groups.get(stream);
+    if (indices) indices.push(i);
+    else groups.set(stream, [i]);
+  });
+  const streams = [...groups].map(([name, indices]) => ({
+    name, indices: indices.sort((a, b) => all[a].seq - all[b].seq), next: 0, check: 0,
+  }));
   const placed: DocRow[] = [];
-  // O(n²) by design: documents are small, and the fold runs on one document at a time (§5.1).
+  const done = new Uint8Array(n);
   while (placed.length < n) {
-    let progressed = false;
-    for (let i = 0; i < n; i++) {
-      if (isPlaced[i]) continue;
-      let ready = true;
-      for (let j = 0; j < n; j++) {
-        if (j !== i && !isPlaced[j] && saw(i, j)) { ready = false; break; }
+    let best = n;
+    let winner: typeof streams[number] | undefined;
+    for (const stream of streams) {
+      if (stream.next === stream.indices.length) continue;
+      const i = stream.indices[stream.next];
+      if (i >= best) continue;
+      // A satisfied dependency stays satisfied as minima rise. Resume at the first
+      // blocker, so each row scans the streams once plus one retry per blocked turn.
+      while (stream.check < streams.length) {
+        const other = streams[stream.check];
+        if (other !== stream && other.next < other.indices.length &&
+            (all[i].docDeps[other.name] ?? 0) >= all[other.indices[other.next]].seq) break;
+        stream.check++;
       }
-      if (ready) { placed.push(all[i]); isPlaced[i] = true; progressed = true; break; }
+      if (stream.check === streams.length) { best = i; winner = stream; }
     }
-    if (!progressed) {
-      // A cycle can only come from inconsistent vectors; fall back to tie order for the rest.
-      for (let i = 0; i < n; i++) if (!isPlaced[i]) { placed.push(all[i]); isPlaced[i] = true; }
+    if (!winner) {
+      // Inconsistent vectors form a cycle. Keep the original tie order for the rest.
+      for (let i = 0; i < n; i++) if (!done[i]) placed.push(all[i]);
+      break;
     }
+    placed.push(all[best]);
+    done[best] = 1;
+    winner.next++;
+    winner.check = 0;
   }
   return placed;
 }

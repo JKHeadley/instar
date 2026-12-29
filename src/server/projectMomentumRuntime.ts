@@ -11,7 +11,8 @@ import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, s12bGateOpen as s12bGateOpenFor, s10GateOpen as s10GateOpenFor, PROJECT_MOMENTUM_S12_CAPABILITY, PROJECT_MOMENTUM_S12B_CAPABILITY, PROJECT_MOMENTUM_S10_CAPABILITY } from '../core/ProjectMomentumRecords.js';
 import { metricCheckGateOpen, PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY } from '../core/ProjectMomentumRecords.js';
-import { metricCheckReader, setMetricCheckGate } from './projectMomentumMetricCheck.js';
+import { getProjectMetrics } from './projectMetricsWiring.js';
+import { publicationOnly, metricCheckReader, setMetricCheckGate } from './projectMomentumMetricCheck.js';
 import { PURPOSE_REVIEW_CAPABILITY } from '../core/PurposeReviewRecords.js';
 
 /** S11 §12: a purpose-review call's cost in cents from its reported tokens ($3 per million input, $15 per million output). */
@@ -24,6 +25,7 @@ import { purposeReviewHub } from './purposeReviewRuntime.js';
 import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION, DP_MOMENTUM_PURPOSE_REVIEW, DP_MOMENTUM_PURPOSE_RECORDS, DP_MOMENTUM_PURPOSE_WINDOW, DP_MOMENTUM_PURPOSE_SELF_REVIEW } from '../data/provenanceCoverage.js';
 
 export interface ProjectMomentumRuntimeDeps {
+  publishedDocument?: (key: string, id: string, minimum: number) => string | null;
   config: InstarConfig;
   liveConfig: { get<T>(path: string, fallback: T): T };
   holdsLease: () => boolean;
@@ -194,7 +196,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         enabled: _pmOn, gateOpen: _pmGate, holdsLease: () => d.holdsLease(), leaseEpoch: d.leaseEpoch ?? (() => 0), readUnion: union, passIntervalMs: 180_000,
         // Every S12b record is an S12 type: written only under the version gate, re-read on every write.
         // s10: a delivery-stuck request's later states are S10 shapes too (refused by an older peer): gated on S10 as well.
-        write: _pmRecords.gatedMomentumWrite(_pmGate, _pmRecords.gatedS10Write(() => { try { return _pmGate() && d.s10GateOpen?.() === true; } catch { return false; } }, (r: import('../core/MomentumOwnerFixService.js').OwnerFixWrite) => {
+        write: _pmRecords.gatedMomentumWrite(_pmGate, _pmRecords.gatedS10Write(() => { try { return _pmGate() && d.s10GateOpen?.() === true; } catch { return false; } }, (r: import('../core/MomentumOwnerFixService.js').OwnerFixWrite) => { // @silent-fallback-ok: a gate that cannot be read stays closed
           if (!d.emitter) return { outcome: 'disabled' };
           // s10 §4.1 "Never the owner": a card whose lineage traces to a delivery-stuck repair request is refused.
           if (r.type === 'owner-card') { const ur = _pmRead(); if (ur.complete && _pmRecords.ownerCardLineageRefused(ur.entries, r.body as { lineage?: unknown })) return { outcome: 'refused:delivery-stuck-lineage' }; }
@@ -206,6 +208,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         limits: () => _pmOF.clampOwnerFixLimits(d.liveConfig.get<Record<string, unknown> | undefined>('projectMomentum.ownerFix', undefined), (() => { const v = d.liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined); return typeof v === 'number' ? v : undefined; })()),
         waitStateLimits: () => _pmClampWs(d.liveConfig.get<Record<string, unknown> | undefined>('projectMomentum.waitStates', undefined) as never),
         resolveChiefOfStaff: s12b.resolveChiefOfStaff,
+        resolveAlarm: route => s12b.resolveAlarm?.(route,
+          d.liveConfig.get<string | null>('projectMomentum.diagnosticsConversationKey', null)) ?? Promise.resolve(null),
         resolveConversation: s12b.resolveConversation,
         sendRequest: s12b.sendRequest,
         wake: s12b.wake,
@@ -270,7 +274,18 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     // S11 §8: the purpose review's tree check suspends done judgments on mismatched nodes (dispatch mode only); bound
     // once the S11 runtime exists (below).
     let _pmPurposeSuspended: ((k: string) => ReadonlySet<string>) | null = null;
+    const readDocument = (key: string, spec: string): import('../core/MomentumWaitCheck.js').SourceReading => {
+      const unavailable = { ok: false, reason: 'document-unavailable' } as const;
+      try {
+        const ref = /^([a-f0-9-]{36})(?:#([1-9][0-9]*))?$/.exec(spec);
+        if (!ref) return unavailable;
+        const version = d.publishedDocument?.(key, ref[1], Number(ref[2] ?? 1));
+        return version ? { ok: true, state: 'published', fingerprint: version } : unavailable;
+      } catch { return unavailable; } // @silent-fallback-ok — every refusal is indistinguishable from a missing document
+    };
     const judge = new MomentumJudgeService({
+      readDocument,
+      publicationOnly,
       purposeSuspended: (k) => _pmPurposeSuspended?.(k) ?? new Set<string>(),
       onNodeReleased: (k) => _pmReassess?.(k),
       metricDefinition: metricCheckReader.definition,
@@ -328,6 +343,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
     holdsLease: () => d.holdsLease(), union,
     ownerOf: d.ownerOf, runningSessions: d.runningSessions, projectDir: d.config.projectDir,
+    readDocument,
     readPr: _pmReaders.pr ?? null, readCiRun: _pmReaders['ci-run'] ?? null,
     writeResult: (key, writerRole, body) => {
       if (!d.emitter) return { outcome: 'disabled' };
@@ -442,6 +458,10 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     cosClaim: d.cosClaim,
     isOwnerPaused: (k) => { const cos = d.cosLoop(); if (!cos) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(k); },
     isParked: (k) => { const cos = d.cosLoop() as unknown as { projectsSummary?: (only?: string) => Array<{ conversationKey: string; parked: boolean }> } | null; if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary(k).find((p) => p.conversationKey === k)?.parked; },
+    retryHeld: (k) => {
+      const cos = d.cosLoop() as unknown as { actionGate?: (key: string) => { retryHeld?: boolean } } | null;
+      return !!cos?.actionGate?.(k).retryHeld;
+    },
     nextActionAllowedAt: (k) => { const cos = d.cosLoop() as unknown as { actionGate?: (k: string) => { nextActionAllowedAt: string | null } } | null; const t = cos?.actionGate?.(k).nextActionAllowedAt; return t ? Date.parse(t) : null; },
     intervalMs: 180_000,
     machineId: d.selfMachineId,
@@ -473,7 +493,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   const { priorityCardOps } = await import('./momentumPriorityCard.js');
   const { readPurposeReview } = await import('../core/MomentumPurposeReview.js');
   const { foldProjectMomentum } = await import('../core/ProjectMomentumFold.js');
-  const { latestFreshness, momentumRetryObservation } = await import('../core/MomentumCaptureService.js');
+  const { latestFreshness, momentumRetryObservation, actionableStall } = await import('../core/MomentumCaptureService.js');
   const pacific = (fmt: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-CA', { timeZone: (d.config as { timezone?: string }).timezone || 'America/Los_Angeles', ...fmt });
   const suggestions = new MomentumPrioritySuggestionService({
     enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
@@ -573,6 +593,12 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     const observation = momentumRetryObservation(r.entries, key, now);
     return {
       ...(observation ? { observation } : {}),
+      retryEvidence: after => {
+        try {
+          if (getProjectMetrics()?.improvedSince(key, after)) return 'movement';
+          return actionableStall(r.entries, key, after, now) ? 'actionable' : 'unknown';
+        } catch { /* @silent-fallback-ok: no action on an unreadable project */ return 'unknown'; }
+      },
       repeatWakeFloorHours: d.liveConfig.get<unknown>('projectMomentum.repeatWakeFloorHours', undefined),
       floorWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.floorWakesPerWeek', undefined),
       fixWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined),

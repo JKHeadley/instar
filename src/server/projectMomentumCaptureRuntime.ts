@@ -48,6 +48,7 @@ export interface CaptureRuntimeDeps {
   cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string; momentumWakeId?: string; momentumEpisodeKey?: string }; beforeEffect?: (intentKey?: string) => boolean }) => Promise<{ outcome: string; reason?: string; result?: unknown }>) | null;
   isOwnerPaused: (conversationKey: string) => boolean;
   isParked: (conversationKey: string) => boolean;
+  retryHeld?: (conversationKey: string) => boolean;
   nextActionAllowedAt?: (conversationKey: string) => number | null;
   intervalMs: number;
   machineId?: string;
@@ -177,6 +178,7 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     isOwnerPaused: d.isOwnerPaused,
     isParked: d.isParked,
     reassess: (k) => capture.reassess(k),
+    retryHeld: d.retryHeld,
     nextActionAllowedAt: d.nextActionAllowedAt,
     intervalMs: d.intervalMs,
     ...(d.s10 ? { s10: d.s10.wake } : {}),

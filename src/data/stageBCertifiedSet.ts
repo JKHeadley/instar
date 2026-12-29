@@ -584,6 +584,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Local outbound Telegram quiet-feed persistence only, reached through the notification gate; it has no effect on the certified inbound Codex delivery state machine."
     },
     {
+      "file": "src/messaging/ownReports.ts",
+      "reason": "Decides only which quiet notices stand folded on the Notifications page, reached through the quiet-feed store; it compares texts and neither admits, observes nor acknowledges inbound Codex composer deliveries."
+    },
+    {
       "file": "src/messaging/notificationCategories.ts",
       "reason": "Closed outbound Telegram notification category declarations only, reached through the notification gate; no Codex composer or inbound delivery behavior."
     },

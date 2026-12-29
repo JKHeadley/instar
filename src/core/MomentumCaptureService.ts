@@ -600,6 +600,8 @@ export interface WakeDeps {
   isOwnerPaused: (conversationKey: string) => boolean;
   /** True when the Chief of Staff has parked this project (its own brake). */
   isParked: (conversationKey: string) => boolean;
+  /** Only after a fresh assessment. A stale assessment must be allowed to refresh. */
+  retryHeld?: (conversationKey: string) => boolean;
   /** Refresh a project's freshness (the capture service's reassessment), so a wake isn't refused as lagging. */
   reassess?: (conversationKey: string) => Promise<boolean>;
   /** The Chief of Staff's next-action time for this project (ms), or null: a deferral is held until then. */
@@ -783,6 +785,11 @@ export class MomentumWakeService {
     return c;
   }
 
+  private retryHeld(key: string): boolean {
+    try { return this.d.retryHeld?.(key) === true; }
+    catch { return true; } // @silent-fallback-ok: an unreadable decision cannot authorize a repeat
+  }
+
   private s10Active(): boolean {
     try { return this.d.s10?.gateOpen() === true; } catch { return false; } // @silent-fallback-ok: an unreadable gate is closed (every binding S7)
   }
@@ -911,6 +918,7 @@ export class MomentumWakeService {
       this.dirty.add(key);
       return;
     }
+    if (this.retryHeld(key)) return;
     // §5 holds computed at capture on the owning machine. No proxy working hold right after the turn end: the episode's
     // triggering turn end is the freshest record for the session (a newer one would have opened a new episode).
     if (epx.backgroundHold && now < epx.backgroundHold.untilMs) { this.holdSeen.set(ep.episodeKey, 'background-hold'); return; }
@@ -924,7 +932,7 @@ export class MomentumWakeService {
     try { allowedBy = this.d.s10?.allowedBy?.(key) ?? null; } catch { allowedBy = null; } // @silent-fallback-ok: no pacing reason is recorded as none
     const holdReason = this.holdSeen.get(ep.episodeKey) ?? (prior?.state === 'declined' ? (allowedBy === 'floor' ? 'repeat-wake-floor' : allowedBy === 'chain' ? 'chain' : 'restart-backoff') : allowedBy === 'chain' ? 'chain' : 'none');
     const next = foldProjectMomentum(key, entries, now).nodes.find((node) =>
-      ep.stalledNodes.includes(node.nodeId) && readyContinuationStep(node));
+      ep.stalledNodes.includes(node.nodeId) && readyContinuationStep(node) && node.check.type !== 'owner-confirms');
     if (!next) {
       s10Evidence('no-runnable-step', key);
       return;
@@ -944,7 +952,7 @@ export class MomentumWakeService {
     }
     const v = claimVerdict(out);
     const at = this.now();
-    const deferred = !v.sent && /next-action-not-allowed/.test(v.reason ?? '');
+    const deferred = !v.sent && /next-action-not-allowed|retry-held/.test(v.reason ?? '');
     if (this.record(key, { ...w, state: v.sent ? 'sent' : deferred ? 'declined' : 'refused', reason: v.reason, sentAt: at, checkBackAt: at + this.d.intervalMs, ...(v.sent ? {} : { refusedAt: at }) })) {
       this.evidence(key, w as WakeIntent & Record<string, unknown>, v.sent ? 'wake-sent' : deferred ? 'wake-declined' : 'wake-refused');
     }
@@ -1048,6 +1056,7 @@ export class MomentumWakeService {
       if (this.d.reassess) { try { await this.d.reassess(key); } catch { /* @silent-fallback-ok: the next tick tries again */ } }
       return;
     }
+    if (this.retryHeld(key)) return;
     // A session the owning machine reports as mid-turn is not woken yet: the wake waits for its turn to end, so it
     // never spends a Chief of Staff restart attempt (and its backoff) on an inject the receiver would drop.
     // (Not again after a wake that already waited its hour on a session reading as working, while no turn has ended
@@ -1080,11 +1089,27 @@ export class MomentumWakeService {
     }
     const v = claimVerdict(out);
     const at = this.now();
-    const deferred = !v.sent && /next-action-not-allowed/.test(v.reason ?? '');
+    const deferred = !v.sent && /next-action-not-allowed|retry-held/.test(v.reason ?? '');
     if (this.record(key, { ...w, state: v.sent ? 'sent' : deferred ? 'declined' : 'refused', reason: v.reason, sentAt: at, checkBackAt: at + this.d.intervalMs, ...(v.sent ? {} : { refusedAt: at }) })) {
       this.evidence(key, w as WakeIntent & Record<string, unknown>, v.sent ? 'wake-sent' : deferred ? 'wake-declined' : 'wake-refused');
     }
     if (v.sent) c.sent++; else c.refused++;
   }
 
+}
+
+/**
+ * Recheck this project's latest assessment against its current tree. A
+ * measurement can guide concrete work now. Only a recorded wait holds a
+ * runnable step back. A date alone does not tell us when work can start.
+ */
+export function actionableStall(entries: ReadonlyArray<MomentumUnionEntry>, key: string, after: number, now: number): boolean {
+  const fresh = latestFreshness(entries, key);
+  if (!fresh || fresh.verdict !== 'stalled' || typeof fresh.at !== 'number' ||
+      !(fresh.at > after && fresh.at <= now && now - fresh.at <= FRESH_FOR_WAKE_MS)) return false;
+  const at = fresh.at;
+  const ids = new Set(Array.isArray(fresh.stalledNodes) ? fresh.stalledNodes : []);
+  return foldProjectMomentum(key, entries, now).nodes.some(n =>
+    ids.has(n.nodeId) && n.revisionHlc.physical <= at && readyContinuationStep(n) &&
+    n.check.type !== 'owner-confirms');
 }
