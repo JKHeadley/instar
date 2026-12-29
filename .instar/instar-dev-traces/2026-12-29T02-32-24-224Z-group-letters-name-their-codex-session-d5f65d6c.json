@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-letters-name-their-codex-session",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T02:32:24.224Z",
+  "artifactPath": "upgrades/side-effects/group-letters-name-their-codex-session.md",
+  "artifactSha256": "13dc52ad989bad9e720cbccf120f238fe9a6a2cacd8e2bf6976bd86a623a1fc3",
+  "coveredFiles": [
+    "src/core/frameworkSessionLaunch.ts",
+    "tests/integration/threadline/negotiator-send-gate.test.ts",
+    "tests/unit/frameworkSessionLaunch.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One launch option that passes on one variable; undone by a revert, no stored form changes.",
+  "eli16Path": "upgrades/side-effects/letters-name-their-codex-session.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-letters-name-their-codex-session.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "26afe5e58ce335d90be58861785d5a3bdc95f1180bd2ff4402ef87e967175f2b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T02:32:24.501Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
