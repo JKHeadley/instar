@@ -1,9 +1,9 @@
 {
   "generatedFrom": "d4c2755c1b9412fd0bb31b54eb276e1f56df83b2 d4c2755c1b9412fd0bb31b54eb276e1f56df83b2",
-  "total": 331,
+  "total": 329,
   "perFile": {
     "tests/contract/slack-api-contract.test.ts": 1,
-    "tests/e2e/app-conversations-lease-renewal.test.ts": 2,
+    "tests/e2e/app-conversations-lease-renewal.test.ts": 1,
     "tests/e2e/compaction-busy-defer-lifecycle.test.ts": 2,
     "tests/e2e/compaction-idle-gated-fallback-lifecycle.test.ts": 2,
     "tests/e2e/confined-reroute-lifecycle.test.ts": 1,
@@ -37,7 +37,6 @@
     "tests/e2e/system-reviewer-e2e.test.ts": 1,
     "tests/e2e/telegram-origin-enrollment.test.ts": 1,
     "tests/e2e/telegram-origin-late-capacity-lifecycle.test.ts": 1,
-    "tests/e2e/telegram-origin-lease-renewal.test.ts": 1,
     "tests/e2e/telegram-origin-notice-policy.test.ts": 1,
     "tests/e2e/telegram-origin-notice-suppression.test.ts": 1,
     "tests/e2e/telegram-origin-transient-config-read.test.ts": 1,
