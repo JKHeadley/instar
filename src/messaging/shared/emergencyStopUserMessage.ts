@@ -14,6 +14,8 @@
  * Three states, three truths. Plain English only — no session names, no
  * paths, no internal identifiers ever reach this text.
  */
+import { commandsLeftSentence, type StoppedCommands } from '../../core/stoppedCommands.js';
+
 export type EmergencyStopOutcome = 'no-session' | 'killed' | 'kill-failed';
 
 /**
@@ -36,6 +38,12 @@ export const EMERGENCY_STOP_USER_MESSAGES: Readonly<Record<EmergencyStopOutcome,
     + EMERGENCY_STOP_SCOPE_SENTENCE,
 });
 
+/** "Session terminated." stays only where it is the whole truth: the session AND its commands have ended. */
+export function withCommandsLeft(text: string, commands: StoppedCommands | null | undefined): string {
+  const left = commandsLeftSentence(commands);
+  return left && text.startsWith('Session terminated.') ? left + text.slice('Session terminated.'.length) : text;
+}
+
 /**
  * Resolve the outcome from the two facts the stop paths actually hold:
  * whether a session was bound to the topic, and whether the kill returned
@@ -46,7 +54,8 @@ export function emergencyStopOutcome(sessionName: string | null | undefined, kil
   return killed === true ? 'killed' : 'kill-failed';
 }
 
-export function emergencyStopUserMessage(sessionName: string | null | undefined, killed: boolean, originalMessage?: string): string {
-  const outcome = EMERGENCY_STOP_USER_MESSAGES[emergencyStopOutcome(sessionName, killed)];
+export function emergencyStopUserMessage(sessionName: string | null | undefined, killed: boolean, originalMessage?: string,
+  commands?: StoppedCommands | null): string {
+  const outcome = withCommandsLeft(EMERGENCY_STOP_USER_MESSAGES[emergencyStopOutcome(sessionName, killed)], commands);
   return originalMessage === undefined ? outcome : `${outcome}\n\nYour message:\n${originalMessage}`;
 }

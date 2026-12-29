@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-stop-ends-the-commands-too",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T00:38:34.124Z",
+  "artifactPath": "upgrades/side-effects/group-stop-ends-the-commands-too.md",
+  "artifactSha256": "ca55434da986b1cf394fe436fb24ae24632c3d8c9fea89aa0e794e98bf102115",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/AppConversationService.ts",
+    "src/core/SessionManager.ts",
+    "src/core/maybeStop.ts",
+    "src/core/stoppedCommands.ts",
+    "src/messaging/EmergencyStopOutcomeStore.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/shared/emergencyStopUserMessage.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/slack-stop-one-conversation.test.ts",
+    "tests/e2e/telegram-maybe-stop.test.ts",
+    "tests/integration/telegram-forward-sentinel-intercept.test.ts",
+    "tests/unit/app-conversation-service.test.ts",
+    "tests/unit/emergency-stop-user-message.test.ts",
+    "tests/unit/stopped-commands.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It sends signals to programs. A session that did not write it reads that only programs of the stopped session can be reached, and only after the stop of a person.",
+  "eli16Path": "upgrades/side-effects/stop-ends-the-commands-too.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stop-ends-the-commands-too.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e894515d69abfab167c7251fdc985e1648ec91c1b4a338c689e1efbc1f97c928",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T00:38:35.235Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

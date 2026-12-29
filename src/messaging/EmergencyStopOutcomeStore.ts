@@ -3,7 +3,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
-import { EMERGENCY_STOP_SCOPE_SENTENCE, emergencyStopUserMessage } from './shared/emergencyStopUserMessage.js';
+import { EMERGENCY_STOP_SCOPE_SENTENCE, emergencyStopUserMessage, withCommandsLeft } from './shared/emergencyStopUserMessage.js';
+import type { StoppedCommands } from '../core/stoppedCommands.js';
 
 export function telegramStopKey(chatId: number, topicId: number, messageId: number): string {
   return `telegram:${chatId}:${topicId}:${messageId}`;
@@ -53,6 +54,8 @@ export interface EmergencyStopRecord {
    *  cancelled (the queue was unavailable or refused). Adds one sentence to the
    *  `no-session` and `not-stopped` replies. Not stored in the outcome database. */
   queueCustodyUnconfirmed?: boolean;
+  /** Whether the commands of the stopped session have ended too. Kept in the claim, not in the outcome database. */
+  commands?: StoppedCommands;
 }
 
 export type StopReservation = Omit<EmergencyStopRecord, 'finishedAt' | 'outcome' | 'acknowledgedAt'>;
@@ -77,13 +80,13 @@ function stopReceipt(record: EmergencyStopRecord): string {
   // from the (unverified) outcome (reaper-open-work-revival-cmt2813 D1.3).
   if (record.outcome === 'unknown') return unverifiedStopReceipt(record.original, true);
   if (record.outcome === 'stopped-custody-unknown') {
-    return `Session terminated. I could not verify whether its queued work was cleared.\n\n${EMERGENCY_STOP_SCOPE_SENTENCE}\n\nYour message:\n${record.original}`;
+    return withCommandsLeft(`Session terminated. I could not verify whether its queued work was cleared.\n\n${EMERGENCY_STOP_SCOPE_SENTENCE}\n\nYour message:\n${record.original}`, record.commands);
   }
   if (record.queueCustodyUnconfirmed === true && (record.outcome === 'no-session' || record.outcome === 'not-stopped')) {
     const base = emergencyStopUserMessage(record.sessionName, false);
     return `${base}\n\n${QUEUE_CUSTODY_UNCONFIRMED_SENTENCE}\n\nYour message:\n${record.original}`;
   }
-  return emergencyStopUserMessage(record.sessionName, sessionWasStopped(record.outcome), record.original);
+  return emergencyStopUserMessage(record.sessionName, sessionWasStopped(record.outcome), record.original, record.commands);
 }
 
 export const QUEUE_CUSTODY_UNCONFIRMED_SENTENCE = 'I could not confirm queued work for this conversation was cleared.';
@@ -126,10 +129,35 @@ export class EmergencyStopClaim {
     }
   }
 
-  finish(record: StopReservation, outcome: StopOutcome, queueCustodyUnconfirmed = false): EmergencyStopRecord {
-    const finished: EmergencyStopRecord = { ...record, outcome, finishedAt: Date.now(), acknowledgedAt: null, ...(queueCustodyUnconfirmed ? { queueCustodyUnconfirmed: true } : {}) };
+  finish(record: StopReservation, outcome: StopOutcome, queueCustodyUnconfirmed = false, commands?: StoppedCommands): EmergencyStopRecord {
+    const finished: EmergencyStopRecord = { ...record, outcome, finishedAt: Date.now(), acknowledgedAt: null,
+      ...(queueCustodyUnconfirmed ? { queueCustodyUnconfirmed: true } : {}), ...(commands ? { commands } : {}) };
     this.write(finished);
     return finished;
+  }
+
+  /**
+   * The outcome is saved at once; how the session's commands ended is known a few seconds later.
+   * Until then the claim says "unknown", so a restart in between never claims that all has ended.
+   */
+  async settleCommands(ending: Promise<StoppedCommands | null> | null | undefined): Promise<StoppedCommands | undefined> {
+    if (!ending) return undefined;
+    this.note({ state: 'unknown' });
+    let commands: StoppedCommands;
+    try {
+      const ended = await ending;
+      if (!ended) { this.note(undefined); return undefined; }
+      commands = ended;
+    } catch { commands = { state: 'unknown' }; } // @silent-fallback-ok — the person reads that it could not be checked
+    this.note(commands);
+    return commands;
+  }
+
+  private note(commands: StoppedCommands | undefined): void {
+    try {
+      const record = this.get();
+      if (record && record.acknowledgedAt === null) this.write({ ...record, commands });
+    } catch { /* @silent-fallback-ok — the outcome itself is saved; the answer uses the value handed back */ }
   }
 
   private write(record: EmergencyStopRecord): void {
@@ -151,7 +179,10 @@ export class EmergencyStopClaim {
   }
 
   recover(record: EmergencyStopRecord, wasKilled: (sessionId: string) => boolean): EmergencyStopRecord {
-    return record.outcome === null ? this.finish(record, recoveryOutcome(record, wasKilled)) : record;
+    if (record.outcome !== null) return record;
+    // Interrupted in the middle of the stop: nobody has looked after the session's commands.
+    const outcome = recoveryOutcome(record, wasKilled);
+    return this.finish(record, outcome, false, sessionWasStopped(outcome) ? { state: 'unknown' } : undefined);
   }
 }
 
