@@ -2121,6 +2121,7 @@ a.needs-row:hover { background: var(--surface-raised); }
   border-inline-start: 2px solid currentColor;
   overflow-wrap: anywhere;
 }
+.chat-part-text { width: 100%; min-height: 9rem; padding: 10px 12px; border-radius: var(--r-md); border: 1px solid var(--hairline-strong); background: var(--surface-solid); color: var(--text); font: inherit; }
 .chat-reply-preview button { margin-inline-start: .5rem; min-height: 44px; }
 
 .needs-row .needs-instructions { margin: var(--s-2) 0 0; padding-inline-start: 1.5em; }

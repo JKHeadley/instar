@@ -6,11 +6,19 @@ export function chatMessageActions(raw) {
     ? [...new Set(raw.reactions.emoji.filter(value => typeof value === 'string' && value.trim() && value.length <= 16))].slice(0, 20)
     : [];
   const custodian = exactId(raw.forward?.custodianMachineId);
-  return reply || emoji.length || custodian ? { reply, emoji, custodian } : null;
+  return reply || emoji.length || custodian ? { reply, ...(reply && raw.replyPart === true ? { replyPart: true } : {}), emoji, custodian } : null;
 }
 
 export function exactId(value) {
   return typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 128 ? value : null;
+}
+
+/** Where the marked words stand in the message, without the blanks around them. Null when nothing is marked, or all of it. */
+export function markedPart(text, from, to) {
+  const marked = text.slice(from, to);
+  const start = from + marked.length - marked.trimStart().length;
+  const length = marked.trim().length;
+  return length && length < text.trim().length ? { start, length } : null;
 }
 
 export function replyPreview(raw) {
