@@ -99,6 +99,8 @@ export interface MomentumJudgeServiceDeps {
    * normal behaviour, never a stuck node).
    */
   purposeSuspended?: (conversationKey: string) => ReadonlySet<string>;
+  publicationOnly?: (key: string, nodeId: string) => boolean | null;
+  readDocument?: (key: string, spec: string) => import('./MomentumWaitCheck.js').SourceReading;
   metricDefinition?: (n: { conversationKey: string; nodeId: string; spec: string }) => string | null;
   /** The evidence a `metric-reached` check has now, as the result's `artifactHash`; null when it doesn't hold. Absent: null. */
   metricEvidence?: (n: { conversationKey: string; nodeId: string; spec: string }) => string | null;
@@ -458,6 +460,17 @@ export class MomentumJudgeService {
       for (const n of view.nodes) {
         // A provisional (self-judged) done is still reviewed by the judge once it can be reached.
         if (n.status !== 'active' && n.status !== 'planned' && !n.doneProvisional) continue;
+        // A measured step must use metric-reached, including when a previous judge accepted a page.
+        const publicationOnly = () => {
+          if (n.check.type !== 'doc-published') return true;
+          try { return this.d.publicationOnly?.(key, n.nodeId) ?? null; }
+          catch { return null; } // @silent-fallback-ok — a missing definition cannot authorize publication alone
+        };
+        const publication = publicationOnly();
+        if (!publication) {
+          result.skipped.push({ what: `${n.checkAccepted ? 'done' : 'accept'} ${key}/${n.nodeId}`, why: publication === null ? 'measured-steps-unknown' : 'publication-alone-insufficient' });
+          continue;
+        }
         let rule: string | null = null;
         if (n.check.type === 'metric-reached') {
           try { rule = this.d.metricDefinition?.({ conversationKey: key, nodeId: n.nodeId, spec: n.check.spec }) ?? null; }
@@ -495,13 +508,19 @@ export class MomentumJudgeService {
         if (lastR && lastR.verdict === 'couldnt-check' && lastR.at >= latest.physical && lastR.retryAfter !== null && now < lastR.retryAfter) continue;
         // A measured milestone is read again before the judge is asked and once more before its ruling is written: the
         // ruling stands only on the very readings the result names. After newer ones the check service writes a new result.
-        const holds = () => { if (n.check.type !== 'metric-reached') return true; try { return latest.artifactHash !== null && this.d.metricEvidence?.({ conversationKey: key, nodeId: n.nodeId, spec: n.check.spec }) === latest.artifactHash; } catch { return false; } }; // @silent-fallback-ok: unreadable evidence keeps the node open
-        if (!holds()) { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: 'metric-evidence-changed' }); continue; }
+        const holds = () => {
+          if (n.check.type === 'doc-published') {
+            const doc = this.d.readDocument?.(key, n.check.spec);
+            // A later version still proves publication. The reader verifies the requested minimum on every read.
+            return doc?.ok === true && publicationOnly() === true;
+          }
+          if (n.check.type !== 'metric-reached') return true; try { return latest.artifactHash !== null && this.d.metricEvidence?.({ conversationKey: key, nodeId: n.nodeId, spec: n.check.spec }) === latest.artifactHash; } catch { return false; } }; // @silent-fallback-ok: unreadable evidence keeps the node open
+        if (!holds()) { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: n.check.type === 'doc-published' ? 'publication-changed' : 'metric-evidence-changed' }); continue; }
         const checkResult = { passed: latest.passed, exitCode: latest.exitCode, artifactHash: latest.artifactHash, recordedAt: latest.recordedAt, writerRole: latest.writerRole };
         const ans = await this.ask(buildDoneJudgmentPrompt({ node: { nodeId: n.nodeId, title: n.title, result: n.result, check: n.check }, checkResult, history: [], truncations: [] }, rule), 'done', DONE_JUDGMENT_MAX_CENTS);
         if (ans.kind === 'skipped') { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: ans.why }); continue; }
         const p = ans.kind === 'answer' ? parseDoneJudgment(ans.raw, checkResult) : null;
-        if (!holds()) { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: 'metric-evidence-changed' }); continue; }
+        if (!holds()) { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: n.check.type === 'doc-published' ? 'publication-changed' : 'metric-evidence-changed' }); continue; }
         if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: p.verdict, reason: p.reason, delayReview: p.delayReview } }); result.judged += 1; }
         else {
           this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: 'couldnt-check', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });

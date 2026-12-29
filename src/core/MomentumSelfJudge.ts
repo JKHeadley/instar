@@ -144,6 +144,8 @@ export function planSelfJudgment(args: {
   }
   const n = view.nodes.find((x) => x.nodeId === req.nodeId);
   if (!n) return { ok: false, why: 'unknown-node' };
+  // Publication alone never supported self-judgment. Keep requiring the independent decision.
+  if (n.check?.type === 'doc-published') return { ok: false, why: 'publication-only-through-judge' };
   // Its number is read again right before the judge rules; a stored pass alone may have run out.
   if (n.check?.type === 'metric-reached') return { ok: false, why: 'measured-only-through-judge' };
   const d = decideSelfJudgedDone({

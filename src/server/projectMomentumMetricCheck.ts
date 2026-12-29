@@ -14,6 +14,13 @@ export function setMetricCheckGate(g: (() => boolean) | null): void { gate = g; 
 /** Every pool machine knows the type. Closed until the runtime opened it, and whenever the pool can't be read. */
 export function metricCheckGateOpen(): boolean { try { return gate?.() === true; } catch { return false; } } // @silent-fallback-ok: an unreadable pool closes the gate
 
+// Use the same measured steps as the project's page, including the latest available peer view.
+export function publicationOnly(key: string, nodeId: string, metrics = getProjectMetrics()): boolean | null {
+  const project = metrics?.project(key);
+  if (!project || (project.state !== 'ok' && project.state !== 'not-measured-yet')) return null;
+  return !project.metrics.some(m => m.steps.some(step => step.nodeId === nodeId));
+}
+
 export const metricCheckReader: MetricCheckReader & { definition: (n: MetricCheckNode) => string | null } = {
   definition: n => getProjectMetrics()?.milestoneRule(n.conversationKey, n.nodeId, n.spec) ?? null,
   read: (n) => getProjectMetrics()?.milestone(n.conversationKey, n.nodeId, n.spec) ?? { ok: false, reason: 'metrics-not-running' },
