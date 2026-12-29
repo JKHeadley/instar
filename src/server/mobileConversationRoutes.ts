@@ -261,6 +261,8 @@ export function emptyDisabledConversationList(deps: MobileConversationRouteDeps)
 export function conversationPeerFailure(err: unknown): string {
   if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) return 'deadline';
   if (signedReadUnauthorized(err)) return 'read-refused';
+  // A refusal names its reason. A bare 5xx says only that no usable answer came, from the machine or from what stands before it.
+  if (err instanceof Error && /^signed pool read refused: HTTP 5\d\d$/.test(err.message)) return 'unreachable';
   if (err instanceof Error && err.message.startsWith('signed pool read refused:')) return 'signed-read-failed';
   if (err instanceof SyntaxError) return 'invalid-response';
   return 'unreachable';
@@ -279,7 +281,7 @@ type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | '
  * A broken form, or a machine that could not read its own list in time, is no answer; a refusal is one.
  */
 function silentPeerFailure(err: unknown, reason: string): boolean {
-  return reason === 'deadline' || reason === 'unreachable' || (err instanceof Error && /^signed pool read refused: (?:HTTP 5\d\d|malformed answer|local-read-failed)$/.test(err.message));
+  return reason === 'deadline' || reason === 'unreachable' || (err instanceof Error && /^signed pool read refused: (?:malformed answer|local-read-failed)$/.test(err.message));
 }
 
 /** One GET of a peer's own (non-pool) read. A 404 is "nothing there", not a failure. */

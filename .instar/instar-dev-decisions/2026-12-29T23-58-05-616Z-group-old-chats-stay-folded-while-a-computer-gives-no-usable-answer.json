@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-29T23:58:05.616Z",
+  "slug": "group-old-chats-stay-folded-while-a-computer-gives-no-usable-answer",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/mobileConversationRoutes.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "66e5f4d49f3a9f1e937ee1a64da48d85b80de008cc2acf42d68683b12c89a970",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One line in the naming of a failed read. No route, no stored format, no setting. Refusals keep their effect, and cases hold that.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T23-57-15-732Z-group-old-chats-stay-folded-while-a-computer-gives-no-usable-answer-40017dee.json",
+      "hash": "1b64e2d9a1778c71420f3aee08f4110a3e1ab2ee",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-old-chats-stay-folded-while-a-computer-gives-no-usable-answer.md",
+      "hash": "e234e22b8cf8e25eb264012d1be5193c6296938c",
+      "stagedHash": "e234e22b8cf8e25eb264012d1be5193c6296938c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 68
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 70
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 140
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 55
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 208
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 99
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 202
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 935
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "b0aa4c9065125c067c42b10a9a4854dd85982937",
+        "stagedBlob": "2c37383b323593678bfa730efbf5c16690f0b72c"
+      }
+    ]
+  }
+}
