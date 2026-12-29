@@ -149,3 +149,15 @@ it('links visible mentions on revision without storing hints for hidden or unkno
   expect(links.body.links).toEqual([{ to: 'doc:' + target, kind: 'references' }]);
   expect(store.rowsOf(id).filter(row => row.eventKind === 'link')).toHaveLength(1);
 });
+
+it('verifies the requested publication only for the project that can read the HTTP revisions', async () => {
+  const { a, service } = app({ developmentAgent: true });
+  const created = await request(a).post('/docs').send({ title: 'Plan', markdown: 'One', primary: OWN }).expect(201);
+  const id = created.body.id;
+  expect(service.publishedVersion(OWN, id, 2)).toBeNull();
+  for (const markdown of ['Two', 'Three']) {
+    const saved = await request(a).post(`/docs/${id}/versions`).send({ markdown }).expect(201);
+    expect(service.publishedVersion(OWN, id, 2)).toBe(saved.body.versionId);
+    expect(service.publishedVersion(SHARED, id, 2)).toBeNull();
+  }
+});
