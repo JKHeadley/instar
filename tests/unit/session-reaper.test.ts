@@ -330,6 +330,13 @@ describe('SessionReaper — a session waiting on its own background shells is no
     expect(h.terminate).toHaveBeenCalledWith('s1', 'reaped-idle', { bypassActiveProcessKeep: true, workEvidence: ['background-shell'] });
   });
 
+  it('uses a fresh process table for a shell started after observation', async () => {
+    const h = harness({ deps: { ...staleIdleDeps, pressure: () => busyProcessor('normal'), hasLiveToolShell: (_, fresh) => fresh === true } });
+    await tickUntilReap(h);
+    expect(h.terminate).not.toHaveBeenCalled();
+    expect(h.audits.some((a) => a.event === 'reap-skipped' && a.skipped === 'background-shell')).toBe(true);
+  });
+
   it('a shell that starts right before the end stops it', async () => {
     let looks = 0;
     const h = harness({ deps: { ...staleIdleDeps, pressure: () => busyProcessor('normal'), hasLiveToolShell: () => ++looks > 3 } });

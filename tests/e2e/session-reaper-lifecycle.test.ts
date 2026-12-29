@@ -51,6 +51,7 @@ describe('SessionReaper E2E lifecycle', () => {
   let tier: PressureTier = 'critical';
   let sessions: Session[] = [session('s1')];
   const terminate = vi.fn(async () => ({ terminated: true }));
+  let tableReady = true;
   const reaping = new Set<string>();
 
   beforeAll(async () => {
@@ -64,6 +65,7 @@ describe('SessionReaper E2E lifecycle', () => {
     const deps: SessionReaperDeps = {
       listRunningSessions: () => sessions,
       captureOutput: () => frame,
+      observeProcesses: (read) => tableReady ? read() : undefined,
       hasActiveProcesses: () => false,
       frameworkForSession: () => 'claude-code',
       probeTranscript: () => transcript,
@@ -238,6 +240,19 @@ describe('SessionReaper E2E lifecycle', () => {
       // process here) and the killer-stamped work evidence (reap-notify R2.1
       // — empty: this idle session showed no work signals).
       expect(terminate).toHaveBeenCalledWith('s1', 'reaped-idle', { bypassActiveProcessKeep: false, workEvidence: [] });
+    });
+
+    it('drops pending termination when the process table becomes unavailable', async () => {
+      reset();
+      now = 1_000_000; await reaper.tick();
+      now = 1_120_000; await reaper.tick();
+      expect(reaping.has('s1')).toBe(true);
+      tableReady = false;
+      try {
+        now = 1_240_000; await reaper.tick();
+        expect(terminate).not.toHaveBeenCalled();
+        expect(reaping.has('s1')).toBe(false);
+      } finally { tableReady = true; }
     });
 
     it('ABORTS the reap when the pane changes during the grace window', async () => {

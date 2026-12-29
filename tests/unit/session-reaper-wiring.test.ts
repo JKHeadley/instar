@@ -50,7 +50,7 @@ describe('SessionReaper wiring integrity', () => {
     const src = read('src/commands/server.ts');
     // Without it the stale-idle relaxation discards a session's own running
     // shells again (2026-09-28 coordinator reaps) — the dead-dep trap.
-    expect(/hasLiveToolShell:\s*\(s\)\s*=>\s*sessionManager\.hasLiveToolShell\(s\)/.test(src)).toBe(true);
+    expect(/hasLiveToolShell:\s*\(s, fresh\)\s*=>\s*sessionManager\.hasLiveToolShell\(s, fresh\)/.test(src)).toBe(true);
   });
 
   it('reaper deps wire descendantCpuSeconds + the cpuAwareActiveProcessKeep dev-gate', () => {
@@ -71,8 +71,16 @@ describe('SessionReaper wiring integrity', () => {
     const deps = (start: string) => src.slice(src.indexOf(start), src.indexOf(start) + 5_000);
     for (const start of ['new SessionReaper(', 'new StaleSessionBackstop(']) {
       expect(src).toContain(start);
+      expect(deps(start)).toContain('observeProcesses: (read) => sessionManager.observeProcesses(read)');
       expect(deps(start)).toContain('warmProcessTable: () => sessionManager.warmProcessTable()');
     }
+  });
+
+  it('warms the process table before the restart gate and the idle fold probe', () => {
+    expect(read('src/core/AutoUpdater.ts')).toMatch(/await this\.sessionManager\.warmProcessTable\?\.\(\);\s*const result = this\.gate\.canRestart/);
+    const src = read('src/commands/server.ts');
+    expect(src).toContain("if (state === 'idle') await sessionManager.warmProcessTable()");
+    expect(src).toContain('sessionManager.observeProcesses(() => sessionManager.hasLiveToolShell(tmux))');
   });
 
   it('server wiring captures the terminate authority at manager birth and gives it to the reaper', () => {
