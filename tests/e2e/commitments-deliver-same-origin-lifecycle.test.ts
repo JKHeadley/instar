@@ -13,6 +13,7 @@ import path from 'node:path';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { CommitmentReplicaStore } from '../../src/core/CommitmentsSync.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -42,6 +43,12 @@ describe('commitments deliver same-origin lifecycle (AgentServer)', () => {
     const c = tracker.record({ userRequest: 'await the peer reply', type: 'one-time-action', source: 'manual' } as Parameters<CommitmentTracker['record']>[0]);
     id = c.id;
     const copy = { ...tracker.getAll().find((x) => x.id === id)! };
+    const replicas = new CommitmentReplicaStore({ stateDir });
+    replicas.allReplicas = ((real) => () => [...real(), { ownerMachineId: 'm_studio_new', receivedAt: new Date().toISOString(), records: [copy] as never }])(replicas.allReplicas.bind(replicas));
+    // Two more machines answered once; one of them has been withdrawn since.
+    for (const m of ['m_gone', 'm_off']) replicas.applyPage(m, { incarnation: 'inc-1', replicationSeq: 1, records: [{ ...copy, id: `CMT-${m}`, originMachineId: m } as never], nextSinceSeq: 1, done: true });
+    fs.mkdirSync(path.join(stateDir, 'machines'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'machines', 'registry.json'), JSON.stringify({ version: 1, machines: { m_gone: { status: 'revoked', revokedAt: '2026-01-02T00:00:00.000Z' }, m_off: { status: 'active' } } }));
     server = new AgentServer({
       config,
       sessionManager: { listRunningSessions: () => [], getSession: () => null } as any,
@@ -49,7 +56,7 @@ describe('commitments deliver same-origin lifecycle (AgentServer)', () => {
       commitmentTracker: tracker,
       meshSelfId: SELF,
       // The rebuilt peer re-published a restored copy of OUR record.
-      commitmentReplicaStore: { allReplicas: () => [{ ownerMachineId: 'm_studio_new', receivedAt: new Date().toISOString(), records: [copy] }] } as any,
+      commitmentReplicaStore: replicas,
     } as any);
     await server.start();
     app = server.getApp();
@@ -69,5 +76,14 @@ describe('commitments deliver same-origin lifecycle (AgentServer)', () => {
     expect(res.status).toBe(200);
     expect(res.body.delivered).toBe(true);
     expect(tracker.getAll().find((c) => c.id === id)?.status).toBe('delivered');
+  });
+
+  it('GET /commitments?scope=mesh leaves out the promises of a withdrawn machine and says so', async () => {
+    const res = await request(app).get('/commitments?scope=mesh&status=active').set({ Authorization: `Bearer ${AUTH}`, 'X-Instar-AgentId': 'cdso-e2e' });
+    expect(res.status).toBe(200);
+    const ids = (res.body.commitments as Array<{ id: string }>).map((c) => c.id);
+    expect(ids).toContain('CMT-m_off');
+    expect(ids).not.toContain('CMT-m_gone');
+    expect(res.body.withdrawnMachinesLeftOut).toBe(1);
   });
 });
