@@ -33,6 +33,7 @@ import { heldExpiryReportDue } from './TokenlessNoticeBrakes.js';
 import { definiteSessionLine, deliveryNoticeFailure, isStaleRelease, lateDeliverySessionBatch, lateLineForParseMode, lateRecoveredReplyNotice, LATE_REPLY_THRESHOLD_MS, ownerUnstatedSessionLine, retirementSessionLine, STALE_HELD_RELEASE_MS, uncertainSessionLine } from './SessionDeliveryNotice.js';
 import type { RetireResult, RetirementReason, RetirementRow } from './OriginStoreBackend.js';
 import type { DefiniteFailureCause } from './SessionDeliveryNotice.js';
+import { LATE_ENTRY_AFTER_MS } from './ReplyEntryWords.js';
 import { forwardExpiryArm } from './OriginForwardToHolder.js';
 import type { HeldForwardDetail } from './OriginForwardToHolder.js';
 import { escapeOriginFooter, originFooter } from './OriginPresentation.js';
@@ -131,7 +132,9 @@ export interface TelegramOriginRuntimeOptions {
   /** The person's message a late reply was written after, from this machine's own log; null when it is not certain. */
   followedMessage?: (destination: { chatId?: string | null; topicId?: string | null }, firstPreparedAt: number) => import('./SessionDeliveryNotice.js').FollowedMessage | null;
   /** §3a item 8 — the hub-only attention item for a reply handed back to its author (once per operation). */
-  raiseHandBackItem?: (row: HeldOperationRow) => Promise<void> | void;
+  raiseHandBackItem?: (row: HeldOperationRow, told: boolean) => Promise<void> | void;
+  /** A reply still waiting for the machine that sends, half an hour after it was written (once per operation). */
+  raiseHeldLate?: (row: HeldOperationRow) => Promise<void> | void;
   /** held-and-startup-parked-send-release §4 — the hub item for retired replies whose author
    * could not be told (one per topic per pass, with a count). */
   raiseRetirementItem?: (input: { topicId: string | null; count: number; cause: 'parked-at-startup' | 'queued-unsent' | 'held-lease' | 'overtaken' | null; reason: RetirementReason;
@@ -517,6 +520,12 @@ export class TelegramOriginRuntime {
     this.#heldForward = { count: held.length, sessionReplies, automaticMessages, otherMessages: held.length - sessionReplies - automaticMessages,
       topics: [...new Set(held.map(row => row.destination.topicId).filter((t): t is string => t !== null))],
       oldestSince: held.length ? Math.min(...held.map(row => row.preparedAt)) : null, observedAt: now, expiredUnreported: expired.length };
+    for (const row of held) {
+      if (this.closed) return;
+      if (!this.options.raiseHeldLate || now - (row.firstPreparedAt ?? row.preparedAt) < LATE_ENTRY_AFTER_MS) continue;
+      if ((row.holdDetail as { ownerUnstated?: { settled?: unknown } } | null)?.ownerUnstated?.settled === true) continue; // its own entry, above
+      try { await this.raiseEntryOnce(row, 'held-late-item', this.options.raiseHeldLate); } catch { continue; /* raised again on the next refresh */ }
+    }
     for (const row of expired) {
       if (this.closed) return;
       try { await this.handBackExpiredForward(row, now); }
@@ -554,12 +563,12 @@ export class TelegramOriginRuntime {
    * "If you already sent a revised version, do nothing.", the hub item, and the row marked reported. */
   private async handBackExpiredAdvisory(row: HeldOperationRow, now: number): Promise<void> {
     await this.countOnce(row.operationId, 'advisory-expired-unanswered');
-    await this.raiseHandBackOnce(row);
     const binding = this.authorBinding(row);
-    if (!binding) { await this.store.markHoldExpiryReported({ operationId: row.operationId, now }); return; }
+    if (!binding) { await this.raiseHandBackOnce(row, false); await this.store.markHoldExpiryReported({ operationId: row.operationId, now }); return; }
     const first = row.firstPreparedAt ?? row.preparedAt;
     const text = definiteSessionLine({ operationId: await this.originalOperationId(row.operationId), ageMs: now - first, cause: 'deadline', advisoryExpired: true });
     const sent = await this.sessionLine({ operationId: row.operationId, binding, text });
+    await this.raiseHandBackOnce(row, sent === 'sent' || sent === 'already');
     if (sent === 'sent' || sent === 'already' || row.preparedAt < now - HOT_DETAIL_MS) { await this.store.markHoldExpiryReported({ operationId: row.operationId, now }); return; }
     await this.countOnce(row.operationId, 'definite-no-session');
   }
@@ -626,15 +635,15 @@ export class TelegramOriginRuntime {
    * here). With no running session the row is picked up again on each pass, until
    * it is older than the purge horizon, where it is counted `neverHandedBack`. */
   private async handBackExpiredForward(row: HeldOperationRow, now: number): Promise<void> {
-    await this.raiseHandBackOnce(row);
     const binding = this.authorBinding(row);
-    if (!binding) { await this.store.markHoldExpiryReported({ operationId: row.operationId, now }); return; }
+    if (!binding) { await this.raiseHandBackOnce(row, false); await this.store.markHoldExpiryReported({ operationId: row.operationId, now }); return; }
     const arm = forwardExpiryArm(row);
     const first = row.firstPreparedAt ?? row.preparedAt;
     const shown = await this.originalOperationId(row.operationId);
     const text = arm.arm === 'uncertain' ? uncertainSessionLine({ operationId: shown, ageMs: now - first })
       : definiteSessionLine({ operationId: shown, ageMs: now - first, cause: arm.cause });
     const sent = await this.sessionLine({ operationId: row.operationId, binding, text });
+    await this.raiseHandBackOnce(row, sent === 'sent' || sent === 'already');
     if (sent === 'sent' || sent === 'already') { await this.store.markHoldExpiryReported({ operationId: row.operationId, now }); return; }
     if (arm.arm === 'definite' && arm.cause !== 'refused') await this.countOnce(row.operationId, 'definite-no-session');
     if (row.preparedAt < now - HOT_DETAIL_MS) {
@@ -644,10 +653,14 @@ export class TelegramOriginRuntime {
   }
   /** The hub item for a reply handed back, once per operation (`<operationId>:handback-item`),
    * recorded only after it was raised, so a failed raise is raised again next pass. */
-  private async raiseHandBackOnce(row: HeldOperationRow): Promise<void> {
-    const key = { eventId: `${row.operationId}:handback-item`, metric: 'handback-item' };
+  private async raiseHandBackOnce(row: HeldOperationRow, told: boolean): Promise<void> {
+    await this.raiseEntryOnce(row, 'handback-item', async () => { await (this.options.raiseHandBackItem ?? this.options.onHeldForwardExpired)?.(row, told); });
+  }
+  /** No entry when a newer reply arrived in the same conversation: the person has the newer answer. */
+  private async raiseEntryOnce(row: HeldOperationRow, metric: string, raise: (row: HeldOperationRow) => Promise<void> | void): Promise<void> {
+    const key = { eventId: `${row.operationId}:${metric}`, metric };
     if (await this.store.hasOperationEvent(key)) return;
-    await (this.options.raiseHandBackItem ?? this.options.onHeldForwardExpired)?.(row);
+    if (!await this.store.newerReplyArrived(row.operationId)) await raise(row);
     await this.store.recordOperationEvent(key);
   }
   /** The reply's author binding when it was written by a session on THIS machine. */
@@ -675,13 +688,14 @@ export class TelegramOriginRuntime {
   }
   /** §3a item 7 — the owner's verdict: the definite line in the same forward pass, and the hub item. */
   async handOwnerVerdict(row: HeldOperationRow, verdict: { failure: DefiniteFailureCause; refusedBy?: 'policy'; rule?: string }): Promise<void> {
-    try { await this.raiseHandBackOnce(row); } catch { /* raised again by the forward-expiry pass */ }
+    const raise = async (told: boolean) => { try { await this.raiseHandBackOnce(row, told); } catch { /* raised again by the forward-expiry pass */ } };
     const binding = this.authorBinding(row);
-    if (!binding) return;
+    if (!binding) { await raise(false); return; }
     const now = Date.now(), first = row.firstPreparedAt ?? row.preparedAt;
     const sent = await this.sessionLine({ operationId: row.operationId, binding,
       text: definiteSessionLine({ operationId: await this.originalOperationId(row.operationId), ageMs: now - first, cause: verdict.failure,
         ...(verdict.refusedBy === 'policy' ? { policyRule: verdict.rule ?? 'unknown-rule' } : {}) }) });
+    await raise(sent === 'sent' || sent === 'already');
     if (verdict.refusedBy === 'policy') await this.countOnce(row.operationId, 'policy-refused-handed-back');
     if (sent === 'no-session' && verdict.failure !== 'refused') await this.countOnce(row.operationId, 'definite-no-session');
   }
