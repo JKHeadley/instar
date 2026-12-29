@@ -30,6 +30,7 @@ Five things went wrong for you that day. This document fixes the first three; th
 - Two limits I accept and state plainly. First, the check that stops a second copy of the same text looks back over the whole wait on a machine with this version, but only 15 minutes on a machine still running the older version; until that machine updates, a reply held longer than that could reach you twice. Second, that same check can also drop an identical answer to a new question in the same conversation. It works that way today for every message, I am not changing it here, and the session is told when it happens.
 - The session's own way of reading back a reply's text is closed to phones and team members; it answers only a caller allowed to read that conversation.
 - When a reply definitely failed, the system does not send it again by itself. It has already retried, so the session that wrote it gets it back with the reason and decides. If no session is running for that conversation, the reply waits for the next one on that machine; I count how often that happens and decide on 2026-11-25 whether it needs an automatic resend. If none ever runs there, the wait ends when the machine clears its old delivery records, and a dashboard item stays as the record that the reply was never handed back.
+- A reply that never arrived goes on your list only after I tried to tell the session that wrote it, so the entry says whether that session knows. If a newer reply has already arrived in that conversation, nothing goes on your list.
 
 ## What is not in the first stage
 

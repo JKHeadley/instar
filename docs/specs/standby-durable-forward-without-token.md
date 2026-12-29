@@ -114,7 +114,7 @@ Chain-following on the outcome route is owned by slice 3b. Recovery keeps its in
 - `notice-not-held` items are collapsed per topic per outage through the existing `heldCollapser`;
 - **re-posting when the holder returns.** When the recovery tick next gets a valid `capabilities` answer, the standby re-posts the hub post of each attention item that is still open and whose hub post found the holder unreachable. It is an ordinary live send, not a held operation, under the logical-send key `attention-repost:<itemId>`, in a fresh logical-send scope at ordinal 0. The operation id (`originDigest({ key, ordinal })`) is therefore identical on every retry, and the holder's dedupe stops a second copy after a crash or a lost response. The item is marked re-posted only after an accepted receipt. A re-post that finds the holder unreachable again leaves the item eligible for the next answer. This covers the expiry report as well, so an outage that ends in expiry still reaches the hub.
 
-The local held attention item that the forward path already raises when a hold is created (`raiseHeldItem`) is also what re-surfaces the custody line after the first response.
+The local held attention item (`raiseHeldLate`), raised once when a reply still waits 30 minutes after it was written, is also what re-surfaces the custody line after the first response.
 
 The classification uses those producer ids, not `producerKind`. Other `server-automation` content that users read (job results, status lines) is held and delivered like a reply. There is a test.
 

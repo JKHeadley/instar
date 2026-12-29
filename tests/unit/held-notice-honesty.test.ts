@@ -1,58 +1,38 @@
-/** Direct replies can resume only on their original machine. Forwarded replies
- * use the existing recovery schedule. Check the wording at the actual call site. */
+/**
+ * An entry about a reply that waits must not promise a try that never comes.
+ *
+ * A reply HANDED TO the machine that sends is tried again while it is young. A reply SEALED to this machine, before it saw
+ * that another one sends, cannot be handed on: it goes out only when this machine may send again soon and
+ * otherwise goes back to the session that wrote it. Such an entry once told the person that it was "retried on the recovery schedule".
+ */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import url from 'node:url';
+import { heldLateWords, heldTogetherState } from '../../src/messaging/telegram-origin/OriginForwardToHolder.js';
+import type { HeldOperationRow } from '../../src/messaging/telegram-origin/StoreTypes.js';
 
-const SRC = path.join(
-  path.dirname(url.fileURLToPath(import.meta.url)),
-  '..', '..', 'src', 'commands', 'server.ts',
-);
-const source = fs.readFileSync(SRC, 'utf-8');
+const row = (kind: string): HeldOperationRow => ({ operationId: 'op-1', originId: 'o', state: 'held', holdReason: 'lease-not-held', holdDetail: { kind },
+  preparedAt: 0, deadlineAt: 6 * 3_600_000, executionOwnerMachineId: 'h', destination: { accountId: '1', chatId: '-1', topicId: '42' }, recovery: null, expiryReportedAt: null, producerKind: 'session' });
 
-describe('held-reply notice tells the truth about retrying', () => {
-  it('explains the bounded retry and the handback when the lease stays away', () => {
-    const branch = source.split('input.awaitsLeaseReturn')[1].split('\n')[1];
-    expect(branch).toContain('retry it if the lease returns here within 30 minutes of writing it');
-    expect(branch).toContain('return it to the session for review');
-    expect(branch).not.toContain('is NOT retried');
+describe('the entry for a waiting reply tells the truth about trying', () => {
+  it('promises no further try, whether the reply was handed on or not', () => {
+    for (const kind of ['forward-to-holder', 'direct-lease-hold']) {
+      expect(heldLateWords(row(kind), [42])).toEqual({ title: 'An answer in one of our conversations is late', summary: "It hasn't arrived yet." });
+    }
   });
-
-  it('the direct-path branch says it cannot be forwarded, and why', () => {
-    const branch = source.slice(source.indexOf('input.awaitsLeaseReturn'));
-    expect(branch).toMatch(/sealed to this machine/);
-    expect(branch).toMatch(/cannot be forwarded/i);
+  it('a reply that may have arrived is not told as late', () => {
+    const unclear = { ...row('forward-to-holder'), holdDetail: { kind: 'forward-to-holder', lastAttempt: 'outcome-unknown' } };
+    expect(heldLateWords(unclear, [42]).title).toBe('An answer in one of our conversations may be missing');
   });
-
-  it('the direct-path branch names the lease as the only way it can still be sent', () => {
-    const branch = source.slice(source.indexOf('input.awaitsLeaseReturn'));
-    expect(branch).toMatch(/if the lease returns here/);
+  it('several conversations share one entry, without that promise', () => {
+    expect(heldLateWords(row('forward-to-holder'), [42, 43, 44])).toEqual({ title: 'Answers in 3 conversations are late', summary: "They haven't arrived yet." });
   });
-
-  it('the forwarded branch still promises the retry it genuinely performs', () => {
-    expect(source).toContain('retried on the recovery schedule');
-  });
-
-  it('the two branches are different text, not the same sentence twice', () => {
-    const i = source.indexOf('input.awaitsLeaseReturn');
-    const branch = source.slice(i, i + 1200);
-    const directNamesBound = /within 30 minutes of writing it/.test(branch);
-    const forwardedSaysRetried = /retried on the recovery schedule/.test(branch);
-    expect(directNamesBound && forwardedSaysRetried).toBe(true);
-  });
-
-  it('exactly one call site claims the direct path', () => {
-    const hits = source.match(/awaitsLeaseReturn:\s*true/g) ?? [];
-    expect(hits).toHaveLength(1);
-  });
-
-  it('that call site is the direct-path observer, not the forward path', () => {
-    const marker = source.indexOf('awaitsLeaseReturn: true');
-    const observer = source.lastIndexOf('onLeaseHoldObserved', marker);
-    const forwardPath = source.lastIndexOf('outcome.noticeDelivered', marker);
-    expect(observer).toBeGreaterThan(-1);
-    // the nearest preceding handler must be the direct-path observer
-    expect(observer).toBeGreaterThan(forwardPath);
+  it('the shared entry ends when no reply waits any more, and stays while that is not known', () => {
+    expect(heldTogetherState({ count: 2, observedAt: 1 })).toBe('active');
+    expect(heldTogetherState({ count: 0, observedAt: 1 })).toBe('cleared');
+    expect(heldTogetherState({ count: 0, observedAt: null })).toBe('unknown');
+    expect(heldTogetherState(undefined)).toBe('unknown');
+    const wired = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
+    expect(wired).toContain("if (key === 'telegram-origin-held:aggregate') return originForwardMod.heldTogetherState(");
   });
 });
