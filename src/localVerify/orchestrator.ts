@@ -577,7 +577,16 @@ const VERIFY_COMMIT_MESSAGE = 'local-verify merge';
 
 /** Everything of the repository that `npm ci` reads, the files of its postinstall script included. */
 export const INSTALL_INPUTS = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc',
-  'scripts/fix-better-sqlite3.cjs', 'scripts/resolve-node-binary.cjs'];
+  'scripts/fix-better-sqlite3.cjs', 'scripts/resolve-node-binary.cjs', 'scripts/install-without-tunnel.sh'];
+
+/**
+ * The environment of `npm ci` in `dir`. The shell it names runs every install script but one: the tunnel program's, which loads
+ * 20 MB from outside in each run and which no test needs. A tree without that file installs as before.
+ */
+function installEnv(seams: OrchestratorSeams, dir: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const shell = path.join(dir, 'scripts', 'install-without-tunnel.sh');
+  return { ...env, HUSKY: '0', ...(seams.fs.exists(shell) ? { npm_config_script_shell: shell } : {}) };
+}
 
 class RunError extends Error {
   constructor(public readonly step: string, detail: string) {
@@ -1038,7 +1047,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
     // script print "HUSKY=0 skip install" on stdout, which breaks every test that
     // parses `npm pack --json` (found on the first full real runs).
     if (!oneFolder) {
-      const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), { ...runEnv, HUSKY: '0' });
+      const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), installEnv(seams, p.runDir, runEnv));
       if (ci.status !== 0) {
         captureProcessExit('npm-ci', ci);
         throw new RunError('npm-ci', `exit ${ci.status ?? ci.signal}`);
@@ -2599,7 +2608,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         worktreeCreated = true; // Cleaned up even if the add fails partway through.
         await gitOk(['worktree', 'add', '--detach', p.runDir, changeBase], 'worktree-add');
         reason = 'npm-ci';
-        const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), { ...runEnv, HUSKY: '0' });
+        const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), installEnv(seams, p.runDir, runEnv));
         if (ci.status === 0) {
           mainMeasurement = await withOneRetry(() => evaluateUniverse(p.runDir, runEnv), 'main', seams.log);
           reason = 'checkout';
@@ -2641,7 +2650,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         ...runEnv, HUSKY: '0', PATH: [mainBin, input.baseEnv.PATH ?? ''].filter(Boolean).join(path.delimiter),
       };
       const install = await seams.exec('npm', ['ci', '--no-audit', '--no-fund'], {
-        cwd: mainDir, env: mainEnv, deadlineMs: installMs, onPid: (pid) => ourPids.add(pid),
+        cwd: mainDir, env: installEnv(seams, mainDir, mainEnv), deadlineMs: installMs, onPid: (pid) => ourPids.add(pid),
       });
       if (install.status !== 0) return failed(install.deadlineKilled ? 'main install timed out' : 'main install failed');
       return await withOneRetry(() => evaluateUniverse(mainDir, mainEnv), 'main', seams.log);
