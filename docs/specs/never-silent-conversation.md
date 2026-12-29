@@ -416,8 +416,13 @@ same rule, not a dropped rule.
   in-memory pending injection per session, and the delivery journal covers only Codex with Stage B.
   So a message is answered when a real agent message is delivered in that conversation after it
   (the agent's own row, not a standby line, not a lifecycle notice and not Instar's own notice).
-  No wording list decides what counts as a real message: a short acknowledgement counts as an
-  answer, which can miss "said 'on it' and then died" but never sends a false "not answered".
+  A short acknowledgement counts as an answer too. **Changed 2026-12-28:** it no longer ends the
+  watch, because a session can say "on it" and then fall silent. A reply that is short and opens by
+  only confirming or announcing (the same test the standby line uses, without its rule for very
+  short words, so "Yes." stays an answer) keeps the conversation under watch for up to six hours.
+  While the session's screen changes, nothing is said. After ten minutes without any change the
+  person gets one line, once: a receipt went out, no result followed, and no work was seen. If the
+  screen cannot be read, nothing is sent and the log says so.
 - **Notice deadline (§3.1).** `monitoring.neverSilent.noticeAfterSeconds`, default 120 — the
   PresenceProxy second-tier delay, its existing "a person has waited" point. A delivered standby
   line still counts as the waiting notice. **Changed 2026-12-26:** the look at the session still
@@ -426,6 +431,13 @@ same rule, not a dropped rule.
   before that. Until then nothing is marked as told. A working session that has been missing for a
   minute counts as stopped without a new judgment, and is told then. Every other notice keeps the
   deadline above; a session that runs on but got stuck is found at the next judgment.
+  **Changed 2026-12-28:** a check of its own, on its own timer and before any judgment, looks for a
+  person who has waited five minutes and has seen nothing yet: no answer, no standby line, no
+  notice. They get one line, "I haven't answered your last message yet." It claims nothing about
+  the session, because nobody has looked. It counts as the waiting notice, so the ten-minute note
+  above does not follow it. It stays away while the answer is only held for delivery, and when
+  another machine leads the conversation. A judge, a sign-in check or a send that hangs in one
+  conversation no longer delays it in any.
 - **Never held quiet.** Notices go through a new `never-silent-notice` conversation category whose
   selectivity rule always delivers when the notice names its waiting inbound message (the producer
   is internal; the category comes from `categoryForProducer`, never from request metadata). The
