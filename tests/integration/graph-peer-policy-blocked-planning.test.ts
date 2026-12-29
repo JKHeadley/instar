@@ -57,6 +57,7 @@ it('a route refused by this machine\'s own rule is unavailable, writes no row, a
   await expect(t.planner.context([t.peerId],'policy-blocked-plan-report')).rejects.toThrow('graph-loss-planning-route-not-allowed');
   expect(report.mock.calls.map(c=>c[0])).toContain('graph-peer-frontier-peer-unavailable');
   expect(report.mock.calls.map(c=>c[0])).not.toContain('graph-peer-frontier-unverified');
+  expect(report.mock.calls.filter(c=>c[0]==='graph-peer-frontier-peer-unavailable').every(c=>/^machine m_[0-9a-f]+$/.test(String((c as unknown[])[1])))).toBe(true);
   // once an allowed route answers beside the refused one: no longer refused for this reason
   t.setRoutes([{url:REFUSED,kind:'cloudflare'},{url:t.live,kind:'lan'}]);
   const answered=await t.planner.context([t.peerId],'policy-blocked-plan-live');
