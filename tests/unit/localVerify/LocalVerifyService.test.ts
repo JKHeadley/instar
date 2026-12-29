@@ -10,7 +10,7 @@ import { waitFor } from '../../helpers/setup.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { exitSeenPath, markPlannedRestartDeferred, plannedRestartVerifyState, VERIFY_RESTART_HOLD_MS } from '../../../src/core/PlannedRestartVerifyGuard.js';
 import { recordRestartRequest } from '../../../src/core/restartRequestAttribution.js';
@@ -23,9 +23,10 @@ import { LOCAL_VERIFY_LIMITS, computePolicyHash } from '../../../src/localVerify
 import { buildDefaultServiceSeams } from '../../../src/localVerify/serviceSeams.js';
 import { SignedImportProofStore, buildSignedImportProof } from '../../../src/localVerify/signedImportProof.js';
 import { LANES } from '../../../src/localVerify/inventory.js';
-import { MAIN_VERIFY_LIMITS } from '../../../src/localVerify/mainHealth.js';
+import { MAIN_VERIFY_LIMITS, type MainHealth } from '../../../src/localVerify/mainHealth.js';
 import { parseVerifyRequestBody } from '../../../src/localVerify/localVerifyRoutes.js';
 import { projectLocal } from '../../../src/localVerify/statusProjection.js';
+import type { HostMainRun } from '../../../src/localVerify/hostMain.js';
 import type { QueueEntry } from '../../../src/localVerify/LocalVerifyService.js';
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
@@ -4639,19 +4640,141 @@ describe('automatic full-suite replay after enforced preflight red', () => {
       viaList.svc.shutdown();
     });
 
+    const audits = (h: ReturnType<typeof setup>) => vi.spyOn(h.svc as unknown as { audit(e: Record<string, unknown>): void }, 'audit');
+    const failedReads = (seen: ReturnType<typeof audits>) => seen.mock.calls.map(([e]) => e).filter((e) => e.event === 'open-pr-list-failed');
+
     it.each([
-      ['returns null', async () => null],
-      ['throws', async () => { throw new Error('gh down'); }],
-    ])('falls back to one read per PR when the list %s', async (_label, listOpenPrs) => {
+      ['returns null', async (failed?: (why: string) => void) => { failed?.('HTTP 502'); return null; }, 'HTTP 502'],
+      ['throws', async () => { throw new Error('gh down'); }, 'gh down'],
+    ])('asks for the list again, never one read per PR, when it %s', async (_label, broken, why) => {
       const h = setup({ open: { 2: false } });
       seed(h, [1, 2, 3]);
       const perPr = countIsPrOpen(h);
-      seamsOf(h).listOpenPrs = listOpenPrs as LocalVerifyServiceSeams['listOpenPrs'];
-      const res = await h.svc.rebuildIndex();
-      expect(perPr.calls).toBe(3);
-      expect(res).toMatchObject({ loaded: 2, skippedClosed: 1 });
+      const seen = audits(h);
+      let asked = 0;
+      seamsOf(h).listOpenPrs = async (failed) => (++asked === 1 ? broken(failed) : new Set([1, 3]));
+      expect(await h.svc.rebuildIndex()).toMatchObject({ loaded: 2, skippedClosed: 1 });
+      expect([asked, perPr.calls]).toEqual([2, 0]);
+      expect(failedReads(seen)).toMatchObject([{ attempt: 1, why }]);
       h.svc.shutdown();
     });
+
+    it('a peer goes on after two failed reads: every line stays, none counts', async () => {
+      const h = setup({ peerOnly: true });
+      seed(h, [1, 2]);
+      seamsOf(h).listOpenPrs = async () => null;
+      expect(await h.svc.rebuildIndex()).toMatchObject({ loaded: 0, kept: 2 });
+      expect(journalPrs(h)).toEqual([1, 2]);
+      expect(closedSeenOf(h)).toEqual({});
+      h.svc.shutdown();
+    });
+
+    describe('a start while GitHub gives no list', () => {
+      afterEach(() => { vi.useRealTimers(); });
+      const queued = (h: ReturnType<typeof setup>) => JSON.parse(fs.readFileSync(h.svc.queuePath, 'utf-8')).entries.map((x: { pr: number }) => x.pr);
+      const settle = async (h: ReturnType<typeof setup>) => { for (let n = 0; n < 50; n++) await h.flush(); };
+      const views = () => ({ 1: view(), 2: view({ headRefOid: sha('c') }), 5: view({ headRefOid: sha('e') }) });
+      /** A line with two saved changes and one record, restarted while `list` answers for GitHub. */
+      const lateStart = async (list: LocalVerifyServiceSeams['listOpenPrs']) => {
+        const before = setup({ views: views() });
+        await before.svc.request(1);
+        await before.svc.request(2);
+        seed(before, [3]);
+        const h = setup({ stateDir: before.stateDir, views: views() });
+        seamsOf(h).listOpenPrs = list;
+        const perPr = countIsPrOpen(h);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        let up = false;
+        const booting = h.svc.boot().then(() => { up = true; });
+        await settle(h);
+        expect(up).toBe(false);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await booting; // the server can listen now
+        return { h, perPr };
+      };
+
+      it.each([
+        ['fails', () => async () => null],
+        ['never answers', () => () => new Promise<null>(() => {})],
+      ])('%s: the server comes up, and nothing is started, judged or written', async (_label, list) => {
+        const { h, perPr } = await lateStart(list());
+        h.svc.noteMainHead(sha('7'));
+        await h.svc.tick();
+        await settle(h);
+        expect(h.svc.isStarting()).toBe(true);
+        expect(h.svc.snapshot()).toMatchObject({ blocked: true, startWaitsForGitHub: true });
+        expect(await h.svc.request(5)).toEqual({ ok: false, code: 'stopping' });
+        expect([h.spawned.length, perPr.calls]).toEqual([0, 0]);
+        h.svc.shutdown();
+        await settle(h);
+        expect(queued(h)).toEqual([1, 2]);
+        expect(journalPrs(h)).toEqual([3]);
+      });
+
+      it('takes up its queue and its records when the list comes', async () => {
+        let answer: ReadonlySet<number> | null = null;
+        const { h } = await lateStart(async () => answer);
+        expect(h.svc.getRecord(3, record({ pr: 3 }).headSha, 'main')).toBeNull();
+        answer = new Set([1, 2, 3]);
+        for (const run of h.timers.splice(0)) run();
+        await settle(h);
+        expect(h.svc.isStarting()).toBe(false);
+        expect(h.svc.snapshot().startWaitsForGitHub).toBeUndefined();
+        expect(h.svc.getRecord(3, record({ pr: 3 }).headSha, 'main')).not.toBeNull();
+        expect(await h.svc.request(5)).toMatchObject({ ok: true });
+        expect(queued(h)).toEqual(expect.arrayContaining([1, 2, 5]));
+        h.svc.shutdown();
+      });
+
+      it('tells the session that operates the line once, after ten minutes', async () => {
+        const { h } = await lateStart(async () => null);
+        const told: string[] = [];
+        h.svc.setOperatorNotifier(async (m) => { told.push(m.body); return { sent: true }; });
+        const again = async (ms: number) => { h.advance(ms); for (const run of h.timers.splice(0)) run(); await settle(h); };
+        await again(9 * 60_000);
+        expect(told).toEqual([]);
+        await again(60_000);
+        await again(60_000);
+        expect(told).toHaveLength(1);
+        expect(told[0]).toContain('no complete list');
+        expect(h.signals.filter((s) => s.key.startsWith('local-verify:start-'))).toEqual([]);
+        h.svc.shutdown();
+      });
+
+      it.each([
+        ['at the end', (h: ReturnType<typeof setup>) => {
+          vi.spyOn(h.svc as unknown as { restoreStranded(): void }, 'restoreStranded').mockImplementation(() => { throw new Error('broken file'); });
+        }],
+        ['at the second saved change', (h: ReturnType<typeof setup>) => {
+          const read = h.svc.getRecord.bind(h.svc);
+          vi.spyOn(h.svc, 'getRecord').mockImplementation((pr, ...rest) => { if (pr === 2) throw new Error('broken file'); return read(pr, ...rest); });
+        }],
+      ])('a restore that breaks %s stops the line for good and keeps the saved queue', async (_label, breaks) => {
+        let answer: ReadonlySet<number> | null = null;
+        const { h } = await lateStart(async () => answer);
+        breaks(h);
+        answer = new Set([1, 2, 3]);
+        for (const run of h.timers.splice(0)) run();
+        await settle(h);
+        expect(h.signals.filter((s) => s.key === 'local-verify:start-failed')).toHaveLength(1); // no session set: an attention item
+        expect(h.svc.isStarting()).toBe(true);
+        expect(queued(h)).toEqual([1, 2]);
+      });
+    });
+  });
+  it('a start that waits for its list spends no try of a waiting repeat', async () => {
+    const before = setup({ views: { 1: view() } });
+    await before.svc.request(1, { explicit: false });
+    await before.finish(0, ok(preflightRed()));
+    before.svc.shutdown();
+    const h = setup({ stateDir: before.stateDir, views: { 1: view() } });
+    (h.svc as unknown as { seams: { listOpenPrs(): Promise<null> } }).seams.listOpenPrs = async () => null;
+    await h.svc.boot();
+    h.svc.noteMainHead(sha('7'));
+    for (let round = 0; round < 3; round++) { for (const run of h.timers.splice(0)) run(); for (let n = 0; n < 60; n++) await h.flush(); }
+    expect(h.svc.isStarting()).toBe(true);
+    expect(new PreflightReplayStore(path.join(h.stateDir, 'state')).get(replayKey(preflightRed()))).toMatchObject({ state: 'pending', admissionAttempts: 0 });
+    h.svc.shutdown();
   });
   it('keeps the journal cap when pending replay proofs fill every slot', async () => {
     const h = setup();
@@ -9911,7 +10034,7 @@ describe('failed files on green main', () => {
       s.svc.noteMainHead(head, false);
       const p = s.svc as unknown as { localMainBaselineAt: number; hostRed: unknown; trustState: unknown; checkHostMain(): Promise<void>; seams: LocalVerifyServiceSeams };
       p.localMainBaselineAt = s.now();
-      const github: { run: Awaited<ReturnType<NonNullable<LocalVerifyServiceSeams['hostMainRun']>>>; failures: { files: string[]; rest: string[] } | null; reads: number } = {
+      const github: { run: Awaited<ReturnType<NonNullable<LocalVerifyServiceSeams['hostMainRun']>>>; failures: { files: string[]; rest: string[]; untested?: string[] } | null; reads: number } = {
         run: { id: 1, sha: failing, red: true }, failures: { files, rest: [] }, reads: 0 };
       p.seams.hostMainRun = async () => { github.reads++; return github.run; };
       p.seams.hostRunFailures = async () => github.failures;
@@ -9997,6 +10120,28 @@ describe('failed files on green main', () => {
       } finally { s.svc.shutdown(); }
     });
 
+    it('a part that never began is told as not tested, is no green, and does not hide a later red of the same part', async () => {
+      const { s, github, told, read } = await atGithub();
+      try {
+        const part = 'Unit Tests (part 2)';
+        github.failures = { files: [], rest: [], untested: [part] };
+        await read();
+        await read();
+        expect([s.spawned.length, told.length]).toEqual([0, 1]);
+        expect(told[0].subject).toBe(`Not tested at GitHub on ${failing.slice(0, 12)}: test model download refused`);
+        expect(told[0].body).toContain('That is no green');
+        github.run = { id: 2, sha: sha('d'), red: true };
+        github.failures = { files: [], rest: [part] };
+        await read();
+        expect(told[1].subject).toContain(`Main is red at GitHub on ${sha('d').slice(0, 12)}`);
+        github.run = { id: 3, sha: sha('e'), red: true };
+        github.failures = { files: [], rest: ['Type Check'], untested: [part] };
+        await read();
+        expect(told[2].subject).toContain('Main is red at GitHub');
+        expect(told[2].body).toContain(`Not tested there, because the host of the test model refused the download: ${part}.`);
+      } finally { s.svc.shutdown(); }
+    });
+
     it('waits behind what runs, once in the line, says after fifteen minutes that nothing is known, and still takes the answer', async () => {
       const { s, p, github, told, read } = await atGithub();
       try {
@@ -10014,6 +10159,217 @@ describe('failed files on green main', () => {
         await p.checkHostMain(); // within five minutes GitHub is not asked again
         expect(github.reads).toBe(5);
       } finally { s.svc.shutdown(); }
+    });
+
+    describe('by day a full check of main is left to GitHub (waitsForHostMain)', () => {
+      const newer = failing;
+      const older = sha('8');
+      /** A full check of `head` waits at this local time; GitHub's newest run is about an older commit. */
+      async function byDay(hour = 10, minute = 0) {
+        const c = await atGithub();
+        const { s, github } = c;
+        const p = c.p as unknown as { queue: QueueEntry[]; enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun?: boolean, focus?: string[]): void; seams: LocalVerifyServiceSeams };
+        // GitHub knows the newer commit; this machine's clone has not fetched it.
+        p.seams.compareMainHeads = async (from, to) => to === newer && from !== newer;
+        const cloned = p.seams.isAncestor!;
+        p.seams.isAncestor = async (from, to) => (to === newer ? null : cloned(from, to));
+        s.svc.setMainCheckByClock(() => true);
+        github.run = { id: 1, sha: older, red: false };
+        const at = new Date(s.now());
+        at.setDate(at.getDate() + 1);
+        at.setHours(hour, minute, 0, 0);
+        s.advance(at.getTime() - s.now());
+        c.p.localMainBaselineAt = s.now(); // the night's own check was done
+        p.enqueueMain(head, 'head-changed');
+        await s.flush();
+        const answer = async (run: Partial<HostMainRun>) => { github.run = { id: 2, sha: head, red: false, at: s.now() + 60_000, ...run }; await c.read(); await s.svc.settle(); await s.flush(); };
+        const waiting = () => s.svc.snapshot().queue.filter((e) => e.kind === 'main').map((e) => e.headSha);
+        return { ...c, p, answer, waiting };
+      }
+
+      const focused = async (s: Awaited<ReturnType<typeof byDay>>['s'], outcome: 'passed' | 'failed') => {
+        await s.finish(0, { kind: 'main-focus', files, headSha: head, outcome });
+        await s.svc.settle();
+        await s.flush();
+      };
+
+      it.each([['this commit', head], ['a newer one', newer]])('a green run of %s stands in for the check here', async (_what, ran) => {
+        const { s, answer, waiting } = await byDay();
+        try {
+          expect([s.spawned.length, waiting()]).toEqual([0, [head]]);
+          await answer({ sha: ran });
+          expect([s.spawned.length, waiting()]).toEqual([0, []]);
+          expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: ran });
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('an older commit, no finished run, an unreadable one and one that never began its tests are no answer', async () => {
+        const { s, github, answer, waiting, read } = await byDay();
+        try {
+          await answer({ sha: older });
+          for (const run of ['none' as const, null]) { github.run = run; await read(); }
+          github.failures = { files: [], rest: [], untested: ['Unit Tests (part 2)'] };
+          await answer({ id: 3, red: true });
+          expect([s.spawned.length, waiting()]).toEqual([0, [head]]);
+          expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: sha('9') });
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('a red that names files is asked here first: passed is no answer, the check goes on waiting and nothing is red', async () => {
+        const { s, p, answer, waiting } = await byDay();
+        try {
+          await answer({ red: true });
+          expect(s.spawned.map((r) => r.inputAtSpawn?.mainFailureFiles)).toEqual([files]);
+          expect(waiting()).toEqual([head]);
+          p.enqueueMain(newer, 'head-changed'); // a landing meanwhile takes the place of the waiting check, not of the question
+          expect(waiting()).toEqual([newer]);
+          await focused(s, 'passed');
+          expect([s.spawned.length, waiting()]).toEqual([1, [newer]]);
+          expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', redHead: null });
+          await answer({ id: 3, sha: newer });
+          expect([s.spawned.length, waiting()]).toEqual([1, []]);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('a red that names files on a commit that was green at GitHub before is asked here all the same', async () => {
+        const { s, answer } = await byDay();
+        try {
+          await answer({});
+          await answer({ id: 3, red: true });
+          expect(s.spawned.map((r) => r.inputAtSpawn?.mainFailureFiles)).toEqual([files]);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('files that fail here too bring the full check here at once', async () => {
+        const { s, answer, waiting } = await byDay();
+        try {
+          await answer({ red: true });
+          await focused(s, 'failed');
+          expect(s.spawned.map((r) => [r.inputAtSpawn?.headSha, r.inputAtSpawn?.mainFailureFiles])).toEqual([[head, files], [head, undefined]]);
+          expect(waiting()).toEqual([]);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('a red without a file name makes main suspect, and this machine confirms it at once', async () => {
+        const { s, github, answer } = await byDay();
+        try {
+          github.failures = { files: [], rest: ['Build'] };
+          await answer({ red: true });
+          expect(s.svc.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: head });
+          expect(s.spawned.map((r) => [r.inputAtSpawn?.headSha, r.inputAtSpawn?.mainFailureFiles])).toEqual([[head, undefined]]);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it.each(['a suspicion', 'a suspicion about a few files'])('%s is checked here at once, although an older green of the same commit is known', async (what) => {
+        const { s, p, answer } = await byDay();
+        try {
+          await answer({});
+          p.enqueueMain(newer, 'head-changed');
+          expect(s.spawned).toHaveLength(0);
+          p.enqueueMain(newer, 'head-changed', true, what === 'a suspicion' ? undefined : files);
+          await s.svc.tick();
+          await s.svc.settle();
+          await s.flush();
+          expect(s.spawned.map((r) => r.inputAtSpawn?.headSha)).toEqual([newer]);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('a red main stays closed until a run that ended after the check was queued is green', async () => {
+        const { s, p, answer, waiting } = await byDay();
+        try {
+          const health = (s.svc as unknown as { health: MainHealth }).health;
+          await health.onVerify(older, 'failure', { reasons: ['test'], hold: [] });
+          await health.onVerify(older, 'failure', { reasons: ['test'], hold: [] });
+          expect(s.svc.mainHealth()).toMatchObject({ state: 'main-red', redHead: older });
+          p.enqueueMain(head, 'head-changed');
+          const still = () => expect([s.spawned.length, waiting(), s.svc.mainHealth().state]).toEqual([0, [head], 'main-red']);
+          await answer({ sha: newer, at: s.now() - 60 * 60_000 }); // green, but it ended before
+          still();
+          await answer({ id: 3, sha: newer, red: true });
+          still();
+          s.advance(60_000);
+          await answer({ id: 4, sha: newer, at: s.now() });
+          expect([s.spawned.length, waiting(), s.svc.mainHealth().state]).toEqual([0, [], 'healthy']);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('landings that keep coming do not put the answer off: a green of the commit first asked about is enough', async () => {
+        const { s, p, answer, waiting } = await byDay();
+        try {
+          s.svc.onLeaseAcquired({ foreignHolder: true });
+          s.svc.noteMainHead(head);
+          await s.svc.settle();
+          p.enqueueMain(newer, 'head-changed'); // a landing meanwhile; GitHub's run began before it
+          expect([waiting(), s.svc.mainHealth().state]).toEqual([[newer], 'main-suspect']);
+          await answer({ sha: head });
+          expect([s.spawned.length, waiting(), s.svc.mainHealth().state]).toEqual([0, [], 'healthy']);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('answers about older commits only: two hours after it was first asked for the check runs here', async () => {
+        const { s, p, answer } = await byDay();
+        try {
+          for (const [id, minutes] of [[2, 50], [3, 50], [4, 4]]) {
+            s.advance(minutes * 60_000);
+            await answer({ id, sha: older, at: s.now() });
+            if (id !== 3) continue;
+            s.svc.noteMainHead(newer, false); // a newer landing does not begin the wait anew
+            p.enqueueMain(newer, 'head-changed');
+          }
+          expect(s.spawned).toHaveLength(0);
+          s.advance(2 * 60_000);
+          await s.svc.tick();
+          await s.svc.settle();
+          expect(s.spawned.map((r) => r.inputAtSpawn?.headSha)).toEqual([newer]);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('a run without an end time is no answer', async () => {
+        const { s, answer, waiting } = await byDay();
+        try {
+          await answer({ at: undefined });
+          expect([s.spawned.length, waiting()]).toEqual([0, [head]]);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('after two hours without a full answer this machine runs it, once', async () => {
+        const { s, answer } = await byDay();
+        try {
+          await answer({ sha: older }); // an answer about another commit is one all the same
+          s.advance(100 * 60_000);
+          await s.svc.tick();
+          expect(s.spawned).toHaveLength(0);
+          s.advance(20 * 60_000);
+          await s.svc.tick();
+          await s.svc.settle();
+          expect(s.spawned.map((r) => r.inputAtSpawn?.headSha)).toEqual([head]);
+          await s.svc.tick();
+          expect(s.spawned).toHaveLength(1);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it.each([[6, 59, 1], [7, 0, 0], [22, 59, 0], [23, 0, 1]])('at %i:%i it starts %i check(s) at once', async (hour, minute, runs) => {
+        const { s } = await byDay(hour, minute);
+        try {
+          await s.svc.settle();
+          await s.flush();
+          expect(s.spawned).toHaveLength(runs);
+        } finally { s.svc.shutdown(); }
+      });
+
+      it('a machine that takes the lead waits too, and a green run makes its main healthy', async () => {
+        const { s, answer, waiting } = await byDay();
+        try {
+          s.svc.onLeaseAcquired({ foreignHolder: true });
+          s.svc.noteMainHead(head);
+          await s.svc.settle();
+          await s.flush();
+          expect(s.svc.mainHealth().state).toBe('main-suspect');
+          expect([s.spawned.length, waiting()]).toEqual([0, [head]]);
+          await answer({});
+          expect([s.spawned.length, s.svc.mainHealth().state]).toEqual([0, 'healthy']);
+        } finally { s.svc.shutdown(); }
+      });
     });
   });
 });
