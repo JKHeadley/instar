@@ -15,6 +15,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import yaml from 'js-yaml';
+import { embeddingCacheRoot } from '../setup/real-embedding-cache.mjs';
 
 type Job = { 'timeout-minutes'?: unknown; 'runs-on'?: unknown; steps?: Array<{ run?: string; uses?: string; env?: Record<string, unknown>; with?: Record<string, unknown> }> };
 type Workflow = { on?: Record<string, unknown>; jobs?: Record<string, Job> };
@@ -88,6 +89,26 @@ describe('ci.yml and main-tests.yml: a download that hangs does not use up the j
     expect(full.length).toBeGreaterThan(0);
     expect(full.filter(({ step }) => !(Number(step.env?.GIT_HTTP_LOW_SPEED_LIMIT) > 0 && Number(step.env?.GIT_HTTP_LOW_SPEED_TIME) > 0)).map(({ id }) => id)).toEqual([]);
   });
+});
+
+describe('the test model comes from the store of GitHub, not from its host, in every part of every run', () => {
+  const jobs = (file: string) => Object.values(load(file).jobs ?? {});
+  it.each([['main-tests.yml', 'actions/cache@v4', 3], ['newer-node-daily.yml', 'actions/cache@v4', 1], ['outside-tests.yml', 'actions/cache/restore@v4', 1]])(
+    '%s takes it before the tests start; the borrowed machines only read it', (file, action, count) => {
+      const starts = (run = '') => /npm (test|run (test|\$\{\{ matrix\.kind))|tools\/part\.mjs"/.test(run);
+      const testing = jobs(file).filter((job) => job.steps?.some((step) => starts(step.run)));
+      expect(testing).toHaveLength(count);
+      for (const { steps = [] } of testing) {
+        const at = steps.findIndex((step) => step.uses?.startsWith('actions/cache'));
+        expect(at).toBeGreaterThan(-1);
+        expect(at).toBeLessThan(steps.findIndex((step) => starts(step.run)));
+        expect(steps[at].uses).toBe(action);
+        expect(steps[at].with).toEqual({
+          path: embeddingCacheRoot({}, '~'.padStart(2, '/')).slice(1),
+          key: "test-embeddings-${{ hashFiles('tests/setup/real-embedding-cache.mjs') }}",
+        });
+      }
+    });
 });
 
 describe('stacked PRs are never shown CLEAN (ACT-053)', () => {

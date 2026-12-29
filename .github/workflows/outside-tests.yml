@@ -60,6 +60,11 @@ jobs:
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
       - run: npm run build
+      - name: Take the test model kept by main (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/instar/test-embeddings-v1
+          key: test-embeddings-${{ hashFiles('tests/setup/real-embedding-cache.mjs') }}
       - name: Test files of this part
         env:
           PART: ${{ matrix.part }}

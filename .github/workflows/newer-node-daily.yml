@@ -42,6 +42,11 @@ jobs:
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Keep the test model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/instar/test-embeddings-v1
+          key: test-embeddings-${{ hashFiles('tests/setup/real-embedding-cache.mjs') }}
       - run: npm run build
       - run: npm run ${{ matrix.kind }} -- --shard=${{ matrix.shard }}/3
         env:
