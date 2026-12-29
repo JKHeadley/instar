@@ -110,6 +110,8 @@ export interface TelegramOriginRuntimeOptions {
   /** §4.2 — recovery of a held FORWARDED operation (execution owner ≠ self).
    * Wired by the server; absent ⇒ such rows are retained, never executed here. */
   forwardRecovery?: (operation: OriginPreparedBotOperation, row: import('./StoreTypes.js').HeldOperationRow) => Promise<'resolved' | 'sent' | 'settled' | 'retained' | 'skipped' | 'retired'>;
+  /** A scheduling hint only. Recovery still checks the current route at dispatch. */
+  forwardLeaseRoute?: () => 'self' | 'peer' | 'settling';
   /** standby-durable-forward-without-token §2 — ONE reachability check per recovery pass, before any
    * per-row reservation or attempt. `false` ⇒ every forwarded row is skipped this pass with no
    * write at all (its ladder is NOT advanced: no attempt was made). Absent ⇒ always reachable. */
@@ -787,6 +789,15 @@ export class TelegramOriginRuntime {
       return operation;
     }
   }
+  #localLeaseSeen = false;
+  private waitingForLease(row: import('./StoreTypes.js').HeldOperationRow, now: number): boolean {
+    const detail = row.holdDetail;
+    return detail?.kind === 'forward-to-holder' && detail.lastAttempt === 'unsettled' && detail.machineId === null
+      && (detail.reason === 'lease-settling-self-unconfirmed' || detail.reason === 'lease-settling-no-holder')
+      && !isStaleRelease({ firstPreparedAt: row.firstPreparedAt ?? null, preparedAt: row.preparedAt, holdDetail: detail }, now)
+      && this.options.forwardLeaseRoute?.() === 'settling';
+  }
+
   /** §4.2 — the quick retry ladder for held FORWARDS, driven by the 5 s boot
    * tick: a held forward whose recorded next step is due is re-forwarded
    * (or resolved at the old holder's receipt). Bounded, single-flight with
@@ -798,13 +809,19 @@ export class TelegramOriginRuntime {
     try {
       const tick: { reachable?: boolean } = {};
       let due: Array<{ admission: import('./StoreTypes.js').OriginAdmission; row: import('./StoreTypes.js').HeldOperationRow }> = [];
-      try { due = await this.store.heldForwardAdmissions({ now, limit: 10 }); } catch { return { processed, recovered }; }
+      const route = this.options.forwardLeaseRoute?.();
+      // Only the first tick back may bring an unattempted forward ahead of its due time.
+      // A failed read cannot consume that edge. A restart reads the durable send marker.
+      const leaseRoute = route === 'self' && this.#localLeaseSeen ? undefined : route;
+      try { due = await this.store.heldForwardAdmissions({ now, limit: 10, leaseRoute }); }
+      catch { return { processed, recovered }; }
+      this.#localLeaseSeen = route === 'self';
       for (const { admission, row } of due) {
         if (this.closed) break;
         const operation = { record: parseOriginJson(admission.record.envelopeJson) as unknown as TelegramOriginRecord, admission };
         if (!operation.record.executionOwnerMachineId || operation.record.executionOwnerMachineId === this.options.identity.originMachineId) continue;
         try {
-          if (!await this.forwardTickGate(tick)) continue;
+          if (this.waitingForLease(row, now) || !await this.forwardTickGate(tick)) continue;
           processed++;
           if (!await this.allowQueuedRecovery(operation)) continue;
           const outcome = await this.options.forwardRecovery(operation, row);
@@ -1032,7 +1049,7 @@ export class TelegramOriginRuntime {
               destination: { accountId: operation.record.destination.accountId, chatId: operation.record.destination.chatId, topicId: operation.record.destination.topicId },
               recovery: audit.recovery ?? null, expiryReportedAt: null, producerKind: operation.record.producerKind };
             // §2: an unreachable holder skips the row before the reservation.
-            if (!await this.forwardTickGate(forwardTick)) continue;
+            if (this.waitingForLease(row, Date.now()) || !await this.forwardTickGate(forwardTick)) continue;
             if (!await this.store.reserveRecoveryAttempt({ operationId: operation.record.operationId })) continue;
             processed++;
             if (!await this.allowQueuedRecovery(operation)) continue;

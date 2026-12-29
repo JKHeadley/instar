@@ -767,14 +767,23 @@ export class OriginStoreBackend {
   /** a2a-single-agent-identity §4.2 — the quick retry ladder's candidates: held
    * forwards whose recorded next ladder step is due. Scheduling state only;
    * the 15-minute `reserveRecoveryAttempt` schedule is untouched by it. */
-  heldForwardAdmissions(input: { now?: number; limit?: number } = {}): Array<{ admission: OriginAdmission; row: HeldOperationRow }> {
+  heldForwardAdmissions(input: { now?: number; limit?: number; leaseRoute?: 'self' | 'peer' | 'settling' } = {}): Array<{ admission: OriginAdmission; row: HeldOperationRow }> {
     const now = input.now ?? Date.now(), limit = input.limit ?? 10; integer(limit, 1, 100);
+    // A forward that never had a holder has no attempted delivery to resolve.
+    // While settling, leave its ladder untouched. On local return, pick it up
+    // on this boot tick even after a restart. Peer routes keep their schedule.
+    const local = input.leaseRoute === 'self' ? 1 : input.leaseRoute === 'settling' ? 0 : null;
     const operations = this.db.prepare(`SELECT o.* FROM telegram_origin_operations o
       WHERE o.kind='ordinary' AND o.state='held' AND o.hold_reason='lease-not-held' AND o.deadline_at>?
-        AND json_extract(o.hold_detail_json,'$.ladder.nextAt') IS NOT NULL AND json_extract(o.hold_detail_json,'$.ladder.nextAt')<=?
+        AND CASE WHEN ? IS NOT NULL AND json_extract(o.hold_detail_json,'$.kind')='forward-to-holder'
+            AND json_extract(o.hold_detail_json,'$.lastAttempt')='unsettled'
+            AND json_extract(o.hold_detail_json,'$.machineId') IS NULL
+            AND json_extract(o.hold_detail_json,'$.reason') IN ('lease-settling-self-unconfirmed','lease-settling-no-holder')
+          THEN ?=1
+          ELSE json_extract(o.hold_detail_json,'$.ladder.nextAt')<=? END
         AND json_extract(o.hold_detail_json,'$.ownerVerdict') IS NULL AND ${NOT_ADVISORY}
         AND NOT EXISTS (SELECT 1 FROM telegram_origin_children c WHERE c.operation_id=o.operation_id AND c.state NOT IN ('queued','accepted'))
-      ORDER BY o.prepared_at,o.operation_id LIMIT ?`).all(now, now, limit) as DbOperation[];
+      ORDER BY o.prepared_at,o.operation_id LIMIT ?`).all(now, local, local, now, limit) as DbOperation[];
     // native-conversation-base §3a item 8 — each due row is read by id, never
     // through the 500-row held listing: expired unreported rows (and rows with no
     // delivery authority left) sit oldest-first there and could hide a due forward.

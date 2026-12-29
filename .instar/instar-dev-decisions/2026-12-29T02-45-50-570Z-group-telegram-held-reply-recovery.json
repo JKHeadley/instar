@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-29T02:45:50.570Z",
+  "slug": "group-telegram-held-reply-recovery",
+  "headCommit": "75e6a2c164b905a2044fd4e6eb5f00d6e766c6b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 49,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/telegram-origin/OriginStore.ts",
+      "src/messaging/telegram-origin/OriginStoreBackend.ts",
+      "src/messaging/telegram-origin/TelegramOriginRuntime.ts"
+    ],
+    "addedLines": 37,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "159bb6fd6b20b5f78ffaf65897b66ea07171c2dec4e9fa2dd8f9d77e0df57ada",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Unit checks cover eligibility and the notice. Integration tests cover repeated short windows. The lifecycle test checks recovery after a restart.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T02-45-24-310Z-group-telegram-held-reply-recovery-b1f795bc.json",
+      "hash": "2bd0d0da874ddc66ce6708f492a9efe89e2ea953",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-telegram-held-reply-recovery.md",
+      "hash": "90628c2b734468b77de1715acf59d3148027b985",
+      "stagedHash": "90628c2b734468b77de1715acf59d3148027b985"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 126
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 129
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 191
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 119
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 72
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 126
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 448
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 5,
+        "baseBlob": "4ac51a89de95f16fac7b2729edd1760dc95790de",
+        "stagedBlob": "fff862f116d0aa4c2cf4ea37decf70781ea507fa"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginStore.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f1d6a6eb24a91f63132f5dec65bad7a7e1eea3d8",
+        "stagedBlob": "6d7025011e0edf77c04705427ce48cdd93fcc1ce"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginStoreBackend.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "b0a9f4fd5f3c33c4cb030c0784a88524b6e2857e",
+        "stagedBlob": "85ca0290b4cce13b5f38f7e84cc5e7ceb3be200b"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+        "added": 20,
+        "deleted": 3,
+        "baseBlob": "50f0204b72a82c5a60d2373e58bca0dbf5f04d2e",
+        "stagedBlob": "05e11cadce089a79542fefdbb7d0c938565687cc"
+      }
+    ]
+  }
+}

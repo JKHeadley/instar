@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-telegram-held-reply-recovery",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T02:45:24.310Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-held-reply-recovery.md",
+  "artifactSha256": "58d55ced9df4ab5c57e1a629e998a5f8f94ee90c63b441e917787ea8d13a48c1",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/telegram-origin/OriginStore.ts",
+    "src/messaging/telegram-origin/OriginStoreBackend.ts",
+    "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+    "tests/e2e/telegram-origin-forward-lifecycle.test.ts",
+    "tests/integration/telegram-origin-forward-on-standby.test.ts",
+    "tests/unit/held-notice-honesty.test.ts",
+    "tests/unit/telegram-origin-forward-on-standby.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Unit checks cover eligibility and the notice. Integration tests cover repeated short windows. The lifecycle test checks recovery after a restart.",
+  "eli16Path": "upgrades/side-effects/telegram-held-reply-recovery.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-telegram-held-reply-recovery.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "159bb6fd6b20b5f78ffaf65897b66ea07171c2dec4e9fa2dd8f9d77e0df57ada",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T02:45:24.822Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

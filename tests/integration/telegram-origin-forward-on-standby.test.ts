@@ -20,7 +20,7 @@ import { TelegramOriginRuntime } from '../../src/messaging/telegram-origin/Teleg
 import { handleOriginMesh } from '../../src/messaging/telegram-origin/OriginMesh.js';
 import type { OriginMeshCommand } from '../../src/messaging/telegram-origin/OriginMesh.js';
 import { applyTelegramFormatter } from '../../src/messaging/TelegramAdapter.js';
-import { forwardReplyToHolder, recoverForwardedHold, confirmedRecoveredForward, submitOriginToHolder, HOLD_REASON_LEASE_NOT_HELD, heldForwardNoticeText } from '../../src/messaging/telegram-origin/OriginForwardToHolder.js';
+import { classifyLeaseRoute, forwardReplyToHolder, recoverForwardedHold, confirmedRecoveredForward, submitOriginToHolder, HOLD_REASON_LEASE_NOT_HELD, heldForwardNoticeText } from '../../src/messaging/telegram-origin/OriginForwardToHolder.js';
 import type { ForwardDeps, ForwardLeaseView, HeldForwardDetail } from '../../src/messaging/telegram-origin/OriginForwardToHolder.js';
 import { relayOriginBot } from '../../src/messaging/telegram-origin/OriginMeshRelay.js';
 import { TelegramOriginHoldError } from '../../src/messaging/telegram-origin/types.js';
@@ -96,7 +96,7 @@ async function boot() {
     return client.send({ machineId: 'owner', url: `http://127.0.0.1:${(ownerServer.address() as AddressInfo).port}` }, command, 0, { timeoutMs: 5000 });
   };
   let leaseHolder = 'owner';
-  const lease: ForwardLeaseView = { selfMachineId: 'standby', leaseHolder: () => leaseHolder, holdsLease: () => false, isHolderHealthy: () => true };
+  const lease: ForwardLeaseView = { selfMachineId: 'standby', leaseHolder: () => leaseHolder, holdsLease: () => standbyHoldsLease, isHolderHealthy: () => true };
   const sleeps: number[] = [];
   const notify = vi.fn(async (holder: string, topicId: number) => {
     const r = await standby.service.runAsUnboundAutomation('telegram-server', () => relayOriginBot({ runtime: standby, topicId, chatId: '-100123',
@@ -123,6 +123,11 @@ async function boot() {
     notify,
     sleep: async ms => { sleeps.push(ms); }, now: Date.now, settleTimeoutMs: 200,
   };
+  const sendLocal = vi.fn(async (detail: HeldForwardDetail) => {
+    if (!standbyHoldsLease) throw new Error('cannot send without the lease');
+    return { messageId: 900 + detail.topicId };
+  });
+  standby.options.forwardLeaseRoute = () => classifyLeaseRoute(lease).kind;
   standby.options.forwardRecovery = (operation, row) => recoverForwardedHold({ lease, prepare: deps.prepare, submit: deps.submit, now: Date.now,
     receipt: async (machineId, operationId) => {
       try {
@@ -141,15 +146,46 @@ async function boot() {
     settleUnknown: (operationId, deliveryMachineId) => standby.store.recordForwardedOutcomeUnknown({ operationId, deliveryMachineId }),
     rehold: async (operationId, detail) => standby.store.recordOperationState({ operationId, state: 'held', holdReason: HOLD_REASON_LEASE_NOT_HELD, holdDetail: detail as unknown as Record<string, unknown> }),
     supersede: (operationId, next, detail) => standby.store.supersedeWithAdmission({ operationId, admission: next.admission, holdReason: HOLD_REASON_LEASE_NOT_HELD, holdDetail: detail as unknown as Record<string, unknown> }),
-    sendLocal: async () => { throw new Error('the standby never holds the lease in this fixture'); },
+    sendLocal,
   }, row, operation);
   const status = async () => (await originalFetch(`${standbyUrl}/telegram/origins/status`, { headers: { Authorization: 'Bearer test', 'X-Instar-Operator-Session': 'operator' } })).json() as Promise<{ held: Array<Record<string, unknown>>; heldForward: { count: number; topics: string[] } }>;
   const health = async () => (await originalFetch(`${standbyUrl}/health`, { headers: { Authorization: 'Bearer test' } })).json() as Promise<{ telegramOrigin?: { heldForward?: { count: number; topics: string[] } } }>;
-  return { owner, standby, deps, botNetwork, sleeps, notify, status, health, setOwnerLease: (v: boolean) => { ownerHoldsLease = v; }, setOwnerReachable: (v: boolean) => { ownerReachable = v; },
+  return { owner, standby, deps, sendLocal, botNetwork, sleeps, notify, status, health, setOwnerLease: (v: boolean) => { ownerHoldsLease = v; }, setOwnerReachable: (v: boolean) => { ownerReachable = v; },
     setLeaseHolder: (v: string) => { leaseHolder = v; }, setStandbyLease: (v: boolean) => { standbyHoldsLease = v; }, sendToOwner: sendToHolder('owner') };
 }
 
 describe('Telegram origin forward-to-holder over the signed mesh pipeline (ACT-058)', () => {
+  it('waits without spending retries and sends once in the first 57 second lease window', async () => {
+    const h = await boot();
+    h.setLeaseHolder('standby');
+    const outcome = await forwardReplyToHolder({ ...h.deps, settleTimeoutMs: 0 },
+      { topicId: 42, chatId: '-100123', text: 'The report is ready.' });
+    expect(outcome).toMatchObject({ kind: 'held', lastAttempt: 'unsettled', holder: null });
+    const id = (outcome as { operationId: string }).operationId;
+    const start = Date.now();
+    const before = await h.standby.store.getOperation(id);
+    for (let elapsed = 0; elapsed < 120; elapsed += 5) {
+      await h.standby.runForwardLadder(start + elapsed * 1000);
+      if (elapsed % 30 === 0) await h.standby.recoverHeld();
+    }
+    const waiting = await h.standby.store.getOperation(id);
+    expect(waiting?.recovery).toEqual(before?.recovery);
+    expect(waiting?.operation?.holdDetail).toEqual(before?.operation?.holdDetail);
+    expect(h.sendLocal).not.toHaveBeenCalled();
+    for (let window = 1; window <= 18; window++) {
+      const at = start + window * 120_000;
+      h.setStandbyLease(true);
+      await h.standby.runForwardLadder(at);
+      expect(h.sendLocal).toHaveBeenCalledTimes(1);
+      await h.standby.runForwardLadder(at + 55_000);
+      h.setStandbyLease(false);
+      await h.standby.runForwardLadder(at + 57_000);
+    }
+    expect((await h.standby.store.getOperation(id))?.operation?.state).toBe('accepted');
+    expect(h.sendLocal).toHaveBeenCalledTimes(1);
+    expect(h.botNetwork).not.toHaveBeenCalled();
+  }, 60_000);
+
   it("a standby's reply lands via the holder, attested by the standby and delivered by the owner (forwardedFromMachine)", async () => {
     const h = await boot();
     const outcome = await forwardReplyToHolder(h.deps, { topicId: 42, chatId: '-100123', text: 'The requested report from the standby.' });
