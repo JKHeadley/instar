@@ -538,6 +538,9 @@ export interface JournalFs {
   readSync: typeof fs.readSync;
 }
 
+/** The largest complete read that stays in memory between calls. */
+const KEPT_READ_MAX_BYTES = 32 * 1024 * 1024;
+
 function realFs(): JournalFs {
   return {
     futimesSync: fs.futimesSync,
@@ -1884,6 +1887,8 @@ export class CoherenceJournal {
    * For rare decisions that must not infer "absent" from a partial read (conversation-groups-phone §3: "is this
    * conversation already a project?"). `complete` is false when any file could not be read, the total passed
    * `maxTotalBytes`, or a line other than a torn final line of the current file failed to parse. Never throws.
+   * Unchanged files are not read again: the last complete read is kept with what `stat` says of every file. The entries
+   * are shared between callers, so nobody changes one; the list around them is each caller's own.
    */
   readKindComplete(kind: JournalKind, maxTotalBytes = 64 * 1024 * 1024): { entries: JournalEntry[]; complete: boolean } {
     // Its own directory read: an unreadable directory is an incomplete read, never "no archives".
@@ -1897,6 +1902,17 @@ export class CoherenceJournal {
     const archives = this.io.existsSync(this.dirPath()) ? listed() : [];
     if (archives === null) return { entries: [], complete: false };
     const files = [...archives.map((a) => ({ file: path.join(this.dirPath(), a), current: false })), { file: this.currentFilePath(kind), current: true }];
+    const stamp = (): string | null => {
+      try {
+        return files.map((f) => {
+          if (f.current && !this.io.existsSync(f.file)) return `${f.file}:none`;
+          const st = this.io.statSync(f.file); return `${f.file}:${st.size}:${st.mtimeMs}:${st.ino}`;
+        }).join('|');
+      } catch { /* @silent-fallback-ok: no stamp only means that this read is not kept */ return null; }
+    };
+    const before = stamp(), kept = this.completeReads.get(kind);
+    if (kept && kept.stamp === before && kept.bytes <= maxTotalBytes) return { entries: kept.entries.slice(), complete: true };
+    this.completeReads.delete(kind);
     const entries: JournalEntry[] = [];
     let complete = true, total = 0;
     for (const f of files) {
@@ -1923,6 +1939,8 @@ export class CoherenceJournal {
     // A rotation between listing and reading would leave a whole archive unread: list again and compare.
     const after = this.io.existsSync(this.dirPath()) ? listed() : [];
     if (after === null || after.join('|') !== archives.join('|')) complete = false;
+    // A write during the read: today's answer stands, but it is not kept.
+    if (complete && before !== null && total <= KEPT_READ_MAX_BYTES && stamp() === before) this.completeReads.set(kind, { stamp: before, bytes: total, entries: entries.slice() });
     return { entries, complete };
   }
 
@@ -1935,6 +1953,8 @@ export class CoherenceJournal {
     const filePath = this.currentFilePath(kind);
     return readTailTolerant(this.io, filePath, limit, byteCeiling, checkIo ? { allowMissing: true } : undefined);
   }
+
+  private readonly completeReads = new Map<JournalKind, { stamp: string; bytes: number; entries: JournalEntry[] }>();
 
   // ---- single-process lock ------------------------------------------------
 
