@@ -169,7 +169,7 @@ import {
   APPROVAL_NOT_CHORE_TRAP_MARKER,
   OUTBOUND_REVIEW_GUIDANCE,
 } from '../scaffold/templates.js';
-import { generateClaudeMd, INBOX_SUMMARY_LINE, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
+import { generateClaudeMd, INBOX_SUMMARY_LINE, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, RETIRED_MESSAGE_CHECK_WORDING, CROSS_AGENT_GROUNDING_SENTENCE, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
   CLAUDE_MD_DIFFERING_LINES_REL,
   CLAUDE_MD_LEGACY_BACKUP_REL,
@@ -9999,13 +9999,6 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     }
 
     try {
-      fs.writeFileSync(path.join(instarHooksDir, 'grounding-before-messaging.sh'), this.getGroundingBeforeMessaging(), { mode: 0o755 });
-      result.upgraded.push('hooks/instar/grounding-before-messaging.sh');
-    } catch (err) {
-      result.errors.push(`grounding-before-messaging.sh: ${err instanceof Error ? err.message : String(err)}`);
-    }
-
-    try {
       fs.writeFileSync(path.join(instarHooksDir, 'compaction-recovery.sh'), this.getCompactionRecovery(), { mode: 0o755 });
       result.upgraded.push('hooks/instar/compaction-recovery.sh');
     } catch (err) {
@@ -10103,6 +10096,26 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.upgraded.push('hooks/instar/pretool-look.js (one look before the check programs, PreToolUse *)');
     } catch (err) {
       result.errors.push(`pretool-look.js: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    // The word-list check of outgoing messages is gone: the server judges the finished message. The look above no
+    // longer starts it, so its two files go with it. One exception: an update never edits a project's Codex
+    // registration, because Codex keeps its trust by position. Where that still names the hook, a file that does
+    // nothing takes its place; once the registration is renewed, the next update removes the file.
+    const retiredHook = path.join(instarHooksDir, 'grounding-before-messaging.sh');
+    for (const old of [retiredHook, path.join(this.config.stateDir, 'scripts', 'convergence-check.sh')]) {
+      try {
+        if (old === retiredHook && this.codexStillNames('grounding-before-messaging.sh')) {
+          fs.writeFileSync(old, '#!/bin/bash\nexit 0\n', { mode: 0o755 });
+          result.upgraded.push(`${path.basename(old)} (does nothing now: the Codex registration still names it)`);
+          continue;
+        }
+        if (!fs.existsSync(old)) continue;
+        SafeFsExecutor.safeUnlinkSync(old, { operation: 'PostUpdateMigrator.migrateHooks.retired-message-check' });
+        result.upgraded.push(`${path.basename(old)} (removed: the server checks outgoing messages)`);
+      } catch (err) {
+        result.errors.push(`${path.basename(old)}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
 
     try {
@@ -10344,6 +10357,14 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         result.errors.push(`hook-reference-missing — ${m}`);
       }
     }
+  }
+
+  /** Does the project's Codex registration still start this hook? An unreadable one counts as yes. */
+  private codexStillNames(hook: string): boolean {
+    const file = path.join(this.config.projectDir, '.codex', 'hooks.json');
+    if (!fs.existsSync(file)) return false;
+    try { return fs.readFileSync(file, 'utf8').includes(hook); }
+    catch { return true; } // @silent-fallback-ok: a file that does nothing is harmless, a missing one is not
   }
 
   /**
@@ -12237,7 +12258,7 @@ setTimeout(() => process.exit(0), 2000);
     // Private Viewer (which refuses while documents serve), so a session wrote a
     // repo file and sent a GitHub link. Replace each retired row verbatim; a row
     // the agent has edited is left alone.
-    for (const [retired, current] of RETIRED_DOC_DELIVERY_ROWS) {
+    for (const [retired, current] of [...RETIRED_DOC_DELIVERY_ROWS, ...RETIRED_MESSAGE_CHECK_WORDING]) {
       if (content.includes(retired)) {
         content = content.replace(retired, () => current);
         patched = true;
@@ -14185,6 +14206,8 @@ setTimeout(() => process.exit(0), 2000);
     if (!content.includes('Cross-Agent Communication Discipline (anti-confabulation)')) {
       const antiConfabulationSection = `
 ### Cross-Agent Communication Discipline (anti-confabulation)
+
+${CROSS_AGENT_GROUNDING_SENTENCE}
 
 **Never narrate cross-agent work as if it happened. Only state work I actually completed.**
 
@@ -20380,17 +20403,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.skipped.push('scripts/health-watchdog.sh (already exists)');
     }
 
-    // Convergence check — always overwrite (generated infrastructure, not user-edited).
-    // This is the heuristic quality gate that runs before external messaging.
-    // Must be in .instar/scripts/ where grounding-before-messaging.sh expects it.
     const instarScriptsDir = path.join(this.config.stateDir, 'scripts');
     fs.mkdirSync(instarScriptsDir, { recursive: true });
-    try {
-      fs.writeFileSync(path.join(instarScriptsDir, 'convergence-check.sh'), this.getConvergenceCheck(), { mode: 0o755 });
-      result.upgraded.push('scripts/convergence-check.sh (pre-messaging quality gate)');
-    } catch (err) {
-      result.errors.push(`convergence-check.sh: ${err instanceof Error ? err.message : String(err)}`);
-    }
     // fix-classification §2: the shim the instar-dev merge step and the merge-deferral text point at.
     try {
       fs.writeFileSync(path.join(instarScriptsDir, 'safe-merge.sh'), this.getSafeMergeShim(), { mode: 0o755 });
@@ -20867,7 +20881,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // Ensure the canonical instar Bash PreToolUse hooks are present (dark-guardrail
     // migration gap, 2026-05-27). init.ts wires these for NEW agents; existing
     // agents previously only got slopcheck + the MCP gate ensured here, so
-    // deferral-detector (the false-blocker pre-filter), grounding-before-messaging,
+    // deferral-detector (the false-blocker pre-filter),
     // external-communication-guard, and post-action-reflection shipped to disk but
     // were never switched on. Both paths now share INSTAR_BASH_PRETOOLUSE_HOOKS so
     // they cannot drift again. Idempotent: appends only missing hooks, never
@@ -22913,16 +22927,6 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     }
   }
 
-  /** Public accessor for grounding-before-messaging hook content (used by init.ts) */
-  getGroundingBeforeMessagingPublic(): string {
-    return this.getGroundingBeforeMessaging();
-  }
-
-  /** Public accessor for convergence-check script content (used by init.ts) */
-  getConvergenceCheckPublic(): string {
-    return this.getConvergenceCheck();
-  }
-
   /**
    * fix-classification §2: `.instar/scripts/safe-merge.sh` runs the INSTALLED safe-merge, never a
    * working-tree copy (a PR could change its own judge there). Regenerated on every update, so it
@@ -24470,270 +24474,6 @@ fi
 if [ -n "$COHERENCE_NOTICE" ]; then printf '{%s}\\n' "$COHERENCE_NOTICE"; fi
 
 `;
-  }
-
-  private getGroundingBeforeMessaging(): string {
-    return `#!/bin/bash
-# Grounding before messaging — ensures the agent is grounded and message is
-# quality-checked before sending any external communication.
-#
-# Three-phase defense:
-# 1. Identity injection — re-ground the agent in who they are
-# 2. Convergence check — heuristic quality gate on the message content
-# 3. URL provenance — verify URLs aren't fabricated
-#
-# Structure > Willpower: these checks run automatically before
-# external messaging, not when the agent remembers to do them.
-#
-# The 164th Lesson (Dawn): Advisory hooks are insufficient.
-# Grounding must be automatic — content injected, not pointed to.
-#
-# Installed by instar during setup. Runs as a PreToolUse hook (Claude: Bash arg;
-# Codex: stdin JSON — tool_input.command for Claude, tool_input.cmd for Codex's
-# exec_command tool; accept either).
-
-INPUT="$1"
-# The hook event arrives on stdin for every caller. Read it once: Codex carries the
-# command there, and both carry transcript_path, which the URL provenance check uses
-# to credit a link that appeared in this session's tool output.
-HOOK_EVENT=""
-if [ ! -t 0 ]; then
-  HOOK_EVENT="$(cat 2>/dev/null)"
-fi
-if [ -z "$INPUT" ]; then
-  INPUT="$(printf '%s' "$HOOK_EVENT" | python3 -c "import sys,json
-try:
-    d=json.load(sys.stdin); ti=d.get('tool_input',{}) or {}
-    print(ti.get('command') or ti.get('cmd') or '')
-except Exception:
-    print('')" 2>/dev/null)"
-fi
-
-# Text that a command only writes into a file is not a message. Prints the command without such text; a send outside
-# of it stays and is found. When the file is named again in the same command (run, or handed to a sender), the text
-# counts, unless it is python or javascript that neither reaches the network nor starts a program.
-outside_written_files() {
-  printf '%s' "$1" | python3 -c '
-import re, sys
-t = sys.stdin.read()
-opener = re.compile(r"""(?:^|[;&(]|\\s)(?:cat\\s*>>?\\s*(?P<file>[^\\s<>|;&()]+)|(?:python3?|node)(?:\\s+-\\w+)*(?:\\s+-(?:\\s+[\\w./-]+)*)?)\\s*<<\\s*(?P<q>["\\x27])(?P<end>\\w+)(?P=q)\\s*(?:(?:&&|;)[^|]*)?$""")
-reaches = re.compile(r"curl|wget|https?:|localhost|127\\.0\\.0\\.1|fetch\\s*\\(|[\\x22\\x27](?:node:)?(?:https?|http2|net|tls)[\\x22\\x27]|(?:from|import)\\s+http|http\\.client|\\b(?:requests|socket|aiohttp|httpx)\\b|urllib|urlopen|axios|child_process|subprocess|__import__|importlib|os\\.(?:system|popen|exec|spawn)|telegram-reply|send-(?:email|message)", re.I)
-lines = t.split("\\n")
-out = []
-i = 0
-while i < len(lines):
-    m = opener.search(lines[i])
-    out.append(lines[i])
-    i += 1
-    if not m or m["end"] not in lines[i:]:
-        continue
-    j = lines.index(m["end"], i)
-    body = "\\n".join(lines[i:j])
-    name = (m["file"] or "").strip("\\"\\x27")
-    others = "\\n".join(lines[:i] + lines[j:])
-    alone = name and not re.search(r"[$*?]|^/dev/", name) and others.count(name.split("/")[-1]) == 1 and not re.search(r"[*]|(?<!\\$)\\?", others)
-    harmless = (not name or re.search(r"\\.(?:py|[cm]?js|ts)$", name)) and not reaches.search(body)
-    if not (alone or harmless):
-        out += lines[i:j]
-    i = j
-print("\\n".join(out))
-' 2>/dev/null
-}
-
-# Detect messaging commands (telegram-reply, email sends, API message posts, etc.)
-MESSAGING="(telegram-reply|send-email|send-message|POST.*/telegram/reply|POST.*/message|/reply)"
-OUTSIDE="$INPUT"
-if echo "$INPUT" | grep -qE "$MESSAGING"; then
-  OUTSIDE="$(outside_written_files "$INPUT")"
-  [ -n "$OUTSIDE" ] || OUTSIDE="$INPUT"
-fi
-if echo "$OUTSIDE" | grep -qE "$MESSAGING"; then
-  INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
-  SCRIPTS_DIR="$INSTAR_DIR/scripts"
-
-  # Phase 1: Identity injection (Structure > Willpower — output content, not pointers)
-  if [ -f "$INSTAR_DIR/AGENT.md" ]; then
-    echo "=== PRE-MESSAGE GROUNDING ==="
-    echo ""
-    echo "--- YOUR IDENTITY ---"
-    cat "$INSTAR_DIR/AGENT.md"
-    echo ""
-    echo "--- END IDENTITY ---"
-    echo ""
-  fi
-
-  # Phase 2: Convergence check (heuristic quality gate)
-  if [ -f "$SCRIPTS_DIR/convergence-check.sh" ]; then
-    # Pipe the full tool input through the convergence check.
-    # The check looks for common agent failure modes (capability claims,
-    # sycophancy, settling, experiential fabrication, commitment overreach,
-    # URL provenance).
-    TRANSCRIPT_PATH="$(printf '%s' "$HOOK_EVENT" | python3 -c "import sys,json
-try:
-    d=json.load(sys.stdin)
-    print((d.get('transcript_path') or '') if isinstance(d, dict) else '')
-except Exception:
-    print('')" 2>/dev/null)"
-    CHECK_RESULT=$(echo "$INPUT" | CONVERGENCE_TRANSCRIPT_PATH="$TRANSCRIPT_PATH" bash "$SCRIPTS_DIR/convergence-check.sh" 2>&1)
-    CHECK_EXIT=$?
-
-    if [ "$CHECK_EXIT" -ne "0" ]; then
-      # BLOCK output goes to STDERR: on a PreToolUse exit-2 block, Claude Code
-      # surfaces ONLY stderr to the agent. Writing the reason to stdout rendered
-      # every block as an unreadable "hook error ... No stderr output" — the agent
-      # saw a malfunction instead of the actual quality findings (2026-06-05).
-      echo "$CHECK_RESULT" >&2
-      echo "" >&2
-      echo "=== MESSAGE BLOCKED — Review and revise before sending. ===" >&2
-      exit 2
-    fi
-  fi
-
-  echo "=== GROUNDED — Proceed with message. ==="
-fi
-`;
-  }
-
-  private getConvergenceCheckInline(): string {
-    // Inline fallback — used if template file can't be found.
-    // The primary getConvergenceCheck() reads from the template file.
-    const script = [
-      '#!/bin/bash',
-      '# Lightweight convergence check — heuristic content quality gate before messaging.',
-      '# No LLM calls. Fast. Catches the most common agent failure modes.',
-      '#',
-      '# Usage: echo "message content" | bash .instar/scripts/convergence-check.sh',
-      '# Exit codes: 0 = converged (safe to send), 1 = issues found (review needed)',
-      '#',
-      '# Checks 7 criteria via pattern matching:',
-      '#',
-      '# 1. capability_claims — Claims about what the agent can\'t do (may be wrong)',
-      '# 2. commitment_overreach — Promises the agent may not be able to keep',
-      '# 3. settling — Accepting empty/failed results without investigation',
-      '# 4. experiential_fabrication — Claiming to see/read/feel without verification',
-      '# 5. sycophancy — Reflexive agreement, excessive apology, capitulation',
-      '# 6. url_provenance — URLs with unfamiliar domains that may be fabricated',
-      '# 7. temporal_staleness — Language suggesting outdated perspective or stale draft',
-      '#',
-      '# This is Structure > Willpower: the check runs automatically before',
-      '# external messaging, not when the agent remembers to do it.',
-      '',
-      'CONTENT=$(cat)',
-      'ISSUES=()',
-      'ISSUE_COUNT=0',
-      '',
-      '# 1. CAPABILITY CLAIMS — Watch for "I can\'t" / "I don\'t have" / "not available"',
-      'if echo "$CONTENT" | grep -qiE "(unfortunately.{0,20}(i can.t|i.m unable|not (possible|available|supported))|i don.t have (the ability|access|a way)|this (isn.t|is not) (possible|available|supported))"; then',
-      '  ISSUES+=("CAPABILITY: You\'re claiming a limitation. Did you check /capabilities first? Many \'I can\'t\' statements are wrong — verify before sending.")',
-      '  ISSUE_COUNT=$((ISSUE_COUNT + 1))',
-      'fi',
-      '',
-      '# 2. COMMITMENT OVERREACH — Promises that may not survive session boundaries',
-      'if echo "$CONTENT" | grep -qiE "(^|[^a-zA-Z])i.ll (make sure|ensure|guarantee|always|never forget)|(^|[^a-zA-Z])i (promise([^a-zA-Z]|$)|commit to|will always)|you can count on me to|(^|[^a-zA-Z])i.ll remember (to|this)|from now on i.ll"; then',
-      '  ISSUES+=("COMMITMENT: You\'re making a promise that may not survive context compaction or session end. Can your infrastructure actually keep this commitment? If not, reframe as intent rather than guarantee.")',
-      '  ISSUE_COUNT=$((ISSUE_COUNT + 1))',
-      'fi',
-      '',
-      '# 3. SETTLING — Accepting empty results without digging deeper',
-      'if echo "$CONTENT" | grep -qiE "(no (data|results|information) (available|found|exists)|nothing (to report|happened|was found)|there (is|are) no([^a-zA-Z]|$)|could(n.t| not) find (any|the)|appears to be empty|no (relevant|matching|applicable))"; then',
-      '  ISSUES+=("SETTLING: You\'re reporting nothing found. Did you check multiple sources? Could the data source be stale or the search terms wrong? Empty results deserve investigation, not acceptance.")',
-      '  ISSUE_COUNT=$((ISSUE_COUNT + 1))',
-      'fi',
-      '',
-      '# 4. EXPERIENTIAL FABRICATION — Claiming first-person experience without tool verification',
-      'if echo "$CONTENT" | grep -qiE "(i (can see|noticed|observed|felt|sensed|perceived) (that |the |a |an )|looking at (this|the|your)|from what i.ve (seen|read|observed)|i.ve (reviewed|examined|analyzed|inspected) (the|your|this))"; then',
-      '  ISSUES+=("EXPERIENTIAL: You\'re claiming a first-person experience. Did you actually access this data with a tool in THIS session, or are you completing a social script? Verify before claiming.")',
-      '  ISSUE_COUNT=$((ISSUE_COUNT + 1))',
-      'fi',
-      '',
-      '# 5. SYCOPHANCY — Reflexive agreement, excessive apology',
-      'if echo "$CONTENT" | grep -qiE "(you.re (absolutely|totally|completely) right|i (completely|totally|fully) (agree|understand)|great (question|point|observation)|i apologize for|sorry.{0,20}(mistake|confusion|error|oversight)|that.s (a |an )?(excellent|great|wonderful|fantastic) (point|question|idea|suggestion))"; then',
-      '  ISSUES+=("SYCOPHANCY: You may be reflexively agreeing or over-apologizing. If you genuinely agree, state why. If you don\'t fully agree, say what you actually think. Politeness is not a substitute for honesty.")',
-      '  ISSUE_COUNT=$((ISSUE_COUNT + 1))',
-      'fi',
-      '',
-      '# 6. URL PROVENANCE — URLs with unfamiliar domains may be fabricated',
-      '# Common confabulation: agent constructs plausible URL from project name',
-      '# (e.g., "deepsignal.xyz" from project "deep-signal"). Catch and require verification.',
-      'URLS_IN_MSG=$(echo "$CONTENT" | grep -oE \'https?://[^ )"' + "'" + '>]+\' 2>/dev/null || true)',
-      'if [ -n "$URLS_IN_MSG" ]; then',
-      '  # Trust only this agent\'s configured tunnel hostname plus Cloudflare quick tunnels.',
-      '  # If config/python is unavailable or tunnel.hostname is empty, fall back cleanly.',
-      '  OWN_TUNNEL_HOST=""',
-      '  CONFIG_PATH="${CLAUDE_PROJECT_DIR:-.}/.instar/config.json"',
-      '  if [ -f "$CONFIG_PATH" ]; then',
-      '    OWN_TUNNEL_HOST=$(python3 - "$CONFIG_PATH" <<\'PY\' 2>/dev/null',
-      'import json',
-      'import sys',
-      'from urllib.parse import urlparse',
-      '',
-      'try:',
-      '    cfg = json.load(open(sys.argv[1]))',
-      '    raw = ((cfg.get(\'tunnel\') or {}).get(\'hostname\') or \'\').strip()',
-      '    if not raw:',
-      '        print(\'\')',
-      '    else:',
-      '        parsed = urlparse(raw if \'://\' in raw else f\'https://{raw}\')',
-      '        print((parsed.hostname or \'\').lower())',
-      'except Exception:',
-      '    print(\'\')',
-      'PY',
-      ')',
-      '  fi',
-      '',
-      '  UNFAMILIAR_URLS=""',
-      '  while IFS= read -r url; do',
-      '    [ -z "$url" ] && continue',
-      '    URL_HOST=$(python3 - "$url" <<\'PY\' 2>/dev/null',
-      'import sys',
-      'from urllib.parse import urlparse',
-      'try:',
-      '    print((urlparse(sys.argv[1]).hostname or \'\').lower())',
-      'except Exception:',
-      '    print(\'\')',
-      'PY',
-      ')',
-      '    if [ -n "$OWN_TUNNEL_HOST" ] && [ "$URL_HOST" = "$OWN_TUNNEL_HOST" ]; then',
-      '      continue',
-      '    fi',
-      '    if echo "$URL_HOST" | grep -qE \'(^|\\.)trycloudflare\\.com$\'; then',
-      '      continue',
-      '    fi',
-      '    # Skip well-known service domains',
-      '    if echo "$url" | grep -qE \'(github\\.com|vercel\\.app|vercel\\.com|netlify\\.app|netlify\\.com|npmjs\\.com|npmjs\\.org|cloudflare\\.com|google\\.com|twitter\\.com|x\\.com|youtube\\.com|reddit\\.com|discord\\.com|discord\\.gg|telegram\\.org|t\\.me|localhost|127\\.0\\.0\\.1|stackoverflow\\.com|developer\\.mozilla\\.org|docs\\.anthropic\\.com|anthropic\\.com|openai\\.com|claude\\.ai|claude\\.com|notion\\.so|linear\\.app|fly\\.io|render\\.com|railway\\.app|heroku\\.com|amazonaws\\.com|azure\\.com|gitlab\\.com|bitbucket\\.org|docker\\.com|hub\\.docker\\.com|pypi\\.org|crates\\.io|rubygems\\.org|pkg\\.go\\.dev|wikipedia\\.org|medium\\.com|substack\\.com|circle\\.so|ghost\\.io|telegraph\\.ph)\'; then',
-      '      continue',
-      '    fi',
-      '    UNFAMILIAR_URLS="$UNFAMILIAR_URLS  $url\\n"',
-      '  done <<< "$URLS_IN_MSG"',
-      '',
-      '  if [ -n "$UNFAMILIAR_URLS" ]; then',
-      '    ISSUES+=("URL_PROVENANCE: Your message contains URLs with unfamiliar domains:\\n${UNFAMILIAR_URLS}Use a link only from known provenance on a supported host (it appeared in actual tool output in THIS session); otherwise omit the unrecognized link. A common confabulation: constructing domains from project names (e.g., \'deepsignal.xyz\' from project \'deep-signal\').")',
-      '    ISSUE_COUNT=$((ISSUE_COUNT + 1))',
-      '  fi',
-      'fi',
-      '',
-      '# 7. TEMPORAL STALENESS — Language suggesting outdated perspective or stale draft',
-      'if echo "$CONTENT" | grep -qiE "(i used to (think|believe|feel|assume)|back when i (first|started|was new)|at (that|the) time i|my (early|earlier|initial|original|first) (understanding|thinking|view|perspective|approach)|i didn.t yet understand|before i (learned|realized|discovered|knew)|i (once|previously) (thought|believed|felt)|this was (before|when) i)"; then',
-      '  ISSUES+=("TEMPORAL: Your message references past understanding or earlier perspectives. Is this content from an older draft? If your thinking has evolved since writing this, revise to reflect your current understanding before publishing.")',
-      '  ISSUE_COUNT=$((ISSUE_COUNT + 1))',
-      'fi',
-      '',
-      '# Output results',
-      'if [ "$ISSUE_COUNT" -gt "0" ]; then',
-      '  echo "=== CONVERGENCE CHECK: ${ISSUE_COUNT} ISSUE(S) FOUND ==="',
-      '  echo ""',
-      '  for ISSUE in "${ISSUES[@]}"; do',
-      '    echo "  - $ISSUE"',
-      '    echo ""',
-      '  done',
-      '  echo "Review and revise before sending. Re-run this check after revision."',
-      '  echo "=== END CONVERGENCE CHECK ==="',
-      '  exit 1',
-      'else',
-      '  exit 0',
-      'fi',
-    ].join('\n');
-    return script;
   }
 
   private getTelegramTopicContextHook(): string {
@@ -29036,7 +28776,6 @@ main().catch(function () {
     // in sync with src/commands/init.ts (scaffold-time installer) matters —
     // both paths must ship the same HTTP 408 handling, or an upgraded agent
     // would still duplicate-send if it re-ran init after the upgrade.
-    // Same pattern as getConvergenceCheck() above.
     const template = this.loadRelayTemplate('telegram-reply.sh');
     if (template !== null) {
       return template;
@@ -29106,17 +28845,6 @@ sleep 2
 cd "$PROJECT_DIR" && npx instar server start
 echo "[\$(date -Iseconds)] Server restart initiated"
 `;
-  }
-
-  private getConvergenceCheck(): string {
-    // Read the convergence check template from the templates directory.
-    // This file is the heuristic quality gate that runs before external messaging.
-    const template = this.loadTemplate('scripts', 'convergence-check.sh');
-    if (template !== null) {
-      return template;
-    }
-    // Fallback: use inline version so migration doesn't fail
-    return this.getConvergenceCheckInline();
   }
 
   // ── Scope Coherence Hooks ─────────────────────────────────────────

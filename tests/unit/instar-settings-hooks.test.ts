@@ -74,7 +74,7 @@ describe('canonical instar PreToolUse hook sets (anti-drift contract)', () => {
 describe('instarHookFilename', () => {
   it('extracts the script basename from a hook command', () => {
     expect(instarHookFilename(cmd('deferral-detector.js'))).toBe('deferral-detector.js');
-    expect(instarHookFilename(cmd('grounding-before-messaging.sh', 'bash'))).toBe('grounding-before-messaging.sh');
+    expect(instarHookFilename(cmd('dangerous-command-guard.sh', 'bash'))).toBe('dangerous-command-guard.sh');
   });
   it('works for an absolute path variant (robust to ${CLAUDE_PROJECT_DIR} expansion)', () => {
     expect(instarHookFilename('node /Users/x/.instar/hooks/instar/deferral-detector.js')).toBe('deferral-detector.js');
@@ -215,7 +215,7 @@ describe('pretool-look: which checks a call starts, and what comes back', () => 
   it.each<[string, unknown, Record<string, string>, string[]]>([
     ['an ordinary command', bash('ls -la && git status'), { INSTAR_SESSION_NAME: 'other', INSTAR_SESSION_ID: 'unmarked' }, []],
     ['a message to a person', bash("cat <<'E' | scripts/telegram-reply.sh 7\nhi\nE"), {},
-      ['deferral-detector.js', 'external-communication-guard.js', 'grounding-before-messaging.sh', 'self-stop-guard.js']],
+      ['deferral-detector.js', 'external-communication-guard.js', 'self-stop-guard.js']],
     ['a push', bash('git -C x push origin b'), {}, ['pr-hand-lease-guard.js']],
     ['a commit', bash('git commit -m x'), {}, ['post-action-reflection.js']],
     ['an outside post', bash('curl -X POST https://example.com/x'), {}, ['external-communication-guard.js']],
@@ -264,7 +264,6 @@ describe('pretool-look: which checks a call starts, and what comes back', () => 
   // The look repeats each check's first gate more loosely. Pinned is everything a check holds up to the
   // end of that gate, so a new pattern in its list cannot slip in beside a look that does not know it.
   it.each<[string, string, string]>([
-    ['grounding-before-messaging', 'MESSAGING="(telegram-reply|send-email|send-message|POST.*/telegram/reply|POST.*/message|/reply)"', '3a74eca0144f'],
     ['deferral-detector', 'if (!isComm(withoutHeredocBodies(command))) process.exit(0);', 'd3eb7a058083'],
     ['self-stop-guard', 'if (!commPatterns.some(p => p.test(command))) process.exit(0);', '836fbf99e5b8'],
     ['external-communication-guard', 'if (/localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0/i.test(command)) process.exit(0);', '481774e5a0e2'],
@@ -276,7 +275,7 @@ describe('pretool-look: which checks a call starts, and what comes back', () => 
     ['standdown-guard', 'if (!listed) return process.exit(0);', '195cb72bf618'],
     ['fold-marker-guard', 'try { fsMod.lstatSync(markerFile); } catch (e0) { return process.exit(0); }', '0ed7b34a9ce1'],
   ])('%s is unchanged up to its first gate, for which the look was written', (name, gate, pinned) => {
-    const source = name === 'grounding-before-messaging' ? migrator().getGroundingBeforeMessagingPublic() : content(name);
+    const source = content(name);
     expect(source.split(gate)).toHaveLength(2);
     const upToGate = source.slice(0, source.indexOf(gate) + gate.length);
     expect(crypto.createHash('sha256').update(upToGate).digest('hex').slice(0, 12),
