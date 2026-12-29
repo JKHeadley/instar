@@ -347,6 +347,60 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     } finally { await server.stop(); }
   });
 
+  it('keeps only the genuinely parked project on Needs you during a brief gap in Momentum coverage', async () => {
+    const { stateDir } = mkConfig();
+    const root = path.join(stateDir, 'state', 'coherence-journal');
+    fs.mkdirSync(path.join(root, 'peers'), { recursive: true });
+    const { ChiefOfStaffDashboardJournal } = await import('../../dist/core/ChiefOfStaffDashboardJournal.js');
+    // @ts-expect-error — plain-JS console module
+    const { chiefOfStaffNeedRows } = await import('../../dashboard/console/needs-model.js');
+    const reader = new ChiefOfStaffDashboardJournal({ stateDir, machineId: 'm1' });
+    const now = Date.now();
+    const at = new Date(now - 60_000).toISOString();
+    const key = 'telegram:701';
+    const other = 'telegram:702';
+    const builds = [key, other].flatMap(conversationKey => [
+      buildBindingPut({ conversationKey, goal: 'Plant flowers', doneDefinition: [{ id: 'step', kind: 'judgment', text: 'Check the pots' }],
+        checkCadenceHours: 24, linked: { repos: [], branches: [], domains: [] }, confirmedBy: 'owner', confirmedAt: at } as never),
+      buildIntent({ conversationKey, action: 'restart-run', leaseEpoch: 1, sequence: 1, claimedAt: at, machine: 'm1', holderSignature: 's' }),
+      buildOutcome({ intentKey: conversationKey + ':1:1', transition: 'executing', writer: 'ownership-machine', machine: 'm1', at }),
+      buildOutcome({ intentKey: conversationKey + ':1:1', transition: 'started', writer: 'ownership-machine', machine: 'm1', at, runId: conversationKey }),
+    ]);
+    const hlc = (logical: number) => ({ physical: now - 60_000, logical, node: 'm1' });
+    fs.writeFileSync(path.join(root, 'm1.' + CHIEF_OF_STAFF_RECORD_KIND + '.jsonl'), builds.map((build, i) =>
+      JSON.stringify({ seq: i + 1, kind: CHIEF_OF_STAFF_RECORD_KIND, machine: 'm1', data: build(hlc(i), 'm1') }) + '\n').join(''));
+    const file = path.join(root, 'm1.project-momentum-record.jsonl');
+    const records = [
+      { recordType: 'milestone-node', writerRole: 'project-session', body: { conversationKey: key, nodeId: 'n1', parentId: 'root',
+        title: 'Check pots', result: 'Ready', check: { type: 'command', spec: '["npx","vitest"]', artifact: 'a.ts' }, target: new Date(now + 86400000).toISOString(),
+        forecast: 'soon', status: 'active', confidence: 'medium', dependsOn: [] } },
+      { recordType: 'momentum-freshness', writerRole: 'server', body: { conversationKey: key, at: now - 1000, verdict: 'stalled', stalledNodes: ['n1'] } },
+    ];
+    fs.writeFileSync(file, records.map((record, i) => JSON.stringify({
+      seq: i + 1, kind: 'project-momentum-record', machine: 'm1',
+      data: { ...record, conversationKey: key, recordKey: 'entry' + i, hlc: hlc(i), op: 'put', origin: 'm1' },
+    }) + '\n').join(''));
+    const loop = new ChiefOfStaffLoop({
+      now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true,
+      config: () => ({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS, maxRestartsWithoutProgress: 1 }),
+      dashboardMomentumPacing: () => ({}), journal: { readDashboard: () => reader.read(true) },
+    } as unknown as ConstructorParameters<typeof ChiefOfStaffLoop>[0]);
+    const parked = async () => {
+      const { projects } = await loop.dashboardSnapshot();
+      return chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects } }, Date.now())
+        .map((row: { key: string }) => row.key).filter((id: string) => id.includes('parked')).sort();
+    };
+    const visible = ['need:cos:parked:' + other];
+    expect(await parked()).toEqual(visible);
+    fs.appendFileSync(file, 'incomplete\n');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 9 * 60_000);
+    try {
+      expect(await parked()).toEqual(visible);
+      clock.mockReturnValue(now + 11 * 60_000);
+      expect(await parked()).toEqual(['need:cos:parked:' + key, ...visible]);
+    } finally { clock.mockRestore(); }
+  });
+
   it('measures cold and unchanged-stamp dashboard replies alongside health on a busy fixture', async () => {
     const { config, stateDir } = mkConfig();
     const root = path.join(stateDir, 'state', 'coherence-journal');

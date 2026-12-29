@@ -120,6 +120,10 @@ export function readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVer
 /** The read-only dashboard path shares one worker among concurrent requests. */
 export class ChiefOfStaffDashboardJournal {
   private cached: { version: string; union: ChiefOfStaffDashboardUnion } | null = null;
+  private lastMomentum?: {
+    at: number;
+    fields: Pick<ChiefOfStaffDashboardUnion, 'momentumProjects' | 'momentumObservations' | 'refreshAt' | 'unfoldedProjects'>;
+  };
   private running: { includeMomentum: boolean; promise: Promise<ChiefOfStaffDashboardUnion> } | null = null;
   private retiringWorker = false;
 
@@ -184,9 +188,23 @@ export class ChiefOfStaffDashboardJournal {
     });
     if (result.unchanged) {
       if (!this.cached) throw new Error('Chief of Staff dashboard reader returned an unknown version');
+      if (includeMomentum && this.lastMomentum) this.lastMomentum.at = Date.now();
       return this.cached.union;
     }
     this.cached = result.version === null ? null : { version: result.version, union: result.union };
+    if (includeMomentum) {
+      // A concurrent write can invalidate just Momentum. Keep the new Chief records
+      // and leave the version null so the next request tries the journal again.
+      const { momentumProjects, momentumObservations, refreshAt, unfoldedProjects } = result.union;
+      const now = Date.now();
+      if (momentumProjects !== undefined) {
+        this.lastMomentum = { at: now, fields: { momentumProjects, momentumObservations, refreshAt, unfoldedProjects } };
+      } else if (this.lastMomentum && now >= this.lastMomentum.at && now - this.lastMomentum.at <= 10 * 60_000) {
+        return { ...result.union, ...this.lastMomentum.fields };
+      } else {
+        this.lastMomentum = undefined;
+      }
+    }
     return result.union;
   }
 }
