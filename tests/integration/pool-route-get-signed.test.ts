@@ -43,16 +43,17 @@ afterEach(async () => {
 });
 
 /** The serving machine: only its own token opens its routes; /mesh/rpc is signed instead. */
-async function servingMachine(opts: { verb: boolean; steward?: DiskSteward; prune?: DiskStewardRouteDeps }) {
+async function servingMachine(opts: { verb: boolean; topics?: () => unknown[]; steward?: DiskSteward; prune?: DiskStewardRouteDeps }) {
   const dir = fs.mkdtempSync(path.join(base(), 'prg-s-'));
   const hits: string[] = [];
+  const asks: unknown[] = [];
   let selfUrl = '';
   const handlers: Partial<Record<MeshCommand['type'], (c: MeshCommand) => unknown>> = {};
   if (opts.verb) {
-    const routeGet = (target: unknown) => createPoolRouteGetHandler({
+    const routeGet = (target: unknown, have: unknown) => createPoolRouteGetHandler({
       baseUrl: selfUrl, token: SERVER_TOKEN, clean: (t) => redactForDevice(t, [SERVER_TOKEN]),
-    })(target);
-    handlers['pool-route-get'] = (c) => routeGet((c as { path?: unknown }).path);
+    })(target, ASKER, have);
+    handlers['pool-route-get'] = (c) => { const { path: p, have } = c as { path?: unknown; have?: unknown }; asks.push(have); return routeGet(p, have); };
   }
   if (opts.prune) handlers['disk-steward-prune'] = c => applyDiskStewardPrune(opts.prune, c);
   if (opts.steward) handlers['disk-steward-ack'] = (c) => ({ ok: applyDiskStewardAck(opts.steward, c) });
@@ -79,6 +80,7 @@ async function servingMachine(opts: { verb: boolean; steward?: DiskSteward; prun
   });
   app.get('/jobs', (_req, res) => { res.json({ jobs: [{ slug: 'nightly', note: `carries ${SERVER_TOKEN}` }] }); });
   app.get('/repos', (_req, res) => { res.redirect(302, '/jobs'); });
+  app.get('/telegram/topics', (_req, res) => { res.json({ topics: opts.topics?.() ?? [] }); });
   app.get('/config', (_req, res) => { res.json({ secret: true }); });
   app.post('/jobs', (_req, res) => { res.json({ wrote: true }); });
   app.use(createRoutes({ config: { authToken: SERVER_TOKEN, stateDir: dir, port: 0, projectDir: dir }, stateDir: dir, meshRpcDispatcher: dispatcher, meshSelfId: SERVER,
@@ -91,13 +93,13 @@ async function servingMachine(opts: { verb: boolean; steward?: DiskSteward; prun
       resolve(out);
     });
   });
-  return { srv, hits };
+  return { srv, hits, asks };
 }
 
 let nonce = 0;
 function asker(server: Srv, signer = ASKER) {
   const client = new MeshRpcClient({ selfMachineId: signer, sign: (c) => sign(c, keys[signer].priv), nonce: () => `n${++nonce}`, now: () => Date.now() });
-  installPoolRouteGet((machineId, p, timeoutMs) => client.send({ machineId, url: server.url }, { type: 'pool-route-get', path: p }, 0, { timeoutMs }));
+  installPoolRouteGet((machineId, p, timeoutMs, have) => client.send({ machineId, url: server.url }, { type: 'pool-route-get', path: p, ...(have ? { have } : {}) }, 0, { timeoutMs }));
   const bearerCalls: string[] = [];
   const fetchImpl = (async (url: string, init?: RequestInit) => { bearerCalls.push(url); return fetch(url, init); }) as unknown as typeof fetch;
   const read = (p: string) => poolPeerFetch(undefined, { machineId: SERVER, url: server.url }, p, { headers: { Authorization: 'Bearer asker-token' } }, fetchImpl);
@@ -109,6 +111,27 @@ describe('pool-route-get between machines with different tokens', () => {
     const { srv } = await servingMachine({ verb: true });
     const r = await fetch(`${srv.url}/jobs`, { headers: { Authorization: 'Bearer asker-token' } });
     expect(r.status).toBe(403);
+  });
+
+  it('an unchanged list is answered by its mark over the signed way, a changed one whole, and a restart on either side asks anew', async () => {
+    let topics = Array.from({ length: 60 }, (_, i) => ({ id: i, name: `garden ${i}` }));
+    const first = await servingMachine({ verb: true, topics: () => topics });
+    const a = asker(first.srv);
+    const list = async (r = a) => (await (await r.read('/telegram/topics')).json()).topics;
+    expect(await list()).toEqual(topics);
+    expect(await list()).toEqual(topics);
+    expect(first.asks[0]).toBeUndefined();
+    expect(first.asks[1]).toMatch(/^[0-9a-f]{64}$/);
+    topics = [...topics, { id: 60, name: 'garden 60' }];
+    expect(await list()).toHaveLength(61);
+    expect(a.bearerCalls).toEqual([]);
+    // The answering machine starts again: it keeps nothing, so the mark still holds.
+    await open.pop()!.close();
+    const again = await servingMachine({ verb: true, topics: () => topics });
+    installPoolRouteGet(null);
+    const b = asker(again.srv); // and the asking one: nothing held, the whole list comes
+    expect(await list(b)).toHaveLength(61);
+    expect(again.asks).toEqual([undefined]);
   });
 
   it('the signed peer accepts a silent preview and a live cache cleanup only for itself', async () => {

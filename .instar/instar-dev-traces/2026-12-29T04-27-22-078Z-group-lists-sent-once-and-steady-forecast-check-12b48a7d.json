@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-lists-sent-once-and-steady-forecast-check",
+  "sessionId": "60f2f675-b3d8-41c0-8d92-b7b20768ba92",
+  "timestamp": "2026-12-29T04:27:22.078Z",
+  "artifactPath": "upgrades/side-effects/group-lists-sent-once-and-steady-forecast-check.md",
+  "artifactSha256": "ce6ba86cd7f5314ffb724c59637ab716f70f1d7acfbc12a5fa6f14bb4cd0ed5e",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/poolRouteGet.ts",
+    "src/monitoring/quotaPacing.ts",
+    "src/server/poolPeerFetch.ts",
+    "tests/integration/pool-route-get-signed.test.ts",
+    "tests/integration/pool-views-signed.test.ts",
+    "tests/unit/pool-route-get.test.ts",
+    "tests/unit/quota-pacing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more field in a question that exists, and another choice between readings that exist.",
+  "eli16Path": "upgrades/side-effects/lists-sent-once-and-steady-forecast-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lists-sent-once-and-steady-forecast-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5740bc18e70a792cf7ec33846f8dbea437d09035235ebc98ae648e0b36213a37",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T04:27:22.744Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

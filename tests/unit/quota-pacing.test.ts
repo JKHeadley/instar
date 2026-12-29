@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   HOUR_MS, PACING, accountVerdict, assembleProviders, calibrate, displayPct, forecastWindow, freshness, identityKey,
-  isWindowValid, leastSquaresSlope, mergeLogins, partitionByIdentity, providerRunway, segmentWindow, summarizeLogin,
+  isWindowValid, leastSquaresSlope, mergeLogins, partitionByIdentity, poolCalibration, providerRunway, segmentWindow, summariseCalibration, summarizeLogin,
   validatePeerSummary, walkScenario,
   type ForecastWindowKey, type HistoryRow, type LoginSummary, type RunwayAccount, type WindowForecast,
 } from '../../src/monitoring/quotaPacing.js';
@@ -474,6 +474,37 @@ describe('merge per login', () => {
     expect(m.logins).toHaveLength(1);
     expect(m.logins[0].chosen.machineId).toBe('m_2');
     expect(m.logins[0].machines).toEqual(['m_1', 'm_2']);
+  });
+
+  it('reads the self-check from the machine with the longest history, the use from the newest reading', () => {
+    const weeks = (n: number) => summariseCalibration(Array.from({ length: n }, (_, i) => ({
+      resetsAt: iso(RESET - (i + 1) * WEEK), status: 'scored' as const, actual: 50, central: 51, low: 49, high: 53, error: 1, position: 'inside' as const, width: 4, lastReadingHoursBefore: null,
+    })));
+    const machine = (machineId: string, scoredWeeks: number, minutesAgo: number, used: number) => {
+      const s = summary({ accountId: 'c', machineId, newestMeasuredAt: iso(NOW - minutesAgo * 60_000) });
+      return { ...s, sevenDay: { ...s.sevenDay!, used, calibration: weeks(scoredWeeks) } };
+    };
+    const long = machine('m_long', 5, 60, 30), newest = machine('m_new', 2, 1, 41);
+    const look = (...all: LoginSummary[]) => {
+      const { logins } = mergeLogins(all, NOW);
+      const pool = poolCalibration(logins), account = assembleProviders(logins, NOW, { localOnly: false })[0].accounts[0];
+      return { scored: pool.scored, machine: pool.byAccount[0].machine, onPage: account.weekly!.calibration.scored, used: account.weekly!.used, reader: account.machine };
+    };
+    const both = { scored: 5, machine: 'm_long', onPage: 5, used: 41, reader: 'm_new' };
+    expect(look(long, newest)).toEqual(both);
+    expect(look(newest, long)).toEqual(both);
+    // The machine with the long history does not answer: the shorter one counts and is named.
+    expect(look(newest)).toEqual({ scored: 2, machine: 'm_new', onPage: 2, used: 41, reader: 'm_new' });
+    // Equal histories: the machine that read last.
+    expect(look(machine('m_long', 2, 60, 30), newest)).toMatchObject({ scored: 2, machine: 'm_new' });
+
+    // The machine with the long history has no Fable window: that one check stays with the other machine, which is named.
+    const claude = (s: LoginSummary, fable: LoginSummary['fable']) => ({ ...s, provider: 'anthropic', framework: 'claude-code', fable });
+    const { logins } = mergeLogins([claude(long, null), claude(newest, { ...newest.sevenDay!, calibration: weeks(1) })], NOW);
+    expect(poolCalibration(logins).byAccount[0]).toMatchObject({ machine: 'm_long', weekly: { scored: 5 }, fable: { scored: 1 }, fableMachine: 'm_new' });
+    const [view] = assembleProviders(logins, NOW, { localOnly: false });
+    expect(view.accounts[0].fable!.calibration.scored).toBe(1);
+    expect(view.fableRunway).toMatchObject({ verdict: 'tight', provisional: false }); // one replayed reset counts
   });
 
   it('refuses drifted slots and keeps identity-less slots apart', () => {
