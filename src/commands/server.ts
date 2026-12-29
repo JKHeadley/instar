@@ -18589,10 +18589,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     const commitmentTracker = new CommitmentTracker({
       stateDir: config.stateDir,
       liveConfig,
-      blockerLifecycleEnabled: resolveDevAgentGate(
-        (config.monitoring as { blockerLifecycleLedger?: { enabled?: boolean } } | undefined)?.blockerLifecycleLedger?.enabled,
-        config,
-      ),
+      blockerLifecycleEnabled: config.monitoring?.blockerLifecycleLedger?.enabled ?? true,
       autoExpiry: config.commitments?.autoExpiry,
       // attention-lifecycle-close-on-cause §3.5 — operator-wait expiry (typed by the lifecycle session).
       operatorWait: (config.commitments as { operatorWait?: import('../monitoring/CommitmentTracker.js').CommitmentOperatorWaitConfig } | undefined)?.operatorWait,

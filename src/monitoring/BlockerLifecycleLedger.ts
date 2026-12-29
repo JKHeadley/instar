@@ -495,7 +495,8 @@ export class BlockerLifecycleLedger {
     try {
       const info = this.db.prepare(`INSERT OR IGNORE INTO blocker_lifecycle_metrics
         (origin,factor,source_event_id,observed_at_ms,latency_ms,outcome,schema_version)
-        VALUES (?,?,?,?,?,?,1)`).run(
+        VALUES (?,?,?,?,?,?,1)
+        ON CONFLICT(origin,factor,source_event_id) DO UPDATE SET observed_at_ms=excluded.observed_at_ms WHERE excluded.factor='deliverable-completion' AND excluded.observed_at_ms>blocker_lifecycle_metrics.observed_at_ms`).run(
           record.origin, record.factor, record.sourceEventId, Math.round(record.observedAtMs),
           record.latencyMs === null ? null : Math.max(0, record.latencyMs), record.outcome,
         );

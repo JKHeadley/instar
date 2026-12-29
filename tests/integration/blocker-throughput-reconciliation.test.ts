@@ -47,9 +47,24 @@ describe('deliverable throughput reconciliation integration', () => {
     first.close();
     services.pop();
 
+    // A second delivery while the observer is offline must replace the old time on restart.
+    expect(tracker.reopenFromReview(commitment.id, 'another revision', 1).ok).toBe(true);
+    const latest = Date.now();
+    const deliveredAgain = tracker.deliver(commitment.id);
+    expect(deliveredAgain).not.toBeNull();
     const second = new BlockerLifecycleService(tracker, new BlockerLifecycleLedger({ dbPath }), 'machine-a');
     services.push(second);
     await vi.advanceTimersByTimeAsync(5_001);
+    expect(second.ledger.values('deliverable-completion', 0)).toEqual([
+      { observedAtMs: latest, latencyMs: null, outcome: 'observed' },
+    ]);
+    expect(tracker.reopenFromReview(commitment.id, 'final revision', 1).ok).toBe(true);
+    expect(tracker.deliver(commitment.id)).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.ledger.values('deliverable-completion', 0)).toEqual([
+      { observedAtMs: Date.now(), latencyMs: null, outcome: 'observed' },
+    ]);
+    expect(second.readMaturationProjection('blocker-lifecycle.completed-transitions')).toMatchObject({ samples: 1 });
     expect((second.localSummary(24).factors as Array<Record<string, unknown>>)
       .find(row => row.factor === 'deliverable-completion')).toMatchObject({ total: 1, completed: 1 });
   });

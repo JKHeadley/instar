@@ -788,11 +788,11 @@ export const GUARD_MANIFEST: readonly GuardManifestEntry[] = [
     key: 'monitoring.blockerLifecycleLedger.enabled',
     kind: 'config',
     configPath: 'monitoring.blockerLifecycleLedger.enabled',
-    defaultEnabled: false,
+    defaultEnabled: true,
     process: 'server',
     expectRuntime: true,
     component: 'BlockerLifecycleService',
-    description: 'Observe-only blocker lifecycle timing ledger (dev-gated).',
+    description: 'Records local blocker timing and completion counts unless disabled.',
   },
   {
     key: 'monitoring.enforcedTermination.enabled',

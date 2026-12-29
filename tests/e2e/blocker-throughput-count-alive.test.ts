@@ -45,10 +45,10 @@ describe('Blocker lifecycle throughput count E2E (feature is alive)', () => {
     tracker = new CommitmentTracker({ stateDir, liveConfig: new LiveConfig(stateDir),
       blockerLifecycleEnabled: true, originMachineId: 'e2e' });
     const config = { projectName: 'e2e', projectDir: tmp, stateDir, port: 0, authToken: AUTH,
-      requestTimeoutMs: 10_000, version: '0', developmentAgent: true,
+      requestTimeoutMs: 10_000, version: '0', developmentAgent: false,
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, protectedSessions: [], monitorIntervalMs: 5_000 },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
-      monitoring: { blockerLifecycleLedger: { enabled: true } } } as unknown as InstarConfig;
+      monitoring: {} } as unknown as InstarConfig;
     server = new AgentServer({ config, commitmentTracker: tracker,
       sessionManager: { listRunningSessions: () => [], getSession: () => null } as never,
       state: new StateManager(stateDir) });
@@ -70,6 +70,7 @@ describe('Blocker lifecycle throughput count E2E (feature is alive)', () => {
     const summary = await request(server.getApp()).get('/blocker-lifecycle/summary?sinceHours=168&scope=local')
       .set({ Authorization: `Bearer ${AUTH}` });
     expect(summary.status).toBe(200);
+    expect(JSON.stringify(summary.body)).not.toContain(c.userRequest);
     expect(summary.body.schemaVersion).toBe(2);
     expect(summary.body.origins[0].maturation).toMatchObject({ evaluated: 1,
       byStatus: { hold: 1, ready: 1 }, latestByStatus: { hold: 0, ready: 1 },
