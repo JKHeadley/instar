@@ -38,6 +38,8 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createRoutes } from '../../src/server/routes.js';
+import { createSpawnForTopic } from '../../src/core/dashboardTopicProfile.js';
+import { SpawningTopicsRegistry } from '../../src/core/SpawningTopicsRegistry.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { DEV_GATED_FEATURES } from '../../src/core/devGatedFeatures.js';
@@ -148,7 +150,7 @@ describe('E2E: a topic-bound POST /sessions/spawn is visible to the pool as owne
   // so a peer's router (which reads ownerOf) saw "unowned" and started a second
   // copy. Drive the REAL route with the claim built exactly as server.ts builds
   // it (resolved flag + createClaimOwnershipOnSpawn + real registry).
-  function spawnApp(config: Record<string, unknown>, ownReg: SessionOwnershipRegistry, stateDir: string) {
+  function spawnApp(config: Record<string, unknown>, ownReg: SessionOwnershipRegistry, stateDir: string, extra: Record<string, unknown> = {}) {
     const app = express();
     app.use(express.json());
     const ctx: any = {
@@ -161,6 +163,7 @@ describe('E2E: a topic-bound POST /sessions/spawn is visible to the pool as owne
         ownReg,
         emitPlacement: () => {},
       })(topicId),
+      ...extra,
     };
     app.use(createRoutes(ctx));
     return app;
@@ -181,6 +184,35 @@ describe('E2E: a topic-bound POST /sessions/spawn is visible to the pool as owne
       expect(res.status).toBe(201);
       expect(res.body.ownership).toBe('claimed');
       expect(ownReg.ownerOf('136774')).toBe(SELF);
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/ownership-follows-live-work-lifecycle.test.ts' });
+    }
+  });
+
+  it('an existing conversation created again is owned again, after its last session released it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ofw-spawn-e2e-'));
+    try {
+      const ownReg = freshRegistry();
+      const claim = createClaimOwnershipOnSpawn({ enabled: true, selfMachineId: SELF, ownReg, emitPlacement: () => {} });
+      expect(claim(5151)).toBe('claimed');
+      expect(ownReg.cas({ type: 'release', machineId: SELF }, { sessionKey: '5151', sender: SELF, nonce: ownershipNonce(SELF, 'rel', '5151') }).ok).toBe(true);
+      const telegram = {
+        findOrCreateForumTopic: async (name: string) => ({ topicId: 5151, name, reused: true }),
+        getSessionForTopic: () => null,
+        registerTopicSession: () => {},
+      };
+      const guard = new SpawningTopicsRegistry();
+      const app = spawnApp(buildAgentConfig({ developmentAgent: true }), ownReg, dir, {
+        telegram,
+        topicProfile: {
+          resolver: { resolve: () => ({ framework: 'claude-code', model: null, sources: {}, notices: [] }) },
+          spawnForTopic: createSpawnForTopic({ guard: () => guard, telegram: () => telegram, spawn: async () => 'tmux-again' }),
+        },
+      });
+      const res = await request(app).post('/sessions/create').set('Authorization', 'Bearer x').send({ name: 'garden plan', platform: 'telegram' });
+      expect(res.status).toBe(201);
+      expect(res.body.reused).toBe(true);
+      expect(ownReg.ownerOf('5151')).toBe(SELF);
     } finally {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/ownership-follows-live-work-lifecycle.test.ts' });
     }
