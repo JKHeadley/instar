@@ -121,6 +121,7 @@ describe('POST /sessions/spawn — topic-bound spawn claims ownership', () => {
     const agentSrc = fs.readFileSync(path.join(root, 'src/server/AgentServer.ts'), 'utf-8');
     expect(serverSrc).toMatch(/claimTopicOwnershipOnSpawn: \(topicId: number\) => _claimOwnershipForAutonomousSpawn \? _claimOwnershipForAutonomousSpawn\(topicId\) : 'unwired'/);
     expect(serverSrc).toMatch(/_claimOwnershipForAutonomousSpawn = createClaimOwnershipOnSpawn\(\{/);
+    expect(serverSrc).toMatch(/topicSessionStart\.claim = _claimOwnershipForAutonomousSpawn;/);
     expect(agentSrc).toMatch(/claimTopicOwnershipOnSpawn: options\.claimTopicOwnershipOnSpawn \?\? null/);
   });
 });

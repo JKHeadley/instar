@@ -67,6 +67,8 @@ function build(opts: {
   topicCreateFails?: boolean;
   noTelegram?: boolean;
   operatorProof?: string;
+  /** What the ownership claim answers for a started conversation. */
+  claim?: string;
   /** The spawningTopics guard ref is null (Telegram routing never wired). */
   guardUnwired?: boolean;
   /** Runs inside the spawn, before it resolves the profile. */
@@ -145,6 +147,7 @@ function build(opts: {
     telegram: opts.noTelegram ? null : telegram,
     slack: null,
     startTime: new Date(),
+    ...(opts.claim ? { claimTopicOwnershipOnSpawn: (topicId: number) => { h.order.push(`claim:${topicId}`); return opts.claim; } } : {}),
     verifyDashboardOperatorSession: (proof: string | undefined) => !!opts.operatorProof && proof === opts.operatorProof,
     topicProfile: {
       store, resolver, surface,
@@ -378,6 +381,23 @@ describe('POST /sessions/create — door + model', () => {
     const ok = await create(h, { name: 'existing', platform: 'telegram' }, false).expect(201);
     expect(ok.body.reused).toBe(true);
     expect(h.store.get('42')).toBeNull();
+  });
+
+  it('an existing conversation is claimed after its session started, and a refused claim stops nothing', async () => {
+    const h = build({ claim: 'claimed' });
+    const r = await create(h, { name: 'existing', platform: 'telegram' }, false).expect(201);
+    expect(h.order).toEqual(['create-topic', 'spawn', 'claim:42']);
+    expect(r.body.ownership).toBe('claimed');
+    const refused = await create(build({ claim: 'owned-elsewhere' }), { name: 'existing', platform: 'telegram' }, false).expect(201);
+    expect(refused.body).toMatchObject({ session: 'tmux-42', ownership: 'owned-elsewhere' });
+  });
+
+  it('a failed start of an existing conversation neither claims nor releases it', async () => {
+    let h!: Harness;
+    const { seam } = poolSeam(() => h);
+    h = build({ seam, claim: 'claimed', spawnThrows: true });
+    await create(h, { name: 'existing', platform: 'telegram' }, false).expect(500);
+    expect(h.order).toEqual(['create-topic', 'spawn']);
   });
 
   it('a pick on a server with no Telegram adapter ⇒ 400, never a headless session that drops the choice', async () => {
