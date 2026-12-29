@@ -53,9 +53,9 @@ describe('native session screen — production wiring', () => {
     const sessionManager = createMockSessionManager() as any;
     sessionManager.on = () => undefined;
     const captured: Array<{ tmux: string; lines: number }> = [];
-    const typed: Array<{ tmux: string; text: string }> = [];
+    const typed: Array<{ tmux: string; text: string; fromPerson?: boolean }> = [];
     sessionManager.captureOutputAsync = async (tmux: string, lines: number) => { captured.push({ tmux, lines }); return `working...\nBearer ${TOKEN}\n`; };
-    sessionManager.sendInput = (tmux: string, text: string) => { typed.push({ tmux, text }); return true; };
+    sessionManager.sendInput = (tmux: string, text: string, _onSubmitted?: () => void, fromPerson?: boolean) => { typed.push({ tmux, text, fromPerson }); return true; };
     const state = new StateManager(stateDir);
     state.saveSession({ id: 'sess-1', name: 'echo-work', tmuxSession: 'echo-work', status: 'running', startedAt: '2026-11-03T20:00:00.000Z', jobSlug: undefined } as unknown as Session);
     state.saveSession({ id: 'sess-2', name: 'echo-old', tmuxSession: 'echo-old', status: 'completed', startedAt: '2026-11-03T10:00:00.000Z' } as unknown as Session);
@@ -107,7 +107,8 @@ describe('native session screen — production wiring', () => {
     const p = '/sessions/echo-work/input?sid=sess-1';
     const once = sign('POST', p, { text: 'continue please' });
     expect((await send('POST', p, once)).status).toBe(200);
-    expect(typed).toEqual([{ tmux: 'echo-work', text: 'continue please' }]);
+    // `fromPerson`: only a person's text may answer an open menu.
+    expect(typed).toEqual([{ tmux: 'echo-work', text: 'continue please', fromPerson: true }]);
     const again = await send('POST', p, once);
     expect([401, 409]).toContain(again.status); // the in-memory verifier (401) or the durable record (409)
     expect(typed).toHaveLength(1);

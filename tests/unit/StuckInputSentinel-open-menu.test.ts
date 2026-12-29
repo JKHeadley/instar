@@ -91,6 +91,7 @@ describe('StuckInputSentinel — an open menu is not stuck input', () => {
   it('still submits a real draft in the input box, also when its words look like a menu', () => {
     const drafts = {
       'plain draft': [RULE, '❯ hello there friend', RULE, FOOTER],
+      'a line drawn in the draft': [RULE, '❯ see below', '  ──────────', '  it asked:', '  ❯ 1. Yes', '  Esc to cancel', RULE, FOOTER],
       'numbered list': [RULE, '❯ 1. fix the login page', '  2. then tell me', RULE, FOOTER],
       'a quoted menu': [RULE, '❯ what do I answer here?', '  ❯ 1. Yes', '    2. No', RULE, FOOTER],
       'words of a dialog footer': [RULE, '❯ the screen says press enter to continue', RULE, FOOTER],

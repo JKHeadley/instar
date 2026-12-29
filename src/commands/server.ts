@@ -10662,7 +10662,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             console.warn(`[PromptGate] Skipping text injection — session "${sessionName}" is no longer alive`);
             return false;
           }
-          const sent = sessionManager.sendInput(sessionName, text);
+          const sent = sessionManager.sendInput(sessionName, text, undefined, true);
           if (sent) promptDetector?.onInputSent(sessionName);
           return sent;
         };
@@ -10855,7 +10855,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             console.warn(`[PromptGate] Skipping text injection — session "${sessionName}" is no longer alive`);
             return false;
           }
-          const sent = sessionManager.sendInput(sessionName, text);
+          const sent = sessionManager.sendInput(sessionName, text, undefined, true);
           if (sent) promptDetector?.onInputSent(sessionName);
           return sent;
         };
@@ -20024,7 +20024,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           } });
         const pasteBack = new ClaudePasteBackController({
           captureOutput: (session, lines) => sessionManager.captureOutput(session, lines),
-          sendInput: (session, input) => sessionManager.sendInput(session, input),
+          sendInput: (session, input) => sessionManager.sendInput(session, input, undefined, true),
           clearHistory: (session) => {
             const tmux = detectTmuxPath(); if (!tmux) throw new Error('tmux-unavailable');
             execFileSync(tmux, ['clear-history', '-t', `=${session}:`], { stdio: 'ignore' });

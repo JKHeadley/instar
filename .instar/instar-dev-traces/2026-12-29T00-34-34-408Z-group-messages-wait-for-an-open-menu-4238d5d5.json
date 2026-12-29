@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-messages-wait-for-an-open-menu",
+  "sessionId": "b89e8541-137c-4707-8aa1-820091f7536e",
+  "timestamp": "2026-12-29T00:34:34.408Z",
+  "artifactPath": "upgrades/side-effects/group-messages-wait-for-an-open-menu.md",
+  "artifactSha256": "10c9169737296e64db313b15645283e6b106ce68a6f7c9ee4b426c1dfdc806c8",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MenuHeldMessages.ts",
+    "src/core/SessionManager.ts",
+    "src/core/openMenu.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "src/monitoring/sentinelWiring.ts",
+    "src/server/AgentServer.ts",
+    "src/server/WebSocketManager.ts",
+    "src/server/routes.ts",
+    "tests/e2e/mobile-session-terminal-alive.test.ts",
+    "tests/unit/StuckInputSentinel-open-menu.test.ts",
+    "tests/unit/WebSocketManager.test.ts",
+    "tests/unit/message-delivery-codex-submit.test.ts",
+    "tests/unit/messages-wait-for-menus.test.ts",
+    "tests/unit/monitoring/ActiveWorkSilenceSentinel-resting.test.ts",
+    "tests/unit/monitoring/sentinelWiring.test.ts",
+    "tests/unit/telegram-message-injection.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Messages wait where they were lost before. Undone by a revert.",
+  "eli16Path": "upgrades/side-effects/messages-wait-for-an-open-menu.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-messages-wait-for-an-open-menu.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dbb4a9850782b2e4f2e54aa54eb75fc821eefc77d651a7e07c6039f184fd6bb3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T00:34:35.468Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

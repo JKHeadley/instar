@@ -9,7 +9,8 @@ import { detectPersistingMenu, toPaneTailLines } from '../monitoring/PermissionP
 import { paneShowsAccountOwnerDialog } from './accountOwnerDialog.js';
 import { paneShowsDialogFooter } from './claudeReadinessProbe.js';
 
-const RULE_RE = /^\s*[╭┌╰└]?─{5,}/;
+/** Claude Code draws its box from the first column and indents a draft, so a line drawn inside a draft is no border. */
+const RULE_RE = /^[╭┌╰└]?─{5,}/;
 
 /**
  * The input box is recognised first: a rule, directly below it a `❯` line, and a rule again after the draft. So a

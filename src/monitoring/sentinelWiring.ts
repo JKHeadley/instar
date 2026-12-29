@@ -35,6 +35,7 @@ import { getActivitySignal } from './frameworkActivitySignals.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
 import type { CodexComposerFrame } from '../core/CodexComposerAdapter.js';
 import { codexComposerIdleReading } from '../core/codexIdleReading.js';
+import { keyRefusal } from '../core/openMenu.js';
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
 /** Minimal SessionManager surface the wiring depends on. */
@@ -45,6 +46,11 @@ export interface SentinelSessionSurface {
   isSessionAlive(tmuxSession: string): boolean;
   sendKey(tmuxSession: string, key: string): boolean;
   listRunningSessions(): Array<{ tmuxSession: string; framework?: IntelligenceFramework }>;
+}
+
+/** A nudge is one blind Enter: never on an open menu, never on a screen that cannot be read. */
+function pressEnterUnlessMenu(sessions: SentinelSessionSurface, sessionName: string): boolean {
+  return keyRefusal(sessions.captureOutput(sessionName, 40)) === null && sessions.sendKey(sessionName, 'Enter');
 }
 
 /**
@@ -119,7 +125,7 @@ export function buildSocketDisconnectDeps(opts: {
       // A socket drop leaves Claude Code waiting at a retry state; a bare Enter
       // re-engages without interrupting in-flight work (unlike Ctrl+C, which
       // would cancel a tool call that may still be running).
-      return opts.sessions.sendKey(sessionName, 'Enter');
+      return pressEnterUnlessMenu(opts.sessions, sessionName);
     },
     notifyFn: async (sessionName, text) => {
       await opts.escalate(sessionName, text);
@@ -378,7 +384,7 @@ export function buildActiveWorkSilenceDeps(opts: {
     listSessions: () => opts.tracker.snapshotForMonitoring(),
     nudgeFn: async (sessionName) => {
       if (!opts.sessions.isSessionAlive(sessionName)) return false;
-      return opts.sessions.sendKey(sessionName, 'Enter');
+      return pressEnterUnlessMenu(opts.sessions, sessionName);
     },
     notifyFn: async (sessionName, text) => {
       // Route to the stalled session's OWN topic when we can resolve it

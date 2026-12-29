@@ -654,11 +654,11 @@ export class WebSocketManager {
           break;
         }
         if (inputId) {
-          this.writeWithId(client, session, inputId, retry, () => this.sessionManager.sendInput(session, text));
+          this.writeWithId(client, session, inputId, retry, () => this.sessionManager.sendInput(session, text, undefined, true));
           break;
         }
         if (!this.gateWrite(client, session)) return;
-        const success = this.sessionManager.sendInput(session, text);
+        const success = this.sessionManager.sendInput(session, text, undefined, true);
         this.send(client.ws, { type: 'input_ack', session, success });
         break;
       }
