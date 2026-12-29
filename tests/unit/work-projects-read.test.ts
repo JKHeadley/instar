@@ -5,10 +5,10 @@ import request from 'supertest';
 import { metricsProjects, settlementOptions, composeProjects, projectState, mountProjectsRoutes, readRegistryTopics, UNTRACKED_UNKNOWN_WORDS, UNTRACKED_WHY, type RegistryTopicSources, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow, type ProjectRow } from '../../src/server/workProjectsRoutes.js';
 
 const proj = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
-  conversationKey: 'telegram:142909', title: 'Android app', goal: 'An Android app at the iPhone level.', lastVerdict: 'moving', lastCheckAt: '2026-11-16T08:30:50.653Z', parked: false,
+  conversationKey: 'telegram:107', title: 'Hill Walk', goal: 'Find a route through the hills.', lastVerdict: 'moving', lastCheckAt: '2026-11-16T08:30:50.653Z', parked: false,
   doneDefinition: [{ id: 'a', text: 'Pairs end to end' }, { id: 'b', text: 'On a Play testing track' }], doneItems: { a: 'pass', b: 'unknown' }, ...over,
 });
-const board = (cards: Array<Record<string, unknown>>, lane = 'waiting-on-you') => ({ status: 200, body: { lanes: [{ lane, cards }, { lane: 'archived', cards: [{ id: 'wc_arch', title: 'old', projectKey: 'telegram:142909' }] }] } });
+const board = (cards: Array<Record<string, unknown>>, lane = 'waiting-on-you') => ({ status: 200, body: { lanes: [{ lane, cards }, { lane: 'archived', cards: [{ id: 'wc_arch', title: 'old', projectKey: 'telegram:107' }] }] } });
 
 describe('projectState', () => {
   it('maps every Chief of Staff verdict to one plain state', () => {
@@ -55,7 +55,7 @@ describe('the owner pause', () => {
 describe('composeProjects', () => {
   it('joins cards to their project by projectKey, lists the rest apart, and skips archived cards', () => {
     const a = composeProjects([proj()], board([
-      { id: 'wc_1', title: 'Pick the launch date', lane: 'waiting-on-you', needLine: 'Needs your approval', conversationKey: 'c1', projectKey: 'telegram:142909' },
+      { id: 'wc_1', title: 'Pick the launch date', lane: 'waiting-on-you', needLine: 'Needs your approval', conversationKey: 'c1', projectKey: 'telegram:107' },
       { id: 'wc_2', title: 'Loose card', lane: 'with-agent', needLine: null, conversationKey: 'c2', projectKey: null },
       { id: 'wc_3', title: 'Unknown project', lane: 'with-agent', conversationKey: 'c3', projectKey: 'telegram:999' },
     ]));
@@ -90,7 +90,7 @@ describe('composeProjects', () => {
     expect(a.projects).toEqual([]);
   });
   it('caps the cards per project and says how many more', () => {
-    const many = Array.from({ length: PROJECTS_MAX_CARDS_PER_PROJECT + 3 }, (_, i) => ({ id: `wc_${i}`, title: `c${i}`, lane: 'done', projectKey: 'telegram:142909' }));
+    const many = Array.from({ length: PROJECTS_MAX_CARDS_PER_PROJECT + 3 }, (_, i) => ({ id: `wc_${i}`, title: `c${i}`, lane: 'done', projectKey: 'telegram:107' }));
     const a = composeProjects([proj()], board(many, 'done'));
     expect(a.projects[0].cards).toHaveLength(PROJECTS_MAX_CARDS_PER_PROJECT);
     expect(a.projects[0].moreCards).toBe(3);
@@ -109,7 +109,7 @@ describe('the projects routes', () => {
     const ok = await request(app(() => [proj()])).get('/work/projects').set('Authorization', 'Bearer t');
     expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({ schemaVersion: 1, viewer: { role: 'owner' }, complete: true });
-    expect(ok.body.projects[0].title).toBe('Android app');
+    expect(ok.body.projects[0].title).toBe('Hill Walk');
     expect((await request(app(() => [proj()])).get('/work/projects')).status).toBe(403);
   });
   it('a Chief of Staff read that throws is "could not check the projects", not a 500', async () => {
@@ -122,14 +122,14 @@ describe('the projects routes', () => {
 describe('the console Projects model', () => {
   it('keeps routing identifiers in links instead of presenting them as project names', async () => {
     const { projectsView } = await import('../../dashboard/console/projects-model.js');
-    for (const title of ['', '   ', 'telegram:142909', '142909', 'Topic 142909']) {
+    for (const title of ['', '   ', 'telegram:107', '107', 'Topic 107']) {
       const view = projectsView(composeProjects([proj({ title })], board([])));
       expect(view.active[0].title).toBe('Project name unavailable');
-      expect(view.active[0].key).toBe('telegram:142909');
-      expect(view.active[0].chatHref).toBe('#/work/chats?c=telegram%3A142909');
+      expect(view.active[0].key).toBe('telegram:107');
+      expect(view.active[0].chatHref).toBe('#/work/chats?c=telegram%3A107');
     }
-    const view = projectsView(composeProjects([proj({ title: '  Android app  ' })], board([])));
-    expect(view.active[0].title).toBe('Android app');
+    const view = projectsView(composeProjects([proj({ title: '  Hill Walk  ' })], board([])));
+    expect(view.active[0].title).toBe('Hill Walk');
   });
 
   it('shapes rows with links, keeps Done apart, and never says "no projects" on an incomplete read', async () => {
@@ -157,7 +157,7 @@ describe('the console Projects model', () => {
 
 describe('second-pass findings', () => {
   it('a board lane that arrives cut names the gap instead of reading complete', () => {
-    const a = composeProjects([proj()], { status: 200, body: { lanes: [{ lane: 'waiting-on-you', cards: [{ id: 'wc_1', projectKey: 'telegram:142909' }], more: 4 }, { lane: 'done', cards: [], total: 0 }] } });
+    const a = composeProjects([proj()], { status: 200, body: { lanes: [{ lane: 'waiting-on-you', cards: [{ id: 'wc_1', projectKey: 'telegram:107' }], more: 4 }, { lane: 'done', cards: [], total: 0 }] } });
     expect(a.complete).toBe(false);
     expect(a.couldNotCheck).toEqual(['every card on the work board']);
     expect(a.projects[0].cards.map((c) => c.id)).toEqual(['wc_1']);
@@ -256,7 +256,7 @@ describe('Project Momentum wait facet on a row (s12 §1)', () => {
 
 describe('topics with an active registry project that nobody tracks', () => {
   const record = (telegramTopicId: unknown, title: string, status = 'active', createdAt?: string) => ({ kind: 'project', status, title, telegramTopicId, ...(createdAt ? { createdAt } : {}) });
-  const names: Record<number, string> = { 101: '🌊 Harbour Lights', 102: '🎈 Balloon Post', 142909: '🤖 Android app' };
+  const names: Record<number, string> = { 101: '🌊 Harbour Lights', 102: '🎈 Balloon Post', 107: '🥾 Hill Walk' };
   type Sources = RegistryTopicSources & { closedProjects: () => ReadonlyMap<string, number> };
   const sources = (rows: unknown[], over: Partial<Sources> = {}): Sources => ({
     tracker: { list: () => rows as never, readStatus: () => ({ loadError: null, dropped: 0 }) },
@@ -308,8 +308,96 @@ describe('topics with an active registry project that nobody tracks', () => {
     expect(keys([{ ...home, links: [{ type: 'topic', label: 'x', ref: 'now-part-of:balloons' }] }, moved()])).toEqual(both);
     expect(keys([{ ...home, status: 'completed' }, moved()])).toEqual(['telegram:102']);
   });
+  const now = Date.parse('2026-11-19T16:00:00Z');
+  const old = '2026-11-12T10:00:00Z', recent = '2026-11-19T15:00:00Z';
+  const ctx = { now, here: false, tickMs: 1, timeZone: 'UTC', mayNameTopic: (id: number) => id === 101 };
+  const linked = (ref: string) => ({ ...record('102', 'balloons'), links: [{ type: 'topic', label: 'Ignore this label', ref }] });
+  const quiet = (rows: unknown[], at: string | null = recent) => readRegistryTopics(sources(rows, { lastMessageAt: id => id === 101 ? at : old }));
+
+  it('names only an explicitly linked moving project in the quiet row and keeps both projects', async () => {
+    const { projectsView } = await import('../../dashboard/console/projects-model.js');
+    const source = linked('work-goes-on-in:harbour');
+    const home = { ...record('101', 'harbour-lights'), id: 'harbour' };
+    const result = composeProjects(null, null, ctx, quiet([source, home]));
+    expect(result.projects).toHaveLength(2);
+    const view = projectsView(result, now);
+    expect(view.active.find((p: { key: string }) => p.key === 'telegram:102')).toMatchObject({
+      state: 'quiet', stateWords: 'Quiet since Nov 12 · Work goes on in 🌊 Harbour Lights', tone: 'quiet',
+    });
+    for (const registry of [quiet([source, home], old), quiet([source, home], null),
+      quiet([source, { ...home, status: 'paused' }]), quiet([source, { ...home, status: 'completed' }]),
+      quiet([linked('work-goes-on-in:unknown'), home]), quiet([record('102', 'harbour-lights'), home]),
+      quiet([{ ...source, status: 'paused' }, home]), quiet([source, home, record('102', 'other')])]) {
+      expect(composeProjects(null, null, ctx, registry).projects.some(p => p.workElsewhere)).toBe(false);
+    }
+    expect(composeProjects(null, null, { ...ctx, mayNameTopic: () => false }, quiet([source, home])).projects.some(p => p.workElsewhere)).toBe(false);
+  });
+
+  it('uses the latest successful review only until the next scheduled run', async () => {
+    const { projectsView } = await import('../../dashboard/console/projects-model.js');
+    const registry = quiet([linked('work-goes-on-in:job:lantern')]);
+    const end = '2026-11-19T15:45:00Z';
+    const read = (completedAt = end, enabled = true, result = 'success', schedule = '* * * * *') => composeProjects(null, null, { ...ctx, reviewJobs: {
+      getStatus: () => ({ running: true, paused: false }),
+      getJobs: () => [{ enabled, slug: 'lantern', schedule }],
+      getRunHistory: () => ({ query: ({ slug, excludeSideRuns }) => {
+        if (!completedAt) throw new Error('offline');
+        return { runs: slug === 'lantern' && excludeSideRuns ? [{ completedAt, result, startedAt: old, runId: 'r1', sessionId: 'lamp' }] : [] };
+      } }),
+    } }, registry);
+    const valid = read(end, true, 'success', '30 * * * *');
+    expect(valid.projects[0]).toMatchObject({ state: 'quiet', workElsewhere: { reviewedAt: end } });
+    expect(projectsView(valid, now).active[0].stateWords).toContain(' · Last review ');
+    for (const other of [read(), read('', true, 'success', '30 * * * *'), read(end, false, 'success', '30 * * * *'),
+      read(end, true, 'failure', '30 * * * *'), read(end, true, 'success', 'bad'), read('2026-11-20T12:00:00Z')]) {
+      expect(other.projects[0]).not.toHaveProperty('workElsewhere');
+    }
+  });
+
+  it('keeps the last review through one live run but never hides a failure or a missed interval', () => {
+    const registry = quiet([linked('work-goes-on-in:job:lantern')]);
+    const end = '2026-11-19T15:59:30Z';
+    const read = (seconds: number, running: boolean, result = 'success') => composeProjects(null, null, {
+      ...ctx, now: now + seconds * 1000,
+      reviewRunning: (slug, runId, session) => running && slug === 'lantern' && runId === 'new' && session === 'lamp',
+      reviewJobs: {
+        getStatus: () => ({ running: true, paused: false }),
+        getJobs: () => [{ enabled: true, slug: 'lantern', schedule: '* * * * *' }],
+        getRunHistory: () => ({ query: ({ limit }) => ({ runs: [
+          { result: 'pending', startedAt: new Date(now).toISOString(), runId: 'new', sessionId: 'lamp' },
+          { result, completedAt: end, startedAt: recent, runId: 'previous', sessionId: 'prior' },
+        ].slice(0, limit) }) }),
+      },
+    }, registry).projects[0].workElsewhere;
+    expect(read(20, true)).toEqual({ reviewedAt: end });
+    expect(read(20, true, 'failure')).toBeUndefined();
+    expect(read(20, false)).toBeUndefined();
+    expect(read(60, true)).toBeUndefined();
+  });
+
+  it('respects a recorded pause despite a recent message and keeps a working project out of its paused home', () => {
+    const home = { ...record('101', 'lights', 'paused'), id: 'harbour', pausedAt: old };
+    const own = proj({ conversationKey: 'telegram:102' });
+    const seen = proj({ conversationKey: 'telegram:101', lastVerdict: 'unknown', lastMessageAt: recent, lastEvidenceChangeAt: null, lastCheckAt: recent });
+    const registry = quiet([home, linked('now-part-of:harbour')]);
+    const result = composeProjects([seen, own], null, ctx, registry);
+    expect(result.projects.find(p => p.key === 'telegram:101')).toMatchObject({ state: 'paused', stateWords: 'Paused since Nov 12' });
+    expect(result.projects).toHaveLength(2);
+    const active = composeProjects([{ ...seen, lastVerdict: 'moving' }, own], null, ctx, registry);
+    expect(active.projects).toMatchObject([{ key: 'telegram:101', state: 'moving', earlier: [{ key: 'telegram:102' }] }]);
+    const words = (over: Partial<CosProjectRow>) => composeProjects([{ ...seen, lastVerdict: 'moving', ...over }], null, ctx, registry).projects[0].stateWords;
+    expect(words({ lastWaitFacet: 'owner' })).toBe('Waiting on you');
+    expect(words({ agentWait: { itemId: 'a', until: recent, reason: 'Paint is drying' } })).toContain('Waiting on us until');
+    expect(words({
+      doneDefinition: [{ id: 'a', text: 'The light works', kind: 'judgment' }],
+      measured: [{ id: 'a', state: 'evidence-met', condition: 'Lamp lit', why: 'Check visibility', moved: true, deadline: null,
+        report: { met: true, evidence: 'Light visible', at: recent }, designatedAt: old, designatedBy: 'owner',
+        reviewedIn: 'Harbour', noticeDelivered: true, restore: null }],
+    })).toBe('Complete by measurement · Open');
+  });
+
   it('a tracked topic stays exactly as it was and is not doubled', () => {
-    expect(compose([record('142909', 'android')]).projects).toEqual(composeProjects([proj()], board([])).projects);
+    expect(compose([record('107', 'hill-walk')]).projects).toEqual(composeProjects([proj()], board([])).projects);
   });
   it('a finished or archived record, one without a topic, and the Chief of Staff topic give no row', () => {
     const rows = [record(undefined, 'a', 'paused'), record('900', 'a', 'paused'), record('102', 'b', 'completed'), record('103', 'c', 'archived'), record(undefined, 'd'), record('', 'e'), record('900', 'f')];
@@ -324,7 +412,7 @@ describe('topics with an active registry project that nobody tracks', () => {
       ['telegram:101', '🌊 Harbour Lights', 'paused', 'Paused since Nov 2', null], ['telegram:102', '🎈 Balloon Post', 'paused', 'Pause date unknown', null]]);
     expect(read([paused('101', 'lights', { pausedAt: 'soon' })])[0][3]).toBe('Pause date unknown');
     expect(read([paused('101', 'lights'), record('101', 'lights again')]).map((r) => r[2])).toEqual(['unknown']);
-    expect(read([paused('142909', 'android')])).toEqual([]);
+    expect(read([paused('107', 'hill-walk')])).toEqual([]);
     expect(read([paused('101', 'lights')], { closedProjects: () => new Map([['telegram:101', Date.parse(at)]]) })).toEqual([]);
   });
   it('a failed check does not hide a recorded pause; without one it still reads "Couldn\'t check"', () => {
@@ -433,7 +521,7 @@ describe('topics with an active registry project that nobody tracks', () => {
     app.use(router);
     const { body } = await request(app).get('/work/projects').expect(200);
     expect(body.projects).toEqual(expect.arrayContaining([
-      expect.objectContaining({ title: 'Android app', conversationName: names[Number(proj().conversationKey.slice('telegram:'.length))] }),
+      expect.objectContaining({ title: 'Hill Walk', conversationName: names[Number(proj().conversationKey.slice('telegram:'.length))] }),
       expect.objectContaining({ conversationKey: 'telegram:101', conversationName: names[101] }),
     ]));
   });
@@ -473,7 +561,7 @@ describe('topics with an active registry project that nobody tracks', () => {
       app.use(router); return app;
     };
     const good = await request(make(() => readRegistryTopics(sources([record('101', 'harbour-lights')])))).get('/work/projects').set('Authorization', 'Bearer t');
-    expect(good.body.projects.map((p: { title: string }) => p.title)).toEqual(['Android app', '🌊 Harbour Lights']);
+    expect(good.body.projects.map((p: { title: string }) => p.title)).toEqual(['Hill Walk', '🌊 Harbour Lights']);
     const moved = { ...record('102', 'balloons'), id: 'balloons', links: [{ type: 'topic', label: 'x', ref: 'now-part-of:harbour' }] };
     const member = await request(make(() => readRegistryTopics(sources([{ ...record('101', 'harbour-lights'), id: 'harbour' }, moved])))).get('/mobile/work/projects').set('x-member', '1');
     expect(member.body).toMatchObject({ viewer: { role: 'member' }, projects: [], notInProject: [], couldNotCheck: [] });
@@ -501,7 +589,7 @@ describe('what a project last worked on', () => {
   it('shows the newest summary of its own conversation with its time', async () => {
     const asked: number[] = [];
     const row = await read((id) => { asked.push(id); return said('  Mended the   kite\nand flew it. ')(); });
-    expect(asked).toEqual([142909]);
+    expect(asked).toEqual([107]);
     expect(row.lastWork).toEqual({ text: 'Mended the kite and flew it.', at: new Date(NOW - 12 * MIN).toISOString() });
   });
   it('the time is that of the work, not of the writing: an old stretch written up just now shows nothing', async () => {
@@ -534,7 +622,7 @@ describe('what a project last worked on', () => {
     expect((await read(said('Mended the kite.', 180))).lastWork).toBeDefined();
     for (const row of [await read(said('Mended the kite.', 181)), await read(said('  ')), await read(said(undefined)), await read(() => null), await read(() => { throw new Error('locked'); }),
       await read(said('Mended the kite.'), { pausedBy: { who: 'owner', at: '2026-11-18T08:00:00Z', quote: 'Pause it', messageRef: 'telegram:101:1' } })]) {
-      expect(row.title).toBe('Android app');
+      expect(row.title).toBe('Hill Walk');
       expect(row).not.toHaveProperty('lastWork');
     }
   });
