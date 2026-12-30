@@ -584,6 +584,35 @@ describe('a message starts a conversation that was not closed on purpose', () =>
       expect((await send('demo-stranger')).phase).toBe('failed');
     });
 
+    it('an ordinary message whose conversation runs again late in the few minutes is typed once, not given up', async () => {
+      closed(608, { endedReason: 'sentinel-complete' });
+      const sent = await send('demo-part-608');
+      await passes(4 * MINUTE);
+      expect(typed).toHaveLength(0);
+      running(608, 'demo-back-1');
+      await passes(10 * MINUTE);
+      expect(typed.map((t) => t.to)).toEqual(['demo-back-1']);
+      expect(given).toEqual([]);
+      expect(starts).toHaveLength(0);
+      expect((await store.get(sent.messageId))?.delivery.phase).toBe('delivered');
+    });
+
+    it('a message whose conversation stays away has one try shortly before the few minutes end, and one notice', async () => {
+      closed(609, { endedReason: 'sentinel-complete' });
+      await send('demo-part-609');
+      const began = time, tries: number[] = [];
+      const again = vi.spyOn(router, 'redeliverSameAgentLocal');
+      for (let n = 0; n < 40; n++) {
+        const before = again.mock.calls.length;
+        await passes(15_000);
+        if (again.mock.calls.length > before) tries.push(time - began);
+      }
+      expect(tries.filter((at) => at >= 4.5 * MINUTE)).toHaveLength(1);
+      expect(tries.at(-1)).toBeLessThan(5 * MINUTE);
+      expect(given).toHaveLength(1);
+      expect(typed).toHaveLength(0);
+    });
+
     it('a report for a role without a conversation is given up after the usual few minutes', async () => {
       closed(605, { telegramTopicId: undefined });
       const sent = await send('demo-part-605', { report: true });
