@@ -1,6 +1,6 @@
 // Global vitest setup. Runs once before any test file loads.
 
-import { afterAll, afterEach, expect } from 'vitest';
+import { afterAll, afterEach, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
@@ -15,6 +15,7 @@ import { setCleanTmuxServerCheckForTests } from '../src/core/tmuxCleanServer.js'
 // src/core/tmuxPrivateLaunchOptIn.ts).
 import { setTmuxPrivateLaunchDirectOptInForTests } from '../src/core/tmuxPrivateLaunchOptIn.js';
 import { TMUX_DIRECT_ARGV_FAKES } from './helpers/tmuxDirectArgvFakes.js';
+import { waitDeadlineMs } from './helpers/loadScale.js';
 
 // CMT-169: SessionManager proves a persistent tmux server (exit-empty reads back `off`) before every
 // new-session and refuses the spawn otherwise. Test files fake child_process and answer '' to tmux
@@ -72,6 +73,16 @@ setOriginStoreRequestTimeoutProcessDefault(20_000);
 // scale back to 1 for its own run (see MacDesktopHostCapture.test.ts). The module imports
 // nothing, so loading it here caches no src/core dependency ahead of a test's vi.mock.
 setMacDesktopHelperBudgetScale(10);
+
+// vi.waitFor and vi.waitUntil give up after one second unless told otherwise. When the computer stands still for longer,
+// they give up without looking again, and a test that is right turns red. A wait that names no limit of its own now gets
+// the one of the shared waitFor (tests/helpers/setup.ts): five seconds, stretched with load, below the test's own limit.
+// A condition that comes true ends the wait at once, as before; one that never does still fails; a named limit stays.
+type Wait = typeof vi.waitFor & typeof vi.waitUntil;
+const withPatience = (wait: unknown): Wait => ((callback: () => unknown, options?: number | { timeout?: number }) => (wait as Wait)(callback,
+  typeof options === 'number' || options?.timeout !== undefined ? options : { ...options, timeout: waitDeadlineMs(5_000) })) as Wait;
+vi.waitFor = withPatience(vi.waitFor);
+vi.waitUntil = withPatience(vi.waitUntil);
 
 //
 // Strip git environment overrides inherited from the parent process FIRST.
