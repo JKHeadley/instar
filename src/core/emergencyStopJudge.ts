@@ -57,6 +57,7 @@ const BACKUP_PROMPT_WITH_CONVERSATION = [
 const EARLIER_MESSAGES = 3;
 const MAX_EARLIER_CHARS = 700;
 
+export type StopHistory = () => EarlierMessage[];
 export interface EarlierMessage { from: 'person' | 'agent'; text: string }
 
 /** The messages directly before `messageId`, oldest first; the judged one and later ones are left out. */
@@ -152,7 +153,7 @@ export function buildEmergencyStopJudge(input: {
   /** Given: the judge reads the conversation before the message. Returns at once, empty when it is not at hand. */
   earlierMessages?: (topicId: number, messageId: string | undefined) => EarlierMessage[];
   provenance: () => JudgmentProvenanceLog | null;
-}): (message: string, topicId?: number, messageId?: string) => Promise<boolean | null | 'not-attempted'> {
+}): (message: string, topicId?: number, messageId?: string, history?: StopHistory) => Promise<boolean | null | 'not-attempted'> {
   const secrets = new SecretStore({ stateDir: input.stateDir, forceFileKey: input.forceFileKey });
   // Without a Jev key every message reaches the backup, so Claude is not asked as well there.
   let hasJevKey = false;
@@ -174,10 +175,10 @@ export function buildEmergencyStopJudge(input: {
   });
   const active = input.earlierMessages ? pointWithConversation : point;
   /** Never throws and never waits: without a readable conversation the message is judged alone. */
-  const before = (topicId: number | undefined, messageId: string | undefined): EarlierMessage[] => {
+  const before = (topicId: number | undefined, messageId: string | undefined, history?: StopHistory): EarlierMessage[] => {
     if (topicId === undefined) return [];
     try {
-      return input.earlierMessages!(topicId, messageId).map(({ from, text }) => {
+      return (history ? history() : input.earlierMessages!(topicId, messageId)).slice(-EARLIER_MESSAGES).map(({ from, text }) => {
         const scrubbed = scrubForStore(text, { maxBytes: 900_000 });
         return { from, text: scrubbed.error ? '' : scrubbed.text.slice(0, MAX_EARLIER_CHARS) };
       });
@@ -193,13 +194,13 @@ export function buildEmergencyStopJudge(input: {
       return [];
     }
   };
-  return async (message, topicId, messageId) => {
+  return async (message, topicId, messageId, history) => {
     const scrubbed = scrubForStore(message, { maxBytes: point.maxStateBytes });
     if (scrubbed.error || scrubbed.truncated) return 'not-attempted';
     const stateWith = (earlier: EarlierMessage[]) => JSON.stringify({
       ...(input.earlierMessages ? { earlierMessages: earlier } : {}), incomingMessage: scrubbed.text,
     });
-    let state = stateWith(input.earlierMessages ? before(topicId, messageId) : []);
+    let state = stateWith(input.earlierMessages ? before(topicId, messageId, history) : []);
     // Too large together: the message is still judged, alone.
     if (input.earlierMessages && Buffer.byteLength(state, 'utf8') > active.maxStateBytes) state = stateWith([]);
     if (Buffer.byteLength(state, 'utf8') > active.maxStateBytes) return 'not-attempted';
