@@ -286,6 +286,18 @@ describe('Promise Tracking', () => {
       expect(adapter.onStallDetected).not.toHaveBeenCalled();
     });
 
+    it('tells a waiting person in one plain sentence, without the session name', async () => {
+      const send = vi.fn(async (_topic: number, _text: string) => {});
+      adapter.sendToTopic = send;
+      adapter.onIsSessionAlive = () => true;
+      adapter.onStallDetected = vi.fn(async () => ({ resolved: false }));
+      adapter['pendingMessages'].set('42:turn', {
+        topicId: 42, sessionName: 'lamp-7', messageText: 'is the lamp on?', injectedAt: Date.now() - 6 * 60_000, alerted: false,
+      });
+      await adapter['checkForStalls']();
+      expect(send.mock.calls).toEqual([[42, "I haven't answered your last message yet."]]);
+    });
+
     it('keeps the legacy stall detector silent for a dead session', async () => {
       adapter.onStallDetected = vi.fn(async () => ({ resolved: false }));
       adapter.onIsSessionAlive = () => false;

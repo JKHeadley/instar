@@ -55,6 +55,10 @@ describe('isSystemOrProxyMessage', () => {
       expect(isSystemOrProxyMessage('Session terminated.')).toBe(true);
     });
 
+    it('returns true for the line that says no answer came yet', () => {
+      expect(isSystemOrProxyMessage("I haven't answered your last message yet.")).toBe(true);
+    });
+
     it('classifies "Send a new message to start" prefix as system', () => {
       expect(isSystemOrProxyMessage('Send a new message to start a new session.')).toBe(true);
     });

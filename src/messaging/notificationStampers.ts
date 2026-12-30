@@ -22,7 +22,6 @@ export const EMITTER_CATEGORIES = {
   "src/monitoring/QuotaNotifier.ts": "spend-alert",
   "src/monitoring/ReapNoticeDrain.ts": "interrupted-work",
   "src/monitoring/SessionMonitor.ts": "reap-notice",
-  "src/monitoring/StallTriageNurse.ts": "uncategorized",
   "src/monitoring/TriageOrchestrator.ts": "uncategorized",
   "src/monitoring/machineCoherenceEffectsExecutor.ts": "mesh-alert",
   "src/monitoring/ropeSinkRouter.ts": "mesh-alert",

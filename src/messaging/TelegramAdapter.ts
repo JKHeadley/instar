@@ -2,7 +2,7 @@ import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.j
 import { settleCard, tappedCard, type CardButton, type TapAnswer } from './settledCard.js';
 import { acceptedTap, ANSWER_HINT, ANSWER_HISTORY_ROWS, ANSWER_TAP_PREFIX, ANSWER_TAP_TEXT, ANSWER_TAP_WAIT_MS, answerMarkup, answeredQuestions, answersOnButtons, delayedTapNotice, tappedAnswer, tapWithWords, typedSince, type AnswerTapOutcome } from './answerButtons.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
-import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
+import { MESSAGE_UNANSWERED_NOTICE, UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
 import { categoryForAttention } from './notificationCategories.js';
 import { timedSync } from '../monitoring/timedSync.js';
 import { resolveAttentionRoutingMode } from './attentionRoutingMode.js';
@@ -4613,10 +4613,9 @@ export class TelegramAdapter implements MessagingAdapter {
         });
 
         if (shouldAlert && (!this.onIsSessionAlive || this.onIsSessionAlive(pending.sessionName))) {
-          const status = alive ? 'running but not responding' : 'no longer running';
           withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(
             pending.topicId,
-            `\u26a0\ufe0f No response after ${minutesAgo} minutes. "${pending.sessionName}" is ${status}.\n\nYour message: "${pending.messageText}..."`,
+            MESSAGE_UNANSWERED_NOTICE,
           )).catch(err => {
             console.error(`[telegram] Stall alert failed: ${err}`);
           });

@@ -16095,8 +16095,6 @@ export async function startServer(options: StartOptions): Promise<void> {
     const { triageOriginSender, readTriageSessionAuthor } = await import('../monitoring/TriageOrigin.js');
     let triageNurse: StallTriageNurse | undefined;
     if (config.monitoring.triage?.enabled && (telegram || _slackAdapter)) {
-      const sendTriageNotice = triageOriginSender(telegramOriginBoot?.runtime.service, 'stall-triage-nurse',
-        (topicId, text) => withNotificationEnvelope(stampNotification(), async () => (telegram!)!.sendToTopic(topicId, text)));
       triageNurse = new StallTriageNurse(
         {
           captureSessionOutput: (name, lines) => sessionManager.captureOutput(name, lines),
@@ -16119,16 +16117,6 @@ export async function startServer(options: StartOptions): Promise<void> {
               return entries.map(e => ({ text: e.text, fromUser: e.fromUser, timestamp: e.timestamp }));
             }
             return [];
-          },
-          sendToTopic: async (topicId, text, originAuthor) => {
-            const slackChId = slackProxyChannelMap.get(topicId);
-            if (slackChId && _slackAdapter) {
-              // Never send monitoring messages to system channels (dashboard, lifeline)
-              if (_slackAdapter.isSystemChannel(slackChId)) return;
-              await _slackAdapter.sendToChannel(slackChId, text);
-              return;
-            }
-            if (telegram) await sendTriageNotice(topicId, text, originAuthor);
           },
           respawnSession: (name, topicId) => {
             if (telegram) {
