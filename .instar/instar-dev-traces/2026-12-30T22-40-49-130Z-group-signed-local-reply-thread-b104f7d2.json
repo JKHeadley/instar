@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-signed-local-reply-thread",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-30T22:40:49.130Z",
+  "artifactPath": "upgrades/side-effects/group-signed-local-reply-thread.md",
+  "artifactSha256": "150113f29b2a62ac6eff5f9ce6d964d667f014af21585da3a096f104c503a6ea",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/threadline/ThreadlineRouter.ts",
+    "tests/e2e/threadline/a2a-local-route-signed-envelope-alive.test.ts",
+    "tests/integration/threadline/local-signer-keeps-its-thread.test.ts",
+    "tests/unit/ThreadlineRouter-peer-place.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The receiver compares authenticated references with existing records. It does not decide what the message means.",
+  "eli16Path": "upgrades/side-effects/signed-local-reply-thread.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-signed-local-reply-thread.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "acc18c7a9edc4710843f7cfcaad0e4e46e41bfa82d19d16231895c70b89808b5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T22:40:49.540Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

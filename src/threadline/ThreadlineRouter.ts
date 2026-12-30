@@ -15,6 +15,8 @@
 
 import crypto from 'node:crypto';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
+import { explicitReplyReferences, isValidMessageId } from './InboundIdLedger.js';
+import type { A2ADeliveryTracker } from './A2ADeliveryTracker.js';
 import type { MessageRouter } from '../messaging/MessageRouter.js';
 import type { SpawnQueueReceipt, SpawnRequestManager, SpawnResult } from '../messaging/SpawnRequestManager.js';
 import type { MessageStore } from '../messaging/MessageStore.js';
@@ -840,7 +842,45 @@ export class ThreadlineRouter {
     return settled.refusal ? isolatedThreadId(message, message.threadId, opts) : settled.threadId;
   }
 
-  /** The two checks that decide whether a message stays on the thread it names. */
+  private replyTracker?: Pick<A2ADeliveryTracker, 'get'>;
+
+  setReplyTracker(tracker: Pick<A2ADeliveryTracker, 'get'>): void {
+    this.replyTracker = tracker;
+  }
+
+  /** A signed local answer can return to a thread we already own with this peer.
+   * The number it arrived on never becomes an alias for that thread. */
+  private async localReplyThread(message: AgentMessage, sender: string): Promise<string | null> {
+    const presented = message.threadId;
+    const anchor = message.inReplyTo;
+    if (!presented || !this.replyTracker || !isValidMessageId(anchor)) return null;
+    const ids = Object.hasOwn(message, 'inReplyToIds')
+      ? explicitReplyReferences(anchor, (message as AgentMessage & { inReplyToIds?: unknown }).inReplyToIds)
+      : [anchor];
+    if (!ids) return null;
+
+    try {
+      if (await this.messageRouter.threadPresence(presented) !== 'none') return null;
+      // get also finds legacy entries. A raw owner or signer counts without a transcript.
+      if (this.threadResumeMap.get(presented) || this.threadResumeMap.place(presented)
+        || this.threadResumeMap.localSigner(presented)) return null;
+      let target: string | null = null;
+      for (const id of ids) {
+        const sent = this.replyTracker.get(id);
+        if (!sent?.threadId || sent.peerFp !== sender || (target && sent.threadId !== target)) return null;
+        target = sent.threadId;
+      }
+      if (!target || target === presented) return null;
+      const place = this.threadResumeMap.place(target);
+      const signer = this.threadResumeMap.localSigner(target);
+      return place?.owner === sender && !place.ownerless && (!signer || signer === sender) ? target : null;
+    } catch {
+      // @silent-fallback-ok — without reliable records use ordinary routing on the presented thread.
+      return null;
+    }
+  }
+
+  /** Resolve a reply before running the usual participant and memory checks. */
   private async settleThread(
     message: MessageEnvelope['message'],
     relayContext: RelayMessageContext | undefined,
@@ -848,7 +888,12 @@ export class ThreadlineRouter {
   ): Promise<{ threadId: string; placeFp: string | null; refusal?: { error: string; notify: boolean } }> {
     const presentedId = message.threadId as string;
     const localSigner = relayContext ? null : opts?.localSignerFingerprint ?? null;
-    let threadId = presentedId;
+    // A verified practice signature proves authorship only. It cannot open a private place.
+    const recovered = localSigner && message.inReplyTo
+      && (opts?.memoryPeerFingerprint === localSigner || (opts?.memoryPeerFingerprint === undefined && !this.peerPlace?.active()))
+      && (opts?.inboundSenderFingerprint === undefined || opts.inboundSenderFingerprint === localSigner)
+      ? await this.localReplyThread(message, localSigner) : null;
+    let threadId = recovered ?? presentedId;
 
     // SECURITY (KEYSTONE §2 / acceptance #8): a threadId is NOT a bearer token.
     // If an UNVERIFIED peer presents a threadId that already resolves to a

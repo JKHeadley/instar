@@ -281,6 +281,86 @@ describe('ThreadlineRouter — another agent\'s place', () => {
       resumeMap.entries.set('linked', { remoteAgent: A, peerFingerprint: A, sessionName: '', uuid: '', messageCount: 1, state: 'active', pinned: false, originTopicId: 42 });
     });
 
+    describe('signed local replies on an unknown number', () => {
+      const proof = { memoryPeerFingerprint: A, localSignerFingerprint: A, inboundSenderFingerprint: A };
+      const answer = (refs: object = {}) => ({ ...envelope('peer', 'moved').message, inReplyTo: 'sent', ...refs });
+      const read = vi.fn((id: string) => {
+        if (id === 'unreadable') throw new Error('unavailable');
+        if (id === 'missing') return null;
+        return { threadId: id === 'other' ? 'other' : 'linked', peerFp: id === 'foreign' ? B : A };
+      });
+
+      beforeEach(() => {
+        Object.assign(messageRouter, { threadPresence: async () => 'none' });
+        Object.assign(resumeMap, {
+          place: (id: string) => resumeMap.entries.has(id) ? { owner: resumeMap.entries.get(id).peerFingerprint } : null,
+          localSigner: (id: string) => resumeMap.entries.get(id)?.signer ?? null,
+        });
+        (router as ThreadlineRouter & { setReplyTracker?: (t: { get: typeof read }) => void }).setReplyTracker?.({ get: read });
+      });
+
+      it('requires one owned destination for every explicit reference', async () => {
+        resumeMap.entries.set('other', { remoteAgent: A, peerFingerprint: A });
+        for (const ids of [['sent', 'other'], ['sent', 'foreign'], ['sent', 'missing'], ['sent', 'unreadable'], ['second'], []]) {
+          expect(await router.threadForLocalInbound(answer({ inReplyToIds: ids }), proof)).toBe('moved');
+          resumeMap.entries.delete('moved');
+        }
+        expect(await router.threadForLocalInbound(answer({ inReplyToIds: ['sent', 'second'] }), proof)).toBe('linked');
+      });
+
+      it('does not follow names, conflicting proofs, another peer or an unrecorded automatic acknowledgement', async () => {
+        policy.active = () => false;
+        for (const sender of [{ inboundSenderFingerprint: A }, { ...proof, memoryPeerFingerprint: B }, { memoryPeerFingerprint: B, localSignerFingerprint: B, inboundSenderFingerprint: B }]) {
+          expect(await router.threadForLocalInbound(answer(), sender)).toBe('moved');
+        }
+        expect(await router.threadForLocalInbound(answer({ inReplyTo: 'missing' }), proof)).toBe('moved');
+        expect(await router.threadForLocalInbound(answer({ inReplyTo: 'missing', inReplyToIds: ['missing', 'sent'] }), proof)).toBe('moved');
+        expect(await router.threadForLocalInbound(answer({ inReplyTo: undefined }), proof)).toBe('moved');
+        resumeMap.entries.get('linked').signer = B;
+        expect(await router.threadForLocalInbound(answer(), proof)).toBe('moved');
+        delete resumeMap.entries.get('linked').signer;
+        expect(await router.threadForLocalInbound(answer({ inReplyTo: 'foreign' }), proof)).toBe('moved');
+        for (const owner of [B, undefined]) {
+          resumeMap.entries.get('linked').peerFingerprint = owner;
+          expect(await router.threadForLocalInbound(answer(), proof)).toBe('moved');
+        }
+      });
+
+      it('does not grant memory access to a verified practice signer', async () => {
+        const result = await router.handleInboundMessage({ ...envelope('peer', 'moved'), message: answer() }, undefined,
+          { localSignerFingerprint: A, inboundSenderFingerprint: A });
+        expect(result).toMatchObject({ accepted: false, delivered: false, error: AGENT_SESSIONS_REFUSED_REASON });
+        expect(topicHandler.tryRouteReplyToTopic).not.toHaveBeenCalled();
+        expect(spawnManager.evaluate).not.toHaveBeenCalled();
+        expect(resumeMap.claimOwner).not.toHaveBeenCalled();
+      });
+
+      it('respects an existing record, signer or stored history and never revives an expired target', async () => {
+        policy.active = () => false;
+        resumeMap.entries.set('moved', { remoteAgent: A });
+        expect(await router.threadForLocalInbound(answer(), proof)).toBe('moved');
+        resumeMap.entries.delete('moved');
+        Object.assign(resumeMap, { localSigner: (id: string) => id === 'moved' ? A : null });
+        expect(await router.threadForLocalInbound(answer(), proof)).toBe('moved');
+        Object.assign(resumeMap, { localSigner: () => null });
+        for (const status of ['present', 'unreadable']) {
+          Object.assign(messageRouter, { threadPresence: async () => status });
+          expect(await router.threadForLocalInbound(answer(), proof)).toBe('moved');
+        }
+        Object.assign(messageRouter, { threadPresence: async () => 'none' });
+        resumeMap.entries.delete('linked');
+        expect(await router.threadForLocalInbound(answer(), proof)).toBe('moved');
+      });
+
+      it('applies the linked reply policy on the recovered thread', async () => {
+        policy.linkedPeerReplies = () => 'post-only';
+        const result = await router.handleInboundMessage({ ...envelope('peer', 'moved'), message: answer() }, undefined, proof);
+        expect(result.threadId).toBe('linked');
+        expect(topicHandler.tryRouteReplyToTopic).not.toHaveBeenCalled();
+        expect(policy.postLinkedReplyToTopic).toHaveBeenCalledOnce();
+      });
+    });
+
     it('delivers into an owner topic under deliver', async () => {
       await router.handleInboundMessage(envelope(A, 'linked'), relay(A), { memoryPeerFingerprint: A });
       expect(topicHandler.tryRouteReplyToTopic).toHaveBeenCalled();
