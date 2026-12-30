@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync as startProgram, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { CompactionCanary, isTruncatedHookOutput } from '../../src/monitoring/compactionCanary.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -26,6 +26,14 @@ const OP = 'tests/unit/recovery-output-fit.test.ts';
 const dirs: string[] = [];
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'rfit-')); dirs.push(d); return d; };
 afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: OP }); });
+
+/** The input comes from a file: a text above 64 KB that Node hands over through a pipe now and then never ends on a Mac. */
+const spawnSync = (program: string, args: string[], { input, ...options }: SpawnSyncOptionsWithStringEncoding & { input: string }) => {
+  const from = path.join(tmp(), 'input');
+  fs.writeFileSync(from, input);
+  const fd = fs.openSync(from, 'r');
+  try { return startProgram(program, args, { ...options, stdio: [fd, 'pipe', 'pipe'] }); } finally { fs.closeSync(fd); }
+};
 
 /** A synthetic recovery block shaped like the real one (sections and sizes), no real content. */
 function bigBlock(): string {

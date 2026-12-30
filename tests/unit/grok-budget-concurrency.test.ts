@@ -131,7 +131,7 @@ register('./ts-hook.mjs', pathToFileURL(process.env.SANDBOX_HOME + '/'));
 const mod = await import(process.env.MODULE_UNDER_TEST);
 fs.writeFileSync(process.env.SANDBOX_HOME + '/ready.' + process.env.SLOT, '1');
 while (!fs.existsSync(process.env.SANDBOX_HOME + '/GO')) await new Promise(r => setTimeout(r, 2));
-console.log('VERDICT=' + mod.reserveGrokBudgetSlotForTest());
+console.log('VERDICT=' + await mod.reserveGrokBudgetSlotForTest());
 `,
   );
 

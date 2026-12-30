@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-short-stops-turn-no-right-change-red",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T15:37:21.425Z",
+  "artifactPath": "upgrades/side-effects/group-short-stops-turn-no-right-change-red.md",
+  "artifactSha256": "8b3eb1b6635985952b1d40e37af4d07830fe10b26e370aca0406eb93bc47ec8d",
+  "coveredFiles": [
+    "src/core/crossModelReviewer.ts",
+    "tests/helpers/fixedDeadlineCount.ts",
+    "tests/unit/earlier-backup-notice.test.ts",
+    "tests/unit/grok-budget-concurrency.test.ts",
+    "tests/unit/grok-budget-reservation.test.ts",
+    "tests/unit/grok-build-adapter-policy.test.ts",
+    "tests/unit/recovery-output-fit.test.ts",
+    "tests/unit/test-load-scale.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small repairs. The first gives waits in tests that name no limit the limit of the shared waiting helper. The second lets a Grok review wait up to ten seconds, asleep, to be counted, and refuses a new one without a free place. The third hands long texts to a program from a file in two tests. One program file changes. No setting, no permission and no new authority.",
+  "eli16Path": "upgrades/side-effects/short-stops-turn-no-right-change-red.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-short-stops-turn-no-right-change-red.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6a5caf6543153b717342a203056182e49a6b5e0e578d7d1491e9741079b69740",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T15:37:21.865Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer or job is added. The tries for the lock of the Grok count end after two or ten seconds and one last try."
+  }
+}
