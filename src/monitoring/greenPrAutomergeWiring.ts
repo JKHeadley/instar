@@ -31,6 +31,7 @@ import { independentReviewProblem, isTracePath } from '../../scripts/lib/instar-
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { LOCAL_VERIFY_STATUS_CONTEXT } from '../localVerify/statusProjection.js';
 import { isInstarSourceCheckout, mayLeadTestLine, type LeadAtStart } from '../localVerify/leadEligibility.js';
 import {
   createAuthenticatedGhExec,
@@ -553,6 +554,17 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       const r = await exec(['api', `repos/${opts.repo}/rules/branches/main`]);
       if (r.code !== 0) throw new Error(`ruleset read failed: ${r.stderr.slice(0, 200)}`);
       return extractRulesetReviewPolicy(JSON.parse(r.stdout));
+    },
+    verifyFailedBefore: async (headSha) => {
+      // The LIST of statuses, newest first: the combined status shows only the last one, and a new leader's own
+      // "awaiting-verify" already stands over the red. "failed" is a failed test run; a cut or broken run says "error".
+      const r = await exec(['api', `repos/${opts.repo}/commits/${headSha}/statuses?per_page=100`]);
+      if (r.code !== 0) return null;
+      try {
+        const rows = JSON.parse(r.stdout) as Array<{ context?: string; state?: string; description?: string | null; creator?: { login?: string } | null }>;
+        const last = rows.find((s) => s.context === LOCAL_VERIFY_STATUS_CONTEXT && s.creator?.login === opts.expectedGhLogin && s.state !== 'pending');
+        return last?.state === 'failure' && /^(#\d+ )?failed · /.test(last.description ?? '');
+      } catch { /* @silent-fallback-ok: an unreadable answer asks for the test, as before */ return null; }
     },
     listOpenPrs: async () => {
       // Paged (greenPrOpenPrList): the single `gh pr list --limit 100` call with every PR's
