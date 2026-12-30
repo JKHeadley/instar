@@ -130,6 +130,7 @@ export interface TriageResult {
 // ─── Orchestrator Dependencies ──────────────────────────────
 
 export interface TriageOrchestratorDeps extends TriageDeps {
+  sendToTopic: (topicId: number, text: string, originAuthor?: OriginAutomationAuthor) => Promise<any>;
   /** Trusted runtime lookup for the actual spawned tmux session, never model output. */
   readTriageAuthor?: (sessionName: string) => Promise<OriginAutomationAuthor>;
   /** Spawn a scoped triage session, returns tmux session name */

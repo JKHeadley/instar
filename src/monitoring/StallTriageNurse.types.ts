@@ -95,7 +95,6 @@ export interface TriageDeps {
   sendKey: (sessionName: string, key: string) => boolean;
   sendInput: (sessionName: string, text: string) => boolean;
   getTopicHistory: (topicId: number, limit: number) => Array<{ text: string; fromUser: boolean; timestamp: string }>;
-  sendToTopic: (topicId: number, text: string, originAuthor?: import('../messaging/telegram-origin/OriginAutomationAuthor.js').OriginAutomationAuthor) => Promise<any>;
   respawnSession: (sessionName: string, topicId: number, options?: { silent?: boolean }) => Promise<void>;
   clearStallForTopic: (topicId: number) => void;
   /** Optional: Get stuck child processes for a session (process-tree fallback) */

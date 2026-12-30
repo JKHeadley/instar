@@ -1,5 +1,3 @@
-import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
-const stampNotification = notificationStamper('src/monitoring/StallTriageNurse.ts');
 /**
  * StallTriageNurse — LLM-powered session recovery for stalled sessions.
  *
@@ -16,6 +14,7 @@ const stampNotification = notificationStamper('src/monitoring/StallTriageNurse.t
 
 import { EventEmitter } from 'events';
 import { OriginAuthorCall, type OriginAutomationAuthor } from '../messaging/telegram-origin/OriginAutomationAuthor.js';
+import { TopicRef } from '../messaging/shared/topicRef.js';
 import type { IntelligenceProvider, IntelligenceOptions } from '../core/types.js';
 import type { StateManager } from '../core/StateManager.js';
 import { DegradationReporter } from './DegradationReporter.js';
@@ -351,7 +350,7 @@ export class StallTriageNurse extends EventEmitter {
           confidence: 'high',
           userMessage,
         };
-        await this.executeAction('restart', context, userMessage);
+        await this.executeAction('restart', context);
         actionsTaken.push('restart');
         this.deps.clearStallForTopic(topicId);
         this.emit('triage:resolved', { topicId, actionsTaken });
@@ -374,7 +373,7 @@ export class StallTriageNurse extends EventEmitter {
           confidence: 'high',
           userMessage,
         };
-        await this.executeAction('nudge', context, userMessage);
+        await this.executeAction('nudge', context);
         actionsTaken.push('nudge');
         this.emit('triage:treated', { topicId, action: 'nudge' });
         const recovered = await this.verifyAction('nudge', context);
@@ -396,7 +395,7 @@ export class StallTriageNurse extends EventEmitter {
       actionsTaken.push(lastDiagnosis.action);
 
       // Execute the recommended action
-      await this.executeAction(lastDiagnosis.action, context, lastDiagnosis.userMessage, lastDiagnosis.originAuthor);
+      await this.executeAction(lastDiagnosis.action, context);
       this.emit('triage:treated', { topicId, action: lastDiagnosis.action });
 
       // Verify the action worked
@@ -409,17 +408,9 @@ export class StallTriageNurse extends EventEmitter {
         return result;
       }
 
-      // Escalation loop — each step is more aggressive, with user-visible status updates
+      // Escalation loop — each step is more aggressive
       let currentActionIndex = ACTION_ESCALATION_ORDER.indexOf(lastDiagnosis.action);
       let escalations = 0;
-
-      const ACTION_DESCRIPTIONS: Record<TreatmentAction, string> = {
-        status_update: 'checking status',
-        nudge: 'nudging the session',
-        interrupt: 'sending interrupt signal',
-        unstick: 'killing stuck process',
-        restart: 'restarting the session with full conversation context',
-      };
 
       while (escalations < this.config.maxEscalations && currentActionIndex < ACTION_ESCALATION_ORDER.length - 1) {
         escalations++;
@@ -431,9 +422,7 @@ export class StallTriageNurse extends EventEmitter {
         this.emit('triage:escalated', { topicId, from: prevAction, to: nextAction });
         console.log(`[StallTriageNurse] Escalating from ${prevAction} to ${nextAction} for topic ${topicId}`);
 
-        const desc = ACTION_DESCRIPTIONS[nextAction] || nextAction;
-        const escalationMessage = `That didn't work. Escalating — ${desc}...`;
-        await this.executeAction(nextAction, context, escalationMessage);
+        await this.executeAction(nextAction, context);
         this.emit('triage:treated', { topicId, action: nextAction });
 
         // Re-capture context for verification (output may have changed from previous action)
@@ -452,8 +441,7 @@ export class StallTriageNurse extends EventEmitter {
       // If we haven't tried restart yet and all else failed, force restart
       if (!actionsTaken.includes('restart')) {
         actionsTaken.push('restart');
-        const restartMsg = `Recovery attempts exhausted. Restarting session with full conversation context...`;
-        await this.executeAction('restart', context, restartMsg);
+        await this.executeAction('restart', context);
         this.emit('triage:treated', { topicId, action: 'restart' });
         this.deps.clearStallForTopic(topicId);
 
@@ -470,6 +458,7 @@ export class StallTriageNurse extends EventEmitter {
       // Exhausted all escalations. SessionMonitor is the one voice for a
       // dead session's failed recovery; a stall can race into that state.
       const failReason = 'max_escalations_reached';
+      this.reportFailure(topicId, 'Every recovery step failed', actionsTaken);
       this.emit('triage:failed', { topicId, reason: failReason, actionsTaken });
       const result: TriageResult = {
         resolved: false, actionsTaken, diagnosis: lastDiagnosis,
@@ -481,6 +470,7 @@ export class StallTriageNurse extends EventEmitter {
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       console.error(`[StallTriageNurse] Triage failed for topic ${topicId}:`, err);
+      this.reportFailure(topicId, 'The recovery itself stopped with an error', actionsTaken);
       this.emit('triage:failed', { topicId, reason: errMsg, actionsTaken });
       const result: TriageResult = {
         resolved: false, actionsTaken, diagnosis: lastDiagnosis,
@@ -779,43 +769,28 @@ export class StallTriageNurse extends EventEmitter {
     }
   }
 
-  private async executeAction(
-    action: TreatmentAction,
-    context: TriageContext,
-    userMessage: string,
-    originAuthor?: OriginAutomationAuthor,
-  ): Promise<void> {
+  /**
+   * The steps are the agent's own housekeeping: they go to the log, never to the person.
+   * A person who waits hears from PresenceProxy, whose lines a message from here would end.
+   */
+  private async executeAction(action: TreatmentAction, context: TriageContext): Promise<void> {
     console.log(`[StallTriageNurse] Executing ${action} for session "${context.sessionName}" (topic ${context.topicId})`);
-    const send = () => originAuthor ? withNotificationEnvelope(stampNotification(), async () => (this.deps)!.sendToTopic(context.topicId, userMessage, { ...(originAuthor) }))
-      : withNotificationEnvelope(stampNotification(), async () => (this.deps)!.sendToTopic(context.topicId, userMessage));
 
     switch (action) {
       case 'status_update':
-        await send().catch(err => {
-          console.warn(`[StallTriageNurse] sendToTopic failed:`, err);
-        });
         break;
 
       case 'nudge':
         this.deps.sendInput(context.sessionName, '');  // sendInput adds Enter
-        await send().catch(err => {
-          console.warn(`[StallTriageNurse] sendToTopic failed:`, err);
-        });
         break;
 
       case 'interrupt':
         this.deps.sendKey(context.sessionName, 'Escape');
-        await send().catch(err => {
-          console.warn(`[StallTriageNurse] sendToTopic failed:`, err);
-        });
         await this.sendPostInterventionFollowUp(context, 'interrupt');
         break;
 
       case 'unstick':
         this.deps.sendKey(context.sessionName, 'C-c');
-        await send().catch(err => {
-          console.warn(`[StallTriageNurse] sendToTopic failed:`, err);
-        });
         await this.sendPostInterventionFollowUp(context, 'unstick');
         break;
 
@@ -823,6 +798,18 @@ export class StallTriageNurse extends EventEmitter {
         await this.deps.respawnSession(context.sessionName, context.topicId, { silent: true });
         break;
     }
+  }
+
+  /** A bug report on this machine for whoever repairs the agent. It is never sent to a person. */
+  private reportFailure(topicId: number, reason: string, actionsTaken: TreatmentAction[]): void {
+    DegradationReporter.getInstance().report({
+      feature: 'StallTriageNurse.recovery',
+      primary: 'Automatic recovery of a conversation that stopped answering',
+      fallback: 'None: the message still waits for its answer',
+      reason,
+      impact: `${TopicRef(topicId)} is unanswered after: ${actionsTaken.join(', ') || 'no step'}`,
+      internalOnly: true,
+    });
   }
 
   /**
