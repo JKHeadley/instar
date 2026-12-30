@@ -151,6 +151,7 @@ import {
   CLAUDE_KEY_HEALTH_BULLET,
   CLAUDE_KEY_HEALTH_MARKER,
   USAGE_LIMIT_WATCH_BULLET,
+  STANDBY_PROGRESS_NOTE,
   USAGE_LIMIT_WATCH_MARKER,
   STANDING_SESSIONS_BULLET,
   STANDING_SESSIONS_MARKER,
@@ -16189,6 +16190,12 @@ ${CONTEXT_WALL_ESCALATION_NOTE}`;
       result.upgraded.push('CLAUDE.md: added Context-wall recovery escalation note');
     } else {
       result.skipped.push('CLAUDE.md: Honest standby + escalation already present');
+    }
+
+    if (!content.includes(STANDBY_PROGRESS_NOTE)) {
+      content += '\n' + STANDBY_PROGRESS_NOTE + '\n';
+      patched = true;
+      result.upgraded.push('CLAUDE.md: explained progress checks while a person waits');
     }
 
     // Outbound duplicate-message suppression (2026-06-06) — tells the agent

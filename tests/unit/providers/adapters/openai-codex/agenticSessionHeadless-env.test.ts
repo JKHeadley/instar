@@ -25,6 +25,11 @@ vi.mock('node:child_process', () => ({
 import { createAgenticSessionHeadless } from '../../../../../src/providers/adapters/openai-codex/transport/agenticSessionHeadless.js';
 import type { OpenAiCodexConfig } from '../../../../../src/providers/adapters/openai-codex/config.js';
 
+import { createInputInjection } from '../../../../../src/providers/adapters/openai-codex/control/inputInjection.js';
+import { createInterrupt } from '../../../../../src/providers/adapters/openai-codex/control/interrupt.js';
+import { createLiveOutputStream } from '../../../../../src/providers/adapters/openai-codex/observability/liveOutputStream.js';
+import { createInteractivePromptObserver } from '../../../../../src/providers/adapters/openai-codex/observability/interactivePromptObserver.js';
+
 const baseConfig: OpenAiCodexConfig = {
   codexPath: '/usr/local/bin/codex',
   tmuxPath: '/usr/local/bin/tmux',
@@ -55,6 +60,19 @@ describe('openai-codex agenticSessionHeadless — Rule 1a tmux spawn env scrub',
   afterEach(() => {
     if (saved.apiKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = saved.apiKey;
+  });
+
+  it('targets the exact Codex pane for text, keys, prompts, interrupts and snapshots', async () => {
+    const { handle } = await createAgenticSessionHeadless(baseConfig).start({ prompt: 'hello' });
+    const target = '=' + handle.slice(handle.indexOf('/') + 1) + ':';
+    execFileSyncSpy.mockClear();
+    const input = createInputInjection(baseConfig);
+    await input.send(handle, 'sample', { paddingMs: 0 });
+    await input.sendKey(handle, 'Escape');
+    await createInteractivePromptObserver(baseConfig).respond(handle, 'sample', { kind: 'deny' });
+    await createInterrupt(baseConfig).interrupt(handle);
+    await createLiveOutputStream(baseConfig).snapshot(handle);
+    expect(execFileSyncSpy.mock.calls.map(([, args]) => args[args.indexOf('-t') + 1])).toEqual(Array(6).fill(target));
   });
 
   it('passes a scrubbed env object to execFileSync(tmuxPath, ...)', async () => {

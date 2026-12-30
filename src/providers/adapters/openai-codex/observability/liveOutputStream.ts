@@ -44,7 +44,7 @@ class OpenAiCodexLiveOutputStream implements LiveOutputStream {
     try {
       text = execFileSync(
         this.config.tmuxPath,
-        ['capture-pane', '-p', '-J', '-S', `-${maxLines}`, '-t', tmuxName],
+        ['capture-pane', '-p', '-J', '-S', `-${maxLines}`, '-t', `=${tmuxName}:`],
         { encoding: 'utf-8', timeout: 5000 },
       );
     } catch {
