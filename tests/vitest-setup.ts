@@ -1,5 +1,6 @@
 // Global vitest setup. Runs once before any test file loads.
 
+import './setup/clock-ahead.mjs';
 import { afterAll, afterEach, expect } from 'vitest';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
