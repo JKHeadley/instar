@@ -2,7 +2,7 @@
  * User Intent Alignment: record validation, sealed words and the local ledger store
  * (docs/specs/user-intent-alignment.md §2).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -82,6 +82,37 @@ describe('sealed words', () => {
     expect(fs.existsSync(path.join(dir, SourceKeyStore.folderName(), `${sourceKeyId(sk)}.key`))).toBe(false);
     // A fresh store instance (restart) still honours the revoke.
     expect(new SourceKeyStore(dir).keyFor(sk)).toBeNull();
+  });
+
+  it('reads a key from disk once, and a missing one again each time', () => {
+    const ks = new SourceKeyStore(dir);
+    const id = sourceKeyId('telegram:default:telegram_42:8');
+    const read = vi.spyOn(fs, 'readFileSync');
+    const reads = () => read.mock.calls.filter(([file]) => String(file).endsWith(`${id}.key`)).length;
+    try {
+      expect(ks.getById(id)).toBeNull();
+      expect(ks.getById(id)).toBeNull();
+      expect(reads()).toBe(2);
+      const first = newSourceKey();
+      expect(ks.putById(id, first)).toBe(true);
+      for (let i = 0; i < 5; i++) expect(ks.getById(id)?.equals(first)).toBe(true);
+      expect(reads()).toBe(3);
+      const second = newSourceKey(); // a replaced key is seen at once
+      expect(ks.putById(id, second)).toBe(true);
+      expect(ks.getById(id)?.equals(second)).toBe(true);
+      expect(reads()).toBe(4);
+    } finally { read.mockRestore(); }
+  });
+
+  it('a revoke through one store takes the key from every other store of the process', () => {
+    const sk = 'telegram:default:telegram_42:9';
+    const one = new SourceKeyStore(dir); const other = new SourceKeyStore(dir);
+    const k = one.keyFor(sk)!;
+    expect(one.get(sk)?.equals(k)).toBe(true);
+    expect(other.get(sk)?.equals(k)).toBe(true);
+    one.revoke(sk);
+    expect(other.get(sk)).toBeNull();
+    expect(one.get(sk)).toBeNull();
   });
 
   it('refuses malformed wire ids', () => {

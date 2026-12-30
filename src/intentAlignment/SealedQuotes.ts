@@ -56,6 +56,12 @@ export function sourceKeyId(sourceKey: string): string {
  * The folder is excluded from backups (BackupManager never lists it) and is never written to the journal.
  */
 export class SourceKeyStore {
+  /**
+   * Keys already read, by file. Every stored quote asks for its key, and while the disk is busy hundreds of those
+   * tiny reads in a row held the whole server. Shared by all stores of the process, so a revoke through one of them
+   * takes the key from every one.
+   */
+  private static readonly held = new Map<string, Buffer>();
   private readonly dir: string;
   private readonly revokedPath: string;
   private revoked: Set<string> | null = null;
@@ -81,7 +87,15 @@ export class SourceKeyStore {
   /** By wire id (the key exchange never carries a source key, only its hash). */
   getById(id: string): Buffer | null {
     if (!/^[0-9a-f]{40}$/.test(id) || this.isRevokedId(id)) return null;
-    try { const b = fs.readFileSync(this.file(id)); return b.length === 32 ? b : null; } catch { return null; /* @silent-fallback-ok — not held here */ }
+    const file = this.file(id);
+    const known = SourceKeyStore.held.get(file);
+    if (known) return known;
+    try {
+      const b = fs.readFileSync(file);
+      if (b.length !== 32) return null;
+      SourceKeyStore.held.set(file, b);
+      return b;
+    } catch { return null; /* @silent-fallback-ok — not held here; asked again the next time */ }
   }
 
   putById(id: string, key: Buffer): boolean {
@@ -90,6 +104,7 @@ export class SourceKeyStore {
     const f = this.file(id); const tmp = `${f}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, key, { mode: 0o600 });
     fs.renameSync(tmp, f);
+    SourceKeyStore.held.delete(f); // the next read takes the new key from the file
     return true;
   }
 
@@ -113,6 +128,7 @@ export class SourceKeyStore {
     const id = sourceKeyId(sourceKey);
     const set = this.loadRevoked();
     set.add(id);
+    SourceKeyStore.held.delete(this.file(id));
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const tmp = `${this.revokedPath}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify([...set]), { mode: 0o600 });
