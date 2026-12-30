@@ -133,10 +133,19 @@ describe.skipIf(!hasDeps)('threadline-mcp over stdio ↔ Instar', () => {
     expect(mcpFp).toMatch(/^[0-9a-f]{32}$/);
     const waiting = call('threadline_send', { to: instarFp, message: 'ping?', threadId: 'thread-wfr-0001', waitForReply: true, timeoutSeconds: 15 });
     await new Promise((r) => setTimeout(r, 1500));
-    boot.relayClient!.sendPlaintext(mcpFp, 'pong from instar', 'thread-wfr-0001');
+    // An Instar from before 20 October 2026 puts it on the wire like this; sendPlaintext() encrypts to a paired agent since then.
+    (boot.relayClient as unknown as { sendPlaintextRaw(type: string, to: string, text: string, threadId: string): string }).sendPlaintextRaw('chat', mcpFp, 'pong from instar', 'thread-wfr-0001');
     const answered = await waiting;
     expect(answered.body.reply).toBe('pong from instar');
     expect(answered.body.note).toMatch(/neither encrypted nor signed/);
+
+    // Today's Instar encrypts the same call, so the reply is shown as encrypted and needs no warning.
+    const waitingAgain = call('threadline_send', { to: instarFp, message: 'ping again?', threadId: 'thread-wfr-0002', waitForReply: true, timeoutSeconds: 15 });
+    await new Promise((r) => setTimeout(r, 1500));
+    boot.relayClient!.sendPlaintext(mcpFp, 'pong, encrypted', 'thread-wfr-0002');
+    const encrypted = await waitingAgain;
+    expect(encrypted.body).toMatchObject({ reply: 'pong, encrypted', encrypted: true });
+    expect(encrypted.body).not.toHaveProperty('note');
 
     // History keeps only that a credential was sent, never its body (Echo review SEC-11).
     const histDir = path.join(mcpState.stateDir, 'history');
