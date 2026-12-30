@@ -1,14 +1,16 @@
 /**
- * Where the owner may move a chat while the shared conversation graph is not ready: under one of their projects, or out
- * of its place. The graph cannot answer then, so the page of the chat, the list of places and the check before the save
- * come from the Chief of Staff tree, in the shape the graph answers in. Read-only; the save stays the owner's own door.
+ * What the owner sees of their chats while the shared conversation graph is not ready or rests, and where they may move
+ * one: under one of their projects, or out of its place. The graph cannot answer then, so the list, the tree, the page of
+ * a chat, the list of places and the check before the save come from the Chief of Staff tree, in the shape the graph
+ * answers in. Read-only; the save stays the owner's own door.
  *
  * Every chat is asked for with the viewer's own right before it counts, is searched, is named or stands in a path. What
  * may not be shown answers like what does not exist. Null means: answer as before, there is nothing to say from here.
  */
 import type {GraphOwnerChange} from '../core/ConversationGraphOwnerIntent.js';
 import {type ConversationRef,type NodeRef} from '../core/conversationGraph.js';
-import type {GraphViewer,ReadResult} from '../core/conversationGraphRead.js';
+import {ConversationGraphReadModel,type GraphViewer,type ReadResult,type TreeProject} from '../core/conversationGraphRead.js';
+import {ownerTreeProjectMembership} from '../core/ownerTreeProjectMembership.js';
 import {cosConversationRef} from '../core/workFrontDoorsGraph.js';
 import {cosConversationKey} from './ConversationGroupProjectDrafts.js';
 
@@ -19,6 +21,10 @@ export interface ChatMovePlacesDeps {
  /** Every chat the owner's list shows on this machine; null when it could not be read. */
  chats():Array<{key:string;title:string|null;lastActivity:string|null}>|null;
  telegramChatId():string;
+ /** The shared graph rests on this machine: this list is the whole answer then, and nothing is missing from it. */
+ rests?():boolean;
+ /** This machine holds a record of the shared graph that is not open yet: groups the owner made may be missing here. */
+ holdsRecord?():boolean;
 }
 type Move=Extract<GraphOwnerChange,{kind:'set-primary-placement'}>;
 type Answer={status:number;body:Record<string,unknown>};
@@ -26,6 +32,15 @@ interface Shown {key:string;ref:ConversationRef;title:string;at:string|null;list
 const PAGE=50;
 
 export class ChatMovePlaces {
+ /** What the answer being built may show. Set by `whole` for one synchronous read. */
+ private reading:{chats:Shown[];parents:Map<string,string|null>;projects:Set<string>;root:string|null}={chats:[],parents:new Map(),projects:new Set(),root:null};
+ /** The graph's own read model over this list, so shapes, limits and pages are the ones the pages and apps know. */
+ private readonly model=new ConversationGraphReadModel({
+  readiness:()=>({ready:true}),certifiedEvents:()=>[],verify:()=>true,effortTitle:()=>null,now:()=>new Date(),
+  replication:()=>({replicaLag:false,eventGap:false,evidenceMissing:false}),
+  conversations:()=>this.reading.chats.map(chat=>({ref:chat.ref,conversationId:chat.ref.platform==='telegram'?chat.ref.topicId:chat.key.slice(chat.key.indexOf(':')+1),title:chat.title,lastActivity:chat.at})),
+  treeProjectMembership:(refs,registryProjects)=>ownerTreeProjectMembership(refs,{version:'',complete:true,parents:this.reading.parents,confirmedProjects:this.reading.projects},registryProjects),
+ },{rootConversation:()=>this.reading.root===null?null:this.refOf(this.reading.root)});
  constructor(private readonly deps:ChatMovePlacesDeps){}
 
  /** A chat by its key ("telegram:21"), for a page that knows only that. */
@@ -57,7 +72,9 @@ export class ChatMovePlaces {
    primaryPath:path,visibleChildCount:[...shown.keys()].filter(key=>tree.parents.get(key)===chat.key).length,digestVersion:null,sourceFreshness:chat.at};
  }
  private envelope(viewer:GraphViewer){
-  return{basis:'chief-of-staff-tree',revision:'chief-of-staff-tree',asOf:new Date().toISOString(),partial:true,partialReasons:[{reason:'graph-pending'}],replicationState:'pending',
+  const whole=this.deps.rests?.()===true;
+  return{basis:'chief-of-staff-tree',revision:'chief-of-staff-tree',asOf:new Date().toISOString(),partial:!whole,partialReasons:whole?[]:[{reason:'graph-pending'}],replicationState:whole?'current':'pending',
+   ...(!whole&&this.deps.holdsRecord?.()===true?{ownGroupsLoading:true}:{}),
    capabilities:{ownerCorrections:viewer.hasFullCorrectionScope?.()===true,ownerErasure:false}};
  }
  private page(chats:Shown[],cursor:string|null):{rows:Shown[];nextCursor:string|null}|null{
@@ -72,6 +89,29 @@ export class ChatMovePlaces {
  private notFound():ReadResult{return{status:404,body:{code:'not-found'}};}
  private stale():ReadResult{return{status:409,body:{code:'cursor-stale',reason:'cursor-invalid'}};}
 
+ /** One answer of the read model over what this viewer may see. A chat under one that may not be shown stands alone. */
+ private whole(viewer:GraphViewer,listedOnly:boolean,projects:readonly TreeProject[],ask:(state:{tree:ChatMoveTree;shown:Map<string,Shown>})=>ReadResult):ReadResult|null{
+  const state=this.read(viewer);if(!state||state==='off')return null;
+  const {tree,shown}=state,above=(key:string)=>{const parent=tree.parents.get(key)??null;return parent!==null&&shown.has(parent)?parent:null;};
+  this.reading={chats:[...shown.values()].filter(chat=>chat.listed||!listedOnly),parents:new Map([...shown.keys()].map(key=>[key,above(key)])),
+   projects:new Set(projects.filter(project=>project.source!=='registry').map(project=>project.conversationKey)),root:tree.root};
+  const answer=ask(state);
+  return answer.status===200?{status:200,body:{...answer.body,...this.envelope(viewer)}}:answer;
+ }
+ /** The list: every chat with the projects above it, or only the groups that stand on their own. */
+ roots(viewer:GraphViewer,q:{view:'overview'|'all';q:string|null;cursor:string|null}):ReadResult|null{
+  return this.whole(viewer,true,[],({tree,shown})=>{
+   const answer=this.model.roots(viewer,q);if(answer.status!==200)return answer;
+   const items=(answer.body.items as Array<{ref:NodeRef}>).map(item=>{
+    const chat=shown.get(cosConversationKey(item.ref as ConversationRef,this.deps.telegramChatId())??'');return chat?{...item,...this.item(chat,tree,shown)}:item;});
+   return{status:200,body:{...answer.body,items}};
+  });
+ }
+ /** The whole tree: the projects with their chats, and the chats in none. `projects` null: they could not be read. */
+ tree(viewer:GraphViewer,q:{cursor:string|null;projects:TreeProject[]|null}):ReadResult|null{
+  const known=q.projects??[];
+  return this.whole(viewer,false,known,({shown})=>this.model.tree(viewer,{cursor:q.cursor,projects:q.projects&&known.filter(project=>shown.has(project.conversationKey))}));
+ }
  /** One chat: its title, the projects above it, the chats in it, and whether it can be moved. */
  node(viewer:GraphViewer,ref:NodeRef,cursor:string|null):ReadResult|null{
   const state=this.read(viewer);if(!state||state==='off')return null;
