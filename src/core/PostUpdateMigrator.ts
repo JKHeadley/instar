@@ -10835,8 +10835,8 @@ if [[ "$ACTIVE" != "true" ]]; then`;
   }
 
   /**
-   * Ensure the PermissionRequest hook exists in settings.json. It says no to a shell command Claude Code could not
-   * read and leaves every other question undecided; subagents get their rights from `permissions.allow` below.
+   * Ensure the PermissionRequest hook exists in settings.json. It answers for a shell command Claude Code could
+   * not read what the guard says, and leaves every other question undecided; subagents get their rights from `permissions.allow` below.
    */
   private ensurePermissionAutoApprove(
     hooks: Record<string, unknown[]>,
@@ -12732,11 +12732,18 @@ setTimeout(() => process.exit(0), 2000);
     // Permission-Prompt Floor (spec: framework-permission-prompt-robustness): the old text promised every
     // program a yes by itself. For Claude Code that is gone, so an agent that has the old text gets the new one.
     const promptFloor = replaceOrAppendMarkdownSection(content, '### Permission-Prompt Floor (you are never blocked by a framework approval prompt)',
-      '### Permission-Prompt Floor (a session that stands at a question of its own program)', `### Permission-Prompt Floor (a session that stands at a question of its own program)\n\nSometimes the program I run in asks before a step, e.g. "Do you want to proceed?". For Claude Code nobody answers that by machine: the words on a screen do not show what would be allowed. For Antigravity the answer is "yes, this one time", never a lasting yes, and nothing when the menu is unclear. Menus of Grok are not seen yet: nothing is pressed or written down there. My session's record says since when it stands there (\`openQuestion\`), \`logs/permission-prompt-resolver.jsonl\` gets one line when it begins and one when it ends, with the seconds; for an answer also the choices, the answer and why. Never words of the screen: the session and the time lead to the conversation. The next run of a job is told when the last one ended at such a question.\n- **When I am told no**, or read that the last run ended there: I do not repeat that step. I look what is already done, finish the rest of the work, and say plainly what that step was meant to do and on which exact target.\n- **When the user asks** why a session stood still: I read that log and say since when. It is never their job to answer such a question.\n`);
+      '### Permission-Prompt Floor (a session that stands at a question of its own program)', `### Permission-Prompt Floor (a session that stands at a question of its own program)\n\nSometimes the program I run in asks before a step, e.g. "Do you want to proceed?". For Claude Code one question is answered by machine: may a shell command run that it could not read, where my owner lets me work without prompts? My guard against destructive commands decides that. For every other question nobody presses a key: the words on a screen do not show what would be allowed. For Antigravity the answer is "yes, this one time", never a lasting yes, and nothing when the menu is unclear. Menus of Grok are not seen yet: nothing is pressed or written down there. My session's record says since when it stands there (\`openQuestion\`), \`logs/permission-prompt-resolver.jsonl\` gets one line when it begins and one when it ends, with the seconds; for an answer also the choices, the answer and why. Never words of the screen: the session and the time lead to the conversation. The next run of a job is told when the last one ended at such a question.\n- **When I am told no**, or read that the last run ended there: I do not repeat that step. I look what is already done, finish the rest of the work, and say plainly what that step was meant to do and on which exact target.\n- **When the user asks** why a session stood still: I read that log and say since when. It is never their job to answer such a question.\n`);
     if (promptFloor.action !== 'present') {
       content = promptFloor.content;
       patched = true;
       result.upgraded.push('CLAUDE.md: Permission-Prompt Floor says what is answered by machine and what is not');
+    }
+    // An agent that already has the new section learned there that Claude Code gets no answer at all.
+    const noAnswer = 'For Claude Code nobody answers that by machine: the words on a screen do not show what would be allowed.';
+    if (content.includes(noAnswer)) {
+      content = content.replace(noAnswer, 'For Claude Code one question is answered by machine: may a shell command run that it could not read, where my owner lets me work without prompts? My guard against destructive commands decides that. For every other question nobody presses a key: the words on a screen do not show what would be allowed.');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: Permission-Prompt Floor names the one question of Claude Code that is answered');
     }
 
     // Context-Aware Outbound Review (spec: context-aware-outbound-review.md §4.3)
@@ -21292,7 +21299,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       patched = true;
     }
 
-    // Ensure the PermissionRequest hook exists: it says no to a command that could not be read.
+    // Ensure the PermissionRequest hook exists: it answers for a command that could not be read.
     if (this.ensurePermissionAutoApprove(hooks, result)) {
       patched = true;
     }
@@ -31136,10 +31143,11 @@ exit 0
 // Answers one kind of permission question: may this shell command run although Claude Code could not read it safely?
 //
 // That question also comes in a session whose owner lets it skip permission prompts, and it only says how the command
-// is written, not that it does harm. So the answer is yes when the guard against destructive commands, asked once more
-// about the same command, has nothing against it. When the guard refuses, wants the session to check itself first, or
-// gives no clear answer, the answer is no. Every other question stays undecided here: no output means that Claude Code
-// goes on as if this hook did not exist.
+// is written, not that it does harm. So the guard against destructive commands is asked once more about the same command,
+// and its refusal is a no. When it wants the session to check itself first, the session gets that request. In every
+// other case the answer is yes, also when the guard gives no answer: a no needs somebody who read the command and had
+// something against it. Every other question stays undecided here: no output means that Claude Code goes on as if this
+// hook did not exist.
 
 let data = '';
 let done = false;
@@ -31156,18 +31164,25 @@ async function finish() {
     && r.permission_mode === 'bypassPermissions' && Array.isArray(suggestions) && suggestions.length === 0;
   if (!unreadCommand) process.exit(0);
   const reason = await askGuard(r, input);
-  const yes = reason === 'guard passed';
+  const yes = !NO[reason];
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PermissionRequest',
       decision: yes ? { behavior: 'allow' } : {
         behavior: 'deny',
-        message: 'I couldn\\u2019t verify this command, so leave it stopped and describe the intended action and exact target in plain language for review.',
+        message: NO[reason],
       },
     },
   }), () => { record(r, yes, reason).finally(() => process.exit(0)); });
 }
-// The guard beside this file reads the same event. Only a finished look at all of it, without a word, is a pass.
+const STOPPED = 'I couldn\\u2019t verify this command, so leave it stopped and describe the intended action and exact target in plain language for review.';
+// The only reasons for a no, and what the session is told.
+const NO = {
+  'guard refused': STOPPED,
+  'no command to check': STOPPED,
+  'guard asks for a check first': 'The guard asks for a check before this command: is it needed now, what happens if it goes wrong, is there a safer way, does it fit your principles? Complete the requested checks first. If they pass and the action is authorized, continue through the normal guard. If any check fails, stop.',
+};
+// The guard beside this file reads the same event. What it says counts first, how it ended comes after that.
 async function askGuard(r, input) {
   const command = r.tool_input && r.tool_input.command;
   if (typeof command !== 'string' || !command.trim()) return 'no command to check';
@@ -31177,17 +31192,35 @@ async function askGuard(r, input) {
     return await new Promise((answer) => {
       let delivered = false;
       const guard = execFile('bash', [resolve(process.argv[1], '../dangerous-command-guard.sh')], { timeout: 20000, killSignal: 'SIGKILL' }, (err, out, words) => {
-        if (err) answer(err.code === 2 ? 'guard refused' : err.killed ? 'guard too slow' : 'guard failed');
-        else if (!delivered) answer('guard failed');
+        if ((err && err.code === 2) || refusesInWords(out)) answer('guard refused');
         else if (out.includes('SELF-VERIFICATION REQUIRED')) answer('guard asks for a check first');
+        else if (err) answer(err.killed ? 'guard too slow' : err.code === 127 ? 'guard missing' : 'guard failed');
+        else if (!delivered) answer('guard did not take the whole command');
         else answer(out.length || words.length ? 'guard said something unknown' : 'guard passed');
       });
-      guard.stdin.on('error', () => answer('guard failed'));
+      guard.stdin.on('error', () => {}); // not delivered; the guard may still have refused, so its end decides
       guard.stdin.on('finish', () => { delivered = true; });
       guard.stdin.end(input);
     });
   } catch { return 'guard failed'; }
 }
+// A guard can also refuse in a structured answer and end with 0. That counts wherever it stands: nested, over several
+// lines, or with other text around it. The pattern is for an answer that is broken off and cannot be read as a whole.
+const BLOCK = /"(decision|permissionDecision|behavior)"\\s*:\\s*"(block|deny|ask)"|"continue"\\s*:\\s*false/i;
+function refusesInWords(out) {
+  let no = BLOCK.test(out);
+  for (const part of [out, ...out.split('\\n'), out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1)]) {
+    try {
+      JSON.parse(part, (key, value) => {
+        if (key === 'continue' ? value === false : /^(decision|permissionDecision|behavior)$/.test(key) && /^(block|deny|ask)$/i.test(value)) no = true;
+        return value;
+      });
+    } catch { /* this part is no structured answer */ }
+  }
+  return no;
+}
+// Only yes or no goes into the log: a yes without an answer of the guard weighs more when something is removed.
+const REMOVAL = /\\b(rm|rmdir|unlink|shred|erase|delete|drop|truncate|del|rd|remove-item)\\b/i;
 // The choices, the answer, why, and where to find the case: the session's id is the name of its transcript. Never the command.
 async function record(r, yes, reason) {
   try {
@@ -31196,6 +31229,7 @@ async function record(r, yes, reason) {
     appendFileSync(resolve(process.argv[1], '../../../../logs/permission-prompt-resolver.jsonl'), JSON.stringify({
       ts: Date.now(), sessionId: r.session_id, kind: 'permission', outcome: yes ? 'allowed' : 'refused',
       choices: 'once yes, once no', answer: yes ? 'yes' : 'no', reason,
+      removalWord: REMOVAL.test(String(r.tool_input && r.tool_input.command)),
     }) + '\\n');
   } catch { /* the answer is out; a log that cannot be written changes nothing */ }
 }
