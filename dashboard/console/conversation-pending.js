@@ -46,15 +46,15 @@ export async function mountPending({body,syncLine,baseSync='',send,current,unloc
   if(item.cancelEligible)actions.append(el('button',{type:'button',class:'btn-quiet btn-inline',text:'Cancel change',onclick:async event=>{
    if(!active())return;event.currentTarget.disabled=true;await update(await send(`/conversation-graph/changes/${encodeURIComponent(item.operationKey)}/cancel`,{}));
   }}));
-  const intent=item.localIntent?.change;
+  const intent=item.localIntent?.change,saved=item.raw.rests===true;
   if(intent){
-   if(intent.kind==='set-effort-title')detail.textContent=`Pending name: ${intent.title}`;
-   if(intent.kind==='create-effort')detail.textContent=item.raw.rests===true?'New group · saved, but not shown as a group yet.':'New group · recorded locally, not yet in the agreed tree.';
+   if(intent.kind==='set-effort-title')detail.textContent=`${saved?'Saved':'Pending'} name: ${intent.title}`;
+   if(intent.kind==='create-effort')detail.textContent=saved?'New group · saved, but not shown as a group yet.':'New group · recorded locally, not yet in the agreed tree.';
    if(intent.kind==='set-primary-placement'||intent.kind==='set-front-door'){
     const from=intent.subject||intent.effort,to=intent.kind==='set-primary-placement'?intent.parent:intent.conversation;
     const reveal=el('button',{type:'button',class:'btn-quiet btn-inline',text:'Show intended placement',onclick:async()=>{
      reveal.disabled=true;const [source,target]=await Promise.all([names(from),names(to)]);if(!active())return;
-     detail.textContent=source&&target?`${intent.kind==='set-front-door'?'Pending front door':'Pending move'}: ${source} → ${target}.${item.raw.shownInProjects===true?'':' The agreed placement stays unchanged.'}`:'Placement details could not be checked.';
+     detail.textContent=source&&target?`${saved?'Saved':'Pending'} ${intent.kind==='set-front-door'?'front door':'move'}: ${source} → ${target}.${item.raw.shownInProjects===true||saved?'':' The agreed placement stays unchanged.'}`:'Placement details could not be checked.';
     }});actions.prepend(reveal);
    }
   }
@@ -71,7 +71,7 @@ export async function mountPending({body,syncLine,baseSync='',send,current,unloc
    if(previous&&previous!==item.operationKey){seen.delete(previous);rowRecords.delete(previous);}
    seen.add(item.operationKey);rowRecords.set(item.operationKey,next);if(item.requestId){seenRequests.add(item.requestId);byRequest.set(item.requestId,item.operationKey);}
   }
-  rests||=page.items.some(item=>item.raw.rests===true);if(rests){title.textContent='Saved changes';region.setAttribute('aria-label','Saved changes');}
+  rests||=page.items.some(item=>item.raw.rests===true);if(rests){title.textContent='Saved changes';reconcile.textContent='Refresh saved changes';more.textContent='Show more saved changes';region.setAttribute('aria-label','Saved changes');}
   const recorded=[...rows.children].some(node=>node.textContent.startsWith('Recorded here'));
   syncLine.textContent=[baseSync,seen.size&&!rests?(recorded?'Changes recorded here are waiting for sync.':'Changes are waiting for sync.'):''].filter(Boolean).join(' ');
   more.hidden=page.nextOffset===null;more.disabled=false;

@@ -45,7 +45,7 @@ async function notOpen(sharedRecordRests?:()=>boolean){
   await manager.close();lock.release();
   for(const directory of [stateDir,otherDir])SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'chat-move-places-test-cleanup'});
  };
- const surface=(options:Pick<Parameters<typeof createConversationGraphDefaultSurface>[0],'mayPresent'|'ownerPlaced'|'chatPlaces'|'registryProjects'>)=>{
+ const surface=(options:Pick<Parameters<typeof createConversationGraphDefaultSurface>[0],'mayPresent'|'ownerPlaced'|'chatPlaces'|'registryProjects'>&{placements?():ChatPlacements|null})=>{
   const app=express();app.use(express.json());
   app.use(createConversationGraphDefaultSurface({manager,stateDir,readEnabled:true,correctionsEnabled:true,
    scope:new ScopeVerifier({projectName:'instar',projectDir:stateDir}),telegramChatId:'-1001',pairing:null,
@@ -133,7 +133,7 @@ it('shows a group of chats as a group, by its own title, to one who may see two 
   expect(whole).toMatchObject({partial:false,placementComplete:true,projects:'known',sections:{groups:[{ref:group,title:'Harbour walk',kind:'effort',childrenComplete:true}],projects:[{project:{title:'Garden plan'}}],ungrouped:[{title:'Garage'}]}});
   expect(whole.sections.groups[0].project).toBeUndefined();expect(byTitle(whole.sections.groups[0].children)).toMatchObject(members);
   const page=await get(`/nodes/${whole.sections.groups[0].routeRef}`);
-  expect(page).toMatchObject({node:{ref:group,title:'Harbour walk'},path:[]});expect(page.correction).toBeUndefined();expect(byTitle(page.children.items)).toMatchObject(members);
+  expect(page).toMatchObject({node:{ref:group,title:'Harbour walk'},path:[]});expect(page.correction).toMatchObject({moveEligible:false,headerVersion:0});expect(byTitle(page.children.items)).toMatchObject(members);
   expect((await get('/nodes/telegram:21')).path).toEqual([{ref:group,title:'Harbour walk'}]);
 
   // Whoever may see only one of the two gets no group, no title and no count.
@@ -147,6 +147,166 @@ it('shows a group of chats as a group, by its own title, to one who may see two 
   expect((await owner(request(app).post('/conversation-graph/changes')).send({requestId:'owner-moves-one-member',change})).body.shownInProjects).toBe(true);
   expect((await get('/tree')).sections).toMatchObject({groups:[],projects:[{children:[{title:'Tide table'}]}]});
  }finally{await close();}
+});
+
+/** A machine where the shared graph rests, with invented chats, two projects and the project list behind the owner's page. */
+async function atRest(){
+ const made=await notOpen(()=>true),{records,placements,journal}=tree(),hidden=new Set<string>(),projects=new Set(['telegram:42','telegram:43']);
+ const keyOf=(ref:NodeRef)=>ref.kind!=='conversation'?'':ref.platform==='telegram'?`telegram:${ref.topicId}`:ref.platform==='app'?`app:${ref.conversationKey}`:'',mayPresent=(ref:NodeRef)=>!hidden.has(keyOf(ref));
+ const titles:Record<number,string>={9:'Front desk',21:'Tide table',42:'Garden',43:'Kitchen',44:'Garage',46:'Hallway'};let readable=true;
+ placements.connect({ownerChoices:async()=>new Set(),machinesWithout:()=>[],registryProjects:()=>projects,projectParents:()=>new Map(),mayShow:chat=>!hidden.has(chat)});
+ const chatPlaces=new ChatMovePlaces({telegramChatId:()=>'-1001',rests:()=>made.manager.resting,chats:()=>Object.entries(titles).map(([id,title])=>({key:`telegram:${id}`,title,lastActivity:null})),
+  tree:()=>readable?{parents:new Map([...foldTreeState(records)].map(([key,node])=>[key,node.parentConversationKey])),projects,root:'telegram:9',groups:foldChatGroups(records)}:null});
+ const common={chatPlaces,mayPresent,registryProjects:()=>[['garden','Garden','42'],['kitchen','Kitchen','43']].map(([id,title,telegramTopicId])=>({id,title,kind:'project',status:'active',telegramTopicId})),ownerPlaced:ownerPlacedInTree({placements:()=>placements,runtime:()=>null,telegramChatId:()=>'-1001',mayPresent:()=>true})};
+ // `before`: as saves went until now, into a sealed file. `app`: straight into the project list.
+ const before=made.surface(common),app=made.surface({...common,placements:()=>placements});
+ const owner=(test:request.Test)=>test.set('X-Instar-Operator-Session','fixture-owner'),topic=(topicId:number)=>({kind:'conversation' as const,platform:'telegram' as const,chatId:'-1001',topicId});
+ const get=async(route:string)=>(await owner(request(app).get(`/conversation-graph${route}`))).body,post=(route:string,body:object,to=app)=>owner(request(to).post(`/conversation-graph${route}`)).send(body);
+ const change=(subject:number,parent:NodeRef|null)=>({kind:'set-primary-placement',subject:topic(subject),parent,replacesPlacementEventIds:[]});
+ const move=(requestId:string,subject:number,parent:NodeRef|null,to=app)=>post('/changes',{requestId,change:change(subject,parent)},to);
+ const path21=async()=>(await get('/nodes/telegram:21')).path.map((step:{title:string})=>step.title);
+ const sealed=()=>{try{return fs.readdirSync(path.join(made.stateDir,'state','conversation-graph-intake','queued-owner-intents')).length;}catch{return 0;}};
+ return{...made,app,before,records,placements,journal,hidden,projects,topic,get,post,change,move,path21,sealed,unreadable:(value:boolean)=>{readable=!value;}};
+}
+
+it('writes the owner move straight into the project list while the shared record rests, and Undo brings the exact earlier place back',async()=>{
+ const f=await atRest(),{app,placements,records,topic,get,post,move,path21}=f;
+ try{
+  await placements.place('garden',[{chat:'telegram:21',parent:'telegram:42',kind:'project',basis:'content'}],false);
+  const garden=topic(42),kitchen=topic(43),earlier=structuredClone([...foldTreeState(records).values()]),written=records.length;
+  // Only the owner: an agent's own token opens none of it.
+  for(const [route,body] of [['/changes',{requestId:'agent-moves-a-chat',change:f.change(21,kitchen)}],['/undo',{requestId:'agent-takes-it-back',undoToken:'owner-moves-tides'}]] as const)
+   expect((await request(app).post(`/conversation-graph${route}`).set('Authorization','Bearer agent-token').send(body)).status).toBe(403);
+  const first=await move('owner-moves-tides',21,kitchen);
+  expect([first.status,first.body]).toMatchObject([200,{requestId:'owner-moves-tides',state:'committed',rests:true,waitingMachines:[],shownInProjects:true,undoToken:expect.any(String)}]);
+  expect([await path21(),f.sealed(),(await get('/pending')).items]).toEqual([['Kitchen'],0,[]]);
+  // Sent twice it is saved once; the same request for another place is refused.
+  expect([(await move('owner-moves-tides',21,kitchen)).body.state,records.length]).toEqual(['committed',written+1]);
+  expect((await move('owner-moves-tides',21,garden)).body).toEqual({code:'idempotency-conflict',requestState:'not-recorded'});
+  expect((await get('/changes/owner-moves-tides')).state).toBe('committed');
+  const back=await post('/undo',{requestId:'owner-takes-it-back',undoToken:first.body.undoToken});
+  expect([back.status,back.body.state,back.body.requestId,back.body.undoToken]).toEqual([200,'committed','owner-takes-it-back',undefined]);
+  expect([await path21(),[...foldTreeState(records).values()]]).toEqual([['Garden'],earlier]);
+  expect((await get('/changes/owner-moves-tides')).state).toBe('canceled');
+  // Something newer changed the place: the older move is not taken back over it.
+  const older=await move('owner-moves-again',21,kitchen);expect((await move('owner-takes-it-out',21,null)).body.state).toBe('committed');
+  const late=await post('/undo',{requestId:'owner-undoes-too-late',undoToken:older.body.undoToken});
+  expect([late.status,late.body]).toEqual([409,{code:'undo-unavailable',requestState:'not-recorded'}]);expect(await path21()).toEqual([]);
+  // Asked again at the save: a place or chat that is hidden by now, a list that cannot be read or written.
+  f.hidden.add('telegram:43');expect([(await move('place-hidden-by-now',21,kitchen)).status,(await get('/changes/place-hidden-by-now')).code]).toEqual([404,'unknown-request']);
+  f.hidden.clear();f.hidden.add('telegram:21');
+  expect([(await move('chat-hidden-by-now',21,kitchen)).status,(await get('/changes/owner-takes-it-out')).code,(await post('/undo',{requestId:'undo-of-hidden-chat',undoToken:'owner-takes-it-out'})).status]).toEqual([404,'unknown-request',409]);
+  f.hidden.clear();f.unreadable(true);expect((await move('list-not-readable',21,kitchen)).body.requestState).toBe('not-recorded');f.unreadable(false);
+  f.journal.full=true;expect((await move('list-not-writable',21,kitchen)).body).toEqual({code:'conversation-graph-unavailable',requestState:'not-recorded'});f.journal.full=false;
+  expect([(await move('list-not-writable',21,kitchen)).body.state,await path21()]).toEqual(['committed',['Kitchen']]);
+  expect([(await move('project-stays-itself',42,kitchen)).body.reason,(await post('/undo',{requestId:'malformed-undo'})).status]).toEqual(['is-project',400]);
+ }finally{await f.close();}
+});
+
+it('shows the owner a group they make at once, still empty, and takes chats into it and out of it',async()=>{
+ const f=await atRest(),{placements,topic,get,post,move,path21}=f;
+ try{
+  const make=await post('/changes',{requestId:'owner-makes-a-group',change:{kind:'create-effort',projectScope:[]}});
+  expect([make.status,make.body.state,make.body.effort?.kind,f.sealed()]).toEqual([200,'committed','effort',0]);
+  const group=make.body.effort as NodeRef,page=`/nodes/${encodeRouteRef(group)}`,groups=async()=>(await get('/tree')).sections.groups.map((row:{title:string;visibleChildCount:number})=>[row.title,row.visibleChildCount]);
+  expect((await post('/changes',{requestId:'owner-makes-a-group',change:{kind:'create-effort',projectScope:[]}})).body.effort).toEqual(group);
+  expect(await groups()).toEqual([['New group',0]]);expect((await get('/roots')).items).toMatchObject([{ref:group,title:'New group',visibleChildCount:0}]);
+  const fresh=await get(page);expect(fresh).toMatchObject({node:{title:'New group'},children:{items:[]},correction:{moveEligible:false,headerVersion:0}});
+  const name={kind:'set-effort-title',effort:group,baseVersion:fresh.correction.headerVersion,title:'Boat trip'};
+  expect((await post('/changes',{requestId:'owner-names-the-group',change:name})).body.state).toBe('committed');expect(await groups()).toEqual([['Boat trip',0]]);
+  // It is offered as a place; one chat in it is shown, and it can be taken out again.
+  expect((await get('/nodes/telegram:21/destinations')).items.map((item:{title:string;kind:string})=>[item.title,item.kind])).toEqual([['Boat trip','effort'],['Garden','conversation'],['Kitchen','conversation']]);
+  expect((await post('/preview',f.change(21,group))).body.eligible).toBe(true);
+  expect((await move('owner-fills-the-group',21,group)).body).toMatchObject({state:'committed',shownInProjects:true});
+  expect([await path21(),await groups()]).toEqual([['Boat trip'],[['Boat trip',1]]]);
+  const out=await move('owner-empties-the-group',21,null);expect([await path21(),await groups()]).toEqual([[],[['Boat trip',0]]]);
+  await post('/undo',{requestId:'back-into-the-group',undoToken:out.body.undoToken});expect(await path21()).toEqual(['Boat trip']);
+  // A project stays a project, and a group nobody made is not there.
+  expect([(await move('project-into-a-group',42,group)).body.reason,(await move('group-nobody-made',44,{kind:'effort',id:'0d5f0f2e-6b1c-4a77-9f63-2f4f6a1b7c80'})).status]).toEqual(['is-project',404]);
+  // A group made of a place holds its chats under that chat: another can join, the chat itself cannot leave.
+  const place=await placements.makeGroup({title:'Old garage',place:'telegram:44'});if(!place.ok)throw new Error(place.reason);
+  await placements.place('garage',[{chat:'telegram:47',parent:'telegram:44',kind:'helper',basis:'content'}],false);
+  const garage:NodeRef={kind:'effort',id:place.id};expect((await move('into-the-place-group',46,garage)).body.state).toBe('committed');
+  expect((await get('/tree')).sections.groups.find((row:{title:string})=>row.title==='Old garage').visibleChildCount).toBe(3);
+  expect([(await move('place-leaves-its-group',44,null)).body.reason,(await move('place-into-other-group',44,group)).body.reason]).toEqual(['holds-group','holds-group']);
+  // Is that chat a project again, the project is shown and the group waits.
+  f.projects.add('telegram:44');expect(await groups()).toEqual([['Boat trip',1]]);f.projects.delete('telegram:44');
+  // A hidden chat in the group leaves no trace; whoever may not see the place sees nothing of its group.
+  f.hidden.add('telegram:21');expect(await groups()).toEqual(expect.arrayContaining([['Boat trip',0]]));
+  f.hidden.add('telegram:44');expect(JSON.stringify([await get('/tree'),await get('/nodes/telegram:46/destinations')])).not.toMatch(/Old garage|Tide table/);
+  expect((await move('into-a-hidden-group',46,garage)).status).toBe(404);
+ }finally{await f.close();}
+});
+
+it('shows a title the agent wrote, with a chat the owner put in, only while two chats are seen or none is hidden; the owner title stands',async()=>{
+ const f=await atRest(),{placements,hidden,get,post,move}=f,elsewhere='app:5e0b7c41-9d2a-4f36-8b17-c3a4d5e6f708';
+ try{
+  // One of its chats is in no list of this machine: not to be shown here, but hidden from nobody.
+  const made=await placements.makeGroup({title:'Harbour walk',chats:['telegram:44','telegram:46',elsewhere]});if(!made.ok)throw new Error(made.reason);
+  const group:NodeRef={kind:'effort',id:made.id},page=`/nodes/${encodeRouteRef(group)}`,named=()=>placements.groups()!.map(row=>row.title);
+  const groups=async()=>(await get('/tree')).sections.groups.map((row:{title:string;visibleChildCount:number})=>[row.title,row.visibleChildCount]);
+  expect((await move('owner-adds-a-chat',21,group)).body.state).toBe('committed');expect(await groups()).toEqual([['Harbour walk',3]]);
+  await move('owner-takes-one-out',44,null);expect(await groups()).toEqual([['Harbour walk',2]]);
+  hidden.add('telegram:46');for(const route of ['/roots','/roots?view=all','/tree','/nodes/telegram:21','/nodes/telegram:44/destinations'])expect(JSON.stringify(await get(route))).not.toMatch(/Harbour|effort/);
+  expect((await request(f.app).get(`/conversation-graph${page}`).set('X-Instar-Operator-Session','fixture-owner')).status).toBe(404);hidden.clear();
+  await move('owner-takes-another-out',46,null);expect([await groups(),named()]).toEqual([[['Harbour walk',1]],['Harbour walk']]);
+  // A chat of the agent's list that stands under a project by now is not in the group; hidden, it still keeps the title back.
+  f.projects.add(elsewhere);hidden.add(elsewhere);expect([await groups(),named()]).toEqual([[],['']]);f.projects.delete(elsewhere);hidden.clear();
+  hidden.add('telegram:21');expect([await groups(),named()]).toEqual([[],['']]);hidden.clear();
+  const title={kind:'set-effort-title',effort:group,baseVersion:(await get(page)).correction.headerVersion,title:'Boat trip'};
+  expect((await post('/changes',{requestId:'owner-names-it',change:title})).body.state).toBe('committed');
+  hidden.add('telegram:21');expect([await groups(),named()]).toEqual([[['Boat trip',0]],['Boat trip']]);
+ }finally{await f.close();}
+});
+
+it('says where the chats of a group will be, removes the group for the owner only, and Undo brings it back',async()=>{
+ const f=await atRest(),{app,placements,hidden,topic,get,post,move}=f;
+ try{
+  const list=await placements.makeGroup({title:'Harbour walk',chats:['telegram:44','telegram:46']}),place=await placements.makeGroup({title:'Tides',place:'telegram:21'});if(!list.ok||!place.ok)throw new Error('no group');
+  await placements.place('tides',[{chat:'telegram:47',parent:'telegram:21',kind:'helper',basis:'content'},{chat:'telegram:48',parent:'telegram:47',kind:'helper',basis:'content'}],false);
+  const walk:NodeRef={kind:'effort',id:list.id},tides:NodeRef={kind:'effort',id:place.id},page=(ref:NodeRef)=>get(`/nodes/${encodeRouteRef(ref)}`),leaves=async(ref:NodeRef)=>(await page(ref)).correction.removal?.chats;
+  const groups=async()=>(await get('/tree')).sections.groups.map((row:{title:string;visibleChildCount:number})=>[row.title,row.visibleChildCount]).sort();
+  const remove=(requestId:string,effort:NodeRef)=>post('/changes',{requestId,change:{kind:'remove-effort',effort}});
+  // Named before the tap, from this viewer's own list; a hidden chat is not counted and not hinted at.
+  expect([await leaves(walk),await leaves(tides)]).toEqual([[{under:null,count:2}],[{under:null,count:1},{under:'Tide table',count:2}]]);
+  hidden.add('telegram:48');expect(await leaves(tides)).toEqual([{under:null,count:1},{under:'Tide table',count:1}]);hidden.clear();
+  // Only the owner; a chat, a project, a group nobody made and one that is hidden answer like nothing.
+  expect((await request(app).post('/conversation-graph/changes').set('Authorization','Bearer agent-token').send({requestId:'agent-removes-it',change:{kind:'remove-effort',effort:walk}})).status).toBe(403);
+  expect((await remove('owner-removes-a-project',topic(42))).status).toBe(400);
+  const nobody=await remove('group-nobody-made',{kind:'effort',id:'0d5f0f2e-6b1c-4a77-9f63-2f4f6a1b7c80'});hidden.add('telegram:44');
+  const unseen=await remove('group-not-seen',walk);expect([unseen.status,unseen.body]).toEqual([404,nobody.body]);hidden.clear();
+  f.projects.add('telegram:21');expect((await remove('group-that-is-a-project',tides)).status).toBe(404);f.projects.delete('telegram:21');
+  // Gone at once, saved once; its chats stay where they are.
+  const before=await groups(),written=f.records.length,gone=await remove('owner-removes-it',walk);
+  expect([gone.status,gone.body.state,gone.body.undoToken,gone.body.effort]).toEqual([200,'committed','owner-removes-it',undefined]);
+  expect([(await remove('owner-removes-it',walk)).body.state,(await get('/changes/owner-removes-it')).state,f.records.length]).toEqual(['committed','committed',written+1]);
+  expect((await remove('owner-removes-it',tides)).body.code).toBe('idempotency-conflict');
+  expect([await groups(),(await get('/nodes/telegram:44')).path]).toEqual([[['Tides',3]],[]]);
+  expect((await post('/undo',{requestId:'owner-wants-it-back',undoToken:'owner-removes-it'})).body.state).toBe('committed');
+  expect([await groups(),(await get('/changes/owner-removes-it')).state]).toEqual([before,'canceled']);
+  // Not over something newer: one of its chats stands in another group by now.
+  await remove('owner-removes-it-again',walk);expect((await placements.makeGroup({title:'Errands',chats:['telegram:44','telegram:50']})).ok).toBe(true);
+  const late=await post('/undo',{requestId:'owner-undoes-too-late',undoToken:'owner-removes-it-again'});expect([late.status,late.body.code]).toEqual([409,'undo-unavailable']);
+  expect((await move('chats-go-on-moving',46,topic(42))).body.state).toBe('committed');
+  // Where the shared record does not rest, there is no such change: nothing is saved.
+  const sealed=f.sealed(),refused=await post('/changes',{requestId:'before-the-rest',change:{kind:'remove-effort',effort:tides}},f.before);expect([refused.status,f.sealed()]).toEqual([400,sealed]);
+ }finally{await f.close();}
+});
+
+it('keeps a move that was saved as a sealed file before: it stands, can be taken back, and is not made twice',async()=>{
+ const f=await atRest(),{topic,get,post,move,path21,before,records}=f;
+ try{
+  expect((await move('sealed-before-the-change',21,topic(42),before)).body.state).toBe('recorded-local');expect(f.sealed()).toBeGreaterThan(0);
+  expect(await path21()).toEqual(['Garden']);
+  const listed=async()=>(await get('/pending')).items as Array<{requestId:string;operationKey:string;shownInProjects?:boolean}>;
+  expect(await listed()).toMatchObject([{requestId:'sealed-before-the-change',shownInProjects:true}]);
+  const written=records.length;expect([(await move('sealed-before-the-change',21,topic(42))).body.state,records.length]).toEqual(['committed',written]);
+  // A newer move replaces it; the old one is then neither listed nor in the way, and is back once the newer is undone.
+  const newer=await move('newer-than-the-sealed',21,topic(43));expect([await path21(),await listed()]).toEqual([['Kitchen'],[]]);
+  await post('/undo',{requestId:'back-to-the-sealed',undoToken:newer.body.undoToken});expect([await path21(),(await listed()).length]).toEqual([['Garden'],1]);
+  const cancel=await post(`/changes/${encodeURIComponent((await listed())[0].operationKey)}/cancel`,{});
+  expect([cancel.body.state,await path21(),await listed()]).toEqual(['canceled-local',[],[]]);
+ }finally{await f.close();}
 });
 
 it('shows a group also where this machine lists none of its chats, and never one whose place may not be seen',()=>{
