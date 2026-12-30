@@ -71,10 +71,12 @@ describe('usage-limit ownership and current state', () => {
       expect(prompt).toContain('errors may belong to a helper');
       return 'Echo is reviewing the helper output.';
     });
+    let screen = '⏺ Agent(builder)';
     const { proxy, sendMessage } = setup({ intelligence: { evaluate },
-      captureSessionOutput: () => '⏺ Agent(builder)\n  ⎿  Usage limit reached · limit resets 8am',
+      captureSessionOutput: () => screen,
       confirmSessionUsageLimit: () => false });
     const state = inbound(proxy);
+    screen += '\n  ⎿  Usage limit reached · limit resets 8am'; // a summary counts only with output after the question
     state.tier1FiredAt = Date.now();
     await proxy.fireTier2(123, state);
     expect(evaluate).toHaveBeenCalledOnce();
