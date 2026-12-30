@@ -13,7 +13,7 @@
  */
 import crypto from 'node:crypto';
 import {
-  buildChatGroupPut, buildTreePut, buildTreeTombstone, chatGroupMembers, foldBindingState, foldChatGroups, inProject, isValidConversationKey, treeNoPersonFound, treePlacementFields, treeWinners,
+  buildChatGroupPut, buildTreePut, buildTreeTombstone, chatGroupMembers, chatGroupRecords, foldBindingState, foldChatGroups, inProject, isValidConversationKey, treeNoPersonFound, treePlacementFields, treeWinners,
   TREE_IMPORT_BASES, TREE_IMPORT_BATCH_RE, TREE_IMPORT_KINDS, TREE_MEMORY_MAX,
   type ChatGroup, type ChatGroupInput, type ChatTree, type TreeImportBasis, type TreeImportKind, type TreeNoPersonFound, type TreeWinner, type UnionEntry,
 } from './ChiefOfStaffStore.js';
@@ -145,6 +145,22 @@ export interface ChatPlacementsServer {
 }
 
 const ownerIntentId = (intentId: string): string => crypto.createHash('sha256').update(intentId).digest('hex');
+/** The same change sent twice makes the same group. */
+const ownerGroupId = (intent: string): string => `${intent.slice(0, 8)}-${intent.slice(8, 12)}-${intent.slice(12, 16)}-${intent.slice(16, 20)}-${intent.slice(20, 32)}`;
+export const NEW_GROUP_TITLE = 'New group';
+
+/** `not-allowed`: it may not stand there, or no longer may be saved. `changed`: something newer decided that chat's place. */
+export type OwnerSave = 'saved' | 'not-allowed' | 'changed' | 'not-written';
+/** A change of the owner that is in the list: a move, or a group made or named. `current`: nothing newer decided the chat's place. */
+export type OwnerSaved = { chat: string; parent: string | null; group: string | null; takenBack: boolean; current: boolean } | { chat: null; group: string; title: string };
+type Winners = ReadonlyMap<string, TreeWinner>;
+const parentOf = (w: TreeWinner | undefined): string | null => w && w.data.op !== 'delete' && typeof w.data.parentConversationKey === 'string' ? w.data.parentConversationKey : null;
+/** Would the chat then stand somewhere under itself? */
+function loops(chat: string, parent: string | null, winners: Winners): boolean {
+  const seen = new Set<string>();
+  for (let at = parent; at !== null && !seen.has(at); at = parentOf(winners.get(at))) { if (at === chat) return true; seen.add(at); }
+  return false;
+}
 
 export class ChatPlacements {
   private server: ChatPlacementsServer | null = null;
@@ -255,21 +271,69 @@ export class ChatPlacements {
    * removed the chat from its place. False when it could not be written; the change itself stays saved.
    */
   ownerMoved(chat: string, parent: string | null, intentId: string, madeAt: string): Promise<boolean> {
-    return this.serial(async () => {
-      if (!this.d.enabled() || !isValidConversationKey(chat) || chat === this.d.root()) return false;
-      const union = this.d.loadComplete(), made = Date.parse(madeAt);
-      if (!union || !(made > 0)) return false;
-      const ownerIntent = ownerIntentId(intentId);
-      if (union.some((e) => e.data.recordType === 'tree' && e.data.recordKey === chat && treePlacementFields(e.data).ownerIntent === ownerIntent)) return true;
-      const winners = treeWinners(union), seen = new Set<string>();
-      for (let at = parent; at !== null && !seen.has(at);) {
-        if (at === chat) return false;
-        seen.add(at);
-        const above = winners.get(at)?.data;
-        at = above && above.op !== 'delete' && typeof above.parentConversationKey === 'string' ? above.parentConversationKey : null;
-      }
-      return this.write(chat, buildTreePut(chat, parent, undefined, { ownerIntent, decidedAt: made })) && await this.saved();
+    const made = Date.parse(madeAt);
+    return this.serial(async () => made > 0 && await this.putOwnerPlace(chat, { parent, group: null }, intentId, made, () => true) === 'saved');
+  }
+  private async putOwnerPlace(chat: string, to: { parent: string | null; group: string | null }, intentId: string, made: number | null, may: () => boolean): Promise<OwnerSave> {
+    if (!this.d.enabled() || !isValidConversationKey(chat) || chat === this.d.root()) return 'not-allowed';
+    const union = this.d.loadComplete();
+    if (!union) return 'not-written';
+    const ownerIntent = ownerIntentId(intentId);
+    if (union.some((e) => e.data.recordType === 'tree' && e.data.recordKey === chat && treePlacementFields(e.data).ownerIntent === ownerIntent)) return 'saved';
+    const winners = treeWinners(union), group = to.group === null ? null : chatGroupRecords(union).get(to.group), held = winners.get(chat);
+    if (group === undefined) return 'not-allowed';
+    const parent = group && 'place' in group ? group.place : to.parent;
+    if (loops(chat, parent, winners) || !may()) return 'not-allowed';
+    // Made now, it is newer than all they see, also than a move saved by a machine whose clock is ahead.
+    const decidedAt = made ?? Math.max(this.d.now(), held?.decided ? held.at + 1 : 0);
+    return this.write(chat, buildTreePut(chat, parent, undefined, { ownerIntent, decidedAt, ...(to.group === null ? {} : { inGroup: to.group }) })) && await this.saved() ? 'saved' : 'not-written';
+  }
+
+  /*
+   * The owner's own Move, Undo and New group, written straight into this list. As with ownerMoved, any machine takes
+   * them, leading or not: each writes its own part of the list, and the others fetch it. `may` is asked again right
+   * before the write.
+   */
+  ownerPlaces(chat: string, to: { parent: string | null; group: string | null }, intentId: string, may: () => boolean): Promise<OwnerSave> {
+    return this.serial(() => this.putOwnerPlace(chat, to, intentId, null, may));
+  }
+  /** The place before that move stands again exactly as it was. Not once something newer decided the chat's place. */
+  ownerUndoes(intentId: string, may: () => boolean): Promise<OwnerSave> {
+    return this.serial(async (): Promise<OwnerSave> => {
+      const union = this.d.loadComplete(), saved = this.ownerSaved(intentId, union);
+      if (!union || saved === null) return 'not-written';
+      if (!saved || saved.chat === null) return 'changed';
+      if (saved.takenBack) return 'saved';
+      const { chat } = saved, withdraws = ownerIntentId(intentId);
+      const before = treeWinners(union.filter((e) => treePlacementFields(e.data).ownerIntent !== withdraws));
+      if (!saved.current || loops(chat, parentOf(before.get(chat)), before)) return 'changed';
+      if (!may()) return 'not-allowed';
+      return this.write(chat, buildTreeTombstone(chat, new Date(this.d.now()).toISOString(), { withdraws })) && await this.saved() ? 'saved' : 'not-written';
     });
+  }
+  /** A new group, still empty, or (`id`) another title for one that stands. */
+  ownerGroup(id: string | null, title: string, intentId: string, may: () => boolean): Promise<OwnerSave> {
+    return this.serial(async (): Promise<OwnerSave> => {
+      if (!this.d.enabled()) return 'not-allowed';
+      const union = this.d.loadComplete();
+      if (!union) return 'not-written';
+      const ownerIntent = ownerIntentId(intentId);
+      if (union.some((e) => e.data.recordType === 'chat-group' && treePlacementFields(e.data).ownerIntent === ownerIntent)) return 'saved';
+      const held = id === null ? { chats: [] } : chatGroupRecords(union).get(id), key = id ?? ownerGroupId(ownerIntent);
+      if (!held || !may()) return 'not-allowed';
+      const group = 'place' in held ? { title, place: held.place } : { title, chats: held.chats };
+      return this.write(`chat-group:${key}`, buildChatGroupPut(key, group, ownerIntent)) && await this.saved() ? 'saved' : 'not-written';
+    });
+  }
+  /** What the list holds of the owner's change with this id: undefined when nothing, null when it could not be read. */
+  ownerSaved(intentId: string, union = this.d.loadComplete()): OwnerSaved | undefined | null {
+    if (!union) return null;
+    const intent = ownerIntentId(intentId), held = union.find((e) => treePlacementFields(e.data).ownerIntent === intent)?.data;
+    if (held?.recordType === 'chat-group') return { chat: null, group: String(held.recordKey).slice('chat-group:'.length), title: String(held.groupTitle) };
+    if (held?.recordType !== 'tree' || !isValidConversationKey(held.recordKey)) return undefined;
+    const chat = held.recordKey as string, winner = treeWinners(union).get(chat);
+    return { chat, parent: typeof held.parentConversationKey === 'string' ? held.parentConversationKey : null, group: treePlacementFields(held).inGroup ?? null,
+      takenBack: union.some((e) => e.data.recordKey === chat && treePlacementFields(e.data).withdraws === intent), current: !!winner && treePlacementFields(winner.data).ownerIntent === intent };
   }
 
   /** The owner took a change back, or it was refused: it counts as never made, and what stood before stands again. False when the tree still shows it. */
@@ -311,24 +375,26 @@ export class ChatPlacements {
     });
   }
 
-  /** Take a group back. Its chats stay where they are. */
+  /** Take a group back. Its chats stay where they are. One the owner made, named or put a chat into stays: its chats are then the reason. */
   removeGroup(id: string): Promise<GroupResult> {
     return this.serial(async (): Promise<GroupResult> => {
       if (!this.d.enabled()) return { ok: false, reason: 'chief-of-staff-off' };
       if (!this.d.holdsLease()) return { ok: false, reason: 'not-this-machine' };
       const groups = this.groups();
       if (!groups) return { ok: false, reason: 'history-unreadable' };
-      if (!groups.some((g) => g.id === id)) return { ok: false, reason: 'no-such-group' };
+      const group = groups.find((g) => g.id === id);
+      if (!group) return { ok: false, reason: 'no-such-group' };
+      if (group.owner) return { ok: false, reason: 'chats-refused', chats: (group.chats ?? []).map((chat) => ({ chat, reason: 'owner-decided' as const })) };
       return this.write(`chat-group:${id}`, buildChatGroupPut(id, null)) && await this.saved() ? { ok: true, id } : { ok: false, reason: 'not-written' };
     });
   }
 
-  /** The groups that stand; null when the history could not be read. A chat that may not be shown is not named, nor is a group whose place it is or that has fewer than two others. */
+  /** The groups that stand; null when the history could not be read. A chat that may not be shown is not named, nor is a group whose place it is or, unless its title is the owner's, that has fewer than two others. */
   groups(): ChatGroup[] | null {
     const union = this.d.loadComplete(), shown = this.shown();
     return union && shown && foldChatGroups(union).map((g) => {
       const chats = g.chats && g.chats.filter(shown), place = g.place !== null && shown(g.place) ? g.place : null;
-      return { id: g.id, title: place !== null || (chats && (chats.length === g.chats!.length || chats.length > 1)) ? g.title : '', chats, place };
+      return { id: g.id, title: place !== null || (chats && (g.ownTitle || chats.length === g.chats!.length || chats.length > 1)) ? g.title : '', chats, place, ...(g.owner ? { owner: g.owner } : {}) };
     });
   }
 

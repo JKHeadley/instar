@@ -141,6 +141,7 @@ export class ReplicatedPeerStreamReader {
   private readonly logger?: (msg: string) => void;
   private witnessIndexTrusted = false;
   private readonly foldCache = new Map<string, { signature: string; fold: Map<string, Map<string, OriginRecord>> }>();
+  private readonly historyCache = new Map<string, { signature: string; records: OriginRecord[] }>();
   private readonly witnessIndex = new Map<string, WitnessIndexEntry>();
   private loggedWitnessParityMismatch = false;
   private witnessGeneration = 0;
@@ -193,6 +194,32 @@ export class ReplicatedPeerStreamReader {
     const out = new Map<string, OriginRecord[]>();
     for (const [recordKey, byOrigin] of this.materialize(store, true)) out.set(recordKey, structuredClone([...byOrigin.values()]));
     return out;
+  }
+
+  /**
+   * EVERY record the other machines wrote of these record types, oldest writes too: for a fold in which a later record
+   * takes an earlier one back, so that the newest alone tells the wrong story. Cached by file stamp like the fold.
+   */
+  loadPeerHistory(store: string, recordTypes: readonly string[]): OriginRecord[] {
+    const reg = this.registry.getByStore(store);
+    if (!reg) return [];
+    const kind = reg.kind as JournalKind, files = this.peerStreamFiles(kind);
+    const cacheKey = JSON.stringify([store, recordTypes]), stamp = this.streamStamp(files), cached = this.historyCache.get(cacheKey);
+    if (stamp && cached?.signature === stamp.signature) return structuredClone(cached.records);
+    this.historyCache.delete(cacheKey);
+    const records: OriginRecord[] = [];
+    let readFailed = false;
+    for (const file of files) {
+      const entries = this.readKindEntries([file]);
+      if (entries.length === 0) readFailed = true;
+      for (const { kind: written, data } of entries) {
+        if (written !== kind || !data || typeof data !== 'object') continue;
+        const result = validateReplicatedEnvelope(data as Record<string, unknown>, reg.schema, NOOP_COUNTERS);
+        if (result.ok && recordTypes.includes(String(result.storeFields.recordType))) records.push({ origin: result.envelope.origin, envelope: result.envelope, data: result.storeFields });
+      }
+    }
+    if (stamp && !readFailed && stamp.bytes <= FOLD_CACHE_MAX_BYTES) this.historyCache.set(cacheKey, { signature: stamp.signature, records });
+    return structuredClone(records);
   }
 
   /** Every recordKey the store currently holds across ALL origins (for readAll). */

@@ -28,6 +28,7 @@
 
 import type { StoreFieldSchema, StoreValidateContext, ReplicatedOp } from './ReplicatedRecordEnvelope.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
+import type { ReplicatedPeerStreamReader } from './ReplicatedPeerStreamReader.js';
 import crypto from 'node:crypto';
 import { compareHlc } from './TopicPinReplicatedStore.js';
 import { decodeOwnerNeedsAskIdentity, decodeOwnerNeedsWithdrawal, ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
@@ -213,7 +214,7 @@ const KNOWN_FIELDS = [
   // build may hold madeByAgent, lastMessage and goneInTelegram; nothing reads them any more.
   'importBatch', 'importKind', 'importBasis', 'madeByAgent', 'lastMessage', 'goneInTelegram', 'noPersonFound', 'undoneParents', 'ownerIntent', 'decidedAt', 'withdraws',
   // Chat groups (foldChatGroups).
-  'groupTitle', 'groupChats', 'groupPlace', 'groupRemoved',
+  'groupTitle', 'groupChats', 'groupPlace', 'groupRemoved', 'inGroup',
 ] as const;
 
 /** A lifecycle event name a later build may add: one or more lower-case words joined by '-'. */
@@ -311,6 +312,8 @@ export interface TreePlacementFields {
   /** The owner's own change this record holds, and when he made it (epoch ms): it may be written later than that. */
   ownerIntent?: string;
   decidedAt?: number;
+  /** The owner put the chat into the group with this id. A build that does not know the field reads: in no place. */
+  inGroup?: string;
   /** This record takes back the owner's change with that id and says nothing else about the chat. */
   withdraws?: string;
 }
@@ -335,6 +338,7 @@ export function treePlacementFields(raw: Readonly<Record<string, unknown>>): Tre
   if (Array.isArray(raw.undoneParents)) out.undoneParents = raw.undoneParents.filter((v) => v === null || isValidConversationKey(v)).slice(-TREE_MEMORY_MAX);
   if (typeof raw.ownerIntent === 'string' && SHA256_HEX_RE.test(raw.ownerIntent)) out.ownerIntent = raw.ownerIntent;
   if (typeof raw.decidedAt === 'number' && Number.isSafeInteger(raw.decidedAt) && raw.decidedAt > 0) out.decidedAt = raw.decidedAt;
+  if (typeof raw.inGroup === 'string' && CHAT_GROUP_ID_RE.test(raw.inGroup)) out.inGroup = raw.inGroup;
   if (typeof raw.withdraws === 'string' && SHA256_HEX_RE.test(raw.withdraws)) out.withdraws = raw.withdraws;
   return out;
 }
@@ -342,24 +346,27 @@ export function treePlacementFields(raw: Readonly<Record<string, unknown>>): Tre
 /**
  * A group: conversations that belong together and are no project. It names them in one of two forms: `chats`, a list; or
  * `place`, one chat, which then stands for itself and everything under it in the tree at the time of reading.
+ * `owner`: the owner made it, named it or put a chat into it; the agent then leaves it alone.
+ * `ownTitle`: its title is the owner's, so it stands with one chat or none. An agent's title may tell of a chat that is
+ * hidden from the reader: with fewer than two chats to show, it stands only for one from whom none of its chats is hidden.
  */
-export interface ChatGroup { id: string; title: string; chats: readonly string[] | null; place: string | null }
+export interface ChatGroup { id: string; title: string; chats: readonly string[] | null; place: string | null; owner?: true; ownTitle?: true }
 export type ChatGroupInput = { title: string; chats: readonly string[] } | { title: string; place: string };
 export const CHAT_GROUP_CHATS_MAX = 50;
 const CHAT_GROUP_PREFIX = 'chat-group:';
 const CHAT_GROUP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** A strict read of a group's own fields; null when they are not exactly one of the two forms. */
-export function parseChatGroup(title: unknown, chats: unknown, place: unknown): ChatGroupInput | null {
-  if (!isShortText(title, 120) || !title.trim()) return null;
+/** A strict read of a group's own fields; null when they are not exactly one of the two forms. The owner's may be empty and have a longer title. */
+export function parseChatGroup(title: unknown, chats: unknown, place: unknown, owner = false): ChatGroupInput | null {
+  if (!isShortText(title, owner ? 200 : 120) || !title.trim()) return null;
   if (chats === undefined) return isValidConversationKey(place) ? { title: title.trim(), place: place as string } : null;
-  if (place !== undefined || !Array.isArray(chats) || chats.length < 2 || chats.length > CHAT_GROUP_CHATS_MAX) return null;
+  if (place !== undefined || !Array.isArray(chats) || chats.length < (owner ? 0 : 2) || chats.length > CHAT_GROUP_CHATS_MAX) return null;
   return chats.every(isValidConversationKey) && new Set(chats).size === chats.length ? { title: title.trim(), chats: chats as string[] } : null;
 }
 function chatGroupFields(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
   if (raw.groupRemoved === true) return { groupRemoved: true };
-  const group = parseChatGroup(raw.groupTitle, raw.groupChats, raw.groupPlace);
-  return group ? { groupTitle: group.title, ...('chats' in group ? { groupChats: group.chats } : { groupPlace: group.place }) } : {};
+  const { ownerIntent } = treePlacementFields(raw), group = parseChatGroup(raw.groupTitle, raw.groupChats, raw.groupPlace, !!ownerIntent);
+  return group ? { groupTitle: group.title, ...('chats' in group ? { groupChats: group.chats } : { groupPlace: group.place }), ...(ownerIntent ? { ownerIntent } : {}) } : {};
 }
 
 export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
@@ -666,11 +673,11 @@ export function buildTreePut(conversationKey: string, parentConversationKey: str
   };
 }
 
-/** Null takes the group back. That is a record like any other: a delete in this namespace is refused by older builds. */
-export function buildChatGroupPut(id: string, group: ChatGroupInput | null): Build {
+/** Null takes the group back. That is a record like any other: a delete in this namespace is refused by older builds. `ownerIntent`: the owner's own change this record holds. */
+export function buildChatGroupPut(id: string, group: ChatGroupInput | null, ownerIntent?: string): Build {
   return (hlc, origin, observed) => CHAT_GROUP_ID_RE.test(id)
     ? envelope(CHAT_GROUP_PREFIX + id, hlc, origin, observed, 'put', { recordType: 'chat-group',
-      ...(group ? chatGroupFields({ groupTitle: group.title, ...('chats' in group ? { groupChats: group.chats } : { groupPlace: group.place }) }) : { groupRemoved: true }) })
+      ...(group ? chatGroupFields({ groupTitle: group.title, ...('chats' in group ? { groupChats: group.chats } : { groupPlace: group.place }), ...(ownerIntent ? { ownerIntent } : {}) }) : { groupRemoved: true }) })
     : null;
 }
 
@@ -1051,6 +1058,15 @@ export function buildLastTick(machine: string, tickAt: string): Build {
 
 export interface UnionEntry { data: Record<string, unknown>; origin: string }
 
+/** In these a later record can take an earlier one back, so the newest per machine is not enough. */
+const HISTORY_TYPES = ['tree', 'chat-group'] as const;
+/** What the streams hold beside this machine's own complete read: the newest record per machine and key, and every tree and group record. */
+export function peerUnionEntries(streams: Pick<ReplicatedPeerStreamReader, 'loadAllOriginRecords' | 'loadPeerHistory'>): UnionEntry[] {
+  const newest = [...streams.loadAllOriginRecords(CHIEF_OF_STAFF_STORE_KEY).values()].flat().filter((r) => !(HISTORY_TYPES as readonly unknown[]).includes(r.data.recordType));
+  return [...newest, ...streams.loadPeerHistory(CHIEF_OF_STAFF_STORE_KEY, HISTORY_TYPES)]
+    .map(({ data, envelope: { recordKey, hlc, op }, origin }) => ({ data: { ...data, recordKey, hlc, op, origin }, origin }));
+}
+
 function hlcOf(d: Record<string, unknown>): HlcTimestamp | null {
   return isHlc(d.hlc) ? (d.hlc as HlcTimestamp) : null;
 }
@@ -1193,12 +1209,31 @@ export function foldTreeState(entries: UnionEntry[]): Map<string, TreeNode> {
   return out;
 }
 
-/** The groups that stand, by id. A chat whose place the owner decided, or that they took out of one, is in no listed group. */
+/** Each group as it was last written, by id. What the owner wrote wins over the agent's, whatever their times. */
+export function chatGroupRecords(entries: readonly UnionEntry[], winners = treeWinners(entries)): Map<string, ChatGroupInput & { owner: boolean }> {
+  // An agent that has not seen it yet may take back a group the owner put a chat into: that does not count while the chat stands there.
+  const holds = new Set([...winners.values()].flatMap(({ data }) => (data.op !== 'delete' ? [`${CHAT_GROUP_PREFIX}${treePlacementFields(data).inGroup}`] : [])));
+  const latest = (owner: boolean) => latestPerKey(entries.filter(({ data }) => data.recordType === 'chat-group' && !!treePlacementFields(data).ownerIntent === owner
+    && (owner || data.groupRemoved !== true || !holds.has(String(data.recordKey)))));
+  const out = new Map<string, ChatGroupInput & { owner: boolean }>();
+  for (const [key, { data }] of new Map([...latest(false), ...latest(true)])) {
+    const owner = !!treePlacementFields(data).ownerIntent, group = parseChatGroup(data.groupTitle, data.groupChats, data.groupPlace, owner);
+    if (group) out.set(key.slice(CHAT_GROUP_PREFIX.length), { ...group, owner });
+  }
+  return out;
+}
+
+/** The groups that stand, by id. A chat whose place the owner decided is in the group they put it into, and in no other. */
 export function foldChatGroups(entries: UnionEntry[]): ChatGroup[] {
-  const winners = treeWinners(entries), out: ChatGroup[] = [];
-  for (const [key, { data }] of latestPerKey(entries)) {
-    const group = data.recordType === 'chat-group' ? parseChatGroup(data.groupTitle, data.groupChats, data.groupPlace) : null;
-    if (group) out.push({ id: key.slice(CHAT_GROUP_PREFIX.length), title: group.title, chats: 'chats' in group ? group.chats.filter((chat) => !winners.get(chat)?.decided) : null, place: 'place' in group ? group.place : null });
+  const winners = treeWinners(entries), put = new Map<string, string[]>(), out: ChatGroup[] = [];
+  for (const [chat, { data }] of winners) {
+    const { inGroup } = treePlacementFields(data);
+    if (inGroup && data.op !== 'delete') put.set(inGroup, [...(put.get(inGroup) ?? []), chat]);
+  }
+  for (const [id, group] of chatGroupRecords(entries, winners)) {
+    const own = put.get(id) ?? [];
+    out.push({ id, title: group.title, chats: 'chats' in group ? [...group.chats.filter((chat) => !winners.get(chat)?.decided), ...own] : null, place: 'place' in group ? group.place : null,
+      ...(group.owner || own.length ? { owner: true as const } : {}), ...(group.owner ? { ownTitle: true as const } : {}) });
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : 1));
 }

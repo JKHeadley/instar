@@ -84,7 +84,7 @@ export function effortActionControls({ canCorrect, node = null, correction = nul
       const absenceCertified=directPost&&result.status>=400&&data.requestState==='not-recorded'&&(data.requestId===frozen?.body.requestId||(directPost&&data.requestId===undefined));
       setKids(actions);
       if (data.state === 'committed') { await committed(data); return; }
-      if (['canceled','canceled-local','refused-local','erased'].includes(data.state)) { wipeDraft();forget(scope,frozen?.body.requestId); frozen = null; setKids(content); status.textContent = data.state === 'erased' ? 'Content removed. The change’s record remains.' : data.state==='refused-local'?'Change refused. Refresh before choosing again.':'Canceled. The agreed group stays as it was.'; showDone(); return; }
+      if (['canceled','canceled-local','refused-local','erased'].includes(data.state)) { wipeDraft();forget(scope,frozen?.body.requestId); frozen = null; setKids(content); status.textContent = data.state === 'erased' ? 'Content removed. The change’s record remains.' : data.state==='refused-local'?'Change refused. Refresh before choosing again.':data.rests===true?'Canceled.':'Canceled. The agreed group stays as it was.'; showDone(); return; }
       if (absenceCertified && !frozen.witnessed && !frozen.recorded) { forget(scope,frozen?.body.requestId); frozen = null; status.textContent = 'This change was not accepted. Refresh before choosing again.'; showDone('Refresh'); return; }
       status.textContent = writeStatusWords(data,frozen);
       actions.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Check status', onclick: () => check() }));
