@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-a-message-that-only-corrects-an-earlier-one-goes-back-first",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T11:59:07.307Z",
+  "artifactPath": "upgrades/side-effects/group-a-message-that-only-corrects-an-earlier-one-goes-back-first.md",
+  "artifactSha256": "7ffc053307963bc0a3041ed98b6596fea6a86dd4f53c579d02fea665535f7616",
+  "coveredFiles": [
+    "src/core/MessagingToneGate.ts",
+    "src/server/routes.ts",
+    "tests/e2e/history-scope-advisory-alive.test.ts",
+    "tests/integration/mobile-native-conversations.test.ts",
+    "tests/integration/telegram-reply-history-scope.test.ts",
+    "tests/unit/history-scope-advisory.test.ts",
+    "tests/unit/messaging-tone-gate-b21.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It adds one hint to an existing check. The hint can be overridden, no message is lost, and no call, setting or stored record is added.",
+  "eli16Path": "upgrades/side-effects/a-message-that-only-corrects-an-earlier-one-goes-back-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-message-that-only-corrects-an-earlier-one-goes-back-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6600de51a1c697f362cf387be43165323583253f534ddcc660c54444d7d4d049",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T11:59:07.674Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

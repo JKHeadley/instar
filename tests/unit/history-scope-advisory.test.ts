@@ -43,3 +43,46 @@ describe('historical evidence scope advisory', () => {
     expect(result.invalidRule).not.toBe(true);
   });
 });
+
+describe('a message that only corrects an earlier one', () => {
+  const corrects = 'B29_CORRECTS_EARLIER';
+  it('is a nudge judged by meaning, with either migration setting', () => {
+    expect(VALID_RULES.has(corrects)).toBe(true);
+    expect(RULE_CLASSES[corrects]).toBe('behavioral-judgment');
+    expect(resolveRuleDisposition(corrects, false)).toBe('advisory');
+    expect(resolveRuleDisposition(corrects, true)).toBe('advisory');
+  });
+
+  /** The scripted model names the correction whenever it is asked about it, and otherwise the leaked setting. */
+  function asked(o: { strong?: boolean; answers?: Record<string, string> } = {}) {
+    const calls: Array<{ model: unknown; asks: boolean; promptId?: string }> = [];
+    const gate = new MessagingToneGate({ singleSubscription: true, evaluate: async (prompt, opts) => {
+      const asks = prompt.includes(corrects);
+      calls.push({ model: opts?.model, asks, promptId: opts?.provenance?.promptId });
+      const scripted = o.answers?.[String(opts?.model)];
+      return scripted ?? JSON.stringify({ pass: false, rule: asks ? corrects : 'B6_ENV_VAR', issue: 'x', suggestion: 'y' });
+    } } as IntelligenceProvider, { strongCheck: { enabled: o.strong !== false } });
+    return { calls, gate };
+  }
+  const correction = 'Correction: I said the bakery opens at eight, it is nine.';
+
+  it('comes back as a hint when the stronger model names it, in its one call', async () => {
+    const a = asked();
+    expect(await a.gate.review(correction, { channel: 'telegram', askCorrections: true })).toMatchObject({ pass: false, rule: corrects, advisory: true });
+    expect(a.calls).toMatchObject([{ model: 'balanced', asks: true }]);
+    await a.gate.review('The kitchen lamp is out.', { channel: 'telegram' }); // the caller did not say that a writer can react
+    expect(a.calls[1]).toMatchObject({ model: 'balanced', asks: false });
+    expect(a.calls[0].promptId).toBe(`${a.calls[1].promptId}-b29v1`);
+  });
+
+  it('is never asked of the light model, which goes on judging every other fault of the message', async () => {
+    const text = `${correction} The oven answers to OVEN_KEY=made-up-value.`;
+    const silent = asked({ answers: { balanced: '' } }); // the stronger model gives no answer in time
+    expect(await silent.gate.review(text, { channel: 'telegram', askCorrections: true })).toMatchObject({ pass: false, rule: 'B6_ENV_VAR' });
+    expect(silent.calls.map(c => [c.model, c.asks])).toEqual([['balanced', true], ['fast', false]]);
+    const lightOnly = asked({ strong: false });
+    expect(await lightOnly.gate.review(text, { channel: 'telegram', askCorrections: true })).toMatchObject({ pass: false, rule: 'B6_ENV_VAR' });
+    expect(lightOnly.calls.map(c => [c.model, c.asks])).toEqual([['fast', false]]);
+    expect(lightOnly.calls[0].promptId).toBe(silent.calls[1].promptId);
+  });
+});
