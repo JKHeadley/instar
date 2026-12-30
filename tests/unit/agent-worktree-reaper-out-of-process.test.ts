@@ -181,6 +181,39 @@ describe('AgentWorktreeReaper with an out-of-process reclaim runner', () => {
     expect(alive).toHaveBeenCalledTimes(1);
   });
 
+  it('timers start one live pass a day, counted from the last complete one on disk: restarts neither start one nor put it off', async () => {
+    const H = 3_600_000;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      let last: number | null = Date.now() - 2 * H;
+      let completes = true;
+      const startRun = vi.fn(async () => { if (completes) last = Date.now(); return { started: true as const, runId: 'r', done: Promise.resolve() }; });
+      const readReport = vi.fn(async () => null);
+      const runner: ReclaimRunnerPort = { startRun, readReport, collectOutcomes: async () => [], busy: () => false, lastCompletePassAt: async () => last };
+      const serverRunsFor = async (ms: number): Promise<number> => {
+        const reaper = new AgentWorktreeReaper({ ...syncDepsThatMustNotRun(), reclaimRunner: runner }, { enabled: true, dryRun: false });
+        const before = startRun.mock.calls.length;
+        reaper.start();
+        await vi.advanceTimersByTimeAsync(ms);
+        reaper.stop();
+        return startRun.mock.calls.length - before;
+      };
+      for (let i = 0; i < 5; i++) expect(await serverRunsFor(3 * H)).toBe(0); // up to 17 h after the last pass
+      expect(readReport).toHaveBeenCalled(); // a skipped look still loads the last report for the guard view
+      expect(await serverRunsFor(8 * H)).toBe(1); // the day is over in these hours
+      for (let i = 0; i < 7; i++) expect(await serverRunsFor(3 * H)).toBe(0);
+      expect(await serverRunsFor(4 * H)).toBe(1);
+
+      for (const onDisk of [null, Date.now() + 1_000 * H]) { // nothing on record, or a time that cannot be
+        last = onDisk;
+        expect(await serverRunsFor(H / 4 - 1)).toBe(0); // never right at the start
+        expect(await serverRunsFor(H / 2)).toBe(1);
+      }
+      last = null; completes = false; // a pass that breaks off is made up at the next look
+      expect(await serverRunsFor(2 * H)).toBe(3);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('a run the runner refuses (unresolved ownership) starts nothing and is surfaced', async () => {
     const deps = syncDepsThatMustNotRun();
     const runner: ReclaimRunnerPort = {

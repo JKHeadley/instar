@@ -301,6 +301,21 @@ export class AgentWorktreeReclaimRunner implements ReclaimRunnerPort {
     markCleanupAlive(cleanupMarkDir(path.dirname(this.cfg.configPath)), 'work-copies', this.seams.now());
   }
 
+  /**
+   * run.json alone is not enough: a run that was killed also ends as `finished` there. The report of
+   * the SAME run must be its last one, with a readable list and no early stop (cap, time left).
+   */
+  async lastCompletePassAt(): Promise<number | null> {
+    const raw = await this.seams.readFile(this.runFile);
+    if (!raw) return null;
+    let record: ReclaimRunRecord | null;
+    try { record = JSON.parse(raw) as ReclaimRunRecord | null; } catch { return null; } // @silent-fallback-ok — an unreadable record means a pass is due
+    if (record?.state !== 'finished' || typeof record.finishedAt !== 'number') return null;
+    const report = await this.readReport();
+    const complete = report?.runId === record.runId && report.phase === 'final' && report.enumerationOk && !report.stopReason;
+    return complete ? record.finishedAt : null;
+  }
+
   async readReport(): Promise<ReclaimReportFile | null> {
     const raw = await this.seams.readFile(this.reportPath);
     if (!raw) return null;

@@ -90,6 +90,27 @@ describe('AgentWorktreeReclaimRunner', () => {
     expect(readRecord()).toMatchObject({ runId, state: 'spawned', pgid: 5555 });
   });
 
+  it('only a run that ended with its own final, complete report counts as the last complete pass', async () => {
+    const done: ReclaimRunRecord = { runId: 'r2', startedAt: clock - 9_000, deadline: clock, rowsPath: '/x', state: 'finished', finishedAt: clock - 5_000, finishReason: 'process group gone' };
+    const final = { runId: 'r2', at: clock - 5_100, phase: 'final', enumerationOk: true, worktrees: [], archiveBytes: null, removed: [], stopReason: null };
+    const report = (over: object) => fs.writeFileSync(path.join(stateDir, 'report.json'), JSON.stringify({ ...final, ...over }));
+    expect(await mk().lastCompletePassAt()).toBeNull(); // no record yet
+    writeRecord(done);
+    expect(await mk().lastCompletePassAt()).toBeNull(); // no report
+    report({});
+    expect(await mk().lastCompletePassAt()).toBe(clock - 5_000);
+    // killed before its end (older report, or its own early one), blind, or cut short at the cap
+    for (const over of [{ runId: 'r1' }, { phase: 'evaluated' }, { enumerationOk: false }, { stopReason: 'cap' }]) {
+      report(over);
+      expect(await mk().lastCompletePassAt()).toBeNull();
+    }
+    report({});
+    writeRecord({ ...done, state: 'spawned' });
+    expect(await mk().lastCompletePassAt()).toBeNull();
+    fs.writeFileSync(path.join(stateDir, 'run.json'), '{"runId":');
+    expect(await mk().lastCompletePassAt()).toBeNull();
+  });
+
   it('a failed intent write (run record or intent row) starts no run', async () => {
     failWrites = true;
     expect(await mk().startRun({ excludedPaths: [] })).toEqual({ started: false, reason: 'intent-failed' });

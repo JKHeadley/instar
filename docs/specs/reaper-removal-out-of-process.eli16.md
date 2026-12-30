@@ -11,7 +11,7 @@ Of yesterday's new copies, 11 already had their work merged and 8 had their work
 ## What changes
 
 - **Checking and removal move into their own background program,** run at low priority, like the disk cleaner already does. The agent's main server no longer does any of the slow work itself. Only one such program runs at a time. A copy is first moved into a trash folder in one instant step, then deleted, so an interruption can never leave a half-removed copy behind.
-- **The cleanup checks every hour instead of once a day.** The existing backlog of about 120 finished copies clears in about six hours instead of about six days, and a copy that becomes finished is cleaned up within about an hour.
+- **The cleanup checks every hour instead of once a day.** The existing backlog of about 120 finished copies clears in about six hours instead of about six days, and a copy that becomes finished is cleaned up within about an hour. Since the end of December 2026 it still looks every hour, but once a pass got through everything, the next one comes a day later. As long as finished copies are left over, it goes on every hour.
 - **Copies whose work was closed without merging count as finished** only when that work is still saved on GitHub, so nothing is lost.
 - **Right before removing each copy, the background program checks everything again.** If the copy changed, is in use, or isn't finished, it stays.
 
