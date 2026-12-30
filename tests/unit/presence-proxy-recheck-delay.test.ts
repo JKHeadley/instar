@@ -123,6 +123,7 @@ describe('PresenceProxy liveness recheck delay', () => {
     expect(prompts).toHaveLength(4);
     prompts.forEach((prompt, i) => {
       expect(prompt).toContain(changes[i]);
+      expect(prompt).toContain('"How did the checks go?"');
       expect(prompt).not.toContain('Old unrelated task.');
       expect(prompt).not.toContain('npm run build');
     });
@@ -248,6 +249,31 @@ describe('PresenceProxy liveness recheck delay', () => {
     }
     expect(marks).toEqual([2, 5, 10, 15, 20, 25, 30, 60, 90]);
     expect(w.watcher.getState(100)?.modelCalls).toBe(9);
+  });
+
+  it('says "nothing new" every ninety minutes after three hours, also over a restart, and new work at once', async () => {
+    vi.setSystemTime(new Date('2025-01-02T09:00:00Z'));
+    const writer = vi.fn(async () => 'working\nThe first check started.');
+    const overrides: Partial<PresenceProxyConfig> = { ownerHour: ms => new Date(ms).getUTCHours() };
+    const w = watch(writer, undefined, overrides);
+    w.begin();
+    await vi.advanceTimersByTimeAsync(210 * 60_000);
+    // No line at this look, but the look itself counts: stall triage is spaced by it.
+    const look = w.watcher.getState(100);
+    expect(look?.tier3FiredAt).toBe(Date.now());
+    expect(look?.quietSince).toBe(Date.now() - 30 * 60_000);
+    await vi.advanceTimersByTimeAsync(40 * 60_000);
+    w.watcher.stop();
+    w.watcher.start();
+    await vi.advanceTimersByTimeAsync(50 * 60_000);
+    const minutes = () => w.sent.map(m => Math.round(m.at / 60_000));
+    expect(minutes().filter(m => m >= 30)).toEqual([30, 60, 90, 120, 150, 180, 270]);
+    expect(w.sent.at(-1)?.text).toContain('Nothing new since 12:00.');
+    writer.mockResolvedValue('working\nThe report was saved.');
+    w.pane.text += '\nThe report was saved.';
+    await vi.advanceTimersByTimeAsync(150 * 60_000);
+    expect(minutes().slice(-2)).toEqual([330, 420]);
+    expect(w.sent.at(-2)?.text).toContain('The report was saved.');
   });
 
   it('preserves an explicit recheck interval past thirty minutes', async () => {
