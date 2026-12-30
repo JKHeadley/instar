@@ -153,11 +153,12 @@ describe('Decision-Quality E2E lifecycle (feature is alive)', () => {
     const record = vi.fn();
     const sentinel = new CommitmentSentinel({ stateDir,
       intelligence: { evaluate } as any,
-      commitmentTracker: { getActive: () => [], record } as any,
+      commitmentTracker: { getActive: () => [], getAll: () => [], record } as any,
       jevFirst: gateway, getJevPoint: getPoint });
+    const timestamp = new Date(Date.now() - 3 * 60 * 60_000).toISOString(); // a conversation is read when it has been quiet for two hours
     fs.writeFileSync(path.join(stateDir, 'telegram-messages.jsonl'), [
-      { messageId: 1, topicId: 8123, text: 'Please turn off auto updates.', fromUser: true, timestamp: new Date().toISOString() },
-      { messageId: 2, topicId: 8123, text: 'I will turn off auto updates.', fromUser: false, timestamp: new Date().toISOString() },
+      { messageId: 1, topicId: 8123, text: 'Please turn off auto updates.', fromUser: true, timestamp },
+      { messageId: 2, topicId: 8123, text: 'I will turn off auto updates.', fromUser: false, timestamp },
     ].map((x) => JSON.stringify(x)).join('\n') + '\n');
     expect(await sentinel.scan()).toBe(1);
     expect(vendor).not.toHaveBeenCalled();
