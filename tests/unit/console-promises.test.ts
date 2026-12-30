@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { buildPromisesPage, storyOf, backstoryOf, updateQuestionOf, nextStepOf, actionsFor, until, nextDue } from '../../dashboard/console/promises-model.js';
+import { toRow, buildPromisesPage, storyOf, backstoryOf, updateQuestionOf, nextStepOf, actionsFor, until, nextDue } from '../../dashboard/console/promises-model.js';
 import { buildPromised } from '../../dashboard/console/home-model.js';
 import { topicLink, renderPromises, takePromiseQuestion } from '../../dashboard/console/promises.js';
 import { promiseActionLinks } from '../../dashboard/console/promise-actions.js';
@@ -18,6 +18,18 @@ const c = (over: Record<string, unknown>) => ({ id: `CMT-${Math.random().toStrin
 const mesh = (rows: unknown[]) => ok({ enabled: true, scope: 'mesh', commitments: rows });
 
 describe('promises page model', () => {
+  it('shows the local deadline on both overdue rows and only on open promises with a deadline', () => {
+    const hardDeadlineAt = minsAgo(90);
+    const date = new Date(hardDeadlineAt).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const row = (over: Record<string, unknown>) => toRow(c(over), NOW).sub;
+    expect(row({ hardDeadlineAt })).toContain(`was due ${date} · outcome unverified`);
+    const waiting = row({ hardDeadlineAt, owner: 'user', blockedOn: 'user-input' });
+    expect(waiting).toContain(`was due ${date}`);
+    expect(waiting).not.toContain('outcome unverified');
+    expect(row({})).not.toContain('was due');
+    expect(row({ hardDeadlineAt, status: 'delivered' })).not.toContain(date);
+  });
+
   it('fails honestly', () => {
     expect(buildPromisesPage({ ok: false, reason: 'no answer within 8 seconds' }, NOW).ok).toBe(false);
     expect(buildPromisesPage(ok({ enabled: false, commitments: [] }), NOW).reason).toContain('switched off');
