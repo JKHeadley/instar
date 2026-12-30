@@ -362,7 +362,7 @@ export class ConversationUnreadService {
         if (atMs === null || !id) continue;
         const album = albums.get(i);
         if (!album) { rows.push({ atMs, id, sender: telegramSender(r) }); continue; }
-        if (i !== album[0]) continue;
+        if (i !== album.at(-1)) continue; // an album can cross seconds: its last photo decides what is read
         // The album stands at its greatest position, which is the one compared with a read mark.
         const members = album.map((n) => telegramRowId(history[n]!)).filter((m): m is string => !!m);
         const last = members.reduce((a, b) => (comparePositions({ atMs, id: b }, { atMs, id: a }) > 0 ? b : a));
