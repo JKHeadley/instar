@@ -51,13 +51,14 @@ describe('SubscriptionReloginStore — loginMethod column + method-scoped eviden
       'claude-code','anthropic','2026-09-01T00:00:00.000Z',1,'2026-09-01T00:00:00.000Z','2026-09-01T00:00:00.000Z')`).run();
     legacy.close();
 
-    const store = new SubscriptionReloginStore({ stateDir });
+    const now = () => Date.parse('2026-09-02T00:00:00.000Z'); // finished repairs are kept 180 days
+    const store = new SubscriptionReloginStore({ stateDir, now });
     const columns = new Set((new Database(path.join(dir, 'repairs.db'), { readonly: true }).prepare('PRAGMA table_info(repair_episodes)').all() as Array<{ name: string }>).map((r) => r.name));
     expect(columns.has('loginMethod')).toBe(true);
     expect(store.get('old-1')).toMatchObject({ state: 'succeeded', loginMethod: null });
     store.close();
     // Re-open: the guard sees the column and does not ALTER again.
-    const again = new SubscriptionReloginStore({ stateDir });
+    const again = new SubscriptionReloginStore({ stateDir, now });
     expect(again.get('old-1')?.loginMethod).toBeNull();
     again.close();
   });
