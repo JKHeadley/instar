@@ -49,6 +49,8 @@ export interface PushTrigger {
   conversationKey?: string;
   /** For `reply`: the reply's message id, so the phone can ask for its preview (chat-media §4.11). */
   messageId?: string;
+  /** For `reply`: the machine that holds the text found nothing asked in it, so a muted conversation may stay quiet. Absent = unknown: it notifies. */
+  asksNothing?: boolean;
   /**
    * For `notice`: what is waiting, so the alert says it instead of "Something needs you" (operator
    * 2026-11-09: the notification detail "is terrible"). Fixed wording per subject, never caller text.
@@ -170,6 +172,8 @@ export interface MobilePushDeps {
    * Absent ⇒ every phone, as before.
    */
   mayNotify?: (deviceId: string, conversationKey: string, messageId?: string) => boolean;
+  /** Did this phone's person mute the conversation? Asked only for a reply that asks nothing. */
+  mutedFor?: (deviceId: string, conversationKey: string) => boolean;
   /** A `document` push goes only to the phones of the person whose comment was answered (fail closed when unset). */
   mayNotifyDocument?: (deviceId: string, docId: string, commentKey: string) => boolean;
   /** May this phone be asked to decide on this document (document-decisions §3.7)? Owner phones that may decide. */
@@ -284,8 +288,8 @@ export class MobilePushService {
    * push per reply, through the same budgets, folding and dedupe as a hub post, fanned out so a
    * phone paired on another machine hears it too. Needs no Telegram.
    */
-  onAppReply(conversationKey: string, messageId: string): void {
-    this.onHubPost({ kind: 'reply', conversationKey, messageId, dedupeKey: `app-reply:${messageId}` });
+  onAppReply(conversationKey: string, messageId: string, asksNothing = false): void {
+    this.onHubPost({ kind: 'reply', conversationKey, messageId, ...(asksNothing ? { asksNothing: true } : {}), dedupeKey: `app-reply:${messageId}` });
   }
 
   /** A trigger from this machine or a peer. Returns 'deduped' or 'accepted'. */
@@ -381,6 +385,11 @@ export class MobilePushService {
         let may = false;
         try { may = this.deps.mayNotify(d.id, t.conversationKey, t.messageId); } catch { may = false; } // @silent-fallback-ok — fail closed: an unanswerable check sends nothing to that phone
         if (!may) continue;
+        if (t.asksNothing) {
+          let muted = false;
+          try { muted = this.deps.mutedFor?.(d.id, t.conversationKey) ?? false; } catch { muted = false; } // @silent-fallback-ok — an unreadable choice mutes nothing: rather one notice too many
+          if (muted) continue;
+        }
       }
       if (t.kind === 'document' && t.decide) {
         let may = false;

@@ -20,7 +20,7 @@
  */
 import { isPeerBooting } from '../server/BootReadiness.js';
 import type { OwnerIdentity, ResolvedPerson, ConversationOwner } from './MobilePeople.js';
-import type { BrowsedMessage, ConversationSummary } from './AppConversationStore.js';
+import { replyAsksNothing, type BrowsedMessage, type ConversationSummary } from './AppConversationStore.js';
 import type { PoolPeerTarget, RopeResultRecorder } from '../server/poolPeerFetch.js';
 import { peerReadAllowed, poolPeerFetch } from '../server/poolPeerFetch.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from '../server/peerUrlGuard.js';
@@ -60,7 +60,7 @@ export interface UnreadSlackSource {
 }
 
 export type UnreadAppStore = {
-  browseMessages(conversationKey: string, before: string | null | undefined, limit?: number): { messages: BrowsedMessage[]; nextBefore: string | null };
+  browseMessages(conversationKey: string, before: string | null | undefined, limit?: number): { messages: BrowsedMessage[]; nextBefore: string | null; incomplete?: true };
   getConversation(conversationKey: string): ConversationSummary | null;
   listConversations(opts?: { limit?: number; cursor?: string | null }): { conversations: ConversationSummary[]; nextCursor: string | null };
   eventAt(conversationKey: string, eventId: string): string | null;
@@ -255,6 +255,26 @@ export class ConversationUnreadService {
     return this.isOwn(reader, telegramSender(r)) ? { hasUnread: false, readUpTo: { atMs, id } } : { hasUnread: true, readUpTo: stored };
   }
 
+  /**
+   * For an app that raises its notices from the list, where a preview can be cut: when the newest unread message that may
+   * ask something was written, among the 100 newest; null when none of them does. Undefined while it is not certain: a
+   * message could not be read, or the row knows a newer one than this machine.
+   */
+  unreadAskedAt(reader: Reader, conversationKey: string, lastActivity: string | null): string | null | undefined {
+    try {
+      const ref = `app:${conversationKey.toLowerCase()}`;
+      const app = this.deps.app;
+      if (!app || !this.mayRead(reader, ref) || !this.countFor(reader, ref)) return undefined;
+      const from = this.store.storedPosition(reader.key, ref); // after the count: a message of the reader's own moves it
+      const page = app.browseMessages(conversationKey, null, 100);
+      const mayRead = this.deps.mayReadMessage;
+      const rows = page.messages.filter((m) => !mayRead || !reader.person || mayRead(reader.person, conversationKey, m));
+      if (!from || page.incomplete || (atMsOf(rows[rows.length - 1]?.at) ?? 0) < (atMsOf(lastActivity) ?? Infinity)) return undefined;
+      const unread = rows.filter((m) => comparePositions({ atMs: atMsOf(m.at) ?? Infinity, id: m.eventId }, from) > 0);
+      return unread.filter((m) => !replyAsksNothing(m)).pop()?.at ?? null;
+    } catch (err) { this.reportOnce('ConversationUnread.unreadAskedAt', err); return undefined; } // @silent-fallback-ok — reported; the app raises its notice
+  }
+
   /** The reader's effective position in a conversation, for the history divider (§3.5). */
   readUpTo(reader: Reader, ref: string): MessagePosition | null {
     try {
@@ -419,19 +439,21 @@ export class ConversationUnreadService {
   /**
    * The reader's unread total over app conversations the person may use. `triggering` names the
    * reply that caused the push; it counts even when its replica has not landed here yet.
+   * A conversation in `muted` (refs) counts nothing, not even its triggering reply.
    */
-  badgeFor(reader: Reader, triggering?: { conversationKey: string; messageId: string }): number | null {
+  badgeFor(reader: Reader, triggering?: { conversationKey: string; messageId: string }, muted: readonly string[] = []): number | null {
     if (!this.enabled() || !reader.person || !this.deps.app) return null;
     try {
       let total = 0;
       let cursor: string | null = null;
       let pages = 0;
-      let sawTrigger = false;
+      let sawTrigger = !!triggering && muted.includes(`app:${triggering.conversationKey.toLowerCase()}`);
       do {
         const page = this.deps.app.listConversations({ limit: 200, cursor });
         for (const c of page.conversations) {
           if (c.tombstoned) continue;
           const ref = `app:${c.conversationKey.toLowerCase()}`;
+          if (muted.includes(ref)) continue;
           const f = this.rowFields(reader, { platform: 'app', id: c.conversationKey, lastActivity: c.lastActivity ?? c.createdAt });
           if (!f) continue;
           if (triggering && c.conversationKey.toLowerCase() === triggering.conversationKey.toLowerCase()) {
