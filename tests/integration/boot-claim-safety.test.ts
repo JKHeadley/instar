@@ -27,6 +27,7 @@ import { PeerEndpointResolver } from '../../src/core/PeerEndpointResolver.js';
 import { BootHealthBeacon } from '../../src/server/BootHealthBeacon.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { freePort } from '../helpers/freePort.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { resolveBootClaimSafety } from '../../src/core/BootClaimHold.js';
 import type { InstarConfig, LeaseRecord, MachineRegistry, MeshEndpoint } from '../../src/core/types.js';
@@ -59,13 +60,6 @@ async function listen(handler: http.RequestListener): Promise<number> {
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
   cleanups.push(() => new Promise<void>((r) => { srv.closeAllConnections?.(); srv.close(() => r()); }));
   return (srv.address() as AddressInfo).port;
-}
-async function closedPort(): Promise<number> {
-  const srv = http.createServer();
-  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
-  const port = (srv.address() as AddressInfo).port;
-  await new Promise<void>((r) => srv.close(() => r()));
-  return port;
 }
 function tmpDir(): string {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'boot-claim-int-'));
@@ -146,7 +140,7 @@ describe('Instar response marker on the real AgentServer', () => {
 describe('boot claim safety over real HTTP (preferred machine named)', () => {
   it('a restarted non-preferred machine that cannot reach the preferred for 10 s does not claim', async () => {
     const clock = { wall: 50_000_000 };
-    const port = await closedPort();
+    const port = await freePort();
     const { lc, logs } = restartedLaptop(peerAt('tailscale', port), clock);
     expect(await runUntilClaim(lc, clock, 10_000)).toBeNull();
     expect(lc.holdsLease()).toBe(false);
@@ -155,7 +149,7 @@ describe('boot claim safety over real HTTP (preferred machine named)', () => {
 
   it('a dead preferred machine (connection refused) is taken over after 3 silent probes over ≥45 s', async () => {
     const clock = { wall: 50_000_000 };
-    const port = await closedPort();
+    const port = await freePort();
     const { lc } = restartedLaptop(peerAt('tailscale', port), clock);
     const at = await runUntilClaim(lc, clock, 120_000);
     expect(at).toBe(45_000);
@@ -164,7 +158,7 @@ describe('boot claim safety over real HTTP (preferred machine named)', () => {
 
   it('a wedged preferred answering 503 with its marker blocks only for the window, then is silent', async () => {
     const clock = { wall: 50_000_000 };
-    const port = await closedPort();
+    const port = await freePort();
     const beacon = new BootHealthBeacon(port, '127.0.0.1', instarMachineMarker('studio'));
     await beacon.start();
     cleanups.push(() => beacon.stop());

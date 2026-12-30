@@ -33,6 +33,7 @@ import { wireCompactionTrigger1 } from '../../src/monitoring/hookEventConsumers.
 import { decideNativeReporterFromConfig, bootReconcileNativeReporter, type NativeHookConfigView } from '../../src/core/nativeHookEventsGate.js';
 import { buildHttpHookSettings, isNativeReporterHook, NATIVE_REPORTER_EVENTS } from '../../src/data/http-hook-templates.js';
 import type { InstarConfig, Session } from '../../src/core/types.js';
+import { freePort } from '../helpers/freePort.js';
 
 const TOKEN = 'native-hooks-e2e-token';
 const CS = '5e5e5e5e-0000-4000-8000-0000000000e2';
@@ -46,17 +47,6 @@ function fakeClaude(root: string, version: string): string {
   const bin = path.join(dir, 'bin', 'claude');
   fs.writeFileSync(bin, '#!/bin/sh\n');
   return bin;
-}
-
-async function freePort(): Promise<number> {
-  const net = await import('node:net');
-  return new Promise((resolve) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const p = (s.address() as { port: number }).port;
-      s.close(() => resolve(p));
-    });
-  });
 }
 
 type HookEntry = { matcher?: string; hooks: Array<Record<string, unknown>> };
