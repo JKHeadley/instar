@@ -267,8 +267,8 @@ export class ConversationGraphReplicationRuntime {
  async retryLocalOwnerIntents():Promise<void>{
   
   if(!this.queuedOwnerPromoter||!this.alive())return;
-  if(!this.isReady()){this.noteQueuedWait('not-ready');return;}
   const page=await this.intake.ownerQueue.pendingPage(this.queuedOwnerCursor);this.queuedOwnerCursor=page.nextCursor;
+  if(!this.isReady()){if(page.intents.length)this.noteQueuedWait('not-ready');return;}
   
   for(const intent of page.intents){if(!this.alive()||!this.isReady())return;await this.promoteQueuedOwnerIntent(intent.idempotencyKey,intent.principalKey,this.queuedOwnerPromoter);}
  }
