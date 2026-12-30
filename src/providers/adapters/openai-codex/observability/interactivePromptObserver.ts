@@ -74,7 +74,7 @@ class OpenAiCodexInteractivePromptObserver implements InteractivePromptObserver 
     const tmuxName = tmuxSessionFromHandle(session);
     const text = encodeResponse(response);
     try {
-      execFileSync(this.config.tmuxPath, ['send-keys', '-t', tmuxName, text, 'Enter'], {
+      execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxName}:`, text, 'Enter'], {
         encoding: 'utf-8',
         timeout: 5000,
       });
