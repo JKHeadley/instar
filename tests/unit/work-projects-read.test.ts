@@ -44,6 +44,66 @@ describe('progress journal for the projects list', () => {
   });
 });
 
+describe('an app that sends back the ETag of its last projects list', () => {
+  type Summary = { headline: string; counts: Array<{ label: string; value: number }>; asOf?: string };
+  const summary = (over: Partial<Summary> = {}): Summary => ({ headline: 'Three beds planted', counts: [{ label: 'Planted', value: 3 }], asOf: '2031-01-01T08:00:00.000Z', ...over });
+  function list(first: Summary | null) {
+    let now: Summary | null = first;
+    const app = express();
+    const router = express.Router();
+    app.use((req, _res, next) => { if (req.get('x-member')) (req as never as { instarDevicePerson: unknown }).instarDevicePerson = { ok: true, role: 'team', tier: 'member', userId: 'p-1' }; next(); });
+    app.use(router);
+    const route = mountProjectsRoutes(router, {
+      projects: () => [proj()], boardFor: () => board([]), bearerOk: (req) => !req.get('x-member'), inboxOwner: () => true,
+      appsFor: () => ({ apps: [{ appRef: 'custom:garden', title: 'Garden', summary: now }], offers: [], answers: [], addable: [] }),
+    });
+    const read = (tag?: string, headers: Record<string, string> = {}, path = '/mobile/work/projects') =>
+      request(app).get(path).set({ ...headers, ...(tag ? { 'If-None-Match': tag } : {}) });
+    return { read, change: (next: Summary | null) => { now = next; route.invalidate(); } };
+  }
+  const later = '2031-01-01T08:01:00.000Z';
+
+  it.each(['/mobile/work/projects', '/work/projects'])('%s is not sent again when only the time of an app summary is new', async (path) => {
+    const { read, change } = list(summary());
+    const first = await read(undefined, {}, path).expect(200);
+    change(summary({ asOf: later }));
+    const again = await read(first.headers.etag, {}, path);
+    expect(again.status).toBe(304);
+    // Without the ETag the whole list comes as before, with the new time in it.
+    const whole = await read(undefined, {}, path).expect(200);
+    expect(whole.body.projects[0].apps[0].summary).toEqual(summary({ asOf: later }));
+  });
+
+  it.each<[string, Summary | null, Summary | null]>([
+    ['another headline', summary(), summary({ asOf: later, headline: 'Four beds planted' })],
+    ['another count', summary(), summary({ asOf: later, counts: [{ label: 'Planted', value: 4 }] })],
+    ['the next hour', summary(), summary({ asOf: '2031-01-01T09:00:00.000Z' })],
+    ['a time that appears', summary({ asOf: undefined }), summary()],
+    ['a time that goes', summary(), summary({ asOf: undefined })],
+    ['a summary that can no longer be read', summary(), null],
+  ])('sends the whole list for %s', async (_name, before, after) => {
+    const { read, change } = list(before);
+    const first = await read().expect(200);
+    change(after);
+    const next = await read(first.headers.etag);
+    expect(next.status).toBe(200);
+    expect(next.body.projects[0].apps[0].summary).toEqual(after === null ? null : JSON.parse(JSON.stringify(after)));
+  });
+
+  it('never shares an ETag between readers with different rights', async () => {
+    const { read } = list(summary());
+    const inbox = { 'X-Instar-Inbox': '1' };
+    const plain = (await read().expect(200)).headers.etag;
+    expect((await read(plain, inbox)).status).toBe(200);
+    const withChoices = (await read(undefined, inbox).expect(200)).headers.etag;
+    expect((await read(withChoices)).status).toBe(200);
+    const member = await read(plain, { 'x-member': '1' });
+    expect(member.status).toBe(200);
+    expect(member.body).toMatchObject({ viewer: { role: 'member' }, projects: [] });
+    expect((await read(member.headers.etag)).status).toBe(200);
+  });
+});
+
 describe('projectState', () => {
   it('maps every Chief of Staff verdict to one plain state', () => {
     expect(projectState({ lastVerdict: 'done-verified', parked: false })).toBe('done');

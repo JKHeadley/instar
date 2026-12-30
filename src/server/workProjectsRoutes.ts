@@ -14,6 +14,7 @@ import { Cron } from 'croner';
 import { createHash } from 'node:crypto';
 import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
+import { sendWithSteadyTag } from './conversationPeerPages.js';
 import { doneItemCheckRef, isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import type { CheckNowResult } from '../core/ChiefOfStaffLoop.js';
 import { activeRegistryTopics, continuedTopics, openAfterClosing, registryTopicId, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
@@ -812,7 +813,7 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
       last = { at: now(), blocked: blockedProjects(board), answer: composed };
     }
     const choices = req.get('X-Instar-Inbox') === '1' && (res.locals.dashboardScopedSession === true || deps.inboxOwner?.(req)) ? { settlements: settlementOptions(last.answer, deps.inboxMarkers, last.closed ??= closings(), last.blocked) } : {};
-    res.json({ ...last.answer, ...choices, viewer: { role } } satisfies ProjectsAnswer);
+    sendWithSteadyTag(res, { ...last.answer, ...choices, viewer: { role } } satisfies ProjectsAnswer);
   };
   router.post('/work/projects/settle', (req, res) => {
     res.set('Cache-Control', 'no-store');

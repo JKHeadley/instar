@@ -149,7 +149,9 @@ describe('conversation-list pins — production wiring', () => {
   });
 
   it('the list over all machines keeps the rows of a machine that stopped answering', async () => {
+    let down = false;
     const other = http.createServer((req, res) => {
+      if (down) { req.socket.destroy(); return; }
       if (!req.url!.startsWith('/mobile/conversations?')) { res.statusCode = 404; res.end('{}'); return; }
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ ownerProjectionVersion: 1, listCoverageComplete: true, nextCursor: null, conversations: [{ id: 900, platform: 'telegram', title: 'On the other machine', lastActivity: '2031-01-01T00:00:00.000Z', lastPreview: null }] }));
@@ -160,6 +162,18 @@ describe('conversation-list pins — production wiring', () => {
     const fresh = await read();
     expect(fresh.status).toBe(200);
     expect(fresh.body.pool).toEqual({ failed: [] });
+    // It fails, answers once more with the same rows, and fails again: a phone that sends the ETag back gets nothing again.
+    down = true;
+    const before = await read();
+    expect(before.body.pool.waiting).toEqual([{ machineId: 'm2', state: 'failed', rowsAt: expect.any(String) }]);
+    down = false;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const back = () => vi.waitFor(async () => { expect((await read()).body.pool).toEqual({ failed: [] }); }, { timeout: 4_000, interval: 25 }); // the first read only starts the renewal
+    await back();
+    down = true;
+    expect((await read().set('If-None-Match', before.headers.etag)).status).toBe(304);
+    down = false;
+    await back();
     other.closeAllConnections();
     await new Promise((resolve) => other.close(resolve));
     const kept = await read();
