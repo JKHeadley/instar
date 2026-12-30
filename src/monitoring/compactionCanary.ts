@@ -53,7 +53,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { listPostCompactRecords } from './PostCompactStore.js';
+import { listPostCompactStamps } from './PostCompactStore.js';
 import { classifyCodexRolloutEntry, codexRolloutLineMayMatter } from './CodexRolloutParser.js';
 import { trackContextUsage, emitPostCompactFromTranscript, rearmContextUsage } from '../providers/adapters/openai-codex/control/compactionLifecycle.js';
 import { sessionHandle } from '../providers/types.js';
@@ -350,12 +350,12 @@ export class CompactionCanary {
     // Match PostCompact records ONE-TO-ONE: a record belongs to the latest boundary
     // of its session at or before it (allowing clock skew), within the window, and
     // is never counted for a second boundary.
-    const byTopic = new Map<string, ReturnType<typeof listPostCompactRecords>>();
+    const byTopic = new Map<string, ReturnType<typeof listPostCompactStamps>>();
     const claimed = new Set(l.detections.filter((d) => d.postCompactAt !== undefined).map((d) => `${d.sessionId}@${d.postCompactAt}`));
     for (let i = 0; i < l.detections.length; i++) {
       const d = l.detections[i];
       if (d.postCompact || profileOf(d.engine).recoveryArtifacts !== 'post-compact-and-recovery-block' || !profileOf(d.engine).recoveryVerifiable) continue;
-      if (!byTopic.has(d.topicKey)) byTopic.set(d.topicKey, listPostCompactRecords(this.o.stateDir, d.topicKey));
+      if (!byTopic.has(d.topicKey)) byTopic.set(d.topicKey, listPostCompactStamps(this.o.stateDir, d.topicKey));
       // The NEXT boundary of the same session in transcript order (timestamps can tie).
       const next = l.detections.slice(i + 1).find((x) => x.sessionId === d.sessionId);
       const nextBoundary = next ? next.at : Infinity;
