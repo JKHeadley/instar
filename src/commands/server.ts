@@ -25617,6 +25617,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.log(sharedIntelligence
         ? pc.green('  Messaging tone gate: active (Haiku via shared IntelligenceProvider)')
         : pc.yellow('  Messaging tone gate: deterministic floor only (no IntelligenceProvider available)'));
+      messagingToneGate.setCorrectionBrake(() => quotaTracker?.shouldSpawnSession('low').allowed !== false);
       // Jev signal-layer shadow (dark by default; spec
       // docs/specs/jev-signal-layer-shadow.md). Always constructed so the live
       // config can switch it on without a restart; it is inert unless enabled,

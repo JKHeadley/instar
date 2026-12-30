@@ -19,7 +19,7 @@ Everything is file-based. No external database, no cloud dependencies.
     instar/               # Instar-managed hooks
       dangerous-command-guard.py
       external-operation-gate.js
-      grounding-before-messaging.sh
+      free-text-guard.sh
       session-start.sh
       compaction-recovery.sh
       deferral-detector.js

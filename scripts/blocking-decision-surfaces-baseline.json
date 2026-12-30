@@ -33,16 +33,8 @@
       "decision": "blocks AskUserQuestion for free-text credential/identity input"
     },
     {
-      "path": "src/templates/hooks/grounding-before-messaging.sh",
-      "decision": "blocks Bash messaging commands when convergence-check reports issues"
-    },
-    {
       "path": "src/templates/hooks/intercept-imsg-send.js",
       "decision": "blocks direct/indirect iMessage send attempts from Bash"
-    },
-    {
-      "path": "src/templates/scripts/convergence-check.sh",
-      "decision": "exits non-zero to stop outbound messaging on heuristic quality issues"
     },
     {
       "path": "src/templates/scripts/git-sync-gate.sh",

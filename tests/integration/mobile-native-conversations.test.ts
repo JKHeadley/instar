@@ -16,6 +16,7 @@ import express from 'express';
 import request from 'supertest';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { MobilePairingService, createMobilePairingRouter, deviceAuthenticator, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
 import { createMobileConversationRouter } from '../../src/server/mobileConversationRoutes.js';
@@ -39,7 +40,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-native-conversations.test.ts' });
 });
 
-interface Opts { lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; catchUp?: { ready: boolean } }
+interface Opts { lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; catchUp?: { ready: boolean }; gate?: MessagingToneGate }
 
 function setup(opts: Opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mnative-'));
@@ -81,7 +82,7 @@ function setup(opts: Opts = {}) {
     config, startTime: new Date(), scheduler: null, meshSelfId: 'm1',
     sessionManager: { listRunningSessions: () => [], killSession: () => true },
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [], getCoherenceJournal: () => undefined },
-    conversationRegistry: registry, conversationBindAuth: bindAuth, appConversations: svc,
+    conversationRegistry: registry, conversationBindAuth: bindAuth, appConversations: svc, messagingToneGate: opts.gate,
   } as unknown as RouteContext;
   const app = express();
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
@@ -326,6 +327,29 @@ describe('native app conversations — routes', () => {
     expect((await reply(crypto.randomUUID())).body).toMatchObject({ suppressed: true }); // exact repeat
     const hist = await signed(e, 'GET', `/mobile/chat/app/${key}/messages`);
     expect(hist.body.messages).toEqual([expect.objectContaining({ role: 'agent', originVerified: 'none' })]);
+  });
+
+  it('asks a session in the app about corrections, and sends the message unchanged once its harm is named', async () => {
+    const asked: boolean[] = [];
+    const provider = { singleSubscription: true, evaluate: vi.fn(async (p: string) => {
+      const asks = p.includes('=== CORRECTIONS OF EARLIER MESSAGES ==='); asked.push(asks);
+      return JSON.stringify(asks ? { pass: false, rule: 'B29_CORRECTS_EARLIER', issue: 'x', suggestion: 'y' } : { pass: true, rule: '', issue: '', suggestion: '' });
+    }) };
+    const e = setup({ gate: new MessagingToneGate(provider as never, { advisoryMigration: false, strongCheck: { enabled: true } }) });
+    const key = await create(e);
+    const alias = e.registry.appAliasFor(key)!;
+    e.svc.leaseTick();
+    const token = e.bindAuth.mint('sess-app', [alias]);
+    const text = 'Leave the mushrooms from my list out of the pan: they are the other kind.';
+    const reply = (metadata = {}) => bearer(e, 'post', '/app/session-reply').set('X-Instar-Bind-Token', token).send({ conversationId: alias, text, metadata });
+    const written = () => e.svc.store.browseMessages(key, null, 10).messages.map(m => m.text);
+    const held = await reply();
+    expect(held.status).toBe(422);
+    expect(held.body).toMatchObject({ notSent: true, rule: 'B29_CORRECTS_EARLIER' });
+    expect(written()).toEqual([]);
+    expect((await reply({ toneAdvisoryAck: 'B29_CORRECTS_EARLIER', toneAdvisoryAckReason: 'They cook tonight.' })).status).toBe(200);
+    expect(asked).toEqual([true, false]);
+    expect(written()).toEqual([text]);
   });
 
   it('reply notification preview: the reply text for the device, its notification read token and the agent; nothing else', async () => {

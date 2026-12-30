@@ -1004,6 +1004,10 @@ export interface NatureRoutePlan {
 export class IntelligenceRouter implements IntelligenceProvider {
   /** Whether a call that may run only once has a signed-in subscription here. InboxCatchUp is its one caller. */
   get singleSubscription(): boolean { return this.subscriptionProvider('InboxCatchUp') !== null; }
+  subscriptionOn(framework: IntelligenceFramework): boolean {
+    const provider = this.resolveProvider(framework);
+    return provider?.frameworkId === framework && provider.singleSubscription === true;
+  }
   private readonly cache = new Map<IntelligenceFramework, CachedFramework>();
 
   /** Unknown byFramework keys already warned about (warn ONCE per key, never per call). */
@@ -1382,8 +1386,10 @@ export class IntelligenceRouter implements IntelligenceProvider {
     // Select an eligible subscription before dispatch. No attempt on a key-backed
     // provider and no second dispatch after a timeout or refusal.
     if (options?.singleSubscription) {
-      if (options.requiredRoute || options.pinnedFramework) throw new Error('Conflicting subscription constraints');
-      const provider = this.subscriptionProvider(options.attribution?.component);
+      if (options.requiredRoute) throw new Error('Conflicting subscription constraints');
+      const pinned = options.pinnedFramework;
+      const provider = !pinned ? this.subscriptionProvider(options.attribution?.component)
+        : this.subscriptionOn(pinned) ? this.resolveProvider(pinned) : null;
       if (provider) return this.runAttempt(provider, prompt, decision);
       throw new Error('No eligible subscription');
     }
