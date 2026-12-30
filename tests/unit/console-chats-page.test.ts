@@ -294,6 +294,68 @@ function verifySigned(c: Call, publicKey: string, host = 'localhost:4040') {
 }
 
 describe('Conversations page', () => {
+  it.each(['fresh', 'still waiting', 'already complete'])('rechecks a slow list once through the poller: %s', async mode => {
+    const { idb } = await seeded();
+    let reads = 0;
+    const { doc, page } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) {
+        reads++;
+        const slow = mode === 'still waiting' || (mode === 'fresh' && reads === 1);
+        return { status: 200, body: { listCoverageComplete: !slow, nextCursor: null,
+          conversations: [{ platform: 'telegram', id: 7, title: slow ? 'Saved garden' : 'Fresh garden', machine: 'slow' }],
+          pool: { failed: [], readAgainMs: 200, waiting: slow
+            ? [{ machineId: 'slow', state: 'answering', rowsAt: '2026-12-01T12:01:00.000Z' }] : [] } } };
+      }
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [] } };
+      if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 0, items: [] } };
+    }, '#/work/chats', idb);
+    await vi.waitFor(() => expect(reads).toBeGreaterThan(0));
+    await vi.advanceTimersByTimeAsync(1200);
+    await vi.waitFor(() => expect(doc.querySelector('.chat-row')?.textContent).toContain(
+      mode === 'still waiting' ? 'Saved garden' : 'Fresh garden'));
+    expect(page.failedEl.hidden).toBe(mode !== 'still waiting');
+    expect(reads).toBe(mode === 'already complete' ? 1 : 2);
+  });
+
+  it('dates remembered chats until a fresh answer arrives and clears the list on sign-out', async () => {
+    const { idb } = await seeded();
+    const rowsAt = '2026-12-01T12:01:00.000Z';
+    const list = { listCoverageComplete: false, nextCursor: null, conversations: [
+      { platform: 'telegram', id: 7, title: 'Garden', machine: 'slow', lastPreview: 'Seeds', unreadCount: 3 },
+    ], pool: { waiting: [{ machineId: 'slow', state: 'answering', rowsAt }], failed: [] } };
+    const { doc, page } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: list };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [] } };
+      if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 0, items: [] } };
+    }, '#/work/chats', idb);
+    const row = () => doc.querySelector('a.chat-row[href="#/work/chats?c=telegram%3A7"]');
+    await vi.waitFor(() => expect(row()?.textContent).toContain('Last checked'));
+    expect(calls.some(c => c.url.startsWith('/mobile/conversations?') && c.url.includes('waiting=1'))).toBe(true);
+    expect(row()?.textContent).toContain('Seeds');
+    expect(row()?.textContent).toContain('Unread then');
+    expect(row()?.querySelector('.chat-unread')).toBeNull();
+    expect(page.failedEl.hidden).toBe(false);
+    expect(page.failedEl.textContent).not.toContain('slow');
+    page.peerNames = { slow: 'Garden', second: 'Lake' };
+    page.applyList({ ...list, conversations: [...list.conversations,
+      { platform: 'telegram', id: 8, title: 'Orchard', machine: 'second' }],
+      pool: { failed: [], waiting: [...list.pool.waiting, { machineId: 'second', state: 'answering', rowsAt }] } }, false);
+    expect(page.failedEl.textContent).toContain('Garden and one more');
+    expect(page.failedEl.textContent).not.toContain('Last checked');
+    expect(doc.querySelectorAll('.chat-row-saved')).toHaveLength(2);
+    page.applyList({ ...list, pool: { failed: [] }, listCoverageComplete: true }, false);
+    expect(row()?.querySelector('.chat-row-saved')).toBeNull();
+    expect(row()?.textContent).not.toContain('Unread then');
+    expect(row()?.querySelector('.chat-unread')?.textContent).toBe('3');
+    expect(page.failedEl.hidden).toBe(true);
+    page.applyList(list, false);
+    page.hideSaved(true);
+    expect(page.rows).toEqual([]);
+    expect(row()).toBeNull();
+  });
+
   it('offers Check in without a link back to the same list when there is no Chief conversation', async () => {
     const { doc } = await boot(c => {
       if (c.url === '/chief-of-staff') return { status: 200, body: {
@@ -1081,7 +1143,8 @@ describe('Conversations page', () => {
     expect(chat(7)).toBeNull();
     for (const id of [8, 9, 10]) expect(chat(id)).toBeTruthy();
     toggle()!.click();
-    expect(chat(7)?.textContent).toContain('Parent unknown');
+    expect(chat(7)?.textContent).toContain('Trail 7');
+    expect(chat(7)?.textContent).not.toContain('Parent unknown');
     toggle()!.click();
     page.applyList({ ...list, listCoverageComplete: false, pool: { failed: [{ machineId: 'peer', reason: 'unreachable' }] } }, false);
     expect(toggle()?.textContent).toContain('1 conversation');
