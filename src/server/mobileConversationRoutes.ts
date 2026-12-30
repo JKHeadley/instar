@@ -1971,7 +1971,7 @@ export function joinTelegramHistory(
  * a device never sees a server path, with or without a recorded event. Never throws.
  *
  * Photos or files sent together become ONE row: number, time and reply of the first, all attachments in
- * order, the one caption, and `joinedMessageIds` with the numbers of the others. When joining would leave
+ * order, every caption on its own line, and `joinedMessageIds` with the numbers of the others. When joining would leave
  * fewer than `minRows` rows, the oldest albums stay apart: a page that looks short reads as the start of the chat.
  */
 export function withTelegramMediaForDevice(
@@ -1992,7 +1992,7 @@ export function withTelegramMediaForDevice(
     if (rows.length - folded.size - (album.length - 1) < minRows) break;
     const files = album.flatMap((i) => (out[i]!.attachments as Array<Record<string, unknown>> | undefined) ?? []);
     // A photo that is shown needs no word for it; one that is not held here keeps its `[photo]`.
-    const text = album.map((i) => (out[i]!.attachments ? captionOf(String(rows[i]!.text)) : String(out[i]!.text))).filter(Boolean).join(' ');
+    const text = album.map((i) => (out[i]!.attachments ? captionOf(String(rows[i]!.text)) : String(out[i]!.text))).filter(Boolean).join('\n');
     out[album[0]!] = {
       ...out[album[0]!], text, joinedMessageIds: album.slice(1).map((i) => rows[i]!.messageId),
       ...(files.length ? { attachments: files.map((a, index) => ({ ...a, index })) } : {}),
