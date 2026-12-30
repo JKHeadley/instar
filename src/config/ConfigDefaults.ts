@@ -1051,8 +1051,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     // A2A inbound message-id ledger (docs/specs/a2a-inbound-id-ledger.md). The
     // receiver durably remembers which A2A message ids it accepted and whether a
     // listed hand-off happened; only a verified `no-reply` suppresses a resend
-    // today. `enabled` is OMITTED on purpose — the developmentAgent gate decides
-    // (registered in DEV_GATED_FEATURES as threadline.inboundIdLedger.enabled).
+    // today. Leave enabled absent so the runtime default applies without
+    // overwriting an explicit choice on update.
     // applyDefaults deep-merges this under `threadline` on update (Migration Parity).
     inboundIdLedger: {
       retentionDays: 14,

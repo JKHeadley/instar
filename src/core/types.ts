@@ -6584,8 +6584,8 @@ export interface ThreadlineConfig {
   ownerName?: string;
   /**
    * A2A inbound message-id ledger (docs/specs/a2a-inbound-id-ledger.md). Read
-   * live. `enabled` omitted ⇒ the developmentAgent gate (live on a dev agent,
-   * dark on the fleet). `retentionDays` default 14, floor 2.
+   * live. Omit `enabled` to use the default (on), or set it to false to opt out.
+   * `retentionDays` defaults to 14 with a minimum of 2.
    */
   inboundIdLedger?: { enabled?: boolean; retentionDays?: number };
   /**

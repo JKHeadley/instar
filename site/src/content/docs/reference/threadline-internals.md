@@ -90,8 +90,8 @@ dark with one degradation report.
 handed to `AgentServer`. The four ingress paths consult it: the relay socket (through
 `runRelayInboundWithLedger`), the signed HTTP receive route in `ThreadlineEndpoints`,
 and the same-machine `/messages/relay-agent` route in `src/server/routes.ts`. The read
-surface is `GET /a2a/inbound-ids`. `threadline.inboundIdLedger.enabled`, when omitted,
-follows the development-agent gate: on for a development agent, off for the fleet.
+surface is `GET /a2a/inbound-ids`. The ledger is on by default.
+Set `threadline.inboundIdLedger.enabled` to `false` to turn it off. Updates keep your setting.
 
 ### inboundIdLedgerWiring
 
