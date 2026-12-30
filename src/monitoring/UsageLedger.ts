@@ -521,6 +521,7 @@ function runSnapshotWorker(input: UsageSnapshotInput): Promise<void> {
   });
 }
 
+type CheckpointMark = { path: string } & Pick<TranscriptCheckpoint, 'inode' | 'offset'>;
 // RULE 3: EXEMPT — This worker transport reads transcript bytes for local usage accounting.
 class TranscriptReader {
   private worker: Worker | undefined;
@@ -1036,13 +1037,25 @@ export class UsageLedger {
     return run;
   }
 
+  /** Every file's last read position. The table is large, so a worker waits for the disk, not the main thread. */
+  private async readAllCheckpoints(): Promise<CheckpointMark[]> {
+    const sql = 'SELECT path, inode, offset FROM checkpoints';
+    if (this.opts.dbPath !== ':memory:') {
+      try {
+        return (await this.reads.read([{ sql, params: {} }]))[0] as CheckpointMark[];
+      } catch { /* @silent-fallback-ok: no worker answer; the same question is asked here, as before the worker */
+        if (this.closed) return [];
+      }
+    }
+    return this.db.prepare(sql).all() as CheckpointMark[];
+  }
+
   private async scanAvailableTranscripts(reader: TranscriptReader, report: ScanReport): Promise<ScanReport> {
     const claudeRoots = [...this.roots.values()];
     const codexRoots = [...this.codexRoots.values()];
     const queues: ScanQueue[] = [];
-    const rows = this.db.prepare('SELECT path, inode, offset FROM checkpoints').all() as
-      Array<{ path: string } & Pick<TranscriptCheckpoint, 'inode' | 'offset'>>;
-    const checkpoints = new Map(rows.map(row => [row.path, row] as const));
+    const checkpoints = new Map((await this.readAllCheckpoints()).map(row => [row.path, row] as const));
+    if (this.closed) return report;
     // List roots in sequence so the reader has only one request in flight.
     for (const r of claudeRoots) {
       queues.push(this.finishListing(r, 'claude', await this.filterChangedAsync(await this.listRootFilesAsync(r.root), r, checkpoints)));

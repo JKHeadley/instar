@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-the-server-waits-less-for-the-disk-at-two-places",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T02:20:01.621Z",
+  "artifactPath": "upgrades/side-effects/group-the-server-waits-less-for-the-disk-at-two-places.md",
+  "artifactSha256": "99482da97e4790a957347a82f2284f16fdfa03c9d3418e3e7d36d15dc00741c5",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/monitoring/ReflectionMetrics.ts",
+    "src/monitoring/UsageLedger.ts",
+    "tests/fixtures/skills/rollback-from-artifact-v1.md",
+    "tests/unit/ReflectionMetrics.test.ts",
+    "tests/unit/UsageLedger.asyncScan.test.ts",
+    "tests/unit/init-rollbackFromArtifactSkill.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read that moves to a worker beside the server, one write that many counts share, and one instruction text that looks for a meaning and not for a number. No new authority.",
+  "eli16Path": "upgrades/side-effects/the-server-waits-less-for-the-disk-at-two-places.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-server-waits-less-for-the-disk-at-two-places.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "99f2f85528dd98cd134a42b077b5a19bb3beacd5c4d1d7dd5af3bb0f616a9f30",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T02:20:02.076Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Counts that changed are written once a minute, one write at a time, in place of one write for each tool call. Nothing starts more often than before."
+  }
+}

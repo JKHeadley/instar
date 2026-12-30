@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-30T02:20:24.889Z",
+  "slug": "group-the-server-waits-less-for-the-disk-at-two-places",
+  "headCommit": "b1abcebdf5afddbc8c447b1cd33d898b88829f76",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 128,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/ReflectionMetrics.ts",
+      "src/monitoring/UsageLedger.ts"
+    ],
+    "addedLines": 115,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "99f2f85528dd98cd134a42b077b5a19bb3beacd5c4d1d7dd5af3bb0f616a9f30",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Counts that changed are written once a minute, one write at a time, in place of one write for each tool call. Nothing starts more often than before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read that moves to a worker beside the server, one write that many counts share, and one instruction text that looks for a meaning and not for a number. No new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T02-20-01-621Z-group-the-server-waits-less-for-the-disk-at-two-places-d7887b14.json",
+      "hash": "0d076052fa0330babc39e3f273fdaa90457206f5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-server-waits-less-for-the-disk-at-two-places.md",
+      "hash": "1f49935ddd8c32d8a0ef990f182c011aa129a876",
+      "stagedHash": "1f49935ddd8c32d8a0ef990f182c011aa129a876"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 77
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 5,
+        "baseBlob": "2b9934802f768830518a0d4a1ed4188e2cf7502b",
+        "stagedBlob": "c09fca5c40a272e092afc8f2d223dcc2193190d1"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 28,
+        "deleted": 2,
+        "baseBlob": "77a873b19adb17a29f2ddb2ed903426e79230791",
+        "stagedBlob": "22ddf8c58b1d78ce8c11371edb0fe35749163b29"
+      },
+      {
+        "path": "src/monitoring/ReflectionMetrics.ts",
+        "added": 63,
+        "deleted": 3,
+        "baseBlob": "44c843b4a153e3d8ff0611e82a50fce702203cbc",
+        "stagedBlob": "a373622456ca418d2963f88899a57f46679aa4f5"
+      },
+      {
+        "path": "src/monitoring/UsageLedger.ts",
+        "added": 16,
+        "deleted": 3,
+        "baseBlob": "a387c736859d32d1784e61a90f9c0e1489b6b355",
+        "stagedBlob": "2196d342f34cbb5018d636c33ee33ef0816adfcd"
+      }
+    ]
+  }
+}

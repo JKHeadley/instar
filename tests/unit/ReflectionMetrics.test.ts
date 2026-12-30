@@ -6,7 +6,7 @@
  * reflection recording, and self-tuning.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -134,9 +134,77 @@ describe('ReflectionMetrics', () => {
       m1.recordToolCall();
       m1.recordSessionStart();
 
+      m1.updateThresholds({}); // written at once, with the counts so far
       const m2 = new ReflectionMetrics(stateDir);
       expect(m2.check().metrics.toolCalls).toBe(2);
       expect(m2.check().metrics.sessions).toBe(1);
+    });
+
+    describe('while tools are running', () => {
+      const onDisk = () => JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'reflection-metrics.json'), 'utf-8'));
+      beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+      afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+      it('many tool calls wait for no disk and share one write', async () => {
+        const metrics = new ReflectionMetrics(stateDir);
+        const waiting = vi.spyOn(fs, 'writeFileSync');
+        const behind = vi.spyOn(fs.promises, 'writeFile');
+        for (let i = 0; i < 200; i++) metrics.recordToolCall();
+        expect(metrics.check().metrics.toolCalls).toBe(200);
+        expect(waiting).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(60_000);
+        await vi.waitFor(() => expect(onDisk().toolCallsSinceReflection).toBe(200));
+        expect(behind).toHaveBeenCalledTimes(1);
+        expect(waiting).not.toHaveBeenCalled();
+      });
+
+      it('a stop writes the counts that were still waiting', () => {
+        const before = process.listeners('exit');
+        const metrics = new ReflectionMetrics(stateDir);
+        metrics.recordToolCall();
+        metrics.recordSessionStart();
+        // Only the listener of this object is called: the test run itself does not end.
+        for (const l of process.listeners('exit').filter(l => !before.includes(l))) l(0);
+        expect(onDisk()).toMatchObject({ toolCallsSinceReflection: 1, sessionsSinceReflection: 1 });
+      });
+
+      it('a slow write that began earlier never undoes a reflection, not even for a moment', async () => {
+        const before = process.listeners('exit');
+        const metrics = new ReflectionMetrics(stateDir);
+        const real = fs.promises.writeFile;
+        let release = () => {};
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const behind = vi.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (...args) => { await held; return real(...args); });
+        metrics.recordToolCall();
+        vi.advanceTimersByTime(60_000);
+        metrics.recordReflection('quick');
+        metrics.recordToolCall();
+        // A stop while the older write is still under way: only this object's listener is called.
+        for (const l of process.listeners('exit').filter(l => !before.includes(l))) l(0);
+        expect(onDisk()).toMatchObject({ toolCallsSinceReflection: 1, lastReflectionType: 'quick' });
+        release();
+        expect(behind).toHaveBeenCalledTimes(1);
+        await behind.mock.results[0].value;
+        await new Promise(resolve => setImmediate(resolve));
+        // Looked at before any later write could repair it.
+        expect(behind).toHaveBeenCalledTimes(1);
+        expect(onDisk()).toMatchObject({ toolCallsSinceReflection: 1, lastReflectionType: 'quick' });
+      });
+
+      it('a write that failed is tried again without a new count, and a stop would still write it', async () => {
+        const listeners = process.listenerCount('exit');
+        const metrics = new ReflectionMetrics(stateDir);
+        const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const behind = vi.spyOn(fs.promises, 'writeFile').mockRejectedValueOnce(new Error('disk is full'));
+        metrics.recordToolCall();
+        vi.advanceTimersByTime(60_000);
+        await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+        expect(process.listenerCount('exit')).toBe(listeners + 1);
+        vi.advanceTimersByTime(60_000);
+        await vi.waitFor(() => expect(onDisk().toolCallsSinceReflection).toBe(1));
+        expect(behind).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() => expect(process.listenerCount('exit')).toBe(listeners));
+      });
     });
 
     it('preserves history across reinstantiation', () => {

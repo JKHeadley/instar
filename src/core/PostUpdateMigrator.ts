@@ -4940,8 +4940,34 @@ export class PostUpdateMigrator {
         },
       ],
     };
-    for (const entry of [...APPROVAL_WHERE_REQUIRED_SKILL_TEXT, sync, memory, audit, AUTONOMOUS_REPORT_TEXT]) {
-      const label = entry === audit ? 'audit' : entry === AUTONOMOUS_REPORT_TEXT ? 'report' : entry.skill === 'memory-hygiene' ? 'memory' : entry.skill === 'git-sync' ? 'sync' : 'approval';
+    // The undo plan of a report is found by what its heading means: its number changes, and a group report has several.
+    const undo = {
+      skill: 'rollback-from-artifact',
+      changes: [
+        {
+          prior: 'carry a §7 "Rollback cost" section that names the back-out path for the change.',
+          next: 'carry an undo plan, usually under a heading or label like "Rollback cost". Its number, level and form differ from report to report, and a report that covers several changes has a plan for each of them.',
+        },
+        {
+          prior: '   - Extract the §7 "Rollback cost" section.\n   - Refuse to proceed if the section is missing, empty, or the artifact\'s referenced commit SHA is not findable in `git log`.\n',
+          next: '   - Find the undo plan by what its heading means (rollback, undo, back out, revert, or other words for taking the change back), whatever its number or level. A clearly labelled line or paragraph counts like a heading.\n   - If the report covers several changes (its content says so, not its file name), take the plan of the member the authorization names. If the authorization names none, or the incident points to another one, name the members and stop. A plan for the whole group undoes every member, so use it only when the authorization names the whole group.\n   - The same plan written twice is one plan. Refuse to proceed if there is no plan, if it is empty, if two plans for the same change differ in what they do, or if the artifact\'s referenced commit SHA is not findable in `git log`.\n   - Before the next step, tell whoever authorized the undo which file, which member (if there are several) and which heading or label you took the plan from.\n',
+        },
+        {
+          prior: 'to locate the specific commit to revert.\n   - Verify no newer commits depend on it',
+          next: 'to locate the specific commit to revert.\n   - Compare what that commit changed (`git show --stat <SHA>`) with what was authorized. A group often lands as one commit, and reverting it takes back every member, also when a member\'s own plan says "revert the commit". If the commit holds more than was authorized, STOP before preparing the revert, name what else it would take back, and ask whether that may go too.\n   - Verify no newer commits depend on it',
+        },
+        {
+          prior: 'Any post-revert cleanup steps the artifact\'s §7 enumerates',
+          next: 'Any post-revert cleanup steps the undo plan enumerates',
+        },
+        {
+          prior: '- Never skip the artifact\'s "Rollback cost" section — if it\'s',
+          next: '- Never skip the artifact\'s undo plan — if it\'s',
+        },
+      ],
+    };
+    for (const entry of [...APPROVAL_WHERE_REQUIRED_SKILL_TEXT, sync, memory, audit, undo, AUTONOMOUS_REPORT_TEXT]) {
+      const label = entry === audit ? 'audit' : entry === undo ? 'undo' : entry === AUTONOMOUS_REPORT_TEXT ? 'report' : entry.skill === 'memory-hygiene' ? 'memory' : entry.skill === 'git-sync' ? 'sync' : 'approval';
       const change = label === 'approval' ? 'approval only where required' : 'installed wording';
       const canonical = path.join(root, '.instar', 'skills', entry.skill, 'SKILL.md');
       const renderings = [

@@ -3036,7 +3036,7 @@ metadata:
 
 # /rollback-from-artifact
 
-Execute the rollback plan documented in a side-effects artifact. Side-effects artifacts (upgrades/side-effects/*.md) carry a §7 "Rollback cost" section that names the back-out path for the change. When an incident requires reverting a specific change, this skill reads that section and drives the rollback.
+Execute the rollback plan documented in a side-effects artifact. Side-effects artifacts (upgrades/side-effects/*.md) carry an undo plan, usually under a heading or label like "Rollback cost". Its number, level and form differ from report to report, and a report that covers several changes has a plan for each of them. When an incident requires reverting a specific change, this skill reads that section and drives the rollback.
 
 ## When this fires
 
@@ -3056,11 +3056,14 @@ Not user-invocable: the skill runs under explicit incident-response context, nev
 
 1. **Fetch and validate the artifact.**
    - Check that the file exists on \`main\`.
-   - Extract the §7 "Rollback cost" section.
-   - Refuse to proceed if the section is missing, empty, or the artifact's referenced commit SHA is not findable in \`git log\`.
+   - Find the undo plan by what its heading means (rollback, undo, back out, revert, or other words for taking the change back), whatever its number or level. A clearly labelled line or paragraph counts like a heading.
+   - If the report covers several changes (its content says so, not its file name), take the plan of the member the authorization names. If the authorization names none, or the incident points to another one, name the members and stop. A plan for the whole group undoes every member, so use it only when the authorization names the whole group.
+   - The same plan written twice is one plan. Refuse to proceed if there is no plan, if it is empty, if two plans for the same change differ in what they do, or if the artifact's referenced commit SHA is not findable in \`git log\`.
+   - Before the next step, tell whoever authorized the undo which file, which member (if there are several) and which heading or label you took the plan from.
 
 2. **Identify the target commit.**
    - Use the artifact's slug or commit-hash reference to locate the specific commit to revert.
+   - Compare what that commit changed (\`git show --stat <SHA>\`) with what was authorized. A group often lands as one commit, and reverting it takes back every member, also when a member's own plan says "revert the commit". If the commit holds more than was authorized, STOP before preparing the revert, name what else it would take back, and ask whether that may go too.
    - Verify no newer commits depend on it via \`git log --oneline <SHA>..HEAD -- <touched-files>\`.
 
 3. **Prepare the revert.**
@@ -3071,7 +3074,7 @@ Not user-invocable: the skill runs under explicit incident-response context, nev
 4. **Run the layered checks.**
    - \`npm run lint\` / \`npx tsc --noEmit\` — must be clean.
    - Vitest on any test suites the artifact's "Evidence pointers" references — must pass.
-   - Any post-revert cleanup steps the artifact's §7 enumerates (data migration, state repair).
+   - Any post-revert cleanup steps the undo plan enumerates (data migration, state repair).
 
 5. **Open the rollback PR.**
    - PR title: \`revert: <original-slug> — incident response\`.
@@ -3085,7 +3088,7 @@ Not user-invocable: the skill runs under explicit incident-response context, nev
 ## Hard rules
 
 - Never \`--force-push\` to \`main\` or any shared branch during rollback. If the revert produces an unclean state, file an Attention Queue entry and escalate to Justin.
-- Never skip the artifact's "Rollback cost" section — if it's ambiguous or missing, that's a precondition failure; do not extrapolate.
+- Never skip the artifact's undo plan — if it's ambiguous or missing, that's a precondition failure; do not extrapolate.
 - Never revert a commit whose side-effects artifact is marked \`approved-by: null\` or lacks an artifact entirely — those indicate unknown rollback semantics.
 
 ## Related
