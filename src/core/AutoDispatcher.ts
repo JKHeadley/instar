@@ -28,6 +28,7 @@ import { sendUnknownProducerTelegramNotice } from '../messaging/telegram-origin/
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runTimer } from './runTimer.js';
 import type { DispatchManager, Dispatch } from './DispatchManager.js';
 import { cleanTitle } from './DispatchManager.js';
 import type { DispatchExecutor, ExecutionResult } from './DispatchExecutor.js';
@@ -194,10 +195,10 @@ export class AutoDispatcher {
     );
 
     // First poll after a short delay
-    setTimeout(() => this.tick(), 15_000);
+    setTimeout(() => runTimer('AutoDispatcher.tick', () => this.tick()), 15_000);
 
     // Then poll periodically
-    this.interval = setInterval(() => this.tick(), intervalMs);
+    this.interval = setInterval(() => runTimer('AutoDispatcher.tick', () => this.tick()), intervalMs);
     this.interval.unref();
     return true;
   }

@@ -22,6 +22,7 @@ import { timedSync } from './timedSync.js';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { runTimer } from '../core/runTimer.js';
 import crypto from 'node:crypto';
 import type { LiveConfig } from '../config/LiveConfig.js';
 import type { AutoExpiryHold, ComponentHealth } from '../core/types.js';
@@ -794,7 +795,7 @@ export class CommitmentTracker extends EventEmitter {
 
     // A merged PR closes the promise it delivers (else done work stays "owed").
     if (this.config.readPrState) {
-      this.prMergeInterval = setInterval(() => { void this.closeMergedPrPromises(); }, 10 * 60_000);
+      this.prMergeInterval = setInterval(() => runTimer('CommitmentTracker.closeMergedPrPromises', () => this.closeMergedPrPromises()), 10 * 60_000);
       this.prMergeInterval.unref();
     }
 

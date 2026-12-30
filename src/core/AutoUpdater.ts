@@ -22,6 +22,7 @@ import { sendDeterministicTelegramNotice } from '../messaging/telegram-origin/Or
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { runTimer } from './runTimer.js';
 import type { UpdateChecker, InstallRefusal } from './UpdateChecker.js';
 import type { UpdateInfo } from './types.js';
 import { installRefusalOf, MACHINE_PAIRING_POLICY_REFUSAL } from './UpdateChecker.js';
@@ -375,7 +376,7 @@ export class AutoUpdater {
     );
 
     // Run first check after a short delay (don't block startup)
-    setTimeout(() => this.tick(), 10_000);
+    setTimeout(() => runTimer('AutoUpdater.tick', () => this.tick(), () => this.retryLostRestart()), 10_000);
 
     // Restart deferrals are durable, but timers are not. A server/subsystem
     // restart, or any path that clears an in-memory timer, must not strand an
@@ -385,7 +386,7 @@ export class AutoUpdater {
     this.ensureDeferredRestartRetry();
 
     // Then run periodically
-    this.interval = setInterval(() => this.tick(), intervalMs);
+    this.interval = setInterval(() => runTimer('AutoUpdater.tick', () => this.tick(), () => this.retryLostRestart()), intervalMs);
     this.interval.unref(); // Don't prevent process exit
   }
 
@@ -790,10 +791,10 @@ export class AutoUpdater {
       this.coalescingUntil = new Date(Date.now() + delayMs).toISOString();
       this.saveState();
 
-      this.applyTimer = setTimeout(async () => {
+      this.applyTimer = setTimeout(() => {
         this.applyTimer = null;
         this.coalescingUntil = null;
-        await this.applyQueuedUpdate();
+        runTimer('AutoUpdater.applyQueuedUpdate', () => this.applyQueuedUpdate(), () => this.retryLostRestart());
       }, delayMs);
       this.applyTimer.unref(); // Don't prevent process exit
     } catch (err) {
@@ -1285,10 +1286,7 @@ export class AutoUpdater {
     // If no session manager is wired, skip gating — silent restart
     if (!this.sessionManager) {
       console.log(`[AutoUpdater] Silent restart — no session manager wired (updating to v${newVersion})`);
-      this.lastRestartRequestedAt = new Date().toISOString();
-      this.restartRequestInFlightUntil = Date.now() + RESTART_REQUEST_FENCE_MS;
-      this.lastRestartRequestedVersion = newVersion;
-      this.saveState();
+      this.saveRestartIntent(newVersion, false);
       await new Promise(r => setTimeout(r, 2000));
       if (!(await this.commitRestart(newVersion, bypassHolds))) { this.restartRequestInFlightUntil = 0; this.updateActivationPendingSince = null; }
       return;
@@ -1393,11 +1391,7 @@ export class AutoUpdater {
       // (lastNotifiedRestartVersion, lastRestartRequestedVersion) is lost, and
       // the notification loop repeats on next restart. This was the root cause
       // of the v0.12.10 notification spam bug.
-      this.lastRestartRequestedAt = new Date().toISOString();
-      this.restartRequestInFlightUntil = Date.now() + RESTART_REQUEST_FENCE_MS;
-      this.lastRestartRequestedVersion = newVersion;
-      this.clearRestartDeferral();
-      this.saveState();
+      this.saveRestartIntent(newVersion, true);
 
       await new Promise(r => setTimeout(r, 2000));
       if (!(await this.commitRestart(newVersion, bypassHolds))) { this.restartRequestInFlightUntil = 0; this.updateActivationPendingSince = null; }
@@ -1438,6 +1432,28 @@ export class AutoUpdater {
       // deferral, if any, remains responsible for pausing peer admission.
       this.releaseActivationFence();
       throw err;
+    }
+  }
+
+  // A failed save precedes publication. It must not leave a phantom
+  // cooldown or fence, or lose the deferral that authorized this attempt.
+  private saveRestartIntent(version: string, clearDeferral: boolean): void {
+    const at = this.lastRestartRequestedAt;
+    const previous = this.lastRestartRequestedVersion;
+    const fence = this.restartRequestInFlightUntil;
+    const deferral = this.restartDeferral;
+    this.lastRestartRequestedAt = new Date().toISOString();
+    this.lastRestartRequestedVersion = version;
+    this.restartRequestInFlightUntil = Date.now() + RESTART_REQUEST_FENCE_MS;
+    if (clearDeferral) this.clearRestartDeferral();
+    try {
+      this.saveState();
+    } catch (error) {
+      this.lastRestartRequestedAt = at;
+      this.lastRestartRequestedVersion = previous;
+      this.restartRequestInFlightUntil = fence;
+      this.restartDeferral = deferral;
+      throw error;
     }
   }
 
@@ -1516,7 +1532,7 @@ export class AutoUpdater {
       if (this.deferralRetryInFlight || generation !== this.deferralLifecycleGeneration) return;
       this.deferralRetryInFlight = true;
       console.log(`[AutoUpdater] ${reason} — attempting restart for v${targetVersion}`);
-      void this.retryDeferredRestart(targetVersion, generation).finally(() => {
+      runTimer('AutoUpdater.retryDeferredRestart', () => this.retryDeferredRestart(targetVersion, generation).finally(() => {
         this.deferralRetryInFlight = false;
         // gatedRestart normally either clears the durable deferral or installs
         // its next timer. If it did neither, repair the loop only while this
@@ -1528,9 +1544,22 @@ export class AutoUpdater {
         ) {
           this.ensureDeferredRestartRetry();
         }
-      });
+      }));
     }, boundedDelayMs);
     this.deferralTimer.unref();
+  }
+
+  /**
+   * A failed attempt can leave an update installed with nobody left to start it: no deferral, no
+   * timer. Then one more attempt comes after the usual pause, and it keeps itself going.
+   */
+  private retryLostRestart(): void {
+    const version = this.lastAppliedVersion;
+    if (!version || !this.interval || this.deferralTimer || this.deferralRetryInFlight || this.batchedRestartTimer || this.isApplying) return;
+    if (!isNewerVersion(version, this.updateChecker.getInstalledVersion())) return;
+    const shadow = this.updateChecker.getShadowInstalledVersion?.();
+    if (shadow && shadow !== version) return;
+    this.scheduleDeferredRestartRetry(version, DEFAULT_RESTART_RETRY_MS, 'retry after a failed restart attempt');
   }
 
   /**
@@ -1546,7 +1575,15 @@ export class AutoUpdater {
       this.lastError = err instanceof Error ? err.message : String(err);
       console.error(`[AutoUpdater] Deferred restart retry failed: ${this.lastError}`);
       const deferral = this.getActiveRestartDeferral(targetVersion);
-      if (!deferral || generation !== this.deferralLifecycleGeneration) return;
+      if (generation !== this.deferralLifecycleGeneration) return;
+      if (!deferral) {
+        // A first attempt may have failed before creating a durable record.
+        // Do not replace a newer target or a retry already in progress.
+        if (!this.deferralTimer && !this.batchedRestartTimer && !this.restartDeferral?.active) {
+          this.scheduleDeferredRestartRetry(targetVersion, DEFAULT_RESTART_RETRY_MS, 'retry after a failed restart attempt');
+        }
+        return;
+      }
       const nextRetryAt = new Date(Date.now() + DEFAULT_RESTART_RETRY_MS).toISOString();
       this.recordRestartDeferral({
         targetVersion,
@@ -1616,7 +1653,7 @@ export class AutoUpdater {
         this.batchedRestartEligibleAt = null;
         this.batchedRestartOriginalVersion = null;
         console.log(`[AutoUpdater] Cascade-dampener batch window elapsed — restarting for v${target}`);
-        void this.gatedRestart(target, false);
+        runTimer('AutoUpdater.gatedRestart', () => this.gatedRestart(target, false), () => this.retryLostRestart());
       }, waitMs);
       this.batchedRestartTimer.unref();
       return;

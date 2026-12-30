@@ -37,6 +37,7 @@ const { TEST_CHROME_ARGS } = await import('../setup/browserLane.js');
 const { SafeFsExecutor } = await import('../../src/core/SafeFsExecutor.js');
 
 const KEYCHAIN = ['--use-mock-keychain', '--password-store=basic'];
+const NO_DOWNLOADS = ['--disable-background-networking', '--disable-features=Prerender2,SpeculationRulesPrefetchFuture,OptimizationHints'];
 const dirs: string[] = [];
 function tmp(): string { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mock-keychain-')); dirs.push(d); return d; }
 const realPlatform = process.platform;
@@ -65,14 +66,17 @@ async function cdpLaunchArgs(extra?: { extraChromeArgs: readonly string[] }): Pr
 }
 
 describe('test-launched Chrome never touches the macOS keychain', () => {
-  it('the shared test switches are exactly the mock-keychain pair', () => {
-    expect([...TEST_CHROME_ARGS]).toEqual(KEYCHAIN);
+  it('the shared test switches are exactly the mock-keychain pair and the two that stop Chrome\'s own downloads', () => {
+    expect([...TEST_CHROME_ARGS]).toEqual([...KEYCHAIN, ...NO_DOWNLOADS]);
   });
 
   it('with TEST_CHROME_ARGS every debugging-protocol launch path passes both switches', async () => {
     const all = await cdpLaunchArgs({ extraChromeArgs: TEST_CHROME_ARGS });
     expect(all).toHaveLength(3);
     for (const args of all) expect(args).toEqual(expect.arrayContaining(KEYCHAIN));
+    const pipe = all.find(args => args.includes('--remote-debugging-pipe'))!;
+    const features = pipe.filter(arg => arg.startsWith('--disable-features=')).at(-1);
+    expect(features?.split('=')[1].split(',')).toEqual(expect.arrayContaining(['Prerender2', 'SpeculationRulesPrefetchFuture']));
   });
 
   it('production defaults pass neither switch, so a real profile keeps its keychain', async () => {
