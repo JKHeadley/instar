@@ -17,6 +17,7 @@ interface Reports {
   reportDiscovery(failures: ReadonlyArray<{ machineId: string; refused: boolean }>): void;
 }
 const PIN = 'owned-custody-member-pin-pending';
+const DAY = 24 * 60 * 60_000;
 
 describe('a repeated shared-conversations warning leaves room in the fault list', () => {
   let stateDir: string; let graph: ConversationGraphDefault; let reports: Reports; let now: number;
@@ -49,11 +50,10 @@ describe('a repeated shared-conversations warning leaves room in the fault list'
     for (let i = 0; i < 1212; i++) { step(4_851); reports.report(PIN); }
     const rows = listed();
     expect(rows.filter((row) => row.feature === 'Other.fault')).toHaveLength(1);
-    // 98 minutes hold seven windows of 15 minutes, the last one unfinished.
-    expect(rows.filter((row) => row.reason === PIN)).toHaveLength(7);
+    expect(rows.filter((row) => row.reason === PIN)).toHaveLength(1);
   });
 
-  it('a repeat waits for the window; a new cause or a new machine in the detail does not', () => {
+  it('a repeat waits for the next day; a new cause or a new machine in the detail does not', () => {
     const seen = (): string[] => listed().map((row) => `${row.reason}|${row.impact.match(/\((.*)\)/)?.[1] ?? ''}`);
     reports.report(PIN);
     step(1); reports.report(PIN);
@@ -62,10 +62,33 @@ describe('a repeated shared-conversations warning leaves room in the fault list'
     step(1); reports.report(PIN, 'machine m_a');
     step(1); reports.report(PIN, 'machine m_b');
     expect(seen()).toEqual([`${PIN}|`, 'owned-custody-background-pending|', `${PIN}|machine m_a`, `${PIN}|machine m_b`]);
-    step(GRAPH_DEFAULT_REPORT_WINDOW_MS - 5); reports.report(PIN);
+    step(DAY - 5); reports.report(PIN);
     expect(seen()).toHaveLength(4);
     step(1); reports.report(PIN);
     expect(seen()).toHaveLength(5);
+  });
+
+  it('a cause that comes back after the graph was ready is put off for the short window at most, never for the day', () => {
+    const inside = graph as unknown as { runtimeValue: { isReady(): boolean } | null; noteReadiness(): void };
+    const told = (): number => listed().filter((row) => row.reason === PIN).length;
+    let ready = false;
+    inside.runtimeValue = { isReady: () => ready };
+    try {
+      reports.report(PIN);
+      ready = true; inside.noteReadiness();
+      ready = false; inside.noteReadiness(); step(60_000); reports.report(PIN);
+      expect(told()).toBe(1);
+      step(GRAPH_DEFAULT_REPORT_WINDOW_MS - 60_000); reports.report(PIN);
+      expect(told()).toBe(2);
+      // Later than the short window it is told at once.
+      step(GRAPH_DEFAULT_REPORT_WINDOW_MS); reports.report(PIN);
+      expect(told()).toBe(2);
+      ready = true; inside.noteReadiness(); reports.report(PIN);
+      expect(told()).toBe(3);
+      // Staying ready is not a new recovery, so a cause that lasts beside it keeps to once a day.
+      inside.noteReadiness(); step(GRAPH_DEFAULT_REPORT_WINDOW_MS); reports.report(PIN);
+      expect(told()).toBe(3);
+    } finally { inside.runtimeValue = null; }
   });
 
   it('the discovery round still tells machines and refused from unconfirmed at once', () => {

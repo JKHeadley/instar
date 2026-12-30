@@ -820,7 +820,7 @@ export class ChiefOfStaffLoop {
 
   /** The same view for an act of the owner, who must not be told to wait for the next complete read: read now when the held one is behind.
    *  'off' when the Chief of Staff is off; null when the records could not be read completely. */
-  placementsNow(): Pick<CreationPlacementView, 'parents' | 'confirmedProjects'> | 'off' | null {
+  placementsNow(): Pick<CreationPlacementView, 'parents' | 'confirmedProjects' | 'groups'> | 'off' | null {
     if (!this.d.enabled()) return 'off';
     const held = this.creationPlacement.get();
     if (held.complete) return held;
