@@ -1,0 +1,143 @@
+{
+  "ts": "2026-12-30T01:24:44.679Z",
+  "slug": "group-photos-side-by-side-and-older-chats-stay",
+  "headCommit": "b1abcebdf5afddbc8c447b1cd33d898b88829f76",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 418,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chat-pictures.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "src/server/conversationKnownRows.ts",
+      "src/server/conversationListShown.ts",
+      "src/server/conversationPeerPages.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/quietAgentChats.ts"
+    ],
+    "addedLines": 354,
+    "deletedLines": 64
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2817b188b0a93774ec2cf606e6ac5543f3392ea0928b06bfa5ea6f65a8f0ce74",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A page that arranges pictures it already has, a list that keeps its last known rows in memory, and two docs pages. Nothing is stored and no right changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T01-24-20-147Z-group-photos-side-by-side-and-older-chats-stay-becdb3b6.json",
+      "hash": "e3a62d8c82dff7a0edd2c8644400d10a464b69de",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-photos-side-by-side-and-older-chats-stay.md",
+      "hash": "f19ec242457570bf94750c8ff77f6cb4fc71d3fc",
+      "stagedHash": "f19ec242457570bf94750c8ff77f6cb4fc71d3fc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 102
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 991
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1303
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chat-pictures.js",
+        "added": 88,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "99cc8b0449e7127bd66d6e74de545acb20308d6d"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "4be3bd30bf482c30bf8884eb29a46339808fc7e4",
+        "stagedBlob": "6e2514dcbd5035439ce460c7dc3122dc6bba8976"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "1bf42a375c051620cbdc77528235d2a36b0cdf2f",
+        "stagedBlob": "5bae255928297f5af8fc529cda3b64fc2994c4e7"
+      },
+      {
+        "path": "src/server/conversationKnownRows.ts",
+        "added": 101,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "14e7540c93722427f5902f0576a0667b6f556d84"
+      },
+      {
+        "path": "src/server/conversationListShown.ts",
+        "added": 40,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d8404d2e36f7939eb9dbfaa0b0a41346276c8f42"
+      },
+      {
+        "path": "src/server/conversationPeerPages.ts",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "56a9be92a8db59f6a0cf47391d063286e1d8c733",
+        "stagedBlob": "61d86d6d4d0215d6c300afe7afbb88d975ad98ec"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 87,
+        "deleted": 34,
+        "baseBlob": "46915f371e7f9892871675941adf3bf2b5c8df2f",
+        "stagedBlob": "7353695724dc414616b598432f61c97a8e70f130"
+      },
+      {
+        "path": "src/server/quietAgentChats.ts",
+        "added": 5,
+        "deleted": 22,
+        "baseBlob": "7858249b6d901ff815685859a9a32b3c49c25980",
+        "stagedBlob": "8e5c72023bfd4da67f3bbc8df56a350a0e03caad"
+      }
+    ]
+  }
+}

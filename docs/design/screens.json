@@ -514,6 +514,7 @@
         "dashboard/console/agents-model.js",
         "dashboard/console/browser-device.js",
         "dashboard/console/chat-message-actions.js",
+        "dashboard/console/chat-pictures.js",
         "dashboard/console/chat-search.js",
         "dashboard/console/chats-model.js",
         "dashboard/console/chats.js",
