@@ -28,7 +28,9 @@ import { ConversationListPinStore } from '../../src/core/ConversationListPins.js
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { PAGE_WAIT_MS } from '../../src/server/conversationPeerPages.js';
 
 const HOST = 'echo.example.dev';
 const TOPIC = 4242;
@@ -113,6 +115,21 @@ function signed(e: Env, p: ReturnType<typeof phone>, method: 'GET' | 'POST', url
   const sig = p.dev.sign(canonicalString(p.deviceId, HOST, method, url, time, raw));
   const q = (method === 'GET' ? request(e.app).get(url) : request(e.app).post(url)).set('X-Instar-Device', p.deviceId).set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', sig);
   return raw ? q.set('Content-Type', 'application/json').send(raw.toString()) : q;
+}
+/**
+ * The page as the app gets it. A stop of the computer can outlast the short wait: the read then took at least that long
+ * and says "answering", and the app asks again. A quick "answering" stays the answer, so a machine that failed must be named at once.
+ */
+async function settledPage(e: Env, p: ReturnType<typeof phone>, url: string) {
+  const from = performance.now();
+  let r = await signed(e, p, 'GET', url);
+  if (performance.now() - from < PAGE_WAIT_MS) return r;
+  const until = Date.now() + waitDeadlineMs(4_000);
+  while (Date.now() < until && r.body.pool?.waiting?.some((w: { state: string }) => w.state === 'answering')) {
+    await new Promise((res) => setTimeout(res, 25));
+    r = await signed(e, p, 'GET', url);
+  }
+  return r;
 }
 const bearer = (e: Env, method: 'get' | 'post', url: string) => request(e.app)[method](url).set('Authorization', 'Bearer tok-1').set('X-Instar-AgentId', 'echo');
 const rid = () => `${Date.now()}-${crypto.randomUUID()}`;
@@ -412,7 +429,7 @@ describe('a silent machine does not hold up the first page', () => {
     const owner2 = phone(e2);
     await signed(e2, owner2, 'GET', LIST);
     down.mode = 'drop';
-    const failed = await signed(e2, owner2, 'GET', `${LIST}&waiting=1`);
+    const failed = await settledPage(e2, owner2, `${LIST}&waiting=1`);
     expect(ids(failed.body)).toContain(901);
     expect(failed.body.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.any(String) }] });
   });
@@ -428,14 +445,14 @@ describe('a silent machine does not hold up the first page', () => {
       expect(ids((await signed(e, owner, 'GET', LIST)).body)).toContain(900);
       for (const broken of [null, { ok: false, reason: 'local-read-failed' }]) {
         result = broken;
-        const { body } = await signed(e, owner, 'GET', `${LIST}&waiting=1`);
+        const { body } = await settledPage(e, owner, `${LIST}&waiting=1`);
         expect(ids(body)).toContain(900);
         expect(body.pool).toMatchObject({ failed: [{ machineId: 'm2', reason: 'signed-read-failed' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.any(String) }] });
         result = { ok: true, status: 200, body: JSON.stringify(page) };
         await vi.waitFor(async () => { expect((await signed(e, owner, 'GET', LIST)).body.pool.failed).toEqual([]); }, { timeout: 4_000, interval: 25 });
       }
       result = { ok: false, reason: 'claim-unauthorized' };
-      const refused = (await signed(e, owner, 'GET', `${LIST}&waiting=1`)).body;
+      const refused = (await settledPage(e, owner, `${LIST}&waiting=1`)).body;
       expect(ids(refused)).not.toContain(900);
       expect(refused.pool.waiting).toEqual([{ machineId: 'm2', state: 'failed', rowsAt: null }]);
     } finally { installPoolRouteGet(null); }
@@ -612,7 +629,7 @@ describe('a silent machine does not hold up the first page', () => {
     const long = `${LIST.replace('50', '500')}&waiting=1`;
     expect(ids((await signed(e, owner, 'GET', long)).body)).toContain(900);
     other.mode = 'drop';
-    const r = (await signed(e, owner, 'GET', long)).body;
+    const r = (await settledPage(e, owner, long)).body;
     expect(ids(r)).toContain(900);
     expect(r.listCoverageComplete).toBe(false);
     expect(r.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.stringMatching(/^\d{4}-/) }] });
@@ -689,7 +706,7 @@ describe('a silent machine does not hold up the first page', () => {
     const e = setup({ peerUrl: other.url }); const owner = phone(e);
     await signed(e, owner, 'GET', LIST.replace('50', '500'));
     other.mode = 'drop';
-    const first = (await signed(e, owner, 'GET', `${LIST.replace('50', '2')}&waiting=1`)).body;
+    const first = (await settledPage(e, owner, `${LIST.replace('50', '2')}&waiting=1`)).body;
     expect(ids(first)).toEqual([905, 904]);
     expect(first.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.stringMatching(/^\d{4}-/) }] });
     expect((await scroll(e, owner, 2)).seen).toEqual([905, 904, 903, 902, 901, TOPIC]);

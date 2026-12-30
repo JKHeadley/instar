@@ -26,7 +26,7 @@ describeUnix('tracked physical effect crash boundaries', () => {
     const delivery = store.prepare({ conversationId: 'c', incarnation: 'i', framework: 'codex-cli', envelope: 'body', hmacKey: 'k' });
     let physicalCalls = 0;
     const result = await new TrackedPhysicalEffectDispatcher(createPhysicalEffectLock(stateDir), store).dispatch({
-      scope: 'c', conversationId: 'c', deliveryId: delivery.deliveryId, deadlineMs: Date.now() + 2_000,
+      scope: 'c', conversationId: 'c', deliveryId: delivery.deliveryId, deadlineMs: Date.now() + 30_000,
       effect: () => { physicalCalls++; throw new Error('simulated process boundary after mutation began'); },
     });
     expect(result).toMatchObject({ status: 'effect-unknown' });
@@ -35,7 +35,7 @@ describeUnix('tracked physical effect crash boundaries', () => {
     const reopened = InboundDeliveryStore.open(stateDir);
     expect(reopened.get('c', delivery.deliveryId)?.transportState).toBe('effect-unknown');
     const replay = await new TrackedPhysicalEffectDispatcher(createPhysicalEffectLock(stateDir), reopened).dispatch({
-      scope: 'c', conversationId: 'c', deliveryId: delivery.deliveryId, deadlineMs: Date.now() + 2_000,
+      scope: 'c', conversationId: 'c', deliveryId: delivery.deliveryId, deadlineMs: Date.now() + 30_000,
       reconcile: async () => true,
       effect: () => { physicalCalls++; },
     });

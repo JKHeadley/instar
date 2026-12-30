@@ -67,7 +67,8 @@ describe('SelfHealGate', () => {
   });
 
   it('counts remediation invocations independently and exhausts at maxAttempts', async () => {
-    const remediation = vi.fn(() => ({ outcome: 'not-healed', evidence: 'verification-failed' } as const)); const d = deps(); const gate = new SelfHealGate(spec(remediation), d.value);
+    // Its own clock: after a second without a cure the gate also sends a notice for the time that passed.
+    const remediation = vi.fn(() => ({ outcome: 'not-healed', evidence: 'verification-failed' } as const)); const d = deps(undefined, { now: () => 1_000_000 }); const gate = new SelfHealGate(spec(remediation), d.value);
     await gate.attempt({ severity: 'recoverable' }); await gate.attempt({ severity: 'recoverable' }); await gate.attempt({ severity: 'recoverable' });
     const exhausted = await gate.attempt({ severity: 'recoverable' });
     expect(remediation).toHaveBeenCalledTimes(3); expect(exhausted.outcome).toBe('exhausted'); expect(d.value.notify).toHaveBeenCalledTimes(1);

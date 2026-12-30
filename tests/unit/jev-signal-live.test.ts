@@ -6,7 +6,7 @@
  * live path adds are covered: confident vs unsure, detector hit vs miss, live
  * on vs off, answer vs every failure shape, breaker open vs closed.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,9 @@ import {
   buildJevSignalShadow,
   LIVE_BREAKER_FAILURES,
   LIVE_BREAKER_OPEN_MS,
+  LIVE_RACE_SLACK_MS,
+  LIVE_TIMEOUT_MAX_MS,
+  LIVE_TIMEOUT_MIN_MS,
   STALE_SLOT_MS,
   type JevSignalLiveConfig,
 } from '../../src/core/JevSignalShadow.js';
@@ -25,6 +28,13 @@ import { bandFor, DEFAULT_CASCADE_BAND } from '../../src/core/JevCascade.js';
 import { MessagingToneGate, TONE_GATE_PROMPT_ID, TONE_GATE_PROMPT_ID_JEV } from '../../src/core/MessagingToneGate.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 import { installDecisionQualityRecorder } from '../../src/core/DecisionQualityRecorderImpl.js';
+
+/** The times handed to the timers of one call. Read there, a stop of the computer cannot change them. */
+function timerTimes(): () => unknown[] {
+  const timers = vi.spyOn(globalThis, 'setTimeout');
+  onTestFinished(() => { timers.mockRestore(); });
+  return () => timers.mock.calls.map((call) => call[1]);
+}
 
 // Live signals need decision-quality recording to be live (the route otherwise
 // turns a migration advisory back into a hard block). Install a stub recorder
@@ -211,9 +221,9 @@ describe('liveSignals — on', () => {
   it('a HANGING fetch is bounded: the caller gets detector signals, and the late row says so', async () => {
     let release: (r: Response) => void = () => {};
     const s = make({ live: { enabled: true, timeoutMs: 20 }, fetchImpl: (() => new Promise<Response>((res) => { release = res; })) as never });
-    const t0 = Date.now();
+    const times = timerTimes();
     const r = await s.liveSignals(PATHY)!;
-    expect(Date.now() - t0).toBeLessThan(2_000);
+    expect(times()).toEqual([LIVE_TIMEOUT_MIN_MS, LIVE_TIMEOUT_MIN_MS + LIVE_RACE_SLACK_MS]);
     expect(r.jevUsed).toBe(false);
     expect(r.signals).toEqual(detectGateSignals(PATHY));
     // The deadline outcome is logged the moment the caller stops waiting.
@@ -433,9 +443,9 @@ describe('MessagingToneGate — live signals reach the judge only where B1–B7 
 
   it('an operator timeoutMs is clamped: a huge value cannot make the gate wait long', async () => {
     const s = make({ live: { enabled: true, timeoutMs: 600_000 }, fetchImpl: (() => new Promise(() => {})) as never });
-    const t0 = Date.now();
+    const times = timerTimes();
     await s.liveSignals(PATHY)!;
-    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(times()).toEqual([LIVE_TIMEOUT_MAX_MS, LIVE_TIMEOUT_MAX_MS + LIVE_RACE_SLACK_MS]);
   });
 
   it('live on ⇒ observe() is NOT also called (one vendor call per message, not two)', async () => {

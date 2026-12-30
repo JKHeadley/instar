@@ -121,8 +121,8 @@ describe('LedgerSessionRegistry', () => {
 
     it('computes absolute and idle expirations from config', () => {
       const cfg = makeConfig({ tokenAbsoluteTtlHours: 1, tokenIdleTtlHours: 1 });
-      const reg = new LedgerSessionRegistry({ stateDir: dir, config: cfg });
       const before = Date.now();
+      const reg = new LedgerSessionRegistry({ stateDir: dir, config: cfg, now: () => before });
       const r = reg.register(uuid());
       const abs = new Date(r.absoluteExpiresAt).getTime();
       const idle = new Date(r.idleExpiresAt).getTime();

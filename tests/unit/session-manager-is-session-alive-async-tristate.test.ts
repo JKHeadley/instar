@@ -20,7 +20,7 @@
  *  - off-path (tmuxAsyncEnabled:false) → legacy false-on-timeout preserved
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -401,6 +401,8 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
   const screen = (at: number, text: string): string[] => Array.from({ length: 82 }, (_, i) => (i === at ? text : `row ${i}`));
 
   it('monitorTick reads all panes in one tmux start, each reader at its own depth', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); // a shared answer counts for two seconds: hold the clock (the next case lets it run out)
+    onTestFinished(() => { vi.useRealTimers(); });
     (manager as unknown as { config: SessionManagerConfig }).config.completionPatterns = ['ALL DONE'];
     // The completion check reads 30 rows of history and the pane itself: the last 32 of these 82 rows.
     const rows = { 'just-too-old': screen(49, 'ALL DONE'), 'just-in-reach': screen(50, 'ALL DONE'), 'cut-short': screen(81, 'ALL DONE') };

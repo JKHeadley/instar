@@ -24,6 +24,7 @@ import {
   DEFAULT_MAX_SCRUB_BYTES,
   type DurableSecretKind,
 } from '../../src/core/durableSecretScrub.js';
+import { workedMs } from '../helpers/elapsedBound.js';
 
 // ── Placeholder credentials (obviously fake; built to match SHAPE only) ──
 const P = {
@@ -135,9 +136,8 @@ describe('durableSecretScrub — scrubForStore (the security floor)', () => {
     // 400 KB of adversarial repetition of near-miss prefixes — the shape that
     // would trigger catastrophic backtracking if a pattern were non-linear.
     const adversarial = ('sk-ant-a Bearer AKIA gh_ ' + 'x'.repeat(75)).repeat(4000);
-    const start = performance.now();
-    const r = scrubForStore(adversarial);
-    const elapsedMs = performance.now() - start;
+    let r!: ReturnType<typeof scrubForStore>;
+    const elapsedMs = workedMs(() => { r = scrubForStore(adversarial); });
     expect(elapsedMs, `scrub took ${elapsedMs.toFixed(1)}ms — over the 1000ms budget`).toBeLessThan(1000);
     expect(typeof r.text).toBe('string');
   });

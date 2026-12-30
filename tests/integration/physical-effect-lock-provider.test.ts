@@ -26,7 +26,7 @@ afterEach(() => {
 describeUnix('PhysicalEffectLock provider process conformance', () => {
   it('kernel-releases a crashed holder and requires reconciliation on reacquire', async () => {
     const provider = new UnixFlockProvider(tempDir());
-    const crashed = await provider.acquire('conversation:59199', Date.now() + 2_000);
+    const crashed = await provider.acquire('conversation:59199', Date.now() + waitDeadlineMs(5_000));
     const helperPid = Number(crashed.ownerId.split(':')[2]);
     expect(Number.isInteger(helperPid)).toBe(true);
 
@@ -34,7 +34,7 @@ describeUnix('PhysicalEffectLock provider process conformance', () => {
     // The kill is seen when Node reports the helper's exit; a busy machine needs more than a fixed 30 ms for that.
     await vi.waitFor(() => expect(() => crashed.assertHeld()).toThrow(), { timeout: waitDeadlineMs(2_000), interval: 10 });
 
-    const recovered = await provider.acquire('conversation:59199', Date.now() + 2_000);
+    const recovered = await provider.acquire('conversation:59199', Date.now() + waitDeadlineMs(5_000));
     expect(recovered.epoch).toBe(crashed.epoch + 1);
     expect(recovered.requiresReconciliation).toBe(true);
     recovered.assertHeld();
@@ -45,10 +45,10 @@ describeUnix('PhysicalEffectLock provider process conformance', () => {
     const stateDir = tempDir();
     const firstProvider = new UnixFlockProvider(stateDir);
     const secondProvider = new UnixFlockProvider(stateDir);
-    const first = await firstProvider.acquire('shared', Date.now() + 2_000);
+    const first = await firstProvider.acquire('shared', Date.now() + waitDeadlineMs(5_000));
     await expect(secondProvider.acquire('shared', Date.now() + 100)).rejects.toMatchObject({ code: 'deadline-exceeded' });
     await first.release();
-    const second = await secondProvider.acquire('shared', Date.now() + 2_000);
+    const second = await secondProvider.acquire('shared', Date.now() + waitDeadlineMs(5_000));
     expect(second.epoch).toBe(first.epoch + 1);
     await second.release();
   });

@@ -3,7 +3,7 @@
  * disposition that lets a live feature register without an invented bar, the last-rung
  * numbers, and the signal-only rows behind them. Spec: docs/specs/feature-maturation-ladder.md.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -212,6 +212,9 @@ describe('the governor records its would-deny rate without changing a verdict', 
   }
 
   it('writes fired for an admit and held for a would-deny; observe still allows', () => {
+    // One row a second at most: with the clock held, all of these fall into the same second.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    onTestFinished(() => clock.mockRestore());
     const h = governor().for('age-kill-backoff');
     const target = { key: 'session:s1', classId: 'session', keyIsVolatile: false };
     expect(h.admitSync(target).outcome).toBe('allow');

@@ -7,6 +7,7 @@
  * ends with the newest meta after back-to-back applies.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { withinLimit } from '../helpers/elapsedBound.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,7 +97,7 @@ describe('JournalSyncApplier asyncMetaWrite', () => {
     a.apply(PEER, [{ kind: 'topic-placement', incarnation: 'inc-1', entries: [placement(1)] }]);
     const started = Date.now();
     expect(await a.flushMeta(200)).toBe('timeout');
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(Date.now() - started).toBeLessThan(withinLimit(200)); // the disk itself never answers
     disk.release();
     expect(await a.flushMeta(5000)).toBe('persisted');
   });

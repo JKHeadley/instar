@@ -5,6 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { workedMs } from '../helpers/elapsedBound.js';
 import express from 'express';
 import { Router } from 'express';
 import request from 'supertest';
@@ -147,8 +148,6 @@ describe('SEC-125 compileFeaturePattern', () => {
 
   it('a worst-case allowed pattern over a long name finishes fast', () => {
     const re = compileFeaturePattern('.'.repeat(60) + '|' + '.'.repeat(60) + 'x$')!;
-    const t0 = Date.now();
-    re.test('a'.repeat(5000));
-    expect(Date.now() - t0).toBeLessThan(500);
+    expect(workedMs(() => { re.test('a'.repeat(5000)); })).toBeLessThan(500);
   });
 });
