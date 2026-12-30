@@ -35,6 +35,8 @@ export interface ProjectMetric {
   goalFrom?: string;
   /** The day (YYYY-MM-DD) the first number is expected; shown only while there is none. One that is no day is not shown. */
   firstOn?: string;
+  /** What the page says when the program counted its cases and what it looks for was in none of them: "None seen yet". Only for a `cause`. */
+  noneText?: string;
   /** Who counted by hand, for a number whose program reads a hand count. */
   countedBy?: string;
   /** What one case is called, singular and plural: ['gate opening', 'gate openings']. */
@@ -62,12 +64,14 @@ export interface MetricReading {
   at: number;
   value: number | null;
   cases: number;
+  /** Why there is no value, when the program failed or says so itself. */
+  why?: string;
 }
 
 export interface MetricVerdict {
   colour: MetricColour;
   why:
-    | 'goal-follows' | 'never-measured' | 'unreadable' | 'stale' | 'too-few-cases'
+    | 'goal-follows' | 'none-yet' | 'never-measured' | 'unreadable' | 'stale' | 'too-few-cases'
     | 'missed-goal' | 'worse-than-start' | 'no-better-than-start' | 'moving-away'
     | 'too-early' | 'no-date' | 'too-slow' | 'counter-not-green'
     | 'at-target' | 'on-course';
@@ -134,6 +138,8 @@ export function judgeMetric(m: ProjectMetric, readings: ReadonlyArray<MetricRead
   const base = { value: last?.value ?? null, start, startedAt, measuredAt: last?.at ?? null, progress: null, estimate: null };
   const grey = (why: MetricVerdict['why']): MetricVerdict => ({ ...base, colour: 'grey', why });
   if (!newest) return grey('never-measured');
+  // A complete count that found none is an answer; an older share is no longer true then. A reading with a reason is a failed one.
+  if (m.noneText !== undefined && newest.value === null && !newest.why && newest.cases >= m.minCases && newest.at <= now + FUTURE_SLACK && now - newest.at <= m.freshForMinutes * 60_000) return { ...grey('none-yet'), value: null, measuredAt: newest.at };
   if (typeof newest.value !== 'number' || !Number.isFinite(newest.value) || !Number.isFinite(newest.at) || newest.at > now + FUTURE_SLACK) return grey('unreadable');
   if (!(newest.cases >= m.minCases)) return grey('too-few-cases');
   if (!(now - newest.at <= m.freshForMinutes * 60_000)) return grey('stale');
@@ -206,6 +212,7 @@ export function checkDefinitions(defs: ReadonlyArray<ProjectMetric>): string[] {
     if (d.goalFrom !== undefined && !(typeof d.goalFrom === 'string' && /^\d{4}-\d\d-\d\d$/.test(d.goalFrom) && Number.isFinite(Date.parse(d.goalFrom)))) out.push(`${d.id}: goalFrom is the day the goal is set, like 2026-01-31.`);
     if (d.caseName !== undefined && !(Array.isArray(d.caseName) && d.caseName.length === 2 && d.caseName.every((x) => typeof x === 'string' && x.trim()))) out.push(`${d.id}: caseName is one case and several, like ["walk", "walks"].`);
     if (d.note !== undefined && (typeof d.note !== 'string' || !d.note.trim() || d.note.length > 200)) out.push(`${d.id}: the note is one sentence, at most 200 characters.`);
+    if (d.noneText !== undefined && (d.role !== 'cause' || typeof d.noneText !== 'string' || !d.noneText.trim())) out.push(`${d.id}: noneText is a few words, and only for a cause.`);
     if (d.countedBy !== undefined && (typeof d.countedBy !== 'string' || !d.countedBy.trim())) out.push(`${d.id}: countedBy names who counted.`);
     if (d.startFrom !== undefined && !startOk(d.startFrom)) out.push(`${d.id}: startFrom has a value, seven full days like 2026-01-01 to 2026-01-07 (fourteen for a number that covers two weeks), and its source.`);
     out.push(...checkRun(defs, d));

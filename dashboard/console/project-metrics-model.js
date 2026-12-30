@@ -74,6 +74,7 @@ export function verdictWords(m, now = Date.now()) {
   const v = m.verdict || {};
   switch (v.why) {
     case 'goal-follows': return now < Date.parse(`${m.goalFrom}T00:00`) + DAY ? `Goal will be set ${goalDay(m)}` : `Goal was due ${goalDay(m)}`;
+    case 'none-yet': return m.noneText;
     case 'at-target': if (m.run && !m.run.done) return runText(m.run); return m.kind === 'hold' ? 'Holding' : 'Goal reached';
     case 'on-course': return 'Getting closer, on time';
     case 'too-slow': return 'Getting closer, too slowly';
