@@ -33937,7 +33937,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               // (conversation-groups-phone §3: "already a project?" must never come from a tail read).
               const cosLoadUnionComplete = (flush = true): Array<{ data: Record<string, unknown>; origin: string }> | null => {
                 // Write out this machine's queued records first, so a binding it made a moment ago is on disk to be seen.
-                try { if (flush) cosJournal.flush(); } catch { /* @silent-fallback-ok: an unflushed queue only makes the read older; the refusal paths still hold */ }
+                try { if (flush) cosJournal.flush({ wait: false }); } catch { /* @silent-fallback-ok: an unflushed queue only makes the read older; the refusal paths still hold */ }
                 const all = cosJournal.readKindComplete(storeMod.CHIEF_OF_STAFF_RECORD_KIND);
                 const peersWhole = cosPeerStreams.peerStreamsReadComplete(storeMod.CHIEF_OF_STAFF_STORE_KEY);
                 if (!all.complete || !peersWhole) {
@@ -33954,7 +33954,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 return [...own, ...peers];
               };
               const cosLoadMomentumEvidence = () => {
-                try { cosJournal.flush(); } catch { return null; } // @silent-fallback-ok: an unflushed evidence journal is unknown
+                try { cosJournal.flush({ wait: false }); } catch { return null; } // @silent-fallback-ok: an unflushed evidence journal is unknown
                 const own = cosJournal.readKindComplete(storeMod.CHIEF_OF_STAFF_RECORD_KIND);
                 if (!own.complete) return null;
                 return own.entries.map((entry) => ({ data: entry.data as Record<string, unknown>, origin: meshSelfId }));

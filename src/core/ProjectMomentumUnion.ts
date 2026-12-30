@@ -14,7 +14,7 @@ import { PROJECT_MOMENTUM_RECORD_KIND, PROJECT_MOMENTUM_STORE_KEY } from './Proj
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
 
 export interface MomentumJournalReader {
-  flush(): void;
+  flush(opts?: { wait?: boolean }): void;
   readKindComplete(kind: string): { complete: boolean; entries: Array<{ data: unknown }> };
 }
 
@@ -36,7 +36,7 @@ export interface MomentumUnionRead {
 export function createMomentumUnionReader(deps: { journal: MomentumJournalReader; peers: MomentumPeerStreams | null; selfMachineId: string }): () => MomentumUnionRead {
   return () => {
     try {
-      deps.journal.flush();
+      deps.journal.flush({ wait: false }); // the lines only have to be in the file
       const own = deps.journal.readKindComplete(PROJECT_MOMENTUM_RECORD_KIND);
       const entries: MomentumUnionEntry[] = own.entries.map((e) => {
         const d = e.data as Record<string, unknown>;
