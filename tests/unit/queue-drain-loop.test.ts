@@ -5,6 +5,7 @@
  * forced re-place, Eternal-Sentinel episode latch, mirror reconciliation,
  * sustained-failure (P19).
  */
+import { tapWithWords } from '../../src/messaging/answerButtons.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +13,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PendingInboundStore } from '../../src/core/PendingInboundStore.js';
 import {
+  WAITED_LINE,
   QueueDrainLoop,
   WORK_ADMISSION_REFUSAL_REASON,
   type QueueDrainLoopDeps,
@@ -737,5 +739,242 @@ describe('sustained-failure (P19 clause): wedged owner, fake clock, bounded ever
     }
     // Episode-latched logging: bounded, not one line per tick.
     expect(deps.logs.length).toBeLessThan(100);
+  });
+});
+
+describe('a kept message waits for the machine that owns its conversation', () => {
+  /** What the router answers while that machine is away and no other one may take the conversation. */
+  const away: DrainDispatchResult = { kind: 'un-routable', reason: 'placement-blocked' };
+  const arrives = async (h: DrainHandover): Promise<DrainDispatchResult> =>
+    h.commitReceipt() ? { kind: 'local-delivered' } : { kind: 'handover-refused' };
+
+  async function ticks(minutes: number, on: QueueDrainLoop = loop): Promise<void> {
+    for (let t = 0; t < minutes * 4; t++) {
+      advance(15_000);
+      await on.tick();
+    }
+  }
+  /** The leading server starts again: same store and holder, a new boot id. */
+  function restarted(): QueueDrainLoop {
+    const next = new QueueDrainLoop({ ...deps, bootSessionId: 'boot-2' });
+    next.onLeaseAcquired('mac-a');
+    return next;
+  }
+
+  let ownerIsAway: boolean;
+  /** The conversation's machine (or the one that took it over) can be reached again. */
+  function back(result: DrainDispatchResult | ((h: DrainHandover) => Promise<DrainDispatchResult>) = arrives): void {
+    ownerIsAway = false;
+    deps.dispatchCalls.length = 0;
+    deps.dispatchResults.set('*', result);
+  }
+
+  beforeEach(() => {
+    ownerIsAway = true;
+    deps.ownerAway = () => ownerIsAway;
+    deps.forceReplaceResult = false;
+    deps.dispatchResults.set('*', away);
+  });
+
+  it('40 minutes away, then back: every message is given in once, in order, with its real time', async () => {
+    const written = new Date(clock.wall).toISOString();
+    const seqs = [enqueue('101', 'tg-1'), enqueue('101', 'tg-2')];
+    await ticks(40);
+    expect(deps.lossReports).toEqual([]);
+    expect(seqs.map((seq) => store.getRow(seq)?.state)).toEqual(['queued', 'queued']);
+
+    const given: DrainMessage[] = [];
+    back(async (h) => {
+      given.push(deps.dispatchCalls[deps.dispatchCalls.length - 1]);
+      return arrives(h);
+    });
+    await ticks(10);
+    expect(given.map((m) => m.messageId)).toEqual(['tg-1', 'tg-2']);
+    expect(given[0].enqueuedAt).toBe(written);
+    expect(given[0].payload.startsWith(`${WAITED_LINE}\n`)).toBe(true);
+    expect(seqs.map((seq) => store.getRow(seq)?.state)).toEqual(['delivered', 'delivered']);
+  });
+
+  it('a restart of the leading server does not shorten the wait', async () => {
+    const seq = enqueue('101', 'tg-1');
+    await ticks(5);
+    const next = restarted();
+    back();
+    await ticks(6, next);
+    expect(store.getRow(seq)?.state).toBe('delivered');
+    expect(deps.lossReports).toEqual([]);
+  });
+
+  it('another machine led in between: given in once, with a line that lets the session leave it alone', async () => {
+    const seq = enqueue('101', 'tg-1', 'are the pears ripe?');
+    await ticks(5);
+    loop.onLeaseAcquired('mac-b');
+    back();
+    await ticks(10);
+    expect(deps.dispatchCalls.map((m) => m.payload)).toEqual([`${WAITED_LINE}\nare the pears ripe?`]);
+    expect(store.getRow(seq)?.state).toBe('delivered');
+    expect(deps.lossReports).toEqual([]);
+  });
+
+  it('a stop in between ends the wait (control)', async () => {
+    const seq = enqueue('101', 'tg-1');
+    await ticks(5);
+    loop.onOperatorStop('101');
+    back();
+    await ticks(6);
+    expect(store.getRow(seq)?.terminal_reason).toBe('operator-stop');
+    expect(deps.dispatchCalls).toEqual([]);
+  });
+
+  it('three days away: still kept, nothing reported lost, then given in once', async () => {
+    const seq = enqueue('101', 'tg-1');
+    await ticks(3 * 24 * 60);
+    expect(store.getRow(seq)?.state).toBe('queued');
+    expect(deps.lossReports).toEqual([]);
+    back();
+    await ticks(1);
+    expect(deps.dispatchCalls.map((m) => m.messageId)).toEqual(['tg-1']);
+    expect(store.hasReceipt('101', 'tg-1')).toBe(true);
+    expect(deps.lossReports).toEqual([]);
+  });
+
+  it('a nap of the leading computer does not end the wait', async () => {
+    const seq = enqueue('101', 'tg-1');
+    await ticks(5);
+    advance(60 * 60_000);
+    back();
+    await loop.onWake(60 * 60_000, 'high');
+    await ticks(1);
+    expect(store.getRow(seq)?.state).toBe('delivered');
+    expect(deps.lossReports).toEqual([]);
+  });
+
+  it('once that machine is back, the usual limits hold again and a failure is reported (control)', async () => {
+    const seq = enqueue('101', 'tg-1');
+    await ticks(40);
+    back(away);
+    await ticks(40);
+    expect(store.getRow(seq)?.state).toBe('expired');
+    expect(deps.lossReports).toHaveLength(1);
+  });
+
+  it('a reachable machine that cannot take the message changes nothing about the limits (control)', async () => {
+    const seq = enqueue('101', 'tg-1');
+    back(away);
+    await ticks(40);
+    expect(store.getRow(seq)?.state).toBe('expired');
+    expect(deps.lossReports).toHaveLength(1);
+  });
+
+  it('an app message keeps its own time limit (control)', async () => {
+    const seq = enqueue('app:42', 'am-1');
+    await ticks(40);
+    expect(store.getRow(seq)?.terminal_reason).toBeTruthy();
+  });
+
+  it('says once after 90 minutes and once the next morning that it still waits, also across a restart', async () => {
+    const told: string[] = [];
+    deps.timeZone = 'America/Los_Angeles'; // written at 1:00 PM there
+    deps.tellStillWaiting = (sessionKey, messageId, text) => { told.push(`${sessionKey} ${messageId} ${text}`); };
+    enqueue('101', 'tg-1', 'are the pears ripe?');
+    enqueue('101', 'tg-2');
+    enqueue('app:42', 'am-1');
+    await ticks(89);
+    expect(told).toEqual([]);
+    await ticks(2);
+    expect(told).toEqual([expect.stringMatching(/^101 tg-1 I haven't answered 2 of your messages yet\. The first is from 1:00 PM: “are the pears ripe\?”\./)]);
+    const next = restarted();
+    await ticks(17 * 60, next); // 7:31 AM
+    expect(told).toHaveLength(1);
+    await ticks(3 * 24 * 60, next);
+    expect(told).toHaveLength(2);
+  });
+
+  it.each([
+    ['no machine took it', false],
+    ['this machine shall answer, and its first try fails', 'local'],
+  ] as const)('the machine comes back during the last try, %s: delivered later, nothing reported lost', async (_, answer) => {
+    const seq = enqueue('101', 'tg-1');
+    deps.forceReplace = async () => { back({ kind: 'failed', error: new Error('not yet') }); return answer; };
+    for (let m = 0; ownerIsAway && m < 60; m++) await ticks(1);
+    expect(ownerIsAway).toBe(false);
+    expect(store.getRow(seq)?.state).toBe('queued');
+    back();
+    await ticks(5);
+    expect(deps.dispatchCalls.map((m) => m.messageId)).toEqual(['tg-1']);
+    expect(store.getRow(seq)?.state).toBe('delivered');
+    expect(deps.lossReports).toEqual([]);
+  });
+
+  it('"No longer needed": what the person cancelled is not carried out, what they wrote later is', async () => {
+    const settled: string[][] = [];
+    let told = 0;
+    deps.timeZone = 'America/Los_Angeles';
+    deps.tellStillWaiting = () => { told += 1; };
+    deps.onNoLongerNeeded = (_sessionKey, ids) => { settled.push(ids); };
+    enqueue('101', 'tg-1', 'send the list of pears');
+    enqueue('101', 'tg-2', '/new');
+    await ticks(91);
+    expect(told).toBe(1);
+    enqueue('101', 'tg-3', 'No longer needed');
+    await ticks(5);
+    enqueue('101', 'tg-4', 'and the plums?');
+    await ticks(5);
+    expect(settled).toEqual([['tg-1', 'tg-2', 'tg-3']]);
+    back();
+    await ticks(5);
+    const cancelled = "[The person has since said that this is no longer needed. Don't carry it out and don't answer it.]";
+    expect(deps.dispatchCalls.map((m) => m.payload)).toEqual([
+      `${cancelled}\nsend the list of pears`, `${cancelled}\nNo longer needed`, `${WAITED_LINE}\nand the plums?`,
+    ]);
+    expect(deps.lossReports).toEqual([]);
+  });
+
+  it('a cancelled message that cannot be delivered in the end is not reported as lost', async () => {
+    deps.timeZone = 'America/Los_Angeles';
+    deps.tellStillWaiting = () => {};
+    const first = enqueue('101', 'tg-1', 'send the list of pears');
+    await ticks(91);
+    enqueue('101', 'tg-2', 'No longer needed');
+    await ticks(1);
+    back({ kind: 'un-routable', reason: 'placement-blocked' });
+    await ticks(3 * 60);
+    expect({ state: store.getRow(first)?.state, lost: deps.lossReports }).toEqual({ state: 'expired', lost: [] });
+  });
+
+  it('a tap with own words behind it cancels nothing: the session reads both, and no reminder comes', async () => {
+    const settled: string[][] = [];
+    const told: string[] = [];
+    deps.timeZone = 'America/Los_Angeles'; // written at 1:00 PM there
+    deps.tellStillWaiting = (_sessionKey, _messageId, text) => { told.push(text); };
+    deps.onNoLongerNeeded = (_sessionKey, ids) => { settled.push(ids); };
+    enqueue('101', 'tg-1', 'send the list of pears');
+    await ticks(91);
+    const words = 'only the ripe ones, please';
+    const tap = tapWithWords('No longer needed', clock.wall, { text: words, timestamp: new Date(clock.wall - 60_000).toISOString() } as never, deps.timeZone);
+    enqueue('101', 'tg-2', words);
+    enqueue('101', 'tg-3', tap);
+    await ticks(10);
+    expect({ settled, told: told.length }).toEqual({ settled: [], told: 1 });
+    back();
+    await ticks(5);
+    expect(deps.dispatchCalls.map((m) => m.payload)).toEqual(['send the list of pears', words, tap].map((text) => `${WAITED_LINE}\n${text}`));
+  });
+
+  it('a slash command that waited is given in as it was typed', async () => {
+    enqueue('101', 'tg-1', '/new');
+    await ticks(40);
+    back();
+    await ticks(1);
+    expect(deps.dispatchCalls.map((m) => m.payload)).toEqual(['/new']);
+  });
+
+  it('two days later it is still known that a message arrived', async () => {
+    back();
+    enqueue('101', 'tg-1');
+    await ticks(1);
+    advance(2 * 24 * 60 * 60_000);
+    await ticks(1);
+    expect(store.hasReceipt('101', 'tg-1')).toBe(true);
   });
 });

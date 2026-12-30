@@ -43,13 +43,13 @@ export function sendDeterministicTelegramNotice<T>(transport: { sendToTopic(topi
  * `never-silent-floor` always delivers it. Optional one row of buttons (the one-tap ask).
  */
 export function sendNeverSilentTelegramNotice<T>(
-  transport: { sendToTopic(topicId: number, text: string, options?: { inlineButtons?: Array<{ text: string; data: string }>; provenance?: 'automation' }): Promise<T> },
-  topicId: number, text: string, inboundMessageId: string, buttons?: Array<{ text: string; data: string }>, sendId?: string,
+  transport: { sendToTopic(topicId: number, text: string, options?: { inlineButtons?: Array<{ text: string; data: string }>; answers?: string[]; provenance?: 'automation' }): Promise<T> },
+  topicId: number, text: string, inboundMessageId: string, buttons?: Array<{ text: string; data: string }>, sendId?: string, answers?: string[],
 ): Promise<T> {
   const envelope = { origin: 'automated' as const, category: categoryForProducer('never-silent'), sourceContext: 'never-silent', inboundMessageId };
   const service = transports.get(transport);
   const send = () => withNotificationEnvelope(envelope,
-    async () => transport.sendToTopic(topicId, text, { provenance: 'automation', ...(buttons?.length ? { inlineButtons: buttons } : {}) }));
+    async () => transport.sendToTopic(topicId, text, { provenance: 'automation', ...(buttons?.length ? { inlineButtons: buttons } : {}), ...(answers?.length ? { answers } : {}) }));
   // Under a number, the watcher itself makes the next try; without one this is the only try, and the general recovery carries it.
   return sendId ? withDeterministicOrigin(service, 'never-silent-notice', () => service ? service.runAsNumberedAutomation('never-silent-notice', topicId, sendId, send) : send())
     : withDeterministicOrigin(service, 'never-silent', send);
