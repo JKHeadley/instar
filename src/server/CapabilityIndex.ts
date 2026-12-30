@@ -1689,6 +1689,16 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     }),
   },
   {
+    key: 'ownerStandingDecisions',
+    prefixes: ['/owner-standing-decisions'],
+    description: 'The page of the standing decisions of the owner, which the agent keeps, shown at every start of a session.',
+    build: () => ({
+      enabled: true,
+      endpoints: ['GET /owner-standing-decisions/session-context — { present, block }: the page as a start shows it. Empty without a page, and for a caller who may not read the words of the owner'],
+      hint: 'The hook standing-decisions.mjs prints it at start, resume, clear and after a compaction.',
+    }),
+  },
+  {
     key: 'correctionLearning',
     prefixes: ['/preferences', '/corrections'],
     description: 'Correction & Preference Learning Sentinel — turns repeated corrections into durable, structurally-injected preferences (Slice 1a) and records distilled, scrubbed correction/preference patterns (Slice 1b). The Preferences dashboard tab surfaces both read-only (Slice 2). SIGNAL-ONLY; never blocks/rewrites a message. Ships OFF (monitoring.correctionLearning.enabled).',
