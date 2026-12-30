@@ -81,7 +81,12 @@ describe('release-local mirrors publish.yml', () => {
 
   it('requires the stable npm publish command on both paths', () => {
     expect(stableCommands).toContain('bash scripts/publish-npm-release.sh');
-    expect(local).toContain("run('npm', ['publish', '--access', 'public'");
+    expect(local).toContain("run('npm', ['publish', '--access', 'public', '--tag', 'fleet'");
+  });
+
+  it('reads the highest stable version for both the tier and the next number', () => {
+    expect(stableCommands.match(/NPM_VERSION=\$\(node scripts\/resolve-publish-version\.mjs --highest-published\)/g)).toHaveLength(2);
+    expect(local.match(/= publishedVersionRead\(\)/g)).toHaveLength(2);
   });
 
   it('mirrors the workflow commands that are not node scripts', () => {

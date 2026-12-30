@@ -35,7 +35,7 @@
  *   8. check-upgrade-guide
  *   9. prepublishOnly's gates, run up front so --dry-run covers them:
  *      verify-codex-stage-b-release-evidence + check-contract-evidence
- *  10. npm publish --access public   (NOT --provenance: that needs CI's OIDC)
+ *  10. npm publish --access public --tag fleet   (NOT --provenance: that needs CI's OIDC)
  *  11. post-publish-smoke
  *  12. commit "chore: release vX [skip ci]" WITH hooks, then push commit and
  *      tag vX in ONE `git push --atomic`, with publish.yml's rebase-retry loop
@@ -505,17 +505,17 @@ step('Preflight: clean tree on an up-to-date main');
   // An unfinished release: npm is AHEAD of main. Cutting another release now
   // would bury it (1.3.1362, 2026-10-20). A dry run warns; a real run stops.
   {
-    const lv = run('npm', ['view', 'instar', 'version', '--prefer-online', ...npmAuthArgs], { capture: true, quiet: true });
+    const lv = publishedVersionRead();
     const latest = lv.stdout.trim();
     const local = readPkgVersion();
     if (lv.status !== 0 || !SEMVER.test(latest)) {
-      const msg = `could not read the latest instar version from npm (exit ${lv.status}) — cannot check for an unfinished release`;
+      const msg = `could not read the highest stable instar version from npm (exit ${lv.status}) — cannot check for an unfinished release`;
       if (opts.dryRun) console.log(`WARNING (a real run would stop here): ${msg}`); else fail(msg);
     } else if (npmAheadOfMain(latest, local)) {
       const msg = unfinishedReleaseMessage('instar', latest, local, opts.remote);
       if (opts.dryRun) console.log(`WARNING (a real run would stop here): ${msg}`); else fail(msg);
     } else {
-      console.log(`npm latest ${latest}, main ${local}: npm shows no unfinished release`);
+      console.log(`Highest published stable version ${latest}, main ${local}: npm shows no unfinished release`);
     }
     // Signals that do NOT depend on npm visibility (npm can hold a version in
     // "Validating" while `npm view` still returns the old latest).
@@ -626,11 +626,13 @@ step('Check if NEXT.md has content to publish');
 
 // ── 5. release-tier gate ──────────────────────────────────────────────
 step('Release-tier gate (scripts/resolve-release-tier.mjs)');
+function publishedVersionRead() {
+  return run('node', ['scripts/resolve-publish-version.mjs', '--highest-published', ...npmAuthArgs], { capture: true, quiet: true });
+}
 function npmPublishedVersion() {
-  const r = run('npm', ['view', 'instar', 'version'], { capture: true });
+  const r = publishedVersionRead();
   const v = r.stdout.trim();
-  // publish.yml falls back to "0.0.0" when `npm view` fails. Locally that would
-  // resolve the version from package.json alone, so fail closed instead.
+  // Do not allocate a release number from package.json alone if npm is unavailable.
   if (r.status !== 0 || !SEMVER.test(v)) fail(`could not read the published instar version from npm (npm view exited ${r.status}: ${r.stderr.trim().split('\n').pop() || v})`);
   return v;
 }
@@ -699,7 +701,7 @@ checkCiRuns(SLUG, 'just before publish');
 if (opts.dryRun) {
   const guide = `upgrades/${VERSION}.md`;
   console.log('\n══ DRY RUN COMPLETE ══');
-  console.log(`Would publish:  instar@${VERSION}  (npm publish --access public, without --provenance)`);
+  console.log(`Would publish:  instar@${VERSION}  (npm publish --access public --tag fleet, without --provenance)`);
   console.log(`Would commit:   "chore: release v${VERSION} [skip ci]" (package.json, package-lock.json, ${guide}, consumed fragments) with hooks`);
   console.log(`Would push:     git push --atomic ${opts.remote} HEAD:main v${VERSION} (rebase-retry ×5, only when ${opts.remote}/main moved)`);
   stopCleanly('Dry run: tree restored. Nothing was published, committed or pushed.');
@@ -722,13 +724,13 @@ console.log('      attestation; everything else matches publish.yml.');
   }
   // stdin closed: npm can never sit waiting on an OTP prompt. A missing OTP
   // becomes an EOTP failure, resolved against the registry below.
-  console.log(`$ npm publish --access public${npmAuthArgs.length ? ' --userconfig <path>' : ''}${otpArgs.length ? ' --otp <hidden>' : ''}`);
+  console.log(`$ npm publish --access public --tag fleet${npmAuthArgs.length ? ' --userconfig <path>' : ''}${otpArgs.length ? ' --otp <hidden>' : ''}`);
   // npm 11's otplease rethrows EOTP at once when stdin is not a TTY, so the
   // web-auth URL-and-poll flow never starts (verified against the installed
   // npm by tests/unit/release-local-steps.test.ts). The timeout is the backstop
   // for an npm that ever polls anyway; a timeout is resolved against the
   // registry like any other failure.
-  const pub = run('npm', ['publish', '--access', 'public', ...npmAuthArgs, ...otpArgs], { noStdin: true, quiet: true, timeoutMs: PUBLISH_TIMEOUT_MS });
+  const pub = run('npm', ['publish', '--access', 'public', '--tag', 'fleet', ...npmAuthArgs, ...otpArgs], { noStdin: true, quiet: true, timeoutMs: PUBLISH_TIMEOUT_MS });
   if (pub.timedOut) console.log(`npm publish did not finish within ${PUBLISH_TIMEOUT_MS / 60000} min and was stopped.`);
   if (pub.status === 0) {
     published = true;

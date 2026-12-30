@@ -83,9 +83,9 @@ jobs:
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main
           git show origin/main:.instar/release-tier.json > "$RUNNER_TEMP/release-tier.json"
           node scripts/signed-candidate-release.mjs require-hold "$RUNNER_TEMP/release-tier.json"
-          stable_base="$(npm view instar@latest version --prefer-online)"
-          [[ "$stable_base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$(node -p 'require("./package.json").version')" == "$stable_base" ]]
+          stable_base="$(node scripts/resolve-publish-version.mjs --highest-published)"
+          [[ "$stable_base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$(node -p 'require("./package.json").version')" == "$stable_base" ]] || exit 1
       - name: Pin the release source
         id: source
         env:
@@ -293,7 +293,7 @@ jobs:
         if: steps.guide-check.outputs.skip != 'true'
         id: tier-gate
         run: |
-          NPM_VERSION=$(npm view instar version 2>/dev/null || echo "0.0.0")
+          NPM_VERSION=$(node scripts/resolve-publish-version.mjs --highest-published)
           LOCAL_VERSION=$(node -p "require('./package.json').version")
           echo "npm has:      $NPM_VERSION"
           echo "package.json: $LOCAL_VERSION"
@@ -347,7 +347,7 @@ jobs:
           # The old behavior (always derive from NPM, ignore package.json) made
           # an operator-intended major bump structurally impossible. That is the
           # exact failure this policy closes.
-          NPM_VERSION=$(npm view instar version 2>/dev/null || echo "0.0.0")
+          NPM_VERSION=$(node scripts/resolve-publish-version.mjs --highest-published)
           LOCAL_VERSION=$(node -p "require('./package.json').version")
           echo "npm has:        $NPM_VERSION"
           echo "package.json:   $LOCAL_VERSION"
@@ -417,6 +417,7 @@ jobs:
         run: bash scripts/publish-npm-release.sh "${{ steps.package.outputs.file }}"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          INSTAR_NPM_RELEASE_TAG: fleet
           INSTAR_NPM_PUBLISH_HOLD_HINT: ${{ vars.INSTAR_NPM_PUBLISH_HOLD_HINT }}
 
       - name: Mark the version as consumed (published/ tag)
@@ -550,8 +551,8 @@ jobs:
         working-directory: candidate
         run: |
           [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
-          STABLE_BASE="$(npm view instar@latest version --prefer-online)"
-          [[ "$(node -p 'require("./package.json").version')" == "$STABLE_BASE" ]]
+          STABLE_BASE="$(node scripts/resolve-publish-version.mjs --highest-published)"
+          [[ "$(node -p 'require("./package.json").version')" == "$STABLE_BASE" ]] || exit 1
           export STABLE_BASE
           version="$(node ../control/scripts/signed-candidate-release.mjs version)"
           # Up to three tries, like the stable publish job: a registry or binary-host timeout (onnxruntime-node
@@ -647,7 +648,9 @@ jobs:
           git show origin/main:.instar/release-tier.json > "$RUNNER_TEMP/release-tier.json"
           node scripts/signed-candidate-release.mjs require-hold "$RUNNER_TEMP/release-tier.json"
           npm view instar dist-tags --json --prefer-online > "$RUNNER_TEMP/tags-before.json"
-          [[ "$(node -p 'require(process.argv[1]).latest' "$RUNNER_TEMP/tags-before.json")" == "$STABLE_BASE" ]]
+          # The public tag may trail fleet. Keep its validity check separate from the stable build number.
+          [[ "$(node -p 'require(process.argv[1]).latest' "$RUNNER_TEMP/tags-before.json")" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$(node scripts/resolve-publish-version.mjs --highest-published)" == "$STABLE_BASE" ]] || exit 1
           printf 'tarball=%s\n' "$RUNNER_TEMP/candidate/instar-$version.tgz" >> "$GITHUB_OUTPUT"
       - name: Publish only the verified tarball under the fixed candidate tag
         env:

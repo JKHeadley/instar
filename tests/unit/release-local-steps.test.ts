@@ -753,6 +753,7 @@ describe('--reconcile <version>: rebuild a published-but-never-landed cut from n
     const script = [
       '#!/bin/sh',
       `if [ "$1" = view ] && [ "$2" = instar ] && [ "$3" = version ]; then echo ${latest}; exit 0; fi`,
+      `if [ "$1" = view ] && [ "$2" = instar ] && [ "$3" = versions ]; then echo '["${latest}"]'; exit 0; fi`,
       `if [ "$1" = view ] && [ "$2" = "instar@1.0.1" ] && [ "$3" = version ]; then ${has101 ? 'echo 1.0.1; exit 0' : 'echo "npm error code E404" >&2; exit 1'}; fi`,
       `if [ "$1" = view ] && [ "$2" = "instar@1.0.1" ] && [ "$3" = gitHead ]; then echo ${head()}; exit 0; fi`,
       `if [ "$1" = pack ] && [ "$2" = "instar@1.0.1" ]; then cp "${tgzDir}/instar-1.0.1.tgz" "$4/"; echo '[{"filename":"instar-1.0.1.tgz"}]'; exit 0; fi`,
@@ -770,7 +771,7 @@ describe('--reconcile <version>: rebuild a published-but-never-landed cut from n
     fs.mkdirSync(bin);
     g(tmp, 'init', '--bare', '--initial-branch=main', bare);
     g(tmp, 'clone', '-q', bare, clone);
-    for (const f of ['scripts/release-local.mjs', 'scripts/lib/release-local-steps.mjs', 'scripts/release-cut-diff.mjs']) {
+    for (const f of ['scripts/release-local.mjs', 'scripts/lib/release-local-steps.mjs', 'scripts/release-cut-diff.mjs', 'scripts/resolve-publish-version.mjs']) {
       write(f, fs.readFileSync(path.join(ROOT_REPO, f), 'utf-8'));
     }
     write('package.json', pkg('1.0.0'));
@@ -1203,7 +1204,7 @@ describe('release-local.mjs wiring', () => {
     expect(src).toContain("clearInflight(VERSION);");
   });
   it("the preflight's npm view uses the same npm auth args as --reconcile", () => {
-    expect(src).toContain("run('npm', ['view', 'instar', 'version', '--prefer-online', ...npmAuthArgs]");
+    expect(src).toContain("run('node', ['scripts/resolve-publish-version.mjs', '--highest-published', ...npmAuthArgs]");
   });
   it('a timed-out publish is passed to the registry check as timed out', () => {
     expect(src).toContain('timedOut: Boolean(pub.timedOut)');
