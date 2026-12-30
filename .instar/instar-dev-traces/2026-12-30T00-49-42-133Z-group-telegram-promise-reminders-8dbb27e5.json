@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-telegram-promise-reminders",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T00:49:42.133Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-promise-reminders.md",
+  "artifactSha256": "5ff968f42aad95cba52739acc2575492e2c19083f646c0f021d10df1b46049d6",
+  "coveredFiles": [
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/shared/StallDetector.ts",
+    "tests/unit/promise-tracking.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Checking the origin where the message is sent keeps both trackers consistent without adding a second timer.",
+  "eli16Path": "upgrades/side-effects/telegram-promise-reminders.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-telegram-promise-reminders.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "392c58cda297db3b1185839a724fe3d0ebf5061770f7ab72b27bf7b95539423a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T00:49:42.463Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

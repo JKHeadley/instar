@@ -128,16 +128,21 @@ export class StallDetector {
   /** Track an outbound message for promise detection */
   trackOutboundMessage(channelId: string, sessionName: string, text: string): void {
     if (this.isPromiseMessage(text)) {
-      this.pendingPromises.set(channelId, {
-        channelId,
-        sessionName,
-        promiseText: text.slice(0, 100),
-        promisedAt: Date.now(),
-        alerted: false,
-      });
+      this.trackPromise(channelId, sessionName, text);
     } else if (this.pendingPromises.has(channelId) && this.isFollowThroughMessage(text)) {
       this.pendingPromises.delete(channelId);
     }
+  }
+
+  /** Store a promise already identified by the channel adapter. */
+  trackPromise(channelId: string, sessionName: string, text: string): void {
+    this.pendingPromises.set(channelId, {
+      channelId,
+      sessionName,
+      promiseText: text.slice(0, 100),
+      promisedAt: Date.now(),
+      alerted: false,
+    });
   }
 
   /** Get current stall/promise counts for health status */

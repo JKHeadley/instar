@@ -137,8 +137,87 @@ describe('Promise Tracking', () => {
       adapter.registerTopicSession(42, 'test-session');
     });
 
+    async function useTracker(shared: boolean) {
+      const { StallDetector } = await import('../../src/messaging/shared/StallDetector.js');
+      adapter.sharedStallDetector = shared ? new StallDetector() : null;
+      adapter.holderForwardPolicy = { decide: () => shared ? 'forward' : 'local' };
+      adapter.outboundRelay = vi.fn(async () => ({ messageId: 2, topicId: 42 }));
+      return () => shared ? adapter.sharedStallDetector.getStatus().pendingPromises : adapter.pendingPromises.size;
+    }
+
+    it('ignores startup notices on both direct and forwarded sends', async () => {
+      for (const shared of [false, true]) {
+        const count = await useTracker(shared);
+        await adapter.sendToTopic(42, 'Starting the workspace. One moment.');
+        expect(count()).toBe(0);
+        if (shared) expect(adapter.outboundRelay).toHaveBeenCalled();
+      }
+    });
+
+    it('keeps a timed session promise through a receipt and automation', async () => {
+      for (const shared of [false, true]) {
+        const count = await useTracker(shared);
+        await adapter.sendToTopic(42, "I'll have it in ten minutes", { provenance: 'agent' });
+        await adapter.sendToTopic(42, 'Got it.', { provenance: 'agent' });
+        await adapter.sendToTopic(42, 'The result of the scheduled scan is ready.', { provenance: 'automation' });
+        expect(count()).toBe(1);
+      }
+    });
+
+    it('keeps interim updates pending until a result or cancellation in both trackers', async () => {
+      for (const shared of [false, true]) {
+        const count = await useTracker(shared);
+        const reply = (text: string) => adapter.sendToTopic(42, text, { provenance: 'agent' });
+        for (const answer of ['All six checks passed.', 'Done. The page will be there on Monday.', 'Yes, the door is still open.', 'The survey is complete. '.repeat(10) + 'The blue region is still the largest one.', 'The report will not come today.', "The report won't come because the source was removed."]) {
+          await reply('Let me check.');
+          for (const interim of [
+            'Still on it. The checks are running.', 'Nearly done, just a few more minutes.', 'Halfway through the last batch.',
+            'I have two steps left.', 'The report is halfway there.', 'The result will follow shortly.', 'The build is at step three of seven.',
+          ]) {
+            await reply(interim);
+            expect(count(), interim).toBe(1);
+          }
+          await reply(answer);
+          expect(count()).toBe(0);
+        }
+      }
+    });
+
+    it('ends a promise on a short session answer in both trackers', async () => {
+      for (const shared of [false, true]) {
+        const count = await useTracker(shared);
+        await adapter.sendToTopic(42, 'Let me check.', { provenance: 'agent' });
+        expect(count()).toBe(1);
+        await adapter.sendToTopic(42, 'The blue folder contains all six requested charts.', { provenance: 'agent' });
+        expect(count()).toBe(0);
+      }
+    });
+
+    it('does not restart an expired promise from its own reminder', async () => {
+      const clock = vi.spyOn(Date, 'now');
+      try {
+        const start = Date.now();
+        for (const shared of [false, true]) {
+          await useTracker(shared);
+          const alerts = vi.fn(async (event: { messageText: string }) => {
+            await adapter.sendToTopic(42, 'Checking on ' + event.messageText);
+          });
+          if (shared) adapter.sharedStallDetector.setOnStall(alerts);
+          clock.mockReturnValue(start);
+          await adapter.sendToTopic(42, 'One moment please.', { provenance: 'agent' });
+          apiCallMock.mockClear();
+          for (const minutes of [11, 22]) {
+            clock.mockReturnValue(start + minutes * 60_000);
+            if (shared) await adapter.sharedStallDetector.check();
+            else await adapter.checkForStalls();
+          }
+          expect(shared ? alerts : apiCallMock).toHaveBeenCalledTimes(1);
+        }
+      } finally { clock.mockRestore(); }
+    });
+
     it('tracks promise when agent sends a promise message', async () => {
-      await adapter.sendToTopic(42, 'Give me a couple minutes to look into this');
+      await adapter.sendToTopic(42, 'Give me a couple minutes to look into this', { provenance: 'agent' });
 
       // Check that pendingPromises has an entry for topic 42
       const promises = adapter['pendingPromises'] as Map<number, any>;
@@ -151,39 +230,39 @@ describe('Promise Tracking', () => {
 
     it('clears promise when agent sends a follow-through message', async () => {
       // First: agent sends a promise
-      await adapter.sendToTopic(42, 'Working on it now');
+      await adapter.sendToTopic(42, 'Working on it now', { provenance: 'agent' });
       expect(adapter['pendingPromises'].has(42)).toBe(true);
 
       // Then: agent sends a substantive follow-up
-      await adapter.sendToTopic(42, "Here's what I found about the issue: the config was misconfigured");
+      await adapter.sendToTopic(42, "Here's what I found about the issue: the config was misconfigured", { provenance: 'agent' });
       expect(adapter['pendingPromises'].has(42)).toBe(false);
     });
 
     it('clears promise when agent sends a long message', async () => {
       // Promise
-      await adapter.sendToTopic(42, 'Let me investigate');
+      await adapter.sendToTopic(42, 'Let me investigate', { provenance: 'agent' });
       expect(adapter['pendingPromises'].has(42)).toBe(true);
 
       // Long follow-through (>200 chars)
-      await adapter.sendToTopic(42, 'A'.repeat(250));
+      await adapter.sendToTopic(42, 'A'.repeat(250), { provenance: 'agent' });
       expect(adapter['pendingPromises'].has(42)).toBe(false);
     });
 
     it('does not track promise for unregistered topics', async () => {
       // Topic 999 has no session registered
-      await adapter.sendToTopic(999, 'Give me a minute');
+      await adapter.sendToTopic(999, 'Give me a minute', { provenance: 'agent' });
       expect(adapter['pendingPromises'].has(999)).toBe(false);
     });
 
     it('replaces older promise with newer one for same topic', async () => {
-      await adapter.sendToTopic(42, 'Give me a moment');
+      await adapter.sendToTopic(42, 'Give me a moment', { provenance: 'agent' });
       const first = adapter['pendingPromises'].get(42);
       expect(first.promiseText).toContain('Give me a moment');
 
       // Small delay to ensure different timestamp
       await new Promise(r => setTimeout(r, 10));
 
-      await adapter.sendToTopic(42, 'Still working on it');
+      await adapter.sendToTopic(42, 'Still working on it', { provenance: 'agent' });
       const second = adapter['pendingPromises'].get(42);
       expect(second.promiseText).toContain('Still working on it');
       expect(second.promisedAt).toBeGreaterThanOrEqual(first.promisedAt);
