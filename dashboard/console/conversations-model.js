@@ -232,7 +232,7 @@ export function cancellationKey(value) {
 export function independentlySaved(data){return ['saved-pending','committed'].includes(data?.state)&&['copied-on-owned-machine','external-custody'].includes(data?.custody?.kind);}
 export function writeStatusWords(data, known = {}) {
   if(data?.state==='committed')return 'Change committed.';
-  if(['canceled','canceled-local'].includes(data?.state))return 'Canceled. The agreed view stays unchanged.';
+  if(['canceled','canceled-local'].includes(data?.state))return data.rests===true?'Canceled.':'Canceled. The agreed view stays unchanged.';
   if(data?.state==='refused-local')return 'Change refused. Review current details before making another edit.';
   const waiting = Array.isArray(data?.waitingMachines) ? data.waitingMachines.map(m => typeof m?.name === 'string' ? m.name.slice(0,120) : '').filter(Boolean).join(', ') : '';
   const machine = typeof data?.custody?.machine?.name === 'string' ? data.custody.machine.name.slice(0,120) : 'this machine';

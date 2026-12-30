@@ -123,16 +123,24 @@ describe('Conversations production AgentServer composition',()=>{
     expect(tree.body).toMatchObject({partial:!resting,placementComplete:true,sections:{groups:[],projects:[{project:{title:'Garden plan'},children:[{title:'Seed list'}]}]}});
     expect(tree.body.sections.ungrouped.map((item:{title:string})=>item.title).sort()).toEqual(['Garage','Hallway']);
    }
+   // At rest the running server writes the owner's own changes straight into the list: undone, moved, and a group made.
+   const save=(route:string,body:object)=>owner(request(app).post(`/conversation-graph${route}`)).send(body),out=await save('/changes',{requestId:'owner-takes-seed-list-out',change:{...change,parent:null}});
+   expect([out.status,out.body.state],JSON.stringify(out.body)).toEqual([200,'committed']);expect(loop.tree().get('telegram:21')?.parentConversationKey).toBeNull();
+   expect((await agent(request(app).post('/conversation-graph/undo')).send({requestId:'agent-undoes-the-owner',undoToken:out.body.undoToken})).status).toBe(403);
+   expect((await save('/undo',{requestId:'owner-undoes-the-move',undoToken:out.body.undoToken})).body.state).toBe('committed');expect(loop.tree().get('telegram:21')?.parentConversationKey).toBe('telegram:42');
+   const own=await save('/changes',{requestId:'owner-makes-a-group',change:{kind:'create-effort',projectScope:[]}});expect(own.body.effort?.kind,JSON.stringify(own.body)).toBe('effort');
+   expect((await save('/changes',{requestId:'owner-names-a-group',change:{kind:'set-effort-title',effort:own.body.effort,baseVersion:0,title:'Paint jobs'}})).status).toBe(200);
+   expect((await owner(request(app).get('/conversation-graph/tree'))).body.sections.groups).toMatchObject([{title:'Paint jobs',visibleChildCount:0}]);
    // The agent makes a group of the two chats in no project; the owner sees it as a group, and the agent can take it back.
    const groups=(body:Record<string,unknown>)=>agent(request(app).post('/chief-of-staff/groups')).send(body);
    expect((await request(app).post('/chief-of-staff/groups').send({title:'House jobs',chats:['telegram:44','telegram:46']})).status).toBe(401);
    expect((await groups({title:'House jobs',chats:['telegram:44']})).status).toBe(400);
    expect((await groups({title:'House jobs',chats:['telegram:44','telegram:21']})).body).toEqual({ok:false,reason:'chats-refused',chats:[{chat:'telegram:21',reason:'in-a-project'}]});
    const made=await groups({title:'House jobs',chats:['telegram:44','telegram:46']});expect(made.status,JSON.stringify(made.body)).toBe(200);
-   expect((await agent(request(app).get('/chief-of-staff/groups'))).body.groups).toEqual([{id:made.body.id,title:'House jobs',chats:['telegram:44','telegram:46'],place:null}]);
-   expect((await owner(request(app).get('/conversation-graph/tree'))).body).toMatchObject({placementComplete:true,sections:{ungrouped:[],groups:[{title:'House jobs',kind:'effort',visibleChildCount:2}]}});
+   expect((await agent(request(app).get('/chief-of-staff/groups'))).body.groups).toEqual(expect.arrayContaining([{id:made.body.id,title:'House jobs',chats:['telegram:44','telegram:46'],place:null},{id:own.body.effort.id,title:'Paint jobs',chats:[],place:null,owner:true}]));
+   expect((await owner(request(app).get('/conversation-graph/tree'))).body).toMatchObject({placementComplete:true,sections:{ungrouped:[],groups:expect.arrayContaining([expect.objectContaining({title:'House jobs',kind:'effort',visibleChildCount:2})])}});
    expect((await groups({id:made.body.id,remove:true})).status).toBe(200);expect((await groups({id:made.body.id,remove:true})).status).toBe(404);
-   expect((await owner(request(app).get('/conversation-graph/tree'))).body.sections.groups).toEqual([]);
+   expect((await owner(request(app).get('/conversation-graph/tree'))).body.sections.groups.map((group:{title:string})=>group.title)).toEqual(['Paint jobs']);
   }finally{
    await server.stop();await manager.close();lock.release();
    for(const directory of [stateDir,otherDir])SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'graph-move-alive-cleanup'});

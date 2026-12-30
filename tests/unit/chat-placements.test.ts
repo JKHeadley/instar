@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ChatPlacements, parsePlacementRows, type ChatPlacementsServer, type PlacementResult } from '../../src/core/ChatPlacements.js';
-import { buildBindingPut, buildChatGroupPut, chatGroupMembers, chiefOfStaffRecordStoreSchema, foldTreeState, parseChatGroup, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { buildBindingPut, buildChatGroupPut, chatGroupMembers, chiefOfStaffRecordStoreSchema, foldChatGroups, foldTreeState, parseChatGroup, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 
 const ctx = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
@@ -316,6 +316,96 @@ describe('ChatPlacements', () => {
     for (const wrong of [{ op: 'delete' }, { recordKey: 'chat-group:garden' }, { recordKey: 'telegram:5' }, { recordType: 'tree' }]) expect(read(wrong)).toBeNull();
     for (const [title, chats, place] of [['Walk', ['telegram:5', 'telegram:5'], undefined], ['Walk', ['telegram:5', 'garden'], undefined], ['Walk', undefined, undefined], ['  ', undefined, 'telegram:5'], ['Walk', ['telegram:5', APP], 'telegram:5'], ['x'.repeat(121), undefined, 'telegram:5']])
       expect(parseChatGroup(title, chats, place)).toBeNull();
+  });
+
+  /** The owner's own saves, written straight into the list. */
+  interface OwnerSaves {
+    ownerPlaces(chat: string, to: { parent: string | null; group: string | null }, id: string, may: () => boolean): Promise<string>;
+    ownerUndoes(id: string, may: () => boolean): Promise<string>;
+    ownerGroup(id: string | null, title: string, change: string, may: () => boolean): Promise<string>;
+    ownerSaved(id: string): { group: string } | undefined | null;
+  }
+  const owner = (m: { placements: ChatPlacements }) => m.placements as unknown as OwnerSaves;
+  const yes = () => true, under = (parent: string | null) => ({ parent, group: null }), into = (group: string) => ({ parent: null, group });
+
+  it('the owner moves a chat on a machine that does not lead, and takes it back to the exact place before, but not over something newer', async () => {
+    const lead = machine('m_a'), away = machine('m_b', {}, false);
+    await lead.placements.place('garden', [row('telegram:1', PROJECT, 'helper')], false);
+    away.hear(lead);
+    const before = [...away.tree().values()];
+    // Without the right at the moment of the write nothing is written.
+    expect(await owner(away).ownerPlaces('telegram:1', under('telegram:43'), 'move-0', () => false)).toBe('not-allowed');
+    expect(away.own).toHaveLength(0);
+    for (let sent = 0; sent < 2; sent++) for (const chat of ['telegram:1', 'telegram:2']) expect(await owner(away).ownerPlaces(chat, under('telegram:43'), `move-${chat}`, yes)).toBe('saved');
+    expect(away.own).toHaveLength(2);
+    lead.hear(away);
+    for (const m of [lead, away]) expect(['telegram:1', 'telegram:2'].map((chat) => m.tree().get(chat)?.parentConversationKey)).toEqual(['telegram:43', 'telegram:43']);
+    expect(said(await lead.placements.place('orchard', [row('telegram:1'), row('telegram:2')], false))).toEqual(['owner-decided', 'owner-decided']);
+    // One stood under the project and one nowhere: both are there again, and a second Undo writes nothing more.
+    expect(await owner(away).ownerUndoes('move-telegram:1', () => false)).toBe('not-allowed');
+    for (let sent = 0; sent < 2; sent++) for (const chat of ['telegram:1', 'telegram:2']) expect(await owner(away).ownerUndoes(`move-${chat}`, yes)).toBe('saved');
+    expect([[...away.tree().values()], away.own.length]).toEqual([before, 4]);
+    // The same request again does not bring the move back.
+    await owner(away).ownerPlaces('telegram:1', under('telegram:43'), 'move-telegram:1', yes);
+    expect([...away.tree().values()]).toEqual(before);
+    // A newer choice, here one saved by a machine whose clock is an hour ahead, stays; and the next one made here is newer than that.
+    expect(await owner(away).ownerPlaces('telegram:1', under('telegram:43'), 'move-3', yes)).toBe('saved');
+    expect(await away.placements.ownerMoved('telegram:1', 'telegram:44', 'ahead', new Date(clock + 3_600_000).toISOString())).toBe(true);
+    expect(await owner(away).ownerUndoes('move-3', yes)).toBe('changed');
+    expect(await owner(away).ownerPlaces('telegram:1', under(null), 'move-4', yes)).toBe('saved');
+    expect(away.tree().get('telegram:1')?.parentConversationKey).toBeNull();
+    expect(await owner(away).ownerUndoes('move-4', yes)).toBe('saved');
+    expect(away.tree().get('telegram:1')?.parentConversationKey).toBe('telegram:44');
+    expect([await owner(away).ownerUndoes('never-made', yes), await owner(away).ownerPlaces(ROOT, under(PROJECT), 'move-root', yes)]).toEqual(['changed', 'not-allowed']);
+    away.breakRead();
+    expect([await owner(away).ownerPlaces('telegram:2', under(null), 'move-5', yes), await owner(away).ownerUndoes('move-4', yes)]).toEqual(['not-written', 'not-written']);
+  });
+
+  it('does not take a move back into a circle', async () => {
+    const m = machine('m_a');
+    await m.placements.place('garden', [row('telegram:1'), row('telegram:2', 'telegram:1')], false);
+    expect(await owner(m).ownerPlaces('telegram:2', under(PROJECT), 'out-of-1', yes)).toBe('saved');
+    expect(await owner(m).ownerPlaces('telegram:1', under('telegram:2'), 'under-2', yes)).toBe('saved');
+    expect(await owner(m).ownerUndoes('out-of-1', yes)).toBe('changed');
+    expect(m.tree().get('telegram:2')?.parentConversationKey).toBe(PROJECT);
+  });
+
+  it('the owner makes a group on any machine, names it and moves chats in and out; the agent cannot take it back', async () => {
+    const m = machine('m_a', {}, false), lead = machine('m_b');
+    for (let sent = 0; sent < 2; sent++) expect(await owner(m).ownerGroup(null, 'New group', 'make-1', yes)).toBe('saved');
+    expect(m.own).toHaveLength(1);
+    const id = owner(m).ownerSaved('make-1')!.group, group = (chats: string[], title = 'Boat trip') => [{ id, title, chats, place: null, owner: true }];
+    expect(m.placements.groups()).toEqual(group([], 'New group'));
+    expect(await owner(m).ownerGroup(id, 'Boat trip', 'name-1', yes)).toBe('saved');
+    expect(await owner(m).ownerGroup('0d5f0f2e-6b1c-4a77-9f63-2f4f6a1b7c80', 'Boat trip', 'name-2', yes)).toBe('not-allowed');
+    expect(await owner(m).ownerPlaces('telegram:7', into(id), 'in-1', yes)).toBe('saved');
+    expect(m.placements.groups()).toEqual(group(['telegram:7']));
+    // The agent's own group loses the chat the owner takes over, and keeps one the owner puts in.
+    lead.hear(m);
+    const made = await lead.placements.makeGroup({ title: 'Harbour walk', chats: ['telegram:5', 'telegram:6'] });
+    if (!made.ok) throw new Error(made.reason);
+    m.hear(lead);
+    expect(await owner(m).ownerPlaces('telegram:5', into(id), 'in-2', yes)).toBe('saved');
+    expect(await owner(m).ownerPlaces('telegram:8', into(made.id), 'in-3', yes)).toBe('saved');
+    const all = () => new Map(m.placements.groups()!.map((g) => [g.id, [...g.chats!].sort()]));
+    expect(all()).toEqual(new Map([[id, ['telegram:5', 'telegram:7']], [made.id, ['telegram:6', 'telegram:8']]]));
+    expect(await owner(m).ownerUndoes('in-2', yes)).toBe('saved');
+    expect(all()).toEqual(new Map([[id, ['telegram:7']], [made.id, ['telegram:5', 'telegram:6', 'telegram:8']]]));
+    // The agent takes back neither, and a removal it wrote without having seen the owner's record does not count.
+    const late = machine('m_c'); late.hear(m); late.hear(lead);
+    expect(await late.placements.removeGroup(id)).toEqual({ ok: false, reason: 'chats-refused', chats: [{ chat: 'telegram:7', reason: 'owner-decided' }] });
+    expect((await late.placements.removeGroup(made.id)).ok).toBe(false);
+    clock += 1000; emit(late.own, ++clock, buildChatGroupPut(id, null) as never, 'm_c'); m.hear(late);
+    expect(all().has(id)).toBe(true);
+    // Nor does one count that comes from a machine which had not heard of the owner's chat in the group.
+    const blind = machine('m_d'); blind.hear(lead);
+    expect((await blind.placements.removeGroup(made.id)).ok).toBe(true); m.hear(blind);
+    expect(all().get(made.id)).toEqual(['telegram:5', 'telegram:6', 'telegram:8']);
+    expect(await owner(m).ownerPlaces('telegram:8', under(null), 'out-3', yes)).toBe('saved');
+    expect(all().has(made.id)).toBe(false);
+    // An older build drops the fields it does not know: it shows no such group, and the chat in no place.
+    const older = m.own.map(({ data, origin }) => { const { inGroup: _in, ownerIntent: _own, ...rest } = data; return { data: rest, origin }; });
+    expect([foldChatGroups(older), foldTreeState(older).get('telegram:7')?.parentConversationKey]).toEqual([[], null]);
   });
 
   it('a chat that may not be shown is not placed, is no place for another, and is not named or counted', async () => {
