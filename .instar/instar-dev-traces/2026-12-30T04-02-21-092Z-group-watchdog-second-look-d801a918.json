@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-watchdog-second-look",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T04:02:21.092Z",
+  "artifactPath": "upgrades/side-effects/group-watchdog-second-look.md",
+  "artifactSha256": "790e1670caf1e0a6b2bf19376b7468a902edcaeb9fd83fd8708e13e047ac5980",
+  "coveredFiles": [
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/e2e/session-watchdog-continuation-lifecycle.test.ts",
+    "tests/e2e/watchdog-test-runner-progress-alive.test.ts",
+    "tests/integration/session-watchdog-safe-wait.test.ts",
+    "tests/unit/SessionWatchdog-pipeline.test.ts",
+    "tests/unit/session-watchdog-poll-loop-wiring.test.ts",
+    "tests/unit/watchdog-shared-poll-reading.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Unit, integration and lifecycle tests exercise process identity, the second verdict, active transports and the targeted interruption with simulated signals.",
+  "eli16Path": "upgrades/side-effects/watchdog-second-look.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-watchdog-second-look.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dc065eb4cb2869b258cac04ebc85b5a0849c2be1fb27e0c42d92a202e6eff295",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T04:02:21.506Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

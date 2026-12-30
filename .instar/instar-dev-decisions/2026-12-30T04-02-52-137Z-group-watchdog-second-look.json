@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-30T04:02:52.137Z",
+  "slug": "group-watchdog-second-look",
+  "headCommit": "b1abcebdf5afddbc8c447b1cd33d898b88829f76",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 60,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/SessionWatchdog.ts"
+    ],
+    "addedLines": 51,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dc065eb4cb2869b258cac04ebc85b5a0849c2be1fb27e0c42d92a202e6eff295",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Unit, integration and lifecycle tests exercise process identity, the second verdict, active transports and the targeted interruption with simulated signals.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T04-02-21-092Z-group-watchdog-second-look-d801a918.json",
+      "hash": "e1a9b73ebb1ed8c6700ee4c2bf06ff2f620c2250",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-watchdog-second-look.md",
+      "hash": "5256378691424d1792ea4c7db32aaac2a1519d92",
+      "stagedHash": "5256378691424d1792ea4c7db32aaac2a1519d92"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 105
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 112
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 163
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 91
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 156
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 88
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 123
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1329
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 51,
+        "deleted": 9,
+        "baseBlob": "cf90cbdae920deddc4645e2a053885de3d80e845",
+        "stagedBlob": "48b4fcc06c7b71d7c74a8060ba3c3e9ea87aa215"
+      }
+    ]
+  }
+}

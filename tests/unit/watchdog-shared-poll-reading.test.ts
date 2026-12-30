@@ -21,8 +21,10 @@ vi.mock('node:child_process', async (load) => ({
     if (cmd.includes('list-panes -a')) stdout = `0 999 s-1\n${panes(N)}\n1 555 s-1 other`;
     else if (cmd.includes('list-panes -t')) stdout = String(100 + Number(/s-(\d+)/.exec(cmd)![1]));
     else if (cmd.includes('-axo pid=,comm=')) stdout = Array.from({ length: N }, (_, i) => `  ${100 + i} /opt/bin/claude`).join('\n');
+    else if (cmd.startsWith('ps -p 203 -o ppid=')) stdout = cmd.includes('lstart=')
+      ? '103 Mon Dec  7 12:00:00 2026 node work-3.mjs' : '103 node work-3.mjs';
     else if (cmd.includes('-o comm=')) stdout = '/opt/bin/claude';
-    else if (cmd.includes('-axo pid=,ppid=')) stdout = table;
+    else if (cmd.includes('-axo pid=,ppid=')) stdout = cmd.includes('lstart=') ? table.replace(/0:00.10 /g, '0:00.10 Mon Dec  7 12:00:00 2026 ') : table;
     setImmediate(() => done(null, { stdout }));
   },
 }));
@@ -77,12 +79,18 @@ describe('SessionWatchdog: one reading per poll', () => {
     expect([...seen]).toEqual(Array.from({ length: N }, (_, i) => [100 + i, [`node work-${i}.mjs`]]));
   });
 
+  it('checks the original start again before signalling a reused pid with identical arguments', async () => {
+    const [child] = await wd.getChildProcesses(103);
+    expect(await wd.processIdentityMatches(child)).toBe(true);
+    expect(await wd.processIdentityMatches({ ...child, started: 'Mon Dec  7 11:59:59 2026' })).toBe(false);
+  });
+
   it('reads the tables again before an intervention', async () => {
     await poll();
     table = '';
     shells.length = 0;
     await wd.liveTransportWait('s-3', { pid: 203, command: 'node work-3.mjs' });
-    expect(shells.map((c) => c.split(' ').slice(0, 3).join(' '))).toEqual(['tmux list-panes -t', 'ps -p 103', 'ps -axo pid=,ppid=,etime=,time=,command=']);
+    expect(shells.map((c) => c.split(' ').slice(0, 3).join(' '))).toEqual(['tmux list-panes -t', 'ps -p 103', expect.stringMatching(/^ps -axo pid=,ppid=,etime=,time=,(?:lstart=,)?command=$/)]);
   });
 
   it('asks again before it calls a compacted session idle', async () => {
