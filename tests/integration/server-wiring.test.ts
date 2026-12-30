@@ -243,19 +243,6 @@ describe('Server Wiring Integrity', () => {
       expect(telegram.sendToTopic).toHaveBeenCalledWith(42, 'Session respawned.');
     });
 
-    it('sendToTopic dep delegates to telegram.sendToTopic', async () => {
-      const telegram = createMockTelegramAdapter();
-
-      // Wired as: sendToTopic: (topicId, text) => telegram.sendToTopic(topicId, text)
-      const sendToTopic = (topicId: number, text: string) => telegram.sendToTopic(topicId, text);
-
-      await sendToTopic(42, 'Recovery in progress');
-
-      expect(telegram.sendToTopic).toHaveBeenCalledWith(42, 'Recovery in progress');
-      expect(telegram.sentMessages).toHaveLength(1);
-      expect(telegram.sentMessages[0]).toEqual({ topicId: 42, text: 'Recovery in progress' });
-    });
-
     it('getTopicHistory dep delegates to telegram.getTopicHistory', () => {
       const telegram = createMockTelegramAdapter();
       const historyData = [
@@ -339,7 +326,6 @@ describe('Server Wiring Integrity', () => {
       expect(typeof deps.sendKey).toBe('function');
       expect(typeof deps.sendInput).toBe('function');
       expect(typeof deps.getTopicHistory).toBe('function');
-      expect(typeof deps.sendToTopic).toBe('function');
       expect(typeof deps.respawnSession).toBe('function');
       expect(typeof deps.clearStallForTopic).toBe('function');
     });
@@ -364,9 +350,6 @@ describe('Server Wiring Integrity', () => {
 
       deps.getTopicHistory(1, 10);
       expect(telegram.getTopicHistory).toHaveBeenCalled();
-
-      deps.sendToTopic(1, 'msg');
-      expect(telegram.sendToTopic).toHaveBeenCalled();
 
       deps.clearStallForTopic(1);
       expect(telegram.clearStallTracking).toHaveBeenCalled();
@@ -509,7 +492,6 @@ function createWiredTriageDeps(
         timestamp: e.timestamp,
       }));
     },
-    sendToTopic: (topicId, text) => tg.sendToTopic(topicId, text),
     respawnSession: async (name, topicId) => {
       const newSession = await sm.spawnInteractiveSession(`[telegram:${topicId}] respawned`, name, { telegramTopicId: topicId });
       tg.registerTopicSession(topicId, newSession);

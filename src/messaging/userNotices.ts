@@ -187,7 +187,11 @@ export function unreadableKind(msg: object): keyof typeof UNREADABLE_KIND_NOTICE
     .find((kind) => !!fields[kind]) ?? null;
 }
 
+/** The warning after a failed rescue. It says that no answer came, so it must never count as one. */
+export const MESSAGE_UNANSWERED_NOTICE = "I haven't answered your last message yet.";
+
 export const LIFECYCLE_NOTICE_EXACT: ReadonlySet<string> = new Set([
+  MESSAGE_UNANSWERED_NOTICE,
   DOCUMENT_TOO_LARGE,
   ...Object.values(UNREADABLE_KIND_NOTICES),
   RUN_STOPPED_NOTICE,
@@ -209,6 +213,7 @@ export const LIFECYCLE_NOTICE_PREFIXES: readonly string[] = [
 
 /** Every catalogued notice rendered with realistic inputs — the test surface. */
 export const USER_NOTICE_CATALOG: ReadonlyArray<{ id: string; render: () => string }> = [
+  { id: 'message-unanswered', render: () => MESSAGE_UNANSWERED_NOTICE },
   { id: 'moved-machines-mid-step', render: () => movedMachinesMidStepNotice('Mac Studio') },
   { id: 'moved-machines-mid-step:unnamed', render: () => movedMachinesMidStepNotice(null) },
   { id: 'moved-machines-mid-step:id-only', render: () => movedMachinesMidStepNotice('m_03b30f5b32c6ef3eb0afd3ca7054e252') },
