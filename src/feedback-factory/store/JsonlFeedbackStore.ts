@@ -301,6 +301,17 @@ export class JsonlFeedbackStore implements FeedbackStore {
     return this.feedback.has(feedbackId);
   }
 
+  /** A report that brings its own group. Both are written once, also when a stop came between them. */
+  addWithOwnGroup(item: FeedbackItem & { clusterId: string }): boolean {
+    const known = this.feedback.get(item.feedbackId);
+    if (known && known.clusterId !== item.clusterId) return false;
+    if (!this.clusters.has(item.clusterId)) this.upsertClusterFromItem(item.clusterId, item);
+    if (known) return false;
+    this.addFeedback(item);
+    this.counts.captured++;
+    return true;
+  }
+
   addFeedback(item: FeedbackItem): void {
     const row: FeedbackItem = { status: 'unprocessed', ...item };
     this.feedback.set(item.feedbackId, row);

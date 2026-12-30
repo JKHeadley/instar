@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Cluster } from '../processor/types.js';
-import { agreedView, type AgreedTexts } from '../agreedReports.js';
+import { agreedView, takenBack, type AgreedTexts } from '../agreedReports.js';
 import type { FeedbackProcessingService } from '../processing/FeedbackProcessingService.js';
 import { FeedbackDrainStore, isAgedClaimSlot, type AuthorityRecord, type ReadinessProjection } from './FeedbackDrainStore.js';
 import type { FeedbackInitiativeConsumer } from './FeedbackInitiativeConsumer.js';
@@ -350,6 +350,8 @@ export class FeedbackDrainService {
       stopIfCancelled();
       out.processed = processed.result.results.length;
       const now = this.now();
+      const texts = this.opts.agreedTexts();
+      if (texts.size > 0) this.opts.processing.admitAgreed(texts);
       const clusters = this.opts.processing.activeClusters();
       const byId = new Map(clusters.map((cluster) => [cluster.clusterId, cluster]));
       for (const cluster of clusters) this.opts.store.ensureReadiness(cluster.clusterId, now);
@@ -359,7 +361,7 @@ export class FeedbackDrainService {
       if (due.length > 0 && authority && !authority.revoked && this.opts.arbiter &&
         this.opts.store.authorityOwnerCurrent(authority, this.opts.ownerHost, ownerEpoch) &&
         this.opts.store.authorityPosture(authority.authorityId, authority.generation).mode === 'active') {
-        const agreed = new Map(agreedView(clusters, this.opts.processing.feedbackByCluster(), this.opts.agreedTexts()).clusters.map((c) => [c.clusterId, c]));
+        const agreed = new Map(agreedView(clusters, this.opts.processing.feedbackByCluster(), texts).clusters.map((c) => [c.clusterId, c]));
         const liveDue = due.filter((row) => agreed.has(row.clusterId)).slice(0, authority.maxBatch);
         // Put a day back, so they do not take the places of groups a model may read.
         for (const row of due.filter((r) => byId.has(r.clusterId) && !agreed.has(r.clusterId))) this.opts.store.recordCollectingEvaluation(row.clusterId, { reason: 'no-agreed-report', nextReviewAt: now + 24 * 60 * 60 * 1000 });
@@ -369,7 +371,7 @@ export class FeedbackDrainService {
           if (due.every((row) => byId.has(row.clusterId))) out.note = 'no-agreed-report';
           else out.reason = 'readiness-source-missing';
         } else {
-          await this.reviewReadinessInChunks(authority, liveDue, agreed, now, runStartedAt, stopIfCancelled, out);
+          await this.reviewReadinessInChunks(authority, liveDue, agreed, texts, now, runStartedAt, stopIfCancelled, out);
         }
       } else if (due.length > 0) {
         for (const row of due) this.opts.store.recordCollectingEvaluation(row.clusterId, { reason: 'readiness-authority-unavailable', nextReviewAt: now + 15 * 60 * 1000 });
@@ -501,7 +503,7 @@ export class FeedbackDrainService {
    * transient-failure counter resets when any call in the tick succeeded and counts one
    * failure only when none did; a contract violation still demotes at once.
    */
-  private async reviewReadinessInChunks(authority: AuthorityRecord, liveDue: ReadinessProjection[], byId: Map<string, Cluster>, now: number,
+  private async reviewReadinessInChunks(authority: AuthorityRecord, liveDue: ReadinessProjection[], byId: Map<string, Cluster>, texts: AgreedTexts, now: number,
     runStartedAt: number, stopIfCancelled: () => void, out: FeedbackDrainTickResult): Promise<void> {
     // The stages after readiness (enqueue, claims, reconcile, compaction) keep one stage budget.
     const deadline = runStartedAt + this.maxWallClockMs - this.stageBudgetMs;
@@ -543,6 +545,8 @@ export class FeedbackDrainService {
         break;
       }
       served = admission.kind === 'account' ? admission.account : null;
+      // A report was taken back since this run began: the next run builds its questions anew.
+      if (takenBack(texts, this.opts.agreedTexts())) { out.note = 'agreed-texts-changed'; break; }
       if (!this.opts.store.reserveAuthoritySpend(authority, this.readinessBatchEstimateUsd(), chunk.length, now)) {
         for (const row of pending) this.opts.store.recordCollectingEvaluation(row.clusterId, { reason: 'readiness-spend-brake', nextReviewAt: now + 24 * 60 * 60 * 1000 });
         this.opts.store.demoteAuthority(authority.authorityId, authority.generation, 'readiness-spend-brake');
@@ -605,6 +609,8 @@ export class FeedbackDrainService {
       }
       // Cancellation, ownership loss or the wall clock end the run like any later stage would.
       stopIfCancelled();
+      // Taken back while the reviewer read it: the answer is not used.
+      if (takenBack(texts, this.opts.agreedTexts())) { out.note = 'agreed-texts-changed'; break; }
       const decisionNonce = `decision:${randomUUID()}`;
       const proposalSetHash = createHash('sha256').update(JSON.stringify(chunk.map((row) => ({ clusterId: row.clusterId, epoch: row.epoch })).sort((a, b) => a.clusterId.localeCompare(b.clusterId)))).digest('hex');
       try {

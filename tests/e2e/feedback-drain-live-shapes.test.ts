@@ -58,6 +58,8 @@ describe('feedback drain — full pass on the operated store\'s real shapes', ()
   const db = () => (server as unknown as { feedbackDrain: { store: { db: import('better-sqlite3').Database } } }).feedbackDrain.store.db;
   const auth = { Authorization: `Bearer ${AUTH}` };
 
+  let agreedAtStart = 0; // entries of agreed texts, beside the recorded rows
+
   async function tick(): Promise<{ state: string; reason: string }> {
     const app = server.getApp();
     const accepted = await request(app).post('/feedback-factory/drain/tick')
@@ -82,6 +84,7 @@ describe('feedback drain — full pass on the operated store\'s real shapes', ()
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'e2e', authToken: AUTH, dashboardPin: PIN }));
     fs.writeFileSync(path.join(canonical, 'feedback.jsonl'), shapes.firstLines.map((row) => `${JSON.stringify(row)}\n`).join(''));
     agreeToStore(stateDir);
+    agreedAtStart = fs.readFileSync(path.join(canonical, 'feedback.jsonl'), 'utf8').trim().split('\n').length - shapes.firstLines.length;
     tracker = new InitiativeTracker(stateDir);
     // Replays the recorded gpt-6-astra replies; a cluster the recordings never saw
     // gets the recorded "collecting" decision shape.
@@ -128,7 +131,7 @@ describe('feedback drain — full pass on the operated store\'s real shapes', ()
     // Run 1 — what the first live run did: project, cluster, and re-append each report as processing.
     expect((await tick()).state).toBe('succeeded');
     const lines = fs.readFileSync(path.join(canonical, 'feedback.jsonl'), 'utf8').trim().split('\n').map((raw) => JSON.parse(raw) as Record<string, unknown>);
-    const appended = lines.slice(shapes.firstLines.length);
+    const appended = lines.slice(shapes.firstLines.length + agreedAtStart);
     // The fixed writer appends each processing update as a NEW source record (spec): same row shape
     // as the recorded live update, but its own sourceRecordId.
     const recordedVersion = shapes.versionLines.find((row) => row.sourceRecordId === shapes.conflictSourceRecordId)!;
@@ -148,7 +151,7 @@ describe('feedback drain — full pass on the operated store\'s real shapes', ()
     const rowsInStore = () => fs.readFileSync(path.join(canonical, 'feedback.jsonl'), 'utf8').trim().split('\n').length;
     const before = rowsInStore();
     agreeToStore(path.join(root, '.instar'));
-    const added = rowsInStore() - before; // a group whose reports went to another name gets one of its own
+    const added = rowsInStore() - before; // the later reports, and one for a group whose reports went to another name
 
     // Later runs: no failed run, the stale conflict clears itself, everything flows.
     const states: string[] = [];
@@ -161,7 +164,7 @@ describe('feedback drain — full pass on the operated store\'s real shapes', ()
     expect(db().prepare(`SELECT reason FROM drain_audit WHERE kind='source-record'`).all()).toEqual([{ reason: 'cleared-misclassified-conflict' }]);
 
     // Every report processed; every cluster evaluated.
-    expect(status.processing.byStatus).toEqual({ processing: shapes.firstLines.length + shapes.laterReports.length + added });
+    expect(status.processing.byStatus).toEqual({ processing: shapes.firstLines.length + shapes.laterReports.length + agreedAtStart + added });
     expect(status.drain.sourceProjectionLagBytes).toBe(0);
     const unevaluated = db().prepare(`SELECT COUNT(*) n FROM readiness WHERE state='collecting' AND last_evaluated_at IS NULL`).get() as { n: number };
     expect(unevaluated.n).toBe(0);

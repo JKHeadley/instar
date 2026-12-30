@@ -14,7 +14,7 @@ const stampNotification = notificationStamper('src/feedback-factory/triage/Feedb
 import { randomUUID } from 'node:crypto';
 import type { IntelligenceProvider } from '../../core/types.js';
 import type { Initiative, InitiativeTracker } from '../../core/InitiativeTracker.js';
-import type { Cluster, FeedbackItem } from '../processor/types.js';
+import { AGREED_GROUP, type Cluster, type FeedbackItem } from '../processor/types.js';
 import type { AuthorityRecord, FeedbackDrainStore } from '../drain/FeedbackDrainStore.js';
 import { StageBudgetExceeded, unitsThatFit, withStageBudget } from '../drain/stageBudget.js';
 import { MIN_LATER_READINESS_CALL_MS } from '../drain/FeedbackDrainService.js';
@@ -25,12 +25,12 @@ import {
 import { isOwnFaultKey } from '../execute/ownFaults.js';
 import { FeedbackTriageStore, type TriageRow } from './FeedbackTriageStore.js';
 import type { FeedbackTriageAuditLog } from './FeedbackTriageAuditLog.js';
-import { agreedView, type AgreedTexts, type AgreedView } from '../agreedReports.js';
+import { agreedView, takenBack, type AgreedTexts, type AgreedView } from '../agreedReports.js';
 import { buildTriagePacket, nearestNeighbours, type BuiltPacket, type MergedPr, type TriagePacket } from './triagePacket.js';
 import {
   DAY_MS, REQUEUE_THROTTLE_MS, RETRIAGE_SUBCAP, SECOND_OPINION_SUBCAP, WORK_QUEUE_CEILING_MS,
   applyFloors, applySecondOpinion, compareRank, evaluateBrake, holdIntervalDays, inQuietWindow, priorityBand,
-  ruleDefault, severityTier, type FloorContext, type TriageModelRow,
+  ruleDefault, severityTier, type FloorContext, type TriageBrief, type TriageModelRow,
 } from './triageFloors.js';
 import { TRIAGE_AUTHORITY_ID, triageBrakePlainWords } from './triageAuthorityProposal.js';
 import { QUOTA_PAUSE_PERCENT, type TriageAccountSelection, type VerifiedTriageAccount } from './FeedbackTriageAccountSelector.js';
@@ -177,12 +177,20 @@ interface Candidate {
   alone: boolean;
 }
 
+/** What stays of the model's own words. About a report sent with a yes, nothing: it could be taken back, and they would still tell what it said. */
+function keptOf(clusterId: string, row: { summary: string; brief: TriageBrief }): { summary: string; brief: TriageBrief } {
+  return clusterId.startsWith(AGREED_GROUP) ? { summary: 'Sent with its owner\'s yes. Its words stay in their locked place.', brief: { component: '', symptom: '', expected: '', reproduction: '' } }
+    : { summary: row.summary, brief: row.brief };
+}
+
 export class FeedbackTriageService {
   private readonly now: () => number;
   private running = false;
   private lastStartedAt = 0;
   /** Wall-clock deadline of the tick in flight; every model call checks it first. */
   private tickDeadline = 0;
+  /** The agreed texts this tick works with. */
+  private tickTexts: AgreedTexts = new Map();
   private accountObservation: (() => Promise<void>) | null = null;
   /** The executor (§4), attached after construction; null → the options' executorStatus. */
   private executor: TriageExecutorHooks | null = null;
@@ -360,7 +368,8 @@ export class FeedbackTriageService {
     // Ignore-rate brake (floor 8) and its episode transitions.
     const brake = this.updateBrake(epoch);
 
-    const view = agreedView(clusters, this.opts.processing.feedbackByCluster(), this.opts.agreedTexts());
+    this.tickTexts = this.opts.agreedTexts();
+    const view = agreedView(clusters, this.opts.processing.feedbackByCluster(), this.tickTexts);
     const agreedById = new Map(view.clusters.map((c) => [c.clusterId, c]));
     out.requeued = this.comeBack(epoch, initiativeById, clusterById, agreedById, brake.engaged);
 
@@ -456,9 +465,12 @@ export class FeedbackTriageService {
             return; // A declined retry is not a second unusable model answer.
           }
           if (selected.account.usedPercent >= this.tickQuotaCeiling) { out.reason = 'quota-margin-lost'; return; }
+          if (this.takenBack(out)) return;
           primary = this.beginPrimaryCall(authority, epoch, selected.account, retriage ? 'retriage' : null);
           if (!primary) { out.reason = this.primaryRefusalReason(authority, epoch, retriage); return; }
           out.calls++;
+        } else if (this.takenBack(out)) {
+          return;
         } else if (attempt === 1) {
           if (!this.reserveCall(authority, epoch, retriage ? 'retriage' : null)) break;
           out.calls++;
@@ -498,6 +510,8 @@ export class FeedbackTriageService {
         continue;
       }
       this.opts.store.fenced(epoch, () => this.opts.store.setMeta('consecutive_unusable', '0'));
+      // An answer about a report that was taken back meanwhile is not kept: its summary would hold what the report said.
+      if (this.takenBack(out)) return;
       observedMs += this.now() - started;
       observedChars += batchChars;
       // Floor 9 reads the report count at write time.
@@ -700,6 +714,7 @@ export class FeedbackTriageService {
       }
       outcome = applySecondOpinion(outcome, row, ctx, verdict);
     }
+    if (this.takenBack()) return false; // while the second opinion was asked
     // Floor 9: stale-write guard.
     const nowCount = reportCountOf(fresh.get(candidate.cluster.clusterId) ?? candidate.cluster);
     if (nowCount !== reportCount && outcome.disposition !== 'work') {
@@ -716,7 +731,7 @@ export class FeedbackTriageService {
     const sequence = this.opts.store.writeDecision(epoch, {
       initiativeId: candidate.row.initiativeId, tickId, state, reason: outcome.reason, wouldIgnoreReason: outcome.wouldIgnoreReason,
       severity: row.severity, priority: row.priority, confidence: row.confidence, effort: row.effort, needsSpec: row.needsSpec,
-      userFacing: row.userFacing, summary: row.summary, brief: row.brief, duplicateOf: outcome.duplicateApplied ? row.duplicateOf : null,
+      userFacing: row.userFacing, ...keptOf(candidate.row.clusterId, row), duplicateOf: outcome.duplicateApplied ? row.duplicateOf : null,
       fixedBy: row.reason === 'already-fixed' && !outcome.floors.includes('f6-fix-unverified') ? row.fixedBy : null,
       evidenceComplete: outcome.evidenceComplete, rankTier: severityTier(row.severity, outcome.singleReportCritical), rankBand: priorityBand(row.priority),
       singleReportCritical: outcome.singleReportCritical, floors: outcome.floors,
@@ -741,8 +756,16 @@ export class FeedbackTriageService {
     return true;
   }
 
+  /** A report was taken back since this tick began: nothing more is asked or written, and the next tick starts anew. */
+  private takenBack(out?: TriageTickResult): boolean {
+    if (!takenBack(this.tickTexts, this.opts.agreedTexts())) return false;
+    if (out) out.reason = 'agreed-texts-changed';
+    return true;
+  }
+
   /** A second-opinion call cut off at the tick's remaining time; a timeout reads as no answer (null). */
   private async boundedSecondOpinion(provider: IntelligenceProvider, packet: TriagePacket, authorityFramework: string, remainingMs: number): Promise<boolean | null> {
+    if (this.takenBack()) return null;
     try {
       return await withStageBudget('triage-second-opinion', () => secondOpinionSaysIgnore(provider, packet, authorityFramework),
         Math.min(FEEDBACK_TRIAGE_MODEL_TIMEOUT_MS + 5_000, Math.max(1, remainingMs)), this.now);
@@ -970,9 +993,12 @@ export class FeedbackTriageService {
       const cluster = row && view.clusters.find((c) => c.clusterId === row.clusterId);
       if (!row || !cluster) continue; // no text of it may be read, or not any more
       const { packet } = this.packetFor(row, cluster, view, null, this.opts.config());
+      if (this.takenBack(out)) { progress.done--; save(); return; }
       if (!this.reserveCall(authority, epoch, 'grading', size)) { progress.done--; save(); return; }
       out.calls++;
       const verdict = await this.boundedSecondOpinion(provider, packet, authority.provider, remaining);
+      // Taken back while it was read: no grade, and the sample goes on with the next tick.
+      if (this.takenBack(out)) { progress.done--; save(); return; }
       if (verdict === null) continue;
       this.opts.store.recordGrade(epoch, {
         decisionSequence: decision.sequence, rule: 'cross-family-sample', grade: verdict ? 'right' : 'wrong', strength: 'medium',

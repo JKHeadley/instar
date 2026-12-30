@@ -121,6 +121,19 @@ describe('readiness review in chunks (live latency shape)', () => {
     expect(Math.min(...back.map((row) => row.next_review_at))).toBeGreaterThan(h.now() + 23 * 3_600_000);
   });
 
+  it('a report taken back while the reviewer reads: that answer is not used, nobody is asked again, and the next run starts anew', async () => {
+    let takenBack = '';
+    const h = setup({ clusters: 12, chunkSize: 5, notAgreed: (id) => id === takenBack, fault: () => { takenBack = 'cluster-zz-synthetic-011'; return undefined; } });
+    const result = await h.service.tick();
+    expect(h.calls).toHaveLength(1);
+    expect(result).toMatchObject({ note: 'agreed-texts-changed', reviewed: 0, approved: 0 });
+    expect(h.readiness('collecting').every((row) => row.last_evaluated_at === null)).toBe(true);
+    h.advance(60_000);
+    await h.service.tick();
+    expect(h.calls.length).toBeGreaterThan(1);
+    expect(h.prompts.slice(1).join('\n')).not.toContain(takenBack);
+  });
+
   it('a run in which nobody has agreed is an empty run, not a failure; a group without its source still is one', async () => {
     const none = setup({ clusters: 3, notAgreed: () => true });
     const result = await none.service.tick();

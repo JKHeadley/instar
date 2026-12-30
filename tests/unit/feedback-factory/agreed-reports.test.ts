@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { agreedView, readAgreedTexts } from '../../../src/feedback-factory/agreedReports.js';
+import { agreedEntry, agreedView, readAgreedTexts } from '../../../src/feedback-factory/agreedReports.js';
 import { ReportTextInbox } from '../../../src/threadline/ReportTextInbox.js';
 import { REPORT_TEXT_USE } from '../../../src/threadline/ReportTextQuestion.js';
 import { REPORT_TEXT_WITHDRAW_OP } from '../../../src/threadline/reportTextWire.js';
@@ -27,9 +27,11 @@ describe('which report texts a model may read', () => {
     const digest = keepAgreedText(dir, back, 'Clock', 'The clock is late.');
     keepAgreedText(dir, twice, 'Chair', 'One leg is short.', { from: 'b'.repeat(32) });
     keepAgreedText(dir, twice, 'Table', 'It wobbles.', { from: 'c'.repeat(32) });
-    expect([...readAgreedTexts(dir).keys()].sort()).toEqual([yes, back].sort());
+    const numbers = () => [...readAgreedTexts(dir).values()].map((t) => t.reportId).sort();
+    expect(numbers()).toEqual([yes, back].sort());
     new ReportTextInbox(dir).take('a'.repeat(32), REPORT_TEXT_WITHDRAW_OP, { reportId: back, digest });
-    expect([...readAgreedTexts(dir)]).toEqual([[yes, { title: 'Lamp', text: 'The lamp stays dark.' }]]);
+    expect(numbers()).toEqual([yes]);
+    expect([...readAgreedTexts(dir).values()][0]).toMatchObject({ title: 'Lamp', text: 'The lamp stays dark.' });
     expect(readAgreedTexts(stateDir()).size).toBe(0);
   });
 
@@ -40,7 +42,7 @@ describe('which report texts a model may read', () => {
     keepAgreedText(dir, sorting, 'Door', 'The door sticks.', { use: 'An AI reads it to sort it.' });
     keepAgreedText(dir, longer, 'Clock', 'The clock is late.', { use: `${REPORT_TEXT_USE} And more.` });
     expect(new ReportTextInbox(dir).kept().texts.map((t) => t.aiMayRead)).toEqual([true, true, true]);
-    expect([...readAgreedTexts(dir).keys()]).toEqual([ours]);
+    expect([...readAgreedTexts(dir).values()].map((t) => t.reportId)).toEqual([ours]);
   });
 
   it('a record that was changed or cannot be read gives no words, and a folder that cannot be read is an error, not an empty answer', () => {
@@ -67,5 +69,13 @@ describe('which report texts a model may read', () => {
       new Map([['fb-2', { title: 'Lamp', text: 'The lamp stays dark.' }]]));
     expect(view.clusters.map((c) => [c.clusterId, c.title, c.reportCount])).toEqual([['mixed', 'Lamp', 2]]);
     expect(JSON.stringify([view.clusters, [...view.reports]])).not.toMatch(/stored|somebody/);
+  });
+
+  it('an entry belongs to one sender, one report and one exact text', () => {
+    const one = { from: 'a'.repeat(32), reportId: reportNumber('one'), digest: '1'.repeat(64) };
+    const names = [one, { ...one, from: 'b'.repeat(32) }, { ...one, reportId: reportNumber('two') }, { ...one, digest: '2'.repeat(64) }].map((t) => agreedEntry?.(t));
+    expect(new Set(names).size).toBe(4);
+    for (const name of names) expect(name).toMatch(/^agreed_[0-9a-f]{24}$/);
+    expect(agreedEntry?.({ ...one })).toBe(names[0]);
   });
 });

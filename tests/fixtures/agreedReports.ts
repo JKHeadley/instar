@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Cluster, FeedbackItem } from '../../src/feedback-factory/processor/types.js';
 import type { AgreedTexts } from '../../src/feedback-factory/agreedReports.js';
+import { clusterItems } from '../../src/feedback-factory/processor/cluster.js';
 import { ReportTextInbox } from '../../src/threadline/ReportTextInbox.js';
 import { REPORT_TEXT_USE } from '../../src/threadline/ReportTextQuestion.js';
 import { REPORT_TEXT_OP, approvalDigest } from '../../src/threadline/reportTextWire.js';
@@ -30,6 +31,9 @@ const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 /** A report number in the real form, the same for the same name. */
 export const reportNumber = (name: string) => `fb-${hash(name).slice(0, 8)}-${hash(name).slice(8, 11)}`;
 
+/** The name of an agreed text's entry in the store. Written out here, so that these fixtures also run on code without such entries. */
+const entryOf = (from: string, reportId: string, digest: string) => `agreed_${hash(JSON.stringify([from, reportId, digest])).slice(0, 24)}`;
+
 /** For a server on its real folders: every report of its store is agreed, and a group without one gets one. Safe to call again. */
 export function agreeToStore(stateDir: string): void {
   const dir = path.join(stateDir, 'state', 'feedback-factory', 'store');
@@ -38,15 +42,29 @@ export function agreeToStore(stateDir: string): void {
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : [];
   };
   const inbox = new ReportTextInbox(stateDir);
-  const keep = (id: string, title: string, text: string) => { if (!inbox.read(hash(id).slice(0, 32), id)) keepAgreedText(stateDir, id, title, text, { from: hash(id).slice(0, 32) }); };
-  const reports = new Map(rows('feedback.jsonl').map((r) => [String(r.feedbackId), r]));
-  for (const [id, r] of reports) keep(id, String(r.title), String(r.description));
-  const inGroup = new Set([...reports.values()].map((r) => r.clusterId));
-  for (const c of new Map(rows('clusters.jsonl').map((r) => [String(r.clusterId), r])).values()) {
-    if (inGroup.has(c.clusterId)) continue;
-    const id = reportNumber(String(c.clusterId));
-    fs.appendFileSync(path.join(dir, 'feedback.jsonl'), `${JSON.stringify({ feedbackId: id, title: c.title, description: 'invented', type: 'bug', status: 'processing', clusterId: c.clusterId, receivedAt: c.createdAt ?? '2026-09-01T00:00:00Z' })}\n`);
-    keep(id, String(c.title), 'invented');
+  const stored = new Map(rows('feedback.jsonl').map((r) => [String(r.feedbackId), r]));
+  const agreed = new Set([...stored.values()].filter((r) => String(r.feedbackId).startsWith('agreed_')).map((r) => r.clusterId));
+  // The entry of the agreed text stands in the given group instead of one of its own.
+  const row = (feedbackId: string, title: string, clusterId: unknown, receivedAt: unknown): void => fs.appendFileSync(path.join(dir, 'feedback.jsonl'),
+    `${JSON.stringify({ feedbackId, title, description: 'invented', type: 'bug', status: 'processing', clusterId, receivedAt: receivedAt ?? '2026-09-01T00:00:00Z' })}\n`);
+  const agree = (id: string, title: string, text: string, clusterId: unknown, receivedAt: unknown): void => {
+    const from = hash(id).slice(0, 32);
+    const kept = inbox.read(from, id);
+    const digest = kept && kept !== 'unreadable' ? kept.digest : keepAgreedText(stateDir, id, title, text, { from });
+    const entry = entryOf(from, id, digest);
+    if (stored.has(entry)) return;
+    agreed.add(clusterId);
+    row(entry, 'agreed', clusterId, receivedAt);
+  };
+  const reports = [...stored.values()].filter((r) => !String(r.feedbackId).startsWith('agreed_')) as FeedbackItem[];
+  const groups = [...new Map(rows('clusters.jsonl').map((r) => [String(r.clusterId), r])).values()] as Cluster[];
+  const waiting = reports.filter((r) => !r.clusterId).sort((a, b) => String(a.receivedAt ?? '').localeCompare(String(b.receivedAt ?? '')));
+  const coming = new Map(clusterItems(waiting, groups.filter((c) => c.status !== 'resolved')).map((r) => [r.feedbackId, r.clusterId]));
+  for (const r of reports) agree(r.feedbackId, r.title, r.description, r.clusterId ?? coming.get(r.feedbackId), r.receivedAt);
+  for (const c of groups) {
+    if (agreed.has(c.clusterId)) continue;
+    row(reportNumber(c.clusterId), c.title, c.clusterId, c.createdAt);
+    agree(reportNumber(c.clusterId), c.title, 'invented', c.clusterId, c.createdAt);
   }
 }
 

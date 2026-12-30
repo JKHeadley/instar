@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-30T13:32:39.707Z",
+  "slug": "group-agreed-reports-sorted-and-a-busy-disk-holds-nobody-up",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 244,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/core/ProjectMomentumUnion.ts",
+      "src/feedback-factory/agreedReports.ts",
+      "src/feedback-factory/drain/FeedbackDrainService.ts",
+      "src/feedback-factory/processing/FeedbackProcessingService.ts",
+      "src/feedback-factory/processor/process.ts",
+      "src/feedback-factory/processor/types.ts",
+      "src/feedback-factory/store/JsonlFeedbackStore.ts",
+      "src/feedback-factory/triage/FeedbackTriageService.ts"
+    ],
+    "addedLines": 199,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bef1a398d2a9e01d2f8303329ce2243d4b51731103a5b2b743554487772da103",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; the sorting uses its runs, and the journal keeps its interval."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small repairs. The first gives each agreed report an entry without its words and looks the yes up again before each question. The second lets five existing test files decide about the release of a separate package. The third lets the disk confirm the lines of the journal in the background, and a line counts as safe only after that, as before. No setting, no permission and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T13-32-09-401Z-group-agreed-reports-sorted-and-a-busy-disk-holds-nobody-up-73e02992.json",
+      "hash": "7342dce19c5a8f30b01212ebbde762cca7817675",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-agreed-reports-sorted-and-a-busy-disk-holds-nobody-up.md",
+      "hash": "d95208e6036534cd3b37f3528fb5e05b7758d35f",
+      "stagedHash": "d95208e6036534cd3b37f3528fb5e05b7758d35f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 82
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "1e944d980b19bfa6d8e684dd0e68a4ed56ea9fcc",
+        "stagedBlob": "5a4df27d395ff2146f3f50e65ee64f16df4c29ec"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 93,
+        "deleted": 16,
+        "baseBlob": "560d53b65f1197f0b7d74f1d42533212fc1f7728",
+        "stagedBlob": "97e0f414ffe9034e3a92a048af2f62d740d5e24f"
+      },
+      {
+        "path": "src/core/ProjectMomentumUnion.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "1711c272147ad7952ab5c3e66f1a9128af96f6c0",
+        "stagedBlob": "b5f1a642ca3657b35179463ae5221f5d1983b53e"
+      },
+      {
+        "path": "src/feedback-factory/agreedReports.ts",
+        "added": 33,
+        "deleted": 15,
+        "baseBlob": "814d778b32215324b8ee0c49fdffd2770b2eb3ba",
+        "stagedBlob": "930fc1a7518afd98e353b7bcd090bf45ab1d8398"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackDrainService.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "85364bee462398dd0f5de1507425bba19ecbaa53",
+        "stagedBlob": "921553c27a76513268b72ed3d4c8380441f42365"
+      },
+      {
+        "path": "src/feedback-factory/processing/FeedbackProcessingService.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "2e64cc924d115acd589e830cbf1cdb7038ab2609",
+        "stagedBlob": "05c329b2cd115aed75e43cae679087c4f2a3b6a8"
+      },
+      {
+        "path": "src/feedback-factory/processor/process.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "948d9c485b700b885e9582e3780ca820f454378d",
+        "stagedBlob": "f94328604615054347930d1f71e30808269364af"
+      },
+      {
+        "path": "src/feedback-factory/processor/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "b8ec7f979fbba8c6c97056a60582aad2deeb82a5",
+        "stagedBlob": "351d4389e8e40fb932b9f2110da893ff335ee7cf"
+      },
+      {
+        "path": "src/feedback-factory/store/JsonlFeedbackStore.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "6d937ad6a1447fb0d6148d7d5954ba9358722297",
+        "stagedBlob": "6c284cabad98a75caba06df4434b0398dba069ce"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageService.ts",
+        "added": 31,
+        "deleted": 5,
+        "baseBlob": "7a57407118953b81f7532503374363eca8879f6b",
+        "stagedBlob": "3f20866d162ee41db6462f13df769229d472bcb2"
+      }
+    ]
+  }
+}

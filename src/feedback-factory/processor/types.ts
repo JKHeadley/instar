@@ -7,6 +7,12 @@
  * pass full rows without the pure functions caring.
  */
 
+/**
+ * Starts the name of a group that holds one report sent with its owner's yes. The underscores keep it apart from every
+ * group named after a heading.
+ */
+export const AGREED_GROUP = 'cluster_agreed_';
+
 /** A raw feedback report (subset of InstarFeedback used by the pure processor logic). */
 export interface FeedbackItem {
   feedbackId: string;

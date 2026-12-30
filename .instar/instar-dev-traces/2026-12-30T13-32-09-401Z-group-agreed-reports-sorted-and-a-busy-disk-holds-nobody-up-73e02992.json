@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-agreed-reports-sorted-and-a-busy-disk-holds-nobody-up",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T13:32:09.401Z",
+  "artifactPath": "upgrades/side-effects/group-agreed-reports-sorted-and-a-busy-disk-holds-nobody-up.md",
+  "artifactSha256": "41f0f262198ed394c54fb722ba0a039c9b99f769034c98b58bf0696c0b920540",
+  "coveredFiles": [
+    ".github/workflows/publish-threadline-mcp.yml",
+    "src/commands/server.ts",
+    "src/core/CoherenceJournal.ts",
+    "src/core/ProjectMomentumUnion.ts",
+    "src/feedback-factory/agreedReports.ts",
+    "src/feedback-factory/drain/FeedbackDrainService.ts",
+    "src/feedback-factory/processing/FeedbackProcessingService.ts",
+    "src/feedback-factory/processor/process.ts",
+    "src/feedback-factory/processor/types.ts",
+    "src/feedback-factory/store/JsonlFeedbackStore.ts",
+    "src/feedback-factory/triage/FeedbackTriageService.ts",
+    "tests/e2e/feedback-drain-live-shapes.test.ts",
+    "tests/e2e/threadline/threadline-mcp-stdio-pairing.test.ts",
+    "tests/fixtures/agreedReports.ts",
+    "tests/fixtures/feedbackTriageHarness.ts",
+    "tests/unit/coherence-journal-background-confirm.test.ts",
+    "tests/unit/feedback-factory/agreed-arrival.test.ts",
+    "tests/unit/feedback-factory/agreed-reports.test.ts",
+    "tests/unit/feedback-factory/drain-readiness-chunking.test.ts",
+    "tests/unit/publish-threadline-mcp-workflow.test.ts",
+    "tests/unit/test-fixed-wait-ratchet.baseline.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small repairs. The first gives each agreed report an entry without its words and looks the yes up again before each question. The second lets five existing test files decide about the release of a separate package. The third lets the disk confirm the lines of the journal in the background, and a line counts as safe only after that, as before. No setting, no permission and no new authority.",
+  "eli16Path": "upgrades/side-effects/agreed-reports-sorted-and-a-busy-disk-holds-nobody-up.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-agreed-reports-sorted-and-a-busy-disk-holds-nobody-up.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bef1a398d2a9e01d2f8303329ce2243d4b51731103a5b2b743554487772da103",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T13:32:10.493Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; the sorting uses its runs, and the journal keeps its interval."
+  }
+}

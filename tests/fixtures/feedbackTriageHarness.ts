@@ -65,7 +65,7 @@ export interface Harness {
   quota: { value: number | null };
   model: { model: string; framework: string };
   decide: { fn: Decide };
-  second: { verdict: boolean | null; framework: string; available: boolean; advanceMs: number };
+  second: { verdict: boolean | null; framework: string; available: boolean; advanceMs: number; during?: () => void };
   /** Simulated duration of each triage-authority call (advances the harness clock). */
   callAdvanceMs: { value: number };
   ownerEpoch: { value: number };
@@ -116,6 +116,7 @@ export async function createHarness(opts: { config?: Partial<TriageLiveConfig>; 
     evaluate: async (prompt: string, options?: IntelligenceOptions) => {
       h.secondCalls++;
       h.secondPrompts.push(prompt);
+      h.second.during?.();
       now.value += h.second.advanceMs;
       options?.onModel?.({ model: 'claude-opus-4-8', framework: h.second.framework });
       if (h.second.verdict === null) throw new Error('second opinion failed');
@@ -159,7 +160,7 @@ export async function createHarness(opts: { config?: Partial<TriageLiveConfig>; 
       receivedAt: new Date(createdAt + i * 1000).toISOString(), clusterId: id,
     })));
     const initiative = await tracker.create({
-      id: `feedback-${id}`, kind: 'task', pipelineStage: 'outline', feedbackWorkKey: `feedback-work:${id}:1`, title: o.title ?? `Problem ${id}`, description: 'd',
+      id: `feedback-${id.replace(/_/g, '-')}`, kind: 'task', pipelineStage: 'outline', feedbackWorkKey: `feedback-work:${id}:1`, title: o.title ?? `Problem ${id}`, description: 'd',
       phases: [{ id: 'class-review', name: 'Class review' }, { id: 'spec', name: 'Spec' }, { id: 'build', name: 'Build' }, { id: 'verify', name: 'Verify' }],
       links: [{ type: 'other', label: 'Feedback cluster', ref: id }],
     });
