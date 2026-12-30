@@ -336,6 +336,34 @@ describe('Feedback', () => {
     expect(e.tiles.find((t) => t.key === 'fixing')).toMatchObject({ n: 'off', tone: 'off' });
     expect(e.settings.executor).toBe('The fix worker is off on this agent.');
   });
+  describe('a queue that stands still is said out loud', () => {
+    const summary = (counts: object) => ok({ authority: 'active', counts: { untriaged: 0, queued: 0, work: 12, hold: 1, ignored: 0, ...counts }, callsUsedToday: 0, maxCallsPerDay: 200 });
+    const idle = ok({ available: true, reason: 'ok', live: 0, openPrs: 0, startsToday: 0, attempts: [] });
+    const sortedAt = (lastSuccessAt: number | null) => ok({ posture: { state: 'live', reason: 'live-healthy' }, readinessProgress: { consecutiveFailedTicks: 0, stalledSince: null, lastSuccessAt } });
+    const still = (over: object = {}) => buildFeedback(feedbackOk({ queue: ok({ items: [] }), triageSummary: summary({}), execute: idle, drain: sortedAt(NOW - 4 * 86_400_000), ...over }), NOW);
+    it('names how many wait, that no repair runs and when sorting last happened, and is not calm', () => {
+      const f = still();
+      expect(f.line).toBe('Feedback: 12 waiting, no repair running, last sorted 4 d ago');
+      expect(f).toMatchObject({ headline: 'Nothing needs you.', tone: 'muted', sub: '12 problems wait for a repair, and no repair is running. Last sorted 4 d ago.' });
+    });
+    it('says one in the singular, keeps what waits to be sorted, and leaves out a time nobody knows', () => {
+      const f = still({ triageSummary: summary({ work: 1, queued: 2 }), drain: sortedAt(null) });
+      expect(f.line).toBe('Feedback: 1 waiting, no repair running, 2 to sort');
+      expect(f.sub).toBe('1 problem waits for a repair, and no repair is running. 2 reports wait to be sorted.');
+    });
+    it('puts what a person must do first', () => {
+      const f = still({ readiness: ok(proposal()) });
+      expect(f.line).toBe('Feedback: 1 thing needs you, 12 waiting, no repair running, last sorted 4 d ago');
+      expect(f).toMatchObject({ headline: 'Feedback is waiting on one approval from you.', tone: 'attn' });
+    });
+    it.each([['a repair runs', { execute: ok({ live: 1, openPrs: 0, attempts: [] }) }], ['a fix waits for its review', { execute: ok({ live: 0, openPrs: 1, attempts: [] }) }],
+      ['nothing waits', { triageSummary: summary({ work: 0 }) }], ['the fix worker is off here', { execute: off() }]])('stays as it was when %s', (_when, over) => {
+      const f = still(over);
+      expect(f.tone).toBe('ok');
+      expect(f.line).toBe('Feedback: nothing needs you, 0 to sort');
+      expect(f.sub).toMatch(/^Feedback is being sorted and fixed on its own: /);
+    });
+  });
   it('nothing needs you only when every read answered; the calm line carries real counts', () => {
     const f = buildFeedback(feedbackOk({ queue: ok({ items: [] }) }), NOW);
     expect(f).toMatchObject({ state: 'ok', headline: 'Nothing needs you.', tone: 'ok' });
@@ -687,11 +715,19 @@ describe('development page in a DOM', () => {
     expect(posted[1]).toEqual(posted[0]);
   });
 
+  it('without shipping tools on this machine the page still shows Feedback and Pace', async () => {
+    const none = { status: 503, body: { error: 'off' } };
+    const { doc } = await bootPage('#/work/development', { '/green-pr-automerge': none, '/local-verify': none });
+    expect(doc.querySelector('#sec-shipping .fold-line')!.textContent).toBe('');
+    expect(doc.querySelector('#sec-feedback .fold-line')!.textContent).toBe('2 things need you, 14 to sort');
+    expect(doc.querySelector('#sec-pace .fold-line')!.textContent).toBe('can’t tell');
+  });
+
   it('not stopped: no card, the stop button stays under the list, and the first thing on the page is the approval', async () => {
     const { doc, posted } = await bootPage('#/work/development');
     expect(doc.querySelector('.stopped-lead')).toBeNull();
     expect(doc.querySelector('.dev-page')!.children[1].classList.contains('authority-card')).toBe(true);
-    expect(doc.querySelector('#sec-shipping .fold-line')!.textContent).toBe('Shipping: 3 on the way, 1 needs you');
+    expect(doc.querySelector('#sec-shipping .fold-line')!.textContent).toBe('3 on the way, 1 needs you');
     expect(doc.body.textContent).not.toContain('Turn auto-merge back on');
     (doc.querySelector('#sec-shipping .list-head') as HTMLButtonElement).click();
     const stop = [...doc.querySelectorAll('#fold-shipping button')].find((b) => b.textContent === 'Stop auto-merging')!;
@@ -803,8 +839,8 @@ describe('development page in a DOM', () => {
     expect(doc.querySelector('.pin-input')).toBeNull();
     // Feedback is the open fold (it has the to-do); Shipping and Pace are one-line summaries.
     expect(doc.querySelector('#sec-feedback .list-head')!.getAttribute('aria-expanded')).toBe('true');
-    expect(doc.querySelector('#sec-shipping .fold-line')!.textContent).toBe('Shipping: 3 on the way, 1 needs you');
-    expect(doc.querySelector('#sec-pace .fold-line')!.textContent).toBe('Pace: can’t tell');
+    expect(doc.querySelector('#sec-shipping .fold-line')!.textContent).toBe('3 on the way, 1 needs you');
+    expect(doc.querySelector('#sec-pace .fold-line')!.textContent).toBe('can’t tell');
 
     // Approve → the shared PIN sheet → one POST carrying the PIN → the field is gone.
     (card.querySelector('button[data-authority-action="create"]') as HTMLButtonElement).click();
