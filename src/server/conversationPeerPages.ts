@@ -45,7 +45,8 @@ export const BACKGROUND_LIMIT_MS = 10_000;
 export const MAX_PAUSE_MS = 30_000;
 const MAX_AGE_MS = 24 * 60 * 60_000;
 
-interface Run<T> { startedAt: number; done: Promise<PeerAnswer<T>> }
+/** `stale`: the machine's pages were dropped while this request was running, so its page is not kept. */
+interface Run<T> { startedAt: number; done: Promise<PeerAnswer<T>>; stale?: true }
 interface Machine<T> {
   running: Map<string, Run<T>>;
   /** Silences in a row, one for each full normal wait; the running request counts too (see `silences`). */
@@ -78,6 +79,12 @@ export class ConversationPeerPages<T> {
   /** Drop everything known of a machine; a request still running for it is not kept either. */
   forget(machineId: string): void {
     this.machines.delete(machineId);
+    this.dropPages(machineId);
+  }
+
+  /** Its pages are void, also those of requests still running. What is known of its silences stays. */
+  drop(machineId: string): void {
+    for (const run of this.machines.get(machineId)?.running.values() ?? []) run.stale = true;
     this.dropPages(machineId);
   }
 
@@ -128,17 +135,17 @@ export class ConversationPeerPages<T> {
         const newest = startedAt >= m.settledAt;
         m.running.delete(path);
         // Forgotten meanwhile (left the pool, address refused): nothing of it is kept.
-        if (this.machines.get(machineId) === m) this.settle(m, machineId, path, startedAt, answer);
+        if (this.machines.get(machineId) === m) this.settle(m, machineId, path, startedAt, answer, run.stale === true);
         // An answer that came after the wait is taken in, but the next read does not stand still for this machine again.
         if (missed > before) m.missed = newest ? missed : before;
         return answer;
       });
-    const run = { startedAt, done };
+    const run: Run<T> = { startedAt, done };
     m.running.set(path, run);
     return run;
   }
 
-  private settle(m: Machine<T>, machineId: string, path: string, startedAt: number, answer: PeerAnswer<T>): void {
+  private settle(m: Machine<T>, machineId: string, path: string, startedAt: number, answer: PeerAnswer<T>, stale: boolean): void {
     const now = this.now();
     if (answer.kind === 'failed' && answer.silent) {
       if (startedAt < m.settledAt) return;
@@ -151,7 +158,8 @@ export class ConversationPeerPages<T> {
       return;
     }
     Object.assign(m, { missed: 0, fails: 0, nextAt: 0, settledAt: now, failure: answer.kind === 'failed' ? answer : null });
-    if (answer.kind !== 'page') { this.dropPages(machineId); return; } // it answered, and not with rows: its old rows are void
+    if (answer.kind !== 'page') { this.drop(machineId); return; } // it answered, and not with rows: its old rows are void
+    if (stale) return;
     const key = keyOf(machineId, path);
     this.pages.delete(key);
     this.pages.set(key, { machineId, value: answer.value, bytes: answer.bytes, at: now });
