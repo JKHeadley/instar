@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { IntelligenceProvider } from '../../../src/core/types.js';
+import { IntelligenceRouter } from '../../../src/core/IntelligenceRouter.js';
+import type { IntelligenceOptions, IntelligenceProvider } from '../../../src/core/types.js';
 import { EVIDENCE_NOT_OWN, FeedbackReadinessArbiter, FEEDBACK_READINESS_MODEL_TIMEOUT_MS, ReadinessContractViolation, ReadinessOutputRejected } from '../../../src/feedback-factory/drain/FeedbackReadinessArbiter.js';
 import { CodexExecJsonTimeoutError } from '../../../src/providers/adapters/openai-codex/transport/codexSpawn.js';
 import type { AuthorityRecord } from '../../../src/feedback-factory/drain/FeedbackDrainStore.js';
@@ -117,11 +118,15 @@ describe('FeedbackReadinessArbiter', () => {
 
   // Live 2026-10-01 run 2 (drain run a49ad1e8): codex gpt-6-astra hit CodexExecJsonTimeoutError at 20s.
   it('passes an invocation timeout through as a non-contract failure, with a budget sized for a full batch', async () => {
+    let leaveNoRecord: boolean | undefined;
+    let seen: IntelligenceOptions | undefined;
     let timeoutMs = 0;
     const arbiter = new FeedbackReadinessArbiter({
       evaluate: async (_p, options) => {
         timeoutMs = options?.timeoutMs ?? 0;
         options?.onModel?.({ model: 'gpt-6-astra', framework: 'codex-cli' });
+        leaveNoRecord = options?.leaveNoRecord;
+        seen = options;
         throw new CodexExecJsonTimeoutError(options?.timeoutMs ?? 0, '');
       },
     });
@@ -131,6 +136,12 @@ describe('FeedbackReadinessArbiter', () => {
     expect(error).not.toBeInstanceOf(ReadinessContractViolation);
     expect(timeoutMs).toBe(FEEDBACK_READINESS_MODEL_TIMEOUT_MS);
     expect(timeoutMs).toBeGreaterThan(20_000);
+    expect(leaveNoRecord).toBe(true);
+    // The shared login serves when no account was chosen; a chosen account is the only one that may.
+    expect([seen?.requiredRoute, seen?.pinnedFramework]).toEqual([undefined, 'codex-cli']);
+    const accountOverride = { accountId: 'invented', configHome: '/invented' };
+    await arbiter.decideBatch(codexAuthority, [candidate], { accountOverride }).catch(() => undefined);
+    expect([seen?.requiredRoute, seen?.pinnedFramework, seen?.accountOverride]).toEqual([{ framework: 'codex-cli', modelId: 'gpt-6-astra' }, undefined, accountOverride]);
   });
 
   it('classifies a wrong resolved model as a contract violation, with a diagnosis', async () => {
@@ -138,11 +149,33 @@ describe('FeedbackReadinessArbiter', () => {
     const error = await new FeedbackReadinessArbiter(provider(ok, 'gpt-5.5')).decideBatch(authority, [candidate]).catch((e: unknown) => e) as ReadinessContractViolation;
     expect(error).toBeInstanceOf(ReadinessContractViolation);
     expect(error.check).toBe('resolved-model-mismatch');
-    expect(error.diagnosis).toMatchObject({ check: 'resolved-model-mismatch', resolvedModel: 'gpt-5.5', resolvedFramework: 'claude-code', candidateIds: ['cluster-1'], candidateCount: 1 });
+    expect(error.diagnosis).toMatchObject({ check: 'resolved-model-mismatch', resolvedModel: 'gpt-5.5', resolvedFramework: 'claude-code', candidateCount: 1 });
     expect(error.diagnosis?.callId).toMatch(/^readiness-call:/);
   });
 
-  it('rejects a bad answer as output (not a contract violation), naming the check with a bounded scrubbed excerpt', async () => {
+  it.each([
+    ['on the shared login', {}],
+    ['on a chosen account', { accountOverride: { accountId: 'invented', configHome: '/invented' } }],
+  ])('a failure on the approved engine is never answered by handing the reports to another one: %s', async (_login, call) => {
+    let otherAsked = 0;
+    const failing = { frameworkId: 'codex-cli', evaluate: async () => { throw new Error('stand-in failure'); } } as IntelligenceProvider;
+    const router = new IntelligenceRouter({
+      defaultProvider: { evaluate: async () => { otherAsked += 1; return '{}'; } }, defaultFramework: 'claude-code',
+      resolveConfig: () => ({ default: 'codex-cli', failureSwap: ['claude-code'] }), buildProvider: () => failing,
+    });
+    const codexAuthority = { ...authority, provider: 'codex-cli', modelFamily: 'gpt-6-astra' };
+    await expect(new FeedbackReadinessArbiter(router).decideBatch(codexAuthority, [candidate], call)).rejects.toThrow('stand-in failure');
+    expect(otherAsked).toBe(0);
+  });
+
+  it('a Codex reviewer with a model we do not know is refused before anything is sent', async () => {
+    let asked = 0;
+    const arbiter = new FeedbackReadinessArbiter({ evaluate: async () => { asked += 1; return '{}'; } });
+    await expect(arbiter.decideBatch({ ...authority, provider: 'codex-cli', modelFamily: 'gpt-invented' }, [candidate])).rejects.toMatchObject({ check: 'unknown-model' });
+    expect(asked).toBe(0);
+  });
+
+  it('rejects a bad answer as output (not a contract violation), naming the check and keeping no word of the answer', async () => {
     const secret = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
     const cases: Array<[unknown, string]> = [
       ['not json', 'invalid-json'],
@@ -156,15 +189,11 @@ describe('FeedbackReadinessArbiter', () => {
       const error = await new FeedbackReadinessArbiter(provider(reply)).decideBatch(authority, [candidate]).catch((e: unknown) => e) as ReadinessOutputRejected;
       expect(error).toBeInstanceOf(ReadinessOutputRejected);
       expect(error).not.toBeInstanceOf(ReadinessContractViolation);
-      expect(error.diagnosis).toMatchObject({ check, candidateIds: ['cluster-1'], resolvedModel: 'claude-fable-5' });
-      expect(error.diagnosis!.excerpt!.length).toBeLessThanOrEqual(700);
-      expect(error.diagnosis!.excerpt).not.toContain(secret);
+      expect(error.diagnosis).toMatchObject({ check, candidateCount: 1, resolvedModel: 'claude-fable-5' });
+      expect(JSON.stringify([error.message, error.diagnosis])).not.toContain(secret);
     }
-    // A secret straddling the excerpt cut is redacted whole, not left as an unrecognisable prefix.
-    const straddle = await new FeedbackReadinessArbiter(provider(`${'x'.repeat(590)} ${secret} tail`)).decideBatch(authority, [candidate]).catch((e: unknown) => e) as ReadinessOutputRejected;
-    expect(straddle.diagnosis!.excerpt).not.toContain(secret.slice(0, 9));
-    const huge = await new FeedbackReadinessArbiter(provider('x'.repeat(50_000))).decideBatch(authority, [candidate]).catch((e: unknown) => e) as ReadinessOutputRejected;
-    expect(huge.diagnosis!.excerpt!.length).toBeLessThanOrEqual(700);
+    const prose = await new FeedbackReadinessArbiter(provider('The report about the purple kettle is ready.')).decideBatch(authority, [candidate]).catch((e: unknown) => e) as ReadinessOutputRejected;
+    expect(JSON.stringify([prose.message, prose.diagnosis])).not.toContain('kettle');
   });
 
   it('accepts a single surrounding markdown fence as formatting', async () => {

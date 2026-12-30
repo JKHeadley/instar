@@ -54,6 +54,7 @@ describe('readiness authority continuity — production path', () => {
     // Reports its model exactly as CodexCliIntelligenceProvider does, and fails the way the
     // live call did: onModel fires, then the exec times out.
     const codex = {
+      frameworkId: 'codex-cli' as const,
       evaluate: async (prompt: string, options?: IntelligenceOptions) => {
         calls++;
         options?.onModel?.({ model: resolveCliModelFlag(options?.model), framework: 'codex-cli' });

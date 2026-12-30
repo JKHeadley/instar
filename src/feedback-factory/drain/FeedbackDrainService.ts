@@ -4,7 +4,7 @@ import { agreedView, type AgreedTexts } from '../agreedReports.js';
 import type { FeedbackProcessingService } from '../processing/FeedbackProcessingService.js';
 import { FeedbackDrainStore, isAgedClaimSlot, type AuthorityRecord, type ReadinessProjection } from './FeedbackDrainStore.js';
 import type { FeedbackInitiativeConsumer } from './FeedbackInitiativeConsumer.js';
-import { FEEDBACK_READINESS_MODEL_TIMEOUT_MS, ReadinessContractViolation, ReadinessOutputRejected, outputExcerpt, type FeedbackReadinessArbiter, type ReadinessCallDiagnosis, type ReadinessCandidate, type ReadinessDecision } from './FeedbackReadinessArbiter.js';
+import { FEEDBACK_READINESS_MODEL_TIMEOUT_MS, ReadinessContractViolation, ReadinessOutputRejected, type FeedbackReadinessArbiter, type ReadinessCallDiagnosis, type ReadinessCandidate, type ReadinessDecision } from './FeedbackReadinessArbiter.js';
 import { scrubForStore } from '../../core/durableSecretScrub.js';
 import { StageBudgetExceeded, unitsThatFit, withStageBudget } from './stageBudget.js';
 import { brakePlainWords } from './readinessAuthorityProposal.js';
@@ -151,17 +151,15 @@ function candidate(cluster: Cluster, now: number): ReadinessCandidate {
   };
 }
 
-/** The durable record of a failed readiness call: the arbiter's own diagnosis, or the error's name and message. */
-function diagnose(error: unknown, clusterIds: string[]): ReadinessCallDiagnosis {
+/**
+ * The durable record of a failed readiness call: the arbiter's own diagnosis, or the kind of error. An error of
+ * the engine can repeat the question, and a cluster is named after its report, so neither is written down.
+ */
+function diagnose(error: unknown, candidateCount: number): ReadinessCallDiagnosis {
   const own = (error as { diagnosis?: ReadinessCallDiagnosis } | null)?.diagnosis;
   if (own) return own;
-  const name = error instanceof Error ? error.name || 'Error' : 'unknown';
-  return {
-    check: error instanceof ReadinessContractViolation ? error.check : name,
-    message: outputExcerpt(error instanceof Error ? error.message : String(error), 300),
-    candidateIds: clusterIds.slice(0, 20).map((id) => id.slice(0, 120)),
-    candidateCount: clusterIds.length,
-  };
+  if (error instanceof ReadinessContractViolation) return { check: error.check, message: error.message, candidateCount };
+  return { check: error instanceof Error ? error.name || 'Error' : 'unknown', message: 'the call to the reviewer failed', candidateCount };
 }
 
 export class FeedbackDrainService {
@@ -536,7 +534,7 @@ export class FeedbackDrainService {
         }
         this.opts.store.recordReadinessDiagnosis(out.runId, 'call-failed', {
           check: 'readiness-account-refused', message: admission.cause ? `${admission.reason} (${admission.cause}, ${admission.attempts ?? 1} attempt(s))` : admission.reason,
-          candidateIds: pending.slice(0, 20).map((row) => row.clusterId.slice(0, 120)), candidateCount: pending.length,
+          candidateCount: pending.length,
         });
         this.lastReadinessAccount = { state: 'refused', reason: admission.reason, pinned: admission.pinned, at: this.now(),
           ...(admission.cause ? { cause: admission.cause, attempts: admission.attempts } : {}) };
@@ -569,7 +567,7 @@ export class FeedbackDrainService {
         out.reason = rowReason;
         const violation = error instanceof ReadinessContractViolation;
         this.opts.store.recordReadinessDiagnosis(out.runId, violation ? 'contract-violation' : rejected ? 'output-rejected' : 'call-failed',
-          diagnose(error, chunk.map((row) => row.clusterId)));
+          diagnose(error, chunk.length));
         if (violation) {
           this.opts.store.demoteAuthority(authority.authorityId, authority.generation, 'readiness-schema-provenance-or-routing-failure');
           contractViolation = true;

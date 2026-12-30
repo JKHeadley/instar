@@ -30901,7 +30901,11 @@ async function finish() {
         message: NO[reason],
       },
     },
-  }), () => { record(r, yes, reason).finally(() => process.exit(0)); });
+  }), () => {
+    // The answer is out. A disk that hangs must not keep the session waiting for the end of this program.
+    setTimeout(() => process.exit(0), 500);
+    Promise.all([record(r, yes, reason), fingerprint(r, yes, reason)]).finally(() => process.exit(0));
+  });
 }
 const STOPPED = 'I couldn\\u2019t verify this command, so leave it stopped and describe the intended action and exact target in plain language for review.';
 // The only reasons for a no, and what the session is told.
@@ -30960,6 +30964,33 @@ async function record(r, yes, reason) {
       removalWord: REMOVAL.test(String(r.tool_input && r.tool_input.command)),
     }) + '\\n');
   } catch { /* the answer is out; a log that cannot be written changes nothing */ }
+}
+// Whoever looks at an answer later finds the exact command in the session's own transcript by this fingerprint. The command
+// is not written here. The folder is left out of backups, of Git and of the file pages. At 256 KB it starts anew and keeps one older file.
+async function fingerprint(r, yes, reason) {
+  try {
+    const command = r.tool_input && r.tool_input.command;
+    if (typeof command !== 'string' || typeof r.session_id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(r.session_id)) return;
+    const { createHash } = await import('node:crypto');
+    const { constants, promises: fs } = await import('node:fs');
+    const { dirname, resolve } = await import('node:path');
+    const file = resolve(process.argv[1], '../../../state/machine-local/unread-commands.jsonl');
+    const bytes = Buffer.from(command, 'utf8');
+    await fs.mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    const open = () => fs.open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+    let h = await open();
+    try {
+      const full = await h.stat();
+      if (full.size > 262144) {
+        // Only the full file moves away: another run of this hook may have done it a moment ago. The line goes into the new one.
+        if ((await fs.lstat(file)).ino === full.ino) await fs.rename(file, file + '.older');
+        await h.close();
+        h = await open();
+      }
+      await h.chmod(0o600);
+      await h.appendFile(JSON.stringify({ ts: Date.now(), sessionId: r.session_id, answer: yes ? 'yes' : 'no', reason, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length }) + '\\n');
+    } finally { await h.close(); }
+  } catch { /* the same: nothing depends on it, and nothing is said about it */ }
 }
 process.stdin.on('data', chunk => data += chunk);
 process.stdin.on('end', finish);

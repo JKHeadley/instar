@@ -91,8 +91,9 @@ describe('readiness brake: one imperfect answer never voids the approval', () =>
     }
     const last = ctx.store.lastReadinessDiagnosis()!;
     expect(last).toMatchObject({ runId: result.runId, outcome: 'output-rejected' });
-    expect(last.diagnosis).toMatchObject({ check: 'invalid-json', candidateCount: 9, resolvedModel: 'gpt-6-astra', resolvedFramework: 'codex-cli', excerpt: 'I think these are mostly ready.' });
-    expect(last.diagnosis!.candidateIds).toHaveLength(9);
+    expect(last.diagnosis).toMatchObject({ check: 'invalid-json', candidateCount: 9, resolvedModel: 'gpt-6-astra', resolvedFramework: 'codex-cli' });
+    expect(JSON.stringify(last)).not.toContain('mostly ready');
+    for (const c of fixture.candidates) expect(JSON.stringify(last)).not.toContain(c.clusterId);
     expect(last.diagnosis!.callId).toMatch(/^readiness-call:/);
   });
 
@@ -129,6 +130,15 @@ describe('readiness brake: one imperfect answer never voids the approval', () =>
     const result = await ctx.service.tick();
     expect(result).toMatchObject({ result: 'degraded', reason: 'readiness-authority-failed' });
     expect(ctx.store.authorityPosture(AUTHORITY, 1).mode).toBe('active');
-    expect(ctx.store.lastReadinessDiagnosis()).toMatchObject({ outcome: 'call-failed', diagnosis: { check: 'DrainConflictError', message: 'cannot approve readiness from queued' } });
+    expect(ctx.store.lastReadinessDiagnosis()).toMatchObject({ outcome: 'call-failed', diagnosis: { check: 'DrainConflictError', message: 'the call to the reviewer failed' } });
+  });
+
+  it('an engine that fails and repeats the question leaves none of its words in the record', async () => {
+    const ctx = setup(() => { throw new Error('usage limit while answering: the report about the purple kettle'); });
+    await ctx.service.tick();
+    const last = ctx.store.lastReadinessDiagnosis()!;
+    expect(last).toMatchObject({ outcome: 'call-failed', diagnosis: { check: 'Error', message: 'the call to the reviewer failed' } });
+    expect(JSON.stringify(last)).not.toContain('kettle');
+    for (const c of fixture.candidates) expect(JSON.stringify(last)).not.toContain(c.clusterId);
   });
 });

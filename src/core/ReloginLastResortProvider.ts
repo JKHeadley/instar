@@ -32,6 +32,7 @@ import type { IntelligenceOptions, IntelligenceProvider } from './types.js';
 import type { AnthropicHeadlessConfig } from '../providers/adapters/anthropic-headless/config.js';
 import type { OneShotCompletion } from '../providers/primitives/transport/oneShotCompletion.js';
 import { getFeatureMetricsRecorder } from './CircuitBreakingIntelligenceProvider.js';
+import { refuseLeaveNoRecord } from './leaveNoRecord.js';
 
 export const RELOGIN_LAST_RESORT_DEFAULT_KEY_NAME = 'relogin_last_resort_anthropic_api_key';
 export type ReloginLastResortModelTier = 'fast' | 'balanced' | 'capable';
@@ -176,6 +177,7 @@ export class ReloginLastResortProvider implements IntelligenceProvider {
   }
 
   async evaluate(prompt: string, options: IntelligenceOptions = {}): Promise<string> {
+    refuseLeaveNoRecord(options, 'the last-resort model');
     if (!this.config.enabled) throw new Error('relogin-last-resort-disabled');
     const key = this.readKey();
     if (typeof key !== 'string') throw new Error('relogin-last-resort-key-missing');

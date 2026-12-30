@@ -136,6 +136,9 @@ export function buildFoldCallChildEnv(parentEnv: NodeJS.ProcessEnv = process.env
  * disabled, one turn, JSON out, prompt over stdin. Applied to every fold call whatever the login
  * switch says.
  */
+/** Claude Code otherwise saves every `--print` call, prompt included, as a session file. */
+const NO_RECORD_FLAG = '--no-session-persistence';
+
 export function buildFoldCallArgs(model: string): string[] {
   return [
     '--print',
@@ -198,6 +201,7 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
             // from contaminating classification and evaluation prompts.
             '--setting-sources', 'user',
           ];
+      if (options?.leaveNoRecord) args.push(NO_RECORD_FLAG);
 
       // Env: hardened calls use the ALLOWLIST-only env (agent secrets never
       // cross); the default path strips only the Claude Code session markers so a
@@ -289,7 +293,7 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
     };
 
     return new Promise((resolve, reject) => {
-      const child = execFile(this.claudePath, launch.args, {
+      const child = execFile(this.claudePath, options?.leaveNoRecord ? [...launch.args, NO_RECORD_FLAG] : launch.args, {
         timeout: options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
         env: launch.env,

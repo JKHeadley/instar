@@ -280,6 +280,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
     {
+      "file": "src/core/leaveNoRecord.ts",
+      "reason": "One refusal for engines that cannot keep a call out of their own session files, reached through the excluded engine providers; it runs before a call is started and has no part in the certified Codex Stage-B delivery path."
+    },
+    {
       "file": "src/core/llmErrorClass.ts",
       "reason": "LLM-provider plumbing reached through a dynamic import in a certified module; shared across every internal LLM feature and certified by its own suites — binding it would re-freeze releases on unrelated provider churn"
     },

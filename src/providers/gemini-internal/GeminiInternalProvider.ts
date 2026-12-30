@@ -76,6 +76,7 @@ import {
   type GeminiInternalTierVerification,
   type VerificationState,
 } from './internalKeyRecords.js';
+import { refuseLeaveNoRecord } from '../../core/leaveNoRecord.js';
 
 /** The vault name of the internal key. Never the pay-per-use key. */
 export const GEMINI_INTERNAL_SECRET_NAME = 'gemini_api_key_internal';
@@ -501,6 +502,7 @@ export class GeminiInternalProvider implements IntelligenceProvider {
   }
 
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
+    refuseLeaveNoRecord(options, 'the internal Gemini key');
     if (!this.consentPresent()) {
       throw new GeminiInternalError('no-consent', 'no owner consent receipt is stored for the internal Gemini key');
     }

@@ -1371,6 +1371,11 @@ export interface IntelligenceOptions {
    * to another vendor (context-budget §9: conversation content stays on its family).
    */
   pinnedFramework?: IntelligenceFramework;
+  /**
+   * The prompt holds words that must be removable (an agreed report): the program that answers must
+   * not save the call as a session file. An engine that cannot promise that refuses the call.
+   */
+  leaveNoRecord?: boolean;
   /** Codex: awaited immediately before the child is spawned. Pair with requiredRoute for strict routing. */
   launchGuard?: () => boolean | Promise<boolean>;
   /** Maximum tokens for the response */

@@ -1330,6 +1330,43 @@ describe('Conversations page', () => {
     return doc;
   }
 
+  it('shares five automatic pages between late history and unread lookup and still accepts a manual page', async () => {
+    const { idb } = await seeded();
+    const time = (n: number) => Date.UTC(2026, 0, 1, 0, n);
+    const range = (start: number) => Array.from({ length: 50 }, (_, i) => ({
+      messageId: start + i, timestamp: new Date(time(start + i)).toISOString(), fromUser: false,
+    }));
+    let starts = 0;
+    const earlier: number[] = [];
+    const { page, doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [
+        { id: 4, platform: 'telegram', machine: 'm2', title: 'Trail', hasUnread: true, readUpTo: { atMs: time(120), id: 'out:120' } },
+      ], nextCursor: null } };
+      if (!c.url.startsWith('/telegram/topics/4/messages')) return undefined;
+      const query = new URL(c.url, 'http://localhost').searchParams;
+      if (query.has('before')) {
+        const before = Number(query.get('before'));
+        earlier.push(before);
+        return { status: 200, body: { topicId: 4, messages: range((before - time(0)) / 60000 - 50) } };
+      }
+      if (!query.has('waiting')) return { status: 200, body: { topicId: 4, messages: [] } };
+      return { status: 200, body: starts++ === 0
+        ? { topicId: 4, messages: range(51), partial: true, pool: { readAgainMs: 50 } }
+        : { topicId: 4, messages: range(401) } };
+    }, '#/work/chats?c=telegram%3A4', idb);
+    await vi.waitFor(() => {
+      expect(starts).toBe(2);
+      expect(page.view.late).toBe(false);
+      expect(page.view.earlier.disabled).toBe(false);
+    }, { timeout: 10_000 });
+    expect(earlier).toEqual([401, 351, 301, 251, 201].map(time));
+    expect(doc.querySelector('.chat-unread-divider')).toBeNull();
+    page.view.earlier.click();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-unread-divider')?.nextElementSibling?.getAttribute('data-id')).toBe('121'));
+    expect(earlier.at(-1)).toBe(time(151));
+  }, 20_000);
+
   it('includes the pages between a late computer and earlier history before placing the divider', async () => {
     const { idb } = await seeded();
     const time = (n: number) => Date.UTC(2026, 0, 1, 0, n);

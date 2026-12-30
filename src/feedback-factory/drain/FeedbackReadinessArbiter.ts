@@ -6,7 +6,6 @@ import { neutralName, realNumber } from '../agreedReports.js';
 import type { AuthorityRecord } from './FeedbackDrainStore.js';
 import { buildTranscriptSliceIdentityContext } from '../../core/JudgmentProvenanceLog.js';
 import { DP_FEEDBACK_READINESS } from '../../data/provenanceCoverage.js';
-import { scrubForStore } from '../../core/durableSecretScrub.js';
 
 export const FEEDBACK_READINESS_ARBITER_STAGE = {
   canonicalPipelineId: 'feedback-factory',
@@ -31,12 +30,9 @@ export interface ReadinessCallDiagnosis {
   message: string;
   callId?: string;
   packetHash?: string;
-  candidateIds: string[];
   candidateCount: number;
   resolvedModel?: string;
   resolvedFramework?: string;
-  /** Scrubbed, bounded head of the offending output (the bad row when one row is at fault). */
-  excerpt?: string;
 }
 
 /**
@@ -58,7 +54,7 @@ export class ReadinessContractViolation extends Error {
  */
 export class ReadinessOutputRejected extends Error {
   diagnosis?: ReadinessCallDiagnosis;
-  constructor(message: string, readonly check: string, readonly excerpt: string) {
+  constructor(message: string, readonly check: string) {
     super(message); this.name = 'ReadinessOutputRejected';
   }
 }
@@ -95,13 +91,6 @@ function bounded(value: string, max: number): string {
   return value.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 }
 
-/** A short, scrubbed excerpt safe to keep durably. */
-export function outputExcerpt(value: string, max = 600): string {
-  // Scrub a wider window before cutting, so a secret straddling the cut is still recognised whole.
-  const scrubbed = scrubForStore(bounded(value, 3_000), { maxBytes: 4_096 });
-  return scrubbed.error ? '[excerpt withheld: scrub failed]' : scrubbed.text.slice(0, max);
-}
-
 function evidenceHash(candidate: ReadinessCandidate): string {
   return createHash('sha256').update(JSON.stringify({
     clusterId: candidate.clusterId,
@@ -128,6 +117,10 @@ export class FeedbackReadinessArbiter {
     if (authority.revoked || authority.promptVersion !== FEEDBACK_READINESS_PROMPT_ID ||
       authority.schemaVersion !== FEEDBACK_READINESS_SCHEMA_ID || authority.decisionPointId !== FEEDBACK_READINESS_DECISION_POINT) {
       throw new ReadinessContractViolation('readiness authority canary does not match the deployed prompt/schema/decision point', 'canary-mismatch');
+    }
+    const onCodex = authority.provider === CODEX_CLI_FRAMEWORK;
+    if (onCodex && !KNOWN_CODEX_MODEL_IDS.includes(authority.modelFamily as typeof KNOWN_CODEX_MODEL_IDS[number])) {
+      throw new ReadinessContractViolation('the registered readiness model is not a known Codex model', 'unknown-model');
     }
     const maxBatch = Math.min(50, Math.max(0, authority.maxBatch));
     if (candidates.length === 0 || candidates.length > maxBatch) {
@@ -179,12 +172,18 @@ export class FeedbackReadinessArbiter {
       // gpt-6.2-astra on 2026-11-17) and fail the resolved-model check below
       // until the operator re-approved. Other providers keep the tier request:
       // their approved family is matched by substring (e.g. a pi pattern).
-      ...(authority.provider === CODEX_CLI_FRAMEWORK && KNOWN_CODEX_MODEL_IDS.includes(authority.modelFamily as typeof KNOWN_CODEX_MODEL_IDS[number])
-        ? { model: authority.modelFamily as 'capable', strictModelPin: true }
+      ...(onCodex
+        ? { model: authority.modelFamily as 'capable', strictModelPin: true,
+            // Never handed to another engine after a failure: its answer would be thrown away below.
+            // requiredRoute runs on a named account only; without one the engine's shared login serves.
+            ...(call.accountOverride
+              ? { requiredRoute: { framework: CODEX_CLI_FRAMEWORK, modelId: authority.modelFamily } }
+              : { pinnedFramework: CODEX_CLI_FRAMEWORK }) }
         : { model: 'capable' as const }),
       maxTokens: Math.min(1200, Math.max(128, authority.maxTokens)),
       temperature: 0,
       timeoutMs: FEEDBACK_READINESS_MODEL_TIMEOUT_MS,
+      leaveNoRecord: true,
       ...(call.accountOverride ? { accountOverride: call.accountOverride } : {}),
       ...(call.launchGuard ? { launchGuard: call.launchGuard } : {}),
       attribution: {
@@ -212,11 +211,11 @@ export class FeedbackReadinessArbiter {
         promptId: FEEDBACK_READINESS_PROMPT_ID,
       },
     });
-    const diagnosis = (check: string, message: string, excerpt?: string): ReadinessCallDiagnosis => ({
+    // Neither the answer nor the names of the clusters: both can hold words of a report its owner takes back later.
+    const diagnosis = (check: string, message: string): ReadinessCallDiagnosis => ({
       check, message, callId, packetHash: packetHash.slice(0, 16),
-      candidateIds: clean.slice(0, 20).map((item) => bounded(item.clusterId, 120)), candidateCount: clean.length,
+      candidateCount: clean.length,
       resolvedModel: bounded(resolvedModel, 80), resolvedFramework: bounded(resolvedFramework, 40),
-      ...(excerpt === undefined ? {} : { excerpt }),
     });
     if (!resolvedModel || !resolvedModel.toLowerCase().includes(authority.modelFamily.toLowerCase()) ||
       !resolvedFramework || resolvedFramework.toLowerCase() !== authority.provider.toLowerCase()) {
@@ -226,7 +225,7 @@ export class FeedbackReadinessArbiter {
     try {
       return [...escalated, ...this.parse(raw, clean)];
     } catch (error) {
-      if (error instanceof ReadinessOutputRejected) error.diagnosis = diagnosis(error.check, error.message, error.excerpt);
+      if (error instanceof ReadinessOutputRejected) error.diagnosis = diagnosis(error.check, error.message);
       throw error;
     }
   }
@@ -235,8 +234,8 @@ export class FeedbackReadinessArbiter {
     let parsed: unknown;
     // One surrounding markdown fence is formatting, not a schema change.
     const body = raw.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/, '$1');
-    const reject = (check: string, message: string, excerpt = outputExcerpt(body)): never => {
-      throw new ReadinessOutputRejected(message, check, excerpt);
+    const reject = (check: string, message: string): never => {
+      throw new ReadinessOutputRejected(message, check);
     };
     try { parsed = JSON.parse(body); } catch { reject('invalid-json', 'readiness authority returned invalid JSON'); }
     const rows = (parsed as { decisions?: unknown })?.decisions;
@@ -248,18 +247,17 @@ export class FeedbackReadinessArbiter {
     const decided = new Set<string>();
     return (rows as unknown[]).map((value) => {
       const row = (value ?? {}) as Record<string, unknown>;
-      const rowExcerpt = (): string => { try { return outputExcerpt(JSON.stringify(value)); } catch { return outputExcerpt(String(value)); } };
       const clusterId = real(String(row.clusterId ?? ''));
       const candidate = byId.get(clusterId);
-      if (!candidate || decided.has(clusterId)) reject('changed-or-duplicated-id', 'readiness authority changed or duplicated candidate ids', rowExcerpt());
+      if (!candidate || decided.has(clusterId)) reject('changed-or-duplicated-id', 'readiness authority changed or duplicated candidate ids');
       decided.add(clusterId);
       const outcome = String(row.outcome ?? '') as ReadinessOutcome;
-      if (!OUTPUTS.has(outcome)) reject('forbidden-outcome', 'readiness authority returned forbidden outcome', rowExcerpt());
+      if (!OUTPUTS.has(outcome)) reject('forbidden-outcome', 'readiness authority returned forbidden outcome');
       const confidence = Number(row.confidence);
-      if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) reject('invalid-confidence', 'readiness authority returned invalid confidence', rowExcerpt());
+      if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) reject('invalid-confidence', 'readiness authority returned invalid confidence');
       const reasonCodes = Array.isArray(row.reasonCodes) ? row.reasonCodes.map(String) : [];
       if (reasonCodes.length === 0 || reasonCodes.length > 8 || reasonCodes.some((reason) => !REASON.test(reason))) {
-        reject('invalid-reason-codes', 'readiness authority returned invalid reason codes', rowExcerpt());
+        reject('invalid-reason-codes', 'readiness authority returned invalid reason codes');
       }
       const own = candidate!.evidenceIds;
       const evidenceIds = Array.isArray(row.evidenceIds) ? row.evidenceIds.map(String).map((id) => (id.startsWith('cluster:') ? `cluster:${real(id.slice(8))}` : id)) : [];

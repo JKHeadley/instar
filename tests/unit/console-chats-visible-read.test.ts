@@ -24,8 +24,15 @@ async function open(count, startsFocused = true, link = '', visit = {}) {
   let top = 0;
   const is = (x) => x.classList.contains('chat-messages');
   const screen = () => (document.querySelector('.chat-live-session')?.hidden === false ? SCREEN - LINE : SCREEN);
+  // The button for earlier messages stands above the list and takes its height away while it shows.
+  const above = () => (document.querySelector('button.chat-earlier')?.hidden === false ? visit.button ?? 0 : 0);
   const height = (x) => Math.max(SCREEN, x.querySelectorAll('[data-id]').length * ROW);
   Object.defineProperties(dom.window.HTMLElement.prototype, {
+    getBoundingClientRect: { configurable: true, value() {
+      const node = this.classList.contains('chat-unread-divider') ? this.nextElementSibling : this;
+      const index = [...document.querySelectorAll('.chat-messages [data-id]')].indexOf(node);
+      return { top: is(this) ? above() : index < 0 ? 0 : above() + index * ROW - top };
+    } },
     clientHeight: { configurable: true, get() { return is(this) ? screen() : 0; } },
     scrollHeight: { configurable: true, get() { return is(this) ? height(this) : 0; } },
     scrollTop: { configurable: true, get() { return is(this) ? top : 0; }, set(value) { if (is(this)) top = Math.max(0, Math.min(value, height(this) - screen())); } },
@@ -40,8 +47,16 @@ async function open(count, startsFocused = true, link = '', visit = {}) {
     call: async (method, path, opts) => {
       if (path === '/mobile/conversations/read') { marks.push(opts.json.marks[0].id); return answer(); }
       if (path.startsWith('/mobile/conversations?')) return { ok: true, status: 200, data: { conversations: [{ id: ID, platform: 'app', title: 'Plans', ...(marks.length ? { unreadCount: 0 } : visit.row) }], nextCursor: null } };
+      if (path.includes('before=') && visit.pages) {
+        const part = visit.pages.shift();
+        return { ok: true, status: 200, data: { ...part, nextBefore: visit.pages.length ? 'page' + visit.pages.length : null } };
+      }
+      if (path.includes('before=') && visit.failEarlier) {
+        visit.attempts = (visit.attempts || 0) + 1;
+        return { ok: false, status: 503 };
+      }
       if (path.startsWith(`/mobile/chat/app/${ID}/messages`)) return { ok: true, status: 200, data: visit.earlier && path.includes('before=')
-        ? { messages: visit.earlier, nextBefore: null }
+        ? { messages: visit.earlier, nextBefore: null, partial: visit.earlierPartial }
         : { messages: [...messages], nextBefore: visit.earlier ? 'prev' : null, partial: visit.partial } };
       return { ok: false, status: 404, data: {} };
     } };
@@ -49,7 +64,7 @@ async function open(count, startsFocused = true, link = '', visit = {}) {
   vi.spyOn(module, 'createBrowserDevice').mockReturnValue(device);
   const { renderChats } = await import('../../dashboard/console/chats.js');
   page = renderChats(document.querySelector('main'), { get: async () => ({ ok: false, status: 404 }) });
-  await soon(() => expect(document.querySelector(`[data-id="e${count}"]`)).toBeTruthy());
+  await soon(() => expect(document.querySelector(`[data-id="${messages.at(-1).eventId}"]`)).toBeTruthy());
   const log = document.querySelector('.chat-messages');
   return { log, button: document.querySelector('.chat-new-messages'),
     scrollTo(value) { log.scrollTop = value; log.dispatchEvent(new dom.window.Event('scroll')); },
@@ -81,6 +96,7 @@ describe('A message below the screen is not read yet', () => {
     chat.scrollTo(100);
     await chat.arrive();
     expect(marks).toEqual(['e12']);
+    expect(chat.button.textContent).toBe('New messages (1)');
     chat.button.focus();
     chat.button.click(); // what Enter and Space do on a button
     await soon(() => expect(marks).toEqual(['e12', 'e13']));
@@ -209,18 +225,134 @@ describe('The unread divider belongs to one visit', () => {
     expect(first()).toBeUndefined();
   });
 
-  it('waits for older history even after the report has cleared the badge', async () => {
-    await open(3, true, '', { rows: [row(3), row(4), row(5)], row: { ...cursor, unreadCount: 4 }, earlier: [row(1), row(2)] });
-    await soon(() => expect(marks).toEqual(['e5']));
+  it('skips older pages when caught up and reports the next visible arrival', async () => {
+    const visit = { rows: [1, 2, 3, 4, 5].map(row), next: row(6), earlier: [row(0)], failEarlier: true,
+      attempts: 0, row: { unreadCount: 0, readUpTo: { atMs: 5000, id: 'e5' } } };
+    const chat = await open(5, true, '', visit);
+    expect(document.querySelector('button.chat-earlier').hidden).toBe(false);
+    expect(visit.attempts).toBe(0);
+    await chat.arrive();
+    await soon(() => expect(marks).toContain('e6'));
+    expect(visit.attempts).toBe(0);
     expect(first()).toBeUndefined();
-    document.querySelector('.chat-earlier').click();
-    await soon(() => expect(first()).toBe('e2'));
-    expect(marks).toEqual(['e5']);
   });
 
-  it('leaves a partial response unmarked even when its rows span the cursor', async () => {
-    await open(3, true, '', { rows: [row(1), row(2), row(3)], row: cursor, partial: true });
-    await soon(() => expect(marks).toEqual(['e3']));
+  it('opens at the first unread across pages and holds the report until the end is visible', async () => {
+    const chat = await open(3, true, '', { rows: [row(3), row(4), row(5)], row: { ...cursor, unreadCount: 4 }, earlier: [row(1), row(2)] });
+    await soon(() => expect(first()).toBe('e2'));
+    expect(chat.log.scrollTop).toBe(ROW);
+    expect(chat.button.hidden).toBe(false);
+    expect(chat.button.textContent).toBe('New messages (4)');
+    expect(marks).toEqual([]);
+    chat.button.click();
+    await soon(() => expect(marks).toEqual(['e5']));
+    expect(first()).toBe('e2');
+  });
+
+  it('marks a deliberate jump past five earlier pages as read unless a computer still owes history', async () => {
+    for (const partial of [false, true]) {
+      const pages = [6, 5, 4, 3, 2, 1].map(n => ({ messages: [row(n)], partial: partial && n === 2 }));
+      const chat = await open(4, true, '', { rows: [7, 8, 9, 10].map(row), earlier: true, pages,
+        row: { ...cursor, unreadCount: 9 } });
+      await soon(() => expect(chat.log.querySelector('[data-id="e2"]')).toBeTruthy());
+      expect(pages).toHaveLength(1);
+      expect(marks).toEqual([]);
+      chat.scrollTo(100);
+      page.applyHistory(page.view, { messages: [row(11)] });
+      expect(chat.button.hidden).toBe(false);
+      expect(marks).toEqual([]);
+      chat.button.click();
+      await Promise.resolve();
+      expect(marks).toEqual(partial ? [] : ['e11']);
+      if (!partial) { page.dispose(); dom.window.close(); }
+    }
+  });
+
+  it('counts arrivals above the end without losing the unread lower bound or moving the reader', async () => {
+    const chat = await open(8, true, '', { rows: Array.from({ length: 8 }, (_, i) => row(i + 1)),
+      row: { ...cursor, unreadMore: true }, next: row(9) });
+    expect(chat.log.scrollTop).toBe(ROW);
+    await chat.arrive();
+    expect(chat.button.textContent).toBe('New messages (3+)');
+    expect(chat.log.scrollTop).toBe(ROW);
+    expect(marks).toEqual([]);
+    chat.scrollTo(600);
+    await soon(() => expect(marks).toEqual(['e9']));
+  });
+
+  it('prepends older messages on upward scroll and keeps the visible row in place', async () => {
+    const chat = await open(5, true, '', { rows: [3, 4, 5, 6, 7].map(row), earlier: [row(1), row(2)] });
+    await soon(() => expect(marks).toEqual(['e7']));
+    chat.scrollTo(35);
+    await soon(() => expect(chat.log.querySelector('[data-id="e1"]')).toBeTruthy());
+    expect(chat.log.scrollTop).toBe(235);
+    expect(marks).toEqual(['e7']);
+  });
+
+  it('keeps the visible message in place when the button for earlier messages goes away', async () => {
+    const chat = await open(5, true, '', { rows: [3, 4, 5, 6, 7].map(row), earlier: [row(1), row(2)], button: 40 });
+    await soon(() => expect(marks).toEqual(['e7']));
+    chat.scrollTo(35);
+    const seen = chat.log.querySelector('[data-id="e3"]').getBoundingClientRect().top;
+    await soon(() => expect(chat.log.querySelector('[data-id="e1"]')).toBeTruthy());
+    expect(document.querySelector('button.chat-earlier').hidden).toBe(true);
+    expect(chat.log.querySelector('[data-id="e3"]').getBoundingClientRect().top).toBe(seen);
+  });
+
+  it('honors a linked message over the unread position without clearing unseen messages', async () => {
+    const chat = await open(8, true, '&m=e4', { rows: Array.from({ length: 8 }, (_, i) => row(i + 1)), row: cursor });
+    await soon(() => expect(chat.log.querySelector('.chat-flash')?.dataset.id).toBe('e4'));
+    expect(chat.log.scrollTop).not.toBe(ROW);
+    expect(marks).toEqual([]);
+  });
+
+  it('reports the end reached after following a link with older unread pages still available', async () => {
+    const chat = await open(6, true, '&m=e7', { rows: [5, 6, 7, 8, 9, 10].map(row),
+      earlier: [1, 2, 3, 4].map(row), row: { ...cursor, unreadCount: 9 } });
+    await soon(() => expect(chat.log.querySelector('.chat-flash')?.dataset.id).toBe('e7'));
+    expect(marks).toEqual([]);
+    chat.scrollTo(100);
+    expect(marks).toEqual([]);
+    chat.scrollTo(300);
+    expect(marks).toEqual(['e10']);
+    expect(document.querySelector('button.chat-earlier').hidden).toBe(false);
+  });
+
+  it('leaves the earlier button available after an unsuccessful automatic read', async () => {
+    const visit = { rows: [3, 4, 5, 6, 7].map(row), earlier: [row(1), row(2)], failEarlier: true, row: cursor };
+    const chat = await open(5, true, '', visit);
+    await soon(() => expect(visit.attempts).toBe(1));
+    expect(marks).toEqual([]);
     expect(first()).toBeUndefined();
+    visit.failEarlier = false;
+    chat.scrollTo(120);
+    document.querySelector('button.chat-earlier').click();
+    await soon(() => expect(first()).toBe('e2'));
+    expect(chat.log.scrollTop).toBe(320);
+    expect(marks).toEqual([]);
+  });
+
+  it('holds a partial opening across focus until a complete reply supplies the missing message', async () => {
+    const visit = { rows: [row(1), row(3)], row: cursor, partial: true };
+    const chat = await open(2, true, '', visit);
+    expect(first()).toBeUndefined();
+    await page.maybeMarkRead(page.view);
+    expect(marks).toEqual([]);
+    messages.splice(1, 0, row(2));
+    visit.partial = false;
+    chat.focus();
+    await soon(() => expect(first()).toBe('e2'));
+    expect(marks).toEqual(['e3']);
+  });
+
+  it('holds a partial last page even without a continuation or another scheduled read', async () => {
+    await open(3, true, '', { rows: [3, 4, 5].map(row), row: cursor, earlier: [row(1)], earlierPartial: true });
+    await soon(() => expect(document.querySelector('[data-id="e1"]')).toBeTruthy());
+    expect(first()).toBeUndefined();
+    await page.maybeMarkRead(page.view);
+    expect(marks).toEqual([]);
+    await page.joinLate(page.view, { messages: [1, 2, 3, 4, 5].map(row) });
+    await soon(() => expect(marks).toEqual(['e5']));
+    expect(first()).toBe('e2');
   });
 });
