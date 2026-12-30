@@ -18,7 +18,7 @@ import type {
 
 // ─── Test Helpers ──────────────────────────────────────────
 
-function createMockDeps(overrides?: Partial<TriageDeps>): TriageDeps {
+function createMockDeps(overrides?: Partial<TriageDeps>): TriageDeps & { sendToTopic: ReturnType<typeof vi.fn> } {
   return {
     captureSessionOutput: vi.fn().mockReturnValue('some output'),
     isSessionAlive: vi.fn().mockReturnValue(true),
@@ -86,7 +86,7 @@ function diagnosisJson(action: TreatmentAction = 'status_update'): string {
 // ═══════════════════════════════════════════════════════════
 
 describe('StallTriageNurse Enhancements', () => {
-  let deps: TriageDeps;
+  let deps: ReturnType<typeof createMockDeps>;
   let mockIntelligence: ReturnType<typeof createMockIntelligence>;
 
   beforeEach(() => {
@@ -1088,8 +1088,8 @@ describe('StallTriageNurse Enhancements', () => {
         expect(followUpCall![1]).toContain('please check the session');
       }
 
-      // User should have been notified
-      expect(deps.sendToTopic).toHaveBeenCalled();
+      // The step is the agent's own business
+      expect(deps.sendToTopic).not.toHaveBeenCalled();
     });
 
     it('context exhaustion: heuristic → restart → respawn → resolved', async () => {
