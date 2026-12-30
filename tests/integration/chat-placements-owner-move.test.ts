@@ -85,10 +85,16 @@ it('returns the chat to its batch when the shared graph refuses a waiting move f
  new ConversationGraphOwnerChanges({runtime,identity:actual.managers[0],membership:()=>actual.f.membership,dropped:actual.options[0].droppedOrigins,scope:actual.options[0].scopeVerifier,telegramChatId:'-1001',
   resolveViewer:()=>null,hasConversation:()=>true,headerVersion:()=>null,ownerPlaced,
   resolveQueuedOwner:async()=>owner==='unavailable'?{state:'unavailable'}:{state:'authorized',viewer:{principalKey:'owner',grantVersion:'a-newer-grant',mayView:()=>true}}});
+ // The log says that a change is waiting only when one is.
+ const said:string[]=[],warn=vi.spyOn(console,'warn').mockImplementation((line:unknown)=>{said.push(String(line));}),notReady=vi.spyOn(runtime,'isReady').mockReturnValue(false);
+ const waiting=()=>said.filter(line=>line.includes('a saved change is still waiting'));
+ await runtime.retryLocalOwnerIntents();expect(waiting()).toEqual([]);
  const chat={kind:'conversation' as const,platform:'telegram' as const,chatId:'-1001',topicId:21},change={kind:'set-primary-placement' as const,subject:chat,parent:{...chat,topicId:43},replacesPlacementEventIds:[]};
  const saved=await runtime.recordLocalOwnerIntent({idempotencyKey:'owner-moves-while-offline',requestId:'request-offline-02',principalKey:'owner',grantVersion:'the-grant-he-had',surface:'mobile',
   admission:{kind:'owner-device',deviceId:'device-owner',identity:{keyHash:'a'.repeat(64),userId:'owner-user',role:'owner'}},change},()=>true);
  await ownerPlaced(saved.idempotencyKey,change,saved.recordedAt);
+ await runtime.retryLocalOwnerIntents();expect(waiting()).toEqual(['[conversation-graph] a saved change is still waiting: not-ready']);
+ warn.mockRestore();notReady.mockRestore();
  expect(await runtime.refreshReadiness()).toBe(true);expect(await peer.refreshReadiness()).toBe(true);
  await expect(runtime.retryLocalOwnerIntents()).rejects.toThrow('graph-queued-owner-authority-unavailable');
  expect(foldTreeState(records).get('telegram:21')).toEqual({conversationKey:'telegram:21',parentConversationKey:'telegram:43'});
