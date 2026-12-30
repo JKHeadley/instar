@@ -51,6 +51,7 @@ import {
   expandHome,
   type RefreshResult,
 } from './OAuthRefresher.js';
+import { keychainAnswer } from './keychainRefusal.js';
 import type { CredentialLocationGate } from './CredentialLocationGate.js';
 import type { CredentialLocationLedger } from './CredentialLocationLedger.js';
 import type {
@@ -1109,6 +1110,11 @@ export class QuotaPoller {
           );
           this.loginChecks.set(slotAccount.id, 'unavailable');
           return { kind: 'failed', attributedId: slotAccount.id, reason: 'credential-busy' };
+        }
+        // The keychain was locked between the two reads: that says nothing about the login.
+        if (refreshed.reason === 'read-failed' && keychainAnswer().state === 'refused') {
+          this.loginChecks.set(slotAccount.id, 'unavailable');
+          return { kind: 'failed', attributedId: slotAccount.id, reason: 'credential-unreadable' };
         }
         // A rejected exchange is not yet proof the login is dead: Claude Code itself may have
         // refreshed this slot between our usage read and our exchange (the provider then refuses

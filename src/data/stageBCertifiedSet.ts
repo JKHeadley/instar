@@ -332,6 +332,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Resolves Mac keychain file locations for credential storage, including the excluded macKeychainWrite helper. It has no inbound delivery, composer or session lifecycle behavior."
     },
     {
+      "file": "src/core/keychainRefusal.ts",
+      "reason": "Remembers since when the macOS keychain refuses this process, reached only through the excluded SecretStore and OAuthRefresher. No I/O, no value or name, no inbound-delivery or lifecycle logic, outside the Stage-B canaried path."
+    },
+    {
       "file": "src/core/macKeychainWrite.ts",
       "reason": "macOS keychain write helper reached only through the excluded SecretStore and GlobalSecretStore. It passes the master key on private stdin; no inbound-delivery or lifecycle logic, outside the Stage-B canaried path."
     },
