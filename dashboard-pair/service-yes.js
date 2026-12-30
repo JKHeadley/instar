@@ -101,7 +101,8 @@ function page(d) {
   button.addEventListener('click', () => send('yes'));
   // Enter does nothing: someone typing their PIN to say no must never record a yes by pressing Go.
   // Where this machine can't message the person, the yes button is replaced by the reason, and the no still works.
-  const form = el('form', { class: 'pair-pin', onsubmit: (e) => e.preventDefault() }, recipient, pin, error,
+  const form = el('form', { class: 'pair-pin', onsubmit: (e) => e.preventDefault() }, recipient, pin,
+    el('p', { class: 'pair-hint', text: 'This is your dashboard PIN. It was made when I was installed. If you don’t have it, ask me in our chat how to get it.' }), error,
     d.canSetUp === false ? el('p', { class: 'pair-hint', role: 'status', text: REFUSED['cannot-reach-you'] }) : button);
   show(
     el('div', { class: 'pair-head' }, el('h1', { text: `Set up ${d.name}?` })),

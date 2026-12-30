@@ -14,7 +14,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { MachineKeyLookup, MachineSigner } from '../../src/core/AppRecordSignatures.js';
 import { RecommendedServicesLedger } from '../../src/recommended/RecommendedServicesLedger.js';
 import { isMigrationComplete, markNewAgent, recordDeliveredFirstResult } from '../../src/recommended/offerPrerequisites.js';
-import { OFFER_RESEND_AFTER_MS, registerRecommendedServiceRoutes, type OfferTapHandler, type RecommendedServiceRouteDeps } from '../../src/server/recommendedServiceRoutes.js';
+import { OFFER_RESEND_AFTER_MS, SHOW_EVERY_MS, registerRecommendedServiceRoutes, type OfferTapHandler, type RecommendedServiceRouteDeps } from '../../src/server/recommendedServiceRoutes.js';
 import { RECOMMENDED_SERVICE_CATALOG, isServiceAvailable } from '../../src/recommended/catalog.js';
 import { readSetupStates } from '../../src/recommended/setupState.js';
 import { loadCapturedFixture } from '../helpers/loadCapturedFixture.js';
@@ -31,6 +31,8 @@ const signer: MachineSigner = {
   sign: (p: string) => ({ machineId: 'm_a', signerKeyHash: 'h', sig: crypto.sign(null, Buffer.from(p), privateKey).toString('base64') }) as ReturnType<MachineSigner['sign']>,
 };
 
+const ASKED = ['tailscale', 'bitwarden', 'github-state-backup'];
+
 describe('recommended services: the first list', () => {
   let dir: string;
   let ledger: RecommendedServicesLedger;
@@ -44,6 +46,9 @@ describe('recommended services: the first list', () => {
   let reach: boolean;
   let owner: string | null;
   let linkBase: string | null;
+  let words: string | null;
+  let wanted: string[];
+  let looks: string[][];
 
   const build = (over: Partial<RecommendedServiceRouteDeps> = {}) => {
     const a = express();
@@ -60,6 +65,8 @@ describe('recommended services: the first list', () => {
       offersEnabled: () => enabled,
       sendOfferList: async (text, buttons) => { sent.push({ text, buttons }); return sendResult(); },
       linkBase: () => linkBase,
+      ownMessages: () => (words === null ? null : { texts: [words], newest: words }),
+      chooseOffers: async (rows, texts) => { looks.push([...texts]); return rows.map((r) => r.id).filter((id) => wanted.includes(id)); },
       registerOfferTapHandler: (h) => { tapHandler = h; },
       onReady: (reconcile) => { tick = reconcile; },
       // Every recipe's check says "not here", so nothing reads as in use and no setup actually starts a session.
@@ -74,12 +81,18 @@ describe('recommended services: the first list', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-offers-'));
     ledger = new RecommendedServicesLedger({ stateDir: dir, signer, keyLookup: (() => ({ status: 'unknown' })) as unknown as MachineKeyLookup, now: () => new Date(clock) });
     clock = Date.parse('2026-11-07T12:00:00Z');
-    sent = []; sendResult = () => 777; tick = null; tapHandler = null; started = []; enabled = true; reach = true; owner = '42'; linkBase = 'http://10.0.0.5:4042';
+    sent = []; sendResult = () => 777; tick = null; tapHandler = null; started = []; enabled = true; reach = true; owner = '42'; linkBase = 'https://otter.example.test';
+    words = 'Please keep my lists safe.'; wanted = [...ASKED]; looks = [];
   });
   afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/recommended-services-offers.test.ts' }));
 
   const ready = () => { markNewAgent(dir); recordDeliveredFirstResult(dir, 'telegram', 41); };
   const available = RECOMMENDED_SERVICE_CATALOG.filter(isServiceAvailable).map((r) => r.id);
+  const show = async (app: express.Express, status: number, body: object = {}) => {
+    const res = await request(app).post('/recommended-services/show').set('X-Instar-Request', '1').send(body);
+    expect(res.status).toBe(status);
+    return res;
+  };
 
   it('sends one list once every precondition holds, writes pending before and offered after the message id, and never again', async () => {
     const app = build();
@@ -92,15 +105,18 @@ describe('recommended services: the first list', () => {
     expect(res.body.offersLive).toBe(true);
     await tick!();
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.buttons.map((b) => b.text)).toEqual(available.map((id) => `No to ${RECOMMENDED_SERVICE_CATALOG.find((r) => r.id === id)!.name}`));
-    for (const id of available) {
+    expect(sent[0]!.buttons).toEqual([]);
+    expect(sent[0]!.text.split('\n').filter((l) => l.startsWith('I can '))).toHaveLength(3);
+    expect(sent[0]!.text).not.toMatch(/https?:|PIN/);
+    for (const id of available) expect(ledger.offerState(id, '42')).toBe(ASKED.includes(id) ? 'offered' : 'none');
+    for (const id of ASKED) {
       expect(ledger.offerState(id, '42')).toBe('offered');
       expect(ledger.offerRows('42').find((r) => r.service === id && r.state === 'offered')?.messageId).toBe('777');
       expect(ledger.offerRows('42').some((r) => r.service === id && r.state === 'pending')).toBe(true);
     }
     res = await request(app).get('/recommended-services');
-    expect(res.body.services.filter((s: { offered: boolean }) => s.offered).map((s: { service: string }) => s.service)).toEqual(available);
-    // A week later, nothing new is available, so nothing is sent; a later-available service would join the next list.
+    expect(res.body.services.filter((s: { offered: boolean }) => s.offered).map((s: { service: string }) => s.service).sort()).toEqual([...ASKED].sort());
+    // A week later the same wishes name nothing new, so nothing is sent.
     clock += 8 * 24 * 60 * 60_000;
     await tick!();
     await tick!();
@@ -113,15 +129,16 @@ describe('recommended services: the first list', () => {
     sendResult = () => null;
     await tick!();
     expect(sent).toHaveLength(1);
-    expect(ledger.offerState(available[0]!, '42')).toBe('pending');
-    expect((await request(app).get('/recommended-services')).body.services.find((s: { service: string }) => s.service === available[0]).offered).toBe(false);
+    expect(ledger.offerState(ASKED[0]!, '42')).toBe('pending');
+    expect((await request(app).get('/recommended-services')).body.services.find((s: { service: string }) => s.service === ASKED[0]).offered).toBe(false);
     await tick!();
     expect(sent).toHaveLength(1);
     clock += OFFER_RESEND_AFTER_MS;
     sendResult = () => 778;
     await tick!();
     expect(sent).toHaveLength(2);
-    expect(ledger.offerState(available[0]!, '42')).toBe('offered');
+    expect(looks).toHaveLength(1); // the list was chosen already; only its delivery is repeated
+    expect(ledger.offerState(ASKED[0]!, '42')).toBe('offered');
     // The same list id throughout: one list, delivered on the second try.
     expect(new Set(ledger.offerRows('42').map((r) => r.listId)).size).toBe(1);
   });
@@ -142,7 +159,7 @@ describe('recommended services: the first list', () => {
     const app = build({ appOffer: () => ({ send: (text) => { lists.push(text); return 'am-list'; } }) });
     await tick!();
     expect(lists).toHaveLength(1);
-    expect(lists[0]).toContain('Outside services');
+    expect(lists[0]).toContain('I can keep the passwords I use in Bitwarden.');
     expect(lists[0]).not.toContain('/dashboard/service-yes');
     expect(lists[0]).not.toContain('button below');
     expect(ledger.offerRows('owner').some(r => r.messageId === 'am-list')).toBe(true);
@@ -193,12 +210,12 @@ describe('recommended services: the first list', () => {
     expect(ledger.offerRows('owner').some(r => r.messageId === 'am-saved')).toBe(true);
   });
 
-  it('keeps the existing Telegram topic and buttons when a topic is available', async () => {
+  it('keeps the existing Telegram topic when a topic is available', async () => {
     appReady();
     build({ appOffer: () => null });
     await tick!();
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.buttons.length).toBeGreaterThan(0);
+    expect(sent[0]!.text).toContain('Say which one');
   });
 
   it('keeps an earlier Telegram list when the app first result arrives on another machine', async () => {
@@ -233,7 +250,8 @@ describe('recommended services: the first list', () => {
     const app = build();
     ready();
     await tick!();
-    const noJev = sent[0]!.buttons.find((b) => b.text === 'No to Jev (TypeSafe)')!.data.slice(5);
+    await show(app, 200, { service: 'jev' });
+    const noJev = sent[1]!.buttons.find((b) => b.text === 'No to Jev (TypeSafe)')!.data.slice(5);
     const no = await request(app).post('/recommended-services/jev/no').set('X-Instar-Request', '1').send({ pin: '1', reason: 'cost' });
     expect(no.status).toBe(200);
     expect(said(await tapHandler!({ action: 'no', nonce: noJev, fromIsOwner: true }))).toContain('used or has expired');
@@ -275,25 +293,187 @@ describe('recommended services: the first list', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it('when nothing fits, nothing is said, and only a new message brings a new look', async () => {
+    wanted = [];
+    build();
+    ready();
+    await tick!();
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(looks).toHaveLength(1);
+    words = 'Can you keep my passwords in a vault?'; wanted = ['bitwarden'];
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(looks).toEqual([['Please keep my lists safe.'], [words]]);
+    expect(sent.map((s) => s.text.split('\n')[0])).toEqual(['I can keep the passwords I use in Bitwarden.']);
+  });
+
+  it('a failed look says nothing and counts for nothing: the same message is read again', async () => {
+    let fail = true;
+    build({ chooseOffers: async () => { looks.push([]); if (fail) throw new Error('timed out'); return ['bitwarden']; } });
+    ready();
+    clock += 8 * 86_400_000;
+    await tick!();
+    expect(sent).toEqual([]);
+    expect(ledger.offerRows()).toEqual([]);
+    fail = false;
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(looks).toHaveLength(2);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('after a week in which nothing fitted, one general line goes out once; a no given before keeps it back', async () => {
+    const general = 'There are a few extras I can set up for you';
+    wanted = [];
+    build();
+    ready();
+    // The first result is stamped with the real clock, so the week is counted from there.
+    clock = Date.now() + 1000;
+    await tick!();
+    expect(sent).toEqual([]);
+    clock += 7 * 86_400_000;
+    ledger.recordNo({ service: 'jev', reason: 'cost', shutdown: 'none', origin: 'owner-surface' });
+    await tick!();
+    expect(sent).toEqual([]);
+    ledger = new RecommendedServicesLedger({ stateDir: path.join(dir, 'other'), signer, keyLookup: (() => ({ status: 'unknown' })) as unknown as MachineKeyLookup, now: () => new Date(clock) });
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(sent.map((s) => s.text)).toEqual([expect.stringContaining(general)]);
+    for (let week = 0; week < 2; week++) {
+      clock += 8 * 86_400_000;
+      await tick!();
+    }
+    expect(sent).toHaveLength(1);
+  });
+
+  it('the details come on demand with what leaves the machine and the cost, and approve nothing', async () => {
+    const app = build();
+    expect((await request(app).post('/recommended-services/show').send({})).status).toBe(403);
+    await show(app, 404, { service: 'made-up' });
+    await show(app, 200, { service: 'bitwarden' });
+    const row = RECOMMENDED_SERVICE_CATALOG.find((r) => r.id === 'bitwarden')!;
+    expect(sent[0]!.text).toContain(row.dataLeaves);
+    expect(sent[0]!.text).toContain(row.cost);
+    expect(ledger.effective('bitwarden').choice).toBe('unset');
+    await show(app, 429);
+    clock += SHOW_EVERY_MS;
+    expect((await show(app, 200)).body.services).toEqual(available);
+    // Every service in one message Telegram takes (4,096 characters); a yes only comes with the details of one.
+    expect(sent[1]!.text.length).toBeLessThan(4_096);
+    for (const id of available) expect(sent[1]!.text).toContain(RECOMMENDED_SERVICE_CATALOG.find((r) => r.id === id)!.name);
+    expect(sent[1]!.buttons).toEqual([]);
+  });
+
+  it('a long list an older version never delivered is not sent in pieces; only what was asked for goes out', async () => {
+    build();
+    ready();
+    for (const service of available) ledger.recordOfferPending({ service, owner: '42', listId: 'ab'.repeat(16) });
+    wanted = ['bitwarden'];
+    for (let hour = 0; hour < 3; hour++) {
+      clock += OFFER_RESEND_AFTER_MS;
+      await tick!();
+    }
+    expect(sent.map((m) => m.text.split('\n')[0])).toEqual([expect.stringContaining('Bitwarden')]);
+    expect(available.filter((id) => ledger.offerState(id, '42', clock) === 'offered')).toEqual(['bitwarden']);
+  });
+
+  it('what was shown on request is not offered again', async () => {
+    const app = build();
+    ready();
+    wanted = ['bitwarden'];
+    await show(app, 200, { service: 'bitwarden' });
+    await tick!();
+    clock += 8 * 86_400_000;
+    await tick!();
+    expect(sent).toHaveLength(1);
+    expect(ledger.effective('bitwarden').choice).toBe('unset');
+  });
+
+  it('after "show all" the general line of the seventh day is not sent', async () => {
+    const app = build();
+    ready();
+    wanted = [];
+    await show(app, 200);
+    clock = Date.now() + 8 * 86_400_000;
+    await tick!();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('what the full list showed is not news a week later, even when a new message asks for it', async () => {
+    const app = build();
+    ready();
+    await show(app, 200);
+    words = 'Can you keep my passwords in a vault?'; wanted = ['bitwarden'];
+    clock += 8 * 86_400_000;
+    await tick!();
+    expect(sent).toHaveLength(1);
+    for (const id of available) expect(ledger.offerState(id, '42')).toBe('offered');
+    expect(ledger.effective('bitwarden').choice).toBe('unset');
+  });
+
+  it.each([
+    ['a no to one of two leaves only the other', ['bitwarden', 'github-state-backup'], 'no', 1],
+    ['a no to the only one sends nothing', ['bitwarden'], 'no', 0],
+    ['details asked for in that moment are enough for the week', ['github-state-backup'], 'show', 1],
+  ] as const)('while the offer is still being chosen: %s', async (_name, choice, act, messages) => {
+    const app = build({ chooseOffers: async () => {
+      if (act === 'no') ledger.recordNo({ service: 'bitwarden', reason: 'none', shutdown: 'none', origin: 'owner-surface' });
+      else await show(app, 200, { service: 'bitwarden' });
+      return [...choice];
+    } });
+    ready();
+    await tick!();
+    expect(sent).toHaveLength(messages);
+    if (act === 'no') expect(sent.map((m) => m.text).join()).not.toContain('Bitwarden');
+    expect(ledger.offerRows('42').map((r) => r.service)).not.toContain(act === 'no' ? 'bitwarden' : 'github-state-backup');
+  });
+
+  it.each(['no', 'show all'])('a general line that never arrived is not repeated after: %s', async (act) => {
+    const general = 'There are a few extras I can set up for you';
+    wanted = [];
+    const app = build();
+    ready();
+    clock = Date.now() + 1000 + 7 * 86_400_000;
+    sendResult = () => null;
+    await tick!();
+    expect(sent.map((m) => m.text)).toEqual([expect.stringContaining(general)]);
+    sendResult = () => 778;
+    if (act === 'no') ledger.recordNo({ service: 'jev', reason: 'cost', shutdown: 'none', origin: 'owner-surface' });
+    else await show(app, 200);
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(sent.filter((m) => m.text.includes(general))).toHaveLength(1);
+    // The line that was given up does not count as a list, so a wish still gets its offer.
+    words = 'Can you keep my passwords in a vault?'; wanted = ['bitwarden'];
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(sent.filter((m) => m.text.startsWith('I can keep the passwords'))).toHaveLength(act === 'no' ? 1 : 0);
+  });
+
   it('a decided or in-use service is left out of the list', async () => {
-    build({ tailscaleStatus: async () => ({ kind: 'ok' as const, stdout: tailscaleSignedIn }) });
+    let seen: string[] = [];
+    build({ tailscaleStatus: async () => ({ kind: 'ok' as const, stdout: tailscaleSignedIn }), chooseOffers: async (rows) => { seen = rows.map((r) => r.id); return seen.filter((id) => wanted.includes(id)); } });
     ready();
     ledger.recordNo({ service: 'jev', reason: 'cost', shutdown: 'none', origin: 'owner-surface' });
     await tick!();
     expect(sent).toHaveLength(1);
-    const names = sent[0]!.buttons.map((b) => b.text);
-    expect(names).not.toContain('No to Jev (TypeSafe)');
-    expect(names).not.toContain('No to Tailscale');
+    expect(seen).not.toContain('jev');
+    expect(seen).not.toContain('tailscale');
+    expect(sent[0]!.text).not.toContain('Tailscale');
     expect(readSetupStates(dir).tailscale?.inUse).toBe(true);
     expect(ledger.offerState('tailscale', '42')).toBe('none');
   });
 
   it('a no tap records a no from the offer, spends the button, and is bounded; a yes tap is owner-only and for an address service only', async () => {
-    build();
+    const app = build();
     ready();
     linkBase = null;
     await tick!();
-    const buttons = sent[0]!.buttons;
+    await show(app, 200, { service: 'jev' });
+    clock += SHOW_EVERY_MS;
+    await show(app, 200, { service: 'tailscale' });
+    const buttons = [...sent[1]!.buttons, ...sent[2]!.buttons];
     const noJev = buttons.find((b) => b.text === 'No to Jev (TypeSafe)')!.data.slice(5);
     const yesTailscale = buttons.find((b) => b.text === 'Yes to Tailscale')!.data.slice(5);
     expect(buttons.find((b) => b.text === 'Yes to Jev (TypeSafe)')).toBeUndefined();
@@ -323,7 +503,8 @@ describe('recommended services: the first list', () => {
     const app = build();
     ready();
     await tick!();
-    const noBitwarden = sent[0]!.buttons.find((b) => b.text === 'No to Bitwarden')!.data.slice(5);
+    await show(app, 200, { service: 'bitwarden' });
+    const noBitwarden = sent[1]!.buttons.find((b) => b.text === 'No to Bitwarden')!.data.slice(5);
     const page = await request(app).get('/recommended-services/bitwarden/confirm');
     expect(page.status).toBe(200);
     const yes = await request(app).post('/recommended-services/bitwarden/confirm').set('X-Instar-Request', '1').send({ token: page.body.token, pin: '1', answer: 'yes' });
