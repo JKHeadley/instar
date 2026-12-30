@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { UpdateChecker } from '../../src/core/UpdateChecker.js';
+import { freePort } from '../helpers/freePort.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { OFFLINE_ROLLBACK_MINIMUM, mayBeListening, rollbackWhileStopped, runServerRollback } from '../../src/commands/serverRollback.js';
 import { AGY_FRAMEWORK_MIN_VERSION, holdAgyPinsBeforeDowngrade, makeAgyDowngradeGuard } from '../../src/providers/adapters/antigravity-cli/frameworkPinHold.js';
@@ -38,14 +39,13 @@ function install(name: string, version: string, store = 'export class InboundDel
   fs.writeFileSync(path.join(slot(name), 'package.json'), JSON.stringify({ name: 'instar', version }));
 }
 
-/** A port that was free a moment ago, or one that listens. */
+/** A port where nobody listens, or one that listens. */
 async function port(listening: boolean): Promise<number> {
+  if (!listening) return freePort();
   const server = net.createServer();
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-  const chosen = (server.address() as net.AddressInfo).port;
-  if (listening) servers.push(server);
-  else await new Promise((done) => server.close(done));
-  return chosen;
+  servers.push(server);
+  return (server.address() as net.AddressInfo).port;
 }
 
 function stopped(o: { older?: string; cli?: string; valid?: boolean } = {}): { checker: UpdateChecker; npm: ReturnType<typeof vi.fn> } {

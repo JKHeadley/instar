@@ -6,7 +6,8 @@ const given = new Set<number>();
 /**
  * A free port for something this test starts on it later. It lies below the range the systems hand out
  * themselves (Linux from 32768, macOS from 49152), so another test's `listen(0)` cannot get the same
- * number between this look and the start.
+ * number between this look and the start. For the same reason it is the port for a test that needs
+ * one where nobody listens: a port from `listen(0)` that was just closed can be given to another test at once.
  */
 export async function freePort(): Promise<number> {
   for (let i = 0; i < 100; i++) {

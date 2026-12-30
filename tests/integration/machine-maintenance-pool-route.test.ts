@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type http from 'node:http';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { freePort } from '../helpers/freePort.js';
 import { createTempProject, type TempProject } from '../helpers/setup.js';
 import express from 'express';
 import request from 'supertest';
@@ -87,8 +88,7 @@ describe('GET /machine-maintenance?scope=pool (integration)', () => {
     const dark = express();
     dark.get('/machine-maintenance', (_req, res) => res.status(503).json({ enabled: false }));
     dark.get('/machine-maintenance/lock-state', (_req, res) => res.status(503).json({ enabled: false }));
-    const goneUrl = await listen(express());
-    await new Promise((r) => servers.pop()!.close(r)); // a port nothing listens on
+    const goneUrl = `http://127.0.0.1:${await freePort()}`; // nobody listens there
     return [
       { machineId: 'm_peer', url: await listen(answering), kind: 'lan' },
       { machineId: 'm_old', url: await listen(old), kind: 'lan' },

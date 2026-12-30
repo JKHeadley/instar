@@ -18,6 +18,7 @@ import { createRoutes } from '../../src/server/routes.js';
 import { AttributionRuntime, type AttributionRuntimeDeps } from '../../src/core/attribution/attributionRuntime.js';
 import { poolRouteGetAllowed } from '../../src/core/poolRouteGet.js';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { freePort } from '../helpers/freePort.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
@@ -302,10 +303,9 @@ describe('attribution routes', () => {
     const peerRuntime = runtimeFor(peerAgent, async () => '');
     peerRuntime.ledger.record({ surface: 'note-write', person: 'Justin', claim: 'corrected me on the laptop', kind: 'rule', verdict: 'pass', relation: 'unsourced', ts: '2026-07-30T00:00:00Z' });
     const peer = await serve(peerAgent, { attribution: peerRuntime });
-    const gone = await listen(express());
-    await gone.close();
+    const gone = `http://127.0.0.1:${await freePort()}`; // nobody listens there
     const agent = makeAgent();
-    const runtime = runtimeFor(agent, async () => '', { peers: () => [{ machineId: 'mini', url: peer.url, kind: 'lan' }, { machineId: 'gone', url: gone.url, kind: 'lan' }] });
+    const runtime = runtimeFor(agent, async () => '', { peers: () => [{ machineId: 'mini', url: peer.url, kind: 'lan' }, { machineId: 'gone', url: gone, kind: 'lan' }] });
     runtime.ledger.record({ surface: 'send', person: 'Justin', claim: 'broke the rule on the laptop', kind: 'rule', verdict: 'pass', relation: 'unsourced', ts: '2026-11-04T00:00:00Z' });
     const { url } = await serve(agent, { attribution: runtime });
     const trace = await getJson(`${url}/attribution/trace?q=laptop`);

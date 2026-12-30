@@ -11,6 +11,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { freePort } from '../../helpers/freePort.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 
 export const SCRIPTS_DIR = path.resolve(__dirname, '../../../src/scaffold/templates/jobs/instar/scripts');
@@ -62,15 +63,6 @@ export async function startStub(handler: StubHandler): Promise<Stub> {
       server.close(() => resolve());
     }),
   };
-}
-
-/** A port nothing listens on (bound then released). */
-export async function deadPort(): Promise<number> {
-  const s = http.createServer();
-  await new Promise<void>((resolve) => s.listen(0, '127.0.0.1', () => resolve()));
-  const port = (s.address() as import('node:net').AddressInfo).port;
-  await new Promise<void>((resolve) => s.close(() => resolve()));
-  return port;
 }
 
 export interface RunResult {
@@ -224,7 +216,7 @@ export function sharedContractCases(slug: string, ok: StubHandler, opts: { timeo
     }
 
     it('fails when nothing answers (server unreachable)', async () => {
-      const r = await runScript(slug, { serverUrl: `http://127.0.0.1:${await deadPort()}`, cwd });
+      const r = await runScript(slug, { serverUrl: `http://127.0.0.1:${await freePort()}`, cwd });
       expect(r.resultLine).toBe('JOB_RESULT failed server-unreachable');
       expect(r.exitCode).toBe(1);
     });
@@ -239,7 +231,7 @@ export function sharedContractCases(slug: string, ok: StubHandler, opts: { timeo
     });
 
     it('accepts an IPv6 loopback URL', async () => {
-      const r = await runScript(slug, { serverUrl: `http://[::1]:${await deadPort()}`, cwd });
+      const r = await runScript(slug, { serverUrl: `http://[::1]:${await freePort()}`, cwd });
       expect(r.resultLine).not.toContain('canary-url-refused');
     });
 

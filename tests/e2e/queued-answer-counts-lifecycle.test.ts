@@ -6,8 +6,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
+import { freePort } from '../helpers/freePort.js';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 import { compileOriginWorker } from '../helpers/telegramOriginStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -26,15 +26,6 @@ afterEach(async () => {
   try { for (const close of cleanup.splice(0).reverse()) await close(); } finally { vi.unstubAllGlobals(); }
 }, 30_000);
 
-/** A port that was free a moment ago and has nobody listening. */
-async function closedPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
-
 async function agent() {
   const root = await mkdtemp('/tmp/queued-answer-');
   cleanup.push(async () => { await SafeFsExecutor.safeRm(root, { recursive: true, force: true, operation: 'test:queued-answer-counts:cleanup' }); });
@@ -42,7 +33,7 @@ async function agent() {
   await mkdir(path.join(stateDir, 'scripts'), { recursive: true });
   await mkdir(path.join(stateDir, 'state'), { recursive: true });
   const telegramConfig = { token: '123:fixture', chatId: '-100123', lifelineTopicId: 7 };
-  const config = { projectDir: root, stateDir, projectName: 'example', port: await closedPort(), authToken: 'fixture-auth',
+  const config = { projectDir: root, stateDir, projectName: 'example', port: await freePort(), authToken: 'fixture-auth',
     messaging: [{ type: 'telegram', enabled: true, config: telegramConfig }] };
   await writeFile(path.join(stateDir, 'config.json'), JSON.stringify(config));
   const script = path.join(stateDir, 'scripts', 'telegram-reply.sh');

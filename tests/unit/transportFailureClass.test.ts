@@ -1,7 +1,7 @@
-import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { transportFailureClass } from '../../src/core/transportFailureClass.js';
 import { GraphWitnessClient } from '../../src/core/GraphWitnessClient.js';
+import { freePort } from '../helpers/freePort.js';
 
 // 12 Dec 2026 main checks: graph files failed with a bare `TypeError: fetch failed` (witness client)
 // or `graph-peer-unavailable` (peer request), which cannot tell a timeout from a reset. A fixed label
@@ -29,9 +29,7 @@ describe('transportFailureClass', () => {
 
 describe('GraphWitnessClient transport failure', () => {
   it('a refused connection stays a TypeError "fetch failed" and names its cause with a fixed label', async () => {
-    const port = await new Promise<number>((resolve) => {
-      const s = net.createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => resolve(p)); });
-    });
+    const port = await freePort();
     const client = new GraphWitnessClient({ baseUrl: `http://127.0.0.1:${port}`, allowLoopbackHttpForTests: true, agentId: 'echo',
       bearerToken: 't', witnessId: 'w', witnessPublicKey: 'k', expectedFailureDomain: 'd', timeoutMs: 5000 });
     const error = await client.verifyRemote().then(() => null, (e: unknown) => e);
