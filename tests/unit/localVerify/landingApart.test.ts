@@ -73,19 +73,20 @@ describe('a landing leaves the run alone', () => {
 });
 
 describe('a change may be tested on borrowed Linux machines', () => {
+  const nothing = { tests: [], sources: [] };
   const read = (texts: Record<string, string | null>) => (p: string) => (p in texts ? texts[p] : 'export const a = 1;');
 
   it('when nothing in it needs a Mac', () => {
-    expect(mayTestOutside(own, read({}))).toBe(true);
-    expect(mayTestOutside([...own, 'docs/a.md'], read({ 'docs/a.md': null }))).toBe(true); // a text is not read
+    expect(mayTestOutside(own, read({}))).toEqual(nothing);
+    expect(mayTestOutside([...own, 'docs/a.md'], read({ 'docs/a.md': null }))).toEqual(nothing); // a text is not read
   });
 
   it.each([
     'package.json', '.github/workflows/publish.yml', 'tests/helpers/x.ts', 'src/localVerify/peer.ts',
     'src/templates/scripts/a.sh', 'src/templates/hooks/a.js', 'tools/a.sh', 'src/native/a.plist',
   ])('never with %s, whatever it says', (path) => {
-    expect(mayTestOutside([...own, path])).toBe(false);
-    expect(mayTestOutside([...own, path], read({}))).toBe(false);
+    expect(mayTestOutside([...own, path])).toBeNull();
+    expect(mayTestOutside([...own, path], read({}))).toBeNull();
   });
 
   it.each([
@@ -96,18 +97,25 @@ describe('a change may be tested on borrowed Linux machines', () => {
     ['a shell variable in such a script', 'src/core/A.ts', '+  echo "\\${NAME}"'],
     ['a test that starts a shell', 'tests/unit/a.test.ts', "spawnSync('bash', [hook]);"],
     ['a test that starts a script', 'tests/unit/a.test.ts', "execFileSync(path.join(dir, 'reply.sh'));"],
+  ])('names only the file with %s', (_what, path, text) => {
+    expect(mayTestOutside([...own, 'src/core/B.ts'], read({ [path]: text }))).toEqual(path.startsWith('tests/') ? { tests: [path], sources: [] } : { tests: [], sources: [path] });
+  });
+
+  it.each([
     ['a file that cannot be read', 'src/core/A.ts', null],
+    ['a deleted source for macOS', 'src/core/A.ts', "--- a/src/core/A.ts\n+++ /dev/null\n-if (process.platform === 'darwin') open();"],
+    ['a text among the sources that names macOS', 'src/data/a.md', '+Works on darwin only.'],
   ])('never with %s', (_what, path, text) => {
-    expect(mayTestOutside(own, read({ [path]: text }))).toBe(false);
+    expect(mayTestOutside([...own, path], read({ [path]: text }))).toBeNull();
   });
 
   it('ordinary code and a removed test hold nothing back', () => {
     const code = '+  if (list[0]) {\n+    done(`${name}`);\n+  }\n+  promise\n+    .then(() => run());';
-    expect(mayTestOutside(own, read({ 'src/core/A.ts': code, 'tests/unit/a.test.ts': '' }))).toBe(true);
+    expect(mayTestOutside(own, read({ 'src/core/A.ts': code, 'tests/unit/a.test.ts': '' }))).toEqual(nothing);
   });
 
   it('never when the list is unreadable, empty, or as long as GitHub cuts it', () => {
-    for (const bad of [null, undefined, [], Array.from({ length: 100 }, (_, i) => `docs/${i}.md`)]) expect(mayTestOutside(bad, read({}))).toBe(false);
+    for (const bad of [null, undefined, [], Array.from({ length: 100 }, (_, i) => `docs/${i}.md`)]) expect(mayTestOutside(bad, read({}))).toBeNull();
   });
 });
 

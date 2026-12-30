@@ -27,7 +27,7 @@ import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { getHostTestRunnerSemaphore, TestRunnerCapacityTimeoutError, TestRunnerStormCeilingError } from '../core/hostTestRunnerSemaphore.js';
 import { fileURLToPath } from 'node:url';
 import type { ExecResult, GitCallOpts, GitResult, OrchestratorSeams, RunDegradation } from './orchestrator.js';
-import { runtimeImportGraph, testSideRuntimeReach } from './runtimeImportGraph.js';
+import { runtimeImportGraph, testSideRuntimeReach, testsReaching } from './runtimeImportGraph.js';
 import { reapLeftovers, realReapDeps } from './leftoverReaper.js';
 import { registryServerPid, sampleHostNow } from './runLoadSample.js';
 import { runTempPrefix } from './runTempName.js';
@@ -489,6 +489,7 @@ export function realSeams(log: (event: Record<string, unknown>) => void, verifyR
     holdPairedSlot: (tag) => holdSuiteSlot(log, tag),
     log,
     importGraph: (files) => runtimeImportGraph(files),
+    testsReaching: (runDir, tests, sources) => testsReaching(runDir, tests, sources),
     runtimeReach: (runDir, rel, changed) => testSideRuntimeReach(runDir, rel, changed),
     unhandledErrorsReporter: installedUnhandledErrorsReporter,
     reapLeftovers: (prefixes, o) => reapLeftovers(realReapDeps(), prefixes, o),

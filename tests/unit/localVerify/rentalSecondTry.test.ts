@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { MAC_TESTS_MAX } from '../../../src/localVerify/landingApart.js';
 import { runVerify, type VerifyRunInput } from '../../../src/localVerify/orchestrator.js';
 import { realSeams } from '../../../src/localVerify/orchestratorSeams.js';
 import { requestDigest } from '../../../src/localVerify/peerResultSignature.js';
@@ -165,7 +166,8 @@ type Answer = { run: string; tree: string; node: string; reports: Array<Record<s
 
 /** `red`, `skips`: files that fail or leave a case out outside; `again`: those that fail here as well. `answer` changes what outside says; null: nothing.
  * `mac`: another Mac runs what needs one, and this changes what it says. */
-async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; changed?: Record<string, string>; leaves?: string; answer?: (a: Answer) => Answer | null; mac?: (a: Answer) => Answer | null } = {}) {
+async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; changed?: Record<string, string>; leaves?: string; answer?: (a: Answer) => Answer | null; mac?: (a: Answer) => Answer | null;
+  base?: Record<string, string>; testsReaching?: NonNullable<ReturnType<typeof realSeams>['testsReaching']> } = {}) {
   const f = buildStalePreviewFixture({ sourceClone: 'none' });
   const write = (files: Record<string, string>, message: string) => {
     for (const [file, text] of Object.entries(files)) {
@@ -180,7 +182,7 @@ async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; 
   const mac = "const mac = process.platform === 'darwin';\n" + cases;
   f.git(['checkout', '-q', '-b', 'with-tests', f.ids.M0]);
   const baseSha = write({ [linuxUnit]: cases, [linuxIntegration]: cases, [e2e]: cases, [macUnit]: mac, [macIntegration]: mac,
-    'src/a.ts': 'export const a = 1;\n', 'package-lock.json': '{}\n', 'package.json': PKG }, 'Main with tests');
+    'src/a.ts': 'export const a = 1;\n', 'package-lock.json': '{}\n', 'package.json': PKG, ...o.base }, 'Main with tests');
   f.git(['checkout', '-q', '-b', 'change']);
   const headSha = write(o.changed ?? { 'src/a.ts': 'export const a = 2;\n' }, 'Change');
   const logs: Array<Record<string, unknown>> = [];
@@ -223,9 +225,51 @@ async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; 
     policyHash: 'b'.repeat(64), verifierVersion: 'vh3:' + 'a'.repeat(32), machineId: 'studio', protectedList: [], baseEnv: { PATH: '/usr/bin' },
     outside: program, ...(o.mac ? { outsideMac: macProgram } : {}), isolation: { allowed: true, notCleanOnGreenMain: [] },
   };
-  const result = await runVerify(input, { ...seams, exec, foreignSuiteHolders: () => [], holdSuiteSlot: async () => null, unhandledErrorsReporter: () => '/reporter.js' });
+  const result = await runVerify(input, { ...seams, ...(o.testsReaching ? { testsReaching: o.testsReaching } : {}), exec, foreignSuiteHolders: () => [], holdSuiteSlot: async () => null, unhandledErrorsReporter: () => '/reporter.js' });
   return { result, logs, asked, askedMac, ran, home, tree: f.git(['rev-parse', headSha + '^{tree}']), headSha, baseSha };
 }
+
+const darwin = "export const a = process.platform === 'darwin' ? 2 : 1;\n";
+const importsIt = (file: string) => `import '${file}';\nit('one', () => {}); it('two', () => {});\n`;
+
+describe('only the tests that need a Mac because of the change stay on one', () => {
+  const askedOutside = (r: Awaited<ReturnType<typeof outside>>) => r.asked.flatMap(a => a.files.flatMap(g => g.files)).sort();
+
+  it('keeps one changed test that starts a shell, and sends the others', async () => {
+    const r = await outside({ changed: { [linuxUnit]: "it('one', () => { spawnSync('bash', []); }); it('two', () => {});\n" } });
+    expect(r.result).toMatchObject({ kind: 'record', record: { outcome: 'success', outside: { files: 2, home: 3 } } });
+    expect(askedOutside(r)).toEqual([e2e, linuxIntegration].sort());
+    expect(r.home.flat().sort()).toEqual([linuxUnit, macIntegration, macUnit].sort());
+  });
+
+  it('keeps every test that imports a changed source for macOS, also through a second file, on the other Mac when it is named', async () => {
+    const changed = { 'src/a.ts': darwin, 'src/b.ts': "export * from './a.js';\n", [linuxUnit]: importsIt('../../src/a.js'), [linuxIntegration]: importsIt('../../src/b.js') };
+    const r = await outside({ changed, mac: a => a });
+    expect(r.result).toMatchObject({ kind: 'record', record: { outcome: 'success', outside: { files: 1, home: 4 } } });
+    expect(askedOutside(r)).toEqual([e2e]);
+    expect(r.askedMac.flatMap(a => a.files.flatMap(g => g.files)).sort()).toEqual([linuxIntegration, linuxUnit, macIntegration, macUnit].sort());
+    expect(r.home).toEqual([]);
+  });
+
+  it.each<[string, Parameters<typeof outside>[0], string]>([
+    ['the test on the Mac is red', { again: [linuxUnit], mac: a => a }, 'outside-red'],
+    ['the other Mac leaves it out', { mac: a => ({ ...a, reports: a.reports.map((r, i) => (i ? r : { ...r, json: vitestJson('/outside', [macUnit], new Set()) })) }) }, 'outside-incomplete'],
+  ])('is never green when %s', async (_what, o, reason) => {
+    const { result } = await outside({ ...o, changed: { 'src/a.ts': darwin, [linuxUnit]: importsIt('../../src/a.js') } });
+    expect(result).toMatchObject({ kind: 'requeue', reason });
+  });
+
+  it.each([
+    ['the imports cannot be read', () => { throw new Error('no compiler'); }],
+    ['too many tests would need the Mac', (_dir: string, tests: readonly string[]) => [...tests]],
+  ])('sends nothing out when %s', async (why, testsReaching) => {
+    const many = Object.fromEntries(Array.from({ length: why.startsWith('too') ? MAC_TESTS_MAX : 0 }, (_, i) => [`tests/unit/many/n${1000 + i}.test.ts`, '\n']));
+    const r = await outside({ base: many, changed: { 'src/a.ts': darwin }, testsReaching });
+    expect(r.result).toMatchObject({ kind: 'requeue', reason: 'outside-needs-a-mac' });
+    expect(r.asked).toEqual([]);
+    expect(r.home).toEqual([]);
+  });
+});
 
 describe('the bulk of the tests runs outside', () => {
   it('sends every file that needs no Mac, tests the rest here, and records one green', async () => {
@@ -298,8 +342,7 @@ describe('the bulk of the tests runs outside', () => {
 
   it.each<[string, Record<string, string>]>([
     ['a changed workflow', { '.github/workflows/x.yml': 'on: push\n' }],
-    ['a changed branch for macOS', { 'src/a.ts': "export const a = process.platform === 'darwin' ? 2 : 1;\n" }],
-    ['a changed test that starts a shell', { [linuxUnit]: "it('one', () => { spawnSync('bash', []); }); it('two', () => {});\n" }],
+    ['a text among the sources that names macOS', { 'src/a.md': 'Works on darwin only.\n' }],
   ])('sends nothing out for %s', async (_what, changed) => {
     const { result, ran } = await outside({ changed });
     expect(result).toMatchObject({ kind: 'requeue', reason: 'outside-needs-a-mac' });
