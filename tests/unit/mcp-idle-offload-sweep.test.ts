@@ -79,6 +79,19 @@ describe('McpIdleOffloadSweep', () => {
     expect(await sweep.tick()).toEqual([]); // never accrues idle while unknown
   });
 
+  it.each([['busy', true], ['unknown', null]])('counts idle time from the first idle reading, not from the last look, after a %s one', async (_name, first) => {
+    let mid: boolean | null = first;
+    const h = harness([pw(4242, 'echo-5')], { isMidToolUse: () => mid });
+    const sweep = new McpIdleOffloadSweep(h.deps, cfg({ idleOffloadMs: 30, dryRun: true }));
+    const picked: number[] = [];
+    for (const minute of [0, 31, 60, 61]) {
+      h.setT(minute);
+      if ((await sweep.tick()).length) picked.push(minute);
+      mid = false;
+    }
+    expect(picked).toEqual([61]);
+  });
+
   it('keep-warm server is never auto-offloaded', async () => {
     const h = harness([pw(4242, 'echo-5')], { isKeepWarm: () => true });
     const sweep = new McpIdleOffloadSweep(h.deps, cfg({ idleOffloadMs: 1000 }));

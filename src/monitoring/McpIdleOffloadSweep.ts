@@ -48,14 +48,9 @@ export interface McpIdleOffloadSweepConfig extends IdleLiveOffloadConfig {
   dryRun: boolean;
 }
 
-interface IdleClockEntry {
-  continuousIdleMs: number;
-  lastTickAt: number;
-}
-
 export class McpIdleOffloadSweep {
-  /** key = `${sessionName}|${pid}` → idle clock. */
-  private readonly clocks = new Map<string, IdleClockEntry>();
+  /** key = `${sessionName}|${pid}` → when it was first seen idle. No entry while it is busy or unknown. */
+  private readonly clocks = new Map<string, number>();
 
   constructor(
     private readonly deps: McpIdleOffloadSweepDeps,
@@ -74,13 +69,12 @@ export class McpIdleOffloadSweep {
       const key = `${proc.sessionName}|${proc.pid}`;
       seen.add(key);
       const mid = this.deps.isMidToolUse(proc.sessionName);
-      // Advance or reset the per-proc idle clock. Only a definite not-mid-tool-use
-      // accrues idle time; true OR unknown(null) resets (fail-closed — never let an
-      // ambiguous frame quietly age toward an offload).
-      const prev = this.clocks.get(key);
-      const elapsed = prev ? Math.max(0, now - prev.lastTickAt) : 0;
-      const continuousIdleMs = mid === false ? (prev?.continuousIdleMs ?? 0) + elapsed : 0;
-      this.clocks.set(key, { continuousIdleMs, lastTickAt: now });
+      // The clock starts at the first definite not-mid-tool-use reading: the time before
+      // it was not seen idle and does not count. true OR unknown(null) stops the clock
+      // (fail-closed — never let an ambiguous frame quietly age toward an offload).
+      const idleSince = mid === false ? this.clocks.get(key) ?? now : null;
+      if (idleSince === null) this.clocks.delete(key); else this.clocks.set(key, idleSince);
+      const continuousIdleMs = idleSince === null ? 0 : Math.max(0, now - idleSince);
 
       const server = this.deps.signatureToServer(proc.signatureId);
       if (!server) continue; // can't name the server ⇒ can't offload it
@@ -103,7 +97,7 @@ export class McpIdleOffloadSweep {
         this.deps.log?.(`[mcp-idle-offload] would offload "${server}" on topic ${topicId} (idle ${Math.round(continuousIdleMs / 1000)}s)`);
         actions.push({ topicId, server, dryRun: true });
         // Reset the clock so a dry-run doesn't re-log every tick forever.
-        this.clocks.set(key, { continuousIdleMs: 0, lastTickAt: now });
+        this.clocks.set(key, now);
         continue;
       }
       try {
@@ -111,7 +105,7 @@ export class McpIdleOffloadSweep {
         actions.push({ topicId, server, dryRun: false });
       } catch { /* the driver surfaces its own outcome; a throw never breaks the sweep */ }
       // Reset after acting so the next eligibility starts a fresh idle window.
-      this.clocks.set(key, { continuousIdleMs: 0, lastTickAt: now });
+      this.clocks.set(key, now);
     }
 
     // Drop clocks for procs that vanished (offloaded/died) so the Map can't grow.
