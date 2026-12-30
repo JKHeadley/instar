@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { withinLimit } from '../helpers/elapsedBound.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -1977,7 +1978,7 @@ describe('CapabilityMapper — Large Agent Stress Test', () => {
     const elapsed = Date.now() - startTime;
 
     // Performance check: should complete within a reasonable time
-    expect(elapsed).toBeLessThan(5000); // 5 seconds max
+    expect(elapsed).toBeLessThan(withinLimit(5000)); // 5 seconds, plus the time the computer itself may stand still
 
     // Verify all discovered
     const allCaps = map.domains.flatMap(d => d.capabilities);

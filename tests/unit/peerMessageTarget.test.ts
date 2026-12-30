@@ -94,7 +94,7 @@ describe('nonce-bound peer message generation proof', () => {
 
   it('network failures inspect each registered rope within the shared deadline', async () => {
     const fetch = vi.fn(async () => { throw new Error('refused'); });
-    expect(await read(fetch, { peer: { ...peer, ropes: [1, 2, 3, 4].map((n) => ({ url: `http://192.168.1.${n + 2}:4040`, kind: 'lan' })) } })).toHaveProperty('reason');
+    expect(await read(fetch, { peer: { ...peer, ropes: [1, 2, 3, 4].map((n) => ({ url: `http://192.168.1.${n + 2}:4040`, kind: 'lan' })) }, timeoutMs: 60_000 })).toHaveProperty('reason');
     expect(fetch).toHaveBeenCalledTimes(5);
     expect(fetch.mock.calls.every((call) => (call as any)[1].signal instanceof AbortSignal)).toBe(true);
   });

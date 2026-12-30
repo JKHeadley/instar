@@ -34,6 +34,7 @@ import type { AuthorityOutcome } from '../../src/core/UnjustifiedStopGate.js';
 import { machineIdSegmentOf } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { pickRedactedProvenanceFields } from '../../src/server/routes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { workedMs } from '../helpers/elapsedBound.js';
 
 const LABELS = Object.keys(STOP_CHECK_CHOICE.criteria);
 const EVENT = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -369,9 +370,9 @@ describe('inert copy: no hook runs, work is bounded', () => {
   });
   it('a sparse array is refused from its length; holes are charged and become null', () => {
     const huge: unknown[] = []; huge.length = 1e9;
-    const t0 = Date.now();
-    expect(inertContextCopy({ huge })).toMatchObject({ ok: false, reason: 'work-bound' });
-    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(workedMs(() => {
+      expect(inertContextCopy({ huge })).toMatchObject({ ok: false, reason: 'work-bound' });
+    })).toBeLessThan(1_000);
     const holey: unknown[] = []; holey.length = 10; holey[3] = 'x';
     const r = inertContextCopy({ holey });
     expect(r.ok && JSON.stringify(r.value)).toBe(JSON.stringify({ holey: [null, null, null, 'x', null, null, null, null, null, null] }));

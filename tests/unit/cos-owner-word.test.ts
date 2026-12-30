@@ -4,6 +4,7 @@
  * Every project, message and document here is made up, and nothing is sent anywhere.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { workedMs } from '../helpers/elapsedBound.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildLifecycleEvent, foldBindingState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import * as source from '../../src/core/cosOwnerPauseSource.js';
@@ -328,9 +329,7 @@ describe('an order the server hears by itself (§3.2b)', () => {
     const long = Array.from({ length: 800 }, (_, i) => ['the', 'planner', 'for', 'garden', 'number', `${i}`][i % 6]).join(' ');
     // Before the search was bounded this took several seconds; the limit leaves a busy machine plenty of room.
     for (const text of [`${long} stop`, `stop the project ${long}`, long]) {
-      const from = performance.now();
-      by(text, 'telegram:1', names);
-      expect(performance.now() - from).toBeLessThan(1_500);
+      expect(workedMs(() => { by(text, 'telegram:1', names); })).toBeLessThan(1_500);
     }
   });
 

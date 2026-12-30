@@ -10,11 +10,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 
 const dirs: string[] = [];
@@ -180,6 +181,11 @@ describe('GET /health — job-failure currency', () => {
     const { probe, read } = healthRoute(jobs, async (slug) => {
       if (slug.startsWith('slow-')) await (first ? firstReads : laterReads);
     });
+    // The next round of reads starts five seconds after the last one. This clock moves only when the case says so;
+    // otherwise a computer that stands still starts that round while all slots are still busy.
+    let now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    onTestFinished(() => { clock.mockRestore(); });
     try {
       await probe();
       await vi.waitFor(async () => {
@@ -187,17 +193,20 @@ describe('GET /health — job-failure currency', () => {
           status: 'ok', consecutiveJobFailures: null,
           jobStateTelemetry: { status: 'unavailable', unreadableJobs: 5 },
         });
-      }, { timeout: 6_000 });
+      }, { timeout: waitDeadlineMs(6_000) }); // four reads that never answer take a second each
       expect(read.mock.calls.map(([slug]) => slug)).toEqual(['slow-0', 'slow-1', 'slow-2', 'slow-3']);
 
       first = false;
       releaseFirstReads();
+      await Promise.all(read.mock.results.map(({ value }) => value)); // all four slots are free before the next round
+      now += 5_000;
       await vi.waitFor(async () => {
         await probe();
         expect(read.mock.calls[4]?.[0]).toBe('skipped');
       }, { timeout: 5_000 });
       releaseLaterReads();
       await vi.waitFor(async () => {
+        now += 5_000;
         expect(await probe()).toMatchObject({
           status: 'degraded', consecutiveJobFailures: 6,
           jobStateTelemetry: { status: 'ready', unreadableJobs: 0 },
