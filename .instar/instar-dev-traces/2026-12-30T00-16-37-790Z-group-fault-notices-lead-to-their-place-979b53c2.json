@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-fault-notices-lead-to-their-place",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T00:16:37.790Z",
+  "artifactPath": "upgrades/side-effects/group-fault-notices-lead-to-their-place.md",
+  "artifactSha256": "cbe0310218b87e522678e9919f446271dde7b8f0933f667e1028783160f25a52",
+  "coveredFiles": [
+    "dashboard/console/machines.js",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/messageLinks.ts",
+    "src/monitoring/ActiveWorkSilenceSentinel.ts",
+    "src/monitoring/DiskSteward.ts",
+    "src/monitoring/DiskStewardPoster.ts",
+    "src/monitoring/diskSteward/pruneRunner.ts",
+    "src/monitoring/diskSteward/wiring.ts",
+    "src/monitoring/diskStewardMain.ts",
+    "src/monitoring/sentinelWiring.ts",
+    "src/server/routes.ts",
+    "tests/e2e/overdue-promise-follow-through-alive.test.ts",
+    "tests/integration/silently-stopped-trio-wiring.test.ts",
+    "tests/unit/PostUpdateMigrator-diskSteward.test.ts",
+    "tests/unit/console-machines.test.ts",
+    "tests/unit/diskSteward-wholeDisk.test.ts",
+    "tests/unit/diskSteward.test.ts",
+    "tests/unit/diskStewardPoster.test.ts",
+    "tests/unit/message-links.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One link in five fixed texts, a shorter notice, and a row that shows figures the server already measures; nothing gains authority.",
+  "eli16Path": "upgrades/side-effects/fault-notices-lead-to-their-place.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fault-notices-lead-to-their-place.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d50c0dd625ac8d9724609711dc0dcfbf49f63c8fdbffb13618dc2a014d6dc5ff",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-30T00:16:39.552Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
