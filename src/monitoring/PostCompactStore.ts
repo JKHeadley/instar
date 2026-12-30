@@ -137,6 +137,17 @@ function pruneOldest(dir: string): void {
   }
 }
 
+/** When each record of a topic was made, and for which session. Both stand in the file name: no record is opened. */
+export function listPostCompactStamps(stateDir: string, topicKey: string): Array<Pick<PostCompactRecord, 'receivedAt' | 'claudeSessionId'>> {
+  if (!isSafeTopicKey(topicKey)) return [];
+  let names: string[];
+  try { names = fs.readdirSync(postCompactDir(stateDir, topicKey)); } catch { return []; } // @silent-fallback-ok — no folder yet: this topic has no records
+  return names.flatMap((name) => {
+    const m = /^(\d+)-([A-Za-z0-9_-]{1,128})\.json$/.exec(name);
+    return m ? [{ receivedAt: Number(m[1]), claudeSessionId: m[2] }] : [];
+  });
+}
+
 /** Newest-first records for a topic (bounded by the per-topic cap). */
 export function listPostCompactRecords(stateDir: string, topicKey: string): PostCompactRecord[] {
   if (!isSafeTopicKey(topicKey)) return [];
