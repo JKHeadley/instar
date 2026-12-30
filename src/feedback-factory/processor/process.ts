@@ -20,6 +20,7 @@ import { clusterItems } from './cluster.js';
 import { computeReopen } from './reopen.js';
 import type { ClusterResult } from './types.js';
 import type { FeedbackStore, FeedbackMetrics } from '../store/FeedbackStore.js';
+import { AGREED_GROUP } from './types.js';
 
 export interface ProcessResult {
   results: ClusterResult[];
@@ -29,7 +30,8 @@ export interface ProcessResult {
 /** Run one clustering+apply pass over the store. `now` injected for the reopen audit note. */
 export function processUnprocessed(store: FeedbackStore, now: string): ProcessResult {
   const items = store.getUnprocessedFeedback();
-  const clusters = store.getActiveClusters();
+  // A report from the old way never joins the group of a report sent with a yes.
+  const clusters = store.getActiveClusters().filter((c) => !c.clusterId.startsWith(AGREED_GROUP));
   const itemById = new Map(items.map((i) => [i.feedbackId, i]));
 
   const results = clusterItems(items, clusters);

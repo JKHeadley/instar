@@ -29,6 +29,7 @@ import { processUnprocessed } from '../processor/process.js';
 import type { ProcessResult } from '../processor/process.js';
 import type { Cluster, FeedbackItem } from '../processor/types.js';
 import type { FeedbackSourceGeneration, FeedbackSourceHandoff } from '../store/FeedbackSourceGenerations.js';
+import { agreedEntries, type AgreedTexts } from '../agreedReports.js';
 
 export interface FeedbackProcessingStats {
   total: number;
@@ -112,6 +113,13 @@ export class FeedbackProcessingService {
     this.store.syncExternalAppends(500);
     const result = processUnprocessed(this.store, now ?? new Date().toISOString());
     return { result, stats: { ...this.store.stats(), sourceLagBytes: this.store.lagBytes() } };
+  }
+
+  /** Gives every agreed text without an entry its own entry and its own group. Returns how many were new. */
+  admitAgreed(texts: AgreedTexts): number {
+    // While rows are unread, a missing entry is unknown, not absent.
+    if (this.store.syncExternalAppends(500).lagBytes > 0) return 0;
+    return agreedEntries(texts).filter((entry) => this.store.addWithOwnGroup(entry as FeedbackItem & { clusterId: string })).length;
   }
 
   /** Cluster only rows admitted by the durable SQLite source projection. */
