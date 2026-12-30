@@ -106,6 +106,7 @@ export function computeSelfQuotaState(
 
 /** The subset of a pool account `computeSignedInUsable` reads. */
 export interface SignedInAccountView {
+  provider?: string;
   framework: string;
   status: string;
   configHome?: string | null;
@@ -118,17 +119,20 @@ export interface SignedInAccountView {
  * - `true`: at least one of this machine's accounts for that framework is usable (active or
  *   warming, a real local config home, not identity-drifted — the same bar the router uses).
  * - `false`: this machine holds one or more accounts for that framework and NONE is usable
- *   (all needs-reauth / disabled / drifted). Positive evidence the machine cannot serve.
+ *   (all needs-reauth / disabled / drifted), or its keychain is locked, so that no Claude sign-in can be read
+ *   (`claudeLoginsLocked`). Positive evidence the machine cannot serve.
  * - `undefined`: unknown — no pool, the pool is not ready, or no local account for that
  *   framework (a single-account agent without a pool, or an older peer, is never excluded).
  */
 export function computeSignedInUsable(
   accounts: readonly SignedInAccountView[] | null | undefined,
   framework: string,
+  claudeLoginsLocked = false,
 ): boolean | undefined {
   if (!accounts) return undefined;
   const local = accounts.filter((a) => a.framework === framework
     && typeof a.configHome === 'string' && a.configHome.trim().length > 0);
   if (local.length === 0) return undefined;
-  return local.some((a) => (a.status === 'active' || a.status === 'warming') && a.identityDrifted !== true);
+  return local.some((a) => (a.status === 'active' || a.status === 'warming') && a.identityDrifted !== true
+    && !(claudeLoginsLocked && a.provider === 'anthropic'));
 }

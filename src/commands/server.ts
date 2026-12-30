@@ -259,6 +259,7 @@ import { ClaudeCliIntelligenceProvider } from '../core/ClaudeCliIntelligenceProv
 import { wrapIntelligenceWithCircuitBreaker, getFeatureMetricsRecorder } from '../core/CircuitBreakingIntelligenceProvider.js';
 import { configureLlmCircuitBreaker, isLoginCircuitOpen, llmCircuitAvailable } from '../core/LlmCircuitBreaker.js';
 import { computeSelfQuotaState, computeSignedInUsable } from '../core/selfQuotaState.js';
+import { canWorkElsewhere, claudeLoginsLocked, startUnreadableLoginsLook, tellOwner, UNREADABLE_LOGINS_NOTICE_ID } from '../monitoring/unreadableLogins.js';
 import { SessionStartFailureTracker } from '../core/startFailureTracker.js';
 import { isClaudeForbidden } from '../core/claudeForbiddenGuard.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
@@ -19625,8 +19626,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.log(pc.green('  Subscription quota poller started'));
     }
     if (process.platform === 'darwin') {
-      const { startUnreadableLoginsLook } = await import('../monitoring/unreadableLogins.js');
-      startUnreadableLoginsLook(() => subscriptionPool.list().some((a) => a.provider === 'anthropic' && a.status !== 'disabled'));
+      const machines = () => _resourcePoolRegistryRef?.getCapacities() ?? [];
+      startUnreadableLoginsLook(() => subscriptionPool.list().some((a) => a.provider === 'anthropic' && a.status !== 'disabled'), {
+        canWorkElsewhere: () => canWorkElsewhere(subscriptionPool.list(), machines(), _meshSelfId),
+        tell: () => tellOwner(telegram, machines().find((m) => m.machineId === _meshSelfId)?.nickname?.trim() || os.hostname().replace(/\.local$/, '')),
+        closeNotice: () => { telegram?.clearAttentionCondition({ conditionKey: UNREADABLE_LOGINS_NOTICE_ID }, 'the sign-ins can be read again'); },
+      });
     }
 
     // Antigravity quota gate + reader, spawn gates, credit verification, key boot, rollback hooks (antigravityWiring.ts).
@@ -29792,7 +29797,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               let signedInUsable: boolean | undefined;
               try {
                 signedInUsable = subscriptionPool.getAvailability().state === 'ready'
-                  ? computeSignedInUsable(subscriptionPool.list(), _defaultFramework)
+                  ? computeSignedInUsable(subscriptionPool.list(), _defaultFramework, claudeLoginsLocked())
                   : undefined;
               } catch { signedInUsable = undefined; /* @silent-fallback-ok — an unreadable pool is unknown, which never blocks placement */ }
               return computeSelfQuotaState(

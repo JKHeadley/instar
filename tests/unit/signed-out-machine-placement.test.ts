@@ -108,7 +108,7 @@ describe('wiring integrity — the heartbeat actually carries the signal', () =>
   const SERVER_SRC = readFileSync(join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
 
   it('server.ts computes it from the pool for the default framework and passes it into the block', () => {
-    expect(SERVER_SRC).toContain('computeSignedInUsable(subscriptionPool.list(), _defaultFramework)');
+    expect(SERVER_SRC).toContain('computeSignedInUsable(subscriptionPool.list(), _defaultFramework, claudeLoginsLocked())');
     expect(SERVER_SRC).toContain('startFailureTracker.state(), { usable: signedInUsable }');
   });
 });
