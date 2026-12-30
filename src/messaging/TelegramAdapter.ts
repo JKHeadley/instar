@@ -1181,8 +1181,9 @@ export class TelegramAdapter implements MessagingAdapter {
   public onQuotaStatusRequest: ((replyTopicId: number) => Promise<void>) | null = null;
   public onLoginRequest: ((email: string | null, replyTopicId: number) => Promise<void>) | null = null;
   public onClassifySessionDeath: ((sessionName: string) => Promise<{ cause: string; detail: string } | null>) | null = null;
-  /** LLM-powered stall triage — called instead of generic stall alert when set */
-  public onStallDetected: ((topicId: number, sessionName: string, messageText: string, injectedAt: number) => Promise<{ resolved: boolean }>) | null = null;
+  /** LLM-powered stall triage — called instead of generic stall alert when set.
+   *  `standbySpeaks`: PresenceProxy tells the person who waits. A warning from here would be a second voice and would end its lines. */
+  public onStallDetected: ((topicId: number, sessionName: string, messageText: string, injectedAt: number) => Promise<{ resolved: boolean; standbySpeaks?: boolean }>) | null = null;
   /** Get triage status for a topic — returns null if no active triage, or status summary */
   public onGetTriageStatus: ((topicId: number) => { active: boolean; classification?: string; checkCount: number; lastCheck?: string } | null) | null = null;
 
@@ -4562,6 +4563,7 @@ export class TelegramAdapter implements MessagingAdapter {
       }
 
       // Try LLM-powered triage first if available
+      let standbySpeaks = false;
       if (this.onStallDetected) {
         try {
           const triageResult = await this.onStallDetected(
@@ -4571,6 +4573,7 @@ export class TelegramAdapter implements MessagingAdapter {
             this.pendingMessages.delete(key);
             continue; // Nurse handled it
           }
+          standbySpeaks = triageResult.standbySpeaks === true;
           // Nurse couldn't resolve — fall through to quota check / generic alert
         } catch (err) {
           console.warn(`[telegram] Triage nurse error:`, err);
@@ -4600,7 +4603,7 @@ export class TelegramAdapter implements MessagingAdapter {
         }
       }
 
-      if (!isQuotaDeath) {
+      if (!isQuotaDeath && !standbySpeaks) {
         const minutesAgo = Math.round((now - pending.injectedAt) / 60000);
 
         // LLM gate: confirm alert is warranted before sending user-facing message
@@ -4736,12 +4739,14 @@ export class TelegramAdapter implements MessagingAdapter {
 
     if (event.type === 'stall') {
       // Try LLM-powered triage first
+      let standbySpeaks = false;
       if (this.onStallDetected) {
         try {
           const triageResult = await this.onStallDetected(
             topicId, event.sessionName, event.messageText, event.injectedAt,
           );
           if (triageResult.resolved) return;
+          standbySpeaks = triageResult.standbySpeaks === true;
         } catch (err) {
           console.warn(`[telegram] Triage nurse error:`, err);
         }
@@ -4766,7 +4771,7 @@ export class TelegramAdapter implements MessagingAdapter {
         } catch { /* Classification failed — fall through */ }
       }
 
-      if (!isQuotaDeath) {
+      if (!isQuotaDeath && !standbySpeaks) {
         const shouldAlert = await this.confirmStallAlert({
           type: 'stall',
           sessionName: event.sessionName,

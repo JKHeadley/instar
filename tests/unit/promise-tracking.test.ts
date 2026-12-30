@@ -286,6 +286,21 @@ describe('Promise Tracking', () => {
       expect(adapter.onStallDetected).not.toHaveBeenCalled();
     });
 
+    // The warning would be logged as an answer and end the standby lines of the person who waits.
+    it.each([[true, 0], [undefined, 1]])('after a failed recovery warns only where no standby program speaks (%s)', async (standbySpeaks, warnings) => {
+      const send = vi.fn(async () => {});
+      adapter.sendToTopic = send;
+      adapter.onIsSessionAlive = () => true;
+      adapter.onStallDetected = vi.fn(async () => ({ resolved: false, standbySpeaks }));
+      const waiting = { sessionName: 'lamp-7', messageText: 'is the lamp on?', injectedAt: Date.now() - 6 * 60_000 };
+      await adapter['handleSharedStallEvent']({ ...waiting, channelId: '42', minutesElapsed: 6, type: 'stall' }, true);
+      expect(send).toHaveBeenCalledTimes(warnings);
+      send.mockClear();
+      adapter['pendingMessages'].set('42:turn', { ...waiting, topicId: 42, alerted: false });
+      await adapter['checkForStalls']();
+      expect(send).toHaveBeenCalledTimes(warnings);
+    });
+
     it('keeps the legacy stall detector silent for a dead session', async () => {
       adapter.onStallDetected = vi.fn(async () => ({ resolved: false }));
       adapter.onIsSessionAlive = () => false;
