@@ -7,9 +7,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { freePort } from '../helpers/freePort.js';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 import { compileOriginWorker } from '../helpers/telegramOriginStore.js';
 import { bootTelegramOrigin } from '../../src/messaging/telegram-origin/TelegramOriginBoot.js';
@@ -23,15 +23,6 @@ afterEach(async () => {
   try { for (const close of cleanup.splice(0).reverse()) await close(); } finally { vi.unstubAllGlobals(); }
 }, 30_000);
 
-/** A port that was free a moment ago and has nobody listening. */
-async function closedPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
-
 describe('a reply written while the server is down', () => {
   it.each(['refusal', 'cut during startup'])('is sent once after the server is back following a %s', async (reason) => {
     const root = await mkdtemp('/tmp/reply-down-e2e-');
@@ -39,9 +30,9 @@ describe('a reply written while the server is down', () => {
     const stateDir = path.join(root, '.instar');
     await mkdir(path.join(stateDir, 'scripts'), { recursive: true });
     await mkdir(path.join(stateDir, 'state'), { recursive: true });
-    let port = 0, posts = 0, probes = 0;
-    if (reason === 'refusal') port = await closedPort();
-    else {
+    const port = await freePort(); // also for the second case: the beacon gives it up for a while and takes it again
+    let posts = 0, probes = 0;
+    if (reason !== 'refusal') {
       const at = new Date().toISOString();
       let closedAt: string;
       let reopen: NodeJS.Timeout | undefined;
@@ -68,8 +59,7 @@ describe('a reply written while the server is down', () => {
         if (++probes === 1) stalled = setTimeout(answer, 3000);
         else answer();
       });
-      await new Promise<void>(resolve => beacon.listen(0, '127.0.0.1', resolve));
-      port = (beacon.address() as AddressInfo).port;
+      await new Promise<void>(resolve => beacon.listen(port, '127.0.0.1', resolve));
       cleanup.push(async () => {
         clearTimeout(reopen);
         clearTimeout(stalled);
