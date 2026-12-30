@@ -9,7 +9,6 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -17,6 +16,7 @@ import { PRIOR_SHIPPED_APP_RELAY_SHA256 } from '../../src/core/AppReplyRelayInst
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PRIOR_SHIPPED_SLACK_RELAY_SHA256 } from '../../src/core/SlackReplyRelayInstaller.js';
+import { freePort } from '../helpers/freePort.js';
 
 const TEMPLATES = path.resolve('src/templates/scripts');
 const SHIPPED_BEFORE = path.resolve('tests/fixtures/relay-history/telegram-reply-pre-refused-connection.sh');
@@ -33,11 +33,10 @@ const stop = () => new Promise<void>((resolve) => { server.close(() => resolve()
 beforeEach(async () => {
   home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'reply-down-')));
   asked = [];
-  port = 0;
+  port = await freePort(); // the cases give it up for a while and take it again
   answer = (_req, res) => res.end('{"ok":true}');
   server = http.createServer((req, res) => { asked.push(req.url ?? ''); req.resume(); req.on('end', () => answer(req, res)); });
   await listen();
-  port = (server.address() as AddressInfo).port;
   fs.mkdirSync(path.join(home, '.instar', 'scripts'), { recursive: true });
   for (const name of ['telegram', 'app', 'slack']) fs.copyFileSync(path.join(TEMPLATES, `${name}-reply.sh`), path.join(home, '.instar', 'scripts', `${name}-reply.sh`));
   fs.writeFileSync(path.join(home, '.instar', 'config.json'), JSON.stringify({ port, projectName: 'example', authToken: 'fixture' }));
