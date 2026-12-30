@@ -1,0 +1,1 @@
+{"rows": [{"label": "idleclock1R", "head": "876911f870e791abb5ca6a0754fcbf065ed8a74d", "base": "929a5a7e0f519bdeee28a365dc9e5a5ebebb98d3", "files": ["tests/unit/mcp-idle-offload-sweep.test.ts"]}]}

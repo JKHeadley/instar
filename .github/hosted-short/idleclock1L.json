@@ -1,0 +1,1 @@
+{"rows": [{"label": "idleclock1LG", "head": "59b89818cc3af65841aeaf27857dc3784cbd59d5", "base": "929a5a7e0f519bdeee28a365dc9e5a5ebebb98d3", "files": ["tests/unit/mcp-idle-offload-sweep.test.ts", "tests/unit/no-silent-fallbacks.test.ts", "tests/unit/self-action-convergence.test.ts", "tests/unit/test-fixed-wait-ratchet.test.ts"]}]}
