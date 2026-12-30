@@ -23,8 +23,10 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
   CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY,
   buildNoteSent, noteRecordKey, foldNoteState, buildBindingPut, buildLifecycleEvent, buildIntent, buildOutcome, buildRenewal,
-  foldBindingState, foldIntentState, deriveLeaseExpiry, type UnionEntry,
+  foldBindingState, foldIntentState, foldTreeState, deriveLeaseExpiry, type UnionEntry,
 } from '../../src/core/ChiefOfStaffStore.js';
+import * as chiefStore from '../../src/core/ChiefOfStaffStore.js';
+import { ChatPlacements } from '../../src/core/ChatPlacements.js';
 
 const CK = 'telegram:141014';
 const T0 = Date.parse('2026-11-09T00:00:00Z');
@@ -56,6 +58,72 @@ async function peerEntries(dir: string, reg: ReplicatedKindRegistry, selfId: str
   }
   return out;
 }
+
+/** What the running server adds to its own records. */
+const { peerUnionEntries } = chiefStore as unknown as { peerUnionEntries?: (streams: ReplicatedPeerStreamReader) => UnionEntry[] };
+
+/** Two machines, each with its own folder: what one writes reaches the other through the real applier and is read by the real reader. */
+function twoPlaces(root: string) {
+  const reg = new ReplicatedKindRegistry(); reg.register(CHIEF_OF_STAFF_KIND_REGISTRATION);
+  let t = T0;
+  const place = (id: string) => {
+    const dir = path.join(root, id); fs.mkdirSync(path.join(dir, 'state', 'sessions'), { recursive: true });
+    const journal = new CoherenceJournal({ stateDir: dir, machineId: id, flushIntervalMs: 1_000_000 });
+    journal.open(); journal.setReplicatedKindRegistry(reg);
+    const emitter = new ReplicatedRecordEmitter({ journal, clock: new HybridLogicalClock({ node: id, now: () => (t += 1000) }), registry: reg, origin: id, stores: () => ({ [CHIEF_OF_STAFF_STORE_KEY]: { enabled: true } }), loadWitness: () => undefined });
+    const streams = new ReplicatedPeerStreamReader({ stateDir: dir, registry: reg, selfMachineId: id, autoRebuild: false });
+    const own = () => { journal.flush(); return journal.readKindComplete(CHIEF_OF_STAFF_RECORD_KIND).entries.sort((x, y) => x.seq - y.seq); };
+    const newest = () => [...streams.loadAllOriginRecords(CHIEF_OF_STAFF_STORE_KEY).values()].flat().map((r) => ({ data: { ...r.data, recordKey: r.envelope.recordKey, hlc: r.envelope.hlc, op: r.envelope.op, origin: r.origin }, origin: r.origin }));
+    const all = (): UnionEntry[] => [...own().map((e) => ({ data: e.data as Record<string, unknown>, origin: id })), ...(peerUnionEntries ? peerUnionEntries(streams) : newest())];
+    const chats = new ChatPlacements({ enabled: () => true, holdsLease: () => true, root: () => null, now: () => t, loadComplete: all, emit: (key, build) => ({ outcome: emitter.emit(CHIEF_OF_STAFF_STORE_KEY, key, build).outcome }) });
+    chats.connect({ ownerChoices: async () => new Set(), machinesWithout: () => [], registryProjects: () => new Set(['telegram:41', 'telegram:42', 'telegram:43']), projectParents: () => new Map(), mayShow: () => true });
+    return { id, dir, journal, own, chats, streams, under: (chat: string) => { const w = foldTreeState(all()).get(chat); return w ? w.parentConversationKey : 'nowhere'; } };
+  };
+  const a = place('m_a'), b = place('m_b');
+  const tell = (from: typeof a, to: typeof a) => new JournalSyncApplier({ stateDir: to.dir, replicatedRegistry: reg }).apply(from.id, [{ kind: CHIEF_OF_STAFF_RECORD_KIND, incarnation: `${from.id}-1`, entries: from.own() }]);
+  return { a, b, tell, close: () => { a.journal.close(); b.journal.close(); } };
+}
+
+describe('E2E: a move that is taken back looks the same on every machine', () => {
+  const CHAT = 'telegram:7', ONE = 'telegram:41', TWO = 'telegram:42', THREE = 'telegram:43', yes = () => true, to = (parent: string) => ({ parent, group: null });
+  const row = (parent: string) => [{ chat: CHAT, parent, kind: 'project' as const, basis: 'content' as const }];
+  const run = async (body: (f: ReturnType<typeof twoPlaces>) => Promise<void>) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-undo-e2e-')), f = twoPlaces(root);
+    try { await body(f); } finally { f.close(); SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/e2e/chief-of-staff-store-lifecycle' }); }
+  };
+
+  it('the agent placed the chat, the owner moved it and took that back: the other machine shows the agent place too', () => run(async ({ a, b, tell }) => {
+    await a.chats.place('first', row(ONE), false);
+    expect(await a.chats.ownerPlaces(CHAT, to(TWO), 'move-1', yes)).toBe('saved');
+    tell(a, b); expect([a.under(CHAT), b.under(CHAT)]).toEqual([TWO, TWO]);
+    expect(await a.chats.ownerUndoes('move-1', yes)).toBe('saved');
+    tell(a, b); expect([a.under(CHAT), b.under(CHAT)]).toEqual([ONE, ONE]);
+  }));
+
+  it('of two moves the second is taken back: the first stands on the other machine too, and its agent cannot place the chat', () => run(async ({ a, b, tell }) => {
+    await a.chats.ownerPlaces(CHAT, to(ONE), 'move-1', yes); await a.chats.ownerPlaces(CHAT, to(TWO), 'move-2', yes);
+    expect(await a.chats.ownerUndoes('move-2', yes)).toBe('saved');
+    tell(a, b); expect([a.under(CHAT), b.under(CHAT)]).toEqual([ONE, ONE]);
+    const tried = await b.chats.place('late', row(THREE), false);
+    expect(tried.ok && tried.rows).toEqual([{ chat: CHAT, result: 'skipped', reason: 'owner-decided' }]);
+  }));
+
+  it('moved on one machine and taken back on the other, where the agent then places the chat: the move does not come back', () => run(async ({ a, b, tell }) => {
+    expect(await b.chats.ownerPlaces(CHAT, to(TWO), 'move-1', yes)).toBe('saved'); tell(b, a);
+    expect(await a.chats.ownerUndoes('move-1', yes)).toBe('saved');
+    await a.chats.place('after', row(THREE), false);
+    tell(a, b); expect([a.under(CHAT), b.under(CHAT)]).toEqual([THREE, THREE]);
+  }));
+
+  it('a sealed move that is canceled leaves the same place on the other machine', () => run(async ({ a, b, tell }) => {
+    await a.chats.place('first', row(ONE), false);
+    expect(await a.chats.ownerMoved(CHAT, TWO, 'sealed-1', new Date(T0 + 900_000).toISOString())).toBe(true);
+    expect(await a.chats.ownerCanceled('sealed-1')).toBe(true);
+    tell(a, b); expect([a.under(CHAT), b.under(CHAT)]).toEqual([ONE, ONE]);
+    // Every other kind of record is given once per machine and key, as before.
+    expect(b.streams.loadAllOriginRecords(CHIEF_OF_STAFF_STORE_KEY).get(CHAT)).toHaveLength(1);
+  }));
+});
 
 describe('E2E: Chief of Staff store — production replication path + concurrent-write convergence', () => {
   it('A emits → B applies → both fold identically; then concurrent writes on A and B converge', async () => {

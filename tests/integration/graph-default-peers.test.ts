@@ -83,6 +83,13 @@ describe('owned default across actual registered native peers',{timeout:GRAPH_TE
   const result=await runtime.withSourceMutation(token=>runtime.submitPrepared({coreType:'graph-event',idempotencyKey:receipt.idempotencyKey,requestHash:canonicalHash({ownerRequest:'placement'}),core,authorizationProof:{receipt,membership,...actuation},plaintextSource:Buffer.from('owner application source')},token));expect(result.state).toBe('committed');expect(peer.source.status(operationKey).state).toBe('committed');expect(runtime.source.allCommitProofDelivered(operationKey)).toBe(true);expect(peer.source.allCommitProofDelivered(operationKey)).toBe(true);
   expect(f.native.service.inventory('echo','z'.repeat(43)).manifest.entries).toHaveLength(0); // Legacy external fixture was never a dependency.
  });
+ it('a machine whose shared record rests starts none when another machine asks it to',async()=>{
+  const f=await fixture(),[host,follower]=f.defaults,owner={principalKey:'owner:echo',authenticationMethod:'owner-dashboard' as const,requestId:'visit-while-the-host-rests',isCurrent:()=>true};
+  Object.assign((host as unknown as {options:object}).options,{sharedRecordRests:()=>true});expect(host.resting).toBe(true);
+  const distribute=vi.spyOn(host as unknown as {distribute():Promise<void>},'distribute');
+  await expect(follower.ensureOwner(owner)).rejects.toThrow();
+  expect(distribute).not.toHaveBeenCalled();expect(f.secrets[0].get(GRAPH_OWNER_CONTROL_SECRET)).toBeUndefined();expect([host.runtime,follower.runtime]).toEqual([null,null]);
+ });
  it('signs only the chosen machines at genesis, and the rest neither stop them nor start a graph of their own',async()=>{
   let chosen:readonly string[]|undefined;const f=await fixture(()=>chosen),ids=f.native.managers.map(manager=>manager.loadIdentity().machineId);
   const owner=(requestId:string)=>({principalKey:'owner:echo',authenticationMethod:'owner-dashboard' as const,requestId,isCurrent:()=>true});
