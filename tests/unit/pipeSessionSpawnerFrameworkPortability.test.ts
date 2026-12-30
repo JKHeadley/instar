@@ -141,6 +141,34 @@ describe('PipeSessionSpawner — framework-aware spawn config', () => {
     expect(fs.readFileSync(seen, 'utf8').trim()).toBe('HOME');
   }, 20_000);
 
+  // The tmux server keeps the login home it was started with; the helper must run on the home that was trusted.
+  it.each([
+    { launcher: 'names a home', where: 'its own folder', named: true, own: true },
+    { launcher: 'names none', where: 'its own folder', named: false, own: true },
+    { launcher: 'names a home', where: 'another folder', named: true, own: false },
+  ])('a codex reply in $where, the launcher $launcher: helper home and trusted home agree', async ({ named, own }) => {
+    const stateDir = path.join(tmpDir, '.instar');
+    const seen = path.join(tmpDir, 'seen-home.txt');
+    const serverHome = path.join(tmpDir, 'server-home');
+    const launcherHome = named ? path.join(tmpDir, 'launcher-home') : path.join(tmpDir, '.codex');
+    fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
+    writeStandInScript(path.join(tmpDir, 'tmux'), `#!/bin/sh\n[ "$1" = new-session ] || exit 1\nshift 11\nCODEX_HOME='${serverHome}' sh -c "$1" 2>/dev/null\necho started\n`);
+    const engine = writeStandInScript(path.join(tmpDir, 'engine'), `#!/bin/sh\n[ "$1" = exec ] && printf '%s' "$CODEX_HOME" > '${seen}'\nexit 0\n`);
+    vi.stubEnv('PATH', `${tmpDir}:${process.env.PATH}`);
+    vi.stubEnv('HOME', tmpDir);
+    vi.stubEnv('CODEX_HOME', named ? launcherHome : undefined);
+    vi.stubEnv('VITEST', '');
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(own ? tmpDir : path.join(tmpDir, 'elsewhere'));
+    try {
+      const spawner = new PipeSessionSpawner({ stateDir, tmpDir, framework: 'codex-cli', binaryPath: engine });
+      await spawner.spawn({ threadId: 'thread-t1', messageText: 'hi', fromFingerprint: 'abc', fromName: 'peer', trustLevel: 'trusted', iqsBand: 80 });
+    } finally { cwd.mockRestore(); }
+    const toml = (home: string) => { const f = path.join(home, 'config.toml'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; };
+    expect(fs.readFileSync(seen, 'utf8')).toBe(own ? launcherHome : serverHome);
+    expect(toml(launcherHome)).toBe(own ? `\n[projects."${tmpDir}"]\ntrust_level = "trusted"\n` : null);
+    expect(toml(serverHome)).toBeNull();
+  }, 20_000);
+
   it('defaults framework to claude-code when constructor field omitted', () => {
     const spawner = new PipeSessionSpawner({ stateDir: tmpDir });
     const metrics = spawner.getMetrics();

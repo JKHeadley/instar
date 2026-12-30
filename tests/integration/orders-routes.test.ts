@@ -20,6 +20,8 @@ import { authMiddleware } from '../../src/server/middleware.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { MomentumWaitCheckService } from '../../src/core/MomentumWaitCheckService.js';
+import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 import type { OrderService } from '../../src/orders/OrderService.js';
 
 const AUTH = 'test-orders-routes';
@@ -51,7 +53,7 @@ afterEach(async () => {
   SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/integration/orders-routes.test.ts' });
 });
 
-async function boot(opts: { enabled?: boolean; timeZone?: string } = {}) {
+async function boot(opts: { enabled?: boolean; timeZone?: string; context?: Record<string, unknown> } = {}) {
   const tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
   const messageRouter = {
     forceLocalSender: (from: unknown) => from,
@@ -78,6 +80,7 @@ async function boot(opts: { enabled?: boolean; timeZone?: string } = {}) {
     messageRouter: messageRouter as any,
     telegram: null,
     startTime: new Date(),
+    ...opts.context,
   } as unknown as RouteContext;
   const app = express();
   app.use(express.json());
@@ -471,6 +474,34 @@ describe('order routes', () => {
     expect(status.body.enabled).toBe(true);
   });
 
+  it('notes the closer by its session id and tells the giver of a delivery nobody registered a wait for', async () => {
+    const rows: MomentumUnionEntry[] = [], told: Array<{ session: string; line: string }> = [];
+    const waits = new MomentumWaitCheckService({
+      enabled: () => true, holdsLease: () => true, isOwnerPaused: () => false, deterministicReaders: {},
+      readUnion: () => ({ complete: true, entries: [...rows] }), readTelegramThread: () => null, smallModel: null, spend: null,
+    });
+    const { app, ctx } = await boot({ enabled: true, context: { projectMomentumWaitCheck: waits, replicatedRecordEmitter: { emit: (_store: string, _key: string, build: (hlc: unknown, origin: string) => MomentumUnionEntry['data'] | null) => {
+      const data = build({ physical: Date.now(), logical: rows.length, node: 'a' }, 'a');
+      if (data) rows.push({ data, origin: 'a' });
+      return { outcome: data ? 'emitted' : 'refused' };
+    } } } });
+    Object.assign(ctx, { chiefOfStaffLoop: { isOwnerPaused: () => false } });
+    Object.assign(ctx.sessionManager, { checkSessionWorkState: async () => 'idle' });
+    Object.assign(ctx.messageRouter!, { sendWaitResult: async (to: { session: string }, _id: string, line: string) => { told.push({ session: to.session, line }); return true; } });
+    const give = async (retryId: string) => (await request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')
+      .send({ assignee: 'telegram:202', softDeadlineAt: later(4), expectedResult: 'x', kind: 'routine', retryId })).body.orderId as string;
+    await give('w0');
+    await waits.tick();
+    const id = await give('w1');
+    const done = await request(app).post(`/orders/${id}/deliver`).set(auth).set('X-Instar-Session-Id', 'sid-b').send({ evidence: 'made-up proof' });
+    expect(done.body.history.at(-1).actor).toEqual({ session: 'echo-assignee', conversationKey: 'telegram:202', verified: false });
+    await waits.tick();
+    await waits.tick();
+    expect(told).toEqual([{ session: 'echo-issuer', line: `The order ${id} ("x") is delivered.` }]);
+    const stranger = await request(app).post(`/orders/${await give('w2')}/deliver`).set(auth).set('X-Instar-Session-Id', 'sid-none').send({ evidence: 'made-up proof' });
+    expect(stranger.body.history.at(-1).actor).toEqual({ verified: false });
+  });
+
   it('the digest route shows what a conversation owes, by conversation or by session id', async () => {
     const { app } = await boot({ enabled: true });
     const { body } = await request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')
@@ -481,6 +512,7 @@ describe('order routes', () => {
     expect(d.body.owed[0].orderId).toBe(body.orderId);
     expect(d.body.present).toBe(true);
     expect(d.body.block).toContain('<orders-for-this-conversation');
+    expect(d.body.block).toContain('X-Instar-Session-Id: $INSTAR_SESSION_ID');
     const s = await request(app).get('/follow-through/summary').set(auth);
     expect(s.body.open).toBe(1);
     expect(s.body.overdue).toBe(0);

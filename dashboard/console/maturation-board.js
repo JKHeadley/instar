@@ -12,7 +12,7 @@ import { coveragePanel } from './measurement-coverage.js';
 import { qualityHistoryView, QUALITY_HREF } from './quality-history.js';
 import {
   GROUPS, groupOf, groupCounts, headline, subline, parseState, stateQuery, openGroups,
-  filterRows, orderInGroup, sortRows, SORTS, squares, humanName, humanArea, ownerChip, statusLine, timeline, fmtDate, metricText, ladderOf, card, isNobody,
+  filterRows, orderInGroup, sortRows, SORTS, squares, humanName, humanArea, ownerChip, statusLine, timeline, fmtDate, metricText, ladderOf, card, isNobody, timingMark,
 } from './maturation-board-model.js';
 
 const POOL_TIMEOUT_MS = 12_000;
@@ -143,10 +143,12 @@ function draw(main, board, nav, pace = null) {
 
 function row(f, isOpen, toggle) {
   const chip = ownerChip(f);
+  const timing = timingMark(f);
   const area = humanArea(f);
   const head = el('button', { type: 'button', class: 'mb-row', 'aria-expanded': isOpen ? 'true' : 'false', onclick: toggle },
     el('span', { class: 'mb-row-main' },
       el('span', { class: 'mb-name', text: humanName(f) }),
+      timing ? el('span', { class: 'mb-timing', 'data-tone': timing.endsWith('late') ? 'warn' : 'ok', text: timing }) : null,
       area ? el('span', { class: 'mb-area', text: area }) : null,
       statusLine(f) ? el('span', { class: 'mb-line', text: statusLine(f) }) : null),
     chip ? el('span', { class: 'mb-chip', 'data-tone': chip.tone, text: chip.text }) : null);

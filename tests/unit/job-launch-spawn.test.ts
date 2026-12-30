@@ -86,6 +86,7 @@ vi.mock('../../src/core/frameworkSessionLaunch.js', async (importOriginal) => {
 
 import * as capabilities from '../../src/core/codexCapabilities.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
+import { PROJECT_TRUST_SEEDERS } from '../../src/providers/adapters/engineSessionHooks.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
 
@@ -257,6 +258,66 @@ describe('T3 launch record comes from the spawned argv/env', () => {
         } finally { manager.stopMonitoring(); }
       });
     }
+
+    describe('a codex helper records the agent folder as trusted in the login it runs on', () => {
+      async function helper(o: { config?: string; homeIsAFile?: boolean; otherCwd?: boolean; starts?: number } = {}) {
+        const { manager } = makeManager({ extra: { framework: 'codex-cli', enabledFrameworks: ['codex-cli'] } as never });
+        const own = roots[roots.length - 1];
+        const configHome = path.join(own, 'codex-login');
+        const file = path.join(configHome, 'config.toml');
+        if (o.homeIsAFile) fs.writeFileSync(configHome, '');
+        if (o.config !== undefined) { fs.mkdirSync(configHome); fs.writeFileSync(file, o.config.replace('OWN', own)); }
+        const cwd = path.join(own, '.worktrees', 'elsewhere');
+        fs.mkdirSync(cwd, { recursive: true });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          for (let i = 0; i < (o.starts ?? 1); i++) {
+            await spawn(manager, { name: `helper-${i}`, framework: 'codex-cli', accountPin: { accountId: 'fixture', configHome }, ...(o.otherCwd ? { cwd } : {}) });
+          }
+          const warned = warn.mock.calls.filter((c) => String(c[0]).includes('could not record folder trust')).length;
+          return { own, started: newSessionArgvs.length, warned, env: envFlags(lastNewSession()), configHome, toml: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null };
+        } finally { warn.mockRestore(); manager.stopMonitoring(); }
+      }
+
+      it('an empty login home gets the entry, once for two starts', async () => {
+        const r = await helper({ starts: 2 });
+        expect(r.env.CODEX_HOME).toBe(r.configHome);
+        expect(r.toml).toBe(`\n[projects."${r.own}"]\ntrust_level = "trusted"\n`);
+      });
+
+      it.each([true, false])('no login is pinned (launcher names a home: %s): the helper is told the very home that was trusted', async (named) => {
+        const { manager } = makeManager({ extra: { framework: 'codex-cli', enabledFrameworks: ['codex-cli'] } as never });
+        const own = roots[roots.length - 1];
+        const home = path.join(own, named ? 'launcher-home' : '.codex');
+        vi.stubEnv('HOME', own);
+        vi.stubEnv('CODEX_HOME', named ? home : undefined);
+        // Under vitest the default home is skipped; here it is a throwaway one, so the real step may use it.
+        const real = PROJECT_TRUST_SEEDERS['codex-cli']!;
+        PROJECT_TRUST_SEEDERS['codex-cli'] = (env, dir) => real(env, dir, { allowDefaultHome: true });
+        try {
+          await spawn(manager, { name: 'helper-unpinned', framework: 'codex-cli' });
+          expect(envFlags(lastNewSession()).CODEX_HOME).toBe(home);
+          expect(fs.readFileSync(path.join(home, 'config.toml'), 'utf8')).toBe(`\n[projects."${own}"]\ntrust_level = "trusted"\n`);
+        } finally { PROJECT_TRUST_SEEDERS['codex-cli'] = real; vi.unstubAllEnvs(); manager.stopMonitoring(); }
+      });
+
+      it('an entry that says "untrusted" stays exactly as it is', async () => {
+        const r = await helper({ config: '[projects."OWN"]\ntrust_level = "untrusted"\n' });
+        expect(r.toml).toBe(`[projects."${r.own}"]\ntrust_level = "untrusted"\n`);
+      });
+
+      it('a folder the caller names is not recorded', async () => {
+        const r = await helper({ otherCwd: true });
+        expect(r.started).toBe(1);
+        expect(r.toml).toBeNull();
+      });
+
+      it('a login home that cannot be written: both helpers start, one line says so', async () => {
+        const r = await helper({ homeIsAFile: true, starts: 2 });
+        expect(r.started).toBe(2);
+        expect(r.warned).toBe(1);
+      });
+    });
 
     it('field absent: launch present with empty applied/dropped, and no effort flag or env', async () => {
       const { manager, claude } = makeManager();

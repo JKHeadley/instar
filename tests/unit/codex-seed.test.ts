@@ -424,6 +424,16 @@ describe('the Codex adapter verification suite', () => {
     expect(result.errors[0]).toMatch(/^refused: /);
   });
 
+  it('trusts the throwaway folder in the spelling Codex takes: a table, with the real path', () => {
+    const env = { ...process.env }; for (const k of ['INSTAR_TELEGRAM_TOPIC', 'INSTAR_SLACK_CHANNEL', 'INSTAR_TOPIC_ID', 'INSTAR_SESSION_ID', 'INSTAR_TMUX_SESSION']) delete env[k];
+    const real = path.join(dir, 'w4-real'); fs.mkdirSync(real);
+    const workDir = path.join(dir, 'w4'); fs.symlinkSync(real, workDir);
+    const starts: string[][] = [];
+    runCodexAdapterSuite({ workDir, machine: 'm', codexHome: path.join(dir, 'codex-home'), env, run: (args) => { if (args[0] === 'exec') starts.push(args); return { status: 0, stdout: args[0] === '--version' ? 'codex-cli 0.180.0' : '', stderr: '' }; } });
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toContain(`projects={"${fs.realpathSync(workDir)}"={trust_level="trusted"}}`);
+  });
+
   it('an unreadable engine version is inconclusive', () => {
     const env = { ...process.env }; for (const k of ['INSTAR_TELEGRAM_TOPIC', 'INSTAR_SLACK_CHANNEL', 'INSTAR_TOPIC_ID', 'INSTAR_SESSION_ID', 'INSTAR_TMUX_SESSION']) delete env[k];
     const { result } = runCodexAdapterSuite({ workDir: path.join(dir, 'w3'), machine: 'm', codexHome: path.join(dir, 'codex-home'), env, run: () => ({ status: 127, stdout: '', stderr: 'not found' }) });

@@ -284,6 +284,42 @@ describe('GET /maturation/board', () => {
     expect(new Set(a.owners.map((o: { machine: string }) => o.machine))).toEqual(new Set(['Self', 'Peer']));
   });
 
+  it('pool: preserves confirmed and reopened stages from the newest remote review', async () => {
+    const peerFx = makeFixture();
+    const rows = [
+      { verdict: 'stalled', expectedBy: daysAgo(4) },
+      { verdict: 'ready', stageCompletedOn: daysAgo(5) },
+      { verdict: 'regressed', expectedBy: today() },
+      { verdict: 'ready', stageCompletedOn: daysAgo(2), evidence: '  ' },
+      { verdict: 'live', stageCompletedOn: daysAgo(1), evidenceReadToday: false },
+      { stage: 'dry-run', verdict: 'on-track', expectedBy: today() },
+    ];
+    rows.forEach((r, i) => {
+      const day = daysAgo(5 - i);
+      fs.writeFileSync(path.join(peerFx.reviewsDir, day + '.json'), review(day, [
+        { id: 'feat.a', commitments: [], evidenceReadToday: true, evidence: 'Review log', stage: 'dark', ...r },
+      ]));
+    });
+    const app = appFor(ctxFor(peerFx, { meshSelfId: 'm_peer' }));
+    const server = http.createServer(app);
+    servers.push(server);
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+    const port = (server.address() as { port: number }).port;
+    const local = await request(app).get('/maturation/board?scope=local').expect(200);
+    const pool = await request(appFor(ctxFor(fx, { resolvePeerUrls: () => [
+      { machineId: 'm_peer', url: `http://127.0.0.1:${port}`, kind: 'lan' },
+    ] }))).get('/maturation/board?scope=pool').expect(200);
+    rm(peerFx.root);
+    expect(pool.body.reviewMachine).toBe('Peer');
+    const stages = pool.body.features.find((f: { id: string }) => f.id === 'feat.a').stageDates;
+    expect(stages).toEqual(local.body.features.find((f: { id: string }) => f.id === 'feat.a').stageDates);
+    expect(stages).toEqual([
+      { stage: 'dark', first: daysAgo(4), completed: daysAgo(5), confirmed: daysAgo(4) },
+      { stage: 'dark', first: today(), completed: null, confirmed: null },
+      { stage: 'dry-run', first: today(), completed: null, confirmed: null },
+    ]);
+  });
+
   it('pool: the first planned date comes along from the machine that holds the reviews', async () => {
     const peerFx = makeFixture();
     const due = ['2026-01-05', '2026-01-12', '2026-01-12', '2026-01-20'];
@@ -308,6 +344,7 @@ describe('GET /maturation/board', () => {
     const before = await read();
     rm(peerFx.root);
     expect(now.reviewMachine).toBe('Peer');
+    expect(now.features.find((f: { id: string }) => f.id === 'feat.a').stageDates).toEqual([{ stage: 'dark', first: '2026-01-05', completed: null, confirmed: null }]);
     expect(now.features.find((f: { id: string }) => f.id === 'feat.a').schedule).toEqual({ first: '2026-01-05', moved: 2 });
     expect(before.features.find((f: { id: string }) => f.id === 'feat.a').schedule).toEqual({ first: '2026-01-20', moved: 0 });
   });

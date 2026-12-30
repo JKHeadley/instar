@@ -317,6 +317,44 @@ export function metricText(m) {
   return `${ROLE_WORDS[m.role] || m.role}: ${now} (target ${target}${short})`;
 }
 
+function stageDay(day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day))) return '';
+  const d = new Date(day);
+  if (d.toISOString().slice(0, 10) !== day) return '';
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+function comparison(dates) {
+  if (!dates.first || !dates.completed || !stageDay(dates.first) || !stageDay(dates.completed)) return '';
+  const days = (Date.parse(dates.completed) - Date.parse(dates.first)) / 86400000;
+  if (!days) return 'On time';
+  const n = Math.abs(days);
+  return `${n} ${n === 1 ? 'day' : 'days'} ${days > 0 ? 'late' : 'early'}`;
+}
+
+// Only an explicitly recorded result can earn an on-time or late mark.
+export function timingMark(f) {
+  const latest = f.stageDates?.at(-1);
+  return latest ? comparison(latest) : '';
+}
+
+function stageRows(f) {
+  const names = { dark: 'Switched off', 'dry-run': 'Practice', 'dev-live': 'Development', fleet: 'All agents' };
+  return [...(f.stageDates || [])].reverse().filter(d => d.first || d.completed || d.confirmed).map(d => {
+    const planned = stageDay(d.first);
+    const actual = stageDay(d.completed);
+    const confirmed = stageDay(d.confirmed);
+    const delta = comparison(d);
+    const result = actual ? `Completed ${actual}${delta ? ' · ' + delta : ''}`
+      : confirmed ? `Completion date unknown. A review confirmed the result on ${confirmed}.`
+        : 'No completion recorded.';
+    return {
+      label: Object.hasOwn(names, d.stage) ? names[d.stage] : d.stage ? words(d.stage) : 'Stage dates',
+      text: `${planned ? 'First planned for ' + planned : 'First plan unknown'}. ${result}`,
+    };
+  });
+}
+
 /** The short card under a tapped row. Rows with nothing to say are left out. */
 export function card(f) {
   const r = f.review || {};
@@ -332,6 +370,8 @@ export function card(f) {
     { label: 'Plan', text: r.plan || r.nextStep || '' },
     // warning-path: askLink
     { label: 'Due', text: due, tone: d && d.overdueDays != null ? 'bad' : '' },
-    { label: 'First planned', text: f.schedule && f.schedule.moved ? `${fmtDate(f.schedule.first)}, moved later ${f.schedule.moved === 1 ? 'once' : `${f.schedule.moved} times`} since` : '' },
+    ...stageRows(f),
+    { label: 'First planned', text: !f.stageDates && f.schedule && f.schedule.moved ? `${fmtDate(f.schedule.first)}, moved later ${f.schedule.moved === 1 ? 'once' : `${f.schedule.moved} times`} since` : '' },
+    { label: 'Changes', text: f.stageDates && f.schedule?.moved ? `The date moved later ${f.schedule.moved === 1 ? 'once' : f.schedule.moved + ' times'}.` : '' },
   ].filter((x) => x.text);
 }

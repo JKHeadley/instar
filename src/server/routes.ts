@@ -45580,12 +45580,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } : undefined;
     const readPeers = peerReaderDeps ? buildPeerOrderReader(peerReaderDeps) : undefined;
     const readPeerLedgers = peerReaderDeps ? buildPeerLedgerReader(peerReaderDeps) : undefined;
+    // One pass may have letters for many conversations: they share one listing instead of asking every machine again.
+    let heard: { at: number; listing: Promise<unknown> } | null = null;
+    const recentListing = (): Promise<unknown> => {
+      if (!heard || Date.now() - heard.at > 10_000) heard = { at: Date.now(), listing: poolListing() };
+      return heard.listing;
+    };
     if (ctx.messageRouter && ctx.replicatedRecordEmitter) ctx.projectMomentumWaitCheck?.connectSessionWaits({
       order: async id => ftCfg<boolean>('enabled', true) ? ctx.orderRuntime?.service.read(id) ?? null : null,
       commitment: id => ctx.commitmentTracker?.get(id),
+      orders: async () => ftCfg<boolean>('enabled', true) ? ctx.orderRuntime?.service.list() ?? null : null,
+      openCommitments: () => ctx.commitmentTracker?.getActive().filter((c) => !c.order) ?? [],
+      looksDir: ctx.config.stateDir,
       emit: (store, key, build) => (ctx.replicatedRecordEmitter!.emit(store, key, build) as { outcome: string }).outcome === 'emitted',
       tell: async (key, id, line, current) => {
-        const to = locateFromPoolListing(await poolListing(), key);
+        const to = locateFromPoolListing(await recentListing(), key);
         if (to.state !== 'live' || to.session === '*' || to.session === 'best') return false;
         if (to.machineId === 'local' && (await ctx.sessionManager.checkSessionWorkState(to.session) !== 'idle' || conversationOfTmux(to.session) !== key)) return false;
         if (!current() || !ctx.chiefOfStaffLoop || ctx.chiefOfStaffLoop.isOwnerPaused(key)) return false;
@@ -45767,6 +45776,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           const key = s ? conversationOfTmux(s.tmuxSession) : null;
           if (s && key) return { session: s.tmuxSession, conversationKey: key, verified: true };
         }
+        // Neither header proves who called: every session holds the same key. They only say which conversation to note.
+        const byId = ctx.sessionManager.getSessionById(String(req.get('X-Instar-Session-Id') ?? '').slice(0, 80)); // bounded-input-reviewed: an id matched against running sessions, never sent to a model
+        const ownKey = byId ? conversationOfTmux(byId.tmuxSession) : null;
+        if (byId && ownKey) return { session: byId.tmuxSession, conversationKey: ownKey, verified: false };
         const named = String(req.get('X-Instar-Session') ?? '').trim().slice(0, 120); // bounded-input-reviewed: a session name matched against running sessions, never sent to a model
         if (named) {
           const key = conversationOfTmux(named);

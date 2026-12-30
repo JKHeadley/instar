@@ -70,6 +70,10 @@ export interface ReviewRow {
   commitments: string[];
   expectedBy: string | null;
   shippedAt: string | null;
+  /** A dated result for this review stage, independent of initial shipment. */
+  stageCompletedOn?: string;
+  /** Older peer observations omit the evidence text. */
+  peerEvidencePresent?: boolean;
 }
 
 export interface PlainMeasure {
@@ -212,6 +216,8 @@ export function parseReviewJson(fileName: string, text: string, now: number): Re
       commitments: [...new Set(commitments as string[])],
       expectedBy: isoOrNull(f.expectedBy),
       shippedAt: isoOrNull(f.shippedAt),
+      ...(typeof f.stageCompletedOn === 'string' && DATE_RE.test(f.stageCompletedOn)
+        ? { stageCompletedOn: f.stageCompletedOn } : {}),
     });
   }
   return { ok: true, review: { date: d.date, format: 'json', fileName, rows, duplicatesDropped, unparsedRows: 0 } };
@@ -397,6 +403,8 @@ export interface BoardFeature {
   unchangedReviews: number;
   /** The first date planned for the feature's present step, and how often a review moved it later. Null: no date yet. */
   schedule: { first: string; moved: number } | null;
+  /** Contiguous stages in the retained reviews, oldest first. Confirmation is an observation only. */
+  stageDates: Array<{ stage: string | null; first: string | null; completed: string | null; confirmed: string | null }>;
   shippedAt: { date: string; source: 'review' } | null;
   transitions: Array<{ at: string; from: string | null; to: string; source: 'dark-flag'; machine: string }>;
   owners: Array<{ machine: string; source: OwnerSource; ownerId: string; facts: OwnerEntry['facts']; at: string | null }>;
@@ -535,6 +543,8 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
     // History over freshly-read and carried rows.
     const history: BoardFeature['history'] = [];
     let schedule: BoardFeature['schedule'] = null;
+    const stageDates: BoardFeature['stageDates'] = [];
+    let stageStart = '';
     let planned = '';
     let step: string | null = null;
     for (const rev of series) {
@@ -543,7 +553,27 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
       history.push({ date: rev.date, verdict: r.verdict, carried: r.evidenceReadToday === false });
       // A feature that reached another step has a new plan. A repeated or an earlier date is not a delay.
       if (r.stage && step && r.stage !== step) schedule = null;
+      const witnessed = r.evidenceReadToday === true && (r.peerEvidencePresent === true || !!r.evidence?.trim());
+      const reopened = stageDates.at(-1)?.confirmed && witnessed
+        && (r.verdict === 'regressed' || r.verdict === 'on-track' || r.verdict === 'stalled');
+      if (reopened) schedule = null;
+      if (!stageDates.length || reopened || (r.stage && step && r.stage !== step)) {
+        stageStart = rev.date;
+        stageDates.push({ stage: r.stage, first: null, completed: null, confirmed: null });
+      }
+      const dates = stageDates[stageDates.length - 1];
       step = r.stage ?? step;
+      dates.stage = step;
+      if (!dates.confirmed) dates.first ??= r.expectedBy?.slice(0, 10) ?? null;
+      if (witnessed && (r.verdict === 'ready' || r.verdict === 'live')) {
+        dates.confirmed ??= rev.date;
+        const actual = r.stageCompletedOn;
+        // An older step's date must not leak into a later visit to the same stage.
+        if (actual && DATE_RE.test(actual) && actual <= dates.confirmed && (stageDates.length === 1 || actual >= stageStart)
+          && Number.isFinite(Date.parse(actual)) && new Date(actual).toISOString().slice(0, 10) === actual) {
+          dates.completed ??= actual;
+        }
+      }
       const due = r.expectedBy?.slice(0, 10);
       if (!due) continue;
       if (!schedule) schedule = { first: due, moved: 0 };
@@ -668,6 +698,7 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
       history,
       unchangedReviews,
       schedule,
+      stageDates,
       shippedAt: row?.shippedAt ? { date: row.shippedAt, source: 'review' } : null,
       transitions,
       owners,

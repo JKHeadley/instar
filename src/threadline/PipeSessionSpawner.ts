@@ -24,6 +24,7 @@ import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import type { IntelligenceProvider } from '../core/types.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
 import { buildHeadlessLaunch } from '../core/frameworkSessionLaunch.js';
+import { recordOwnFolderTrust } from '../providers/adapters/engineSessionHooks.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { boundedHead, boundedTail } from '../core/boundedInput.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
@@ -452,6 +453,8 @@ export class PipeSessionSpawner {
       codexAllowMcpTools: true,
       ...(this.config.codexThreadlineMcp ? { codexThreadlineMcp: this.config.codexThreadlineMcp } : {}),
     });
+    // The tmux client below starts the worker in this process's folder.
+    recordOwnFolderTrust(this.config.framework, launchSpec.envOverrides, process.cwd(), path.dirname(path.resolve(this.config.stateDir)));
     const quotedArgv = launchSpec.argv.map(a => {
       if (a === PROMPT_PLACEHOLDER) {
         // Inline file contents as a single shell-quoted positional.

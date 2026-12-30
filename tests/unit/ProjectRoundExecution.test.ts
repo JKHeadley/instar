@@ -241,6 +241,21 @@ describe('ProjectRoundExecution.runRound', () => {
     }
   });
 
+  it('records folder trust for a Codex round in the agent folder, never for another work folder', async () => {
+    const manager = new SessionManager({
+      tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
+      maxSessions: 1, protectedSessions: [], completionPatterns: [],
+    } as unknown as SessionManagerConfig, new StateManager(stateDir));
+    const configHome = path.join(stateDir, 'codex-login');
+    manager.setCodexSpawnAccountResolver(() => ({ accountId: 'fixture', configHome, validUntil: Date.now() + 60_000 }));
+    const profile = { framework: 'codex-cli' as const, model: 'gpt-6.2-sol', binaryPath: '/usr/bin/false' };
+    const file = path.join(configHome, 'config.toml');
+    await manager.prepareProjectRoundLaunch(profile, path.join(stateDir, 'other-folder'));
+    expect(fs.existsSync(file)).toBe(false);
+    await manager.prepareProjectRoundLaunch(profile, targetRepo);
+    expect(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null).toBe(`\n[projects."${targetRepo}"]\ntrust_level = "trusted"\n`);
+  });
+
   it('keeps local Codex rounds outside subscription placement', async () => {
     const manager = new SessionManager({
       tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,

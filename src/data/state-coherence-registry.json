@@ -3926,6 +3926,24 @@
         "access": "whole-sync",
         "note": "One hash, one number, two times yes or no and one name; rewritten whole."
       }
+    },
+    {
+      "category": "wait-looks",
+      "description": "When the leading machine looked at each wait a conversation has not registered itself (DerivedWaits): hashed ids, first and last look, number of looks, longest gap, outcome and the receipt of the letter. It holds no text, title or conversation. Its reader is whoever checks the rhythm of the looks; no decision and no letter rests on it. Machine-local by design: only the leading machine looks, and after a change of lead the new one begins its own record and marks the gap as unknown.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/machine-local/wait-looks.json",
+        "logs/wait-looks.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "bounded-size",
+        "access": "whole-sync",
+        "note": "The state file keeps open waits and the endings of 48 hours and is rewritten whole. The log is cut at 2 MB and keeps four older parts."
+      }
     }
 ]
 }

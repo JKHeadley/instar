@@ -55,7 +55,7 @@ function openNode(event) {
 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
-async function read(path, signal, body) {
+async function read(path, signal, body, sameReader) {
   const pin = operatorSession(), proof = cardProofHeaders();
   if (!proof || (body !== undefined && !pin)) return { ok: false, status: 403, needsUnlock: true };
   const deadline = new AbortController();
@@ -71,6 +71,9 @@ async function read(path, signal, body) {
       cache: 'no-store', signal: deadline.signal,
     });
     const data = await r.json().catch(() => ({}));
+    if (sameReader && !sameReader()) return { ok: false, aborted: true, status: 0 };
+    // A projects-only refusal says nothing about access to the conversation graph.
+    if (path === '/work/projects' && r.status === 403) return { ok: false, status: 403 };
     if (r.status === 401 || r.status === 403) {
       // The phone's sign-in is dropped only when it ran out: a 403 on it means that this one part needs the PIN.
       if (pin) forgetOperatorSession(); else if (r.status === 401) forgetCardProof();
@@ -117,10 +120,68 @@ function failure(main, result, retry) {
       : el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Try again', onclick: retry })));
 }
 
-function itemRow(item, state) {
-  return el('a', { class: 'row conversation-row', href: href({ ...state, ref: item.key }), onclick: openNode },
-    el('span', { class: 'row-main' }, el('span', { class: 'row-title', text: item.title })),
-    el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }));
+// Scope the one projects answer to this authorized render, including later pages.
+// The effort heading already reads it. Lists never wait for it to draw links.
+function conversationRows(state, signal, current) {
+  let request, index, clock, day;
+  const proof = cardProofHeaders(), token = bearer();
+  const headers = Object.entries(proof || {});
+  const sameReader = () => current() && token === bearer() && proof
+    && headers.every(([key, value]) => cardProofHeaders()?.[key] === value);
+  const readProjects = () => request ??= read('/work/projects', signal, undefined, sameReader);
+  function projects() {
+    return index ??= readProjects().then(result => {
+      const data = result.ok && result.data;
+      const rows = new Map();
+      if (data?.viewer?.role !== 'owner' || !Array.isArray(data.projects)) return rows;
+      for (const project of data.projects) {
+        const key = project?.conversationKey;
+        if (typeof key !== 'string' || !key) continue;
+        // Like Chats, a bare app id and its app: form refer to the same conversation.
+        rows.set(key.includes(':') ? key : 'app:' + key, project);
+      }
+      return rows;
+    });
+  }
+
+  function itemRow(item, proposed = false) {
+    const key = sourceKeyFor(item.frontDoor || item.ref);
+    const at = typeof item.sourceFreshness === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(item.sourceFreshness)
+      ? Date.parse(item.sourceFreshness) : NaN;
+    let activity = null;
+    if (Number.isFinite(at)) {
+      const date = new Date(at);
+      const format = date.toDateString() === new Date().toDateString()
+        ? (clock ??= new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }))
+        : (day ??= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }));
+      const title = 'Last activity ' + date.toLocaleString();
+      activity = el('time', { class: 'row-end', datetime: item.sourceFreshness, title, 'aria-label': title, text: format.format(date) });
+    }
+    // Reserve the second line before the answer arrives. Proposed shares it.
+    const label = proposed ? 'Proposed' : '';
+    const detail = key || proposed ? el('span', { class: 'row-sub', style: 'min-height:1.4em', text: label }) : null;
+    const row = el('a', { class: 'row conversation-row', href: href({ ...state, ref: item.key }), onclick: openNode,
+      style: 'align-items:center;grid-template-columns:minmax(0,1fr) ' + (activity ? 'auto auto' : 'auto') },
+      el('span', { class: 'row-main' },
+        el('span', { class: 'row-title', style: detail ? 'display:block;white-space:nowrap;text-overflow:ellipsis' : null, text: item.title }), detail),
+      activity, el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }));
+    if (key) void projects().then(rows => {
+      if (!sameReader()) return;
+      const project = rows.get(key);
+      if (!project) return;
+      const known = typeof project.state === 'string' && project.state.trim() !== '' && project.state !== 'unknown';
+      const waiting = project.chatNeedsOwner === true || project.state === 'waiting-on-you';
+      if (!known && !waiting) return;
+      const words = known && typeof project.stateWords === 'string' ? project.stateWords.trim() : '';
+      const name = typeof project.title === 'string' ? project.title.trim() : '';
+      if (!waiting && words.startsWith('Waiting on you')) return;
+      const prompt = waiting && !words.startsWith('Waiting on you') ? 'Waiting on you' : '';
+      detail.textContent = [prompt, words, label, name !== item.title ? name : ''].filter(Boolean).join(' · ');
+      detail.title = detail.textContent;
+    });
+    return row;
+  }
+  return { itemRow, readProjects };
 }
 
 function messageRow(message, node) {
@@ -192,6 +253,7 @@ export async function renderConversations(main, ctx) {
   const current = () => !controller.signal.aborted && main.isConnected && location.hash === key;
   const retry = () => renderConversations(main, ctx);
   if (!cardProofHeaders()) { unlock(main, retry); return; }
+  const { itemRow, readProjects } = conversationRows(state, controller.signal, current);
   const byPin = !!operatorSession();
   // A local sign-in expiry must clear private DOM even while a sheet holds
   // the ordinary page refresh. Tie this observer to the current render only.
@@ -235,7 +297,7 @@ export async function renderConversations(main, ctx) {
     // Unreadable projects leave the label unsaid rather than calling a project a group.
     let project = false;
     if (node.kind === 'effort') {
-      const pr = await read('/work/projects', controller.signal);
+      const pr = await readProjects();
       if (!current()) return;
       project = projectForEffort(node, model.children, pr.ok ? trackedProjects(pr.data) : null);
     }
@@ -289,7 +351,7 @@ export async function renderConversations(main, ctx) {
         if (page.nextCursor === cursor) break;
         cursor = page.nextCursor; childPagesLoaded++;
       }
-      const rows = el('div', { class: 'rows' }, children.map((item) => itemRow(item, state)));
+      const rows = el('div', { class: 'rows' }, children.map((item) => itemRow(item)));
       const status = el('p', { class: 'need-sub', role: 'status' });
       const section = el('section', { class: 'list-section' },
         el('h2', { class: 'eyebrow section-label', text: 'Conversations' }), rows, status);
@@ -309,7 +371,7 @@ export async function renderConversations(main, ctx) {
           const page = next.ok ? nodeModel(next.data) : { ok: false };
           if (!page.ok) { status.textContent = 'More conversations could not be loaded.'; more.disabled = false; return; }
           cursors.add(cursor);
-          for (const item of page.children) if (!seen.has(item.key)) { seen.add(item.key); rows.append(itemRow(item, state)); }
+          for (const item of page.children) if (!seen.has(item.key)) { seen.add(item.key); rows.append(itemRow(item)); }
           cursor = page.nextCursor; childPagesLoaded++;
           visits.set(key, { ...(visits.get(key) || {}), childPagesLoaded });
           more.hidden = !cursor; more.disabled = false;
@@ -324,11 +386,7 @@ export async function renderConversations(main, ctx) {
       body.append(el('section', { class: 'list-section' },
         el('h2', { class: 'eyebrow section-label', text: 'Cards for this project' }),
         el('p', { class: 'need-sub', text: 'Proposed from each card. Move one here to make it part of the project for good.' }),
-        el('div', { class: 'rows' }, model.proposed.map((item) => {
-          const row = itemRow(item, state);
-          row.querySelector('.row-main')?.append(el('span', { class: 'row-sub', text: 'Proposed' }));
-          return row;
-        }))));
+        el('div', { class: 'rows' }, model.proposed.map((item) => itemRow(item, true)))));
     }
     const details = el('details', { class: 'conversation-details' }, el('summary', { text: 'More' }));
     // "Move" in a chat names the chat by its key: the way to move it stands open.
@@ -430,9 +488,9 @@ export async function renderConversations(main, ctx) {
     pagesLoaded++;
   }
   // Overview: the Chief of Staff conversation is the top row and every root effort sits under it.
-  const rootRow = state.view === 'overview' && model.root ? itemRow(model.root, state) : null;
+  const rootRow = state.view === 'overview' && model.root ? itemRow(model.root) : null;
   if (rootRow) rootRow.classList.add('conversation-root-row');
-  const rows = el('div', { class: rootRow ? 'rows conversation-rows conversation-under-root' : 'rows conversation-rows' }, loaded.map((item) => itemRow(item, state)));
+  const rows = el('div', { class: rootRow ? 'rows conversation-rows conversation-under-root' : 'rows conversation-rows' }, loaded.map((item) => itemRow(item)));
   const status = el('p', { class: 'need-sub', role: 'status' });
   const syncLine=el('p',{class:'need-sub conversation-sync',role:'status',text:model.sync});
   const body = el('div', { class: 'conversations-page' },
@@ -468,7 +526,7 @@ export async function renderConversations(main, ctx) {
       const page = next.ok ? listModel(next.data, 'all') : { ok: false };
       if (!page.ok) { status.textContent = 'More conversations could not be loaded.'; more.disabled = false; return; }
       cursors.add(cursor);
-      for (const item of page.items) if (!seen.has(item.key)) { seen.add(item.key); rows.append(itemRow(item, state)); }
+      for (const item of page.items) if (!seen.has(item.key)) { seen.add(item.key); rows.append(itemRow(item)); }
       cursor = page.nextCursor;
       pagesLoaded++;
       visits.set(key, { ...(visits.get(key) || {}), pagesLoaded });
