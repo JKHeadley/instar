@@ -1,7 +1,7 @@
 /**
  * Project Momentum daily priority suggestions (docs/specs/project-momentum-registry-additions.md §2, §2a), the
- * service. On the lease holder, once a day after the day's purpose review is written (or at the fallback hour when
- * this agent has no review), it asks the judge lane for priority changes across bound projects. It keeps only
+ * service. On the lease holder, once a day after the day's purpose review is written (or at the fallback hour
+ * if allowed for agents without a review), it asks the judge lane for priority changes across bound projects. It keeps only
  * suggestions that change something and aren't a repeat of a refusal without newer evidence, writes one
  * `priority-suggestion` record each, and opens ONE owner card for the assessment (none on a day with nothing). It
  * then reads the owner's answer on that card into `priority-suggestion-verdict` records. A yes never sets a
@@ -42,6 +42,8 @@ export interface SuggestionDeps {
   ask: (prompt: string) => Promise<{ kind: 'answer'; text: string } | { kind: 'refused'; why: string }>;
   /** True when a purpose review is configured for this agent (the fallback hour applies only without one). */
   reviewConfigured: () => boolean;
+  /** Delays and open waits alone cannot justify priority changes. Without explicit opt-in, require a review. */
+  lookWithoutReview?: () => boolean;
   /** The Work Board: open one owner card with one question; read a card's state back. */
   openCard: (input: { cardId: string; title: string; need: string; question: string; recommendation: string; whyYou: string }) => { ok: boolean; error?: string };
   readCard: (cardId: string) => { answers: string[]; approved: boolean; closed: boolean; openQuestion: boolean } | null;
@@ -118,7 +120,7 @@ export class MomentumPrioritySuggestionService {
     const y = new Date(Date.parse(`${date}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
     if (review && usedFolders.has(review.folder)) return false;
     if (review && (review.folder === `alignment-${date.replace(/-/g, '')}` || review.folder === `alignment-${y.replace(/-/g, '')}`)) return this.now() - review.reviewedAt >= REVIEW_QUIET_MS; // written, and quiet
-    return !this.d.reviewConfigured() && this.d.localHour() >= SUGGESTION_FALLBACK_HOUR;
+    return this.d.lookWithoutReview?.() === true && !this.d.reviewConfigured() && this.d.localHour() >= SUGGESTION_FALLBACK_HOUR;
   }
 
   private reviewFolder: string | null = null;

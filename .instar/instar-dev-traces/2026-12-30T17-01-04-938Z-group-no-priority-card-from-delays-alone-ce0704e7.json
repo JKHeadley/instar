@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-no-priority-card-from-delays-alone",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T17:01:04.938Z",
+  "artifactPath": "upgrades/side-effects/group-no-priority-card-from-delays-alone.md",
+  "artifactSha256": "1c14cc5ded372f7b930c1da89252da11bcb6cf97c308c05190b374d53590af6b",
+  "coveredFiles": [
+    "src/core/MomentumPrioritySuggestionService.ts",
+    "tests/unit/MomentumPrioritySuggestionService.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition in one service. No route, no setting, no stored format.",
+  "eli16Path": "upgrades/side-effects/no-priority-card-from-delays-alone.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-priority-card-from-delays-alone.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c9a7bbe14050d073eb8f1b17fc2d5b3f6a6d33ac8f4554f9f3c950041c10af13",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T17:01:05.172Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
