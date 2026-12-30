@@ -37521,45 +37521,26 @@ export async function startServer(options: StartOptions): Promise<void> {
             /** Operations that replaced a placeholder seal (§10 ran metric); bounded to recent ids. */
             const resealedOperationIds = new Set<string>();
             tokenlessEvidenceOutbox = tokenlessOutbox;
-            // §9: tell reachable peers a reply is pending here (metadata only), and report how it ended.
+            // §9: tell reachable peers a reply is pending here (metadata only), and report how it ended. Every machine that does not lead does so.
             const debtLedgerMod = await import('../messaging/telegram-origin/TokenlessHeldDebt.js');
-            const heldDebtLedger = hasUsableBotToken ? null : new debtLedgerMod.StandbyHeldDebtLedger(config.stateDir);
+            const heldDebtLedger = new debtLedgerMod.StandbyHeldDebtLedger(config.stateDir);
             const reachablePeers = (): Array<{ machineId: string; url: string }> => {
               try {
                 return meshIdMgr.getActiveMachines().filter(m => m.machineId !== meshSelfId).slice(0, 8)
                   .flatMap(m => { const url = peerUrl(m.machineId); return url ? [{ machineId: m.machineId, url }] : []; });
               } catch { return []; } // @silent-fallback-ok — no peers known: the debt stays on this machine only (§9 named risk)
             };
-            const notifyPeersOfHold = (operation: import('../messaging/telegram-origin/TelegramOriginService.js').OriginPreparedBotOperation, authoredAt: number) => {
-              if (!heldDebtLedger) return;
-              const root = debtLedgerMod.chainRoot(operation.record.operationId);
-              const tokenlessHold = { rootOperationId: root, topicId: operation.record.destination.topicId, authoredAt };
-              void Promise.allSettled(reachablePeers().map(async peer => {
-                const r = await meshClient.send(peer, { type: 'telegram-origin', protocol: 'instar-telegram-origin-v1', action: 'evidence',
-                  record: operation.admission.record, tokenlessHold } as never, 0, { timeoutMs: 1250 });
-                return (r.ok && (r.result as { ok?: boolean } | undefined)?.ok) ? peer.machineId : null;
-              })).then(results => {
-                const told = results.flatMap(x => x.status === 'fulfilled' && x.value ? [x.value] : []);
-                try { heldDebtLedger.notified(root, told); } catch { /* @silent-fallback-ok — best effort */ }
-              });
-            };
-            const flushHeldOutcomes = () => {
-              if (!heldDebtLedger) return;
-              for (const peerId of heldDebtLedger.peersOwed()) {
-                const url = peerUrl(peerId);
-                if (!url) continue;
-                const outcomes = heldDebtLedger.owed(peerId);
-                if (!outcomes.length) continue;
-                void meshClient.send({ machineId: peerId, url }, { type: 'telegram-origin', protocol: 'instar-telegram-origin-v1', action: 'capabilities',
-                  forwardContext: { tokenless: true, outcomes } } as never, 0, { timeoutMs: 1250 }).then(r => {
-                  const ack = (r.result as { outcomesAck?: unknown } | undefined)?.outcomesAck;
-                  if (Array.isArray(ack)) heldDebtLedger.acked(peerId, ack.filter((x): x is string => typeof x === 'string'));
-                }).catch(() => undefined); // @silent-fallback-ok — owed outcomes are resent on the next resolution or reachable holder
-              }
-            };
+            const heldReporter = new debtLedgerMod.HeldReporter({
+              ledger: heldDebtLedger, peers: () => reachablePeers().map(p => p.machineId),
+              record: async operationId => (await telegramOriginBoot?.runtime.store.getOperation(operationId))?.record,
+              send: async (machineId, command) => {
+                const url = peerUrl(machineId);
+                return url ? meshClient.send({ machineId, url }, { type: 'telegram-origin', protocol: 'instar-telegram-origin-v1', ...command } as never, 0, { timeoutMs: 1250 }) : { ok: false };
+              },
+            });
+            const flushHeldOutcomes = () => { void heldReporter.flush(); };
             const resolveHeldDebt = (operationId: string, outcome: import('../messaging/telegram-origin/TokenlessHeldDebt.js').HeldOutcome) => {
-              if (!heldDebtLedger) return;
-              try { heldDebtLedger.resolved(debtLedgerMod.chainRoot(operationId), outcome); } catch { /* @silent-fallback-ok */ }
+              try { heldDebtLedger.resolved(debtLedgerMod.chainRoot(operationId), outcome); } catch { /* @silent-fallback-ok — the next sync reports it as ended */ }
               flushHeldOutcomes();
             };
             const withForwardContext = (command: import('../messaging/telegram-origin/OriginMesh.js').OriginMeshCommand) => {
@@ -37607,7 +37588,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // §8/§10: with nothing held, a light check still lets re-posts and evidence flow once the holder answers.
             if (!hasUsableBotToken) {
               const idleCheck = setInterval(timedTick('server:idleCheck', () => {
-                const pending = telegram.pendingHubReposts.size > 0 || (tokenlessOutbox?.pending().length ?? 0) > 0 || (heldDebtLedger?.peersOwed().length ?? 0) > 0;
+                const pending = telegram.pendingHubReposts.size > 0 || (tokenlessOutbox?.pending().length ?? 0) > 0 || heldDebtLedger.peersOwed().length > 0;
                 const holder = coordinator.getSyncStatus().leaseHolder;
                 if (!pending || !holder || holder === meshSelfId) return;
                 void probeHolder(holder).then(r => { if (r.ok) { flushHeldOutcomes(); void telegram.repostPendingHubPosts(); } }).catch(() => undefined); // @silent-fallback-ok — an unreachable or failed step answers "unreachable"/"unknown", never success
@@ -37660,7 +37641,6 @@ export async function startServer(options: StartOptions): Promise<void> {
                 await runtime.service.admit(operation);
                 const recorded = await runtime.store.recordOperationState({ operationId: operation.record.operationId, state: 'held', holdReason: originForwardMod.HOLD_REASON_LEASE_NOT_HELD, holdDetail: detail as unknown as Record<string, unknown> });
                 await runtime.refreshHeldForward({ force: true });
-                if (recorded && !hasUsableBotToken) notifyPeersOfHold(operation, detail.authoredPreparedAt ?? Date.now());
                 return recorded;
               },
               notify: async (holder, topicId) => {
@@ -37793,6 +37773,20 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (outcome === 'sent' || outcome === 'resolved' || outcome === 'settled') await clearHeldItemIfResolved(row.destination.topicId);
                 return outcome;
               };
+              // §9 — one way for every reply held here because this machine does not lead: each peer is told once, also one
+              // that could not be reached at first, and a reply that is no longer held is reported as ended.
+              runtime.options.onHeldRows = (rows, complete) => { void heldReporter.sync(rows, complete); };
+              // The leading machine speaks for one that cannot: one line per machine and outage, closed by itself.
+              if (!debtLedgerMod.peerHeldDebtStore()) debtLedgerMod.setPeerHeldDebtStore(new debtLedgerMod.PeerHeldDebtStore(config.stateDir));
+              const heldElsewhereSaid = new debtLedgerMod.SaidMachines(config.stateDir), heldElsewhereSince = Date.now();
+              const heldElsewhereTick = setInterval(timedTick('server:heldElsewhere', () => {
+                const waiting = debtLedgerMod.peerHeldDebtStore()?.overdue(debtLedgerMod.HELD_ELSEWHERE_AFTER_MS) ?? [];
+                const { say, close } = debtLedgerMod.heldElsewhere(waiting, machinePoolRegistry?.getCapacities() ?? [], heldElsewhereSaid, Date.now(), heldElsewhereSince, coordinator.holdsLease());
+                for (const id of close) telegram.clearAttentionCondition({ conditionKey: debtLedgerMod.heldElsewhereKey(id) }, 'cleared: the machine is back or nothing waits there');
+                /* @self-action-controller: held-elsewhere-line */
+                for (const g of say) void debtLedgerMod.tellHeldElsewhere(telegram, g, holderNickname(g.originMachineId), topicRef, heldElsewhereSaid);
+              }), 60_000);
+              heldElsewhereTick.unref?.();
               // §4.2 — a DIRECT-path hold (`authorize` refused while not holding the lease:
               // pool dark, or the lease moved between the adapter decision and authorize).
               // Its sealed record is owned by THIS machine, so it cannot be forwarded; it is
