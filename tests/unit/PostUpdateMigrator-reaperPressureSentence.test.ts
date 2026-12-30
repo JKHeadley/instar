@@ -80,6 +80,18 @@ describe('PostUpdateMigrator — reaper pressure sentence (reaper-pressure-signa
     expect(after.match(/## SessionReaper — CPU-aware pressure \+ decision audit/g)?.length).toBe(1);
   });
 
+  it('the section on the silence sentinels names the notice in the own conversation, once, for a new and a deployed agent', () => {
+    const NEW = "told once in that session's own conversation. Other Telegram delivery of escalations is OFF by default.";
+    fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n');
+    runClaudeMdMigration(newMigrator(projectDir));
+    const fresh = fs.readFileSync(claudeMdPath, 'utf-8');
+    expect(fresh).toContain(NEW);
+    fs.writeFileSync(claudeMdPath, fresh.replace("A lost connection that could not be restored is told once in that session's own conversation. Other Telegram", 'Telegram'));
+    runClaudeMdMigration(newMigrator(projectDir));
+    runClaudeMdMigration(newMigrator(projectDir));
+    expect(fs.readFileSync(claudeMdPath, 'utf-8').split(NEW)).toHaveLength(2);
+  });
+
   it('is idempotent — a second pass neither re-replaces nor appends', () => {
     fs.writeFileSync(claudeMdPath, deployedSection());
     runClaudeMdMigration(newMigrator(projectDir));
