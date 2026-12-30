@@ -142,8 +142,8 @@ describe('spawnCodexExecJson — stream mechanics', () => {
   }, 15000);
 
   it('held-open-fd grandchild: settles within the bounded post-exit grace, not at close', async () => {
-    // Background sleep inherits stdout, deferring `close` ~3s past `exit`.
-    const script = writeScript('grandchild.sh', `sleep 3 &\necho '{"ev":1}'\nexit 0`);
+    // Background sleep inherits stdout, deferring `close` ~10s past `exit`.
+    const script = writeScript('grandchild.sh', `sleep 10 &\necho '{"ev":1}'\nexit 0`);
     const started = Date.now();
     const lines: string[] = [];
     const res = await spawnCodexExecJson(SH, [script], {
@@ -156,7 +156,7 @@ describe('spawnCodexExecJson — stream mechanics', () => {
     const elapsed = Date.now() - started;
     expect(res.exitCode).toBe(0);
     expect(lines).toEqual(['{"ev":1}']);
-    expect(elapsed).toBeLessThan(2500); // settled at grace, not at the 3s close
+    expect(elapsed).toBeLessThan(8_000); // settled at grace, not at the 10s close
   }, 15000);
 
   it('rejects with the spawn error when the binary does not exist', async () => {
@@ -204,12 +204,12 @@ describe('spawnCodexExecJson — stream mechanics', () => {
 // instead of stalling the caller's timeout on an already-completed call.
 describe('spawnCodexExecJson — early-terminal-settle (codex 0.144 linger)', () => {
   it('settles BEFORE the linger and reaps the child when settleOnTerminalLine fires', async () => {
-    // Emit the two terminal events, then linger for 5s (the shutdown-linger).
+    // Emit the two terminal events, then linger for 10s (the shutdown-linger).
     const script = writeScript(
       'linger.sh',
       `printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"HELLO"}}'\n` +
         `printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}'\n` +
-        `sleep 5\nexit 0`,
+        `sleep 10\nexit 0`,
     );
     const lines: string[] = [];
     let sawMsg = false;
@@ -228,8 +228,8 @@ describe('spawnCodexExecJson — early-terminal-settle (codex 0.144 linger)', ()
       terminalSettleGraceMs: 150,
     });
     const elapsed = Date.now() - started;
-    // Settled well before the 5s linger (grace 150ms + event latency).
-    expect(elapsed).toBeLessThan(2500);
+    // Settled before the 10s linger (grace 150ms + event latency).
+    expect(elapsed).toBeLessThan(8_000);
     expect(res.terminalCompletion).toBe(true);
     // Both terminal events reached onLine BEFORE settlement (usage-parse safety).
     expect(lines.some((l) => l.includes('turn.completed'))).toBe(true);

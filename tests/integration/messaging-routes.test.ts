@@ -11,7 +11,7 @@
  * - Error handling for missing fields
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, onTestFinished, vi } from 'vitest';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { MessageStore } from '../../src/messaging/MessageStore.js';
@@ -1607,6 +1607,8 @@ describe('Inter-Agent Messaging API routes', () => {
     });
 
     it('denies a repeat spawn within cooldown and returns 429', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] }); // the cooldown lasts one second here: hold the clock
+      onTestFinished(() => { vi.useRealTimers(); });
       // First request — approved (or cooldown from previous test)
       // Use a unique agent to avoid cooldown from previous test
       await request(app)

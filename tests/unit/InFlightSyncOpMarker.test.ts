@@ -392,6 +392,8 @@ describe('InFlightSyncOpMarker', () => {
     };
 
     it('fifty back-to-back ops in one tick cost ONE in-flight write and ONE idle write', withDir(async (dir, file, writes) => {
+      const at = Date.now();
+      __setSyncOpClock(() => at); // the stamp may not age while the computer stands still
       const reader = defaultInflightMarkerReader(dir);
       for (let i = 0; i < 50; i++) withSyncOp(() => { expect(reader()!.inFlight).toBe(true); });
       expect(writes()).toBe(1);

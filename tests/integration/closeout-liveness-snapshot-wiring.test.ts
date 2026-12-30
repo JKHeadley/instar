@@ -47,6 +47,7 @@ function fakePeer(): { url: () => string; setSessions: (s: PeerSessionLike[]) =>
 const AUTH = 'test-token';
 
 function realFetchDeps(peerMachineId: string, peerUrl: () => string, over: Partial<SnapshotDeps> = {}): SnapshotDeps {
+  const at = Date.now(); // an answer counts as fresh for two seconds: the clock stands still unless a test moves its own
   return {
     resolvePeerUrls: () => [{ machineId: peerMachineId, url: peerUrl() }],
     fetchPeerSessions: async (peer) => {
@@ -55,7 +56,7 @@ function realFetchDeps(peerMachineId: string, peerUrl: () => string, over: Parti
       return (await r.json()) as PeerSessionLike[];
     },
     ownerSet: () => [peerMachineId],
-    now: () => Date.now(),
+    now: () => at,
     ...over,
   };
 }

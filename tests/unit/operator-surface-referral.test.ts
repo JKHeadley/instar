@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { detectSurfaceReferral } from '../../src/core/operatorSurfaceReferral.js';
+import { workedMs } from '../helpers/elapsedBound.js';
 import { MessagingToneGate, VALID_RULES, RULE_CLASSES, RULE_DISPOSITIONS, detectDeterministicLeak } from '../../src/core/MessagingToneGate.js';
 
 describe('detectSurfaceReferral', () => {
@@ -36,9 +37,7 @@ describe('detectSurfaceReferral', () => {
 
   it('stays fast on a long pathological message', () => {
     const t = `Open the page ${"don't ".repeat(30000)}`;
-    const at = Date.now();
-    detectSurfaceReferral(t);
-    expect(Date.now() - at).toBeLessThan(200);
+    expect(workedMs(() => { detectSurfaceReferral(t); })).toBeLessThan(200);
   });
 
   it('bounds the phrase and never throws on odd input', () => {
