@@ -30,24 +30,12 @@ describe('what another machine says about its log', () => {
 });
 
 describe('KnownTopicDates', () => {
-  it('lists a chat at the newest date any machine gave, unless a page already read may not have shown it there', () => {
+  it('knows the newest date any machine gave for a chat', () => {
     const dates = new KnownTopicDates();
-    dates.learn(42, daysAgo(20), 'one', NOW);
-    dates.learn(42, daysAgo(30), 'two', NOW);
-    dates.learn(42, null, 'two', NOW);
-    expect(dates.at(42, null, false, NOW)).toBe(daysAgo(20));
-    expect(dates.at(42, daysAgo(25), false, NOW)).toBe(daysAgo(20));
-    expect(dates.at(42, daysAgo(5), false, NOW)).toBe(daysAgo(5));
-    expect(dates.at(42, null, true, NOW + 1000)).toBe(daysAgo(20));
-    dates.missing('two', NOW);
-    expect(dates.at(42, null, true, NOW + 1000)).toBe(daysAgo(20));
-    dates.missing('one', NOW); // the machine that dates it was away for a page of this list
-    expect(dates.at(42, null, true, NOW + 1000)).toBeNull();
-    expect(dates.newest(42, null)).toBe(daysAgo(20));
-    expect(dates.at(42, null, true, NOW + KnownTopicDates.SETTLED_MS)).toBe(daysAgo(20));
-    dates.learn(43, new Date(NOW).toISOString(), 'one', NOW); // its message came while the list was read
-    expect(dates.at(43, null, true, NOW + 1000)).toBeNull();
-    expect(dates.at(43, null, false, NOW + 1000)).toBe(new Date(NOW).toISOString());
-    expect(dates.at(44, null, false, NOW)).toBeNull();
+    dates.learn(42, daysAgo(20));
+    dates.learn(42, daysAgo(30));
+    dates.learn(42, null);
+    expect([null, daysAgo(25), daysAgo(5)].map((own) => dates.newest(42, own))).toEqual([daysAgo(20), daysAgo(20), daysAgo(5)]);
+    expect(dates.newest(44, null)).toBeNull();
   });
 });
