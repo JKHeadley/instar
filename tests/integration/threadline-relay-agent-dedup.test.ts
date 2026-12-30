@@ -87,6 +87,8 @@ describe('/messages/relay-agent — content-hash dedup (duplicate-reply fix)', (
       },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 },
       messaging: [],
+      // Exercise the same ledger path on both sides of the default change.
+      threadline: { relayEnabled: false, inboundIdLedger: { enabled: true } },
       monitoring: {},
       updates: {},
       users: [],
@@ -97,6 +99,7 @@ describe('/messages/relay-agent — content-hash dedup (duplicate-reply fix)', (
       accepted: true,
       delivered: true,
       spawned: true,
+      path: 'cold',
       threadId: 'thread-abc',
       sessionName: 'session-xyz',
     }));
@@ -201,6 +204,57 @@ describe('/messages/relay-agent — content-hash dedup (duplicate-reply fix)', (
 
     // The receiver must have been handed the message exactly ONCE.
     expect(handleInboundMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a busy topic', false],
+    ['a queued start', false],
+    ['a queued start', true],
+  ] as const)('keeps one copy for %s (same ID: %s)', async (kind, sameId) => {
+    handleInboundMessage.mockClear();
+    const threadId = crypto.randomUUID();
+    const id = crypto.randomUUID();
+    const body = 'please check the waiting request';
+    let settle!: (value: { delivered: boolean; reason: string }) => void;
+    const pending = new Promise<{ delivered: boolean; reason: string }>(resolve => { settle = resolve; });
+    const result: ThreadlineHandleResult = kind === 'a busy topic'
+      ? { handled: true, accepted: true, delivered: false, threadId, deliveryPending: pending }
+      : { handled: false, accepted: true, delivered: false, threadId, queued: true, spawnQueued: true };
+    handleInboundMessage.mockResolvedValueOnce(result);
+    try {
+      const first = await post(envelope({ id, threadId, body }));
+      expect(first.body.accepted).toBe(true);
+      const retry = await post(envelope({ id: sameId ? id : crypto.randomUUID(), threadId, body }));
+      expect(retry.body).toMatchObject({ deduped: true, dedupBy: 'content', delivered: false });
+      expect(handleInboundMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      settle({ delivered: true, reason: 'submitted' });
+    }
+  });
+
+  it.each([true, false])('allows a retry after router rejection (same ID: %s)', async sameId => {
+    handleInboundMessage.mockClear();
+    const threadId = crypto.randomUUID();
+    const id = crypto.randomUUID();
+    const body = 'please try the rejected request again';
+    handleInboundMessage.mockResolvedValueOnce({ handled: false, accepted: false, delivered: false, threadId });
+    await post(envelope({ id, threadId, body }));
+    const retry = await post(envelope({ id: sameId ? id : crypto.randomUUID(), threadId, body }));
+    expect(retry.body.deduped).toBeUndefined();
+    expect(handleInboundMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])('allows a retry after a topic failure without pending work (same ID: %s)', async sameId => {
+    handleInboundMessage.mockClear();
+    const threadId = crypto.randomUUID();
+    const id = crypto.randomUUID();
+    const body = 'please try the rejected request again';
+    handleInboundMessage.mockResolvedValueOnce({ handled: true, accepted: true, queued: true, delivered: false, threadId });
+    const first = await post(envelope({ id, threadId, body }));
+    expect(first.body.accepted).toBe(true);
+    const retry = await post(envelope({ id: sameId ? id : crypto.randomUUID(), threadId, body }));
+    expect(retry.body.deduped).toBeUndefined();
+    expect(handleInboundMessage).toHaveBeenCalledTimes(2);
   });
 
   it('releases the content reservation when relay admission rejects so a retry can be accepted', async () => {

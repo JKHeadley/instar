@@ -51418,11 +51418,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         ? `registry:${relayRegistryFp}`
         : relayAssertedFp ? `asserted:${relayAssertedFp}` : `local:relay-agent:${relayFromAgent}`;
       const relayMsgIdKey = typeof envelope.message.id === 'string' ? envelope.message.id : null;
-      // A request whose id already has a row skips the content window: the ledger
-      // answers it (or re-admits it), so a retry of a known id is never stopped there.
+      // An unconfirmed handoff may still be queued. Check its short content window
+      // even for the same ID. A rejected attempt already released its reservation.
+      const bypassContentWindow = (row: { disposition: string } | null) =>
+        row !== null && row.disposition !== 'handoff-failed';
       const relayKnownId = !!relayLedger && !!relayMsgIdKey && (
-        relayLedger.getRow(relaySenderKey, relayMsgIdKey) !== null
-        || (relayRegistryFp ? relayLedger.getRow(relayRegistryFp, relayMsgIdKey) !== null : false)
+        bypassContentWindow(relayLedger.getRow(relaySenderKey, relayMsgIdKey))
+        || (relayRegistryFp ? bypassContentWindow(relayLedger.getRow(relayRegistryFp, relayMsgIdKey)) : false)
       );
 
       // Content-hash dedup (duplicate-reply fix): a sender that timed out on the
