@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-30T22:41:13.475Z",
+  "slug": "group-signed-local-reply-thread",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 50,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/threadline/ThreadlineRouter.ts"
+    ],
+    "addedLines": 48,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "acc18c7a9edc4710843f7cfcaad0e4e46e41bfa82d19d16231895c70b89808b5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The receiver compares authenticated references with existing records. It does not decide what the message means.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T22-40-49-130Z-group-signed-local-reply-thread-b104f7d2.json",
+      "hash": "1f35a1122eb6c07dd59e4f8df17e50e79fda3e02",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-signed-local-reply-thread.md",
+      "hash": "1686f6c7b78b319aae6e58ca0d190fe9cc2f944b",
+      "stagedHash": "1686f6c7b78b319aae6e58ca0d190fe9cc2f944b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 168
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 190
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 214
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 61
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 153
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 91
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 236
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 98
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1188
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "1e944d980b19bfa6d8e684dd0e68a4ed56ea9fcc",
+        "stagedBlob": "2d99a41bb918f2ea9792ced9ca14128a478e41d6"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 47,
+        "deleted": 2,
+        "baseBlob": "a3b9cd5ef3b360c8104670e3aad4aa89afd38841",
+        "stagedBlob": "04147453278d3f32c870a800a90ccf020d44856e"
+      }
+    ]
+  }
+}

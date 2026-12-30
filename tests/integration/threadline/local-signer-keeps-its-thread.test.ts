@@ -9,6 +9,8 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
+import { getThreadHistoryViaHttp } from '../../../src/threadline/mcp-http-client.js';
 import request from 'supertest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -53,6 +55,8 @@ describe('two signed messages on one thread — the real local route', () => {
   let app: ReturnType<AgentServer['getApp']>;
   let messageStore: MessageStore;
   let token: string;
+  const tracker = A2ADeliveryTracker.openMemory();
+  const linked = vi.fn(async () => ({ kind: 'routed', deliveryMode: 'live-inject' }));
   let alice: LocalSender;
   let bruno: LocalSender;
   let threads: ThreadResumeMap;
@@ -97,6 +101,8 @@ describe('two signed messages on one thread — the real local route', () => {
       messageRouter, spawnManager as never, threadResumeMap, messageStore,
       { localAgent: NAME, localMachine: 'test-machine' },
     );
+    threadlineRouter.setTopicLinkageHandler({ tryRouteReplyToTopic: linked } as never);
+    (threadlineRouter as ThreadlineRouter & { setReplyTracker?: (tracker: A2ADeliveryTracker) => void }).setReplyTracker?.(tracker);
     threadlineRouter.setPeerPlacePolicy({
       active: () => severalPeople,
       admit: (fp: string | null) => (fp ? { kind: 'place', placeKey: `agent:${fp}`, fingerprint: fp } : { kind: 'refused', reason: 'no identity', cause: 'no-identity' }),
@@ -128,6 +134,7 @@ describe('two signed messages on one thread — the real local route', () => {
 
   afterAll(async () => {
     await server?.stop();
+    tracker.close();
     await messageStore?.destroy();
     deleteAgentToken(NAME);
     project?.cleanup();
@@ -156,6 +163,43 @@ describe('two signed messages on one thread — the real local route', () => {
   };
   const reply = (to: LocalSender, threadId: string, inReplyTo: string) => request(app).post('/threadline/relay-send')
     .set('Authorization', `Bearer ${AUTH}`).send({ targetAgent: to.name, message: 'an answer', threadId, inReplyTo });
+
+  it.each(['enforced', 'watched'] as const)('delivers a signed reply on a moved number once to the asking session and its history (%s)', async (mode) => {
+    signatures(mode);
+    linked.mockClear();
+    const thread = crypto.randomUUID();
+    const moved = crypto.randomUUID();
+    const sent = crypto.randomUUID();
+    const now = new Date().toISOString();
+    threads.save(thread, {
+      uuid: '', sessionName: 'asking', createdAt: now, savedAt: now, lastAccessedAt: now,
+      remoteAgent: alice.fingerprint, peerFingerprint: alice.fingerprint, originTopicId: 31,
+      originSessionName: 'asking', subject: 'question', state: 'active', pinned: false, messageCount: 1,
+    });
+    tracker.recordSent({ messageId: sent, peerFp: alice.fingerprint, threadId: thread });
+    const plain = makeLocalEnvelope(alice.name, NAME, { threadId: moved, body: 'The orchard is open. ' + mode });
+    // A retry keeps the message ID but signs a new transport. An identical nonce stops at signature verification.
+    const post = () => {
+      const { transport } = makeLocalEnvelope(alice.name, NAME);
+      const signed = signEnvelope({ ...plain, transport, message: { ...plain.message, inReplyTo: sent } }, alice);
+      return request(app).post('/messages/relay-agent').set('Authorization', `Bearer ${token}`).send(signed);
+    };
+    expect((await post()).body.signature).toMatchObject({ mode: mode === 'enforced' ? 'enforcing' : 'dry-run', verified: true });
+    expect([200, 409]).toContain((await post()).status);
+    const port = (server as unknown as { server: { address(): { port: number } } }).server.address().port;
+    // The history endpoint stamps a backfill marker for an empty thread. Check absence without creating it.
+    expect(threads.place(moved)).toBeNull();
+    expect(new ThreadLog(project.stateDir).read(moved).entries).toEqual([]);
+    const history = await getThreadHistoryViaHttp(thread, 10, port, AUTH);
+    expect(history.messages).toMatchObject([{ id: plain.message.id, threadId: thread, body: plain.message.body }]);
+    await vi.waitFor(() => expect(linked).toHaveBeenCalledTimes(1));
+    expect(linked).toHaveBeenCalledWith(expect.objectContaining({
+      threadEntry: expect.objectContaining({ originTopicId: 31, originSessionName: 'asking' }),
+      envelope: expect.objectContaining({ message: expect.objectContaining({ threadId: thread, id: plain.message.id }) }),
+    }));
+    expect(starts).toHaveLength(0);
+    expect((await arrives(alice, moved)).named).toBe(moved);
+  });
 
   it('the second message of the same signer stays on its thread', async () => {
     const thread = crypto.randomUUID();
