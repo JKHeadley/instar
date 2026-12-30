@@ -7867,6 +7867,29 @@ describe('lane shard setting (monitoring.localVerify.laneShards)', () => {
   });
 });
 
+describe('recording what each test file reads (monitoring.localVerify.recordInputs)', () => {
+  const folder = '/records/of/reads';
+  it.each<[string, unknown, number, string | undefined]>([
+    ['not set', null, 23, undefined],
+    ['before the night', { folder, from: 22, to: 7 }, 21, undefined],
+    ['at its start', { folder, from: 22, to: 7 }, 22, folder],
+    ['after midnight', { folder, from: 22, to: 7 }, 6, folder],
+    ['at its end', { folder, from: 22, to: 7 }, 7, undefined],
+    ['inside hours of one day', { folder, from: 1, to: 5 }, 4, folder],
+    ['outside hours of one day', { folder, from: 1, to: 5 }, 22, undefined],
+    ['without hours', { folder }, 23, undefined],
+    ['a folder that is not absolute', { folder: 'reads', from: 22, to: 7 }, 23, undefined],
+  ])('%s', async (_name, setting, hour, expected) => {
+    const { wireLocalVerifySwitches } = await import('../../../src/localVerify/localVerifyWiring.js');
+    const s = setup({ views: { 1: view() } });
+    wireLocalVerifySwitches(s.svc, { get: <T,>(key: string, fallback: T): T => (key === 'monitoring.localVerify.recordInputs' ? setting : fallback) as T });
+    (s.svc as unknown as { now: () => number }).now = () => new Date(2026, 0, 5, hour, 30).getTime();
+    await s.svc.request(1);
+    const args = s.spawned[0].args;
+    expect(JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1], 'utf-8')).baseEnv.INSTAR_TEST_INPUTS).toBe(expected);
+  });
+});
+
 describe('a run that finished just before the server stopped (2026-11-13: PR 3107 cancelled 121 ms after its verdict)', () => {
   /** Start PR 1, let its child write a result, and stop the server BEFORE the exit event is handled. */
   const stopAfterResult = async (result: VerifyRunResult, opts: { childStillAlive?: boolean } = {}) => {
