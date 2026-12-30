@@ -1,0 +1,1 @@
+{"rows": [{"label": "lasttry2LG", "head": "367c2e940f7bb07492962912ace3ea99db6855ab", "base": "b0a417d42f1f260d7793e9b85b5f72cb8fec3ca4", "files": ["tests/integration/message-starts-closed-conversation.test.ts"]}]}
