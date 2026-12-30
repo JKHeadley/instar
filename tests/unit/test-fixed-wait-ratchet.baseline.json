@@ -53,7 +53,6 @@
     "tests/e2e/threadline/relay-policy-resume-lease-race.test.ts": 1,
     "tests/e2e/threadline/standalone-instar-pairing.test.ts": 1,
     "tests/e2e/threadline/threadline-mcp-exits-with-host.test.ts": 1,
-    "tests/e2e/threadline/threadline-mcp-stdio-pairing.test.ts": 1,
     "tests/e2e/topic-intent-capture-lifecycle.test.ts": 2,
     "tests/e2e/topic-profile-direct-spawn-lifecycle.test.ts": 1,
     "tests/e2e/trust-account-path-alive.test.ts": 1,
