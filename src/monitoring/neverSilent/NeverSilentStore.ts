@@ -32,7 +32,7 @@ export interface Obligation {
   acceptedAt: number;
   deadlineAt: number;
   state: ObligationState;
-  /** A standby line (PresenceProxy) was delivered for this conversation after acceptance (§3.4 waiting notice). */
+  /** When the last standby line (PresenceProxy) was delivered in this conversation after acceptance (§3.4 waiting notice). */
   standbySeenAt?: number;
   /** A conversational reply was rejected after acceptance; no withheld content is stored. */
   replyRejectedAt?: number;
@@ -460,11 +460,11 @@ export class NeverSilentStore {
     if (rows.length) this.flush();
   }
 
-  /** A standby line was delivered in the conversation (counts as the waiting notice, §3.4). */
+  /** A standby line was delivered in the conversation. It stands in for the waiting notice for a while, not for good (§3.4). */
   recordStandby(platform: ConversationPlatform, conversationKey: string, at: number = this.now()): void {
     let changed = false;
     for (const o of this.openFor(platform, conversationKey)) {
-      if (o.acceptedAt <= at && !o.standbySeenAt) { o.standbySeenAt = at; changed = true; }
+      if (o.acceptedAt <= at && o.standbySeenAt !== at) { o.standbySeenAt = at; changed = true; }
     }
     if (changed) this.flush();
   }
