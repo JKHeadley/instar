@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
+import {freePort} from '../helpers/freePort.js';
 import {setupGraphRuntimeFixture} from '../helpers/conversation-graph-runtime.js';
 import {ConversationGraphDefault,GRAPH_OWNER_CONTROL_SECRET,GRAPH_CUSTODY_ROLE_SECRET,GRAPH_PEER_BEARER_SECRET,GraphPeerPolicyBlocked,GraphPeerNoCandidates} from '../../src/server/ConversationGraphDefault.js';
 import {GraphOwnerMemberLossPlanning} from '../../src/server/GraphOwnerMemberLossPlanning.js';
@@ -21,8 +22,8 @@ async function setup(){
  let allowlist:string[]|undefined;
  const managers=f.managers.map((identity,index)=>{const {configuration:_configuration,...fleet}=f.options[index];return new ConversationGraphDefault({stateDir:identity.baseDir,agentId:'echo',secrets:secrets[index],fleet,instanceLock:fleet.instanceLock,scopeVerifier:fleet.scopeVerifier,peerUrlAllowlist:()=>allowlist});});
  const app=express();app.use(managers[1].admissionGuard(),express.json(),managers[1].router);const server=http.createServer(app);await new Promise<void>(done=>server.listen(0,'127.0.0.1',done));const address=server.address();if(!address||typeof address==='string')throw Error('test-socket-missing');
- const closed=http.createServer();await new Promise<void>(done=>closed.listen(0,'127.0.0.1',done));const closedAddress=closed.address();if(!closedAddress||typeof closedAddress==='string')throw Error('test-socket-missing');await new Promise<void>(done=>closed.close(()=>done()));
- const peerId=f.managers[1].loadIdentity().machineId,live=`http://127.0.0.1:${address.port}`,dead=`http://127.0.0.1:${closedAddress.port}`;
+ const closedPort=await freePort();
+ const peerId=f.managers[1].loadIdentity().machineId,live=`http://127.0.0.1:${address.port}`,dead=`http://127.0.0.1:${closedPort}`;
  let routes:{url:string;kind:string}[]=[];
  const resolve=vi.spyOn(f.options[0].endpointResolver,'resolve').mockImplementation(target=>target===peerId?routes.map((r,i)=>({...r,priority:i+1})) as never:[]);
  const original=globalThis.fetch,attempts:string[]=[];vi.spyOn(globalThis,'fetch').mockImplementation(async(input,init)=>{const value=String(input);if(value.includes('.ts.net'))attempts.push(new URL(value).host);return original(input,init);});
