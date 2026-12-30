@@ -2,7 +2,7 @@
  * User Intent Alignment: record validation, sealed words and the local ledger store
  * (docs/specs/user-intent-alignment.md §2).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -82,6 +82,73 @@ describe('sealed words', () => {
     expect(fs.existsSync(path.join(dir, SourceKeyStore.folderName(), `${sourceKeyId(sk)}.key`))).toBe(false);
     // A fresh store instance (restart) still honours the revoke.
     expect(new SourceKeyStore(dir).keyFor(sk)).toBeNull();
+  });
+
+  it('reads an unchanged key from disk once and sees at once what another program did to the file', () => {
+    const ks = new SourceKeyStore(dir);
+    const id = sourceKeyId('telegram:default:telegram_42:8');
+    const read = vi.spyOn(fs, 'readFileSync');
+    const files = () => read.mock.calls.map(([file]) => String(file)).filter((file) => file.endsWith(`${id}.key`));
+    try {
+      expect(ks.getById(id)).toBeNull();
+      const first = newSourceKey();
+      expect(ks.putById(id, first)).toBe(true); // a key that was missing is found as soon as it is there
+      const before = files().length;
+      for (let i = 0; i < 5; i++) expect(ks.getById(id)?.equals(first)).toBe(true);
+      expect(files().length - before).toBe(1);
+      const second = newSourceKey();
+      expect(ks.putById(id, second)).toBe(true);
+      expect(ks.getById(id)?.equals(second)).toBe(true);
+
+      const file = files()[0]!;
+      const third = newSourceKey(); // from outside, the way a store in another process writes it
+      fs.writeFileSync(`${file}.other`, third);
+      fs.renameSync(`${file}.other`, file);
+      expect(ks.getById(id)?.equals(third)).toBe(true);
+      fs.renameSync(file, `${file}.gone`); // taken away from outside
+      expect(ks.getById(id)).toBeNull();
+    } finally { read.mockRestore(); }
+  });
+
+  it('a revoke counts at once in every other store that already knows the key, also through a linked folder', () => {
+    const sk = 'telegram:default:telegram_42:9';
+    const linked = path.join(dir, 'linked');
+    fs.symlinkSync(dir, linked);
+    const one = new SourceKeyStore(dir);
+    const others = [new SourceKeyStore(dir), new SourceKeyStore(linked)];
+    const k = one.keyFor(sk)!;
+    for (const other of others) expect(other.get(sk)?.equals(k)).toBe(true);
+    one.revoke(sk);
+    for (const store of [one, ...others]) {
+      expect(store.get(sk)).toBeNull();
+      expect(store.put(sk, k)).toBe(false);
+      expect(store.keyFor(sk)).toBeNull();
+      expect(store.get(sk)).toBeNull();
+    }
+  });
+
+  it.each(['unreadable', 'broken'] as const)('a revoke while the list is %s loses none: keys are refused meanwhile, and both stand afterwards', (fault) => {
+    const [first, second, third] = [1, 2, 3].map((n) => `telegram:default:telegram_43:${n}`) as [string, string, string];
+    const a = new SourceKeyStore(dir);
+    const keys = [first, second, third].map((sk) => a.keyFor(sk)!);
+    a.revoke(first);
+    const list = path.join(dir, SourceKeyStore.folderName(), 'revoked.json');
+    fs.renameSync(list, `${list}.kept`);
+    if (fault === 'unreadable') fs.mkdirSync(list); else fs.writeFileSync(list, '["');
+    const b = new SourceKeyStore(dir);
+    b.revoke(second);
+    for (const [n, sk] of [first, second, third].entries()) {
+      expect(b.get(sk)).toBeNull();
+      expect(b.put(sk, keys[n]!)).toBe(false);
+      expect(b.keyFor(sk)).toBeNull();
+    }
+    fs.renameSync(list, `${list}.bad`);
+    fs.renameSync(`${list}.kept`, list);
+    expect(b.get(third)?.equals(keys[2]!)).toBe(true); // readable again: used again, and the second revoke is written
+    const fresh = new SourceKeyStore(dir);
+    expect([first, second, third].map((sk) => fresh.isRevoked(sk))).toEqual([true, true, false]);
+    expect(fresh.put(first, keys[0]!)).toBe(false);
+    expect(fresh.put(second, keys[1]!)).toBe(false);
   });
 
   it('refuses malformed wire ids', () => {
