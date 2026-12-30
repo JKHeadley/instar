@@ -1158,12 +1158,16 @@ export function replaceOrAppendMarkdownSection(
   return { content: content + section, action: 'appended' };
 }
 
+const FAILOVER_GAP_WHAT = 'On the machine that leads, this signal-only guard asks whether a second machine may lead AND could answer (online, allowed to take over, Telegram key there, owner known, a usable model account). None for fifteen minutes = one line to the owner with each machine and its reason; it closes itself. An older version counts as unknown, never as ready.';
+/** What the section said until the guard asked about readiness; installed copies are corrected in place. */
+const FAILOVER_GAP_WHAT_BEFORE = 'This signal-only guard notices the narrow risk state where autonomous work is active but no online peer is available as a failover target.';
+
 export function SINGLE_MACHINE_FAILOVER_GAP_CLAUDEMD_SECTION(port: number): string {
   return `\n### Single-Machine Failover-Gap Guard (⚗️ dev-gated dark, dry-run first)
 
-This signal-only guard notices the narrow risk state where autonomous work is active but no online peer is available as a failover target. It never creates a peer, moves work, blocks work, or performs recovery. It is dev-gated and dark on ordinary fleet agents; even when constructed on a development agent it defaults to \`dryRun:true\`, so it observes and increments would-raise counters but sends no Attention item.
+${FAILOVER_GAP_WHAT} It never creates a peer, moves work, blocks work, or performs recovery. It is dev-gated and dark on ordinary fleet agents; even when constructed on a development agent it defaults to \`dryRun:true\`, so it observes and increments would-raise counters but sends no Attention item.
 - Status (Registry First — read it, never guess): \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/pool/failover-gap\`. A 503 means the guard is dark/not constructed on this agent — it says nothing about whether failover coverage is healthy. A 200 snapshot can still report \`dryRun:true\`, meaning observation only.
-- **When to use** (PROACTIVE): user asks "is active work protected if this machine disappears?" / "why did I get a no-failover-target notice?" → read \`/pool/failover-gap\` and report the observed state and posture honestly; never infer readiness from config or a 503.\n`;
+- **When to use** (PROACTIVE): user asks "can another machine take over if this one stops?" / "is active work protected if this machine disappears?" / "why did I get that notice?" → read \`/pool/failover-gap\` on the leading machine and report each machine with its reason and posture honestly; never infer readiness from config or a 503.\n`;
 }
 
 export function MISSING_LOGIN_SESSION_CLAUDEMD_SECTION(port: number): string {
@@ -12865,6 +12869,10 @@ setTimeout(() => process.exit(0), 2000);
       content += SINGLE_MACHINE_FAILOVER_GAP_CLAUDEMD_SECTION(port);
       patched = true;
       result.upgraded.push('CLAUDE.md: added Single-Machine Failover-Gap Guard section');
+    } else if (content.includes(FAILOVER_GAP_WHAT_BEFORE)) {
+      content = content.replace(FAILOVER_GAP_WHAT_BEFORE, () => FAILOVER_GAP_WHAT);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: the failover-gap guard section says what it asks now');
     }
 
     if (!content.includes('Missing-Login Session Guard')) {
