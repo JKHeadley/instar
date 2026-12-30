@@ -4672,6 +4672,7 @@ for pattern in "\${RISKY_PATTERNS[@]}"; do
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       guard_log_refusal "\$pattern"
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
+      if [ -n "\$GUARD_WHY" ]; then echo "\$GUARD_WHY" >&2; fi
       echo "No reply lifts this block: a yes from the user will not let this command run." >&2
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
@@ -4701,9 +4702,12 @@ for sql_spec in \\
       if sql_command_is_literal_data; then SQL_LITERAL_DATA=1; else SQL_LITERAL_DATA=0; fi
     fi
     if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
+    # Words only: no database program, and no database call in a script, is handed them.
+    if guard_anchor_clear "\$pattern"; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       guard_log_refusal "\$pattern"
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
+      if [ -n "\$GUARD_WHY" ]; then echo "\$GUARD_WHY" >&2; fi
       echo "No reply lifts this block: a yes from the user will not let this command run." >&2
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2

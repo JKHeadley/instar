@@ -156,6 +156,8 @@ def split_ops(toks):
             out.append(t)
     return out
 
+OPEN_BODIES = set()  # bodies behind an unquoted marker: the shell runs a substitution in them
+
 def excise_heredocs(text):
     # Remove every heredoc body before tokenizing, as bash reads it. Round 11: apostrophes in a body made shlex swallow a
     # real command between two heredocs. One quote-aware scan finds each unquoted << operator outside a comment, and at
@@ -234,6 +236,7 @@ def excise_heredocs(text):
                     body.append(line)
                 p['body'] = body
                 found.append(p)
+            if pending: seg_start = i  # the next command starts behind the attached text
             pending, word_start = [], True
             continue
         word_start = c in ' \\t;&|()<>'
@@ -253,6 +256,7 @@ def excise_heredocs(text):
         data = (not captured and p['sep'] != '|' and not re.search('[<>\`]|[$]' + chr(92) + LP, segment)
                 and (p['quoted'] or not re.search('[$]' + chr(92) + LP + '|\`', body_text))
                 and words is not None and bool(words) and words[0].lower() != 'tee' and hd_reader_ok(words, False))
+        if not p['quoted']: OPEN_BODIES.add(body_text)
         result.append((data, p['body'], segment))
     return main, result
 
@@ -283,14 +287,15 @@ def runs_file(path):
     return (SHELLS + r'[^\\n;|&]*(?:' + name + r'|[$*?<])|(?:\\A|\\s)[.][ \\t]+\\S*' + name + r'|\\A\\s*[^\\s>]*' + name + r'|\\x28[^\\x29]*' + name
         + r'|(?<![A-Za-z0-9_-])(?:cp|mv|ln|install|tee|python3?|node|perl|ruby)[ \\t]+(?:-\\S+[ \\t]+)*\\S*' + name)
 
-def only_read(path, main):
+def only_read(path, main, inert=False):
     # Every other use of a text file must be on this short list: read by a plain reader, or given to a reply script or to git or gh as text.
     name = re.escape(path.rsplit('/', 1)[-1])
-    if re.search(SHELLS + r'[^\\n;|&]*[$*?<]|[|]&?[ \\t]*(?:\\S*/)?' + SHELLS, main) or re.search(name + r'[^\\n;&|]*[|]', main):
+    if re.search(SHELLS + r'[^\\n;|&]*[$*?<]|[|]&?[ \\t]*(?:\\S*/)?' + SHELLS, main) or (not goes_nowhere(main) if inert else re.search(name + r'[^\\n;&|]*[|]', main)):
         return False
     uses = [p for p in re.split(r'[\\n;|&]', main) if re.search(name, p) and not re.match(r'\\s*cat[ \\t]*>>?[^>]*<<', p)]
     reader = r'\\s*(?:(?:cat|cmp|cut|diff|grep|head|ls|shasum|tail|wc)[ \\t]|(?:bash[ \\t]+)?[^\\s\\x28\\x60>]*-reply[.]sh[ \\t]|git[ \\t]+commit[ \\t]|gh[ \\t]+(?:pr|issue)[ \\t]+(?:create|comment|edit|review)[ \\t])[^>\\x60\\x28]*\\Z'
-    return all(re.match(reader, p) for p in uses)
+    ran = r'\\s*(?:nice[ \\t]+(?:-n[ \\t]*\\d+[ \\t]+)?)?(?:\\S*/)?python3?[ \\t]+(?:-[IBEsu]+[ \\t]+)*[^\\s>\\x60\\x28]*' + name + r'(?:[ \\t][^>\\x60\\x28]*)?\\Z'
+    return all(re.match(reader, p) or inert and re.match(ran, p) for p in uses)
 
 def text_bodies_out(text):
     # Leaves out each body that only fills a text file which is only read.
@@ -455,34 +460,85 @@ MERGEISH = re.compile(r'(?<![A-Za-z0-9_])(?<![A-Za-z0-9_]-)mer[^A-Za-z0-9\\n]{0,
 ONLY_MERGE = re.compile(r'(?<![A-Za-z0-9_-])--(?:squash|admin|match-head-commit)(?![A-Za-z0-9_-])')  # options that only a landing has
 XARGS_GH = re.compile(r'(?<![A-Za-z0-9_-])(?:xargs|parallel)(?![A-Za-z0-9_-])[^;|&\\n]{0,300}\\sgh(?:\\s+pr)?\\s*(?:[;|&\\n]|\\Z)')
 ${PYTHON_INERT}
-FILLS = re.compile(r'\\s*(?:cat[ \\t]*>>?|tee(?:[ \\t]+-a)?)[ \\t]*\\x22?([A-Za-z0-9_./$\\x7b\\x7d-]+[.](?:md|txt|json|jsonl|csv|tsv|html|log|test[.]ts))\\x22?(?:[ \\t]*>[ \\t]*/dev/null)?\\s*\\Z')
+FILLS = re.compile(r'\\s*(?:cat[ \\t]*>>?|tee(?:[ \\t]+-a)?)[ \\t]*\\x22?([A-Za-z0-9_./$\\x7b\\x7d-]+[.](?:md|txt|json|jsonl|csv|tsv|html|log|py|js|mjs|cjs|ts|tsx|mts|sh|sql|swift|diff|patch|ya?ml))\\x22?(?:[ \\t]*>[ \\t]*/dev/null)?\\s*\\Z')
+
+def goes_nowhere(main):
+    # What a Python text prints reaches the reader only: nothing captures or redirects it, alone or in a group, and its own line pipes it into plain readers at most.
+    main = re.sub(r'\\x27[^\\x27]*\\x27|\\x22[^\\x22$\\x60]*\\x22', 'Q', main).replace('\\\\\\n', ' ')
+    if FEEDS.search(main) or re.search(r'(?<![A-Za-z0-9_-])(?:exec|coproc|mkfifo|function|script)(?![A-Za-z0-9_-])|[<>]\\x28|\\x28\\s*\\x29|[\\x29\\x7d]\\s*(?:[0-9]?>|[|](?![|]))|(?<![A-Za-z0-9_-])(?:done|fi|esac)\\s*(?:[0-9]?>|[|](?![|]))', main):
+        return False
+    if re.search(r'(?:[$]\\x28|\\x60)[^\\x29\\x60]*(?<![A-Za-z0-9_-])python', main):
+        return False
+    for line in re.findall(r'(?<![A-Za-z0-9_-])python[^\\n;]*', main.replace('||', ';').replace('&&', ';')):
+        line = re.sub(r'2>&1|[0-9]?>[ \\t]*/dev/null', '', line)
+        for kept in re.findall(r'[|][ \\t]*tee[ \\t]+([A-Za-z0-9_./-]+[.](?:txt|log|md|json))(?=\\s|\\Z)', line):
+            if only_read(kept, main.replace('tee ' + kept, 'cat')): line = line.replace('tee ' + kept, 'cat')
+        if '>' in line or re.search(r'[|](?!&?[ \\t]*(?:cat|cut|grep|head|jq|sort|tail|uniq|wc)(?![A-Za-z0-9_-]))', line):
+            return False
+    return True
 
 def python_text(body, main):
     # A Python text that only reads, prints or writes text: a landing named in it is only a word.
     files = python_inert(body)
     if files is None:
         return False
-    # What it prints or writes must not be run by the rest of the command.
-    if re.search(SHELLS, main) or FEEDS.search(main) or re.search(r'(?:\\A|[\\n;|&(])\\s*(?:[.]{0,2}/|[.]\\s|[$\\x60])|[$\\x60]\\x28?\\s*(?:\\S*/)?python', main):
-        return False
-    if re.search(r'[|]&?[ \\t]*(?!(?:cat|cut|grep|head|jq|sort|tail|uniq|wc)(?![A-Za-z0-9_-])|[|])', main.replace('||', ';')):
-        return False
-    return all(only_read(f, main) for f in files)
+    return goes_nowhere(main) and all(only_read(f, main) for f in files)
+
+SCRIPT = re.compile(r'\\s*(?:nice\\s+(?:-n\\s*\\d+\\s+)?)?(?:(?:bash|sh|zsh)\\s+)?((?:[A-Za-z0-9_.~-]*/)*[A-Za-z0-9_.-]+[.]sh)(?=\\s|\\Z)')
+
+def for_a_script(main):
+    # Quoted words handed to a script file are its data, like the text of a letter; one that is written, copied or changed in this same command is not trusted so.
+    out, start, i, quote, begun = [], 0, 0, None, 0
+    spans = []
+    while i <= len(main):
+        c = main[i:i + 1]
+        if quote:
+            if c == chr(92) and quote == DQ:
+                i += 2
+                continue
+            if c == quote:
+                spans.append((begun, i))
+                quote = None
+        elif c == chr(92):
+            i += 2
+            continue
+        elif c and c in (SQ, DQ):
+            quote, begun = c, i + 1
+        elif not c or c in ';|&\\n()':
+            m = SCRIPT.match(main[start:i])
+            piece, at = main[start:i], start
+            if m and len(re.findall(re.escape(m.group(1).rsplit('/', 1)[-1]), main)) == len(re.findall(r'(?:bash|sh|zsh)?\\s*(?<![A-Za-z0-9_.-])' + re.escape(m.group(1)) + r'(?=\\s)', main)) and not re.search(r'>\\s*\\S*' + re.escape(m.group(1).rsplit('/', 1)[-1]), main):
+                piece, last = '', start
+                for a, b in spans:
+                    if a > start and not re.search(r'[$]\\x28|\\x60', re.sub(r'[$]\\x28date(?: -u)? [+][%A-Za-z0-9:.,/_-]+\\x29', '', main[a:b])):
+                        piece += main[last:a] + 'WORDS'
+                        last = b
+                piece += main[last:i]
+            out.append(piece + c)
+            start, spans = i + 1, []
+        i += 1
+    return main if quote else ''.join(out)
 
 def written_out(text):
     # Leaves out each body that only fills a file which is only read, or that is a Python text which starts nothing.
     cut = excise_heredocs(text)
-    if cut is None or not cut[1]:
+    if cut is None:
         return text
     main, bodies = cut
-    keep = [main]
+    calm = for_a_script(main)
+    keep = [calm]
     for is_data, body, reader in bodies:
         joined = '\\n'.join(body)
         m = FILLS.match(reader)
-        if not is_data and not re.search(r'[$]\\x28|\\x60', joined) and m and not FEEDS.search(main):
-            is_data = only_read(m.group(1), main)
-        if not is_data and re.fullmatch(r'\\s*(?:\\S*/)?python3?(?:[ \\t]+-[A-Za-z]*)*\\s*', reader):
+        runs = joined in OPEN_BODIES and re.search(r'[$]\\x28|\\x60', joined)
+        if not is_data and not runs and m and not FEEDS.search(main):
+            written = python_inert(joined) if m.group(1).endswith('.py') else None
+            is_data = only_read(m.group(1), main, written is not None and all(only_read(f, main) for f in written))
+        if not is_data and not runs and re.fullmatch(r'\\s*(?:\\S*/)?python3?(?:[ \\t]+-[A-Za-z]*)*\\s*', reader):
             is_data = python_text(joined, main)
+        letter = SCRIPT.match(reader)
+        if not is_data and not runs and letter and not re.search(r'(?:>|(?<![A-Za-z0-9_-])(?:cp|mv|ln|sed|install|tee)(?![A-Za-z0-9_-])[^;|&\\n]*)\\s*\\S*' + re.escape(letter.group(1).rsplit('/', 1)[-1]), main):
+            is_data = True
         if not is_data:
             keep.append(joined)
     return '\\n'.join(keep)
@@ -528,9 +584,13 @@ def names_host_act(text):
 
 def names_landing(text):
     text = text.replace('\\\\\\n', ' ')
-    if by_web(text) or names_host_act(text):
+    if by_web(text):
         return True
     text = written_out(text)
+    if names_host_act(text):
+        return True
+    # A search pattern without the name of the tool is a word that is looked for.
+    text = re.sub(r'(?<![A-Za-z0-9_-])((?:grep|egrep|rg)(?:[ \\t]+-[A-Za-z0-9]+)*)[ \\t]+\\x27(?![^\\x27]*(?<![A-Za-z0-9_-])(?:gh|pr|api)(?![A-Za-z0-9_-]))[^\\x27\\n;&]*\\x27', r'\\1 PATTERN', text)
     bare = re.sub(r'[$]\\x28[^\\x28\\x29]*\\x29|\\x60[^\\x60]*\\x60', '', text)  # what a substitution stands between, joined
     word = bool(MERGEISH.search(text) or MERGEISH.search(bare) or ONLY_MERGE.search(text))
     lands = bool(LANDS.search(text))

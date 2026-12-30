@@ -223,6 +223,12 @@ OLDER_TEXT = {}  # the same before plain removals inside a handed text were read
 LEGACY = []   # text that keeps the old match anywhere in it
 SOURCES = []  # the command texts read, for the dd redirect check
 LIVE = []     # word lists of commands that really run
+WHY = []      # what was found, for the refusal
+AS_WRITTEN = {}  # the text of each command before the values of its variables were put in
+READ = []     # every group of commands that was read whole
+TOP = []      # the group of the command itself
+INNER = []    # the groups inside its substitutions
+UNREAD = []   # texts that could not be read whole
 HANDOFF_TEXTS = []  # readable, parsed texts kept in LEGACY only because they hand off (dd exception)
 REDIRS = []   # redirect targets
 REDIR_OPS = []   # (operator, target) for every redirect read; the dd exception needs the operator
@@ -565,9 +571,14 @@ def collect(source, depth, exact_spans=None):
         scan(source, depth, groups, exact_spans=exact_spans)
     except (ValueError, IndexError, RecursionError):
         LEGACY.append(source)
+        UNREAD.append(source)
         if exact_spans is not None: exact_spans.clear()
         return
-    if depth == 0 and groups: note_quotes(groups[-1], source, [c for g in groups[:-1] for c in g])
+    if depth == 0 and groups:
+        note_quotes(groups[-1], source, [c for g in groups[:-1] for c in g])
+        TOP.append(groups[-1])
+        INNER.extend(groups[:-1])
+    READ.extend(groups)
     for cmds in groups:
         for k, cmd in enumerate(cmds):
             sink = sink_of(cmds, k)
@@ -582,6 +593,7 @@ def collect(source, depth, exact_spans=None):
                     LEGACY.append(text)
                 elif sink == 'shell': collect(text, depth + 1)
             words, spoken = live_words(cmd)
+            if id(cmd) in SCRIPT_DATA: words = words[:to_script(cmd)]
             if spoken and sink == 'shell': collect(' '.join(spoken), depth + 1)
             elif spoken and sink == 'other': LEGACY.append(' '.join(spoken))
             if words:
@@ -604,7 +616,11 @@ def target_kind(target):
     # A target that opens with an unknown value says nothing about where it points. Elsewhere an
     # unknown value is read twice: as empty (it may be unset, so "/$X" is the root) and as one
     # ordinary folder name (so "/tmp/$X" is a folder under /tmp).
+    if re.fullmatch(UNKNOWN + r'+/+[*?.{},!/' + BACK + '[' + BACK + r']]*', target):
+        WHY.append('a name that may be empty, with only a slash or a pattern behind it. Write the folder in full, or use the form that stops when the name is empty, with a colon and a question mark')
+        return 'root'
     if not target or target.startswith(UNKNOWN): return None
+    if re.fullmatch('/+[^/]+/*', target) and UNKNOWN in target: return 'root'
     return place(target.replace(UNKNOWN, ''), False) or place(target.replace(UNKNOWN, 'x'), True)
 
 def deep_exact(p):
@@ -629,7 +645,7 @@ def near_exact(p):
 
 # A plain forced removal names each folder in full. Where it stands in a text that is handed on (over ssh, to a shell with
 # -c, beside a started program), its own words say what it removes, so the word search has nothing to add there.
-PLAIN_RM = re.compile(r'(?:(?<![-\w./])|(?<=[ \t;&|(]/bin/)|(?<=^/bin/))rm -rf((?:[ \t]+[-A-Za-z0-9_.+@/~*?]+)+)(?=[ \t]*(?:$|[;\n|)]|&(?!>)|&>[ \t]*/dev/null|[12]?>[ \t]*/dev/null|2>&1|[' + chr(39) + chr(34) + r'](?:$|[\s;&|)]))|[ \t]+#)', re.M)
+PLAIN_RM = re.compile(r'(?:(?<![-\w./])|(?<=[ \t;&|(]/bin/)|(?<=^/bin/))rm -rf((?:[ \t]+[-A-Za-z0-9_.+@/~*?{}$]+)+)(?=[ \t]*(?:$|[;\n|)]|&(?!>)|&>[ \t]*/dev/null|[12]?>[ \t]*/dev/null|2>&1|[' + chr(39) + chr(34) + r'](?:$|[\s;&|)]))|[ \t]+#)', re.M)
 # Words from elsewhere can join the removal, or the text is rewritten or run by a program that is not a shell.
 ADDS_WORDS = re.compile(r'(?<![-\w])(?:xargs|parallel)(?![-\w])|[|]&?\s*(?:[$({' + TICK + r']|[.]\s|(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh|source|eval|while|until|for|read|ssh|sudo|su|doas|env|nohup|exec|command|tmux|screen|at|batch|crontab|make)(?![-\w]))')
 OTHER_TEXT = re.compile(r'(?<![-\w])(?:python[0-9.]*|perl|ruby|node|deno|bun|php|osascript|awk|expect|lua)(?![-\w])')
@@ -637,12 +653,21 @@ FAR_UP = re.compile(r'(?<![-\w])(?:cd|pushd)[ \t]+[' + chr(39) + chr(34) + r']?(
 
 def plain_name(p, near):
     # A folder named in full: a pattern would also take what stands beside it.
+    if '$' in p or '{' in p:
+        empty, name = (re.sub(r'[$](?:[A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])', v, p) for v in ('', 'x'))
+        return not re.search(r'[{}$]', empty) and len([x for x in empty.split('/') if x]) > 2 and deep_exact(empty) and '/' + empty.strip('/') == re.sub(r'/+', '/', empty).rstrip('/') and plain_name(name, near)
+    if re.fullmatch(r'(?:/private)?/tmp/(?:[-A-Za-z0-9_.+@]+/)*[A-Za-z0-9_][-A-Za-z0-9_.+@]{2,}[*?][-A-Za-z0-9_.+@*?]*', p) and '/../' not in p: return True
     if re.search(r'[*?]', p) or re.search(r'/[.]instar/agents/[^/]+/*$', p, re.I): return False
     if p.startswith('~'): return p.startswith('~/') and len([x for x in p.split('/') if x]) > 2 and deep_exact('/x' + p[1:])
     return '~' not in p and (deep_exact(p) or near and near_exact(p))
 
 def plain_spans(text):
-    if ADDS_WORDS.search(text): return []
+    joined = ADDS_WORDS.search(text)
+    alone = []
+    for cmd in TOP[-1] if joined and TOP and not half_read() else []:
+        words = list(cmd['w'])
+        while words and (words[0] in LEADERS or words[0] == 'nice' or words[0] == '-n' or words[0].isdigit()): words.pop(0)
+        if words[:2] == ['rm', '-rf']: alone.append(words[2:])
     spans = []
     for m in PLAIN_RM.finditer(text):
         before = text[:m.start()].rstrip(' \t')
@@ -650,12 +675,12 @@ def plain_spans(text):
         quoted = after[:1] in (chr(39), chr(34)) or before[-1:] in (chr(39), chr(34))
         if quoted and OTHER_TEXT.search(text): continue
         names = m[1].split()
-        if names[0].startswith('-'): continue
+        if names[0].startswith('-') or joined and text.count(m[0]) > alone.count(names): continue
         near = not FAR_UP.search(text)
         if all(plain_name(p, near) for p in names): spans.append((m.start(), m.end()))
     return spans
 
-PY_MODULES = set('__future__ ast collections csv datetime glob hashlib html itertools json math re string sys textwrap time'.split())
+PY_MODULES = set('__future__ ast collections csv datetime glob hashlib html itertools json math random re statistics string sys textwrap time'.split())
 PY_CALLS = set("""print len sum sorted str int float bool list dict set frozenset tuple range enumerate zip min max any all abs round repr
 isinstance map filter reversed iter next chr ord open""".split())
 PY_PARTS = set("""get items keys values append extend insert split rsplit splitlines partition rpartition strip lstrip rstrip join replace
@@ -665,9 +690,10 @@ group groups groupdict start end span search match fullmatch findall finditer su
 load loads dump dumps reader writer DictReader writerow writerows Counter defaultdict OrderedDict deque
 exists isfile isdir basename dirname getsize getmtime path glob iglob argv stdin stdout stderr
 datetime date timedelta timezone utc now today strftime strptime fromisoformat isoformat fromtimestamp timestamp total_seconds seconds days
-year month day hour minute time sleep sha256 sha1 md5 hexdigest dedent indent shorten wrap chain groupby floor ceil""".split())
-PY_NAMES = {'True', 'False', 'None', 'Exception', 'ValueError', 'KeyError', 'IndexError', 'TypeError', 'OSError', 'FileNotFoundError', '__name__'}
-PLAIN_FILE = re.compile(r'[A-Za-z0-9_./~ -]*[A-Za-z0-9_-][.](?:md|txt|json|jsonl|csv|tsv|html|log)')
+year month day hour minute time sleep sha256 sha1 md5 hexdigest dedent indent shorten wrap chain groupby floor ceil
+exit compile error abspath realpath relpath normpath expanduser splitext Random shuffle choice randint randrange sample seed mean median umask""".split())
+PY_NAMES = {'True', 'False', 'None', 'Exception', 'ValueError', 'KeyError', 'IndexError', 'TypeError', 'OSError', 'FileNotFoundError', 'SystemExit', 'RuntimeError', 'AssertionError', 'UnicodeDecodeError', '__name__', '__file__'}
+PLAIN_FILE = re.compile(r'(?!(?:.*/)?(?:hooks|bin|sbin|LaunchAgents|LaunchDaemons|cron[a-z.]*|[.]husky|profile[.]d|[.]git)/)[A-Za-z0-9_./~ -]*[A-Za-z0-9_-][.](?:md|txt|json|jsonl|csv|tsv|html|log|py|js|mjs|cjs|ts|tsx|mts|sh|sql|swift|diff|patch|ya?ml)')
 
 def python_inert(body):
     # A Python text made only of operations known to read, count, print or write plain text files.
@@ -687,6 +713,35 @@ def python_inert(body):
             if n.level or n.module not in PY_MODULES or any(x.name not in PY_PARTS for x in n.names): return None
             own |= {x.asname or x.name for x in n.names}
     if own & {'open', '__builtins__'}: return None
+    stored = [n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+    named_once = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and stored.count(n.targets[0].id) == 1 and not any(isinstance(k, ast.arg) and k.arg == n.targets[0].id for k in nodes)}
+    listed = {}  # a name that one loop over a written-out list gives its values
+    for n in nodes:
+        if not isinstance(n, (ast.For, ast.comprehension)): continue
+        rows = n.iter.elts if isinstance(n.iter, (ast.List, ast.Tuple)) else named_once[n.iter.id].elts if isinstance(n.iter, ast.Name) and isinstance(named_once.get(n.iter.id), (ast.List, ast.Tuple)) else None
+        names = n.target.elts if isinstance(n.target, ast.Tuple) else [n.target]
+        for k, name in enumerate(names):
+            if rows is None or not isinstance(name, ast.Name) or stored.count(name.id) != 1 or any(isinstance(x, ast.arg) and x.arg == name.id for x in nodes): continue
+            if name is n.target: listed[name.id] = rows
+            elif all(isinstance(r, ast.Tuple) and len(r.elts) == len(names) for r in rows): listed[name.id] = [r.elts[k] for r in rows]
+    # A list that is changed later is not the list that is read here.
+    changed = {n.func.value.id for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and n.func.attr in ('append', 'extend', 'insert')}
+    changed |= {n.value.id for n in nodes if isinstance(n, ast.Subscript) and not isinstance(n.ctx, ast.Load) and isinstance(n.value, ast.Name)}
+    changed |= {n.target.id for n in nodes if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)}
+    def told(n, deep=0):
+        # Every text a file name can be: written out, kept under one name, from a written-out list, or two such pieces joined.
+        if deep > 6: return None
+        if isinstance(n, ast.Constant): return [n.value] if isinstance(n.value, str) else None
+        if isinstance(n, ast.Name):
+            if n.id in changed or changed and n.id in listed: return None
+            if n.id in named_once: return told(named_once[n.id], deep + 1)
+            if n.id not in listed: return None
+            all_of = [told(r, deep + 1) for r in listed[n.id]]
+            return sum(all_of, []) if all_of and all(all_of) else None
+        pieces = [n.left, n.right] if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add) else None
+        if pieces is None: return None
+        left, right = told(pieces[0], deep + 1), told(pieces[1], deep + 1)
+        return [a + b for a in left for b in right] if left and right and len(left) * len(right) <= 400 else None
     for n in nodes:
         if isinstance(n, (ast.ClassDef, ast.AsyncFunctionDef, ast.Await)) or isinstance(n, ast.FunctionDef) and n.decorator_list: return None
         if isinstance(n, ast.Attribute) and (n.attr not in PY_PARTS or not isinstance(n.ctx, ast.Load)): return None
@@ -699,9 +754,9 @@ def python_inert(body):
                 if mode is not None:
                     if not isinstance(mode, ast.Constant) or not isinstance(mode.value, str): return None
                     if set(mode.value) & set('wax+'):
-                        where = n.args[0] if n.args else None
-                        if not isinstance(where, ast.Constant) or not isinstance(where.value, str) or not PLAIN_FILE.fullmatch(where.value): return None
-                        files.append(where.value)
+                        where = told(n.args[0]) if n.args else None
+                        if not where or not all(PLAIN_FILE.fullmatch(f) for f in where): return None
+                        files.extend(where)
     # open itself may only be called, never handed on
     if sum(isinstance(n, ast.Name) and n.id == 'open' for n in nodes) != sum(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'open' for n in nodes): return None
     return files
@@ -710,24 +765,62 @@ READERS = {'cat', 'cut', 'grep', 'egrep', 'fgrep', 'head', 'jq', 'rg', 'sort', '
 LOOKS = (READERS - {'tee', 'sort'}) | {'ls', 'stat', 'shasum', 'cmp', 'diff'}
 QUOTED_ONLY = []  # pieces of the text that are only read, printed or written, never run
 
-def used_later(cmds, files):
+SCRIPT_DATA = set()  # commands that hand their words to a script file as data
+
+def to_script(cmd):
+    # Where the name of a script file stands that this command runs, or 0. The words behind it, and what is attached, are the data of that script.
+    words = cmd['w']
+    k = 0
+    while k < len(words) and re.match(r'[A-Za-z_][A-Za-z0-9_]*=', words[k]): k += 1
+    if words[k:k + 1] == ['nice']: k += 3 if words[k + 1:k + 2] == ['-n'] else 1
+    runner = base(words[k]) if k < len(words) else ''
+    if re.match(r'(?:python[0-9.]*|node|bash|sh|zsh)$', runner):
+        k += 1
+        while k < len(words) and words[k] in ('-I', '-u', '-B', '-E', '-s') and runner.startswith('python'): k += 1
+    return k + 1 if k < len(words) and re.search(r'[A-Za-z0-9_-][.](?:sh|py|mjs|cjs|js|ts)$', words[k]) and UNKNOWN not in base(words[k]) else 0
+
+def stands_ready(script, cmds):
+    # The script file is only run in this text, never written, copied or changed in it.
+    name = base(script)
+    return all(name not in f for c in cmds for f in c['r']) and all(name not in t for c in cmds for t, _ in c['d']) and all(name not in w or to_script(c) == i + 1 for c in cmds for i, w in enumerate(c['w']))
+
+def used_later(cmds, files, calm=()):
     # Is a file that was written touched by anything but a known reader? A program or script beside it proves no reading.
     names = {base(f) for f in files}
     for cmd in cmds:
         said = cmd['w'] + cmd['r']
-        if not cmd['w']: continue
+        if not cmd['w'] or all(re.match(r'[A-Za-z_][A-Za-z0-9_]*=', w) and not any(n in w for n in names) for w in cmd['w']): continue
         first = base(cmd['w'][0])
+        if len(cmd['w']) == 3 and cmd['w'][0] in ('bash', 'sh', 'zsh') and cmd['w'][1] == '-n' and not cmd['r']: continue  # checks the form of a script, runs nothing
+        at = to_script(cmd)
+        # A Python file that starts nothing may be run itself; what it prints goes to plain readers only.
+        if at and base(cmd['w'][at - 1]) in calm and base(cmd['w'][0] if cmd['w'][0] != 'nice' else 'python3').startswith('python') and not cmd['r'] and all(base(c['w'][0]) in READERS - {'tee'} for c in cmds if c is not cmd and c['p'] == cmd['p'] and c['w']): continue
+        if first == 'sed' and all(w in ('-i', '', '-E', '-e') or w.endswith('.txt') or w.endswith('.md') or re.fullmatch(r's([/|#,])(?:(?!\1).)*\1(?:(?!\1).)*\1[gIp0-9]*', w) for w in cmd['w'][1:]) and '-i' in cmd['w'] and not cmd['r']: continue
+        if at and base(cmd['w'][at - 1]) not in names and stands_ready(cmd['w'][at - 1], cmds) and all(re.search(r'[.](?:md|txt|json|jsonl|csv|tsv|html|log)$', n) for n in names) and not any(c['w'] and base(c['w'][0]) not in READERS for c in cmds if c is not cmd and c['p'] == cmd['p']): continue
         if cmd['w'][0].startswith((UNKNOWN, './', '../')) and names: return True
         # A script text that names the file can run what stands in it, unless it is known to read and print only.
         if any(n in t for t, _ in cmd['d'] for n in names) and first not in ('cat', 'tee') and not (re.match(r'python[0-9.]*$', first) and all(python_inert(t) == [] for t, _ in cmd['d'])): return True
         if first in LOOKS and not cmd['r'] and all(c['w'] and base(c['w'][0]) in LOOKS | {'sort'} for c in cmds if c['p'] == cmd['p']): continue
         if first in ('echo', 'printf', 'cat', 'tee') and not any(base(w) in names for w in cmd['w'][1:]): continue
-        if any(base(w) in names or UNKNOWN in w or '*' in w or '?' in w or any(n in w for n in names) for w in said): return bool(names)
+        if any(base(w) in names or UNKNOWN in base(w) or w.endswith('/') and UNKNOWN in w or '*' in w or '?' in w or any(n in w for n in names) for w in said): return bool(names)
     return False
+
+CLOCK = r'[(]date(?: -u)?(?: [' + chr(39) + r'"]?[+][%A-Za-z0-9:.,/ _-]+[' + chr(39) + r'"]?)?[)]'  # the time of day in a note
+
+def written_as(word, source):
+    # The one place of a printed word in the source, between double quotes and with its variables: they are read, not run.
+    parts = []
+    for c in word:
+        if c == UNKNOWN: parts.append(r'[$](?:' + CLOCK + r'|[A-Za-z_][A-Za-z0-9_]*|[{][^{}$' + TICK + r']*[}])')
+        elif c == '~': parts.append(r'(?:~|[$]HOME|[$][{]HOME[}])')
+        else: parts.append((BACK * 2 + '?' if c in '"$' + BACK + TICK else '') + re.escape(c))
+    found = [m[1] for m in re.finditer('"(' + ''.join(parts) + ')"', source)]
+    return found if len(found) == 1 and '$(' not in re.sub('[$]' + CLOCK, '', found[0]) and TICK not in found[0] else []
 
 def note_quotes(cmds, source, inner=()):
     del QUOTED_ONLY[:]  # each command field of a record is read for itself
-    if ADDS_WORDS.search(source) or re.search(r'<<[^\n]*[|]&?[ \t]*\n', source): return
+    pieces = []
+    if ADDS_WORDS.search(skeleton(source)) or re.search(r'<<[^\n]*[|]&?[ \t]*\n', source): return
     for k, cmd in enumerate(cmds):
         words = cmd['w']
         if not words: continue
@@ -739,19 +832,32 @@ def note_quotes(cmds, source, inner=()):
         files = [f for c in line for f in c['r'] + ([w for w in c['w'][1:] if not w.startswith('-')] if c['w'] and base(c['w'][0]) == 'tee' else [])]
         files = [f for f in files if not re.match(r'(?:/dev/(?:null|stdout|stderr)|[0-9])$', f)]
         others = [c for c in others if not (c['p'] == cmd['p'] and c['w'] and base(c['w'][0]) == 'tee')]
-        kept = all(PLAIN_FILE.fullmatch(f) for f in files) and not used_later(others, files)
+        kept = all(PLAIN_FILE.fullmatch(f) or re.search(r'[A-Za-z0-9_-][.](?:md|txt|json|jsonl|csv|tsv|html|log)$', f) and PLAIN_FILE.fullmatch(f.replace(UNKNOWN, 'x')) for f in files) and not used_later(others, files)
         plain = [text for text, literal in cmd['d'] if literal or not ('$(' in text or TICK in text)]
         found = []
+        # A Python text that is written and then run: it counts as words when it starts nothing and nobody runs what it writes.
+        wrote = python_inert(plain[0]) if name == 'cat' and len(cmd['d']) == len(plain) == len(files) == 1 and files[0].endswith('.py') and '>>' not in source else None
+        if wrote is not None and not kept and PLAIN_FILE.fullmatch(files[0].replace(UNKNOWN, 'x')) and sum(base(files[0]) in f for c in others + [cmd] for f in map(base, c['r'])) == 1:
+            kept = not used_later(others, files, [base(files[0])]) and not used_later(others, wrote)
         if name in ('cat', 'tee') and kept: found = plain
         elif name in SEARCHERS and not any(w.startswith(('--pre', '--hostname-bin')) for w in words) and kept: found = words[1:]
-        elif name in ('echo', 'printf') and kept: found = words[1:]
+        elif name in ('echo', 'printf') and kept: found = [w for w in words[1:] if w in source] + [x for w in words[1:] if len(w) < 20000 and w not in source for x in written_as(w, source)]
+        elif to_script(cmd) and kept and stands_ready(words[to_script(cmd) - 1], cmds + list(inner)):
+            SCRIPT_DATA.add(id(cmd))
+            found = plain + [x for w in words[to_script(cmd):] if len(w) < 20000 for x in ([w] if w in source else written_as(w, source))]
         elif re.match(r'python[0-9.]*$', name) and kept:
             scripts = [words[i + 1] for i, w in enumerate(words[:-1]) if w == '-c'] or (plain if all(w in ('-', '-I', '-u', '-B') for w in words[1:]) else [])
             for body in scripts:
                 writes = python_inert(body)
                 if writes is not None and not used_later(others, writes): found.append(body)
-        # Only the one place that was read as data: the same words standing anywhere else keep the search on both.
-        QUOTED_ONLY.extend(text for text in found if source.count(text) == 1)
+        pieces.extend(found)
+    # Only the places that were read as data: the same words standing anywhere else keep the search on all of them.
+    rest = source
+    for text in sorted(set(pieces), key=len, reverse=True):
+        times = rest.count(text)
+        if not text.strip() or times != pieces.count(text): continue
+        QUOTED_ONLY.extend([text] * times)
+        rest = rest.replace(text, ' ')
 
 def quotes_out(text):
     for piece in QUOTED_ONLY:
@@ -772,6 +878,38 @@ def without(text, spans):
     parts.append(text[pos:])
     return ' '.join(parts)
 
+# Folders that a system has directly under the root (macOS and Linux). Another name there is one of our own.
+SYSTEM_TOP = set('applications bin boot cores data dev etc home lib lib32 lib64 library media mnt network nix opt private proc root run sbin snap srv sys system tmp users usr var volumes workspace'.split())
+WHOLE_BELOW = {'volumes', 'users', 'home', 'mnt', 'media', 'usr', 'private', 'system'}  # one level deeper is still a whole person, disk or system
+
+def own_top(name):
+    # A top-level name that belongs to the system, exists here now, or is no plain name.
+    return not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', name) or name.lower() in SYSTEM_TOP or os.path.lexists('/' + name)
+
+def disk_meant(text, at):
+    # The words behind a removal in a text that cannot be followed to its end: is one of its targets the disk itself, or
+    # a whole part of it? A folder of its own is not, whoever reads the text.
+    if re.search(r'(?:^|[^A-Za-z0-9_])(?:xargs|parallel)(?:[^A-Za-z0-9_][^\n;&|]*)?$', text[:at]): return True  # its targets come from elsewhere
+    line = re.split(r'[\n;&|]|[' + chr(34) + chr(39) + r'][,)]', text[at:].replace(BACK + '\n', ' '))[0]
+    for word in line.split():
+        word = word.strip(chr(34) + chr(39) + TICK + '()[]},:')
+        if re.fullmatch(r'[$][^/]*/+[*]*', word): return True  # a name that may be empty, with only a slash behind it
+        if not word.startswith('/'): continue
+        if re.match('/+system/+volumes/+data(?:/|$)', word, re.I): return True  # the same disk by its other name
+        m = re.match(r'/+([A-Za-z0-9_-][A-Za-z0-9_.-]*)(.*)$', word)
+        if not m or m[2] and m[2][0] != '/': return True
+        top = m[1].rstrip('.')
+        below = [p for p in m[2].split('/') if p and p != '.']
+        if '..' in below: return True
+        while below and re.fullmatch(r'[*?.{},!]+', below[-1]): below.pop()
+        if not below:
+            if own_top(top): return True
+            continue
+        if top.lower() in SYSTEM_TOP - {'tmp'} and not re.match(r'[A-Za-z0-9_.-]', below[0]): return True
+        if len(below) == 1 and top.lower() in WHOLE_BELOW: return True
+        if any(p.lower() in KEPT for p in below): return True
+    return False
+
 def place(t, wide):
     # 'root' = the root (wide: or a top-level folder of it), 'home' = the home folder,
     # 'here' = the current folder or its parent. None = a path under one of them.
@@ -790,9 +928,9 @@ def place(t, wide):
         return 'home' if posixpath.normpath('/' + '/'.join(parts)) == '/' else None
     if t.startswith('/'):
         path = posixpath.normpath('/' + '/'.join(parts))
-        if path == '/' or (wide and path.count('/') == 1): return 'root'
+        if path == '/' or (wide and path.count('/') == 1 and own_top(path[1:])): return 'root'
         # Whole volumes and whole homes: an external drive, another account's home, the macOS data volume.
-        if re.match(r'^/(?:Volumes|Users|home|mnt|media)/[^/]+$', path) or path == '/System/Volumes/Data': return 'root'
+        if re.match(r'^/(?:Volumes|Users|home|mnt|media|usr|private|System)/[^/]+$', path) or path == '/System/Volumes/Data': return 'root'
         return None
     if not parts: return 'here'
     path = posixpath.normpath('/'.join(parts))
@@ -819,9 +957,16 @@ def dd_hits(words):
         for a in words[i + 1:]:
             if not a.lower().startswith('of='): continue
             value = a[3:]
-            if value.startswith(UNKNOWN): return True
+            if value.startswith(UNKNOWN):
+                WHY.append('an output whose name this text does not say')
+                return True
+            if UNKNOWN not in value and leads_to_device(value):
+                WHY.append('the output ' + value + ', which leads to a device')
+                return True
             value = re.sub(r'^/+', '/', value)
-            if value.startswith('/dev/') and not re.match(r'/dev/(null|zero|stdout|stderr|tty|u?random|fd/[0-9]+)$', value): return True
+            if value.startswith('/dev/') and not re.match(r'/dev/(null|zero|stdout|stderr|tty|u?random|fd/[0-9]+)$', value):
+                WHY.append('the output ' + value.replace(UNKNOWN, '?') + ', a device')
+                return True
     return False
 
 # Hand-off gate (when unsure, keep refusing): a command that hands text to something that runs
@@ -893,17 +1038,366 @@ def dd_null_read_under_alarm(plain):
     matches = sum(len(plain.findall(text)) for text in HANDOFF_TEXTS)
     return runs >= 1 and runs >= matches
 
+# ---- 29 Dec 2026, second part: values set in the same text, and what a reset, a disk copy or a database word would really do.
+HEREDOC = re.compile(r'<<-?[ \t]*([' + chr(39) + chr(34) + r']?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n(.*?)(?:^[ \t]*\2[ \t]*$|\Z)', re.S | re.M)
+SETS = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=("[^"\n]*"|' + chr(39) + '[^' + chr(39) + r'\n]*' + chr(39) + r'|[^\s;&|()<>"' + chr(39) + r']*)(?=[ \t]*(?:$|[\n;]|&&))')
+OPENS = {'if': 1, 'for': 1, 'while': 1, 'until': 1, 'case': 1, 'select': 1, 'fi': -1, 'done': -1, 'esac': -1}
+
+def bodies(text):
+    return [(m.start(3), m.end(3)) for m in HEREDOC.finditer(text)]
+
+def skeleton(text):
+    # The command without its heredoc bodies.
+    out, pos = [], 0
+    for a, b in bodies(text):
+        if a >= pos: out.append(text[pos:a]); pos = b
+    return ''.join(out) + text[pos:]
+
+def filled(text):
+    # A variable that this text sets exactly once, to a plain value, at a place that always runs, is read as that value.
+    # Not between single quotes and not in a heredoc: another shell reads those, and there the variable may be empty.
+    bare = skeleton(text)
+    if '=' not in bare and ':?' not in bare or re.search(r'(?<![\w-])(?:eval|source|unset|read|mapfile|getopts|printf[ \t]+-v)(?![\w-])|(?:^|[;&|\n])[ \t]*[.][ \t]', bare): return text
+    counts = {}
+    for name in re.findall(r'(?<![\w$-])([A-Za-z_]\w*)[+]?=', bare) + re.findall(r'(?<![\w-])(?:for|select)[ \t]+([A-Za-z_]\w*)', bare): counts[name] = counts.get(name, 0) + 1
+    skip = dict(bodies(text))
+    values, out = {}, []
+    quote, depth, start, i = '', 0, True, 0
+    while i < len(text):
+        c = text[i]
+        if i in skip and skip[i] > i:
+            out.append(text[i:skip[i]]); i = skip[i]; start = True
+            continue
+        if c == BACK:
+            out.append(text[i:i + 2]); i += 2; start = False
+            continue
+        if quote == chr(39) or c == chr(39) and not quote:
+            if c == chr(39): quote = '' if quote else c
+            out.append(c); i += 1; start = False
+            continue
+        if c == '"': quote = '' if quote else c
+        if c == '$':
+            m = re.compile(r'\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})').match(text, i)
+            name = m and (m[1] or m[2])
+            stops = re.compile(r'\$\{([A-Za-z_]\w*):[?][^{}]*\}').match(text, i)
+            if name in values:
+                out.append(values[name]); i = m.end(); start = False
+                continue
+            if stops and stops[1] in values:
+                out.append(values[stops[1]]); i = stops.end(); start = False
+                continue
+            if stops: # this form ends the shell when the variable is empty, so it stands for one name
+                out.append('/value-of/' + stops[1]); i = stops.end(); start = False
+                continue
+        if not quote:
+            m = SETS.match(text, i) if start and depth == 0 else None
+            if m and counts.get(m[1]) == 1:
+                raw = m[2].strip('"')
+                for name, value in values.items(): raw = re.sub(r'\$(?:\{' + name + r'\}|' + name + r'(?!\w))', lambda _: value, raw)
+                if m[2][:1] == chr(39): raw = m[2][1:-1]
+                if re.fullmatch(r'[A-Za-z0-9_./:@%+=,-]+', raw):
+                    values[m[1]] = raw
+                    out.append(text[i:m.end()]); i = m.end(); start = False
+                    continue
+            m = re.compile(r'[A-Za-z_]+').match(text, i)
+            if m and (i == 0 or not re.match(r'[\w$./-]', text[i - 1])):
+                step = OPENS.get(m[0], 0)
+                if step > 0 or text[:i].rstrip(' \t')[-1:] in ('', ';', '\n', '&'): depth += step
+                out.append(m[0]); i = m.end(); start = False
+                continue
+            if c in '({': depth += 1
+            elif c in ')}': depth += -1 if depth > 0 else 999  # a closing sign without its opening one: not understood
+            if c in ';\n' or c == '&' and text[i - 1:i] == '&' and depth == 0: start = c != '&'
+            elif c not in ' \t': start = False
+        out.append(c); i += 1
+    return ''.join(out)
+
+def half_read():
+    # A command that could not be read whole. A sentence inside one of its arguments that is no shell text is not meant.
+    return any(t in SOURCES for t in UNREAD)
+
+# -- a disk copy: only where it writes counts
+SAFE_DEV = r'/dev/(?:null|zero|stdout|stderr|tty|u?random|fd/[0-9]+|shm/[\w.-][^\s]*)'
+
+def leads_to_device(p):
+    # A file name can be a link to a disk: what it leads to is judged, on this computer.
+    import stat
+    try: mode = os.stat(os.path.expanduser(p)).st_mode
+    except (OSError, ValueError): return False
+    return (stat.S_ISBLK(mode) or stat.S_ISCHR(mode)) and not re.fullmatch(SAFE_DEV, os.path.realpath(p))
+
+def dd_text_safe(text):
+    # Every mention of the program in a text that is handed on: each output it names is a plain file, nothing can add another.
+    if re.search(r'(?<![-\w])(?:xargs|parallel)(?![-\w])', skeleton(text)) or DEV_WRITE.search(text): return False
+    for m in re.finditer(r'of=([' + chr(39) + chr(34) + r']?)([^\s;|&)' + chr(39) + chr(34) + r']*)', text):
+        value = re.sub(r'^/+', '/', re.sub(r'^[$](?:HOME|[{]HOME[}])/', '~/', m[2]))
+        if not value or not re.fullmatch(r'[A-Za-z0-9_./:@%+=,~-]+', value): return False
+        if value.startswith('/dev/') and not re.fullmatch(SAFE_DEV, value) or '/../' in value or leads_to_device(value): return False
+    for m in re.finditer(r'(?<![\w.-])dd(?![\w-])([^\n;|&)]*)', text):
+        if 'if=' in m[1] and 'of=' not in m[1] and re.search(r'[$%{}+' + TICK + r']', m[1]): return False
+    return True
+
+def dd_unsaid():
+    # Where a disk copy writes is not said: a word or a target that only an unknown value holds, or an inherited channel.
+    for cmds in READ:
+        for k, cmd in enumerate(cmds):
+            at = next((i for i, w in enumerate(cmd['w']) if base(w).lower() == 'dd'), None)
+            if at is None: continue
+            line = [c for c in cmds[k:] if c['p'] == cmd['p']]
+            targets = [t for c in line for t in c['r']] + [w for c in line if c['w'] and base(c['w'][0]) == 'tee' for w in c['w'][1:]]
+            if any(w.startswith(UNKNOWN) or re.fullmatch(r'of=/dev/fd/(?![012]$).*', w) for w in cmd['w'][at + 1:]) or any(t.startswith((UNKNOWN, '/dev/' + UNKNOWN)) or re.fullmatch(r'[3-9]|[1-9][0-9]+', t) for t in targets):
+                WHY.append('an output whose name this text does not say')
+                return True
+    return False
+
+# -- database words: a no only when a database program, or a database call in a script, is handed them
+DB_NAMES = r'(?:psql|sqlite3?|mysql|mariadb|mysqlsh|duckdb|sqlcmd|cockroach|clickhouse(?:-client)?|usql|pgcli|mycli|litecli|sqlplus|bq|prisma|turso|wrangler)'
+DB_PROGRAM = re.compile(DB_NAMES + r'\Z', re.I)
+DB_MARK = re.compile(r'(?<![\w-])' + DB_NAMES + r'(?![\w-])|better-sqlite3|DatabaseSync|psycopg|asyncpg|pymysql|aiosqlite|sqlalchemy|knex|sequelize|typeorm|drizzle|require\([^)]*pg[' + chr(39) + chr(34) + r']\)|from [' + chr(39) + chr(34) + r']pg', re.I)
+DB_CALL = re.compile(r'[.]\s*(?:exec|execute|executemany|executescript|prepare|query|run|raw|unsafe|[$]?(?:execute|query)Raw(?:Unsafe)?)\s*[(' + TICK + ']')
+SCRIPTS = re.compile(r'(?:python[0-9.]*|perl|ruby|node|deno|bun|tsx|ts-node|php)\Z')
+SHELL_NAMES = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'source', '.', 'eval'}
+
+def own_test_base(body):
+    # Every database this script opens is one of its own: in memory, in a folder it has just made, or at a place in a
+    # temporary folder where nothing stands yet. A temporary path that already holds something is not known to be its own.
+    opened = re.findall(r'(?:connect|Database|DatabaseSync)\(\s*([^,)\n]*(?:\([^)\n]*\))?)', body)
+    # A second name for a file, or a database joined in later, can lead to one that is not its own.
+    if not opened or any(re.search(r'(?<![\w-])(?:ln|link|symlink|symlinkSync|mount)(?![\w-])', t) for t in SOURCES) or re.search(r'\battach\b', body, re.I): return False
+    made = set(re.findall(r'(?:const |let |var )?\b(\w+)\s*=\s*[^\n;]*(?:mkdtemp|mkdtempSync|TemporaryDirectory|mktemp)\w*\(', body))
+    for _ in range(3): made |= {a for a, b in re.findall(r'(?:const |let |var )?\b(\w+)\s*=\s*([^\n;]*)', body) if any(re.search(r'(?<![\w.])' + m + r'(?!\w)', b) for m in made) and not re.search(r'[.][.]|connect|Database', b)}
+    for one in opened:
+        literal = re.fullmatch(r'\s*[' + chr(39) + chr(34) + r']([^' + chr(39) + chr(34) + r']*)[' + chr(39) + chr(34) + r']\s*', one)
+        if literal and literal[1] == ':memory:': continue
+        if literal and re.match(r'(?:/private)?/tmp/[^/]+/.', literal[1]) and '..' not in literal[1] and not os.path.lexists(literal[1]) and os.path.realpath(os.path.dirname(literal[1])).startswith(('/private/tmp/', '/tmp/')): continue
+        if not literal and '..' not in one and any(re.search(r'(?<![\w.])' + m + r'(?!\w)', one) for m in made): continue
+        return False
+    return True
+
+def script_hands_words(name, body, plain):
+    if not plain.search(body): return False
+    if name.startswith('python'):
+        import ast
+        try: tree = ast.parse(body)
+        except (SyntaxError, ValueError, RecursionError): return True
+        calls = False
+        for n in ast.walk(tree):
+            if not isinstance(n, ast.Call): continue
+            called = getattr(n.func, 'attr', None) or getattr(n.func, 'id', '')
+            if called in ('execute', 'executemany', 'executescript', 'raw', 'exec_driver_sql', 'read_sql'): calls = True
+            elif called in ('exec', 'eval', 'getattr', '__import__', 'import_module'): return True
+            elif called in ('run', 'Popen', 'call', 'check_call', 'check_output', 'system', 'popen') or called.startswith(('spawn', 'exec', 'posix_spawn')):
+                if any(isinstance(k, ast.Constant) and isinstance(k.value, str) and DB_MARK.search(k.value) for k in ast.walk(n)): return True
+        return calls and not own_test_base(body)
+    return bool(DB_MARK.search(body) or DB_CALL.search(body)) and not own_test_base(body)
+
+def db_hits(plain):
+    # Reads every command that really runs, with what flows into it. A text that cannot be read whole keeps the plain search.
+    if any(plain.search(t) and (DB_MARK.search(t) or t in SOURCES) for t in UNREAD): return True
+    # A statement typed as the command itself is meant for a database, whatever reads it. The program truncate takes options.
+    if any(len(c['w']) > 1 and plain.match(' '.join(c['w'])) and not c['w'][1].startswith('-') for cmds in TOP for c in cmds):
+        WHY[:] = ['a database statement stands here as a command of its own']
+        return True
+    for cmds in READ:
+        lines, files = {}, {}
+        for cmd in cmds: lines.setdefault(cmd['p'], []).append(cmd)
+        for line in lines.values():
+            text = '\n'.join([w for c in line for w in c['w']] + [t for c in line for t, _ in c['d']])
+            targets = [f for c in line for f in c['r']] + [w for c in line if c['w'] and base(c['w'][0]) == 'tee' for w in c['w'][1:]]
+            if plain.search(text):
+                for f in targets: files[base(f)] = text
+        for line in lines.values():
+            words = [w for c in line for w in c['w']]
+            if not words: continue
+            names = [base(w) for w in words]
+            given = [t for c in line for t, _ in c['d']] + [files[n] for n in {base(w) for w in words + [f for c in line for f in c['r']]} if n in files]
+            text = '\n'.join(words + given)
+            # Only programs: the first word of each command, or one behind a starter such as env, sudo, ssh or xargs.
+            heads = [n for c in line for k, n in enumerate(base(w) for w in c['w']) if k == 0 or not any(base(w) in SEARCHERS | {'echo', 'printf', 'cat', 'git', 'gh', 'curl', 'sed', 'tee', 'ls', 'cp', 'mv', 'head', 'tail', 'wc'} for w in c['w'][:1])]
+            if any(DB_PROGRAM.match(n) for n in heads):
+                WHY[:] = ['the database program ' + next(n for n in heads if DB_PROGRAM.match(n)) + ' stands in this command']
+                if plain.search(text) and not (any(n.startswith('sqlite') for n in names) and ':memory:' in words): return True
+                if any(w == UNKNOWN or w == '-f' or w == '-c' and UNKNOWN in text for w in words) and any(plain.search(t) for t in SOURCES): return True
+            if words[0].startswith(UNKNOWN) and plain.search(text): return True
+            if 'curl' in heads and plain.search(text) and re.search(r'https?://\S*(?:sql|query|database|supabase|neon|turso)', text, re.I): return True
+            if any(re.match(r'--(?:pre|hostname-bin)=', w) and DB_MARK.search(w) for w in words) and plain.search(text): return True
+            for n in heads:
+                if SCRIPTS.match(n) and any(script_hands_words(n, t, plain) for t in given + [w for w in words if re.search(r'\s', w)]): return True
+                if n in SHELL_NAMES and any(plain.search(t) and DB_MARK.search(t) for t in given): return True
+    return False
+
+# -- a hard reset: in this session's own work copy, with nothing in it that would be lost
+CHANGES_NOTHING = {'cd', 'pwd', 'echo', 'printf', 'date', 'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'cut', 'sort', 'uniq', 'jq', 'test', '[', 'true', 'sleep', 'set', 'export', 'shasum', 'stat', 'df', 'exit', 'tr', 'awk', 'comm', 'diff', 'cmp', 'basename', 'dirname', 'du', 'then', 'else', 'fi', 'if', '!', 'which', 'uname', 'ps', 'pgrep', 'mktemp', 'whoami', 'hostname', 'seq'}
+CHANGES_NAMED = {'cp', 'mv', 'mkdir', 'touch', 'tee', 'rm', 'rmdir', 'ln', 'chmod', 'sed'}  # they change only what they name
+GIT_KEEPS = {'fetch', 'status', 'log', 'rev-parse', 'show', 'diff', 'rev-list', 'merge-base', 'cat-file', 'ls-files', 'ls-tree', 'ls-remote', 'cherry', 'describe', 'for-each-ref', 'merge-tree', 'reset', 'grep', 'bundle', 'worktree', 'write-tree', 'commit-tree', 'hash-object'}
+GIT_READS = GIT_KEEPS - {'reset', 'worktree', 'fetch'}
+
+def asks_git(where, *args):
+    import subprocess
+    r = subprocess.run(['git', '--no-optional-locks', '-C', where, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1.5,
+                       env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')})
+    return r.returncode, r.stdout.decode('utf-8', 'replace')
+
+def copies_file():
+    root = os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd()
+    return os.path.join(root, '.instar', 'state', 'machine-local', 'work-copies.jsonl')
+
+def no(reason):
+    WHY.append(reason)
+    return False
+
+def made_here(top):
+    # The newest note about this folder names this session, and the copy is not older than the note.
+    me, newest = os.environ.get('INSTAR_SESSION_NAME', ''), None
+    if not me: return False
+    with open(copies_file(), encoding='utf-8') as f:
+        for line in f:
+            try: row = json.loads(line)
+            except ValueError: continue
+            if row.get('path') == top: newest = row
+    info = os.stat(os.path.join(top, '.git'))
+    return bool(newest) and newest.get('session') == me and getattr(info, 'st_birthtime', info.st_mtime) >= newest.get('t', 1e99) - 1 and getattr(info, 'st_birthtime', info.st_mtime) <= newest['t'] + 600
+
+def nothing_lost(where, target, moved, touched=()):
+    code, out = asks_git(where, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir')
+    if code or len(out.split('\n')) < 3: return False
+    top, own, common = out.split('\n')[:3]
+    if own == common: return no('this is a shared checkout, not a separate work copy')
+    if any((t + '/').startswith(os.path.realpath(top) + '/') for t in touched): return no('a file of the work copy is changed before the reset in the same command')
+    if not made_here(top): return no('nothing shows that this session made the work copy; a new worktree that it adds is noted as its own')
+    code, out = asks_git(where, 'status', '--porcelain', '--untracked-files=no', '--ignore-submodules=none')
+    if code or out.strip(): return no('the work copy holds changes that are not committed')
+    # A small letter or an S: Git was told not to look at this file, so the status does not show its edits.
+    code, held = asks_git(top, 'ls-files', '-v', '-z')
+    if code or any(f[0].islower() or f[0] == 'S' and os.path.lexists(os.path.join(top, f[2:])) for f in held.split('\0') if f): return no('git was told not to look at a file here, so its edits do not show')
+    code, there = asks_git(where, 'rev-parse', '--verify', '--quiet', '--end-of-options', target + '^{commit}')
+    if code: return no('the target of the reset is not known here')
+    # A hard reset takes the whole work copy, also when it is called in a folder below.
+    code, loose = asks_git(top, 'ls-files', '-o', '--directory', '--no-empty-directory', '-z')
+    if code: return False
+    loose = [f.rstrip('/') for f in loose.split('\0') if f]
+    if moved and not re.fullmatch(r'[0-9a-f]{40}', target):
+        # What a fetch in the same text brings is not known yet: no file that nobody has saved may stand in its way.
+        code, new = asks_git(top, 'ls-files', '-o', '--exclude-standard', '--directory', '--no-empty-directory', '-z')
+        if code or new: return no('a file that git does not hold lies in the work copy, and what the fetch brings is not known yet')
+    there = there.strip()
+    if loose:
+        # The same place: the same name (many disks do not tell capital letters apart), or a file where its folder is now.
+        code, tree = asks_git(top, 'ls-tree', '-r', '-t', '-z', '--full-tree', there)
+        rows = [r.split('\t', 1) for r in tree.split('\0') if r]
+        taken, flat = {r[1].casefold() for r in rows}, {r[1].casefold() for r in rows if ' tree ' not in r[0]}
+        if code or any(f in taken or any(f[:i] in flat for i, c in enumerate(f) if c == '/') for f in (x.casefold() for x in loose)): return no('a file that git does not hold would be overwritten')
+    # The present tip must stay reachable: from the target, or from a reference that is not this copy's own branch.
+    if asks_git(where, 'merge-base', '--is-ancestor', 'HEAD', there)[0] == 0: return True
+    code, branch = asks_git(where, 'symbolic-ref', '--quiet', 'HEAD')
+    args = ['rev-list', '-n1', 'HEAD', '--not'] + (['--exclude=' + branch.strip()] if code == 0 else []) + ['--glob=refs/*']
+    code, left = asks_git(where, *args)
+    return code == 0 and not left.strip() or no('the last commit is held by no other branch; save it under a branch name first')
+
+def resets_are_safe(plain):
+    # Only a text that was read whole, whose commands before the reset leave every file as it is.
+    if len(SOURCES) != 1 or half_read() or len(TOP) != 1: return False
+    aside = re.compile(r'GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE\w*|NAMESPACE|EXEC_PATH|CONFIG\w*)(?![A-Za-z])')
+    if aside.search(SOURCES[0]) or any(aside.match(k) for k in os.environ): return no('a setting for git (GIT_DIR and the like) can lead it to another folder than the one named here')
+    for cmd in [c for group in INNER for c in group]:
+        inner = [w for w in cmd['w'] if not re.match(r'[A-Za-z_]\w*=', w)]
+        if inner and base(inner[0]) not in CHANGES_NOTHING and not (base(inner[0]) == 'git' and (any(w in GIT_READS for w in inner[1:]) or inner[-2:] == ['branch', '--show-current'] or 'config' in inner and '--get' in inner)): return no('a command inside a substitution is not known to change nothing; run the reset as a command of its own')
+    # stale: why the look at the folder that is taken now would no longer be true when the next reset runs.
+    where, moved, seen, touched, stale, loop = os.getcwd(), False, 0, [], None, False
+    alone = '; run the reset as a command of its own'
+    for cmd in TOP[0]:
+        words = [w for w in cmd['w']]
+        while words and re.match(r'[A-Za-z_]\w*=', words[0]): words.pop(0)
+        while words and words[0] in ('nice', 'command', 'time'): words = words[3:] if words[:2] == ['nice', '-n'] else words[1:]
+        while words and words[0] in LEADERS: loop = words.pop(0) in ('while', 'until') or loop
+        name = base(words[0]) if words else ''
+        # What is written before the reset is an unsaved change only where it lies in the work copy itself.
+        changed = [f for f in cmd['r'] if not re.match(r'/dev/null$|[0-9]$', f)]
+        if name in CHANGES_NAMED and (name != 'sed' or any(w.startswith('-i') for w in words)): changed += [w for w in words[1:] if not w.startswith('-')]
+        for f in changed:
+            if UNKNOWN in f or not f.startswith(('/', '~')) and where is None: stale = stale or 'a file is written before the reset, and this text does not say where'
+            else: touched.append(os.path.realpath(os.path.join(where or '/', os.path.expanduser(f))))
+        if not words: continue
+        if name == 'cd':
+            if len(words) != 2 or UNKNOWN in words[1] or words[1].startswith(('-', '~')): where = None
+            elif where or words[1].startswith('/'): where = os.path.join(where or '/', words[1])
+            continue
+        if name == 'git':
+            at, rest = where, words[1:]
+            while rest[:1] and rest[0].startswith('-'):
+                if rest[0] != '-C' or len(rest) < 2 or UNKNOWN in rest[1]: at = None; rest = rest[2:] if rest[0] in ('-C', '-c') else rest[1:]
+                else: at = os.path.join(at or '/', rest[1]) if at or rest[1].startswith('/') else None; rest = rest[2:]
+            if not rest: continue
+            if rest[0] == 'reset' and '--hard' in rest:
+                aims = [w for w in rest[1:] if not w.startswith('-')]
+                if stale or loop: return no(stale or 'it stands in a loop, and what the round before it left is not known' + alone)
+                if at is None or any(UNKNOWN in w for w in rest): return no('this text does not say in which folder, or to which commit; write both out')
+                if len(aims) > 1 or any(w.startswith('-') and w not in ('--hard', '-q', '--quiet') for w in rest[1:]): return no('a form of the reset that is not read')
+                if not nothing_lost(at, aims[0] if aims else 'HEAD', moved, touched): return False
+                seen += 1
+            elif rest[0] == 'branch' and not any(re.match(r'-[A-Za-z]*[dDmMfC]|--(?:delete|move|force|copy)', w) for w in rest): continue
+            elif rest[0] == 'worktree' and rest[1:2] != ['list'] or rest[0] == 'reset' and any(not w.startswith('-') for w in rest[1:]) or rest[0] not in GIT_KEEPS: stale = stale or 'git ' + rest[0].replace(UNKNOWN, '?') + ' runs before the reset, and what it leaves is not known yet' + alone
+            moved = moved or rest[0] in ('fetch', 'checkout', 'switch', 'reset', 'remote')
+        elif name not in CHANGES_NOTHING | CHANGES_NAMED: stale = stale or name.replace(UNKNOWN, '?') + ' runs before the reset, and what it changes is not known yet' + alone
+    if stale and not seen: return no(stale)
+    whole = quotes_out(' '.join(SOURCES))
+    return seen > 0 and seen == len(re.findall(r'(?<![\w-])reset(?![\w-])[^\n;|&]*--hard', whole)) or no('the words of a reset stand in a part of this text that is not read')
+
+def note_copies():
+    # Who made a work copy: noted when the command that makes it is read and nothing stands at that place yet.
+    import time
+    where = os.getcwd()
+    for cmd in (TOP[0] if len(TOP) == 1 else []):
+        words = [w for w in cmd['w']]
+        if words[:1] == ['cd'] and len(words) == 2 and UNKNOWN not in words[1]: where = os.path.join(where, words[1])
+        if 'git' not in [base(w) for w in words] or 'worktree' not in words or 'add' not in words: continue
+        k = words.index('worktree'); at = where
+        if '-C' in words[:k]: at = os.path.join(where, words[words.index('-C') + 1])
+        rest, aims = words[k + 2:], []
+        while rest:
+            w = rest.pop(0)
+            if w in ('-b', '-B', '--reason') and rest: rest.pop(0)
+            elif not w.startswith('-'): aims.append(w)
+        if not aims or UNKNOWN in aims[0] or os.path.lexists(os.path.join(at, aims[0])) or not os.environ.get('INSTAR_SESSION_NAME'): continue
+        path = os.path.join(at, aims[0]); path = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path.rstrip('/')))
+        os.makedirs(os.path.dirname(copies_file()), mode=0o700, exist_ok=True)
+        fd = os.open(copies_file(), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'a') as f: f.write(json.dumps({'t': time.time(), 'session': os.environ['INSTAR_SESSION_NAME'], 'path': path}) + '\n')
+
+SQL_RULES = {'DROP TABLE', 'DROP DATABASE', 'TRUNCATE', 'DELETE FROM'}
+PASSED = []  # what only the second reading set free
+
 def is_real(rule):
     plain = re.compile(re.escape(rule) if rule == BOMB_RULE else rule, re.I)
-    texts = (EXACT_TEXT.get(k, text) for k, text in enumerate(LEGACY)) if rule in RM_RULES else LEGACY
-    if any(plain.search(text) for text in texts):
-        if rule != DD_RULE or not dd_null_read_under_alarm(plain): return True
+    if rule in SQL_RULES:
+        if db_hits(plain): return True
+        PASSED.append('sql: words that no database gets')
+        return False
+    # A place that was read as a quote is a quote for every rule.
+    texts = [EXACT_TEXT.get(k, text) for k, text in enumerate(LEGACY)] if rule in RM_RULES else ['' if text in QUOTED_ONLY else quotes_out(text) for text in LEGACY] if rule.startswith('git') else LEGACY
+    if rule == ROOT_RULE:
+        # First what is removed, then who runs the text.
+        plain = re.compile('rm -rf (?=[' + chr(34) + chr(39) + ']*/)', re.I)
+        found = any(plain.search(text) for text in texts)
+        texts = [text if any(disk_meant(text, m.end()) for m in plain.finditer(text)) else '' for text in texts]
+        if found and not any(texts): PASSED.append('rm: a folder of its own, not the disk')
+        elif found: WHY.append('words for removing the disk or a whole part of it, in a text that this check cannot follow to its end. If they are only words: write the file with the file tool, then run it')
+    if any(plain.search(text) and (rule not in RM_RULES or plain.search(AS_WRITTEN.get(LEGACY[k], text))) for k, text in enumerate(texts)):
+        if 'reset' in rule and resets_are_safe(plain):
+            PASSED.append('reset: own work copy, nothing unsaved')
+            return False
+        if rule == DD_RULE and not half_read() and not dd_unsaid() and all(dd_text_safe(quotes_out(t)) for t in LEGACY if plain.search(t)):
+            PASSED.append('dd: writes no device')
+        elif rule != DD_RULE or not dd_null_read_under_alarm(plain): return True
     if rule == BOMB_RULE: return STATE['bomb']
     if rule == DEVICE_RULE: return any(t.startswith('/dev/sda') for t in REDIRS)
     if rule in RM_RULES: return any(rm_hits(words, RM_RULES[rule]) for words in LIVE)
-    if rule == DD_RULE: return any(dd_hits(words) for words in LIVE) or any(any(base(w).lower() == 'dd' for w in words) for words in LIVE) and any(DEV_WRITE.search(t) for t in SOURCES)
+    if rule == DD_RULE: return dd_unsaid() or any(dd_hits(words) for words in LIVE) or any(any(base(w).lower() == 'dd' for w in words) for words in LIVE) and any(DEV_WRITE.search(t) for t in SOURCES)
     if rule == MKFS_RULE: return any(base(w).lower().startswith('mkfs.') for words in LIVE for w in words)
-    return any(plain.search(' '.join(words)) for words in LIVE)
+    if not any(plain.search(' '.join(words)) for words in LIVE): return False
+    if 'reset' in rule and resets_are_safe(plain): PASSED.append('reset: own work copy, nothing unsaved')
+    else: return True
+    return False
 
 def host_hit(words):
     # Four things on the code host that a session never types: they cannot be fetched back, or only our own programs may
@@ -976,6 +1470,10 @@ try:
             sources = found if readable else [source]
     except (ValueError, TypeError):
         pass
+    if readable:
+        written, sources = sources, [filled(t) for t in sources]
+        AS_WRITTEN.update(zip(sources, written))
+    else: UNREAD.extend(sources)
     SOURCES.extend(sources)
     for text in sources:
         exact_spans = []
@@ -989,6 +1487,9 @@ try:
             if newer != older: OLDER_TEXT[len(LEGACY)], EXACT_TEXT[len(LEGACY)] = older, newer
             LEGACY.append(text)
             if readable and hands_off(text): HANDOFF_TEXTS.append(text)
+    if rules == ['work-copies']:
+        note_copies()
+        sys.exit(0)
     if rules == ['code-host']:
         for words in LIVE:
             hit = host_hit(words)
@@ -999,11 +1500,13 @@ try:
     for rule in rules:
         if is_real(rule):
             print(rule)
+            if WHY: print('Found: ' + WHY[-1][:300] + '.')
             sys.exit(3)
     for rule in rules:
         if rule in RM_RULES and any(re.search(rule, old, re.I) for old in OLDER_TEXT.values()):
-            print('passed ' + rule)  # only the plain removals and quotes set it free: the caller records that
+            PASSED.append('rm: a plain name or a quote')  # the caller records that
             break
+    if PASSED: print(PASSED[0])
     sys.exit(0)
 except SystemExit:
     raise
@@ -1018,8 +1521,9 @@ guard_anchor_verdict() {
 # The same question for the loop of risky patterns, silent, and with a line for what only its plain folder names set free.
 guard_anchor_clear() {
   local seen
-  seen=$(guard_anchor_verdict "$1" 2>/dev/null) || return 1
-  if [ -n "$seen" ]; then guard_log_pass "rm: a plain name or a quote"; fi
+  GUARD_WHY=''
+  seen=$(guard_anchor_verdict "$1" 2>/dev/null) || { GUARD_WHY=$(printf '%s\n' "$seen" | sed -n 2p); return 1; }
+  if [ -n "$seen" ]; then guard_log_pass "$seen"; fi
 }
 
 # Quotes or list separators can hide a risky operand from the fast text check.
@@ -1049,14 +1553,20 @@ guard_no_word_check() {
   done
 }
 
+# Who makes a work copy is noted, so that a later hard reset in it can be told from one in somebody else's.
+if [[ "$INPUT" == *worktree*add* ]]; then guard_anchor_verdict work-copies >/dev/null 2>&1; fi
+
 # The root, home and raw-device rules in every spelling: split or reordered flags, quoted targets.
 if printf '%s' "$INPUT" | grep -qiE '(rm|dd)([^A-Za-z0-9_]|$)'; then
   GUARD_ANCHOR_HIT=$(guard_anchor_verdict "rm -rf /" "rm -rf ~" "dd if=")
   GUARD_ANCHOR_RC=$?
-  if [ "$GUARD_ANCHOR_RC" -eq 0 ] && [ -n "$GUARD_ANCHOR_HIT" ]; then guard_log_pass "rm: a plain name or a quote"; fi
+  if [ "$GUARD_ANCHOR_RC" -eq 0 ] && [ -n "$GUARD_ANCHOR_HIT" ]; then guard_log_pass "$GUARD_ANCHOR_HIT"; fi
   if [ "$GUARD_ANCHOR_RC" -eq 3 ]; then
+    GUARD_WHY=$(printf '%s\n' "$GUARD_ANCHOR_HIT" | sed -n 2p)
+    GUARD_ANCHOR_HIT=$(printf '%s\n' "$GUARD_ANCHOR_HIT" | sed -n 1p)
     guard_log_refusal "$GUARD_ANCHOR_HIT"
     echo "BLOCKED: Catastrophic command detected: $GUARD_ANCHOR_HIT" >&2
+    if [ -n "$GUARD_WHY" ]; then echo "$GUARD_WHY" >&2; fi
     echo "This command is always refused. There is no approval for it, and no one is asked to run it. Stop and say plainly what you were trying to do." >&2
     exit 2
   fi
@@ -1354,6 +1864,8 @@ for pattern in "${RISKY_PATTERNS[@]}"; do
           if sql_command_is_literal_data; then SQL_LITERAL_DATA=1; else SQL_LITERAL_DATA=0; fi
         fi
         if [ "$SQL_LITERAL_DATA" = "1" ]; then continue; fi
+        # Words only: no database program, and no database call in a script, is handed them.
+        if guard_anchor_clear "$pattern"; then continue; fi
         ;;
       *)
         # Only inside text that is data (a message, a heredoc body, a search): not a command.
@@ -1369,6 +1881,7 @@ for pattern in "${RISKY_PATTERNS[@]}"; do
       # Level 1: Block. No reply lifts it; the agent finds a non-destructive route or reports the block
       guard_log_refusal "$pattern"
       echo "BLOCKED: Potentially destructive command detected: $pattern" >&2
+      if [ -n "$GUARD_WHY" ]; then echo "$GUARD_WHY" >&2; fi
       echo "No reply lifts this block: a yes from the user will not let this command run." >&2
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2

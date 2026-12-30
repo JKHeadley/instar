@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-30T14:57:55.883Z",
+  "slug": "group-guard-asks-for-the-harm-and-steady-guard-test",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 1251,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/dangerousCommandAnchor.ts",
+      "src/core/prMergeGuard.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 1171,
+    "deletedLines": 80
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "06c28a5ef7c1da89041f22f4a0013fea06b2f1be0af9ab2e4bd23c7b3efd9e29",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added by either of the two."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small changes of one guard. The first lets four rules ask for the harm itself instead of words, and stops one harm that was missed. The second changes only how one test hands over its long text. The rules for a push by force and for formatting a disk stay as they are, no setting is added, and nothing is deleted.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T14-57-31-838Z-group-guard-asks-for-the-harm-and-steady-guard-test-aaf72a04.json",
+      "hash": "1c3df798111dee37183a29d4e5f236588f220b12",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-guard-asks-for-the-harm-and-steady-guard-test.md",
+      "hash": "f96832c978c8e4fdd8b2cb1710e14c8f0af907f5",
+      "stagedHash": "f96832c978c8e4fdd8b2cb1710e14c8f0af907f5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 44
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "f98767c914e14c2aae17784b1bacc4523fc32219",
+        "stagedBlob": "03bce929c7eef7c95fa8d5bd84fdfc540fd39789"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "7256d299dc294dcef1fd9c16131c1e3d1a639101",
+        "stagedBlob": "048c4a999c5401125cc21c7c116eb13978349ef5"
+      },
+      {
+        "path": "src/core/dangerousCommandAnchor.ts",
+        "added": 542,
+        "deleted": 32,
+        "baseBlob": "b7b55e6e7c4c7f1fda3fcba9d272cdcca1ef7e70",
+        "stagedBlob": "749bf43d4fe246a110ea356b757e7ac07a141976"
+      },
+      {
+        "path": "src/core/prMergeGuard.ts",
+        "added": 76,
+        "deleted": 16,
+        "baseBlob": "4e59162008423ca23e8bbcd0b6aaaaa27e1f201e",
+        "stagedBlob": "03e21246dc0f44c9e03eece25d5f563c5ac4d830"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 545,
+        "deleted": 32,
+        "baseBlob": "339b7c8c0b49d10be78d798e7cedc4ed677deaa4",
+        "stagedBlob": "e896d7665768e78dd730f94c08b180aa6bb2a885"
+      }
+    ]
+  }
+}
