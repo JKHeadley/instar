@@ -58,7 +58,8 @@ describe('recommended services wiring', () => {
     expect(routes).toContain('offersEnabled: () => ctx.config.recommendedServices?.offers?.enabled ?? isMigrationComplete(ctx.config.stateDir),');
     expect(routes).toContain('ctx.telegram!.sendOfferList(topicId, text, buttons)');
     expect(routes).toContain('registerOfferTapHandler: (handler) => { ctx.telegram?.setRecommendedOfferHandler?.(handler); }');
-    expect(routes).toContain('pickPrimaryLanIp(os.networkInterfaces()');
+    expect(routes).toContain('return chooseOffers(ctx.intelligence, rows, texts);');
+    expect(routes).toContain('if (app) return app.ownMessages();');
     expect(routes).toContain('reoffersEnabled: () => ctx.config.recommendedServices?.reoffers?.enabled,');
     // Voice transcription: the vault reader every transcription caller falls back to, registered once by the server.
     expect(routes).toContain('registerStoredTranscriptionKey(() => {');

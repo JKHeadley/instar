@@ -132,6 +132,7 @@ const PENDING_BASELINE = [
   'design-work-classifier::DesignWorkClassifier::backlog:decision-quality-enrolment', // frontier-design-review-standard §2 (2026-11-17)
   // context-budget-layered-summaries Phase 1 S8 (2026-11-10): chunk/C2 summaries; enrolment queued with the Phase 2 fold probes.
   'inbox-catch-up::InboxCatchUp::backlog:decision-quality-enrolment',
+  'first-service-offers::FirstServiceOffers::backlog:decision-quality-enrolment',
   'context-layer-chunk::ContextLayerChunk::backlog:decision-quality-enrolment',
   // context-budget-layered-summaries Phase 1 S9 (2026-11-10): H3; enrolment queued with the Phase 2 fold probes.
   'context-layer-h3::ContextLayerH3::backlog:decision-quality-enrolment',
