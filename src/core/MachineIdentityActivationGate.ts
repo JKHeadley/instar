@@ -147,8 +147,11 @@ export async function activateMachineIdentityAfterAuthenticatedPull(input: {
   return verdict;
 }
 
-/** The longest a server start waits for the first answers of the other machines. */
-export const ACTIVATION_START_WAIT_MS = 3_000;
+/**
+ * The longest a server start waits for the first answers of the other machines. Enough for an agent without other
+ * machines; a remote answer takes longer than a start should wait, and counts when it comes.
+ */
+export const ACTIVATION_START_WAIT_MS = 250;
 
 /**
  * Waits for the first activation, but never longer than `waitMs`: a slow machine must not hold the start of this one.

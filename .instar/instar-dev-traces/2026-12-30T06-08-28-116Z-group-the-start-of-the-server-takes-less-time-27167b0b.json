@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-the-start-of-the-server-takes-less-time",
+  "sessionId": "d3c4cf3c-c5c9-4930-8215-e0a7cdf41a46",
+  "timestamp": "2026-12-30T06:08:28.116Z",
+  "artifactPath": "upgrades/side-effects/group-the-start-of-the-server-takes-less-time.md",
+  "artifactSha256": "5014e651160b4f01066e135c0f4a415c162a7e1fe72bb923ce4a2307df440071",
+  "coveredFiles": [
+    "src/core/MachineIdentityActivationGate.ts",
+    "src/monitoring/UsageLedger.ts",
+    "tests/unit/MachineIdentityActivationGate.test.ts",
+    "tests/unit/UsageLedger.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One number and one condition. The first shortens how long a start waits for the first answers of the other machines; what the check of the machines needs before it allows anything is not touched. The second counts a table only when no number stands there yet. No setting, no stored form and no new authority.",
+  "eli16Path": "upgrades/side-effects/the-start-of-the-server-takes-less-time.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-start-of-the-server-takes-less-time.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "350b2a268c0c40aecaebb49ad7c5ed238765f103836872641cd2158a668bc267",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T06:08:28.461Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; one existing wait is shorter."
+  }
+}
