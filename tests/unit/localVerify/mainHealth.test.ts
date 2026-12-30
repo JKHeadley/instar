@@ -71,6 +71,50 @@ describe('MainHealth — boot and the watermark', () => {
     expect(health(d).h.load({ foreignHolder: true })).toMatchObject({ state: 'main-suspect', reason: 'lease-foreign' });
   });
 
+  it.each<[string, Record<string, unknown> | 'unreadable', boolean]>([
+    ['the last word here was green', { lastGreenHead: sha('g') }, true],
+    ['the lead changed twice in a row', { state: 'main-suspect', reason: 'lease-epoch-gap', lastGreenHead: sha('g'), newLeaderOnly: true }, true],
+    ['main was red', { state: 'main-red', redHead: sha('r'), reason: 'rerun-failed', lastGreenHead: sha('g') }, false],
+    ['main had failed once', { state: 'main-suspect', redHead: sha('r'), reason: 'first-failure', lastGreenHead: sha('g') }, false],
+    ['main was already suspect for its age', { state: 'main-suspect', reason: 'unverified-too-long', lastGreenHead: sha('g') }, false],
+    ['no green was ever seen here', {}, false],
+    ['the record is of another machine', { machineId: 'm_other', lastGreenHead: sha('g') }, false],
+    ['the record cannot be read', 'unreadable', false],
+  ])('a new leader is the only reason for the suspicion or not: %s', (_name, before, only) => {
+    for (const lead of [{ foreignHolder: true }, { epoch: 9 }]) {
+      const d = tmp();
+      watermark(d, before === 'unreadable' ? {} : { leaseEpoch: 5, ...before });
+      if (before === 'unreadable') fs.writeFileSync(path.join(d, 'state', 'local-verify', 'main-health.json'), '{not json');
+      const { h } = health(d);
+      h.load(lead);
+      // Without a record there is no epoch to compare: that load says 'boot-unknown'. Suspect it is in every case.
+      expect(h.snapshot().state).toBe('main-suspect');
+      expect(h.suspectOnlyByNewLeader()).toBe(only);
+      const { h: restarted } = health(d);
+      expect(restarted.load().state).toBe('main-suspect');
+      expect(restarted.suspectOnlyByNewLeader()).toBe(only);
+    }
+  });
+
+  it('that reason ends with the next word on main: a red, a green, or an age without a check that is too long', async () => {
+    const after = async (say: (h: MainHealth) => unknown) => {
+      const d = tmp(); watermark(d, { lastGreenHead: sha('g') });
+      const { h } = health(d);
+      h.load({ foreignHolder: true });
+      expect(h.suspectOnlyByNewLeader()).toBe(true);
+      await say(h);
+      const { h: restarted } = health(d);
+      restarted.load();
+      expect(restarted.suspectOnlyByNewLeader()).toBe(h.suspectOnlyByNewLeader());
+      return { ...h.snapshot(), only: h.suspectOnlyByNewLeader() };
+    };
+    expect(await after((h) => h.onVerify(sha('n'), 'failure'))).toMatchObject({ state: 'main-suspect', redHead: sha('n'), only: false });
+    expect(await after((h) => h.onVerify(sha('n'), 'success'))).toMatchObject({ state: 'healthy', only: false });
+    expect(await after((h) => h.onVerify(sha('n'), 'error'))).toMatchObject({ state: 'main-suspect', redHead: null, only: true }); // no word on main
+    expect(await after((h) => h.noteUnverifiedAge(0, { limitMs: 999 }))).toMatchObject({ state: 'main-suspect', reason: 'lease-foreign', only: false });
+    expect(await after((h) => h.noteUnverifiedAge(0, { limitMs: 1_000 }))).toMatchObject({ state: 'main-suspect', only: true });
+  });
+
   it('a red freeze survives a restart (the file only makes admission stricter)', () => {
     const d = tmp(); watermark(d, { state: 'main-red', redHead: sha('r'), reason: 'rerun-failed' });
     expect(health(d).h.load()).toMatchObject({ state: 'main-red', redHead: sha('r') });
