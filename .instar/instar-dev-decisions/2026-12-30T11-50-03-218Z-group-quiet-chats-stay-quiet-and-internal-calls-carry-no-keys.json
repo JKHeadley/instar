@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-30T11:50:03.218Z",
+  "slug": "group-quiet-chats-stay-quiet-and-internal-calls-carry-no-keys",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 44,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/claudeChildAuth.ts",
+      "src/data/stageBCertifiedSet.ts",
+      "src/server/conversationPeerPages.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 35,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f27b6c4a334d28f6774b230a7e6eec36108a8e9f56bbce75efc0e6f7497aa1b3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; one test clock stands still."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small repairs. The first leaves two moving clock times out of the mark by which an app knows an answer again; the content of the answer stays the same. The second sets five fixed names of paid keys empty for internal Claude calls and two sign-in windows; no key is read out, stored or sent, and signing in stays as it is. The third holds a clock still in one test file. No setting, no stored form and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T11-49-40-287Z-group-quiet-chats-stay-quiet-and-internal-calls-carry-no-keys-2baeb84c.json",
+      "hash": "1ede7c1f52bc24cee26e245afbb38eaba8ff79f4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-quiet-chats-stay-quiet-and-internal-calls-carry-no-keys.md",
+      "hash": "c3699ba90e2127156dca2a81a79cf731d91c4f0d",
+      "stagedHash": "c3699ba90e2127156dca2a81a79cf731d91c4f0d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 82
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "1e944d980b19bfa6d8e684dd0e68a4ed56ea9fcc",
+        "stagedBlob": "25a161a43348a6fb7a7ea433984f5bdc0bd48f11"
+      },
+      {
+        "path": "src/core/claudeChildAuth.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "95cb7f778869d5f6c47271a1ffc541cef7b062d3",
+        "stagedBlob": "c855302d6ce4af60e899bac0813d8d5f65baffa0"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "8e4789ca3b0846e5c2999ba3e543ceb04591254e",
+        "stagedBlob": "fada0f59ce420c8859e13fc013dd31b9e1a2fbf3"
+      },
+      {
+        "path": "src/server/conversationPeerPages.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "61d86d6d4d0215d6c300afe7afbb88d975ad98ec",
+        "stagedBlob": "af7150d2575ce6133a6553ff525a1182093fae2a"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "47f2801225e6589d7a85792fe13a4a58305f728a",
+        "stagedBlob": "46b00aeecb687df934ab3a3043fce4c578e5634c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "b44b854cad789f0358a927501d2f92de6e71eb77",
+        "stagedBlob": "d5a961a15b5d5f80893cb74ff54f5b9a4fc0253b"
+      }
+    ]
+  }
+}

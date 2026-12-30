@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs';
 import { CONVERSATION_PEER_DEADLINE_MS } from './conversationPeerDeadline.js';
 import { ConversationKnownRows } from './conversationKnownRows.js';
 import { ConversationListShown } from './conversationListShown.js';
-import { ConversationPeerPages, READ_AGAIN_MS, type PeerAnswer, type PeerPart, type WaitingMachine } from './conversationPeerPages.js';
+import { ConversationPeerPages, READ_AGAIN_MS, sendWithSteadyTag, type PeerAnswer, type PeerPart, type WaitingMachine } from './conversationPeerPages.js';
 import {DegradationReporter} from '../monitoring/DegradationReporter.js';
 /**
  * Native app conversations — the device routes (docs/specs/mobile-native-conversations.md,
@@ -1303,7 +1303,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const treeRows = withQuiet(await withWork(withTree(rows), listCoverageComplete && peers.answered.size === peers.results.length, peers.results), peers, localRows, peerPages);
     // Only what the reader gets counts as shown, not a row that is still hidden from them.
     const nextCursor = listShown.close(listReader, pageBefore, new Set(treeRows.map(conversationSortKey)), m.nextCursor);
-    res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor, listCoverageComplete, ...(foldsQuietChats ? { foldsQuietChats: true } : {}), ...ownerNote, ...attentionOut(), pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting, rowsAt) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    sendWithSteadyTag(res, { ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor, listCoverageComplete, ...(foldsQuietChats ? { foldsQuietChats: true } : {}), ...ownerNote, ...attentionOut(), pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting, rowsAt) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });

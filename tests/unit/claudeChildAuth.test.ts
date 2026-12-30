@@ -12,6 +12,7 @@ import {
   setClaudeCallOutcomeListener,
   writeClaudeAuthEnvFile,
 } from '../../src/core/claudeChildAuth.js';
+import { PAID_SESSION_KEYS } from '../../src/core/credentialEnvNames.js';
 
 const KEY = `sk-ant-oat01-${'a'.repeat(40)}`;
 
@@ -33,6 +34,15 @@ describe('applyClaudeChildAuth', () => {
 
   it('leaves the env alone before any source is configured', () => {
     expect(applyClaudeChildAuth({ A: '1' })).toEqual({ A: '1' });
+  });
+
+  it('sets the paid keys of other providers empty, with a configured key and without one', () => {
+    for (const key of [undefined, KEY]) {
+      configureClaudeChildAuth(() => key);
+      const env = applyClaudeChildAuth({ PATH: '/bin', ...Object.fromEntries(PAID_SESSION_KEYS.map((name) => [name, 'made-up'])) });
+      expect(PAID_SESSION_KEYS.map((name) => env[name])).toEqual(PAID_SESSION_KEYS.map(() => ''));
+      expect(env.PATH).toBe('/bin');
+    }
   });
 
   it('never passes a pay-per-call API key to internal calls', () => {

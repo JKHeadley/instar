@@ -26,6 +26,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { PAID_SESSION_KEYS } from './credentialEnvNames.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 
 export const OAUTH_KEY_PREFIX = 'sk-ant-oat';
@@ -51,10 +52,11 @@ export function configuredClaudeOauthKey(): string | undefined {
 
 /**
  * Set the key on a child env, the same pairing session launch uses: the token set and any API key
- * cleared, since the CLI prefers an API key over the token. Leaves the env alone when no oauth-token
- * is configured, so an agent on a stored login is unchanged.
+ * cleared, since the CLI prefers an API key over the token. Leaves the sign-in alone when no oauth-token
+ * is configured, so an agent on a stored login is unchanged. Paid keys of other providers are always set empty.
  */
 export function applyClaudeChildAuth<T extends NodeJS.ProcessEnv>(env: T): T {
+  for (const name of PAID_SESSION_KEYS) if (env[name]) (env as NodeJS.ProcessEnv)[name] = '';
   const key = configuredClaudeOauthKey();
   if (key) {
     const target: NodeJS.ProcessEnv = env;

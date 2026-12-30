@@ -42,11 +42,11 @@ describe('the Claude sign-in and doctor sessions blank the key', () => {
   const server = read('src/commands/server.ts');
 
   it('the /login pane', () => {
-    expect(server).toContain("['new-session', '-d', '-s', loginSession, ...meteredKeyTmuxArgs(), loginCmd]");
+    expect(server).toContain("['new-session', '-d', '-s', loginSession, ...meteredKeyTmuxArgs(), ...paidSessionKeyTmuxArgs(), loginCmd]");
   });
 
   it('the subscription enroll pane', () => {
-    expect(server).toContain("['new-session', '-d', '-s', session, ...meteredKeyTmuxArgs(), cmd]");
+    expect(server).toContain("['new-session', '-d', '-s', session, ...meteredKeyTmuxArgs(), ...paidSessionKeyTmuxArgs(), cmd]");
   });
 
   it('the lifeline crash doctor, which signs in through its auth file instead', () => {

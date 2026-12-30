@@ -6,7 +6,7 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
 import { computePolicyHash } from '../../../src/localVerify/policy.js';
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parsePeerSlots, parsePeerRunRequest, type PeerRunRequest } from '../../../src/localVerify/peer.js';
 import { argsInExpectedGroup } from '../../../src/localVerify/serviceSeams.js';
 import { LaunchdNoFallbackError } from '../../../src/localVerify/launchdSpawn.js';
@@ -17,7 +17,10 @@ const sha = (c: string) => c.repeat(40);
 const ATT = 'a'.repeat(32);
 const POLICY = computePolicyHash();
 const dirs: string[] = [];
-afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'peerWorkerSlots.test.ts' }); });
+// The service refuses a start whose memory sample is more than two seconds old by this clock. Left real, it let a
+// case fail on a busy machine when a write between sample and start was slow. So it stands still, like now().
+beforeEach(() => { vi.spyOn(performance, 'now').mockReturnValue(1_000); });
+afterEach(() => { vi.restoreAllMocks(); for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'peerWorkerSlots.test.ts' }); });
 
 function view(over: Partial<PrView> = {}): PrView {
   return { author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: 'echo/x', headRefOid: sha('a'), baseRefName: 'main', baseRefOid: sha('b'), ...over };

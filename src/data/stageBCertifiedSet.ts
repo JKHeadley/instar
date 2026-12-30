@@ -144,6 +144,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Claude-only helper that passes the sign-in key to claude children; a Codex launch never reads it, so it cannot change the behaviour the Stage-B evidence certifies."
     },
     {
+      "file": "src/core/credentialEnvNames.ts",
+      "reason": "Names of credential environment variables; delivery code reaches it only through claudeChildAuth.ts, which a Codex launch never reads, so it cannot change the behaviour the Stage-B evidence certifies."
+    },
+    {
       "file": "src/monitoring/healthChoices.ts",
       "reason": "The person's hide and ignore choices on a health problem, reached through DegradationReporter; it decides only whether a degradation is recorded or shown, and has no part in the certified Codex Stage-B delivery path."
     },
