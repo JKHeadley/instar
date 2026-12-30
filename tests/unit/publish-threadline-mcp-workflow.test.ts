@@ -73,12 +73,21 @@ describe('publish-threadline-mcp.yml: no CI-made version bump', () => {
     }
   });
 
-  it('only build-affecting package paths trigger the workflow', () => {
+  it('of the package, only build-affecting paths trigger the workflow', () => {
     const push = loadWorkflow().on.push as { paths?: string[] };
     expect(push.paths).toBeDefined();
     expect(push.paths).not.toContain('packages/threadline-mcp/**');
     expect(push.paths).toContain('packages/threadline-mcp/src/**');
     expect(push.paths).toContain('packages/threadline-mcp/package.json');
+  });
+
+  it('nothing is published before the five files ran against Instar, none of them skipped', () => {
+    const wf = loadWorkflow();
+    expect((wf.jobs.publish as unknown as { needs: string[] }).needs).toEqual(['test', 'against-instar']);
+    expect((wf.on.push as { paths: string[] }).paths).toEqual(expect.arrayContaining(['src/threadline/**', 'tests/e2e/threadline/threadline-mcp-*']));
+    const run = wf.jobs['against-instar'].steps.map((s) => s.run ?? '').join('\n');
+    expect(run).toContain('tests/e2e/threadline/threadline-mcp-');
+    expect(run).toContain('r.numPassedTests !== r.numTotalTests');
   });
 });
 
