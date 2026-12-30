@@ -597,6 +597,11 @@ export function buildFeedback(res = {}, now = Date.now()) {
   const queueRows = states.queue === 'ok' ? ((res.queue.data && res.queue.data.items) || []).map(queueRow) : [];
   const counts = (summary && summary.counts) || null;
   const waiting = counts ? (counts.untriaged || 0) + (counts.queued || 0) : null;
+  // A full queue nobody works on is said out loud: "nothing needs you" alone reads as if all were done.
+  const picked = counts ? counts.work || 0 : 0;
+  const busy = exec ? (Number(exec.live) || 0) + (Number(exec.openPrs) || 0) : null;
+  const still = picked > 0 && busy === 0;
+  const sorted = progress.tone === 'ok' ? progress.text.charAt(0).toLowerCase() + progress.text.slice(1).replace(/[;.].*$/, '') : '';
 
   const tiles = [
     // warning-path: row
@@ -625,7 +630,8 @@ export function buildFeedback(res = {}, now = Date.now()) {
     const bits = [];
     if (counts) bits.push(`${plural(counts.work || 0, 'item')} picked to work on`, `${waiting} waiting to be sorted`);
     if (exec) bits.push(`${plural(Math.max(0, (Number(exec.openPrs) || 0) - failedReview), 'fix', 'fixes')} waiting for GitHub approval`);
-    sub = bits.length ? `Feedback is being sorted and fixed on its own: ${bits.join(', ')}.` : states.readiness === 'ok' && res.readiness.data && res.readiness.data.status === 'none' && (res.readiness.data.blockers || []).length ? `Feedback sorting can’t be set up on this machine yet: ${res.readiness.data.blockers[0]}` : 'Incoming feedback is being sorted on its own.';
+    if (still) { tone = 'muted'; sub = `${plural(picked, 'problem')} ${picked === 1 ? 'waits' : 'wait'} for a repair, and no repair is running.${sorted ? ` ${progress.text}` : ''}${waiting ? ` ${plural(waiting, 'report')} ${waiting === 1 ? 'waits' : 'wait'} to be sorted.` : ''}`; }
+    else sub = bits.length ? `Feedback is being sorted and fixed on its own: ${bits.join(', ')}.` : states.readiness === 'ok' && res.readiness.data && res.readiness.data.status === 'none' && (res.readiness.data.blockers || []).length ? `Feedback sorting can’t be set up on this machine yet: ${res.readiness.data.blockers[0]}` : 'Incoming feedback is being sorted on its own.';
   }
 
   const notes = [];
@@ -661,7 +667,7 @@ export function buildFeedback(res = {}, now = Date.now()) {
 
   return {
     state, headline, sub, tone, todos, tiles, progress, notes, settings, queueRows, technical, failed, states,
-    line: state === 'off' ? 'Feedback: not on this machine' : state === 'cant-tell' ? 'Feedback: can’t tell' : `Feedback: ${todos.length ? `${plural(todos.length, 'thing')} need${todos.length === 1 ? 's' : ''} you` : 'nothing needs you'}${waiting !== null ? `, ${waiting} to sort` : ''}`,
+    line: state === 'off' ? 'Feedback: not on this machine' : state === 'cant-tell' ? 'Feedback: can’t tell' : `Feedback: ${todos.length ? `${plural(todos.length, 'thing')} need${todos.length === 1 ? 's' : ''} you` : 'nothing needs you'}${still ? `, ${picked} ${picked === 1 ? 'waits' : 'wait'} for a repair, no repair running${sorted ? `, ${sorted}` : ''}` : ''}${waiting !== null && (waiting || !still) ? `, ${waiting} to sort` : ''}`,
   };
 }
 
