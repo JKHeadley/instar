@@ -119,7 +119,12 @@ export function appOfferDestination(app?: AppConversationService | null, pairing
     const ready = () => privateChat(app, pairing, key, first.userId)
       && ((app.deps.holdsLease() && app.serves(key)) || hold('This machine does not hold the lease and conversation.'));
     if (!ready()) return null;
-    return { send(text: string, listId: string): string | null {
+    return { ownMessages(): { texts: string[]; newest: string } | null {
+      if (!ready()) return null;
+      const own = app.store.browseMessages(key, null).messages
+        .filter((m) => m.role === 'operator' && !m.agentOrigin && !m.systemSource && !m.senderPerson && (m.senderRole ?? 'owner') === 'owner' && m.text.trim());
+      return own.length ? { texts: own.map((m) => m.text), newest: own[own.length - 1]!.eventId } : null;
+    }, send(text: string, listId: string): string | null {
       if (!ready()) return null;
       const messageId = derivedEventId('am', key, 'recommended-services', listId);
       const eventId = derivedEventId('offer', key, listId);

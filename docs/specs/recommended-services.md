@@ -11,7 +11,7 @@ review-convergence: "2026-12-18T18:09:04.961Z"
 review-iterations: 7
 review-completed-at: "2026-12-18T18:09:04.961Z"
 review-report: "docs/specs/reports/recommended-services-convergence.md"
-related-work-review-sha256: 5f3ade73221a00b1a11a10271aef78e7d4496b41f6663ebdb96b3bb8b1a59160
+related-work-review-sha256: 053c0a24c471ac4817e33860a6966a402c249dccbc504a99cf8ae0f13d1837be
 cross-model-review: "codex-cli:gpt-6-astra"
 single-run-completable: true
 frontloaded-decisions: 12
@@ -331,7 +331,15 @@ Catalog values `available`, `setupRecipe`, `verify` and `reofferOn` are ids reso
 
 ### Offers
 
-Each service gets **one first offer, when it first becomes available** to this owner. Offers go in one short list:
+Each service gets **at most one first offer, when something the person wrote asks for what it does**. Offers go in one short message:
+
+- **At most three lines**, one for each service that fits, then "Say which one, and I'll show what it needs", and "show all" for the rest. If nothing fits, nothing is sent.
+- **What fits** is chosen by one small model call. It reads only the owner's own messages in the one private chat the offers go to: the newest 20, at most 4,000 characters, with secrets removed. The call keeps no record. It must name an open service together with the number of an existing message that asks for it. Any other answer, a timeout or a refusal gives no offer, and the same messages are read again later. There is no word list. An engine that cannot promise to keep no record is not asked, so its agent makes no offers beyond the general line.
+- **When.** A look happens only when the owner has written something new, and at most once an hour.
+- **One general line.** If nothing fitted within seven days of the first result, one line says that a few extras exist and how to see them. It is sent once. It is not sent to an owner who has opened a service's page or answered any offer.
+- **Details on demand.** When the person names a service, the agent calls `POST /recommended-services/show`. The server sends what the service gives, what leaves the machine, its cost, the account and the backup, with the ways to say yes or no. The short message carries no yes, because it does not show those facts. "Show all" sends one line for each open service; all details at once would be longer than one Telegram message can be. What was shown this way counts as offered. It is not offered again as news, and it is no yes.
+- **Lists of an older version.** A list with more than three services that was never delivered is not sent any more. A new look decides.
+- **No address that works only at home.** A link is sent only when the agent has an address that opens from anywhere.
 
 - For a new agent, the first list follows a **delivered** first result (`install-experience.md` section 8). A `stored, not yet seen` result does not trigger it.
 - On a new agent the first private app conversation where the owner's phone confirms display of a stored session reply can receive the list when no owner Telegram topic is available. The signed report must identify that exact reply. The server checks the audience and lease again before sending. An ambiguous or shared audience keeps the list pending.
@@ -341,7 +349,7 @@ Each service gets **one first offer, when it first becomes available** to this o
 
 **Sent once.** First offers use the same ledger as re-offers, keyed by owner and service: `pending` until the outbound record proves delivery, then `offered`. A crash or lease move resumes `pending` rows. So a failed delivery isn't counted as offered. A crash between send and record can repeat one offer, as with re-offers, and is accepted. Otherwise a delivered row isn't sent again.
 
-Each row states the benefit, what leaves the machine and to whom, cost, account needed, and the backup if you say no. An unanswered row stays `offered`. **It is not sent again.** It stays visible in the dashboard and app. Silence is never a yes or a no.
+In the details, each row states the benefit, what leaves the machine and to whom, cost, account needed, and the backup if you say no. An unanswered row stays `offered`. **It is not sent again.** It stays visible in the dashboard and app. Silence is never a yes or a no.
 
 **In use.** If `verify` passes on this machine and the choice is `unset`, the machine records `inUse` and the row isn't offered. `inUse` is a fact, not consent: it never sets a choice, never overrides a `no`, and never authorizes a recipe on any machine. A config value alone is not enough, so a quick tunnel doesn't count. If `verify` is unmeasurable, the row is offered.
 

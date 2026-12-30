@@ -149,6 +149,7 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   AlignmentReviewer: 'reflector',        // compare active run focus with the durable priority digest
   PreCompactionFlush: 'reflector',       // extract durable facts before compaction
   InboxCatchUp: 'reflector',
+  FirstServiceOffers: 'reflector',       // which optional services a new person's own messages ask for; chooses what is shown
   ContextLayerChunk: 'reflector',        // context-budget chunk / range summaries from an archived transcript span
   FoldAudit: 'reflector',                // context-budget practice fold: checks a session's handoff note (background; family-pinned)
   FoldProbe: 'reflector',                // context-budget practice fold: writes and grades the held-out quiz (family-pinned)
