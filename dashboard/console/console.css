@@ -202,6 +202,7 @@ button { font: inherit; color: inherit; }
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .hero h1 .attn { color: var(--attn); }
+.hero h1 .hero-first-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero h1 .hero-action { color: var(--attn); text-decoration: none; }
 .hero[data-tone="bad"] h1 .hero-action { color: var(--bad); }
 .hero h1 .hero-action:hover, .hero h1 .hero-action:focus-visible { color: var(--text-strong); }
@@ -1709,7 +1710,7 @@ a.needs-row:hover { background: var(--surface-raised); }
 .needs-line p { margin: 0; }
 .needs-also { display: inline-block; margin: 0 8px 6px 34px; font-size: 13px; }
 .needs-more, .needs-line { padding: 4px 14px; font-size: 13px; color: var(--text-muted); }
-.needs-strip > :last-child { border-bottom: 1px solid var(--strip-line); border-radius: 0 0 var(--r-md, 12px) var(--r-md, 12px); padding-bottom: 10px; }
+.needs-strip > :last-child:where(:not(.needs-split)) { border-bottom: 1px solid var(--strip-line); border-radius: 0 0 var(--r-md, 12px) var(--r-md, 12px); padding-bottom: 10px; }
 .needs-strip > .needs-head:last-child { border-radius: var(--r-md, 12px); border-bottom: 1px solid var(--strip-line); }
 .main-column .main { padding-top: var(--s-4); }
 .agent-section-title { margin: var(--s-6) 0 var(--s-3); font-size: 18px; }
@@ -1878,6 +1879,9 @@ a.needs-row:hover { background: var(--surface-raised); }
 .needs-strip > button.needs-more:hover { text-decoration: underline; }
 /* Closed form: one calm line (2026-11-20). Tone dot · "Needs you · N" · first need on one line · chevron. */
 .needs-compact { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 14px; border: 1px solid var(--strip-line); border-radius: var(--r-md, 12px); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.needs-split { display: flex; align-items: stretch; background: var(--surface); border-radius: var(--r-md, 12px); box-shadow: inset 0 0 0 1px var(--strip-line); }
+.needs-split .needs-compact { width: auto; border-color: transparent; background: transparent; }
+.needs-split .needs-compact-first { line-height: 44px; padding-inline: 10px; border-inline-start: 1px solid var(--strip-line); color: var(--text-strong); text-decoration: underline; text-underline-offset: 3px; }
 .needs-compact:hover { background: var(--surface-raised); }
 .needs-compact .dot { flex: none; }
 .needs-compact-label { flex: none; font-size: 14px; font-weight: 650; color: var(--text-strong); }

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-dashboard-headline-opens-issue",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T10:51:47.200Z",
+  "artifactPath": "upgrades/side-effects/group-dashboard-headline-opens-issue.md",
+  "artifactSha256": "55e1da7e2f1b1892499abb48398fc26cab26c370277331d0703135cf634cf574",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/console.js",
+    "dashboard/console/needs-strip.js",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/unit/console-dom.test.ts",
+    "tests/unit/console-needs-pages.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This corrects an existing behavior and adds no new permissions, interfaces or storage.",
+  "eli16Path": "upgrades/side-effects/dashboard-headline-opens-issue.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-dashboard-headline-opens-issue.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9cf839045b57826911c98cebce9a626e88265d421ce0d485726025ec1007d1c9",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-30T10:51:47.806Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
