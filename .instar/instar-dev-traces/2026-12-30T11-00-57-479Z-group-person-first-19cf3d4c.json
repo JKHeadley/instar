@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-person-first",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T11:00:57.479Z",
+  "artifactPath": "upgrades/side-effects/group-person-first.md",
+  "artifactSha256": "c049437e9c999a561cad5b4fba5155cf95f0070f0129b8eabb435a83345f810a",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/StuckInputSentinel.ts",
+    "src/core/preparedDeliveryOrder.ts",
+    "tests/unit/codex-person-before-letters.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three runtime files. No setting, nothing new is stored; the typed text is kept in memory until it was read. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/person-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-person-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a89bb7780e24785368803ae2daa1b772a92a41fde75d87ba6afa714f4370a52f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T11:00:57.807Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts and repeats nothing new. No registered class names this fault."
+  }
+}
