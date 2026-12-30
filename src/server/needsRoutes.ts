@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Request, Response, Router } from 'express';
 import { ownerOrBearer } from './mobileCapacityRoutes.js';
-import { deviceAdmissionIdentity, devicePersonOf, principalOf, DEVICE_ALLOWLIST } from './mobilePairingRoutes.js';
+import { deviceAdmissionIdentity, devicePersonOf, ownerDeviceOnly, principalOf, DEVICE_ALLOWLIST } from './mobilePairingRoutes.js';
 import { tierAtLeast } from '../permissions/TeamAccess.js';
 import { scrubSecrets } from '../monitoring/scrubSecrets.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
@@ -1369,7 +1369,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       res.status(500).json({ error: 'needs-read-failed', detail: clean(operatorError(err), 200) });
     }
   };
-  router.post('/needs/reminder', async (req, res) => {
+  const remind = async (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
     if (res.locals.dashboardScopedSession !== true && !deps.inboxOwner?.(req)) { res.status(403).json({ error: 'owner-dashboard-required', proof: 'sign-in' }); return; }
     const store = deps.inboxMarkers;
@@ -1393,7 +1393,9 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
     } catch (err) {
       res.status(503).json({ error: 'inbox-unavailable', detail: clean(operatorError(err), 200) });
     }
-  });
+  };
+  router.post('/needs/reminder', remind);
+  router.post('/mobile/needs/reminder', ownerDeviceOnly, remind);
   router.post('/needs/withdrawals', async (req, res) => {
     if (!deps.withdrawalJournalFor) { res.status(503).json({ error: 'needs-withdrawal-unavailable' }); return; }
     try {

@@ -210,6 +210,10 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
       ['POST', '/mobile/work-board/cards'],
       // The owner's project actions from the phone (work-door-project-rows §3.2–3.5): owner phones only.
       ['POST', '/mobile/work/projects/check'],
+      // The Inbox from the owner's own app: put off, settle and Catch me up.
+      ['POST', '/mobile/needs/reminder'],
+      ['POST', '/mobile/work/projects/settle'],
+      ['POST', '/mobile/inbox/summary'],
       ['POST', '/mobile/work/projects/pause'],
       ['POST', '/mobile/work/projects/done-item'],
       ['POST', '/mobile/work/projects/finish'],
