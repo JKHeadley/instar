@@ -92,6 +92,7 @@ import { replyWaiterAccepts } from '../threadline/replyWaiterMatch.js';
 import { type MintAuth, classifyGatedMint, isBrowserRequest, keylessMintAdmission, mintReachesSession, mintIsUnverified, validateFieldNames, cleanFreeText, untrustedForAgent, fieldRef, KEYLESS_RECEIPT_NOTICE, KEYLESS_BROWSER_REFUSAL } from './secretDropMintPolicy.js';
 import { isRetiredLegacyOffer } from '../recommended/legacyDeclines.js';
 import { appListReceipt, appOfferDestination } from './appServiceOffers.js';
+import { chooseOffers } from '../recommended/offerChoice.js';
 import { isMigrationComplete, recordDeliveredFirstResult, rememberAppReply } from '../recommended/offerPrerequisites.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { ISSUES_TOPIC_OFFSET, isIssuesTopicId } from '../messaging/telegramTopicSpace.js';
@@ -518,7 +519,6 @@ import { CoherenceJournalReader, InvalidCursorError } from '../core/CoherenceJou
 import { creditUsherOnOutbound } from '../core/UsherActedCorrelator.js';
 import { validateWriteToken, canPerformOperation } from '../core/StateWriteAuthority.js';
 import { DegradationReporter, compileFeaturePattern, FEATURE_PATTERN_MAX_CHARS } from '../monitoring/DegradationReporter.js';
-import { pickPrimaryLanIp } from '../core/MeshUrlAdvertiser.js';
 import { registerStoredTranscriptionKey, registerLocalTranscriptionEnabled, registerVoiceUnreadableListener, localTranscriptionEnabledFromConfig, describeVoiceTranscription, configuredVoiceProvider, VOICE_TRANSCRIPTION_SECRET } from '../core/VoiceTranscription.js';
 import { detectDoorPath, proveDoorSignedIn } from '../install/doors.js';
 import { withDoor, withoutDoor } from '../recommended/aiDoors.js';
@@ -21133,6 +21133,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     forget: () => { ctx.emailService?.forget(); },
     recipient: () => ctx.emailService?.recipient() ?? null,
   };
+  const OWN_MESSAGES_READ = 100;
   const holdsOfferLease = () => !ctx.coordinator?.enabled || ctx.coordinator.holdsLease();
   const appOffer = () => {
     if (ctx.telegram?.getLifelineTopicId?.() !== undefined && callbackApprover() !== undefined) return null;
@@ -21220,9 +21221,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     },
     linkBase: () => {
       const tunnel = ctx.tunnel?.getExternalUrl?.('/') ?? null;
-      if (tunnel) return tunnel.replace(/\/+$/, '');
-      const ip = pickPrimaryLanIp(os.networkInterfaces() as never);
-      return ip ? `http://${ip}:${ctx.config.port}` : null;
+      return tunnel ? tunnel.replace(/\/+$/, '') : null; // a home-network address is a dead end away from home
+    },
+    // The person's own words, in the one private chat the offers go to. A forwarded message holds somebody else's.
+    ownMessages: () => {
+      const app = appOffer();
+      if (app) return app.ownMessages();
+      const topicId = ctx.telegram?.getLifelineTopicId?.(), approver = callbackApprover();
+      if (!ctx.telegram || topicId === undefined || approver === undefined) return null;
+      const own = ctx.telegram.getTopicHistory(topicId, OWN_MESSAGES_READ)
+        .filter((m) => m.fromUser && m.telegramUserId === Number(approver) && m.forwarded === false && !m.teamPhone && m.text.trim());
+      return own.length ? { texts: own.map((m) => m.text), newest: String(own[own.length - 1]!.messageId) } : null;
+    },
+    chooseOffers: (rows, texts) => {
+      if (!ctx.intelligence) throw new Error('No model is available on this machine.');
+      return chooseOffers(ctx.intelligence, rows, texts);
     },
     registerOfferTapHandler: (handler) => { ctx.telegram?.setRecommendedOfferHandler?.(handler); },
     // The Telegram recipe: this agent's messaging entry, the Bot API probe, and a planned restart so a new channel starts polling.
