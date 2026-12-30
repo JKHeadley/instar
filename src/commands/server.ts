@@ -18170,6 +18170,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         buildSocketDisconnectDeps,
         buildActiveWorkSilenceDeps,
         buildContextWedgeDeps,
+        openLostConnections,
         OutputActivityTracker,
       } = await import('../monitoring/sentinelWiring.js');
       const { SentinelNotifier } = await import('../monitoring/SentinelNotifier.js');
@@ -18240,14 +18241,32 @@ export async function startServer(options: StartOptions): Promise<void> {
 
       const socketCfg = config.monitoring?.socketDisconnectSentinel ?? { enabled: true };
       if (socketCfg.enabled !== false) {
+        const sentinelRecord = await fs.promises.readFile(sentinelLogPath, 'utf-8')
+          .catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? '' : null); // @silent-fallback-ok: null means nobody is told (claim)
         const socketSentinel = new SocketDisconnectSentinel(
           buildSocketDisconnectDeps({
             sessions: { ...sessionSurface, captureOutputAsync: (s: string, lines?: number) => sessionManager.captureOutputAsync(s, lines) },
-            escalate: (name, text) => notifier.escalate('socket-disconnect', name, sessionNotice(name, text)),
+            getTopicForSession: (name) => telegram?.getTopicForSession(name),
+            deliverToTopic: async (topicId, text) => {
+              const resp = await sendAutomationReply('socket-disconnect-sentinel', topicId, { text, metadata: { provenance: 'automation' } }, deterministicAutomationAuthor());
+              return (await automationReplyOutcome(resp, 'socket-disconnect-sentinel')).outcome === 'delivered';
+            },
+            mayTell: (now) => outsideQuietHours(now, { startHour: 21, endHour: 8 }) === now,
+            openBefore: openLostConnections(sentinelRecord ?? ''),
+            claim: (name, kind) => {
+              if (sentinelRecord === null) return false; // who was told before cannot be read
+              try {
+                fs.appendFileSync(sentinelLogPath, JSON.stringify({ ts: new Date().toISOString(), kind, sentinel: 'socket-disconnect', sessionName: name }) + '\n');
+                return true;
+              } catch { return false; /* @silent-fallback-ok: false leads to 'not-told' */ }
+            },
           }),
           socketCfg,
         );
         socketSentinel.on('recovered', (n: string) => notifier.record('recovered', 'socket-disconnect', n));
+        socketSentinel.on('escalated', (n: string) => notifier.record('escalated', 'socket-disconnect', n, 'reconnecting was given up'));
+        socketSentinel.on('told', (n: string, topic: number) => notifier.record('escalation-sent', 'socket-disconnect', n, `told in its own conversation ${topic}`)); // read back by openLostConnections
+        socketSentinel.on('not-told', (n: string) => notifier.record('notify-error', 'socket-disconnect', n, 'no proof that its own conversation has the message'));
         socketSentinel.on('notice-log', (n: string, text: string) => notifier.record('notice-log', 'socket-disconnect', n, text));
         socketSentinel.on('recovery-error', (e: { sessionName: string; err: unknown }) =>
           notifier.record('recovery-error', 'socket-disconnect', e.sessionName, e.err instanceof Error ? e.err.message : String(e.err)));
