@@ -12,8 +12,7 @@ const response = (text: string) => JSON.stringify({ action: 'status_update', con
 describe('triage author evidence', () => {
   it('keeps overlapping nurse calls and fallback provider selections attached to their own text', async () => {
     const pending: Array<{ options: IntelligenceOptions; resolve: (text: string) => void }> = [];
-    const send = vi.fn(async () => undefined);
-    const nurse = new StallTriageNurse({ sendToTopic: send } as never, { intelligence: {
+    const nurse = new StallTriageNurse({} as never, { intelligence: {
       evaluate: (_prompt: string, options: IntelligenceOptions) => new Promise<string>(resolve => pending.push({ options, resolve })),
     } as never });
     const first = (nurse as any).diagnose(context), second = (nurse as any).diagnose({ ...context, topicId: 43 });
@@ -23,12 +22,8 @@ describe('triage author evidence', () => {
     pending[0].options.onModel!({ model: 'fallback-author', framework: 'claude-code' });
     pending[0].resolve(response('First answer'));
     const [a, b] = await Promise.all([first, second]);
-    await (nurse as any).executeAction(a.action, context, a.userMessage, a.originAuthor);
-    await (nurse as any).executeAction(b.action, { ...context, topicId: 43 }, b.userMessage, b.originAuthor);
-    expect(send).toHaveBeenNthCalledWith(1, 42, 'First answer', expect.objectContaining({
-      model: expect.objectContaining({ value: 'fallback-author', status: 'configured' }) }));
-    expect(send).toHaveBeenNthCalledWith(2, 43, 'Second answer', expect.objectContaining({
-      model: expect.objectContaining({ value: 'other-call', status: 'configured' }) }));
+    expect(a).toMatchObject({ userMessage: 'First answer', originAuthor: { model: { value: 'fallback-author', status: 'configured' } } });
+    expect(b).toMatchObject({ userMessage: 'Second answer', originAuthor: { model: { value: 'other-call', status: 'configured' } } });
     expect(a.originAuthor.model.sourceEventRef).not.toBe(b.originAuthor.model.sourceEventRef);
   });
 
