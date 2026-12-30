@@ -1838,6 +1838,8 @@ export class LocalVerifyService {
   private readonly remoteLastOkAt = new Map<string, number>();
   /** attemptId → consecutive polls the peer did not answer (a `main` reservation is given back on silence). */
   private readonly remoteMisses = new Map<string, number>();
+  /** Rounds in a row in which a reachable peer said it does not know the attempt; silence starts it again. */
+  private readonly remoteUnknowns = new Map<string, number>();
   /** Coordinator: an unbroken run of failed result polls per attempt (in memory, so a restart starts it again). */
   private readonly remoteSilence = new Map<string, { since: number; lastAt: number; unsavedNoted?: boolean }>();
   /** attemptId → the peer's last answer to a result poll, for `GET /local-verify` only (display; nothing reads it to decide). */
@@ -8432,6 +8434,7 @@ export class LocalVerifyService {
           if (reservation || advancing) this.pairs.event((reservation ?? advancing)!,'accepted',marker);
           if (trial) this.startTrialRenewal(peer, entry, marker, trial, req.leaseEpoch);
           this.remoteLastOkAt.set(marker.attemptId, this.now()); // the accept was a successful round trip
+          this.remoteUnknowns.delete(marker.attemptId);
           this.remoteSilence.delete(marker.attemptId); // silence is counted from the accept, never before it
           this.audit({ event: 'peer-dispatch-accepted', ...binding, pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId,
             ...(reserved ? { preferredPeerPickedAt: availableAt, pickToAcceptMs: Math.max(0, this.now() - availableAt) } : {}) });
@@ -8451,6 +8454,7 @@ export class LocalVerifyService {
           // Backpressure, not a failure: the attempt does not count and the breaker is untouched.
           entry.remote = undefined;
           this.remoteLastAnswer.delete(marker.attemptId); // a poll may have answered while run() was pending
+          this.remoteUnknowns.delete(marker.attemptId);
           this.remoteSilence.delete(marker.attemptId);
           entry.remoteAttempts = Math.max(0, (entry.remoteAttempts ?? 1) - 1);
           h.statusAt = 0;
@@ -8458,6 +8462,7 @@ export class LocalVerifyService {
         } else {
           entry.remote = undefined;
           this.remoteLastAnswer.delete(marker.attemptId);
+          this.remoteUnknowns.delete(marker.attemptId);
           this.remoteSilence.delete(marker.attemptId);
           this.audit({ event: 'peer-dispatch-refused', pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId, reason: ans.reason });
           // The peer could not confirm `main` contains this head (its own read of main, a clone
@@ -8581,6 +8586,23 @@ export class LocalVerifyService {
     return m.dispatched.verifierVersion !== this.cfg.verifierVersion || m.dispatched.policyHash !== this.policyHash;
   }
 
+  /**
+   * Coordinator: a reachable peer no longer knows this attempt (it restarted, or changed its version). Given up
+   * without a strike once it said so in two rounds in a row, took the cancellation (so a late request cannot start
+   * there any more) and shows the place empty. Anything less keeps the attempt; the next round asks again.
+   */
+  private async giveUpForgotten(entry: QueueEntry, m: RemoteMarker, peer: PeerTarget, epoch: number | null): Promise<boolean> {
+    const client = this.peerClient;
+    if (!client || (this.remoteUnknowns.get(m.attemptId) ?? 0) < 2 || this.now() - m.sentAt <= PEER_LIMITS.unknownGraceMs) return false;
+    const taken = await (m.slotId === undefined ? client.cancel(peer, m.attemptId) : client.cancel(peer, m.attemptId, m.slotId)).catch(() => false);
+    const status = taken === true ? await client.status(peer).catch(() => null) : null; // @silent-fallback-ok — without a clear answer the attempt keeps its place, and the next round asks again
+    const lease = this.leaseState();
+    if (!status || status.enabled === false || !peerAttemptExited(status, m) || this.stopped || this.restoring
+      || entry.remote !== m || !this.queue.includes(entry) || !lease.holds || lease.epoch !== epoch) return false;
+    this.abandonRemote(entry, 'unknown-attempt', { failure: false, cancel: false });
+    return true;
+  }
+
   /** Coordinator: drop a reservation. `count` = the attempt was spent; `failure` = it counts toward the peer's breaker. */
   private abandonRemote(entry: QueueEntry, reason: string, o: { failure: boolean; cancel: boolean }): void {
     const m = entry.remote;
@@ -8593,6 +8615,7 @@ export class LocalVerifyService {
     this.remotePolledAt.delete(m.attemptId);
     this.remoteLastOkAt.delete(m.attemptId);
     this.remoteMisses.delete(m.attemptId);
+    this.remoteUnknowns.delete(m.attemptId);
     this.remoteSilence.delete(m.attemptId);
     this.remoteLastAnswer.delete(m.attemptId);
     this.endPeerHold(m.attemptId, 'abandoned');
@@ -9208,6 +9231,8 @@ export class LocalVerifyService {
             this.remoteSilence.delete(m.attemptId);
           }
           if (res) this.noteRemoteAnswer(m.attemptId, res);
+          if (res?.state === 'unknown') this.remoteUnknowns.set(m.attemptId, (this.remoteUnknowns.get(m.attemptId) ?? 0) + 1);
+          else this.remoteUnknowns.delete(m.attemptId);
           if (!this.queue.includes(entry)) {
             this.abandonRemote(entry, 'entry-no-longer-queued', { failure: false, cancel: true });
             return;
@@ -9261,6 +9286,12 @@ export class LocalVerifyService {
               if (open === false) this.pendingPeerCheck.add(m);
               return;
             }
+          }
+          // A run that was only asked to stop is given up like any other once its machine has nothing left of it.
+          const stopping = !!m.staleRetiring && !pair && !retiring && m.endpointDigest !== undefined;
+          if (res?.state === 'unknown' && !waiting && (stopping || !disputed)) {
+            if (await this.giveUpForgotten(entry, m, peer, lease.epoch)) return;
+            if (entry.remote !== m || !this.queue.includes(entry)) return;
           }
           if (disputed && res?.state !== 'done') return;
           const age = this.now() - m.sentAt;
@@ -9328,14 +9359,11 @@ export class LocalVerifyService {
               this.audit({ event: 'peer-take-back-unsaved', pr: entry.pr, peer: m.machineId, attemptId: m.attemptId });
             }
           }
-          if (res === null) {
+          if (res === null || res.state === 'unknown') {
+            const silent = res === null;
             // CMT-2085 D1: a scaled attempt is never restart-through eligible; its scaled run bound is its single deadline.
-            if (age > remoteRunBoundMs(m) && (carrierScale(m) > 1 || this.remoteAttemptEnds(m, age, null))) this.abandonRemote(entry, 'unreachable-past-run-bound', { failure: true, cancel: true });
-            else if (!runningOnly) this.peerFailure(peer, h, 'result-unreachable');
-            return;
-          }
-          if (res.state === 'unknown') {
-            if (age > PEER_LIMITS.unknownGraceMs) this.abandonRemote(entry, 'unknown-attempt', { failure: true, cancel: true });
+            if (age > remoteRunBoundMs(m) && (carrierScale(m) > 1 || this.remoteAttemptEnds(m, age, null))) this.abandonRemote(entry, silent ? 'unreachable-past-run-bound' : 'unknown-attempt', { failure: silent, cancel: true });
+            else if (silent && !runningOnly) this.peerFailure(peer, h, 'result-unreachable');
             return;
           }
           if (res.state === 'running') {
@@ -9360,8 +9388,7 @@ export class LocalVerifyService {
             // A version or policy skew (an attempt that spans an upgrade) is not the peer's fault (SEC-113 D1).
             const skew = why === 'verifier-mismatch' || why === 'policy-mismatch';
             // A stop asked for before the restart cannot be confirmed by the new version. The run has ended, so it is given up too.
-            const stoppedByOtherBuild = skew && otherBuild && !!m.staleRetiring && !pair && !retiring && m.endpointDigest !== undefined;
-            if (disputed && !stoppedByOtherBuild) return;
+            if (disputed && !(skew && otherBuild && stopping)) return;
             this.abandonRemote(entry, `rejected:${why}`, { failure: !skew, cancel: false });
             return;
           }
@@ -9427,6 +9454,7 @@ export class LocalVerifyService {
           this.remotePolledAt.delete(m.attemptId);
           this.remoteLastOkAt.delete(m.attemptId);
           this.remoteMisses.delete(m.attemptId);
+          this.remoteUnknowns.delete(m.attemptId);
           this.remoteSilence.delete(m.attemptId);
           this.remoteLastAnswer.delete(m.attemptId);
           this.endPeerHold(m.attemptId, 'imported');

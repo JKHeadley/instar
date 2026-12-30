@@ -75,8 +75,11 @@ async function provisionalThenLanded(f: ReturnType<typeof fixture>) {
   await h.finishAs(0, 'success', { mergeTree: combinedTree, lanes });
   await h.svc.tick();
   // The base attempt on the peer is lost; its retry finishes here as a real indexed green.
-  h.peer.setStatus(null);
+  // The peer came back with another version, so it takes no new work.
+  h.peer.setStatus({ inFlight: null, verifierVersion: '0.9.0', policyHash: 'f'.repeat(64), slotBusy: false });
   h.peer.setResult(() => ({ state: 'unknown' }));
+  h.advance(MIN);
+  await h.svc.tick();
   h.advance(3 * MIN);
   await h.svc.tick();
   await h.runTimers();

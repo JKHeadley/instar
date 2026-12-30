@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-29T16:42:00.421Z",
+  "slug": "group-forgotten-run-frees-its-place",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 52,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "813420b5e1efb430268c5f387e54eb8fa0d44e99c11b8992492a813ba9a9f12e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It joins two existing ways of ending a run into one rule, with questions the machines already answer.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T16-41-25-909Z-group-forgotten-run-frees-its-place-ed3fe402.json",
+      "hash": "79bb5130565a847820a6c68f285e3aa654c86798",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-forgotten-run-frees-its-place.md",
+      "hash": "386fe029ea82d733bfca3411ac8129af8d014ef7",
+      "stagedHash": "386fe029ea82d733bfca3411ac8129af8d014ef7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 29
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 97
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 132
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 175
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 46
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 180
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 90
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1002
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 37,
+        "deleted": 9,
+        "baseBlob": "2fb0da13e5f7de990cc3ddf4a6861fba6e43fa9b",
+        "stagedBlob": "c117c031ea43e036c2432144fd20d3ba0d57ceaa"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "9ed7acc59f4e4ffe3b735ff0fd578e7df5176316",
+        "stagedBlob": "56a2682dc18f1181ddf2256d615b08d4ddd64c2a"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "585ec28ced804806d7570fe91bb9967bfd1a2f96",
+        "stagedBlob": "a30a6495fbeb22c684413eb2d3f249f9e3ad6b6e"
+      }
+    ]
+  }
+}

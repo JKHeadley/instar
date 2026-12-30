@@ -393,7 +393,8 @@ export interface PeerClient {
   status(peer: PeerTarget): Promise<PeerStatus | null>;
   run(peer: PeerTarget, req: PeerRunRequest): Promise<PeerRunAnswer | null>;
   result(peer: PeerTarget, attemptId: string, slotId?: 0 | 1): Promise<PeerResult | null>;
-  cancel(peer: PeerTarget, attemptId: string, slotId?: 0 | 1): Promise<void>;
+  /** True when the peer answered the request itself, also when that place held another run. It never proves alone that the run is gone. */
+  cancel(peer: PeerTarget, attemptId: string, slotId?: 0 | 1): Promise<boolean>;
   trialLease?(peer: PeerTarget, request: { attemptId: string; coordinatorMachineId: string; leaseEpoch: number; nonce?: string }): Promise<string | null>;
 }
 

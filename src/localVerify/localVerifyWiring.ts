@@ -863,7 +863,8 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
       return typeof b?.nonce === 'string' && /^[a-f0-9]{32}$/.test(b.nonce) ? b.nonce : null;
     },
     async cancel(peer, attemptId, slotId) {
-      await call(`${peer.url}/local-verify/peer-cancel`, { method: 'POST', body: JSON.stringify({ attemptId, slotId }) });
+      const r = await call(`${peer.url}/local-verify/peer-cancel`, { method: 'POST', body: JSON.stringify({ attemptId, slotId }) });
+      return r?.status === 200 && typeof (r.body as { cancelled?: unknown } | null)?.cancelled === 'boolean';
     },
   };
 }
