@@ -49,6 +49,8 @@ export interface ProjectMetricsDeps {
   run: (file: string, args: string[]) => Promise<{ stdout: string; error?: string }>;
   /** A new reading landed (the Work row's cache may be stale). */
   onReading?: (conversationKey: string) => void;
+  /** Sends one letter to the running session of a project; false when there is none (it starts no session) or this machine does not lead. */
+  tell?: (conversationKey: string, subject: string, text: string) => Promise<boolean>;
   /** Something went wrong with one number; the others go on. */
   report?: (text: string) => void;
 }
@@ -91,10 +93,16 @@ const KEEP_DAYS = 120;
 /** However long a reading counts, a newer one is looked for at least this often: a daily number shows the new day by the morning. */
 const LONGEST_WAIT = 6 * 3_600_000;
 const ELSEWHERE_EVERY = 5 * 60_000;
+/** An update can meet many old projects without numbers: they are asked one after the other, never all at once. */
+const ASK_EVERY = 10 * 60_000;
+/** A new project is asked at once and a day later, then no more: its page says openly that nothing is measured. */
+const ASKS = 2;
 /** A view from another machine is shown this long; then the page says that the machine doesn't answer. */
 const ELSEWHERE_KEPT = 15 * 60_000;
 /** The source's clock may run ahead by this much. */
 const FUTURE_SLACK = 5 * 60_000;
+const ASK_SUBJECT = 'This project has no numbers yet';
+const askText = (key: string): string => `Every project shows with one to three measured results whether it is getting closer to its goal, and with at least one counter-number whether a result only looks good. Yours has none, so its Metrics page says that nothing is measured.\nPlease name them now: write .instar/project-metrics/${fileOf(key)} and a small program for each number. How: the section on project metrics in my reference files (.instar/reference/INDEX.md names the file). Derive the goal from what the owner said the project is for, and don't ask the owner for numbers. A number without a program yet is allowed: "reader": null, with "firstOn" for the day it first comes.\nIf another of my machines already measures it, or this conversation is not a project of its own, or it is finished, there is nothing to do. No answer is needed.`;
 const fileOf = (key: string) => `${key.replace(/[^A-Za-z0-9]+/g, '-')}.json`;
 
 /** The program's last line of JSON as a reading. Anything else is an unreadable reading, never a skipped one. */
@@ -126,6 +134,9 @@ export class ProjectMetricsService {
   private lookedAt = -Infinity;
   private looking: Promise<void> | null = null;
   private busy = false;
+  private askedAt = -Infinity;
+  /** Asked, not yet written down. If that fails the project rests until the next start: no letter without a record goes out again. */
+  private readonly asking = new Set<string>();
   /** Last try per number, also a failed one: a full disk must not start the program every minute. */
   private readonly tried = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -225,8 +236,27 @@ export class ProjectMetricsService {
           try { if (await this.measure(key, m)) ran++; } catch (e) { this.trouble(`${key} ${m.id}`, e); } // @silent-fallback-ok — trouble() reports it, and the number goes grey by its age
         }
       }
+      await this.askForNumbers();
     } catch (e) { this.trouble('the round', e); } finally { this.busy = false; } // @silent-fallback-ok — trouble() reports it, the next round tries again
     return ran;
+  }
+
+  /** The requirement itself: a project nobody has given numbers is asked for them, its session and never its owner. */
+  private async askForNumbers(): Promise<void> {
+    if (!this.d.tell || this.now() - this.askedAt < ASK_EVERY) return;
+    this.askedAt = this.now();
+    const file = path.join(this.dir, 'asked.json');
+    const asked = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, number[]> : {}; // an unreadable record asks nobody: tick() reports it
+    for (const { key, paused } of this.d.projects()) {
+      const before = Array.isArray(asked[key]) ? asked[key] : [];
+      if (paused || this.asking.has(key) || this.here(key) || this.elsewhere.has(key) || before.length >= ASKS || (before.length && this.now() - before[before.length - 1] < DAY)) continue;
+      this.asking.add(key);
+      if (!(await this.d.tell(key, ASK_SUBJECT, askText(key)))) { this.asking.delete(key); continue; } // no session runs: the next project's turn
+      fs.mkdirSync(this.dir, { recursive: true });
+      fs.writeFileSync(`${file}.new`, JSON.stringify({ ...asked, [key]: [...before, this.now()] })); fs.renameSync(`${file}.new`, file);
+      this.asking.delete(key);
+      return;
+    }
   }
 
   private trouble(what: string, e: unknown): void { (this.d.report ?? console.warn)(`[project-metrics] ${what}: ${e instanceof Error ? e.message : String(e)}`); }

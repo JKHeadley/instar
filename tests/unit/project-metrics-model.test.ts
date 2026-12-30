@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { JSDOM } from 'jsdom';
 // @ts-expect-error — a dashboard module without types
-import { alerts, amountText, beside, breakText, casesText, colourOf, confirmedText, emptyText, facts, firstText, goalText, groups, headline, inOrder, measuredValue, missingText, projectIn, purposeOf, runText, sentence, soonText, takenText, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
+import { alerts, amountText, beside, breakText, casesText, colourOf, confirmedText, emptyText, facts, firstText, goalText, groups, headline, inOrder, measuredValue, missingText, projectIn, purposeOf, runText, sentence, soonText, startText, takenText, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
 
 const NOW = Date.UTC(2026, 11, 28, 20); const DAY = 86_400_000;
 const m = (o: any = {}) => ({ id: 'a', name: 'Gate opening', role: 'result', kind: 'climb', unit: 'ms', better: 'down', target: 300, due: NOW + DAY, days: [], steps: [], ...o, verdict: { colour: 'amber', why: 'too-early', value: 2400, measuredAt: NOW, progress: 0, estimate: null, ...o.verdict } });
@@ -93,6 +94,29 @@ describe('what the metrics page says', () => {
     expect(missingText).toBeTypeOf('function');
     const none = { value: null, colour: 'grey' }; const note = 'The garden has no gauge yet.';
     expect([missingText(m({ measurable: false, note, verdict: none })), missingText(m({ measurable: true, verdict: none })), missingText(m({ measurable: true, cases: 9, minCases: 10, note, verdict: { ...none, why: 'too-few-cases' } }))]).toEqual(['No program measures this yet. The garden has no gauge yet.', 'Never measured so far.', 'Too few cases for a number yet: 9 of 10. The garden has no gauge yet.']);
+  });
+  it('names the days of the start', () => {
+    expect(startText).toBeTypeOf('function');
+    const startFrom = { value: 12, from: '2026-12-11', to: '2026-12-17', source: 'the gate book' };
+    expect([startText(m({ startFrom, verdict: { start: 3200, startedAt: null } })), startText(m({ verdict: { start: 3200, startedAt: NOW } })), startText(m({ verdict: { start: 3200 } })), startText(m({ verdict: { start: null } }))]).toEqual([', started at 3.2 s in the days from Dec 11 to Dec 17', ', started at 3.2 s on Dec 28', ', started at 3.2 s', '']);
+  });
+  it('shows on the page the day of the missing number, and behind the tap why it is missing', async () => {
+    // @ts-expect-error — a dashboard module without types
+    const { projectPage } = await import('../../dashboard/console/project-metrics.js');
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { value: new JSDOM('').window.document, configurable: true });
+    try {
+      const garden = { title: 'Garden', state: 'ok', colour: 'grey', decidedBy: 'a', picture: 'band', metrics: [
+        m({ id: 'a', name: 'Beds watered', measurable: true, cases: 9, minCases: 10, firstOn: '2027-01-02', verdict: { value: null, measuredAt: null, colour: 'grey', why: 'too-few-cases' } }),
+        m({ id: 'b', name: 'Gate opening', measurable: true, freshForMinutes: 60 }),
+      ] };
+      const page = projectPage(garden) as Element;
+      expect([...page.querySelectorAll('.pm-soon')].map((x) => x.textContent)).toContain('First number on Jan 2');
+      const behind = [...page.querySelectorAll('details')].find((x) => x.querySelector('summary')?.textContent === 'How this is measured');
+      expect(behind?.textContent).toContain('Beds watered. Too few cases for a number yet: 9 of 10.');
+    } finally {
+      if (before) Object.defineProperty(globalThis, 'document', before); else delete (globalThis as any).document;
+    }
   });
   it('says of a project without a list of numbers only what is known', () => {
     expect(['not-measured-yet', 'definition-refused', 'not-answering'].map((state) => emptyText({ state, metrics: [] }))).toEqual(['This project has not named its numbers yet.', 'This project has no measured number yet.', 'The machine that measures this doesn’t answer.']);

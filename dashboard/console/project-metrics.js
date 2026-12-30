@@ -1,7 +1,7 @@
 // One page per project: is it getting closer, how far, when.
 // #/work/metrics?project=<conversation key>; without a project, all of them. Words and numbers: project-metrics-model.js.
 import { el, cantTell, setKids, firstPaint } from './ui.js';
-import { alerts, amount, amountText, beside, breakText, casesText, colourOf, confirmedText, day, deciding, emptyText, facts, firstText, goalText, groups, headline, inOrder, measured, measuredValue, missingText, NO_ANSWER, projectIn, purposeOf, runText, sentence, share, soonText, takenText, trend, underText, verdictWords } from './project-metrics-model.js';
+import { alerts, amount, amountText, beside, breakText, casesText, colourOf, confirmedText, day, deciding, emptyText, facts, firstText, goalText, groups, headline, inOrder, measured, measuredValue, missingText, NO_ANSWER, projectIn, purposeOf, runText, sentence, share, soonText, startText, takenText, trend, underText, verdictWords } from './project-metrics-model.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}, ...kids) {
@@ -100,7 +100,7 @@ function details(v) {
     v.measuredOn ? el('p', { text: 'Measured on ' + v.measuredOn + '.' }) : null,
     v.metrics.map((m) => el('p', {}, el('strong', { text: `${m.name}. ` }),
       document.createTextNode(m.measurable && Number.isFinite(m.verdict.measuredAt)
-        ? `${takenText(m.verdict.measuredAt)}${Number.isFinite(m.verdict.start) ? `, started at ${amountText(m.verdict.start, m.unit)}` : ''}${m.worst != null ? `, ${['ms', 's', 'min', 'h', 'hours'].includes(m.unit) ? 'slowest' : 'worst'} case ${amountText(m.worst, m.unit)}` : ''}. A reading counts for ${Math.round(m.freshForMinutes / 6) / 10} hours. ${confirmedText(m)}.${m.note ? ` ${m.note}` : ''}`
+        ? `${takenText(m.verdict.measuredAt)}${startText(m)}${m.worst != null ? `, ${['ms', 's', 'min', 'h', 'hours'].includes(m.unit) ? 'slowest' : 'worst'} case ${amountText(m.worst, m.unit)}` : ''}. A reading counts for ${Math.round(m.freshForMinutes / 6) / 10} hours. ${confirmedText(m)}.${m.note ? ` ${m.note}` : ''}`
         : missingText(m)))),
     el('p', { class: 'pm-note', text: 'The server measures these numbers itself. A missing or old number is grey.' }));
 }

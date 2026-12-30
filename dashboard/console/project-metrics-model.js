@@ -149,6 +149,14 @@ export const missingText = (m) => [
   m.note,
 ].filter(Boolean).join(' ');
 
+/** Where a number started and when: the days its longer record names, else the day of the first reading. */
+export function startText(m) {
+  if (!Number.isFinite(m.verdict?.start)) return '';
+  const noon = (s) => day(Date.parse(`${s}T12:00:00`)); const f = m.startFrom;
+  const on = f ? ` in the days from ${noon(f.from)} to ${noon(f.to)}` : day(m.verdict.startedAt) ? ` on ${day(m.verdict.startedAt)}` : '';
+  return `, started at ${amountText(m.verdict.start, m.unit)}${on}`;
+}
+
 export const NO_ANSWER = 'The machine that measures this doesn’t answer.';
 /** A project without a list of numbers: none named, a refused list, or a machine that doesn't answer are three things to say. */
 export const emptyText = (p) => (p.state === 'not-answering' ? NO_ANSWER : p.state === 'not-measured-yet' ? 'This project has not named its numbers yet.' : 'This project has no measured number yet.');

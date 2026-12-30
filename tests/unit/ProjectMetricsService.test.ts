@@ -26,6 +26,53 @@ const make = (o: Partial<ProjectMetricsDeps> = {}) => new ProjectMetricsService(
 beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'pmetrics-')); fs.writeFileSync(path.join(home, 'read.py'), '#'); now = Date.UTC(2026, 11, 28, 12); ran = []; printed = { list: line(2400), missing: line(0) }; });
 afterEach(() => { SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'tests/unit/ProjectMetricsService.test.ts' }); });
 
+describe('a project without numbers', () => {
+  const asking = (o: Partial<ProjectMetricsDeps> = {}, live = (_key: string) => true) => {
+    const told: string[] = [];
+    return { told, service: make({ tell: async (key, _subject, text) => { if (!live(key)) return false; expect(text).toContain(`${key.replace(':', '-')}.json`); told.push(key); return true; }, ...o }) };
+  };
+  const later = async (s: ProjectMetricsService, ms: number) => { now += ms; await s.tick(); };
+  const DAY = 24 * 60 * MIN;
+  it('is asked at once and once more a day later, also across a restart', async () => {
+    const first = asking(); await first.service.tick(); await later(first.service, 60 * MIN);
+    expect(first.told).toEqual([KEY]);
+    const again = asking(); await again.service.tick(); expect(again.told).toEqual([]);
+    await later(again.service, DAY); expect(again.told).toEqual([KEY]);
+    await later(again.service, DAY); await later(again.service, 10 * DAY); expect(again.told).toEqual([KEY]);
+  });
+  it('is not asked once its file is there, even a refused one, nor while it is paused', async () => {
+    define({ metrics: [] }); const a = asking(); await a.service.tick(); expect(a.told).toEqual([]);
+    const p = asking({ projects: () => [{ key: 'telegram:7', title: 'Pears', paused: true }] }); await p.service.tick(); expect(p.told).toEqual([]);
+  });
+  it('waits its turn: one letter in ten minutes, and one without a session holds nobody up', async () => {
+    const keys = ['telegram:7', 'telegram:8', 'telegram:9'];
+    const { told, service } = asking({ projects: () => keys.map((key) => ({ key, title: key })) }, (key) => key !== 'telegram:7');
+    await service.tick(); await later(service, 9 * MIN); expect(told).toEqual(['telegram:8']);
+    await later(service, MIN); expect(told).toEqual(['telegram:8', 'telegram:9']);
+  });
+  it('is not asked when another machine measures it, and a machine that is off holds up no ask', async () => {
+    const view = { key: KEY, title: 'Garden', state: 'ok', metrics: [] } as never;
+    const a = asking({ elsewhere: async () => ({ views: [{ machineId: 'mini', view }], away: [] }) }); await a.service.tick(); expect(a.told).toEqual([]);
+    const b = asking({ elsewhere: async () => ({ views: [], away: ['laptop'] }) }); await b.service.tick(); expect(b.told).toEqual([KEY]);
+  });
+  it('gets one letter, not one each turn, when that letter cannot be written down', async () => {
+    fs.mkdirSync(path.join(home, 'state/project-metrics/asked.json.new'), { recursive: true });
+    const { told, service } = asking({ report: () => undefined }); await service.tick(); await later(service, 10 * MIN); await later(service, 10 * MIN);
+    expect(told).toEqual([KEY]);
+  });
+  it('whose letter fails does not keep the next one from being asked', async () => {
+    const tried: string[] = []; const { service } = asking({ report: () => undefined, projects: () => ['telegram:7', 'telegram:8'].map((key) => ({ key, title: key })),
+      tell: async (key) => { tried.push(key); if (key === 'telegram:7') throw new Error('no way there'); return true; } });
+    await service.tick(); await later(service, 10 * MIN);
+    expect(tried).toEqual(['telegram:7', 'telegram:8']);
+  });
+  it('asks nobody when the record of what was asked cannot be read', async () => {
+    fs.mkdirSync(path.join(home, 'state/project-metrics'), { recursive: true }); fs.writeFileSync(path.join(home, 'state/project-metrics/asked.json'), '{');
+    const said: string[] = []; const { told, service } = asking({ report: (t) => { said.push(t); } }); await service.tick();
+    expect([told, said.length]).toEqual([[], 1]);
+  });
+});
+
 it('shares the journal only within one metrics overview and keeps each project’s own result', async () => {
   const projects = [KEY, 'telegram:2345', 'telegram:3456'].map((key, i) => ({ key, title: 'Garden ' + i, paused: i === 2 }));
   define();
