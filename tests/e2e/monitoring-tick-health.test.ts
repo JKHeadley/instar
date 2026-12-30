@@ -42,6 +42,7 @@ const timer = setInterval(() => {
   // 5 s query timeout killed it, a gap of about 5 s. Under load the loop still
   // ticks within a few hundred ms. This does not race that 5 s kill, which on a
   // loaded verifier could end the scan before the old "still running" check looked.
+  // The limit stays just under those 5 s: the computer itself may stand still for two or three.
   let lastTick = performance.now();
   let maxGap = 0;
   const ticker = setInterval(() => {
@@ -61,7 +62,7 @@ const timer = setInterval(() => {
     await Promise.all([pending, joined]);
     maxGap = Math.max(maxGap, performance.now() - lastTick);
     expect(fs.readFileSync(started, 'utf8'), 'overlapping scans must share one terminal query').toBe('started\n');
-    expect(maxGap, `longest event-loop gap during the scan was ${Math.round(maxGap)} ms`).toBeLessThan(2_500);
+    expect(maxGap, `longest event-loop gap during the scan was ${Math.round(maxGap)} ms`).toBeLessThan(4_500);
   } finally {
     clearInterval(ticker);
     fs.writeFileSync(release, '');

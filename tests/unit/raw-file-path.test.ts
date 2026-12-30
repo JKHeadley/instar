@@ -10,6 +10,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { detectRawFilePath } from '../../src/core/raw-file-path.js';
+import { workedMs } from '../helpers/elapsedBound.js';
 
 describe('detectRawFilePath — true table (literal paths match)', () => {
   const positives: Array<[string, string]> = [
@@ -70,9 +71,7 @@ describe('detectRawFilePath — hard requirements', () => {
   it('ReDoS: 4KB pathological input completes in bounded time', () => {
     // Repeated slash-dot soup designed to stress backtracking engines.
     const pathological = ('/.a' + 'a/.'.repeat(8)).repeat(160).slice(0, 4096);
-    const start = Date.now();
-    detectRawFilePath(pathological);
-    const elapsed = Date.now() - start;
+    const elapsed = workedMs(() => { detectRawFilePath(pathological); });
     expect(elapsed).toBeLessThan(500); // linear scan: typically <5ms
   });
 

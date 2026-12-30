@@ -295,9 +295,13 @@ describe('event-loop freeze attribution', () => {
 
   it('keeps only the longest span of a window, and an async callback counts up to its first await', async () => {
     takeLongestSpan();
-    timedTick('short', () => block(5))();
-    timedTick('long', () => block(40))();
-    timedTick('short-again', () => block(5))();
+    // The three steps bring their own clock: a stop of the computer inside a short one would make that the longest.
+    let at = 1_000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => at);
+    timedTick('short', () => { at += 5; })();
+    timedTick('long', () => { at += 40; })();
+    timedTick('short-again', () => { at += 5; })();
+    clock.mockRestore();
     const longest = takeLongestSpan();
     expect(longest?.name).toBe('long');
     expect(longest!.ms).toBeGreaterThanOrEqual(35);

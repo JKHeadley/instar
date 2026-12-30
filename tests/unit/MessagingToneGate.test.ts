@@ -12,6 +12,7 @@ import {
   fingerprintAutomatedTemplate,
 } from '../../src/core/MessagingToneGate.js';
 import type { IntelligenceProvider, IntelligenceOptions } from '../../src/core/types.js';
+import { workedMs } from '../helpers/elapsedBound.js';
 
 function mockProvider(responseFn: (prompt: string) => string | Promise<string>): IntelligenceProvider {
   return {
@@ -760,9 +761,7 @@ describe('MessagingToneGate', () => {
       // A trigger verb followed by a huge whitespace run was the O(n²) backtracking
       // shape; the hardened CALL_PHRASE must return promptly.
       const adversarial = 'call' + ' '.repeat(200_000) + 'x https://a.com/y';
-      const start = Date.now();
-      scrubClickLinksForFloor(adversarial);
-      expect(Date.now() - start).toBeLessThan(200);
+      expect(workedMs(() => scrubClickLinksForFloor(adversarial))).toBeLessThan(200);
     });
 
     it('still HOLDS a file-path leak — scrub only removes scheme URLs', () => {

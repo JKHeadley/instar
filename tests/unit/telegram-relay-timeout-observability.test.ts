@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
+import { withinLimit } from '../helpers/elapsedBound.js';
 import { relayOutbound, type RelayDeps } from '../../src/core/TelegramRelay.js';
 
 const HOLDER = 'm_holder';
@@ -99,7 +100,7 @@ describe('relayOutbound — bounded + observable tokenless-standby relay', () =>
     const r = await relayOutbound(8882, 'x', undefined, baseDeps({ fetchImpl: hangingFetch, timeoutMs: 40, log }));
     const elapsed = Date.now() - start;
     expect(r).toBeNull();
-    expect(elapsed).toBeLessThan(2000); // bounded — did NOT hang
+    expect(elapsed).toBeLessThan(withinLimit(40)); // bounded — did NOT hang
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][0]).toMatch(/timeout after 40ms/i);
   });

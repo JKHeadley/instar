@@ -13,6 +13,7 @@ import path from 'node:path';
 import { codexSupportsHookTrustBypass, codexSupportsGpt61Sol, codexSupportsNewerModels, codexModelForCli, codexModelForCliAsync, codexCliVersion, codexCliVersionCached, refreshCodexCliVersion, versionProbeTimeoutMs, CODEX_OLDER_CLI_FALLBACKS, CODEX_MODEL_MIN_CLI, codexMinCliFor, codexCliRunsModel, __resetCodexCapabilityCache } from '../../src/core/codexCapabilities.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { writeStandInScript } from '../helpers/standInScript.js';
+import { withinLimit } from '../helpers/elapsedBound.js';
 
 const made: string[] = [];
 
@@ -140,7 +141,7 @@ describe('older-CLI fallback for the GPT-6.x ids (live boundary 2026-11-17: 0.16
     const model = await codexModelForCliAsync('gpt-6.2-sol', bin, 'keep');
     clearInterval(timer);
     expect(model).toBe('gpt-6.2-sol');
-    expect(Date.now() - started).toBeLessThan(4000);
+    expect(Date.now() - started).toBeLessThan(withinLimit(2000)); // waiting for the program itself takes 30 seconds
     expect(ticks).toBeGreaterThan(10); // the loop kept running during the probe
     expect(codexCliVersionCached(bin)).toBeNull();
   }, 10_000);
@@ -153,7 +154,7 @@ describe('older-CLI fallback for the GPT-6.x ids (live boundary 2026-11-17: 0.16
     writeStandInScript(bin, "#!/bin/sh\ntrap '' TERM\ncat > /dev/null\nsleep 30\n");
     const started = Date.now();
     expect(await codexModelForCliAsync('gpt-6.2-astra', bin, 'fallback')).toBe('gpt-6-astra');
-    expect(Date.now() - started).toBeLessThan(4000);
+    expect(Date.now() - started).toBeLessThan(withinLimit(2000)); // waiting for the program itself takes 30 seconds
   }, 10_000);
 
   it('a spawn that throws synchronously settles to unknown, never rejects, and does not poison later probes', async () => {

@@ -26,6 +26,7 @@ import { WorkLedger } from '../../src/core/WorkLedger.js';
 import { FileClassifier } from '../../src/core/FileClassifier.js';
 import { AccessControl } from '../../src/core/AccessControl.js';
 import { AgentBus } from '../../src/core/AgentBus.js';
+import { workedMs } from '../helpers/elapsedBound.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -108,14 +109,13 @@ describe('SecretRedactor Edge Cases', () => {
     const secretPos = 50 * 1001;
     content = content.slice(0, secretPos) + 'sk-ant-api03-hiddensecret123456789' + content.slice(secretPos);
 
-    const start = Date.now();
-    const result = redactor.redact(content);
-    const elapsed = Date.now() - start;
+    let result!: ReturnType<SecretRedactor['redact']>;
+    const worked = workedMs(() => { result = redactor.redact(content); });
 
     expect(result.count).toBeGreaterThan(0);
     expect(result.content).not.toContain('sk-ant-api03-hiddensecret123456789');
-    // Should complete in < 2 seconds
-    expect(elapsed).toBeLessThan(2000);
+    // Should complete in < 2 seconds of work
+    expect(worked).toBeLessThan(2000);
   });
 
   it('file exclusion works for .env files', () => {

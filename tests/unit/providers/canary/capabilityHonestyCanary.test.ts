@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { runCapabilityHonestyCanary } from '../../../../src/providers/canary/capabilityHonestyCanary.js';
+import { workedMs } from '../../../helpers/elapsedBound.js';
 
 describe('runCapabilityHonestyCanary', () => {
   it('passes when all three adapter stub factories produce detectable stubs', () => {
@@ -17,9 +18,7 @@ describe('runCapabilityHonestyCanary', () => {
   });
 
   it('is fast — runs synchronously, no I/O', () => {
-    const start = Date.now();
-    runCapabilityHonestyCanary();
-    const elapsed = Date.now() - start;
+    const elapsed = workedMs(() => { runCapabilityHonestyCanary(); });
     // Should complete in well under 50ms; allow margin for slow CI.
     expect(elapsed).toBeLessThan(500);
   });

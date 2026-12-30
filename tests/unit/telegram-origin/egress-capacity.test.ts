@@ -19,12 +19,18 @@ describe('the quiet interval of a new owner', () => {
     short.advance(1); expect(await short.owner.reserve('123')).not.toBeNull();
   });
   it('is not lengthened by a wall clock that is set back while it runs', async () => {
+    // The steady clock moves only when this case says so; a stop of the computer cannot end the interval early.
+    let steady = performance.now();
+    const steadyClock = vi.spyOn(performance, 'now').mockImplementation(() => steady);
     const owner = new OriginEgressCapacity({ ownerBootId: 'boot-1', accountIds: () => ['123'], ownsLease: () => true, quietMs: 20 });
     expect(await owner.reserveExplained('123')).toMatchObject({ grant: null, refusal: { cause: 'owner-not-ready' } });
     const wallNow = Date.now;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => wallNow() - 3_600_000);
-    try { await vi.waitFor(async () => expect(await owner.reserve('123')).not.toBeNull()); }
-    finally { clock.mockRestore(); }
+    try {
+      expect(await owner.reserve('123')).toBeNull();
+      steady += 20;
+      expect(await owner.reserve('123')).not.toBeNull();
+    } finally { clock.mockRestore(); steadyClock.mockRestore(); }
   });
 });
 // lease-freshness-lapse-retry — the cause is captured in the evaluation that refused, in #live()'s own order.

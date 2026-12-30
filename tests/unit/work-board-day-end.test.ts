@@ -10,6 +10,7 @@
  * so a slow machine changes nothing. The runtime and its service are the real ones; all cards are made up.
  */
 import { describe, it, expect } from 'vitest';
+import { workedMs } from '../helpers/elapsedBound.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardRuntime, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
 import { workCardRecordStoreSchema, type UnionEntry } from '../../src/core/WorkCardStore.js';
@@ -65,14 +66,12 @@ describe('asking only for the day', () => {
   it('a board with 900 cards withdrawn earlier is read with at most one formatter for each day asked', () => {
     const { rt } = board(1000, cleanedUp(900));
     rt.start(); rt.controller.stop();
-    let days: Record<string, number> = {}; let archived = 0;
-    const from = performance.now();
-    const built = formattersIn(() => { // the two parts of one GET /work-board
+    let days: Record<string, number> = {}; let archived = 0; let built = 0;
+    const took = workedMs(() => { built = formattersIn(() => { // the two parts of one GET /work-board
       const read = boardJson(rt.svc, { personKey: 'owner', isOwner: true, isAgent: false }, () => true, () => 'Owner', { softOpenCards: 20, agentCardsOnly: true });
       archived = (read.lanes as Array<{ lane: string; cards: unknown[] }>).find((l) => l.lane === 'archived')!.cards.length;
       days = rt.svc.agentWithdrawalsByDay(14);
-    });
-    const took = performance.now() - from;
+    }); });
     expect(archived).toBe(900);
     expect(days['2026-12-25']).toBe(900);
     expect(Object.keys(days)).toHaveLength(14);
