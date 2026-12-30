@@ -1,11 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { OriginConfigReader } from '../../../src/messaging/telegram-origin/OriginConfigReader.js';
 import { migrateSecrets } from '../../../src/core/SecretMigrator.js';
 import { compileOriginConfigWorker, temporaryState } from '../../helpers/telegramOriginStore.js';
 
-const control = vi.hoisted(() => ({ path: '', release: null as (() => void) | null, blocked: null as (() => void) | null, started: 0, reads: 0, workers: 0 }));
+const control = vi.hoisted(() => ({ path: '', release: null as (() => void) | null, blocked: null as (() => void) | null, started: 0, reads: 0, workers: 0, ended: 0 }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual, readFile: vi.fn(async (...args: Parameters<typeof readFile>) => {
@@ -22,7 +22,7 @@ vi.mock('node:fs/promises', async importOriginal => {
 vi.mock('node:worker_threads', async importOriginal => {
   const actual = await importOriginal<typeof import('node:worker_threads')>();
   return { ...actual, Worker: class extends actual.Worker {
-    constructor(...args: ConstructorParameters<typeof actual.Worker>) { control.workers++; super(...args); }
+    constructor(...args: ConstructorParameters<typeof actual.Worker>) { control.workers++; super(...args); this.once('exit', () => { control.ended++; }); }
   } };
 });
 let worker: URL;
@@ -105,5 +105,52 @@ describe('config reader owns actual source work beyond caller timeout', () => {
     await expect(reader.read()).rejects.toThrow();
     expect(reader.revision).toBeGreaterThan(good.revision);
     expect(invalidated).toHaveBeenCalled();
+  }, 40_000);
+});
+
+// A stand-in for the thread that resolves the secrets: it says how many reads this one thread has answered. What the
+// real one remembers between two reads is the key, so a second answer from the same thread is a key not asked for again.
+const counting = new URL('data:text/javascript,' + encodeURIComponent(`import { parentPort } from 'node:worker_threads';
+  let answered = 0; parentPort.on('message', m => parentPort.postMessage({ id: m.id, config: { ...m.config, answered: ++answered } }));`));
+describe('the thread that resolves the secrets', () => {
+  const open = async () => {
+    const stateDir = temporaryState(); await mkdir(path.join(stateDir, 'secrets'), { recursive: true });
+    const filename = path.join(stateDir, 'config.json');
+    await writeFile(filename, JSON.stringify({ name: 'first' })); await writeFile(path.join(stateDir, 'secrets/config.secrets.enc'), 'stand-in');
+    control.workers = 0; control.ended = 0;
+    const reader = new OriginConfigReader(stateDir, counting, BUDGET_MS); readers.push(reader);
+    const read = async () => { await settled(reader); return (await reader.read()).config; };
+    expect((await read()).answered).toBe(1);
+    return { reader, read, filename };
+  };
+  const ended = () => vi.waitFor(() => expect(control.ended).toBe(1), { timeout: 10_000, interval: 5 });
+  it('is kept between reads, while the settings are read afresh each time', async () => {
+    const { read } = await open();
+    expect((await read()).answered).toBe(2);
+    expect((await read()).answered).toBe(3);
+    expect(control.workers).toBe(1);
+  }, 40_000);
+  it('ends when a watched file changes, and the next read sees the new content', async () => {
+    const { reader, read, filename } = await open(); await settled(reader);
+    const changed = vi.fn(); reader.onInvalidated(changed);
+    await writeFile(`${filename}.new`, JSON.stringify({ name: 'the second one' })); await rename(`${filename}.new`, filename);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled(), { timeout: 10_000, interval: 5 }); await ended();
+    expect(await read()).toEqual({ name: 'the second one', answered: 1 });
+  }, 40_000);
+  it('ends when a read runs out of time', async () => {
+    const { reader, read, filename } = await open(); await settled(reader);
+    control.path = filename; control.started = 0;
+    await timesOut(() => reader.read()); await ended();
+    control.release!(); control.path = '';
+    expect((await read()).answered).toBe(1);
+  }, 40_000);
+  it('ends by itself half a minute after its start, also when nobody reads', async () => {
+    const { reader, read } = await open(); await settled(reader);
+    await vi.advanceTimersByTimeAsync(30_000); await ended();
+    expect((await read()).answered).toBe(1);
+  }, 40_000);
+  it('ends with the reader', async () => {
+    const { reader } = await open(); await settled(reader);
+    reader.close(); await ended();
   }, 40_000);
 });

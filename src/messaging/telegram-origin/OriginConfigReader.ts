@@ -27,6 +27,10 @@ export interface OriginConfigObservation {
 // running back-to-back 2-5 s tasks each hop waits behind one, so two reads in a
 // row ran out of time, the snapshot passed its 30 s bound and replies were held.
 const CONFIG_READ_BUDGET_MS = 25_000;
+// The thread that resolves the secrets is kept between reads: a new one remembers no key, so every read started the
+// key program of the Mac again. It ends after this time, so that a key locked in the key store alone is noticed: with
+// the longest read on top, no thread holds a key for more than a minute, on any system.
+const WORKER_KEEP_MS = 30_000;
 /** The read ran out of time. It says nothing about what the config now holds. */
 export function isOriginConfigReadTimeout(error: unknown): boolean {
   return error instanceof Error && error.message === 'origin-config-reader-timeout';
@@ -43,6 +47,8 @@ export class OriginConfigReader {
   #revision = 0; #sequence = 0; #closed = false; #healthy = false;
   #pending: Promise<OriginConfigObservation> | null = null;
   #active: ConfigReadAttempt | null = null;
+  #worker: Worker | null = null;
+  #workerEnded: Promise<unknown> = Promise.resolve();
   #attemptedAt: number | null = null;
   #succeededAt: number | null = null;
   #reason = 'source-not-read';
@@ -52,7 +58,7 @@ export class OriginConfigReader {
       path.join(stateDir, 'config.json'),
       path.join(stateDir, 'secrets', 'config.secrets.enc'),
       path.join(stateDir, 'machine', 'secrets-master.key'),
-    ], () => this.#invalidate());
+    ], () => { this.#endWorker(); this.#invalidate(); });
   }
   get revision(): number { return this.#revision; }
   getHealth(now = Date.now()): OriginSourceHealth {
@@ -63,6 +69,11 @@ export class OriginConfigReader {
   }
   onInvalidated(listener: () => void): () => void { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
   #invalidate(): void { this.#healthy = false; this.#reason = 'source-invalidated'; this.#revision++; for (const listener of this.#listeners) listener(); }
+  /** The next read starts a new thread and with it reads the key afresh. A thread at work is ended by its own read. */
+  #endWorker(): void {
+    const worker = this.#worker; this.#worker = null;
+    if (worker && this.#active?.worker !== worker) this.#workerEnded = worker.terminate();
+  }
   async #watch(): Promise<void> {
     await this.#sourcePoller.start();
   }
@@ -78,6 +89,7 @@ export class OriginConfigReader {
         // A real refusal revokes at once. A timeout leaves the last observation
         // to age out under the consumers' freshness bound; a change on disk still
         // revokes through the source poller, which does not depend on this read.
+        this.#endWorker();
         if (this.#healthy && !isOriginConfigReadTimeout(error)) this.#invalidate();
         this.#reason = 'source-read-unavailable'; throw error;
       });
@@ -136,43 +148,59 @@ export class OriginConfigReader {
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     this.#assertCurrent(attempt);
     if (revision !== this.#revision) throw new Error('origin-config-source-changed');
-    if (hasVault) config = await this.#merge(config, attempt);
+    if (hasVault) { await this.#workerEnded; config = await this.#merge(config, attempt); }
     this.#assertCurrent(attempt);
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('origin-config-shape');
     const version = createHash('sha256').update(JSON.stringify(config)).digest('hex');
     return { config, observedAt, version: `${this.#boot}:${++this.#sequence}:${version}`, revision };
   }
   #merge(config: Record<string, unknown>, attempt: ConfigReadAttempt): Promise<Record<string, unknown>> {
-    const env: NodeJS.ProcessEnv = {};
-    for (const key of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'VITEST', 'NODE_ENV']) {
-      if (process.env[key]) env[key] = process.env[key];
-    }
     this.#assertCurrent(attempt);
-    const worker = new Worker(this.workerUrl, { env, execArgv: [], stdout: true, stderr: true,
-      resourceLimits: { maxOldGenerationSizeMb: 192 } });
-    attempt.worker = worker; worker.stdout?.resume(); worker.stderr?.resume();
+    const worker = this.#worker ??= this.#startWorker();
+    attempt.worker = worker; worker.ref();
     return new Promise((resolve, reject) => {
       let settled = false;
       const finish = (value?: Record<string, unknown>) => {
         if (settled) return; settled = true;
-        const complete = (terminated: boolean) => {
+        worker.off('message', onMessage); worker.off('error', onEnd); worker.off('exit', onEnd);
+        const complete = (ready: boolean) => {
           attempt.cancel = null; attempt.worker = null;
-          if (terminated && value && !attempt.cancelled && this.#active === attempt && !this.#closed && Date.now() < attempt.deadline) resolve(value);
+          if (ready && value && !attempt.cancelled && this.#active === attempt && !this.#closed && Date.now() < attempt.deadline) resolve(value);
           else reject(new Error(attempt.cancelled || Date.now() >= attempt.deadline ? 'origin-config-reader-timeout' : 'origin-config-secret-source-unavailable'));
         };
+        // Only a thread that answered in time is kept, never one that was to end meanwhile.
+        if (value && !attempt.cancelled && this.#worker === worker) { worker.unref(); complete(true); return; }
+        if (this.#worker === worker) this.#worker = null;
         // Source ownership includes worker termination; another read cannot
         // accumulate a second worker while the old one is still winding down.
-        void worker.terminate().then(() => complete(true), () => complete(false));
+        this.#workerEnded = worker.terminate();
+        void this.#workerEnded.then(() => complete(true), () => complete(false));
       };
-      attempt.cancel = () => finish();
-      worker.once('message', (message: { config?: Record<string, unknown> }) => finish(message.config));
-      worker.once('error', () => finish()); worker.once('exit', () => finish());
+      const onMessage = (message: { config?: Record<string, unknown> }) => finish(message.config);
+      const onEnd = () => finish();
+      attempt.cancel = onEnd;
+      worker.on('message', onMessage); worker.on('error', onEnd); worker.on('exit', onEnd);
       worker.postMessage({ id: 1, stateDir: this.stateDir, config });
     });
+  }
+  #startWorker(): Worker {
+    const env: NodeJS.ProcessEnv = {};
+    for (const key of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'VITEST', 'NODE_ENV']) {
+      if (process.env[key]) env[key] = process.env[key];
+    }
+    const worker = new Worker(this.workerUrl, { env, execArgv: [], stdout: true, stderr: true,
+      resourceLimits: { maxOldGenerationSizeMb: 192 } });
+    worker.stdout?.resume(); worker.stderr?.resume();
+    // Also between reads: a thread that failed or ended by itself is never used again.
+    const age = setTimeout(() => { if (this.#worker === worker) this.#endWorker(); }, WORKER_KEEP_MS); age.unref();
+    const gone = () => { clearTimeout(age); if (this.#worker === worker) this.#worker = null; };
+    worker.on('error', gone); worker.on('exit', gone);
+    return worker;
   }
   close(): void {
     this.#closed = true;
     if (this.#active) { this.#active.cancelled = true; this.#active.abort.abort(); this.#active.cancel?.(); void this.#active.worker?.terminate(); }
+    this.#endWorker();
     this.#sourcePoller.close(); this.#invalidate(); this.#listeners.clear();
   }
 }
