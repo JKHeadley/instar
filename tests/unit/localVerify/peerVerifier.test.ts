@@ -764,6 +764,26 @@ describe('coordinator — a second lane beside the preferred peer', () => {
       } finally { c.svc.shutdown(); }
     });
 
+    it.each<[string, Array<'red' | 'new leader'>, number[]]>([
+      ['only another machine led meanwhile', ['new leader'], [2]],
+      ['main had failed before the lead changed', ['red', 'new leader'], []],
+      ['main fails after the lead changed', ['new leader', 'red'], []],
+    ])('main is suspect: %s', async (_name, steps, taken) => {
+      const c = await lane({ prs: [1, 2, 3], second: null });
+      try {
+        for (const step of steps) {
+          if (step === 'new leader') c.svc.onLeaseAcquired({ foreignHolder: true });
+          else await (c.svc as unknown as { health: { onVerify(head: string, outcome: 'failure'): Promise<unknown> } }).health.onVerify(START, 'failure');
+        }
+        Object.assign(c.policy, { secondLaneOutside: program });
+        await c.settle();
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: steps.includes('red') ? START : null });
+        expect(c.local()).toEqual(taken);
+        if (taken.length) expect(JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf-8'))).toMatchObject({ outside: program });
+        else expect(c.events('second-lane-idle')).toMatchObject([{ reason: 'main-not-healthy' }]);
+      } finally { c.svc.shutdown(); }
+    });
+
     it.each<[string, unknown, string | undefined]>([
       ['named', '/tools/mac.mjs', '/tools/mac.mjs'],
       ['no absolute path', 'mac.mjs', undefined],
