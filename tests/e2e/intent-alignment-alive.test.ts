@@ -222,8 +222,14 @@ describe('the owner without a team record, through the server start', () => {
     expect(listed.map((r) => r.sources.map((s) => s.nativeId))).toEqual([['10']]);
     // Its project has no session and nobody took it: after two daily reviews it stands in the list of those nobody has.
     await rt.review.run('full'); await rt.review.run('full');
-    const nobody = (await request(server.getApp()).get('/intent/requests?waiting=1').set({ Authorization: `Bearer ${AUTH}` })).body.requests as Array<{ waitsLate: boolean; sources: Array<{ nativeId: string }> }>;
-    expect(nobody.filter((r) => r.sources.some((s) => s.nativeId === '10'))).toMatchObject([{ waitsLate: false }]);
+    const nobody = (await request(server.getApp()).get('/intent/requests?waiting=1').set({ Authorization: `Bearer ${AUTH}` })).body.requests as Array<{ id: string; waitsLate: boolean; sources: Array<{ nativeId: string }> }>;
+    const held = nobody.filter((r) => r.sources.some((s) => s.nativeId === '10'));
+    expect(held).toMatchObject([{ waitsLate: false }]);
+    // A session that runs here takes it, with a day: it is off that list, and the request says who has it.
+    fs.writeFileSync(path.join(tmp, '.instar', 'state', 'intent-alignment', 'holders.json'), JSON.stringify({ on: true, requests: [{ request: held[0].id, session: 'devices', day: at(-2).slice(0, 10), at: at(0) }] }));
+    await rt.review.run('full');
+    const open = (await request(server.getApp()).get('/intent/requests').set({ Authorization: `Bearer ${AUTH}` })).body.requests as Array<{ id: string; ownerSession: string; waitsSince: string | null }>;
+    expect(open.find((r) => r.id === held[0].id)).toMatchObject({ ownerSession: 'devices', waitsSince: null });
   });
 
   it('a request whose proof somebody opened closes in the review the server started, and the list says who checked it', async () => {
