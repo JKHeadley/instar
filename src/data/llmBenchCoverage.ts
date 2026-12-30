@@ -162,6 +162,7 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   PreCompactionFlush: { pending: 'wave-3' },
   // context-budget-layered-summaries §6.5 (Phase 1 S8): chunk/C2 summaries; graded by the Phase 2 fold probes (§10) until a bench task lands. <!-- tracked: CMT-1536 -->
   InboxCatchUp: { pending: 'wave-3' },
+  FirstServiceOffers: { pending: 'wave-3' },
   ContextLayerChunk: { pending: 'wave-3' },
   // context-budget-layered-summaries §6 row H3 (Phase 1 S9): the long-term view from a bounded chunk/C2 selection; graded by the Phase 2 fold probes until a bench task lands. <!-- tracked: CMT-1536 -->
   ContextLayerH3: { pending: 'wave-3' },
@@ -292,6 +293,7 @@ export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> =
   TopicIntentExtractor: true,
   PreCompactionFlush: true,
   InboxCatchUp: true,
+  FirstServiceOffers: true,
   ContextLayerChunk: true,
   ContextLayerH3: true,
   FoldAudit: true, // a session's handoff note, built from its transcript
@@ -509,6 +511,7 @@ export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
   TopicIntentExtractor: false, // extracts topic intent from a turn
   PreCompactionFlush: false, // extracts durable facts before compaction
   InboxCatchUp: false, // Summarizes unread text without judging claims.
+  FirstServiceOffers: false, // names services a message asks for; judges no claim
   ContextLayerChunk: false, // summarizes an archived span of agent work; judges no claim
   ContextLayerH3: false, // rebuilds the long-term view from chunk/range summaries; judges no claim
   FoldAudit: { claimKind: 'completionClaim' }, // judges a handoff's claim that a stretch of work is finished (practice folds only)
@@ -732,6 +735,7 @@ export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> =
       'extracts durable facts before compaction as free-text content — no closed taught output vocabulary a parser gates on',
   },
   InboxCatchUp: { contractTest: 'tests/integration/context-layer-chunks.test.ts' },
+  FirstServiceOffers: { contractTest: 'tests/unit/recommended-services-offer-choice.test.ts' },
   ContextLayerChunk: {
     false:
       'summarizes an archived transcript span into free-text fields (attempted, outcome, artifacts, open threads) — a shape check, no closed taught verdict vocabulary a parser gates on',
@@ -1029,6 +1033,7 @@ export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionEx
   TopicIntentExtractor: exposed(EXPOSED_USER),
   PreCompactionFlush: exposed(EXPOSED_MODEL_TOOL), // durable facts from a transcript
   InboxCatchUp: exposed(EXPOSED_ALL),
+  FirstServiceOffers: exposed(EXPOSED_USER), // the person's own chat messages
   ContextLayerChunk: exposed(EXPOSED_ALL), // a transcript span: operator turns, agent prose and tool output
   ContextLayerH3: exposed(EXPOSED_ALL), // chunk/range summaries derived from transcript spans (operator turns, agent prose, tool output)
   FoldAudit: exposed(EXPOSED_ALL), // a handoff note quoting operator turns, agent prose and tool output

@@ -63,6 +63,9 @@ export class ConfirmStats {
 
   recordPublicRefused(): void { this.stats.publicPathRefused++; this.touch(); }
 
+  /** How often the owner opened a service's page on this machine. */
+  ownerOpens(): number { return this.stats.exemptPathOpens; }
+
   recordOwnerOpen(): void { this.stats.exemptPathOpens++; this.touch(); }
 
   recordAnswer(p: ConfirmStatsPath, aggregateFull: boolean): void {
