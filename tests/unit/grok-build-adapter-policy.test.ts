@@ -752,7 +752,7 @@ describe('grok reviewer daily budget gate', () => {
 
   it('CONCURRENT recorders do not lose increments — REAL child processes, not same-thread calls', async () => {
     // Round-13 (scalability) killed the previous version of this test and its
-    // "control": `recordGrokBudget` is fully SYNCHRONOUS, so driving it through
+    // "control": `recordGrokBudget` was fully SYNCHRONOUS, so driving it through
     // Promise.all ran strictly sequentially and passed with the lock deleted —
     // a passing condition narrower than the claim, and a control that failed
     // for the wrong reason (the edit I made to "remove" the lock also stopped
@@ -774,7 +774,7 @@ describe('grok reviewer daily budget gate', () => {
       const barrier = ${JSON.stringify(barrier)};
       const deadline = Date.now() + 20000;
       while (!fs.existsSync(barrier) && Date.now() < deadline) { /* spin to the barrier */ }
-      recordGrokBudgetForTest(1000, 500, null);
+      await recordGrokBudgetForTest(1000, 500, null, 50000); // the limit of the test: a slow computer changes nothing
     `;
     const scriptPath = path.join(userHome, 'record-once.mjs');
     fs.writeFileSync(scriptPath, script);
@@ -806,7 +806,7 @@ describe('grok reviewer daily budget gate', () => {
     fs.writeFileSync(lockPath, JSON.stringify({ pid: 999999, at: 0 }));
     const old = new Date(Date.now() - 10 * 60_000);
     fs.utimesSync(lockPath, old, old);
-    recordGrokBudgetForTest(10, 10, null);
+    await recordGrokBudgetForTest(10, 10, null);
     const onDisk = JSON.parse(
       fs.readFileSync(path.join(ledgerDir, 'grok-reviewer-budget.json'), 'utf8'),
     ) as { runs: number };
@@ -820,7 +820,7 @@ describe('grok reviewer daily budget gate', () => {
     writeLedger(JSON.stringify({ date: today, runs: 0, totalTokens: 0 }));
     const lockPath = path.join(ledgerDir, 'grok-reviewer-budget.json.lock');
     fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, at: Date.now() }));
-    recordGrokBudgetForTest(7, 3, null);
+    await recordGrokBudgetForTest(7, 3, null, 100);
     const onDisk = JSON.parse(
       fs.readFileSync(path.join(ledgerDir, 'grok-reviewer-budget.json'), 'utf8'),
     ) as { runs: number; totalTokens: number };

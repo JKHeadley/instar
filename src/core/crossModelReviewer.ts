@@ -898,6 +898,9 @@ function readGrokBudget(now: Date): GrokReviewerBudget | typeof CORRUPT_BUDGET {
   }
 }
 
+const GROK_ADMISSION_LOCK_WAIT_MS = 2_000;
+const GROK_RECORD_LOCK_WAIT_MS = 10_000;
+
 /**
  * Exclusive advisory lock around the ledger's read-modify-write (round-12
  * external). The bounded last-writer-wins loss was accepted for three rounds
@@ -912,14 +915,19 @@ function readGrokBudget(now: Date): GrokReviewerBudget | typeof CORRUPT_BUDGET {
  * to acquire — proceed anyway. A lock that could BLOCK recording would trade a
  * bounded undercount for a possible total loss, which is the wrong direction
  * for a spend brake.
+ *
+ * The wait sleeps instead of spinning: the server runs reviews too, and it goes
+ * on answering while a writer waits. Admission waits two seconds and refuses.
+ * Recording and releasing wait ten: a write without the lock can wipe out the
+ * runs others counted in the meantime.
  */
-function withGrokBudgetLock<T>(fn: (lockHeld: boolean) => T): T {
+async function withGrokBudgetLock<T>(fn: (lockHeld: boolean) => T, waitMs: number): Promise<T> {
   if (process.env['GROK_LOCK_SENSITIVITY_PROBE'] === '1') return fn(false);
   const lockPath = `${grokBudgetPath()}.lock`;
   const STALE_MS = 30_000;
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + waitMs;
   let held = false;
-  while (Date.now() < deadline) {
+  for (;;) {
     try {
       fs.mkdirSync(path.dirname(lockPath), { recursive: true });
       const fd = fs.openSync(lockPath, 'wx', 0o600);
@@ -942,9 +950,9 @@ function withGrokBudgetLock<T>(fn: (lockHeld: boolean) => T): T {
         // @silent-fallback-ok — the lock vanished between the failed create and
         // this stat, i.e. the holder just released. Loop and retry.
       }
-      // Busy-wait briefly; this path is a per-review write, never hot.
-      const until = Date.now() + 25;
-      while (Date.now() < until) { /* spin */ }
+      // Behind the attempt, so a computer that stood still past the limit still tries once more.
+      if (Date.now() >= deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
   try {
@@ -989,28 +997,31 @@ function withGrokBudgetLock<T>(fn: (lockHeld: boolean) => T): T {
  * only observable across REAL concurrent processes; an in-process loop runs
  * sequentially and would pass against the broken code.
  */
-export function reserveGrokBudgetSlotForTest(): 'ok' | 'corrupt' | 'exhausted' | 'lock-unavailable' {
-  return reserveGrokBudgetSlot(new Date()).verdict;
+export async function reserveGrokBudgetSlotForTest(): Promise<'ok' | 'corrupt' | 'exhausted' | 'lock-unavailable'> {
+  return (await reserveGrokBudgetSlot(new Date())).verdict;
 }
 
 /** Test seam for the round-18 release path (see releaseGrokReservation). */
-export function reserveAndReleaseGrokSlotForTest(): 'released' | 'not-reserved' {
-  const r = reserveGrokBudgetSlot(new Date());
+export async function reserveAndReleaseGrokSlotForTest(): Promise<'released' | 'not-reserved'> {
+  const r = await reserveGrokBudgetSlot(new Date());
   if (r.verdict !== 'ok') return 'not-reserved';
-  releaseGrokReservation(r.id);
+  await releaseGrokReservation(r.id);
   return 'released';
 }
 
-export function recordGrokBudgetForTest(
+export async function recordGrokBudgetForTest(
   inputTokens: number,
   outputTokens: number,
   anomalies: string[] | null,
-): void {
-  recordGrokBudget(
+  lockWaitMs?: number,
+): Promise<void> {
+  await recordGrokBudget(
     { date: new Date().toISOString().slice(0, 10), runs: 0, totalTokens: 0 },
     inputTokens,
     outputTokens,
     anomalies,
+    undefined,
+    lockWaitMs,
   );
 }
 
@@ -1054,16 +1065,16 @@ let reservationCounter = 0;
  * Measured by executing the path (its first execution ever): 24 sheds with zero
  * settles closed the ceiling at `runs: 0`.
  */
-function releaseGrokReservation(id: string): void {
+async function releaseGrokReservation(id: string): Promise<void> {
   try {
-    withGrokBudgetLock(() => {
+    await withGrokBudgetLock(() => {
       const fresh = readGrokBudget(new Date());
       if (fresh === CORRUPT_BUDGET) return;
       writeGrokBudgetUnlocked({
         ...fresh,
         reservations: (fresh.reservations ?? []).filter((r) => r.id !== id),
       });
-    });
+    }, GROK_RECORD_LOCK_WAIT_MS);
   } catch (err) {
     // NOT silent, and the ratchet is right to have pushed back on the first
     // draft, which swallowed this. A failed release leaks a ceiling slot until
@@ -1078,9 +1089,9 @@ function releaseGrokReservation(id: string): void {
   }
 }
 
-function reserveGrokBudgetSlot(
+async function reserveGrokBudgetSlot(
   now: Date,
-): { verdict: 'ok'; id: string } | { verdict: 'corrupt' | 'exhausted' | 'lock-unavailable' } {
+): Promise<{ verdict: 'ok'; id: string } | { verdict: 'corrupt' | 'exhausted' | 'lock-unavailable' }> {
   // A holder rather than a bare `let`: the assignments happen inside the lock
   // CALLBACK, which TypeScript cannot prove runs, so a plain `let` narrows to
   // its initializer and the later comparison reads as dead code.
@@ -1088,7 +1099,7 @@ function reserveGrokBudgetSlot(
     verdict: 'corrupt',
     id: '',
   };
-  withGrokBudgetLock((lockHeld) => {
+  await withGrokBudgetLock((lockHeld) => {
     // ROUND-19: admission fails CLOSED on an unacquired lock, and this now
     // actually fires — the round-18 version branched on a flag set inside this
     // callback, which the callback cannot use to learn whether it should have
@@ -1126,7 +1137,7 @@ function reserveGrokBudgetSlot(
       reservations: [...live, { id: out.id, expiresAtMs: nowMs + GROK_RESERVATION_TTL_MS }],
     });
     out.verdict = 'ok';
-  });
+  }, GROK_ADMISSION_LOCK_WAIT_MS);
   // Round-18: the lock fails OPEN, which is right for RECORDING (never lose a
   // paid run) and inverted for ADMISSION (never over-admit). Measured: with a
   // foreign lock held, admission waited the full 2s deadline and then wrote its
@@ -1145,13 +1156,14 @@ function writeGrokBudgetUnlocked(budget: GrokReviewerBudget): void {
   fs.renameSync(tmp, target);
 }
 
-function recordGrokBudget(
+async function recordGrokBudget(
   _staleBudget: GrokReviewerBudget,
   inputTokens: number,
   outputTokens: number,
   anomalies: string[] | null,
   settleReservationId?: string,
-): void {
+  lockWaitMs: number = GROK_RECORD_LOCK_WAIT_MS,
+): Promise<void> {
   // CONCURRENCY-SAFE record (scalability/security round-6): RE-READ the
   // ledger at record time and merge THIS run into the FRESH state — the
   // pre-run read is minutes stale by now and last-writer-wins would
@@ -1160,7 +1172,7 @@ function recordGrokBudget(
   // would fail the NEXT run closed). All mutation inside the best-effort
   // try: a broken ledger never discards a completed, paid-for review.
   try {
-    withGrokBudgetLock(() => {
+    await withGrokBudgetLock(() => {
     const fresh = readGrokBudget(new Date());
     const base: GrokReviewerBudget =
       fresh === CORRUPT_BUDGET
@@ -1204,7 +1216,7 @@ function recordGrokBudget(
     const tmp = `${target}.tmp-${process.pid}`;
     fs.writeFileSync(tmp, JSON.stringify(merged), { mode: 0o600 });
     fs.renameSync(tmp, target);
-    });
+    }, lockWaitMs);
   } catch (e) {
     // @silent-fallback-ok — NOT silent: this branch warns loudly on stderr with
     // the failure reason and states that the run was not recorded. The write is
@@ -1988,7 +2000,7 @@ const grokReviewer: SupportedReviewerFramework = {
     // the ceiling holds under concurrency. The read below is retained only for
     // the reporting numbers in the refusal flag — the authoritative decision is
     // the reservation's verdict.
-    const reservation = reserveGrokBudgetSlot(budgetNow);
+    const reservation = await reserveGrokBudgetSlot(budgetNow);
     const reservationId = reservation.verdict === 'ok' ? reservation.id : null;
     // ROUND-19: STOP PATCHING EXITS. Round-18 released on two of the three
     // paths between admission and settle; the third (the outer catch) still
@@ -2002,9 +2014,10 @@ const grokReviewer: SupportedReviewerFramework = {
     // only where a run is genuinely counted.
     let settled = false;
     const budget = readGrokBudget(budgetNow);
-    if (reservation.verdict === 'corrupt' || budget === CORRUPT_BUDGET) {
+    // 'lock-unavailable': no slot was reserved, so other admissions could not see this run. Asking again costs nothing.
+    if (reservation.verdict === 'corrupt' || reservation.verdict === 'lock-unavailable' || budget === CORRUPT_BUDGET) {
       // Round-18: this early return held a reservation on the corrupt path.
-      if (reservationId) releaseGrokReservation(reservationId);
+      if (reservationId) await releaseGrokReservation(reservationId);
       // Fail CLOSED: present-but-unreadable ledger degrades the family
       // loudly (an unbudgetable spend-bearing family must not run
       // unbudgeted against an invisible pool).
@@ -2013,7 +2026,7 @@ const grokReviewer: SupportedReviewerFramework = {
         framework: 'grok-build',
         model,
         reason: 'provider-unavailable',
-        flag: `cross-model-review: grok-build:${model} (degraded: budget-ledger-corrupt)`,
+        flag: `cross-model-review: grok-build:${model} (degraded: ${reservation.verdict === 'lock-unavailable' ? 'budget-lock-busy' : 'budget-ledger-corrupt'})`,
         crossFamily: true,
       };
     }
@@ -2087,7 +2100,7 @@ const grokReviewer: SupportedReviewerFramework = {
               'GrokSessionExpiredError',
             ].includes(evalErr.constructor.name));
         if (!preSpawnRefusal) {
-          recordGrokBudget(budget, 0, 0, ['run-threw: no envelope recovered'], reservationId ?? undefined);
+          await recordGrokBudget(budget, 0, 0, ['run-threw: no envelope recovered'], reservationId ?? undefined);
           settled = true;
         } else if (reservationId) {
           // Pre-spawn refusals release rather than settle, for the same reason
@@ -2102,7 +2115,7 @@ const grokReviewer: SupportedReviewerFramework = {
           // fixed elsewhere. Sheds arrive in bursts (they ARE spawn-cap
           // saturation), so this silenced the family on transient host load,
           // which is the outcome the no-record rule exists to prevent.
-          releaseGrokReservation(reservationId);
+          await releaseGrokReservation(reservationId);
         }
         throw evalErr;
       }
@@ -2115,7 +2128,7 @@ const grokReviewer: SupportedReviewerFramework = {
       const providerMeta = (result as {
         providerSpecific?: Record<string, { stopReason?: string | null; usageAnomalies?: string[] | null }>;
       }).providerSpecific?.['grok-build'];
-      recordGrokBudget(
+      await recordGrokBudget(
         budget,
         usage?.inputTokens ?? 0,
         usage?.outputTokens ?? 0,
@@ -2156,7 +2169,7 @@ const grokReviewer: SupportedReviewerFramework = {
       //
       // `settled` is true ONLY where a run was actually counted, so this can
       // never double-count: release filters by id and never touches `runs`.
-      if (reservationId && !settled) releaseGrokReservation(reservationId);
+      if (reservationId && !settled) await releaseGrokReservation(reservationId);
     }
 
     const parsed = parseReviewerReply(raw, tag);

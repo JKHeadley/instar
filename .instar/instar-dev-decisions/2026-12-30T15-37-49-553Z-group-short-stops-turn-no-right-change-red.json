@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-30T15:37:49.553Z",
+  "slug": "group-short-stops-turn-no-right-change-red",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 79,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/crossModelReviewer.ts"
+    ],
+    "addedLines": 46,
+    "deletedLines": 33
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6a5caf6543153b717342a203056182e49a6b5e0e578d7d1491e9741079b69740",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer or job is added. The tries for the lock of the Grok count end after two or ten seconds and one last try."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small repairs. The first gives waits in tests that name no limit the limit of the shared waiting helper. The second lets a Grok review wait up to ten seconds, asleep, to be counted, and refuses a new one without a free place. The third hands long texts to a program from a file in two tests. One program file changes. No setting, no permission and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T15-37-21-425Z-group-short-stops-turn-no-right-change-red-34d58fef.json",
+      "hash": "d7b90eec96aecc887108da4b8195a27dd227e0a2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-short-stops-turn-no-right-change-red.md",
+      "hash": "b8a7408f12fe74df36d1cd69b421822cfc3cecd4",
+      "stagedHash": "b8a7408f12fe74df36d1cd69b421822cfc3cecd4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 78
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/crossModelReviewer.ts",
+        "added": 46,
+        "deleted": 33,
+        "baseBlob": "278462d17ed6834ead2b4a19fc8af1fe9fa6c32e",
+        "stagedBlob": "95d294242d4172ccef8e67f9c8db4d21a3afe634"
+      }
+    ]
+  }
+}
