@@ -34,6 +34,7 @@ describe('SEC-135 confirm page', () => {
     await flush();
     expect(getHeaders[0]).toEqual({ 'X-Instar-Request': '1' });
     expect(text(doc)).toContain('Set up Jev?');
+    expect(text(doc)).toContain('ask me in our chat how to get it'); // nobody has to know what the PIN is
   });
 
   it('shows the server\'s own paused wording on pin-paused', async () => {

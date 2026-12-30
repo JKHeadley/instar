@@ -224,11 +224,16 @@ describe('pairing and push without Telegram — production wiring', () => {
     const target = destination()!;
     const receipt = target.send('The garden list is ready.', 'garden');
     expect(receipt).toBeTruthy();
+    // Only the owner's own words are read for an offer, never the agent's reply or the list itself.
+    const typed = svc.store.browseMessages(key, null, 20).messages.filter(m => m.role === 'operator');
+    expect(typed.length).toBeGreaterThan(0);
+    expect(target.ownMessages()).toEqual({ texts: typed.map(m => m.text), newest: typed.at(-1)!.eventId });
     expect(destination()!.send('The garden list is ready.', 'garden')).toBe(receipt);
     expect(svc.store.browseMessages(key, null, 10).messages.filter(m => m.messageId === receipt)).toHaveLength(1);
     const grants = vi.spyOn(mp.grants, 'all').mockReturnValue({ guest: { ownerConversations: true } } as never);
     expect(destination()).toBeNull();
     expect(target.send('Another list', 'more')).toBeNull();
+    expect(target.ownMessages()).toBeNull();
     expect(sendAppOwnerNotice(svc, mp, 'garden', 'The garden has no spare key.')).toBeNull(); // never into a shared chat
     grants.mockRestore();
     // The same owner hears that the agent has no online backup: once, in the newest chat they wrote in, with a push.
