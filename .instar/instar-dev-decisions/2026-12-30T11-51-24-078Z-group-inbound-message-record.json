@@ -1,0 +1,160 @@
+{
+  "ts": "2026-12-30T11:51:24.078Z",
+  "slug": "group-inbound-message-record",
+  "headCommit": "a30a0db151688c2218f225d0295b952286f5666e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 69,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts",
+      "src/threadline/InboundIdLedger.ts"
+    ],
+    "addedLines": 44,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5b6c7c3f45105199e4717beee7ee5bcecf2693e7ce4c5dc4f4c9722ece070593",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The receiver uses its existing record and respects the choice already stored in the settings.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T11-51-00-637Z-group-inbound-message-record-eaa52805.json",
+      "hash": "f6c4963c59fe11aabdb94bf51165d6ab9ad4eb52",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-inbound-message-record.md",
+      "hash": "1e2659e6eabc4be1c0eb2301bc062d825c1f61ed",
+      "stagedHash": "1e2659e6eabc4be1c0eb2301bc062d825c1f61ed"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 117
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 555
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 194
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 100
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 315
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 109
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 93
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 174
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 4042
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "e77a10aadab2211e98789465edad47b0bc217f24",
+        "stagedBlob": "a918cfccee08d207208c41e8ba6c7dff36925bf8"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 17,
+        "deleted": 2,
+        "baseBlob": "a4afd67324ef56860677d918d8f3676a5e0d8cfd",
+        "stagedBlob": "a131476d542d8731eca205049f11428e6652706d"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "7f1eda2b67a175b245c2ecbc56c4dbaaaa5f7b1a",
+        "stagedBlob": "97eb339c880348d0894710632a8713e922f6b522"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "c6be0a02b50e4fcefb76858fdbaac4ffee12f1bd",
+        "stagedBlob": "e5d6ed32a9e334ab87a6e49bb948d54b5d6efa73"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "43a1124e9449de1a7508f0f9b52c2a5afc932954",
+        "stagedBlob": "99eed002609f8c3ec66d154d4d571714851501e3"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3151bb4649a3dba72e62530288067505c170dc85",
+        "stagedBlob": "1fb28688ca67b0345925c8a1ca9dc135ebdda1f3"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "b44b854cad789f0358a927501d2f92de6e71eb77",
+        "stagedBlob": "ecdb6cb7a3616610ce964c660fd7a56c01c93e43"
+      },
+      {
+        "path": "src/threadline/InboundIdLedger.ts",
+        "added": 15,
+        "deleted": 7,
+        "baseBlob": "c3239b3419626ca34f7f29d9b0a6a644c60ab85b",
+        "stagedBlob": "7ee5ee8be4e5ea6a6932e6aeb340193b497b5cf5"
+      }
+    ]
+  }
+}

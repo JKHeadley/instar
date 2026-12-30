@@ -76,7 +76,7 @@ function configFor(project: TempProject, name: string, auth: string): InstarConf
 }
 
 function productionController(config: InstarConfig): InboundIdLedgerController {
-  // Exactly the server.ts construction (live block read; enabled omitted ⇒ dev gate).
+  // Exactly the server.ts construction (live block read; enabled omitted uses the runtime default).
   return buildInboundIdLedgerController({
     stateDir: config.stateDir,
     agentId: config.projectName,
@@ -338,6 +338,19 @@ describe('inbound-id ledger — production path is alive', () => {
       });
       expect(tracker.get('list-unrelated')?.state).toBe('awaiting-ack');
     } finally { peer.disconnect(); }
+  });
+
+  it('opens the ledger on the first boot of an ordinary agent with no ledger setting', () => {
+    const cfg = configFor(projectB, 'fresh-agent', 'test-token');
+    cfg.developmentAgent = false;
+    delete cfg.threadline!.inboundIdLedger;
+    const fresh = productionController(cfg);
+    try {
+      expect(fresh.current()).not.toBeNull();
+      expect(fs.existsSync(resolveInboundIdLedgerPath(cfg.stateDir, cfg.projectName))).toBe(true);
+    } finally {
+      fresh.close();
+    }
   });
 
   it('the server advertises the capability per probe and serves the read route (200, not 503)', async () => {

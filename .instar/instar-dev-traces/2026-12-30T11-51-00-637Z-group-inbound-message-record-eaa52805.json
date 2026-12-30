@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-inbound-message-record",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T11:51:00.637Z",
+  "artifactPath": "upgrades/side-effects/group-inbound-message-record.md",
+  "artifactSha256": "7bb94f5b047586b23adfff7451c78c1285cb2d5f9118c0f10aac27fba7bf7dd7",
+  "coveredFiles": [
+    "site/src/content/docs/architecture/under-the-hood.md",
+    "site/src/content/docs/reference/threadline-internals.md",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/scaffold/templates.ts",
+    "src/server/routes.ts",
+    "src/threadline/InboundIdLedger.ts",
+    "tests/e2e/threadline/inbound-id-ledger-alive.test.ts",
+    "tests/integration/threadline-relay-agent-dedup.test.ts",
+    "tests/integration/threadline/inbound-id-ledger.test.ts",
+    "tests/unit/PostUpdateMigrator-inboundIdLedger.test.ts",
+    "tests/unit/a2a-inbound-id-ledger.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The receiver uses its existing record and respects the choice already stored in the settings.",
+  "eli16Path": "upgrades/side-effects/inbound-message-record.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-inbound-message-record.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5b6c7c3f45105199e4717beee7ee5bcecf2693e7ce4c5dc4f4c9722ece070593",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T11:51:01.406Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
