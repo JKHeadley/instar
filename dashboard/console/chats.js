@@ -20,9 +20,10 @@ import { sendPageAct } from './owner-send.js';
 import { conversationSession } from './conversation-session.js';
 import { ChatSearch } from './chat-search.js';
 import { isLinkedToken } from './linked-dashboard.js';
+import { takePromiseQuestion } from './promises.js';
 import { beginConsoleOutbox, getConsoleOutbox, tryLiveStop, isOutboxStorageFailure, captureSignInFence, signInFenceMatches } from './outbox-runner.js';
 import {
-  createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, appMessageIdFor, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
+  sameDeviceIdentity, createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, appMessageIdFor, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
 } from './browser-device.js';
 import {
   UNNAMED_TELEGRAM_CONVERSATION, parseConversationRef, refString, refFromQuery, damagedConversationLink, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
@@ -118,6 +119,8 @@ class ChatsPage {
     this.outbox = null;
     this.outboxStart = null;
     this.pendingSnapshot = null;
+    this.promiseQuestion = takePromiseQuestion();
+    this.promiseDestination = location.hash;
     this.rows = [];
     this.messageAttempts = new Map();
     this.meta = { nextCursor: null, failed: [] };
@@ -1328,6 +1331,7 @@ class ChatsPage {
 
   // ── the open conversation ──
   onQuery(query) {
+    if (this.promiseQuestion && this.promiseDestination !== location.hash) this.promiseQuestion = null;
     if (!this.pageEl) {
       if (this.saved && this.startOutcome !== 'definite') {
         if (this.savedPageVisible) this.paintLoading();
@@ -1437,6 +1441,20 @@ class ChatsPage {
       v.cardSlot,
       v.appStrip, v.liveSession, v.pinBar, v.paused, v.sourceNotice, v.since, v.earlier, v.msgs, v.newMessages, this.composer(v), v.statusLine));
     this.pageEl.classList.add('has-open');
+    const insert = this.promiseQuestion;
+    this.promiseQuestion = null;
+    if (insert && v.textInput) {
+      void this.ensureOutbox().then(async outbox => {
+        // Wait for saved retries without asking the outbox to send anything.
+        if (outbox.running) await outbox.running;
+        if (this.live && this.view === v && signInFenceMatches(this.authFence) &&
+            outbox.active && outbox.confirmed && sameDeviceIdentity(outbox.confirmed, this.device.record) &&
+            !this.pendingSnapshot?.error && this.pendingSnapshot?.entries &&
+            !this.restorePendingText && !v.draftTouched) insert(v, this.pendingSnapshot.entries);
+      }).catch(() => {
+        if (v.live) v.statusLine.textContent = 'Could not check saved messages. Your draft is unchanged.';
+      });
+    }
     this.paintList();
     void this.showSnapshot(v);
     this.loadFirst(v, { recoverUnfinished: true });
@@ -2526,6 +2544,7 @@ class ChatsPage {
       refresh();
     };
     text.addEventListener('input', () => {
+      v.draftTouched = true;
       // An edited draft must never be cleared or sent as the saved request.
       if (waiting && text.value !== waiting.original) waiting = null;
       retry = false;

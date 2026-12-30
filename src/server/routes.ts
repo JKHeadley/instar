@@ -43595,7 +43595,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // SEC-141: only requests whose change matches their hash, with text rebuilt from the change (the listing's).
     const svc = ctx.trustAccountPath.service;
     const rows = ctx.trustAccountPath.store.allRequests().flatMap((r) => {
-      const summary = svc.derivedSummary(r, r.adapter === 'device' ? undefined : 'chat');
+      const summary = svc.derivedSummary(r, 'chat');
       return summary ? [{ r, summary }] : [];
     }).map(({ r, summary }) => {
       const d = results.get(r.requestId);
@@ -43605,7 +43605,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         delivered: r.adapter === 'device' ? true : !!r.cardMessageId,
         // Decision 5 amendment, Change A: the card shows one plain sentence; the exact tool call stays on the record and
         // is readable here behind "Show the exact request" (hash-checked above, SEC-141).
-        ...(r.change?.kind === 'one-action' && r.adapter !== 'device' ? { exactRequest: `${r.change.toolName} ${r.change.input}`, code: r.code } : {}),
+        ...(r.change?.kind === 'one-action' ? { exactRequest: `${r.change.toolName} ${r.change.input}`, ...(r.adapter === 'device' ? {} : { code: r.code }) } : {}),
         ...(d && d.status !== 'open' ? { result: d.status } : {}),
         ...(d?.disclosure ? { disclosure: d.disclosure } : {}),
         ...(d?.message ? { message: d.message } : {}),
@@ -45076,7 +45076,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const cardPendingOnly = req.query.cardPending === '1' || req.query.cardPending === 'true';
     const byCardPending = <T,>(rows: T[]): T[] => cardPendingOnly ? rows.filter((c) => (c as { cardPending?: boolean }).cardPending === true) : rows;
     if (status === 'active') {
-      res.json({ enabled: true, commitments: byCardPending(byPriority(ctx.commitmentTracker.getActive())).map(projectCommitmentDeadlines) });
+      const commitments = byCardPending(byPriority(ctx.commitmentTracker.getActive())).map(projectCommitmentDeadlines);
+      if (req.query.includeOrigin === '1') {
+        const localMachineId = ctx.meshSelfId ?? 'local';
+        const machines = ctx.listPoolMachines?.() ?? [];
+        const origins = new Set(commitments.map(c => c.originMachineId ?? localMachineId));
+        const machineNames = Object.fromEntries([...origins].map(id => [
+          id, verifiedEntityName(id, ctx.machinePoolRegistry?.getCapacity(id)?.nickname)
+            ?? verifiedEntityName(id, machines.find(m => m.machineId === id)?.nickname),
+        ]));
+        res.json({ enabled: true, localMachineId, machineNames, commitments });
+        return;
+      }
+      res.json({ enabled: true, commitments });
     } else {
       res.json({ enabled: true, commitments: byCardPending(byPriority(byStatus(ctx.commitmentTracker.getAll()))).map(projectCommitmentDeadlines) });
     }
@@ -46804,10 +46816,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(404).json({ error: 'CommitmentTracker not configured' });
       return;
     }
-    const origin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
+    const origin = req.query.origin;
+    if (origin !== undefined && (typeof origin !== 'string' || !origin.trim())) {
+      res.status(400).json({ error: 'Supply exactly one original computer.' });
+      return;
+    }
     const route = await resolveCommitmentRoute(req.params.id, origin);
     if (route === 'ambiguous') {
       res.status(409).json({ error: `Commitment id ${req.params.id} is ambiguous across machines — retry with ?origin=<machineId>` });
+      return;
+    }
+    // A stale selection must never close a different local promise with the same id.
+    const localOrigin = route === 'local' && origin
+      ? ctx.commitmentTracker.get(req.params.id)?.originMachineId ?? ctx.meshSelfId ?? 'local'
+      : undefined;
+    if (origin && (route === 'absent' || (route === 'local' &&
+        (origin !== localOrigin || origin !== (ctx.meshSelfId ?? 'local'))))) {
+      res.status(409).json({ error: 'The original computer is unavailable. Refresh the promise list before trying again.' });
       return;
     }
     const { deliveryMessageId, evidence, itemId } = req.body ?? {};

@@ -167,6 +167,7 @@ import {
   SOMEONE_ELSES_WORK_TRAP_MARKER,
   APPROVAL_NOT_CHORE_TRAP,
   APPROVAL_NOT_CHORE_TRAP_MARKER,
+  PROMISE_ORIGIN_LINE,
   OUTBOUND_REVIEW_GUIDANCE,
   MEMORY_NOTE_LINE,
   MEMORY_REVIEW,
@@ -18003,6 +18004,12 @@ ${PRIVATE_VIEWS_SENTENCE}
       result.upgraded.push('CLAUDE.md: added promise priority + promise-review lines');
     } else {
       result.skipped.push('CLAUDE.md: promise priority + promise-review lines already present (or no Commitments section)');
+    }
+
+    if (!content.includes(PROMISE_ORIGIN_LINE) && /^- Mark delivered when done: .*\/commitments\/:id\/deliver/m.test(content)) {
+      content = content.replace(/^- Mark delivered when done: .*\/commitments\/:id\/deliver.*$/m, line => line + '\n' + PROMISE_ORIGIN_LINE);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: keep delivery on the original computer');
     }
 
     // Dated check-in reminders (ACT-724 step 1). SEPARATE from the block above:

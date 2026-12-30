@@ -1,0 +1,201 @@
+{
+  "ts": "2026-12-29T23:39:31.378Z",
+  "slug": "group-device-actions-promises-and-a-slow-login",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 15,
+  "loc": 427,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/allowed-model.js",
+      "dashboard/console/allowed.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/promises.js",
+      "dashboard/glance.js",
+      "dashboard/index.html",
+      "src/core/CodexCliIntelligenceProvider.ts",
+      "src/core/MessagingToneGate.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/codexAccountSpeed.ts",
+      "src/core/intelligenceProviderFactory.ts",
+      "src/core/internalCodexAccount.ts",
+      "src/core/types.ts",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 382,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "56ef58d0b42076c997428c18dffea99c3ada0909b393db87e73901a5c320574d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Clearer words before a decision that stays with the person, a named computer for a delivery, and a choice between logins that may already be used; nothing gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T23-38-15-018Z-group-device-actions-promises-and-a-slow-login-efce8c17.json",
+      "hash": "3941c5ad26cb95e7bc0d9bfea1bc010859a5b56f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-device-actions-promises-and-a-slow-login.md",
+      "hash": "130b81c41b0a5891446469e73595a59613801d4e",
+      "stagedHash": "130b81c41b0a5891446469e73595a59613801d4e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 110
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1417
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1673
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/allowed-model.js",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "7ec343c128f9f4e855bb15c97f8162cea96a67c2",
+        "stagedBlob": "17feee12cdc72d7de74d62376356d6ae8603518a"
+      },
+      {
+        "path": "dashboard/console/allowed.js",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "5c88b5d1f05bcd17bb518971df4cf6b6a785a040",
+        "stagedBlob": "72ffa1db883c6c09ea9539086bb8e0ad1490a488"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "5a439279de90ef457b7524d25f81897aaf812a4b",
+        "stagedBlob": "48e0cd641c97fdc619c8fa35fdaf7f019a20d3f7"
+      },
+      {
+        "path": "dashboard/console/promises.js",
+        "added": 44,
+        "deleted": 1,
+        "baseBlob": "68b98c8c40954d14055453241f16d34d62ad496a",
+        "stagedBlob": "7a5cb45bf083e0d3e1a52307ad53a468cbc59f67"
+      },
+      {
+        "path": "dashboard/glance.js",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "08a1a70b390b972795687943c2bc2d37a9a69e0e",
+        "stagedBlob": "00e537976402c358fb48bbf97cb87ed3f4bfbff8"
+      },
+      {
+        "path": "dashboard/index.html",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "f65be3b60725aba19ad91b29cb04bb411001a340",
+        "stagedBlob": "1ee985ed75b45bffc130395690c60b73ab6cdbfc"
+      },
+      {
+        "path": "src/core/CodexCliIntelligenceProvider.ts",
+        "added": 76,
+        "deleted": 18,
+        "baseBlob": "1e1daa3e04a26fa2dc7aa816d87770e685581077",
+        "stagedBlob": "2ca5aff5c7a288d6e2c27a155da21db4f3bed6a6"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "269f092fe4ccda9b10e5851c0ff6d51feab471ef",
+        "stagedBlob": "bfe9ba82bcfdf1dbf3148ba520ac7cd27e93b3b8"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "a660347d8fe30613ef00f74fb691c53da78ce9c5",
+        "stagedBlob": "3936673f41afd3d519f7c608c26b8322d65b6012"
+      },
+      {
+        "path": "src/core/codexAccountSpeed.ts",
+        "added": 136,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "46095f5ded98896acd25b6b0d72e9ff9f7ffee18"
+      },
+      {
+        "path": "src/core/intelligenceProviderFactory.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b3904c47ec924b01aef0f9a6515751325d8cea42",
+        "stagedBlob": "96411b922da724234c741a9c53e8cd2c72615e47"
+      },
+      {
+        "path": "src/core/internalCodexAccount.ts",
+        "added": 32,
+        "deleted": 7,
+        "baseBlob": "6d06477f39692746dca8358cee8db5ffa6109ed8",
+        "stagedBlob": "5f3eadd6ba4fb7378e86b1fa3c064f0f01bf59e2"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e20f4dcee8dd9169dfdd87164e68d032d77d143f",
+        "stagedBlob": "a43dfeb6a0950c53da0fb841e84e43c0fcea98ab"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "8eb58e1c7a637410fd67b0bd914d9e8fe503f80c",
+        "stagedBlob": "15e1b530723e0955792eec875ee3cc80c9673b8d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 29,
+        "deleted": 4,
+        "baseBlob": "962366a14c5197a1f08d482dad69145fcc96f02a",
+        "stagedBlob": "e2161f55495933f5da511e3517ee288e6d43ded8"
+      }
+    ]
+  }
+}

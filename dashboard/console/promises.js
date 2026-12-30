@@ -7,7 +7,42 @@ import { promiseActionLinks } from './promise-actions.js';
 import { el, setKids, pageHead, section, sheet, closeSheet, closeSheetOf, sheetIsOpen, story, actionButton, note, cantTell, firstPaint, arrivalScroll } from './ui.js';
 import { legacyHref } from './nav-model.js';
 import { verifiedDisplayName } from './display-identity.js';
+import { hashFor, parseConversationRef, refString } from './chats-model.js';
 import { topicNameMap } from './topic-names.js';
+
+// Only the next Chats mount can claim this draft. It never enters history or storage.
+let pendingQuestion = null;
+
+function prepareQuestion(ref, question) {
+  const destination = hashFor(ref);
+  const draft = { destination, question };
+  pendingQuestion = draft;
+  // The router mounts Chats synchronously on hashchange. Discard an unclaimed draft.
+  window.addEventListener('hashchange', () => {
+    if (pendingQuestion === draft) pendingQuestion = null;
+  }, { once: true });
+  closeSheet();
+  location.hash = destination;
+}
+
+export function takePromiseQuestion() {
+  const draft = pendingQuestion;
+  pendingQuestion = null;
+  if (!draft || location.hash !== draft.destination) return null;
+  let used = false;
+  return (view, entries) => {
+    if (used) return;
+    used = true;
+    const text = view.textInput;
+    if (!view.live || location.hash !== draft.destination || hashFor(view.ref) !== draft.destination ||
+        !text?.isConnected || text.disabled || text.readOnly || text.value !== '' || view.files.length ||
+        view.replyTo || view.admitting || entries.some(entry => entry.ref === refString(view.ref))) return;
+    text.value = draft.question;
+    // Show the whole question before it is sent; the page's own limit still caps the height.
+    if (text.scrollHeight > text.clientHeight) text.style.height = `${text.scrollHeight + text.offsetHeight - text.clientHeight}px`;
+    view.refreshQuestion();
+  };
+}
 
 /** Telegram link to a topic in the agent's main group, when we know the group. */
 export function topicLink(chatId, topicId) {
@@ -146,8 +181,16 @@ function openPromise(r, { post, chatId, names, refresh }) {
     class: `${action.primary ? 'btn-primary' : 'btn-quiet'} btn-inline`, href: action.href,
     target: '_blank', rel: 'noopener', text: action.label,
   }));
+  const question = !waitsOnYou && !internal ? updateQuestionOf(c, now) : null;
+  const key = c.sourceConversationKey;
+  const ref = key != null
+    ? typeof key === 'string' && (parseConversationRef(key) || parseConversationRef('app:' + key))
+    : Number.isSafeInteger(c.topicId) && c.topicId > 1 && parseConversationRef('telegram:' + c.topicId);
+  if (question && ref) row.append(el('button', {
+    type: 'button', class: 'btn-primary btn-inline promise-draft', text: 'Draft an update question in chat',
+    onclick: () => prepareQuestion(ref, question),
+  }));
   if (link) {
-    const question = !waitsOnYou && !internal ? updateQuestionOf(c, now) : null;
     const fallback = question ? el('div', { class: 'promise-question-wrap', hidden: true },
       el('p', { class: 'promise-backstory-note', text: 'Copy this question and paste it in the conversation:' }),
       el('textarea', { class: 'promise-question', readonly: true }, question)) : null;

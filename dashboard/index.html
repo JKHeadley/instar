@@ -10592,7 +10592,7 @@
 
       let res = null;
       try {
-        res = await apiFetch('/commitments?status=active');
+        res = await apiFetch('/commitments?status=active&includeOrigin=1');
       } catch { /* fall through to the disabled/empty glance @silent-fallback-ok — network hiccup renders the honest empty state */ }
 
       if (!res || !res.enabled) {
@@ -10613,9 +10613,11 @@
 
       const spec = glance.commitmentsGlanceSpec(document, items, {
         now: Date.now(),
-        onDeliver: async (id) => {
+        localMachineId: res.localMachineId,
+        machineNames: res.machineNames,
+        onDeliver: async (id, origin) => {
           try {
-            await apiFetch(`/commitments/${encodeURIComponent(id)}/deliver`, {
+            await apiFetch(`/commitments/${encodeURIComponent(id)}/deliver?origin=${encodeURIComponent(origin)}`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ evidence: 'Closed by hand on the page.' }),

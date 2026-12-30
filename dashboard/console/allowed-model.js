@@ -20,7 +20,11 @@ export function buildTrustRequests(res, now = Date.now()) {
   const message = delivery && typeof delivery.message === 'string' && delivery.message.trim() ? delivery.message.trim() : null;
   const rows = d.requests.filter((r) => r && r.status === 'open' && typeof r.requestId === 'string'
     && Number.isFinite(Date.parse(r.expiresAt)) && Date.parse(r.expiresAt) > now).map((r) => {
-    const summary = Array.isArray(r.summary) ? r.summary.filter((s) => typeof s === 'string') : [];
+    const lines = Array.isArray(r.summary) ? r.summary.filter((s) => typeof s === 'string') : [];
+    const deviceAction = r.adapter === 'device' && r.changeKind === 'one-action';
+    // Older servers put the entire call in the summary. Preserve it verbatim behind the disclosure.
+    const legacy = deviceAction && !r.exactRequest;
+    const summary = legacy ? ['The agent wants to perform one action. Review the exact request before deciding.'] : lines;
     let continuation;
     if (state === 'accepted') continuation = message || 'Open “Approvals” (called “Changes to approve” in older versions) in the paired Instar app to review this request.';
     else if (state === 'setup') continuation = message || 'Set up approvals in the paired Instar app before approving this request.';
@@ -30,7 +34,7 @@ export function buildTrustRequests(res, now = Date.now()) {
     else continuation = message || 'Chat delivery is unconfirmed. Set up approvals in the Instar app, or check your private approval chat.';
     const unconfirmed = r.adapter !== 'device' && r.delivered !== true;
     return { key: `trust:${r.requestId}`, requestId: r.requestId, summary, chatDeliveryUnconfirmed: unconfirmed,
-      exactRequest: typeof r.exactRequest === 'string' && r.exactRequest ? r.exactRequest : null,
+      deviceAction, exactRequest: legacy ? lines.join('\n') : typeof r.exactRequest === 'string' && r.exactRequest ? r.exactRequest : null,
       main: ({ 'board-policy': 'Review how the agent starts work cards', 'one-action': 'Review an action the agent wants to take once' + (r.code ? ` (${r.code})` : ''), 'trust-grant': 'Review what the agent may do' })[r.changeKind] || 'Review a requested change', continuation,
       sub: `${unconfirmed && !continuation.startsWith('Chat delivery is unconfirmed.') ? 'Chat delivery is unconfirmed. ' : ''}${continuation}`,
       expiresAt: r.expiresAt, deliveryState: state };

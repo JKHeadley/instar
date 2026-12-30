@@ -92,18 +92,20 @@ function approvalBlock(model) {
   if (!model.rows.length) { wrap.append(note('There are no open approval requests.')); return wrap; }
   markNeed(wrap, 'trust-requests');
   for (const r of model.rows) {
+    const exact = () => r.exactRequest ? el('details', { class: 'raw', 'data-exact-request': r.requestId }, el('summary', { text: 'Show the exact request' }), el('pre', { class: 'confirm-text work-pre', text: r.exactRequest })) : null;
     const show = () => sheet({ title: r.main },
       ...r.summary.map((text) => el('p', { class: 'confirm-text', text })),
       // Decision 5 amendment, Change A: the exact tool call the plain sentence stands for, as recorded.
-      r.exactRequest ? el('details', { class: 'raw', 'data-exact-request': r.requestId }, el('summary', { text: 'Show the exact request' }), el('pre', { class: 'confirm-text work-pre', text: r.exactRequest })) : null,
+      exact(),
       el('p', { class: 'confirm-text', text: r.sub }),
       el('p', { class: 'confirm-text', text: 'Open “Approvals” under Permissions on iPhone or in the agent window on Mac. Older versions call it “Changes to approve”.' }),
       note('Review and confirm in the app or the exact private chat card. This console page does not approve the request.'));
     wrap.append(el('div', { class: 'need-card', 'data-approval-request': r.requestId },
-      el('p', { class: 'need-title', text: r.main }),
+      el('p', { class: 'need-title', text: r.deviceAction ? r.summary[0] || r.main : r.main }),
+      r.deviceAction ? exact() : null,
       el('p', { class: 'need-sub', text: r.sub }),
       el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'How to approve', onclick: show }),
-      ...r.summary.map((text) => el('p', { class: 'need-sub approval-summary', text }))));
+      ...(r.deviceAction ? [] : r.summary).map((text) => el('p', { class: 'need-sub approval-summary', text }))));
   }
   return wrap;
 }

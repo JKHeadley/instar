@@ -537,8 +537,17 @@ export function commitmentRecordNode(doc, c, opts = {}) {
     const btn = doc.createElement('button');
     btn.type = 'button';
     btn.className = 'glance-record-action';
-    btn.textContent = 'Mark delivered';
-    btn.addEventListener('click', () => { btn.disabled = true; opts.onDeliver(c.id); });
+    const origin = c.originMachineId ?? (c.viewSource === 'replica' ? null : opts.localMachineId);
+    const name = typeof origin === 'string' && Object.hasOwn(opts.machineNames ?? {}, origin)
+      ? opts.machineNames[origin] : null;
+    const label = name || (origin === opts.localMachineId ? 'this computer' : null);
+    btn.disabled = typeof origin !== 'string' || !origin.trim() || !label;
+    btn.textContent = btn.disabled ? 'Original computer unknown' : `Mark delivered on ${label}`;
+    btn.addEventListener('click', () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      opts.onDeliver(c.id, origin);
+    });
     wrap.appendChild(btn);
   }
   return wrap;
@@ -569,7 +578,7 @@ export function commitmentsGlanceSpec(doc, commitments, opts = {}) {
         row.className = 'glance-list-row';
         row.setAttribute('aria-label', 'Open the full record');
         row.appendChild(el(d, 'span', 'glance-list-summary', commitmentRowText(c)));
-        row.addEventListener('click', () => openRecord(commitmentRecordNode(d, c, { onDeliver: opts.onDeliver })));
+        row.addEventListener('click', () => openRecord(commitmentRecordNode(d, c, opts)));
         list.appendChild(row);
       }
       drilldown.appendChild(list);

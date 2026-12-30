@@ -337,7 +337,7 @@ export interface CodexCliIntelligenceProviderOptions {
    * rather than failing, because losing every internal Codex call would be
    * strictly worse than losing account selection for one of them.
    */
-  resolveAccount?: () => CodexCallAccount | null;
+  resolveAccount?: (check?: CodexShortCheck) => CodexCallAccount | null;
   /**
    * Optional observer for per-account health: reports how each call actually
    * went, so "is THIS account unwell" has a measurement behind it.
@@ -361,6 +361,20 @@ export interface CodexCallSample {
   ok: boolean;
   /** True when the call failed because that account hit its Codex usage limit (CMT-2876). */
   usageLimited?: boolean;
+  /** The model, for a short check only: a long call is slow by nature and says nothing about the account. */
+  shortCheckModel?: string;
+  /** The call failed because its time ran out: a deadline, not another error or a cancelled call. */
+  timedOut?: boolean;
+  /** Handed back from the pick (CodexCallAccount.tryToken). */
+  tryToken?: object;
+}
+
+/** What the account pick needs to know about a short check. */
+export interface CodexShortCheck {
+  /** The model that will really run. */
+  model: string;
+  /** Never answer with `useLightModel`: the model is pinned, or it is the light one already. */
+  keepModel?: boolean;
 }
 
 /**
@@ -387,11 +401,32 @@ export interface CodexCallAccount {
    * attempt runs on the selected account and nowhere else (CMT-2876).
    */
   subscriptionOnly?: boolean;
+  /** Two different accounts just ran out of time on the requested model (codexAccountSpeed.ts). */
+  useLightModel?: boolean;
+  /** This call is the one that tries a login after its rest; the sample hands the token back. */
+  tryToken?: object;
 }
 
 /** True when this attempt must use the subscription account's file credentials only. */
 function isSubscriptionOnly(options: IntelligenceOptions | undefined, account: CodexCallAccount | null): boolean {
   return options?.singleSubscription === true || options?.requiredRoute !== undefined || account?.subscriptionOnly === true;
+}
+
+/** A check that gives itself no more than the usual time. */
+function isShortCheck(options: IntelligenceOptions | undefined): boolean {
+  return (options?.timeoutMs ?? DEFAULT_TIMEOUT_MS) <= DEFAULT_TIMEOUT_MS;
+}
+
+/** Plain-mode errors whose child was stopped by its own time limit. Their text does not say so. */
+const plainTimeouts = new WeakSet<object>();
+
+/**
+ * True when a deadline ended the call: the program's own limit, or the caller's signal with the
+ * standard `TimeoutError` reason. A caller that simply cancels gives no such reason.
+ */
+function ranOutOfTime(error: unknown, signal: AbortSignal | undefined): boolean {
+  if (signal?.aborted) return (signal.reason as { name?: unknown } | undefined)?.name === 'TimeoutError';
+  return error instanceof Error && (error.name === 'CodexExecJsonTimeoutError' || plainTimeouts.has(error));
 }
 
 /** The neutral account-scoped wall: the breaker records it without opening (CMT-2876). */
@@ -416,7 +451,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
   readonly frameworkId = 'codex-cli';
   private readonly codexPath: string;
   /** @see CodexCliIntelligenceProviderOptions.resolveAccount */
-  private readonly resolveAccount: (() => CodexCallAccount | null) | undefined;
+  private readonly resolveAccount: ((check?: CodexShortCheck) => CodexCallAccount | null) | undefined;
   /** @see CodexCliIntelligenceProviderOptions.onCallObserved */
   private readonly onCallObserved: ((sample: CodexCallSample) => void) | undefined;
   private readonly sandboxMode: 'read-only' | 'workspace-write' | 'danger-full-access';
@@ -429,7 +464,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
    * failing the call. Losing account SELECTION is a small loss; losing every
    * internal Codex call is not.
    */
-  private accountForCall(options?: IntelligenceOptions): CodexCallAccount | null {
+  private accountForCall(options?: IntelligenceOptions, check?: CodexShortCheck): CodexCallAccount | null {
     // A per-call override wins over the provider's resolver. The failure tail uses
     // it to retry ONE call on the sibling account — a decision that belongs to that
     // attempt, not to the provider, and that a provider-level closure cannot express.
@@ -447,7 +482,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
     }
     if (!this.resolveAccount) return null;
     try {
-      const a = this.resolveAccount();
+      const a = this.resolveAccount(isShortCheck(options) ? check : undefined);
       if (!a || typeof a.configHome !== 'string' || a.configHome.length === 0) return null;
       return a;
     } catch (error) {
@@ -529,7 +564,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
     // requested id (the retirement self-heal below still catches a refusal),
     // and a strict pin is never swapped: its caller checks the exact id.
     const requestedModel = resolveCliModelFlag(options?.model);
-    const model = options?.strictModelPin
+    const askedModel = options?.strictModelPin
       ? requestedModel
       : await codexModelForCliAsync(requestedModel, this.codexPath, 'keep');
     // Resolve the account ONCE and thread it down, rather than re-reading it at
@@ -537,12 +572,12 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
     // actually used, the health gauge would be quietly wrong — and a gauge that
     // can disagree with reality is worse than no gauge, because a trigger would
     // act on it with confidence.
-    const account = this.accountForCall(options);
+    const { account, model, fastPaused } = await this.pickForCall(options, askedModel);
     // Observable Intelligence: surface the resolved provider/model (and the account
     // that serves it, when one was named — CMT-2876) up front so the metrics funnel
     // attributes the call on every path (including failures and the plain mode,
     // which surfaces no token usage).
-    this.reportModel(options, model, account);
+    this.reportModel(options, model, account, fastPaused);
 
     let execJson: boolean;
     try {
@@ -569,19 +604,20 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
       // the shared breaker for every call.
       const remainingMs = (options?.timeoutMs ?? DEFAULT_TIMEOUT_MS) - (Date.now() - startedAtMs);
       if (remainingMs < USAGE_LIMIT_RETRY_MIN_MS) throw poolAccountWalled(error);
-      let next: CodexCallAccount | null = null;
+      let picked: { account: CodexCallAccount | null; model: string; fastPaused: boolean } | null = null;
       try {
-        next = this.accountForCall(options);
+        picked = await this.pickForCall(options, model);
       } catch {
         /* @silent-fallback-ok: every other account is held too; reported as the wall below. */
       }
-      if (!next || next.accountId === account.accountId) throw poolAccountWalled(error);
+      const next = picked?.account;
+      if (!picked || !next || next.accountId === account.accountId) throw poolAccountWalled(error);
       // The retry runs on the selected account only: file credentials and no proxy or key
       // escape hatch, exactly as a requiredRoute call (the metric names this account).
       const retryAccount: CodexCallAccount = { ...next, subscriptionOnly: true };
-      this.reportModel(options, model, retryAccount);
+      this.reportModel(options, picked.model, retryAccount, fastPaused || picked.fastPaused);
       try {
-        return await this.observedAttempt(prompt, { ...options, timeoutMs: remainingMs }, model, execJson, retryAccount);
+        return await this.observedAttempt(prompt, { ...options, timeoutMs: remainingMs }, picked.model, execJson, retryAccount);
       } catch (retryError) {
         if (!options?.signal?.aborted &&
           isCodexUsageLimitMessage(retryError instanceof Error ? retryError.message : String(retryError))) {
@@ -592,14 +628,30 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
     }
   }
 
+  /**
+   * The account for the model that will really run. When two different accounts just ran out of
+   * time on the asked model, the light one answers for a few minutes, and the pick is made again
+   * for it: another account may be the slow one there. A pinned model is never replaced.
+   */
+  private async pickForCall(
+    options: IntelligenceOptions | undefined,
+    model: string,
+  ): Promise<{ account: CodexCallAccount | null; model: string; fastPaused: boolean }> {
+    const account = this.accountForCall(options, { model, keepModel: options?.strictModelPin === true });
+    if (!account?.useLightModel) return { account, model, fastPaused: false };
+    const light = await codexModelForCliAsync(resolveCliModelFlag('fast'), this.codexPath, 'keep');
+    return { account: this.accountForCall(options, { model: light, keepModel: true }), model: light, fastPaused: light !== model };
+  }
+
   /** onModel with the serving account. Pure observability: a throw never breaks the call. */
   private reportModel(
     options: IntelligenceOptions | undefined,
     model: string,
     account: CodexCallAccount | null,
+    fastPaused = false,
   ): void {
     try {
-      options?.onModel?.({ model, framework: 'codex-cli', ...(account ? { accountId: account.accountId } : {}) });
+      options?.onModel?.({ model, framework: 'codex-cli', ...(account ? { accountId: account.accountId } : {}), ...(fastPaused ? { fastPaused: true } : {}) });
     } catch { /* @silent-fallback-ok: onModel is pure observability — a throw must never break the LLM path */ }
   }
 
@@ -614,12 +666,14 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
     const startedAtMs = Date.now();
     let ok = false;
     let usageLimited = false;
+    let timedOut = false;
     try {
       const result = await this.evaluateWithModelObserved(prompt, options, model, execJson, account);
       ok = true;
       return result;
     } catch (error) {
       usageLimited = isCodexUsageLimitMessage(error instanceof Error ? error.message : String(error));
+      timedOut = ranOutOfTime(error, options?.signal);
       throw error;
     } finally {
       // Per-account health is recorded ONLY when an account was actually named.
@@ -632,6 +686,9 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
             latencyMs: Date.now() - startedAtMs,
             ok,
             ...(usageLimited ? { usageLimited: true } : {}),
+            ...(isShortCheck(options) ? { shortCheckModel: model } : {}),
+            ...(timedOut ? { timedOut: true } : {}),
+            ...(account.tryToken ? { tryToken: account.tryToken } : {}),
           });
         } catch {
           /* @silent-fallback-ok: observation is a gauge. A throwing observer must
@@ -767,12 +824,13 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
             // The prompt is a positional argv element here, so execFile's
             // "Command failed: <command line>" message carries it: keep only
             // the exit values from that part (stderr stays for the classifier).
-            reject(
-              new Error(
-                `Codex CLI error: ${execFailureWithoutCommand(error)}` +
-                  (stderr ? ` — ${stderr.slice(0, 600)}` : ''),
-              ),
+            const failure = new Error(
+              `Codex CLI error: ${execFailureWithoutCommand(error)}` +
+                (stderr ? ` — ${stderr.slice(0, 600)}` : ''),
             );
+            // execFile kills its child for two reasons only: the time limit and too much output.
+            if (error.killed && String(error.code) !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') plainTimeouts.add(failure);
+            reject(failure);
             return;
           }
           resolve(stdout.trim());
