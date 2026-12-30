@@ -214,6 +214,31 @@ describe('order: attempt → send → stamp → handoff', () => {
     expect(handOff).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['promised time', { softDeadlineAt: PASSED }],
+    ['check-in', { softDeadlineAt: undefined, checkInAt: PASSED }],
+    ['promised time and check-in', { softDeadlineAt: PASSED, checkInAt: PASSED }],
+  ])('a promise reopened after its %s: nothing goes to the person, the session gets it once', async (_name, times) => {
+    let running = false;
+    const handOff = vi.fn(async () => running);
+    const reopenedAt = '2026-11-17T21:00:00.000Z';
+    const { r, tracker, send } = make([c('CMT-1', { ...times, reopenedAt })], { handOff });
+    await r.runPass(); // no running session yet: offered again
+    running = true;
+    await r.runPass();
+    await r.runPass();
+    expect(send).not.toHaveBeenCalled();
+    expect(handOff).toHaveBeenCalledTimes(2);
+    expect((handOff.mock.calls as unknown as Array<[number, string]>)[1][1]).toContain('has NOT been told');
+    expect(tracker._rows.get('CMT-1')!.reopenHandoffFor).toBe(reopenedAt);
+  });
+
+  it('a promise reopened before its time is late like any other once that time passes', async () => {
+    const { r, send } = make([c('CMT-1', { checkInAt: PASSED, reopenedAt: '2026-11-17T19:00:00.000Z' })]);
+    await r.runPass();
+    expect(send).toHaveBeenCalledTimes(2); // the check-in and the late notice
+  });
+
   it('no message text claims a pickup', async () => {
     const { r, send } = make([c('CMT-1')], { handOff: vi.fn(async () => true) });
     await r.runPass();

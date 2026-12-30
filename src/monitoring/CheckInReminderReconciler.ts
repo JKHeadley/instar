@@ -17,6 +17,7 @@
  * The decision itself is pure and lives in checkInReminderCore.ts.
  */
 import {
+  isCheckInReminderDue,
   selectDueCommitments,
   buildCheckInReminderText,
   buildPromisedUpdateOverdueText,
@@ -221,6 +222,8 @@ export class CheckInReminderReconciler {
       if (ok) report.sent++;
     }
 
+    await this.handOffReopened(now, report);
+
     try {
       await this.runLatePass(now, report);
     } catch (err) {
@@ -229,6 +232,34 @@ export class CheckInReminderReconciler {
     }
 
     return report;
+  }
+
+  /**
+   * A promise reopened after its time: nothing goes to the person, the running session gets it,
+   * once per reopen. Not accepted (no running session) means the next pass offers it again.
+   */
+  private async handOffReopened(nowMs: number, report: CheckInReminderPassReport): Promise<void> {
+    if (!this.deps.handOffPromise || this.config.dryRun) return;
+    const selfMachineId = this.config.selfMachineId;
+    for (const c of this.deps.tracker.getAll() as Commitment[]) {
+      if (!c.reopenedAt || c.reopenHandoffFor === c.reopenedAt || this.promiseHeld(c)) continue;
+      const late = isLateNoticeDue({ commitment: c, nowMs, selfMachineId, epochMs: -Infinity });
+      const checkIn = isCheckInReminderDue({ commitment: c, nowMs, selfMachineId });
+      const promisedTime = !late.due && late.reason === 'reopened-after-time' ? c.softDeadlineAt
+        : !checkIn.due && checkIn.reason === 'reopened-after-time' ? c.checkInAt : undefined;
+      if (!promisedTime) continue;
+      try {
+        const ok = await this.deps.handOffPromise(c.topicId as number, buildPromiseHandoffText({
+          kind: 'reopened', id: c.id, origin: c.originMachineId ?? null, promisedTime,
+          agentResponse: c.agentResponse, timeZone: this.deps.timeZone,
+        }));
+        if (!ok) { report.late.handoffsNotAccepted++; continue; }
+        report.late.handoffsAccepted++;
+        await this.deps.tracker.mutate(c.id, (cur) => ({ ...cur, reopenHandoffFor: c.reopenedAt }));
+      } catch (err) {
+        report.errors.push({ id: c.id, error: `reopened-handoff: ${err}` });
+      }
+    }
   }
 
   // ── Late notices (docs/specs/overdue-promise-follow-through.md) ──────────
