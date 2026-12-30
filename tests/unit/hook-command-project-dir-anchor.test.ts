@@ -189,7 +189,7 @@ describe('hook commands are anchored on ${CLAUDE_PROJECT_DIR} — generated + mi
         PreToolUse: [
           { matcher: 'Bash', hooks: [
             { type: 'command', command: 'bash ${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/dangerous-command-guard.sh "$TOOL_INPUT"', blocking: true },
-            { type: 'command', command: 'bash .instar/hooks/instar/grounding-before-messaging.sh "$TOOL_INPUT"' },
+            { type: 'command', command: 'bash .instar/hooks/instar/free-text-guard.sh "$TOOL_INPUT"' },
             { type: 'command', command: customAnchored },
           ] },
         ],
@@ -206,7 +206,7 @@ describe('hook commands are anchored on ${CLAUDE_PROJECT_DIR} — generated + mi
     const afterFirst = fs.readFileSync(settingsPath, 'utf8');
     const cmds = allCommands(JSON.parse(afterFirst));
     expect(cmds).toContain('bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/dangerous-command-guard.sh" "$TOOL_INPUT"');
-    expect(cmds).toContain('bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/grounding-before-messaging.sh" "$TOOL_INPUT"');
+    expect(cmds).toContain('bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/free-text-guard.sh" "$TOOL_INPUT"');
     expect(cmds).toContain('bash "${CLAUDE_PROJECT_DIR}/.claude/skills/autonomous/hooks/autonomous-stop-hook.sh"');
     expect(cmds).toContain('node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/hook-event-reporter.js"');
     expect(cmds).toContain(customAnchored);
