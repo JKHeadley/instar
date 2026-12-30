@@ -3764,11 +3764,7 @@ export function createRoutes(ctx: RouteContext): Router {
     specApprovalJudge: (text) => judgeSpecApprovalAsk(ctx.intelligence ?? null, text, safeRecentSpecChecks(ctx.config.stateDir)),
     // Project apps part 2 (project-apps-sandbox §3.4): a custom app's version cards are server-owned and phone-only.
     // Fails closed: an unreadable fold keeps the card phone-only (isPhoneOnlyCard).
-    // agent-withdraw-own-card: the writer's gate. Every other active machine must advertise the reader that accepts an
-    // agent archive (`seamlessnessFlags.agentArchiveReader`) in a report this machine received recently (an older
-    // reader rejects the record and stops copying this machine's work-card stream). The report time is the receiver's
-    // own (`seamlessnessFlagsReceivedAt`), so a carried-forward report never reads as fresh. No registry on a machine
-    // with a mesh identity, a throw, or any machine without a fresh flag ⇒ refused `mixed-versions`.
+    // A reader report survives sleep, and a paired version can confirm support after a restart when no report remains.
     agentArchivePeers: () => agentArchivePeersFrom(ctx.machinePoolRegistry, ctx.meshSelfId ?? null, Date.now()),
     phoneOnlyCard: (cardId) => { let src: ReturnType<NonNullable<typeof ctx.projectAppCustom>> | null = null; try { src = ctx.projectAppCustom?.() ?? null; } catch { return true; } return isPhoneOnlyCard(src, cardId); }, // @silent-fallback-ok — fail closed: an unreadable source keeps the card phone-only
     // A card's project name (work-front-doors §4.3), read at most every 30 s: the Chief of Staff's title, else the

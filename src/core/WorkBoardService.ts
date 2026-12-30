@@ -1,3 +1,4 @@
+import { versionAtLeast } from './poolSignedReads.js';
 /**
  * WorkBoardService — the Work Board's one in-memory index and its write rules
  * (docs/specs/work-board-asks.md §3–§5, Fixed limits).
@@ -178,42 +179,43 @@ export const TERMINAL_CARD_REASONS: ReadonlySet<string> = new Set(['not-operator
 /** agent-withdraw-own-card: the route's cap on an agent withdrawal's reason (the store accepts up to SCHEMA_MAX.reason). */
 export const AGENT_WITHDRAW_REASON_MAX = 500;
 /** agent-withdraw-own-card: whether every peer runs the reader that accepts an agent archive (the writer's gate, from each machine's own capability report). */
-export type PeerReadiness = { ok: true } | { ok: false; reason: 'peer-without-reader' | 'peer-advert-stale' | 'peer-advert-unknown' | 'peers-unreadable'; machines?: string[] };
+export type PeerReadiness = { ok: true } | { ok: false; reason: 'peer-without-reader' | 'peer-advert-unknown' | 'peers-unreadable'; machines?: string[] };
 /**
- * How old another machine's last capability report may be and still count: 15 minutes. Installs roll back on their
- * own, so a report older than this may describe a build that is gone. A sleeping machine keeps the gate closed; a
- * withdrawal is rare and is simply tried again.
+ * A sleeping computer keeps its reader. A report without the reader blocks
+ * changes for seven days. Unknown support or an undated report still blocks them.
  */
-export const AGENT_ARCHIVE_ADVERT_MAX_AGE_MS = 15 * 60_000;
-/**
- * agent-withdraw-own-card: the writer's gate, from each OTHER active machine's own capability report
- * (`seamlessnessFlags`). Every one must advertise `agentArchiveReader: true` in a report received (by this machine's
- * clock) within `maxAgeMs`. No report, or a report time missing or unparseable ⇒ unknown; an older report ⇒ stale;
- * a report without the flag ⇒ that machine lacks the reader. Any of them refuses: the writer never writes blind.
- * No other machine ⇒ ready (nothing to copy the record to).
- */
+export const AGENT_ARCHIVE_ADVERT_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 export function agentArchivePeerReadiness(peers: Array<{ machineId: string; advertised: boolean | undefined; reportedAt: string | undefined }>, nowMs: number, maxAgeMs = AGENT_ARCHIVE_ADVERT_MAX_AGE_MS): PeerReadiness {
-  const unknown: string[] = []; const stale: string[] = []; const without: string[] = [];
+  const unknown: string[] = []; const without: string[] = [];
   for (const p of peers) {
     const at = p.reportedAt ? Date.parse(p.reportedAt) : NaN;
     if (p.advertised === undefined || !Number.isFinite(at)) unknown.push(p.machineId);
-    else if (nowMs - at > maxAgeMs) stale.push(p.machineId);
-    else if (p.advertised !== true) without.push(p.machineId);
+    else if (!p.advertised && nowMs - at <= maxAgeMs) without.push(p.machineId);
   }
   if (unknown.length) return { ok: false, reason: 'peer-advert-unknown', machines: unknown };
-  if (stale.length) return { ok: false, reason: 'peer-advert-stale', machines: stale };
   if (without.length) return { ok: false, reason: 'peer-without-reader', machines: without };
   return { ok: true };
 }
 /** The same gate read from the live machine registry. No registry on a machine with a mesh identity, or a throw ⇒ refused. */
 export function agentArchivePeersFrom(
-  reg: { getCapacities(): Array<{ machineId: string; seamlessnessFlags?: { agentArchiveReader?: boolean }; seamlessnessFlagsReceivedAt?: string }> } | null | undefined,
+  reg: { getCapacities(): Array<{ machineId: string; seamlessnessFlags?: { agentArchiveReader?: boolean }; seamlessnessFlagsReceivedAt?: string }>; lastReportedVersion?(machineId: string): string | null } | null | undefined,
   selfId: string | null, nowMs: number,
 ): PeerReadiness {
   if (!reg) return selfId ? { ok: false, reason: 'peers-unreadable' } : { ok: true };
-  let caps: ReturnType<typeof reg.getCapacities>;
-  try { caps = reg.getCapacities(); } catch { return { ok: false, reason: 'peers-unreadable' }; } // @silent-fallback-ok — fail closed: refused, never written blind
-  return agentArchivePeerReadiness(caps.filter((c) => c.machineId !== selfId).map((c) => ({ machineId: c.machineId, advertised: c.seamlessnessFlags ? c.seamlessnessFlags.agentArchiveReader === true : undefined, reportedAt: c.seamlessnessFlagsReceivedAt })), nowMs);
+  try {
+    // Capability reports live in memory. After a restart, use the last direct
+    // version for this pairing only if no flags are present. The reader first
+    // shipped in 1.3.2216. A present report always takes precedence.
+    const peers = reg.getCapacities().filter(c => c.machineId !== selfId
+      && (c.seamlessnessFlags || !versionAtLeast(reg.lastReportedVersion?.(c.machineId), '1.3.2216')));
+    return agentArchivePeerReadiness(peers.map(c => ({
+      machineId: c.machineId,
+      advertised: c.seamlessnessFlags ? c.seamlessnessFlags.agentArchiveReader === true : undefined,
+      reportedAt: c.seamlessnessFlagsReceivedAt,
+    })), nowMs);
+  } catch {
+    return { ok: false, reason: 'peers-unreadable' }; // @silent-fallback-ok — unreadable evidence refuses the write
+  }
 }
 function askKindRefusal(field: string): Refusal {
   return refuse(400, 'ask-kind-invalid', { field, min: ASK_KIND_MIN, max: ASK_KIND_MAX, message: `Name the kind of question in one line of ${ASK_KIND_MIN} to ${ASK_KIND_MAX} characters, for example "restarting our own machines". Not one case, like "restart the laptop today". Nothing was recorded.` });
