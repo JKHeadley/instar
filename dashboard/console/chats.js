@@ -1379,6 +1379,8 @@ class ChatsPage {
     const row = this.rows.find((r) => r.key === refString(ref));
     const v = { ref, sourceTarget, sourceGeneration: 0, historyReady: false, earlierLoadSeq: 0, live: true, list: [], nextBefore: null, oldestTs: null, media: new Map(), mediaQueue: [], mediaInFlight: 0, slackKey: null, abort: this.abortable(), sending: 0, pins: [], pinIndex: 0 };
     this.view = v;
+    // Bridging a late reply and finding the unread divider share one allowance per visit.
+    v.automaticPagesLeft = 5;
     v.savedAnchor = this.savedAnchor;
     this.savedAnchor = null;
     const title = el('h2', { class: 'chat-title', text: row ? row.title : 'Conversation' });
@@ -1404,9 +1406,16 @@ class ChatsPage {
     }
     v.msgs = el('div', { class: 'chat-messages', role: 'log', 'aria-live': 'polite', tabindex: '0', 'aria-label': 'Messages' });
     v.newMessages = el('button', { class: 'btn-quiet chat-new-messages', type: 'button', text: 'New messages', hidden: true });
-    v.newMessages.addEventListener('click', () => this.scrollToEnd(v));
+    v.newMessages.addEventListener('click', () => { v.reachedEnd = true; this.scrollToEnd(v); });
     v.msgs.addEventListener('scroll', () => {
-      if (!this.atChatEnd(v)) return;
+      const up = v.msgs.scrollTop < v.previousTop;
+      v.previousTop = v.msgs.scrollTop;
+      if (up && v.msgs.scrollTop <= 64 && !v.earlier.hidden && !v.earlier.disabled && !v.opening && !v.findingSource) {
+        void this.loadEarlier(v);
+      }
+      if (!this.atChatEnd(v)) { v.wasAbove = true; return; }
+      if (v.wasAbove && !v.opening) v.reachedEnd = true;
+      v.newCount = 0;
       v.newMessages.hidden = true;
       if (v.readHeld) this.maybeMarkRead(v);
     }, { passive: true });
@@ -1557,13 +1566,17 @@ class ChatsPage {
         v.historyError = 'Couldn’t check the whole conversation. Try again.';
         return;
       }
+      v.waitForHistory = Boolean(lateIn(r));
+      v.opening = true;
       this.applyHistory(v, r.data, { replace: true });
       // Preserve the existing open-time recovery; a history retry never resumes a send.
       if (recoverUnfinished) this.resumeUnfinished(v);
       if (!v.keptPosition) this.scrollToEnd(v);
+      void this.openAtUnread(v);
       this.readLate(v, path, lateIn(r));
       this.findSource(v);
     } catch {
+      v.opening = false;
       // A failed history read changes only its explanation, never messages or a draft.
       if (this.live && v.live && this.view === v) v.historyError = 'Couldn\'t load this conversation right now.';
     } finally {
@@ -1577,18 +1590,55 @@ class ChatsPage {
     }
   }
 
+  async openAtUnread(v) {
+    // The list and the opening page can arrive in either order. Only use a verified divider.
+    const current = () => v.live && !v.sourceTarget && !v.keptPosition && !v.reachedEnd && this.atChatEnd(v);
+    try {
+      if (!v.visit && this.listRequest) await this.listRequest.promise;
+      if (!current() || !v.visit?.readUpTo) return;
+      if (v.waitForHistory) return;
+      while (v.automaticPagesLeft > 0 && v.visitPage && !v.earlier.hidden && !v.earlier.disabled) {
+        v.automaticPagesLeft--;
+        if (await this.loadEarlier(v, current) !== 'loaded' || !current()) return;
+      }
+      if (!v.firstUnread || !v.divider?.isConnected) return;
+      v.msgs.scrollTop += v.divider.getBoundingClientRect().top - v.msgs.getBoundingClientRect().top;
+      v.previousTop = v.msgs.scrollTop;
+      if (!this.atChatEnd(v)) {
+        this.showNewCount(v, v.visit.unread || v.list.length - v.list.findIndex(b => b.id === v.firstUnread), v.visit.unreadMore);
+      }
+    } finally {
+      v.opening = false;
+      this.maybeMarkRead(v);
+    }
+  }
+
+  showNewCount(v, count, more = false) {
+    v.newCount = count;
+    v.newMore = more;
+    v.newMessages.textContent = `New messages (${count}${more ? '+' : ''})`;
+    v.newMessages.hidden = false;
+  }
+
   pause(ms) { return new Promise(resolve => this.later(resolve, ms)); }
 
   /** Messages of a computer that was late at the opening join the open chat when they are there. */
   readLate(v, path, ms, left = LATE_READS) {
     v.late = Boolean(ms && left);
-    if (!v.late) { if (v.sourceAgain) this.findSource(v); return; }
+    if (!v.late) { v.waitForHistory = false; if (v.sourceAgain) this.findSource(v); return; }
     this.later(async () => {
       if (!this.live || !v.live || this.view !== v) return;
       this.spent();
       const r = await this.readHistory(v, path).catch(() => null);
       if (!this.live || !v.live || this.view !== v) return;
-      if (r?.ok) await this.joinLate(v, r.data);
+      if (r?.ok) {
+        await this.joinLate(v, r.data);
+        if (v.waitForHistory && !lateIn(r) && v.live) {
+          v.waitForHistory = false;
+          v.opening = true;
+          void this.openAtUnread(v);
+        }
+      }
       if (!this.live || !v.live || this.view !== v) return;
       // No access or no such chat any more: do not ask again.
       const over = r && [401, 403, 404, 410].includes(r.status);
@@ -1603,7 +1653,8 @@ class ChatsPage {
     const topOf = rows => Date.parse(rows?.[0]?.timestamp);
     let rows = data.messages, before = topOf(rows);
     if (!from || !before) return;
-    for (let page = 0; page < 5 && rows.length >= 50 && before > from; page++) {
+    while (v.automaticPagesLeft > 0 && rows.length >= 50 && before > from) {
+      v.automaticPagesLeft--;
       this.spent();
       const r = await this.call('GET', this.historyPath(v, { pool: true, before: String(before) })).catch(() => null);
       if (!this.live || !v.live || this.view !== v) return;
@@ -1736,6 +1787,7 @@ class ChatsPage {
       if (replace) v.pageTop = v.oldestTs;
     }
     if (!earlier && !rows.length && !completeHistory(data)) {
+      if ((replace || late || bridge) && !v.cursorReached) v.visitGap = true;
       v.historyError = 'Couldn’t check the whole conversation. Try again.';
       this.paintHistoryState(v);
       return;
@@ -1743,7 +1795,7 @@ class ChatsPage {
     // Only opening history and its earlier pages can establish the boundary.
     // A quick poll, saved copy or one machine answering early can leave gaps.
     const extending = earlier || bridge;
-    if ((replace || late || extending) && !v.firstUnread && (!v.visit || v.visit.readUpTo)) {
+    if ((replace || late || extending) && !v.cursorReached && (!v.visit || v.visit.readUpTo)) {
       const complete = completeHistory(data) && !data.pool?.readAgainMs;
       const hasMore = v.ref.kind === 'telegram' ? rows.length >= 50 : Boolean(data.nextBefore);
       // Earlier may have run before (or during) a late computer's reply.
@@ -1751,7 +1803,9 @@ class ChatsPage {
       // older cursor could skip an entire page even when this response is full.
       const connected = !extending || (v.visitPage && (v.ref.kind !== 'telegram' ||
         (Number(before) > 0 && Number(before) >= v.visitPage.oldest)));
-      if (!complete || !connected) v.visitPage = null;
+      // A missing continuation on a partial page is not proof that we reached the start.
+      v.visitGap = !complete || !connected;
+      if (v.visitGap) v.visitPage = null;
       else {
         const positions = next.map(({ id, pos }) => ({ id, pos }));
         const oldest = Date.parse(rows[0]?.timestamp);
@@ -1801,8 +1855,8 @@ class ChatsPage {
       return true;
     });
     const lastIndex = last ? v.list.findIndex(bubble => bubble.id === last.id) : -1;
-    const appended = lastIndex >= 0 && v.list.slice(lastIndex + 1).some(
-      bubble => !bubble.id.startsWith('local:') && !bubble.own && !known.has(bubble.id));
+    const appended = lastIndex < 0 ? 0 : v.list.slice(lastIndex + 1).filter(
+      bubble => !bubble.id.startsWith('local:') && !bubble.own && !known.has(bubble.id)).length;
     this.paintBubbles(v, appended);
     v.refreshQuestion?.();
     void this.refreshReplyPreviews(v);
@@ -1817,13 +1871,25 @@ class ChatsPage {
    * read yet: the report is held, and asked for again when the end is reached or a running report is done.
    */
   async maybeMarkRead(v) {
-    if (!v || v.restoringPosition || !v.live || document.visibilityState !== 'visible' || !(document.hasFocus && document.hasFocus())) return;
+    if (!v || v.opening || v.restoringPosition || !v.live || document.visibilityState !== 'visible' || !(document.hasFocus && document.hasFocus())) return;
     v.readHeld = Boolean(v.markInFlight) || (!v.newMessages.hidden && !this.atChatEnd(v));
     if (v.readHeld) return;
     if (!v.visit && this.listRequest) {
       await this.listRequest.promise;
       if (v.markInFlight || !v.live || this.view !== v) return;
     }
+    if (v.opening || (v.historyPending && !v.historyReady)) return;
+    // Going to the end deliberately can skip older pages, but never a missing computer's reply.
+    const skippedOlder = v.reachedEnd && !!v.visitPage;
+    if (v.visit?.readUpTo && (v.visitGap || v.waitForHistory || (!v.cursorReached && !v.earlier.hidden && !skippedOlder))) {
+      v.readHeld = true;
+      return;
+    }
+    if (!v.lastMark && !v.reachedEnd && v.sourceTarget && v.msgs.scrollHeight > v.msgs.clientHeight) {
+      v.readHeld = true;
+      return;
+    }
+    if ((!v.newMessages.hidden || v.visit?.readUpTo) && !this.atChatEnd(v)) { v.readHeld = true; return; }
     const row = this.rows.find((r) => r.key === refString(v.ref));
     const mark = readMarkFor(v.ref, v.list, row ? row.machine : null, v.lastMark || null);
     if (!mark) return;
@@ -1877,8 +1943,13 @@ class ChatsPage {
   resolveUnread(v) {
     if (!v.visitPage || !v.visit) return;
     const { rows, atStart } = v.visitPage;
-    v.firstUnread = firstUnreadId(v.visit.readUpTo, rows, atStart);
-    if (v.firstUnread || atStart || !v.visit.readUpTo) v.visitPage = null;
+    const cursor = v.visit.readUpTo;
+    // A complete range can reach the read mark without containing a newer message.
+    v.cursorReached = !cursor || atStart || rows.some(({ id, pos }) => pos && !id.startsWith('local:') &&
+      (pos.atMs < cursor.atMs || (pos.atMs === cursor.atMs && pos.id <= cursor.id)));
+    if (!v.cursorReached) return;
+    v.firstUnread = firstUnreadId(cursor, rows, atStart);
+    v.visitPage = null;
   }
 
   paintBubbles(v, appended = false) {
@@ -1911,12 +1982,14 @@ class ChatsPage {
     }
     this.paintHistoryState(v);
     if (atEnd) this.scrollToEnd(v);
-    else if (appended) v.newMessages.hidden = false;
+    else if (appended) this.showNewCount(v, (v.newCount || 0) + appended, v.newCount && v.newMore);
   }
   scrollToEnd(v) {
     const focusPill = v.newMessages === document.activeElement;
     v.newMessages.hidden = true;
+    v.newCount = 0;
     v.msgs.scrollTop = v.msgs.scrollHeight;
+    v.previousTop = v.msgs.scrollTop;
     if (focusPill) v.msgs.focus({ preventScroll: true });
     if (v.readHeld) this.maybeMarkRead(v);
   }
@@ -2318,13 +2391,21 @@ class ChatsPage {
     v.earlier.disabled = true;
     const before = v.ref.kind === 'telegram' ? (v.oldestTs ? String(v.oldestTs) : null) : v.nextBefore;
     this.spent();
-    const r = await this.call('GET', this.historyPath(v, { pool: v.ref.kind !== 'slack', before }));
+    const r = await this.call('GET', this.historyPath(v, { pool: v.ref.kind !== 'slack', before })).catch(() => ({ ok: false }));
     if (seq === v.earlierLoadSeq) v.earlier.disabled = false;
     if (!v.live || !current() || seq !== v.earlierLoadSeq) return 'stale';
     if (r.gone || !r.ok) return 'failed';
     const keep = v.msgs.scrollHeight - v.msgs.scrollTop;
+    const top = (n) => n.getBoundingClientRect().top;
+    const bubbles = [...v.msgs.children].filter(n => n.dataset.id);
+    const start = top(v.msgs);
+    const held = bubbles.filter(n => top(n) <= start).at(-1) ?? bubbles[0];
+    const place = held && top(held);
     this.applyHistory(v, r.data, { earlier: true, before });
     v.msgs.scrollTop = v.msgs.scrollHeight - keep;
+    // The last page hides the button above the messages, and the list moves up: keep the message where it was seen.
+    if (held?.isConnected) v.msgs.scrollTop += top(held) - place;
+    v.previousTop = v.msgs.scrollTop;
     const after = v.ref.kind === 'telegram' ? (v.oldestTs ? String(v.oldestTs) : null) : v.nextBefore;
     return !v.earlier.hidden && after === before ? 'stalled' : 'loaded';
   }
@@ -2340,6 +2421,11 @@ class ChatsPage {
 
   /** Same five-page search batch as pin navigation; further history stays explicitly reachable. */
   async findSource(v) {
+    v.findingSource = true;
+    try { await this.locateSource(v); }
+    finally { v.findingSource = false; }
+  }
+  async locateSource(v) {
     const target = v.sourceTarget;
     const generation = ++v.sourceGeneration;
     v.sourceAgain = false;
@@ -3372,7 +3458,7 @@ class ChatsPage {
     if (!v || !v.live || v.historyPending) return;
     void this.refreshReplyPreviews(v);
     const ref = refString(v.ref);
-    if (!v.attachmentSheet && this.leader && this.scheduler.tasks().some((t) => t.ref === ref && t.mode !== 'pool')) { this.scheduler.bump(ref, now()); this.loop(); return; }
+    if (!v.visitGap && !v.attachmentSheet && this.leader && this.scheduler.tasks().some((t) => t.ref === ref && t.mode !== 'pool')) { this.scheduler.bump(ref, now()); this.loop(); return; }
     this.spent();
     const attachmentSheet = v.attachmentSheet;
     const context = attachmentSheet?.context;
@@ -3383,7 +3469,14 @@ class ChatsPage {
     if (attachmentSheet && v.attachmentSheet === attachmentSheet && this.view === v
       && (!r.ok || this.device.record !== attachmentSheet.record || bearer() !== attachmentSheet.authorization
         || (context && context === attachmentSheet.context && r.data?.attachmentContext !== context))) closeSheet();
-    if (r.ok && !r.gone && v.live) this.applyHistory(v, r.data);
+    if (r.ok && !r.gone && v.live) {
+      // A fresh full pool reply can repair the opening gap. Quick reads and broadcasts cannot.
+      if (v.visitGap && !v.waitForHistory && !attachmentSheet && completeHistory(r.data) && !r.data.pool?.readAgainMs) {
+        v.opening = true;
+        this.applyHistory(v, r.data, { replace: true });
+        void this.openAtUnread(v);
+      } else this.applyHistory(v, r.data);
+    }
   }
 }
 

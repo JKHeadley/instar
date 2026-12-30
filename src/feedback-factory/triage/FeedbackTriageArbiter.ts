@@ -113,6 +113,7 @@ export class FeedbackTriageArbiter {
     const raw = await this.intelligence.evaluate(prompt, {
       model: authority.modelFamily as 'capable',
       strictModelPin: true,
+      leaveNoRecord: true,
       requiredRoute: { framework: 'codex-cli', modelId: authority.modelFamily },
       ...(opts.accountOverride ? { accountOverride: opts.accountOverride } : {}),
       ...(opts.launchGuard ? { launchGuard: opts.launchGuard } : {}),
@@ -169,7 +170,7 @@ export async function secondOpinionSaysIgnore(provider: IntelligenceProvider, pa
       'Return JSON only: {"ignore":true|false}',
       `<evidence>${JSON.stringify(namedPacket(packet))}</evidence>`,
     ].join('\n'), {
-      model: 'capable', maxTokens: 64, temperature: 0, timeoutMs: FEEDBACK_TRIAGE_MODEL_TIMEOUT_MS,
+      model: 'capable', leaveNoRecord: true, maxTokens: 64, temperature: 0, timeoutMs: FEEDBACK_TRIAGE_MODEL_TIMEOUT_MS,
       attribution: { component: 'FeedbackTriageSecondOpinion', category: 'gate', gating: true, nature: 'B', injectionExposed: true, lane: 'background' },
       onModel: (info) => { framework = info.framework ?? ''; },
     });

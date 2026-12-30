@@ -44,6 +44,7 @@ import {
   recordGeminiCapacityDeferral,
   type GeminiCapacityPolicyConfig,
 } from '../providers/adapters/gemini-cli/observability/geminiCapacityPolicy.js';
+import { refuseLeaveNoRecord } from './leaveNoRecord.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -87,6 +88,7 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
   }
 
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
+    refuseLeaveNoRecord(options, 'the Gemini program');
     const model = resolveCliModelFlag(options?.model);
     let currentModel = model;
     const gate = getGeminiCapacityGate();

@@ -57,6 +57,7 @@ describe('readiness authority dashboard path — proposal → PIN approve → ti
     // A codex-cli door that reports its model exactly as CodexCliIntelligenceProvider does
     // (resolveCliModelFlag(options.model)); stubbed only at the network edge.
     const codex = {
+      frameworkId: 'codex-cli' as const,
       evaluate: async (prompt: string, options?: IntelligenceOptions) => {
         options?.onModel?.({ model: resolveCliModelFlag(options?.model), framework: 'codex-cli' });
         arbiterCalls.push(String(options?.model));

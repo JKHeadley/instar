@@ -33,6 +33,7 @@ import { assertClaudeAllowed } from './claudeForbiddenGuard.js';
 import { CapabilityFlag } from '../providers/capabilities.js';
 import type { ProviderAdapter } from '../providers/registry.js';
 import type { OneShotCompletion } from '../providers/primitives/transport/oneShotCompletion.js';
+import { refuseLeaveNoRecord } from './leaveNoRecord.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -49,6 +50,7 @@ export class InteractivePoolIntelligenceProvider implements IntelligenceProvider
   }
 
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
+    refuseLeaveNoRecord(options, 'the interactive pool');
     if (!this.oneShot) {
       this.oneShot = this.adapter.primitive(
         CapabilityFlag.OneShotCompletion,

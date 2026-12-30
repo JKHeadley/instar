@@ -1,0 +1,208 @@
+{
+  "ts": "2026-12-30T03:15:51.676Z",
+  "slug": "group-chats-open-where-you-left-off-and-reports-leave-nothing-behind",
+  "headCommit": "b1abcebdf5afddbc8c447b1cd33d898b88829f76",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 16,
+  "loc": 273,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "src/core/ClaudeCliIntelligenceProvider.ts",
+      "src/core/CodexCliIntelligenceProvider.ts",
+      "src/core/GeminiCliIntelligenceProvider.ts",
+      "src/core/InteractivePoolIntelligenceProvider.ts",
+      "src/core/PiCliIntelligenceProvider.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ReloginLastResortProvider.ts",
+      "src/core/leaveNoRecord.ts",
+      "src/core/types.ts",
+      "src/data/stageBCertifiedSet.ts",
+      "src/feedback-factory/drain/FeedbackDrainService.ts",
+      "src/feedback-factory/drain/FeedbackReadinessArbiter.ts",
+      "src/feedback-factory/triage/FeedbackTriageArbiter.ts",
+      "src/providers/gemini-internal/GeminiInternalProvider.ts",
+      "src/providers/metered/gemini-api/GeminiApiProvider.ts"
+    ],
+    "addedLines": 213,
+    "deletedLines": 60
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "23c3bdfc2281012fb9aa7578d1edf5300e49ebbfccf28a0956adf6f31d3a2601",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; an opening asks for at most five earlier pages and then stops."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One place where a page opens, and one switch at the start of a program that reads a report, and one line a hook writes after its answer. No new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T03-15-24-549Z-group-chats-open-where-you-left-off-and-reports-leave-nothing-behind-a37a3cab.json",
+      "hash": "0f4f8655d00e60f464440b4d2e65173536e0f1f9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chats-open-where-you-left-off-and-reports-leave-nothing-behind.md",
+      "hash": "317933bcaba36c51c19fbcaa5f9121897c431bbf",
+      "stagedHash": "317933bcaba36c51c19fbcaa5f9121897c431bbf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 64
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 692
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1060
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 109,
+        "deleted": 16,
+        "baseBlob": "4be3bd30bf482c30bf8884eb29a46339808fc7e4",
+        "stagedBlob": "d86bf9fb8618e7c72e14d8848cc0cf7033110480"
+      },
+      {
+        "path": "src/core/ClaudeCliIntelligenceProvider.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "f4f48c9746507d15de760f5dbf5343224f7541cf",
+        "stagedBlob": "1314047023e968022f49049a351238115d928a71"
+      },
+      {
+        "path": "src/core/CodexCliIntelligenceProvider.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "1e1daa3e04a26fa2dc7aa816d87770e685581077",
+        "stagedBlob": "d917947e3529165abaa88f968a0dd90d1385fa99"
+      },
+      {
+        "path": "src/core/GeminiCliIntelligenceProvider.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "a99ca25070dec0e176e06a705dd16aff501b4d7b",
+        "stagedBlob": "13d841b14f2600643d6c3f9dbb746a3f6dcbb2a7"
+      },
+      {
+        "path": "src/core/InteractivePoolIntelligenceProvider.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "452b8a21c72c25624de8ffffebd8c6fc987a86a6",
+        "stagedBlob": "61913a7633805272d01558a4af9daa9944fb2cd3"
+      },
+      {
+        "path": "src/core/PiCliIntelligenceProvider.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3d4685ba68279fa0604647bfc4c27c8a76218523",
+        "stagedBlob": "62e89e968bb248b6fb2bd35188d2010d6fae3666"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 32,
+        "deleted": 1,
+        "baseBlob": "77a873b19adb17a29f2ddb2ed903426e79230791",
+        "stagedBlob": "b77b5d7a65fb4360014492b04c68226757189b9d"
+      },
+      {
+        "path": "src/core/ReloginLastResortProvider.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "87bce74c3de12b6cf52bcfb8ff697410299675a0",
+        "stagedBlob": "e3bd3a7a6f4f83d7cdc130d25d8efd5317c4865d"
+      },
+      {
+        "path": "src/core/leaveNoRecord.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "024e72d8157a7c8ce50e178f1f0d1ca8c69f2620"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "fab2fcb2eb162bdb9996982a9818b19028847705",
+        "stagedBlob": "d310a01822fdf7f48eb5ac8644c8387cda216314"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "10b0ef5aacd9f17d0e720f2ac6ccf7179333b35f",
+        "stagedBlob": "6b52cb1880dc40a1d068d9076f87d124f3f0eb44"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackDrainService.ts",
+        "added": 10,
+        "deleted": 12,
+        "baseBlob": "e87057e04954771dd7896ee0a61fc212c643acec",
+        "stagedBlob": "85364bee462398dd0f5de1507425bba19ecbaa53"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackReadinessArbiter.ts",
+        "added": 23,
+        "deleted": 25,
+        "baseBlob": "13bd50b860ce0606c10db1c359670b5bd934d158",
+        "stagedBlob": "f6f5ee250a65c1d09e42873735ce14a924c46ca3"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageArbiter.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "71dd48aee777dfe17d105fead820285488dcecd8",
+        "stagedBlob": "e044fe97b73a4a50c3d709b3b65ee5e5d4e2f7e4"
+      },
+      {
+        "path": "src/providers/gemini-internal/GeminiInternalProvider.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "73878a760cce9c15520efa1ef8d022505703bce6",
+        "stagedBlob": "d702b66435e1e2062053f2b0cf4d9b9259a966b0"
+      },
+      {
+        "path": "src/providers/metered/gemini-api/GeminiApiProvider.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e79273d8d5323aba533162a6e019435a21f91802",
+        "stagedBlob": "fdf0350aefee8842b8444a21952cf3c9fed7dc8f"
+      }
+    ]
+  }
+}

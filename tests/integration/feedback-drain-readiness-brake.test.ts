@@ -97,8 +97,9 @@ describe('feedback drain readiness brake — HTTP + production wiring', () => {
     const body = await status();
     expect(body.authority).toMatchObject({ mode: 'active', pausedReason: null, pausedBecause: null });
     expect(body.lastReadinessFailure).toMatchObject({ runId: run.runId, outcome: 'output-rejected', diagnosis: {
-      check: 'invalid-json', candidateCount: 9, resolvedModel: 'gpt-6-astra', excerpt: 'These clusters look mostly ready to me.',
+      check: 'invalid-json', candidateCount: 9, resolvedModel: 'gpt-6-astra',
     } });
+    expect(JSON.stringify(body)).not.toContain('mostly ready');
     // Progress age over HTTP (spec line 270): one failed tick is counted and dated, nothing paused.
     expect(body.readinessProgress).toMatchObject({ consecutiveFailedTicks: 1 });
     expect(typeof body.readinessProgress.stalledSince).toBe('number');

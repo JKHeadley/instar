@@ -51,6 +51,7 @@
     "tests/unit/job-templates-tool-confinement-census.test.ts",
     "tests/unit/judgment-provenance-fd9-unconditional.test.ts",
     "tests/unit/keyword-intent-decision-ratchet.test.ts",
+    "tests/unit/leave-no-record.test.ts",
     "tests/unit/lifeline-ingress-secret.test.ts",
     "tests/unit/lint-emit-without-admit.test.ts",
     "tests/unit/llm-attribution-ratchet.test.ts",

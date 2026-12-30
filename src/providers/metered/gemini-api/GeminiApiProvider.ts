@@ -28,6 +28,7 @@ import { billedOutputTokens, type ReleaseProofMarker } from '../../../core/Meter
 import { GeminiApiTransport, deriveGenerateTimeoutMs, type GeminiRequestBody, type GeminiTransportOutcome } from './geminiApiTransport.js';
 import type { GeminiApiKeyReader } from './geminiApiKeyReader.js';
 import { GEMINI_API_DEFAULT_SIZES, resolveGeminiApiModel, type GeminiApiModel } from './geminiApiModels.js';
+import { refuseLeaveNoRecord } from '../../../core/leaveNoRecord.js';
 
 export const GEMINI_API_DOOR = 'gemini-api';
 
@@ -208,6 +209,7 @@ export class GeminiApiProvider implements IntelligenceProvider {
    * an ambient provider.
    */
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
+    refuseLeaveNoRecord(options, 'gemini-api');
     const attribution = (options as { attribution?: { component?: string; caller?: GeminiCallerId; model?: string } } | undefined)?.attribution;
     if (!attribution?.caller || !attribution.component) {
       throw new GeminiApiRefusal('not-allowlisted', 'the gemini-api door needs an explicit caller and component');

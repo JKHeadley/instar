@@ -28,6 +28,7 @@ import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import type { OneShotCompletion } from '../providers/primitives/transport/oneShotCompletion.js';
 import { createOneShotCompletion } from '../providers/adapters/pi-cli/transport/oneShotCompletion.js';
 import { assertPiProviderAllowed } from '../providers/adapters/pi-cli/policy.js';
+import { refuseLeaveNoRecord } from './leaveNoRecord.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
@@ -77,6 +78,7 @@ export class PiCliIntelligenceProvider implements IntelligenceProvider {
   }
 
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
+    refuseLeaveNoRecord(options, 'the pi program');
     // Per-call model hints (tier names like 'fast'/'haiku' or raw ids) are
     // deliberately IGNORED for pi: tiers have no universal pi mapping (the
     // provider half of the pattern decides the vocabulary), and honoring

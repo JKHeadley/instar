@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -121,6 +122,45 @@ describe('the hook for permission questions', () => {
     fs.mkdirSync(path.dirname(alone));
     fs.copyFileSync(script, alone);
     expect(JSON.parse((await run(asks('invented words', 'alone'), false, alone)).out)).toEqual(NO);
+  }, 20_000);
+
+  it('leaves a fingerprint of the exact command, with the answer, where only this computer has it, and never the command', async () => {
+    const folder = path.join(dir, '.instar', 'state', 'machine-local');
+    const file = path.join(folder, 'unread-commands.jsonl');
+    const clear = () => SafeFsExecutor.safeRmSync(folder, { recursive: true, force: true, operation: 'permission-question-hook.test' });
+    clear();
+    const free = 'invented words\n\t"zwölf” 🌲 $(more)\n';
+    const whole = Buffer.from(asks(free, 'print-yes'), 'utf8');
+    // The cut goes through the middle of the tree: pieces read one by one would give other letters and another fingerprint.
+    const cut = whole.indexOf(Buffer.from('🌲', 'utf8')) + 2;
+    const inputs = [[whole.subarray(0, cut), whole.subarray(cut)], asks('refused-words 🌲', 'print-no'), asks(undefined, 'print-none'), JSON.stringify({ ...unread, permission_mode: 'default' })];
+    const answers: string[] = [];
+    for (const input of inputs) answers.push((await run(input)).out);
+    expect(answers.map((out) => out && JSON.parse(out))).toEqual([YES, NO, NO, '']);
+    expect(fs.existsSync(file)).toBe(true);
+    const print = (command: string) => ({ sha256: createHash('sha256').update(command, 'utf8').digest('hex'), bytes: Buffer.byteLength(command, 'utf8') });
+    // A question without a command and one that stays undecided leave no line.
+    expect(fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l))).toEqual([
+      { ts: expect.any(Number), sessionId: 'print-yes', answer: 'yes', reason: 'guard passed', ...print(free) },
+      { ts: expect.any(Number), sessionId: 'print-no', answer: 'no', reason: 'guard refused', ...print('refused-words 🌲') },
+    ]);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+
+    // Beyond its limit the file starts anew: the next line stands in the new file, and all from before in the older one.
+    fs.appendFileSync(file, `${' '.repeat(262_144)}\n`);
+    const before = fs.readFileSync(file, 'utf8');
+    await run(asks('invented words', 'print-3'));
+    expect(fs.readdirSync(folder).sort()).toEqual(['unread-commands.jsonl', 'unread-commands.jsonl.older']);
+    expect(fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).sessionId)).toEqual(['print-3']);
+    expect(fs.readFileSync(`${file}.older`, 'utf8')).toBe(before);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+
+    // A place that cannot be written changes neither answer.
+    clear();
+    fs.writeFileSync(folder, 'no folder');
+    const [yes, no] = await Promise.all([run(asks('invented words', 'print-5')), run(asks('refused-words', 'print-6'))]);
+    expect([JSON.parse(yes.out), yes.code, JSON.parse(no.out), no.code]).toEqual([YES, 0, NO, 0]);
+    expect(fs.readFileSync(folder, 'utf8')).toBe('no folder');
   }, 20_000);
 
   it('leaves every other question undecided', async () => {

@@ -49,7 +49,7 @@ describe('FeedbackTriageArbiter contract', () => {
     expect(result.correlationId).toBe('d-corr-1');
     expect(p.seen.options?.provenance?.decisionPoint).toBe('feedback-triage');
     expect(p.seen.options?.attribution).toMatchObject({ component: 'FeedbackTriageArbiter', category: 'gate', gating: true, injectionExposed: true });
-    expect(p.seen.options).toMatchObject({ model: 'gpt-6-astra', strictModelPin: true,
+    expect(p.seen.options).toMatchObject({ model: 'gpt-6-astra', strictModelPin: true, leaveNoRecord: true,
       requiredRoute: { framework: 'codex-cli', modelId: 'gpt-6-astra' } });
   });
   it('wraps evidence as untrusted and carries the severity rubric', () => {
@@ -229,7 +229,9 @@ describe('transactional triage call reservations', () => {
 
 describe('FeedbackTriageSecondOpinion contract', () => {
   it('true/false from a different family; null for same family, failure or unparseable', async () => {
-    expect(await secondOpinionSaysIgnore(provider(() => '{"ignore":true}', 'claude-opus-4-8', 'claude-code'), packet('c1'), 'codex-cli')).toBe(true);
+    const second = provider(() => '{"ignore":true}', 'claude-opus-4-8', 'claude-code');
+    expect(await secondOpinionSaysIgnore(second, packet('c1'), 'codex-cli')).toBe(true);
+    expect(second.seen.options).toMatchObject({ leaveNoRecord: true });
     expect(await secondOpinionSaysIgnore(provider(() => '{"ignore":false}', 'claude-opus-4-8', 'claude-code'), packet('c1'), 'codex-cli')).toBe(false);
     expect(await secondOpinionSaysIgnore(provider(() => '{"ignore":true}', 'gpt-6-astra', 'codex-cli'), packet('c1'), 'codex-cli')).toBeNull();
     expect(await secondOpinionSaysIgnore(provider(() => 'maybe', 'claude-opus-4-8', 'claude-code'), packet('c1'), 'codex-cli')).toBeNull();
