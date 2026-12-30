@@ -22,7 +22,11 @@ import { buildBoundedContext, buildStructuredSha256Identity } from '../core/Judg
 import { DP_COMMITMENT_DETECT } from '../data/provenanceCoverage.js';
 import type { JevFirstDecision, JevPoint } from '../core/JevFirstDecision.js';
 
-export const COMMITMENT_SENTINEL_PROMPT_ID = 'commitment-detect-v1';
+export const COMMITMENT_SENTINEL_PROMPT_ID = 'commitment-detect-v2';
+/** Messages of the agent in one call of the light model; more of them take further calls. */
+const MESSAGES_PER_CALL = 25;
+/** Open promises of the conversation shown to the light model, so that a repeat in other words is not recorded again. */
+const OPEN_PROMISES_SHOWN = 20;
 
 /** Identity-only envelope for the exact exchange set shown to the detector. */
 export function buildCommitmentDecisionContext(input: {
@@ -59,10 +63,30 @@ export interface CommitmentSentinelConfig {
 }
 
 interface ScanState {
-  /** High-water mark: last scanned message ID per topic */
+  /**
+   * Highest message number per topic. Kept only so that an older version finds its marks again. It does not decide
+   * what is read: a message from the app has a number far above every Telegram number, so after the first one every
+   * later Telegram message of that conversation counted as read.
+   */
   topicHighWaterMark: Record<number, number>;
   /** When the last scan ran */
   lastScanAt: string | null;
+  /** Time of the agent's last message that was read, per topic. */
+  readTo?: Record<number, string>;
+  /**
+   * The same for topics without such a time. Set once, from `lastScanAt`, when the state comes from an older version:
+   * the messages it left behind must not all be read at the first start.
+   */
+  readsFrom?: string | null;
+}
+
+/** One message of the agent, with the person's message it follows. */
+interface ConversationPair {
+  /** The person's last message before it; null = not in the part of the log that is read. */
+  user: string | null;
+  agent: string;
+  /** The first message of the agent after the person's one, and that one asked for something. */
+  answersRequest: boolean;
 }
 
 interface TelegramMessage {
@@ -88,8 +112,9 @@ interface DetectedCommitment {
 // The #1 source of false-positive commitments is a bare approval/continuation
 // user message ("please proceed", "yes please") paired with an agent reply —
 // the LLM then registers a "commitment" for a message that asked for nothing
-// durable. A deterministic pre-filter drops those exchanges before the LLM ever
-// sees them, killing the worst of the noise without weakening genuine detection.
+// durable. A deterministic pre-filter finds those messages and the LLM is told that
+// they ask for nothing. The exchange itself is still read: after a bare "yes" the
+// agent can make a promise of its own, and that one counts.
 
 const BARE_CONTINUATION_PHRASES = new Set<string>([
   'yes', 'yes please', 'yep', 'yeah', 'ya', 'sure', 'ok', 'okay', 'k', 'kk',
@@ -122,6 +147,28 @@ export function isBareContinuation(text: string): boolean {
   // negatives on the filter). Multi-word bare variants are enumerated above.
   if (BARE_CONTINUATION_PHRASES.has(norm)) return true;
   return false;
+}
+
+/**
+ * Is `found` the promise `open` already records? Its own words decide. A short "Will do" says nothing by itself:
+ * there the request has to be the same too. A repeat in other words is the light model's to see.
+ */
+export function isSamePromise(
+  open: Pick<DetectedCommitment, 'type' | 'userRequest' | 'agentResponse' | 'configPath' | 'configExpectedValue'>,
+  found: Pick<DetectedCommitment, 'type' | 'userRequest' | 'agentResponse' | 'configPath' | 'configExpectedValue'>,
+): boolean {
+  if (found.type === 'config-change' && open.type === 'config-change' && open.configPath === found.configPath) {
+    return JSON.stringify(open.configExpectedValue) === JSON.stringify(found.configExpectedValue);
+  }
+  const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const own = words(found.agentResponse);
+  return words(open.agentResponse) === own && (own.length >= 25 || words(open.userRequest) === words(found.userRequest));
+}
+
+/** Does the exchange with this number answer a request? Without a usable number, only if all of them do. */
+function answersRequest(pairs: ConversationPair[], exchange: unknown): boolean {
+  const pair = pairs[Number(exchange) - 1];
+  return pair ? pair.answersRequest : pairs.every(p => p.answersRequest);
 }
 
 // ── Implementation ────────────────────────────────────────────────
@@ -174,7 +221,7 @@ export class CommitmentSentinel {
     this.isScanning = true;
 
     try {
-      const messages = this.readNewMessages();
+      const { messages, earlier } = this.readNewMessages();
       if (messages.length === 0) {
         this.isScanning = false;
         return 0;
@@ -192,31 +239,31 @@ export class CommitmentSentinel {
 
       for (const [topicId, topicMessages] of byTopic) {
         // Look for conversation pairs: user request → agent response
-        const pairs = this.extractConversationPairs(topicMessages);
-        if (pairs.length === 0) continue;
+        const pairs = this.extractConversationPairs(topicMessages, earlier.get(topicId));
 
         // Ask LLM to identify commitments in these pairs
-        const commitments = await this.detectCommitments(pairs, topicId);
-        for (const c of commitments) {
-          // Check if this commitment is already registered
-          const existing = this.config.commitmentTracker.getActive();
-          const isDuplicate = existing.some(e =>
-            e.topicId === topicId &&
-            e.userRequest.toLowerCase().includes(c.userRequest.toLowerCase().slice(0, 30))
-          );
-
-          if (!isDuplicate) {
+        for (let from = 0; from < pairs.length; from += MESSAGES_PER_CALL) {
+          const commitments = await this.detectCommitments(pairs.slice(from, from + MESSAGES_PER_CALL), topicId);
+          for (const c of commitments) {
+            // Check if this commitment is already registered
+            const existing = this.config.commitmentTracker.getActive();
+            if (existing.some(e => e.topicId === topicId && isSamePromise(e, c))) continue;
             this.config.commitmentTracker.record({
               ...c,
               topicId,
               source: 'sentinel',
+              // The record is for the session of this conversation. Without this the tracker turns
+              // its reminder messages on by itself as soon as the promise names a time.
+              beaconEnabled: false,
             });
             detected++;
             console.log(`[CommitmentSentinel] Detected commitment in topic ${topicId}: "${c.userRequest}"`);
           }
         }
 
-        // Update high-water mark for this topic
+        // Update the marks for this topic
+        const read = topicMessages.filter(m => !m.fromUser).map(m => m.timestamp).sort((x, y) => Date.parse(x) - Date.parse(y)).at(-1);
+        if (read) this.scanState.readTo = { ...this.scanState.readTo, [topicId]: read };
         const maxMsgId = Math.max(...topicMessages.map(m => m.messageId));
         this.scanState.topicHighWaterMark[topicId] = maxMsgId;
       }
@@ -249,8 +296,10 @@ export class CommitmentSentinel {
   /**
    * Read messages newer than the high-water mark from the JSONL log.
    */
-  private readNewMessages(): TelegramMessage[] {
-    if (!fs.existsSync(this.messagesPath)) return [];
+  private readNewMessages(): { messages: TelegramMessage[]; earlier: Map<number, string> } {
+    /** The person's newest message before the ones that are read now, per topic. */
+    const earlier = new Map<number, string>();
+    if (!fs.existsSync(this.messagesPath)) return { messages: [], earlier };
 
     try {
       // Bounded TAIL read — never the whole file. This scanner only ever
@@ -263,22 +312,26 @@ export class CommitmentSentinel {
       const maxPerScan = this.config.maxMessagesPerScan ?? 20;
 
       // Read from the end to get the most recent messages
-      for (let i = lines.length - 1; i >= 0 && messages.length < maxPerScan * 10; i--) {
+      const written = new Set<number>(); // topics where a message of the agent that is read already came up
+      for (let i = lines.length - 1; i >= 0; i--) {
         try {
           const msg = JSON.parse(lines[i]) as TelegramMessage;
           if (!msg.messageId || !msg.topicId || !msg.text) continue;
 
-          // Skip if we've already scanned past this message
-          const hwm = this.scanState.topicHighWaterMark[msg.topicId] ?? 0;
-          if (msg.messageId <= hwm) continue;
-
-          messages.push(msg);
+          // Skip if we've already scanned past this message. The agent's messages carry our own clock; a person's
+          // message is behind us when one of the agent's that is read already stands after it.
+          if (!msg.fromUser && !(Date.parse(msg.timestamp) > this.readTo(msg.topicId))) {
+            if (msg.provenance !== 'automation') written.add(msg.topicId);
+            continue;
+          }
+          if (messages.length < maxPerScan * 10 && !(msg.fromUser && written.has(msg.topicId))) messages.push(msg);
+          else if (msg.fromUser && !earlier.has(msg.topicId)) earlier.set(msg.topicId, msg.text);
         } catch {
           // @silent-fallback-ok — skip individual malformed JSONL lines, other lines still parsed
         }
       }
 
-      return messages.reverse(); // Chronological order
+      return { messages: messages.reverse(), earlier }; // Chronological order
     } catch (err) {
       DegradationReporter.getInstance().report({
         feature: 'CommitmentSentinel.readNewMessages',
@@ -287,36 +340,35 @@ export class CommitmentSentinel {
         reason: `Read failed: ${err instanceof Error ? err.message : String(err)}`,
         impact: 'Commitment detection skipped for this cycle',
       });
-      return [];
+      return { messages: [], earlier };
     }
   }
 
+  private readTo(topicId: number): number {
+    const at = Date.parse(this.scanState.readTo?.[topicId] ?? this.scanState.readsFrom ?? '');
+    return Number.isNaN(at) ? -Infinity : at;
+  }
+
   /**
-   * Extract user→agent conversation pairs from messages.
+   * Every message of the agent that is no automation, with the person's message it follows.
+   * Legacy outbound rows have no provenance and are read as the agent's.
    */
-  private extractConversationPairs(messages: TelegramMessage[]): Array<{ user: string; agent: string }> {
-    const pairs: Array<{ user: string; agent: string }> = [];
+  private extractConversationPairs(messages: TelegramMessage[], earlier: string | undefined): ConversationPair[] {
+    const pairs: ConversationPair[] = [];
+    let user = earlier ?? null;
+    let unanswered = false;
 
-    for (let i = 0; i < messages.length - 1; i++) {
-      const userMessage = messages[i];
-      if (!userMessage.fromUser) continue;
-      // Drop bare approval/continuation exchanges before the LLM sees them —
-      // the dominant false-positive source (#49). A message that asks for
-      // nothing durable cannot seed a commitment.
-      if (isBareContinuation(userMessage.text)) continue;
-
+    for (const message of messages) {
+      if (message.fromUser) {
+        user = message.text;
+        unanswered = !isBareContinuation(message.text);
+        continue;
+      }
       // Automation may legitimately appear between a user request and the
       // conversational reply (health notice, proxy update, watcher status).
-      // Skip structurally automated rows, but stop at the next user message so
-      // a reply is never paired with the wrong request. Legacy outbound rows
-      // have no provenance and retain the old immediate-agent behavior.
-      for (let j = i + 1; j < messages.length; j++) {
-        const candidate = messages[j];
-        if (candidate.fromUser) break;
-        if (candidate.provenance === 'automation') continue;
-        pairs.push({ user: userMessage.text, agent: candidate.text });
-        break;
-      }
+      if (message.provenance === 'automation') continue;
+      pairs.push({ user, agent: message.text, answersRequest: unanswered });
+      unanswered = false;
     }
 
     return pairs;
@@ -328,38 +380,54 @@ export class CommitmentSentinel {
    * Ask the LLM to detect commitments in conversation pairs.
    */
   private async detectCommitments(
-    pairs: Array<{ user: string; agent: string }>,
+    pairs: ConversationPair[],
     topicId: number,
   ): Promise<DetectedCommitment[]> {
     if (pairs.length === 0) return [];
 
+    const userLine = (i: number) => {
+      const { user } = pairs[i];
+      if (user === null) return 'User: (no message known; the agent writes on its own)';
+      if (i > 0 && !pairs[i].answersRequest && pairs[i - 1].user === user) return 'User: (nothing new; the agent writes again)';
+      return isBareContinuation(user) ? `User (only an approval, it asks for nothing): ${user}` : `User: ${user}`;
+    };
     const conversationText = pairs.map((p, i) =>
-      `--- Exchange ${i + 1} ---\nUser: ${p.user}\nAgent: ${p.agent}`
+      `--- Exchange ${i + 1} ---\n${userLine(i)}\nAgent: ${p.agent}`
     ).join('\n\n');
+    const open = this.config.commitmentTracker.getActive().filter(e => e.topicId === topicId).slice(-OPEN_PROMISES_SHOWN);
+    const openText = open.length === 0 ? '' : `
+These commitments of this conversation are recorded already (the newest ${OPEN_PROMISES_SHOWN} at most). Do not return one of them again, also not when it is said in other words:
+${open.map(e => `- ${e.agentResponse} (about: ${e.userRequest})`).join('\n')}
+`;
 
     const prompt = `You are analyzing agent-user conversations to detect commitments the agent made.
 
-A "commitment" is when:
-1. The user asks the agent to change a setting, behavior, or perform a durable action
-2. The agent acknowledges and agrees to do it
+A "commitment" is when the agent says it WILL do something, or will keep to something, in one of these two cases:
+1. The user asks the agent to change a setting, behavior, or perform a durable action, and the agent acknowledges and agrees to do it
+2. Nobody asks, and the agent promises by itself to tell, send, or do something for the user later (e.g., "I'll send you the list tomorrow", "I'll delete those photos when the move is over"). A promise in a later message counts like one in the first answer.
+
+In case 2 these are NOT commitments:
+- a step of the agent's own running work ("I'm running the test now", "next I'll read the log")
+- "if X, then Y" about the agent's own work ("if the test passes, I'll merge it")
 
 Types of commitments:
-- "config-change": User asks to change a GLOBAL agent setting (e.g., "turn off auto-updates", "set max sessions to 5"). configPath must be a real agent-wide config key. A request scoped to one topic or conversation ("swap this topic to Opus", "use gpt-6-sol here") is NOT config-change — record it as "one-time-action" with no configPath.
+- "config-change": ONLY when the user asks for it: User asks to change a GLOBAL agent setting (e.g., "turn off auto-updates", "set max sessions to 5"). configPath must be a real agent-wide config key. A request scoped to one topic or conversation ("swap this topic to Opus", "use gpt-6-sol here") is NOT config-change — record it as "one-time-action" with no configPath.
 - "behavioral": User asks agent to change ongoing behavior (e.g., "always check with me before deploying", "stop sending daily reports")
-- "one-time-action": User asks agent to do something once (e.g., "deploy the latest version", "clean up old logs")
+- "one-time-action": User asks agent to do something once (e.g., "deploy the latest version", "clean up old logs"), or the agent promises by itself to do something once
 
 Analyze these conversation exchanges and identify any commitments:
 
 ${conversationText}
-
+${openText}
 Respond in JSON format. If no commitments found, return an empty array.
 Example response:
-[{"type":"config-change","userRequest":"turn off auto-updates","agentResponse":"Turning off auto-updates now","configPath":"updates.autoApply","configExpectedValue":false}]
+[{"type":"config-change","exchange":1,"userRequest":"turn off auto-updates","agentResponse":"Turning off auto-updates now","configPath":"updates.autoApply","configExpectedValue":false}]
 
 For behavioral commitments, include a "behavioralRule" field with a clear imperative rule.
 For one-time-action, omit configPath.
+"exchange" is the number of the exchange the promise stands in. "agentResponse" is the sentence with the promise, copied from the agent's message, and nothing else of it. "userRequest" is what the promise is about, in a few words; if nobody asked, say so in your own words. The same promise in several exchanges is ONE entry, two different promises are two entries.
 
-IMPORTANT: Only return genuine commitments where the user asked for something durable AND the agent explicitly agreed. Do NOT flag: questions, status updates, informational responses, or bare approvals / continuations ("yes", "please proceed", "go ahead", "sounds good") — those request nothing durable and are never commitments. Return ONLY the JSON array, nothing else.`;
+IMPORTANT: Only return genuine commitments of case 1 or case 2. Do NOT flag: questions, status updates, informational responses, things the agent says it has already done, or bare approvals / continuations ("yes", "please proceed", "go ahead", "sounds good") — those request nothing durable and are never commitments by themselves. Return ONLY the JSON array, nothing else.`;
 
     try {
       let response: string | undefined;
@@ -370,7 +438,7 @@ IMPORTANT: Only return genuine commitments where the user asked for something du
         const started = Date.now();
         response = await this.config.intelligence.evaluate(prompt, {
         model: 'fast',
-        maxTokens: 500,
+        maxTokens: 1500, // up to MESSAGES_PER_CALL messages: a cut answer would lose all promises in it
         temperature: 0,
         onModel: (info) => { model = info.model; },
         onUsage: (usage) => { tokensIn = usage.inputTokens; tokensOut = usage.outputTokens; },
@@ -440,8 +508,10 @@ IMPORTANT: Only return genuine commitments where the user asked for something du
       return parsed.filter((c: any) =>
         c.type && c.userRequest && c.agentResponse &&
         ['config-change', 'behavioral', 'one-time-action'].includes(c.type)
-      ).map((c: DetectedCommitment) =>
-        c.type === 'config-change' && (!c.configPath || c.configExpectedValue === undefined)
+      ).map(({ exchange, ...c }: DetectedCommitment & { exchange?: unknown }) =>
+        // A setting is checked at once, and the person is told when it is not (or no longer) set. That is right
+        // only for the answer to their request, never for a promise found further on.
+        c.type === 'config-change' && (!c.configPath || c.configExpectedValue === undefined || !answersRequest(pairs, exchange))
           ? { ...c, type: 'one-time-action' as const, configPath: undefined, configExpectedValue: undefined }
           : c
       ) as DetectedCommitment[];
@@ -457,10 +527,11 @@ IMPORTANT: Only return genuine commitments where the user asked for something du
   private loadScanState(): ScanState {
     try {
       if (fs.existsSync(this.scanStatePath)) {
-        return JSON.parse(fs.readFileSync(this.scanStatePath, 'utf-8'));
+        const state = JSON.parse(fs.readFileSync(this.scanStatePath, 'utf-8')) as ScanState;
+        return state.readsFrom === undefined ? { ...state, readsFrom: state.lastScanAt } : state;
       }
     } catch { /* start fresh */ }
-    return { topicHighWaterMark: {}, lastScanAt: null };
+    return { topicHighWaterMark: {}, lastScanAt: null, readsFrom: null };
   }
 
   private saveScanState(): void {

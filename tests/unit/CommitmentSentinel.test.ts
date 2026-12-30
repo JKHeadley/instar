@@ -19,6 +19,7 @@ import os from 'node:os';
 import {
   CommitmentSentinel,
   COMMITMENT_SENTINEL_PROMPT_ID,
+  isSamePromise,
 } from '../../src/monitoring/CommitmentSentinel.js';
 import type { CommitmentSentinelConfig } from '../../src/monitoring/CommitmentSentinel.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
@@ -354,9 +355,8 @@ describe('CommitmentSentinel', () => {
       expect(prompt).toContain('Got it, turning off auto-updates now');
     });
 
-    it('skips agent→user pairs (not a commitment pattern)', async () => {
+    it('a message of the person alone is not sent to the model', async () => {
       writeMessages(stateDir, [
-        { messageId: 1, topicId: 100, text: 'Agent says something first', fromUser: false },
         { messageId: 2, topicId: 100, text: 'User responds', fromUser: true },
       ]);
 
@@ -365,7 +365,7 @@ describe('CommitmentSentinel', () => {
 
       await sentinel.scan();
 
-      // No valid user→agent pair, so no LLM call
+      // Nothing of the agent to read, so no LLM call
       expect(intelligence.evaluate).not.toHaveBeenCalled();
     });
 
@@ -612,6 +612,169 @@ describe('CommitmentSentinel', () => {
 
       const detected = await sentinel.scan();
       expect(detected).toBe(0);
+    });
+  });
+
+  // ── Later messages ─────────────────────────────────────
+
+  describe('every message of the agent is read, not only the first answer', () => {
+    /** Answers like a model that finds each of these sentences wherever it stands. */
+    const finds = (...promises: Array<{ sentence: string; about: string; type?: string }>): IntelligenceProvider => ({
+      evaluate: vi.fn(async (prompt: string) => {
+        const exchanges = prompt.slice(prompt.indexOf('--- Exchange 1 ---')).split(/--- Exchange \d+ ---/).slice(1);
+        return JSON.stringify(promises.flatMap(({ sentence, about, type }) => {
+          const at = exchanges.findIndex((text) => text.includes(`Agent: `) && text.split('Agent: ')[1].includes(sentence));
+          return at < 0 ? [] : [{ type: type ?? 'one-time-action', exchange: at + 1, userRequest: about, agentResponse: sentence,
+            ...(type === 'config-change' ? { configPath: 'updates.autoApply', configExpectedValue: false } : {}) }];
+        }));
+      }),
+    });
+    const PROMISE = { sentence: 'I will delete the two garden pictures as soon as the shed is painted.', about: 'the garden pictures' };
+    const promptOf = (intelligence: IntelligenceProvider, call = 0) => (intelligence.evaluate as ReturnType<typeof vi.fn>).mock.calls[call][0] as string;
+    const at = (second: number) => new Date(Date.parse('2026-03-02T12:00:00.000Z') + second * 1000).toISOString();
+    const ours = (messageId: number, text: string, more: object = {}) => ({ messageId, topicId: 100, text, fromUser: false, timestamp: at(messageId), ...more });
+    const theirs = (messageId: number, text: string) => ({ messageId, topicId: 100, text, fromUser: true, timestamp: at(messageId) });
+
+    it('finds a promise in the seventh message', async () => {
+      writeMessages(stateDir, [theirs(1, 'Which colour did we choose for the shed?'),
+        ...[2, 3, 4, 5, 6, 7].map((id) => ours(id, `The shed is blue, note ${id}.`)), ours(8, `One more thing. ${PROMISE.sentence}`)]);
+      const { sentinel, tracker } = makeSentinel(stateDir, finds(PROMISE));
+      expect(await sentinel.scan()).toBe(1);
+      expect(tracker.getAll()[0]).toMatchObject({ topicId: 100, source: 'sentinel', agentResponse: PROMISE.sentence, status: 'pending' });
+    });
+
+    it('finds a promise after a bare yes, and the model is told that the yes asks for nothing', async () => {
+      writeMessages(stateDir, [theirs(1, 'yes'), ours(2, PROMISE.sentence)]);
+      const intelligence = finds(PROMISE);
+      const { sentinel } = makeSentinel(stateDir, intelligence);
+      expect(await sentinel.scan()).toBe(1);
+      expect(promptOf(intelligence)).toContain('User (only an approval, it asks for nothing): yes');
+    });
+
+    it('takes the last message of the person as context when the scan starts after it, and reads ours alone when there is none', async () => {
+      writeMessages(stateDir, [theirs(1, 'Which colour did we choose for the shed?'), ours(2, 'Blue.')]);
+      const intelligence = finds(PROMISE);
+      const { sentinel } = makeSentinel(stateDir, intelligence);
+      expect(await sentinel.scan()).toBe(0);
+      writeMessages(stateDir, [theirs(1, 'Which colour did we choose for the shed?'), ours(2, 'Blue.'), ours(3, PROMISE.sentence),
+        { ...ours(4, PROMISE.sentence), topicId: 200 }]);
+      expect(await sentinel.scan()).toBe(2);
+      expect(promptOf(intelligence, 1)).toContain('User: Which colour did we choose for the shed?');
+      expect(promptOf(intelligence, 1)).not.toContain('Agent: Blue.');
+      expect(promptOf(intelligence, 2)).toContain('no message known');
+    });
+
+    it('does not read an automatic notice', async () => {
+      writeMessages(stateDir, [theirs(1, 'Hello there'), ours(2, PROMISE.sentence, { provenance: 'automation' })]);
+      const intelligence = finds(PROMISE);
+      const { sentinel, tracker } = makeSentinel(stateDir, intelligence);
+      expect(await sentinel.scan()).toBe(0);
+      expect(intelligence.evaluate).not.toHaveBeenCalled();
+      expect(tracker.getAll()).toHaveLength(0);
+    });
+
+    it('records the same promise once, over three scans, and shows the open ones to the model', async () => {
+      const intelligence = finds(PROMISE);
+      const { sentinel, tracker } = makeSentinel(stateDir, intelligence);
+      const all = [theirs(1, 'Which colour did we choose for the shed?')];
+      for (const id of [2, 3, 4]) {
+        all.push(ours(id, PROMISE.sentence));
+        writeMessages(stateDir, all);
+        await sentinel.scan();
+      }
+      expect(intelligence.evaluate).toHaveBeenCalledTimes(3);
+      expect(tracker.getAll()).toHaveLength(1);
+      expect(promptOf(intelligence, 0)).not.toContain('are recorded already');
+      expect(promptOf(intelligence, 2)).toContain(`- ${PROMISE.sentence} (about: ${PROMISE.about})`);
+    });
+
+    it('records two different promises whose requests begin alike', async () => {
+      const about = 'nobody asked: something for the person about the ';
+      const intelligence = finds({ sentence: 'I will send you the list of plants tomorrow.', about: `${about}plants` },
+        { sentence: 'I will send you the list of tools tomorrow.', about: `${about}tools` });
+      writeMessages(stateDir, [theirs(1, 'Thanks a lot for the help'), ours(2, 'I will send you the list of plants tomorrow.'), ours(3, 'I will send you the list of tools tomorrow.')]);
+      const { sentinel, tracker } = makeSentinel(stateDir, intelligence);
+      expect(await sentinel.scan()).toBe(2);
+      expect(tracker.getAll().map((c) => c.userRequest)).toEqual([`${about}plants`, `${about}tools`]);
+    });
+
+    it('a short "Will do" to two requests is two promises', () => {
+      const will = (userRequest: string) => ({ type: 'one-time-action' as const, userRequest, agentResponse: 'Will do' });
+      expect(isSamePromise(will('paint the shed'), will('Paint the shed!'))).toBe(true);
+      expect(isSamePromise(will('paint the shed'), will('water the plants'))).toBe(false);
+    });
+
+    it('writes nothing to the person: no reminder and no date, also when the promise names a time', async () => {
+      const timed = { sentence: 'I will send you the list of plants in 20 minutes.', about: 'the list of plants' };
+      expect(CommitmentTracker.detectTimePromise(timed.sentence)).not.toBeNull(); // the tracker would turn its reminders on
+      writeMessages(stateDir, [theirs(1, 'Thanks a lot for the help'), ours(2, 'You are welcome.'), ours(3, timed.sentence)]);
+      const { sentinel, tracker } = makeSentinel(stateDir, finds(timed));
+      expect(await sentinel.scan()).toBe(1);
+      const [c] = tracker.getAll();
+      expect(c.beaconEnabled).toBe(false);
+      expect([c.checkInAt, c.nextUpdateDueAt, c.softDeadlineAt, c.hardDeadlineAt, c.cadenceMs, c.priority]).toEqual(Array(6).fill(undefined));
+    });
+
+    it('a setting is watched only for the first answer to a request; further on it is a plain promise', async () => {
+      const told = vi.fn();
+      const setting = { sentence: 'I will turn the updates off.', about: 'the updates', type: 'config-change' };
+      const scan = async (messages: Parameters<typeof writeMessages>[1]) => {
+        writeMessages(stateDir, messages);
+        const { sentinel, tracker } = makeSentinel(stateDir, finds(setting), { onViolation: told });
+        expect(await sentinel.scan()).toBe(1);
+        return tracker.getAll().at(-1)!.type;
+      };
+      expect(await scan([theirs(1, 'Thanks a lot for the help'), ours(2, 'You are welcome.'), ours(3, setting.sentence)])).toBe('one-time-action');
+      expect(await scan([{ ...theirs(4, 'yes'), topicId: 200 }, { ...ours(5, setting.sentence), topicId: 200 }])).toBe('one-time-action');
+      expect(told).not.toHaveBeenCalled();
+      expect(await scan([{ ...theirs(6, 'Turn the updates off'), topicId: 300 }, { ...ours(7, setting.sentence), topicId: 300 }])).toBe('config-change');
+    });
+
+    it('an answer that comes one scan after the request is still its first answer', async () => {
+      const setting = { sentence: 'I will turn the updates off.', about: 'the updates', type: 'config-change' };
+      const { sentinel, tracker } = makeSentinel(stateDir, finds(setting));
+      writeMessages(stateDir, [theirs(1, 'Turn the updates off')]);
+      expect(await sentinel.scan()).toBe(0);
+      writeMessages(stateDir, [theirs(1, 'Turn the updates off'), ours(2, setting.sentence)]);
+      expect(await sentinel.scan()).toBe(1);
+      expect(tracker.getAll()[0].type).toBe('config-change');
+    });
+
+    it('the first start after the update reads no old messages, also where the mark was left behind', async () => {
+      fs.writeFileSync(path.join(stateDir, 'state', 'commitment-sentinel.json'),
+        JSON.stringify({ topicHighWaterMark: { 200: 1 }, lastScanAt: '2026-03-02T10:00:00.000Z' }));
+      const old = [theirs(1, 'Hello there'), { ...ours(2, PROMISE.sentence), timestamp: '2026-03-02T09:00:00.000Z' }];
+      writeMessages(stateDir, old);
+      const intelligence = finds(PROMISE);
+      expect(await makeSentinel(stateDir, intelligence).sentinel.scan()).toBe(0);
+      expect(intelligence.evaluate).not.toHaveBeenCalled();
+      writeMessages(stateDir, [...old, { ...ours(3, PROMISE.sentence), timestamp: '2026-03-02T10:05:00.000Z' }]);
+      expect(await makeSentinel(stateDir, intelligence).sentinel.scan()).toBe(1); // a second start keeps the same moment
+      expect(promptOf(intelligence).match(/--- Exchange/g)).toHaveLength(1);
+    });
+
+    it('a message with a far higher number, as the app gives it, does not hide the later ones; nor does a clock of the person that is ahead', async () => {
+      const intelligence = finds(PROMISE);
+      const { sentinel, tracker } = makeSentinel(stateDir, intelligence);
+      const fromApp = { ...theirs(1, 'Which colour did we choose for the shed?'), messageId: 7_000_000_000_000_001, timestamp: at(900) };
+      const all = [fromApp, ours(2, 'Blue.')];
+      writeMessages(stateDir, all);
+      expect(await sentinel.scan()).toBe(0);
+      writeMessages(stateDir, [...all, theirs(3, 'And the door?'), ours(4, `White. ${PROMISE.sentence}`)]);
+      expect(await sentinel.scan()).toBe(1);
+      expect(tracker.getAll()[0].agentResponse).toBe(PROMISE.sentence);
+      await sentinel.scan();
+      expect(intelligence.evaluate).toHaveBeenCalledTimes(2); // nothing is read twice
+    });
+
+    it('many messages take several calls and none is left out', async () => {
+      writeMessages(stateDir, [theirs(1, 'Hello there'), ...Array.from({ length: 60 }, (_, i) => ours(i + 2, `Note number ${i}.`))]);
+      const intelligence = finds(PROMISE);
+      await makeSentinel(stateDir, intelligence).sentinel.scan();
+      const prompts = (intelligence.evaluate as ReturnType<typeof vi.fn>).mock.calls.map(([prompt]) => prompt as string);
+      expect(prompts.map((prompt) => prompt.match(/--- Exchange/g)!.length)).toEqual([25, 25, 10]);
+      for (let i = 0; i < 60; i++) expect(prompts.filter((prompt) => prompt.includes(`Agent: Note number ${i}.`))).toHaveLength(1);
+      expect(prompts[1]).toContain('User: Hello there');
     });
   });
 
