@@ -121,6 +121,12 @@ export function nodeModel(data) {
   };
 }
 
+/** Where the chats of a group are found once it is deleted; null when this group cannot be deleted here. */
+function removalModel(value) {
+  return Array.isArray(value?.chats) && value.chats.every(row => (row?.under === null || typeof row?.under === 'string' && row.under.trim()) && Number.isSafeInteger(row.count) && row.count > 0)
+    ? { chats: value.chats.map(row => ({ under: row.under, count: row.count })) } : null;
+}
+
 function correctionModel(value) {
   if (!value || typeof value !== 'object' || typeof value.moveEligible !== 'boolean'
     || !Array.isArray(value.replacesPlacementEventIds) || value.replacesPlacementEventIds.length > 32
@@ -129,13 +135,13 @@ function correctionModel(value) {
     headerVersion: Number.isSafeInteger(value.headerVersion) && value.headerVersion >= 0 ? value.headerVersion : null,
     replacesFrontDoorEventIds: Array.isArray(value.replacesFrontDoorEventIds) && value.replacesFrontDoorEventIds.length <= 32
       && value.replacesFrontDoorEventIds.every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(id)) ? [...value.replacesFrontDoorEventIds] : null,
-    headerForgotten: value.headerForgotten === true, reason: typeof value.reason === 'string' ? value.reason : null };
+    removal: removalModel(value.removal), headerForgotten: value.headerForgotten === true, reason: typeof value.reason === 'string' ? value.reason : null };
 }
 
 export function syncWords(data) {
   const lagging = data?.replicationState === 'pending' || data?.replicationState === 'recovering';
   if (!data?.partial && !lagging) return '';
-  if (data.basis === 'chief-of-staff-tree') return 'Shown from your projects. Groups shared by all your machines are not available right now.';
+  if (data.basis === 'chief-of-staff-tree') return data.ownGroupsLoading === true ? 'Your own groups are still loading.' : ''; // else the project list is a full answer
   const reasons = Array.isArray(data.partialReasons) ? data.partialReasons.map((r) => typeof r === 'string' ? r : r?.reason) : [];
   const parts = [];
   if (lagging || reasons.includes('replica-lag') || reasons.includes('peer-not-replicated')) parts.push('Syncing with another machine.');
@@ -232,7 +238,7 @@ export function cancellationKey(value) {
 export function independentlySaved(data){return ['saved-pending','committed'].includes(data?.state)&&['copied-on-owned-machine','external-custody'].includes(data?.custody?.kind);}
 export function writeStatusWords(data, known = {}) {
   if(data?.state==='committed')return 'Change committed.';
-  if(['canceled','canceled-local'].includes(data?.state))return 'Canceled. The agreed view stays unchanged.';
+  if(['canceled','canceled-local'].includes(data?.state))return data.rests===true?'Canceled.':'Canceled. The agreed view stays unchanged.';
   if(data?.state==='refused-local')return 'Change refused. Review current details before making another edit.';
   const waiting = Array.isArray(data?.waitingMachines) ? data.waitingMachines.map(m => typeof m?.name === 'string' ? m.name.slice(0,120) : '').filter(Boolean).join(', ') : '';
   const machine = typeof data?.custody?.machine?.name === 'string' ? data.custody.machine.name.slice(0,120) : 'this machine';
@@ -241,6 +247,7 @@ export function writeStatusWords(data, known = {}) {
   if (data?.state === 'cancel-pending' || data?.state === 'checking-cancel') return `Cancellation is waiting for sync${waiting ? ` with ${waiting}` : ''}.`;
   if (known.witnessed) return 'Saved independently. The current sync status could not be checked.';
   if(known.recorded&&data?.state!=='recorded-local')return 'Recorded here earlier. The current recording machine and sync status could not be checked. This does not confirm an independent copy.';
+  if (data?.state === 'recorded-local' && data.rests === true) return `${data.shownInProjects === true ? 'Moved: your list of projects shows it now. ' : ''}Saved here on ${machine}. This copy may be lost if this machine is lost.`;
   if (data?.state === 'recorded-local' && data.shownInProjects === true) return `Moved: your list of projects shows it now. Saved here on ${machine}, waiting to sync${waiting ? ` with ${waiting}` : ''}.`;
   const writer = data?.blockedBy?.reason === 'writer-not-joined' && typeof data.blockedBy.machine?.name === 'string' ? data.blockedBy.machine.name.slice(0,120) : '';
   if (data?.state === 'recorded-local' && writer) return `Recorded here on ${machine}. Not yet saved independently: ${writer} is in charge of your machines right now and has not joined Conversations, so this change waits until a joined machine${waiting ? ` (${waiting})` : ''} is in charge again. This copy may be lost if this machine is lost. The agreed view stays unchanged.`;

@@ -1,7 +1,7 @@
 /** Complete, non-flushing Chief placement read kept off conversation HTTP handlers. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { CHIEF_OF_STAFF_RECORD_KIND, foldTreeState, foldBindingState, type UnionEntry } from './ChiefOfStaffStore.js';
+import { CHIEF_OF_STAFF_RECORD_KIND, foldTreeState, foldBindingState, foldChatGroups, type ChatGroup, type UnionEntry } from './ChiefOfStaffStore.js';
 import { sanitizeMachineId } from './CoherenceJournal.js';
 
 export interface CreationPlacementView {
@@ -9,6 +9,7 @@ export interface CreationPlacementView {
   complete: boolean;
   parents: ReadonlyMap<string, string | null>;
   confirmedProjects: ReadonlySet<string>;
+  groups?: readonly ChatGroup[];
 }
 
 /** Failures are unknown; ENOENT is a genuinely absent stream directory only. */
@@ -65,11 +66,12 @@ export function journalSourceSnapshot(stateDir: string, kind: string, ownMachine
   } catch { return null; /* @silent-fallback-ok: metadata failures prevent a complete or reusable view. */ }
 }
 
-/** Where each chat stands, and which conversations are open projects, in one complete set of records. */
-export function placementsIn(union: UnionEntry[]): Pick<CreationPlacementView, 'parents' | 'confirmedProjects'> {
+/** Where each chat stands, which conversations are open projects, and which groups stand, in one complete set of records. */
+export function placementsIn(union: UnionEntry[]): Pick<CreationPlacementView, 'parents' | 'confirmedProjects' | 'groups'> {
   return {
     parents: new Map([...foldTreeState(union)].map(([key, node]) => [key, node.parentConversationKey])),
     confirmedProjects: new Set([...foldBindingState(union)].filter(([, b]) => !!b.binding && b.confirmed && !b.closed).map(([key]) => key)),
+    groups: foldChatGroups(union),
   };
 }
 

@@ -74,6 +74,15 @@ function laterLayerMayHandle(req:import('express').Request,self:Router):boolean{
  return false;
 }
 
+/** The phone tree's projects: the same Chief of Staff projects the suggestions offer (work-front-doors §3.1), and after
+ * them those in the projects registry (an active project bound to a Telegram topic). Undefined when neither is kept here. */
+export function surfaceTreeProjects(options:Pick<Parameters<typeof createConversationGraphSurface>[0],'suggestions'|'registryProjects'|'telegramChatId'|'chiefOfStaffTopicId'>){
+ const suggestedProjects=options.suggestions?.projects,registryProjects=options.registryProjects;
+ return suggestedProjects||registryProjects?()=>mergeTreeProjects<import('../core/conversationGraphRead.js').TreeProject>(
+  suggestedProjects?treeProjects(suggestedProjects()):[],
+  registryProjects?registryTreeProjects(registryProjects(),options.telegramChatId??'',options.chiefOfStaffTopicId?.()??null):[]):undefined;
+}
+
 export function createConversationGraphSurface(options:{
  stateDir:string;agentId:string;runtime:ConversationGraphReplicationRuntime;
  readEnabled?:boolean;correctionsEnabled?:boolean;identity:MachineIdentityManager;
@@ -113,13 +122,7 @@ export function createConversationGraphSurface(options:{
    ?{kind:'conversation',platform:'telegram',chatId:options.telegramChatId,topicId}:null;
  };
  const model=new ConversationGraphReadModel(source,{rootConversation});
- // The phone tree's Project label reads the same Chief of Staff projects the suggestions offer (work-front-doors §3.1).
- // Projects in the projects registry (an active project bound to a Telegram topic) are added after them.
- const suggestedProjects=options.suggestions?.projects;
- const registryProjects=options.registryProjects;
- const projects=suggestedProjects||registryProjects?()=>mergeTreeProjects<import('../core/conversationGraphRead.js').TreeProject>(
-  suggestedProjects?treeProjects(suggestedProjects()):[],
-  registryProjects?registryTreeProjects(registryProjects(),options.telegramChatId??'',options.chiefOfStaffTopicId?.()??null):[]):undefined;
+ const projects=surfaceTreeProjects(options);
  router.use(createConversationGraphRouter({model,resolveViewer,...(corrections&&options.chatPlaces?{chatPlaces:options.chatPlaces}:{}),...(projects?{projects}:{})}));
  if(options.history)router.use(createConversationGraphHistoryRoutes({...options.history,
   // The same private-serving gate as the owner's read view that showed this conversation (readView), not

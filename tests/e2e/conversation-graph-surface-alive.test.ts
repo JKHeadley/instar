@@ -83,7 +83,7 @@ describe('Conversations production AgentServer composition',()=>{
   const identity=new MachineIdentityManager(stateDir),other=new MachineIdentityManager(otherDir);await identity.generateIdentity();await other.generateIdentity();
   new IdentityStore({stateDir}).apply({identity:other.loadIdentity(),scope:'remote',actor:'pairing-trust',path:'pair'});identity.registerMachine(other.loadIdentity(),'standby');
   const lock=new SingleInstanceLock({stateDir});expect((await lock.acquire()).acquired).toBe(true);
-  const manager=new ConversationGraphDefault({stateDir,agentId:'echo',instanceLock:lock,telegramChatId:'-1001',secrets:new SecretStore({stateDir,forceFileKey:true})});
+  let rests=false;const manager=new ConversationGraphDefault({stateDir,agentId:'echo',instanceLock:lock,telegramChatId:'-1001',secrets:new SecretStore({stateDir,forceFileKey:true}),sharedRecordRests:()=>rests});
   const config={projectName:'echo',projectDir:stateDir,stateDir,port:0,authToken:'move-alive-token',dashboardPin:'654321',developmentAgent:true,
    sessions:{claudePath:'/usr/bin/echo',maxSessions:1,defaultMaxDurationMinutes:30,protectedSessions:[],monitorIntervalMs:5000},
    scheduler:{enabled:false,jobsFile:'',maxParallelJobs:1},messaging:[{type:'telegram',enabled:true,config:{chatId:'-1001'}}],updates:{},threadline:{ownerName:'Owner'},
@@ -100,14 +100,15 @@ describe('Conversations production AgentServer composition',()=>{
   const tracker=new InitiativeTracker(stateDir);
   await tracker.create({id:'garden',title:'Garden plan',kind:'project',description:'Fixture',phases:[{id:'first',name:'First'}],telegramTopicId:'42'});
   const server=new AgentServer({config,sessionManager:createMockSessionManager(),state:new StateManager(stateDir),initiativeTracker:tracker,chiefOfStaffLoop:loop,
-   telegram:{getAllTopicMappings:()=>[{topicId:21,topicName:'Seed list'},{topicId:42,topicName:'Garden'},{topicId:44,topicName:'Garage'}],getTopicHistory:()=>[]} as never,
+   telegram:{getAllTopicMappings:()=>[{topicId:21,topicName:'Seed list'},{topicId:42,topicName:'Garden'},{topicId:44,topicName:'Garage'},{topicId:46,topicName:'Hallway'}],getTopicHistory:()=>[]} as never,
    coordinator:{enabled:false,managers:{identityManager:identity}} as never,conversationGraphDefault:manager,
    tunnel:{lifecycleState:{lastState:'active',activeProvider:'cloudflare-named'},url:`https://${HOST}`,on:()=>undefined} as never});
   try{
    const app=server.getApp(),unlocked=await request(app).post('/dashboard/unlock').send({pin:'654321'});
    const agent=(test:request.Test)=>test.set('Authorization','Bearer move-alive-token').set('X-Instar-AgentId','echo'),owner=(test:request.Test)=>agent(test).set('X-Instar-Operator-Session',unlocked.body.operatorSessionToken);
    const node='/conversation-graph/nodes/telegram:21',chat={kind:'conversation',platform:'telegram',chatId:'-1001',topicId:21};
-   expect((await owner(request(app).get('/conversation-graph/roots'))).body.code).toBe('conversation-graph-pending');
+   const list=await owner(request(app).get('/conversation-graph/roots?view=all'));
+   expect(list.status,JSON.stringify(list.body)).toBe(200);expect(list.body.items.map((item:{title:string})=>item.title).sort()).toEqual(['Garage','Garden','Hallway','Seed list']);
    expect((await agent(request(app).get(node))).status).toBe(403);
    const places=await owner(request(app).get(`${node}/destinations`));
    expect(places.status,JSON.stringify(places.body)).toBe(200);expect(places.body.items.map((item:{title:string})=>item.title)).toEqual(['Garden']);
@@ -117,6 +118,33 @@ describe('Conversations production AgentServer composition',()=>{
    expect([saved.status,saved.body.state,saved.body.shownInProjects]).toEqual([202,'recorded-local',true]);
    expect(loop.tree().get('telegram:21')?.parentConversationKey).toBe('telegram:42');
    expect((await owner(request(app).get(node))).body).toMatchObject({node:{title:'Seed list'},path:[{title:'Garden'}],correction:{moveEligible:true}});
+   for(const resting of [false,true]){
+    rests=resting;const tree=await owner(request(app).get('/conversation-graph/tree'));expect(tree.status,JSON.stringify(tree.body)).toBe(200);
+    expect(tree.body).toMatchObject({partial:!resting,placementComplete:true,sections:{groups:[],projects:[{project:{title:'Garden plan'},children:[{title:'Seed list'}]}]}});
+    expect(tree.body.sections.ungrouped.map((item:{title:string})=>item.title).sort()).toEqual(['Garage','Hallway']);
+   }
+   // At rest the running server writes the owner's own changes straight into the list: undone, moved, and a group made.
+   const save=(route:string,body:object)=>owner(request(app).post(`/conversation-graph${route}`)).send(body),out=await save('/changes',{requestId:'owner-takes-seed-list-out',change:{...change,parent:null}});
+   expect([out.status,out.body.state],JSON.stringify(out.body)).toEqual([200,'committed']);expect(loop.tree().get('telegram:21')?.parentConversationKey).toBeNull();
+   expect((await agent(request(app).post('/conversation-graph/undo')).send({requestId:'agent-undoes-the-owner',undoToken:out.body.undoToken})).status).toBe(403);
+   expect((await save('/undo',{requestId:'owner-undoes-the-move',undoToken:out.body.undoToken})).body.state).toBe('committed');expect(loop.tree().get('telegram:21')?.parentConversationKey).toBe('telegram:42');
+   const own=await save('/changes',{requestId:'owner-makes-a-group',change:{kind:'create-effort',projectScope:[]}});expect(own.body.effort?.kind,JSON.stringify(own.body)).toBe('effort');
+   expect((await save('/changes',{requestId:'owner-names-a-group',change:{kind:'set-effort-title',effort:own.body.effort,baseVersion:0,title:'Paint jobs'}})).status).toBe(200);
+   expect((await owner(request(app).get('/conversation-graph/tree'))).body.sections.groups).toMatchObject([{title:'Paint jobs',visibleChildCount:0}]);
+   // The agent makes a group of the two chats in no project; the owner sees it as a group, and the agent can take it back.
+   const groups=(body:Record<string,unknown>)=>agent(request(app).post('/chief-of-staff/groups')).send(body);
+   expect((await request(app).post('/chief-of-staff/groups').send({title:'House jobs',chats:['telegram:44','telegram:46']})).status).toBe(401);
+   expect((await groups({title:'House jobs',chats:['telegram:44']})).status).toBe(400);
+   expect((await groups({title:'House jobs',chats:['telegram:44','telegram:21']})).body).toEqual({ok:false,reason:'chats-refused',chats:[{chat:'telegram:21',reason:'in-a-project'}]});
+   const made=await groups({title:'House jobs',chats:['telegram:44','telegram:46']});expect(made.status,JSON.stringify(made.body)).toBe(200);
+   expect((await agent(request(app).get('/chief-of-staff/groups'))).body.groups).toEqual(expect.arrayContaining([{id:made.body.id,title:'House jobs',chats:['telegram:44','telegram:46'],place:null},{id:own.body.effort.id,title:'Paint jobs',chats:[],place:null,owner:true}]));
+   expect((await owner(request(app).get('/conversation-graph/tree'))).body).toMatchObject({placementComplete:true,sections:{ungrouped:[],groups:expect.arrayContaining([expect.objectContaining({title:'House jobs',kind:'effort',visibleChildCount:2})])}});
+   expect((await groups({id:made.body.id,remove:true})).status).toBe(200);expect((await groups({id:made.body.id,remove:true})).status).toBe(404);
+   expect((await owner(request(app).get('/conversation-graph/tree'))).body.sections.groups.map((group:{title:string})=>group.title)).toEqual(['Paint jobs']);
+   // The owner deletes their group on the running server and takes that back.
+   const titles=async()=>(await owner(request(app).get('/conversation-graph/tree'))).body.sections.groups.map((group:{title:string})=>group.title),gone=await save('/changes',{requestId:'owner-deletes-a-group',change:{kind:'remove-effort',effort:own.body.effort}});
+   expect([gone.status,gone.body.state],JSON.stringify(gone.body)).toEqual([200,'committed']);expect(await titles()).toEqual([]);
+   expect((await save('/undo',{requestId:'owner-undoes-the-delete',undoToken:gone.body.undoToken})).body.state).toBe('committed');expect(await titles()).toEqual(['Paint jobs']);
   }finally{
    await server.stop();await manager.close();lock.release();
    for(const directory of [stateDir,otherDir])SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'graph-move-alive-cleanup'});
