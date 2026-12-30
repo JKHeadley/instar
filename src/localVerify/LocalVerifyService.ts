@@ -2125,6 +2125,21 @@ export class LocalVerifyService {
   /** The live setting for processes per slow lane (read at each start; invalid values are ignored). */
   setLaneShards(fn: (() => unknown) | null): void { this.laneShardsSetting = fn; }
 
+  private recordInputsSetting: (() => unknown) | null = null;
+  /** `{ folder, from, to }`: which hours of the day (this machine's clock) a run records what each test file reads. */
+  setRecordInputs(fn: (() => unknown) | null): void { this.recordInputsSetting = fn; }
+
+  /** Read at each start; absent or not usable ⇒ nothing is recorded. A run keeps what it started with. */
+  private recordInputsEnv(): Record<string, string> {
+    let v: { folder?: unknown; from?: unknown; to?: unknown } = {};
+    try { v = (this.recordInputsSetting?.() ?? {}) as typeof v; } catch { return {}; } // @silent-fallback-ok: an unreadable setting records nothing
+    const { folder, from, to } = v;
+    const hour = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 23;
+    if (typeof folder !== 'string' || !path.isAbsolute(folder) || !hour(from) || !hour(to)) return {};
+    const h = new Date(this.now()).getHours();
+    return (from < to ? h >= from && h < to : h >= from || h < to) ? { INSTAR_TEST_INPUTS: folder } : {};
+  }
+
   /** The live switch for docs/specs/local-verify-peer-works-through-restart.md (absent or not exactly `true` ⇒ off, today's behaviour). */
   setPeerWorksThroughRestart(fn: (() => unknown) | null): void { this.peerWorksThroughRestartSetting = fn; }
 
@@ -13560,7 +13575,7 @@ export class LocalVerifyService {
       ...(entry.kind !== 'main' && entry.stack ? { stackReviewBaseSha: entry.stack.observedMainSha, ...(entry.stack.train ? { train: entry.stack.train } : {}) } : {}),
       agentHome: this.cfg.agentHome, remoteUrl: this.cfg.remoteUrl, nodeVersion: this.cfg.nodeVersion,
       machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
-      protectedList: this.cfg.protectedList, extraHarnessGlobs: this.cfg.extraHarnessGlobs, baseEnv: this.cfg.baseEnv,
+      protectedList: this.cfg.protectedList, extraHarnessGlobs: this.cfg.extraHarnessGlobs, baseEnv: { ...this.cfg.baseEnv, ...this.recordInputsEnv() },
       // PR verifies: an isolation re-run needs this machine's last green main record.
       ...(entry.kind === 'main' ? {} : { isolation: this.childIsolation(entry) }),
       namedFlakeRetry: this.namedFlakeRetryInput(),
