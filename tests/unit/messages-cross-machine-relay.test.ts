@@ -136,6 +136,58 @@ describe('cross-machine relay (PR-B)', () => {
     expect(onB!.delivery.deliveryPending).toBe(false);
   });
 
+  describe('a letter that waited on the computer that led in between', () => {
+    let holder: string | null;
+    beforeEach(() => {
+      holder = null;
+      Object.assign((routerA as any).config, {
+        resolveSession: () => ({ kind: 'none', reason: 'topic-not-held-here', known: true }),
+        waker: { noteSent: () => {}, consider: (e: MessageEnvelope) => { e.delivery.waitsForPlace = true; return 'it waits'; } },
+        conversationOn: () => holder,
+      });
+    });
+    const waiting = async () => {
+      const res = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-worker', machine: 'local' }, 'handoff', 'medium', 'S', 'Body');
+      expect(res.phase).toBe('received');
+      return res.messageId;
+    };
+    const again = async (id: string) => routerA.redeliverSameAgentLocal((await storeA.get(id))!);
+
+    it('goes on to the computer that has the conversation again and is typed there once, under the same id', async () => {
+      const id = await waiting();
+      await again(id);
+      expect(typedB).toHaveLength(0);
+      holder = B;
+      await again(id);
+      await vi.waitFor(() => expect(typedB).toHaveLength(1), { timeout: 10_000 });
+      await vi.waitFor(async () => expect((await storeA.get(id))!.delivery.relayedTo?.machine).toBe(B), { timeout: 10_000 });
+      expect((await storeB.get(id))!.message.body).toBe('Body');
+      const copy = structuredClone((await storeB.get(id))!);
+      expect(await routerB.relayFromMachine(copy, A)).toEqual({ outcome: 'duplicate' });
+      expect(typedB).toHaveLength(1);
+      expect(failuresA).toEqual([]);
+    });
+
+    it.each([
+      ['waits on when nothing answered there', () => Promise.reject(new Error('connect ECONNREFUSED')), 'received', 'local', 0],
+      ['waits on when only an error page answered there', async () => new Response('starting', { status: 503 }), 'received', 'local', 0],
+      ['is not sent or typed again when it may have arrived, and its sender is told', async () => new Response('{}', { status: 200 }), 'failed', B, 1],
+    ])('%s', async (_name, answer, phase, machine, told) => {
+      const id = await waiting();
+      const queue = (routerA as any).relayQueue;
+      (routerA as any).relayQueue = new CrossMachineRelayQueue({ ...queue.deps, fetchImpl: answer as any });
+      (routerA as any).relayQueue.start();
+      holder = B;
+      await again(id);
+      await vi.waitFor(async () => expect((await storeA.get(id))!.delivery.phase).toBe(phase), { timeout: 10_000 });
+      const left = (await storeA.get(id))!;
+      expect(left.message.to.machine, String(left.delivery.failureReason)).toBe(machine);
+      expect(left.delivery.holderPending === true).toBe(phase === 'received');
+      expect(failuresA).toHaveLength(told);
+      expect(typedB).toHaveLength(0);
+    });
+  });
+
   it('a letter the last stop left on its way goes on at once after a start, before the read of all stored letters ends', async () => {
     const off = (routerA as any).relayQueue;
     (routerA as any).relayQueue = { enqueue: () => {} }; // the server ends before the letter leaves
