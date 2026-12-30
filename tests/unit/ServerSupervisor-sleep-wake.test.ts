@@ -87,6 +87,90 @@ describe('ServerSupervisor — agent hard-sleep', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it.each([1, 3])('cancels pending sleep before handing off %i messages beginning 5 ms after the request', async count => {
+    const { TelegramLifeline } = await import('../../src/lifeline/TelegramLifeline.js');
+    const { MessageQueue } = await import('../../src/lifeline/MessageQueue.js');
+    const queue = new MessageQueue(stateDir);
+    const notice = vi.fn(async () => {});
+    const delivered: string[] = [];
+    const stopped = vi.fn();
+    sup.on('serverSlept', stopped);
+    const lifeline = Object.assign(Object.create(TelegramLifeline.prototype), {
+      config: { chatId: '42' }, projectConfig: { stateDir }, supervisor: sup, queue,
+      secretRefusedLastAt: 0, shouldSendQueueAck: () => false, sendFixedNotice: notice,
+      forwardToServerClassified: async (_topic: number, text: string) => {
+        delivered.push(text);
+        return 'ok';
+      },
+    });
+    vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+    try {
+      Object.assign(sup, { isRunning: true, lastHealthy: Date.now() });
+      flag('sleep-requested.json', { requestedAt: new Date().toISOString() });
+      vi.advanceTimersByTime(5);
+      const expected = Array.from({ length: count }, (_, i) => 'message ' + i);
+      for (const [i, text] of expected.entries()) {
+        await lifeline.processUpdateAdmitted({ update_id: i + 1, message: {
+          message_id: i + 7, message_thread_id: 9, date: Math.floor(Date.now() / 1000),
+          from: { id: 8, first_name: 'Test' }, chat: { id: 42, type: 'supergroup' }, text,
+        } });
+      }
+      vi.advanceTimersByTime(2800);
+      (sup as any).checkSleepRequest();
+      expect(stopped).not.toHaveBeenCalled();
+      expect(sup.healthy).toBe(true);
+      expect(exists('sleep-requested.json')).toBe(false);
+      expect(exists('slept-marker.json')).toBe(false);
+      expect(exists('wake-requested.json')).toBe(false);
+      expect(delivered).toEqual(expected);
+      expect(queue.length).toBe(0);
+      expect(notice).toHaveBeenCalledTimes(count);
+      // A replacement supervisor must not inherit the cancelled request.
+      const next = new ServerSupervisor({ projectDir: dir, projectName: 'test-agent', port: 0, stateDir });
+      (next as any).checkSleepRequest();
+      expect(exists('slept-marker.json')).toBe(false);
+      // A later, independent idle decision can still sleep normally.
+      flag('sleep-requested.json', { requestedAt: new Date().toISOString() });
+      (next as any).checkSleepRequest();
+      expect(exists('slept-marker.json')).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('wakes once for an admitted message and acknowledges its replay once', async () => {
+    const { TelegramLifeline } = await import('../../src/lifeline/TelegramLifeline.js');
+    const { MessageQueue } = await import('../../src/lifeline/MessageQueue.js');
+    const spawn = vi.spyOn(sup as any, 'spawnServer').mockReturnValue(true);
+    const queue = new MessageQueue(stateDir);
+    const forward = vi.fn(async () => 'ok');
+    const notice = vi.fn(async () => {});
+    // Use the real intake, durable queue and replay. No network, bot or real server.
+    const lifeline = Object.assign(Object.create(TelegramLifeline.prototype), {
+      config: { chatId: '42' }, projectConfig: { stateDir }, supervisor: sup, queue,
+      secretRefusedLastAt: 0, shouldSendQueueAck: () => false,
+      forwardToServerClassified: forward, sendFixedNotice: notice,
+    });
+    flag('sleep-requested.json');
+    (sup as any).checkSleepRequest();
+    expect(exists('slept-marker.json')).toBe(true);
+    await lifeline.processUpdateAdmitted({ update_id: 5, message: {
+      message_id: 7, message_thread_id: 9, date: Math.floor(Date.now() / 1000),
+      from: { id: 8, first_name: 'Test' }, chat: { id: 42, type: 'supergroup' }, text: 'Wake test',
+    } });
+    expect(exists('wake-requested.json')).toBe(true);
+    expect(queue.length).toBe(1);
+    (sup as any).checkWakeRequest();
+    (sup as any).checkWakeRequest();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(exists('slept-marker.json')).toBe(false);
+    await lifeline.replayQueue();
+    await lifeline.replayQueue();
+    expect(forward).toHaveBeenCalledTimes(1);
+    expect(forward.mock.calls[0].slice(0, 2)).toEqual([9, 'Wake test']);
+    expect(queue.length).toBe(0);
+    expect(notice).toHaveBeenCalledTimes(1);
+    expect(notice).toHaveBeenCalledWith(9, expect.stringContaining('received your queued message'));
+  });
+
   it('consumes a simultaneous message and timer in a single wake', () => {
     vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
     try {
