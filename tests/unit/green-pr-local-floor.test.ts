@@ -364,6 +364,55 @@ describe('a new leader asks for a test by itself (28 Dec 2026: the Mini led and 
     expect(await asked('main-suspect', () => unknown, { failingChecks: [{ name: 'unit', completedAt: 1 }] })).toEqual(withHead);
   });
 
+  it('a head that failed under the leader before is not asked for again (30 Dec 2026: #5709 and #5711 ran twice)', async () => {
+    const on = async (answer: ((head: string) => Promise<boolean | null>) | undefined, prs = [pr()], health: 'healthy' | 'main-suspect' = 'main-suspect') => {
+      const h = harness(prs);
+      const reads: string[] = [];
+      if (answer) h.deps.verifyFailedBefore = async (head) => { reads.push(head); return answer(head); };
+      const w = new GreenPrAutoMerger(h.deps, cfg);
+      const over = { health };
+      const k = hook(over);
+      k.lv.mainState = () => ({ ...unknown, state: over.health });
+      w.attachLocalVerify(k.lv);
+      await w.tick();
+      h.clock.t += VERIFY_HEAD_STABLE_MS;
+      await w.tick();
+      return { h, w, k, reads, over };
+    };
+    // Success, an error, no answer: the wiring says false or null, and the test is asked for as before.
+    for (const answer of [undefined, async () => false, async () => null, async () => { throw new Error('HTTP 502'); }]) {
+      expect((await on(answer)).k.requested).toEqual([100]);
+    }
+    const x = await on(async (head) => head === 'sha100');
+    await x.w.tick();
+    expect(x.k.requested).toEqual([]);
+    expect(x.reads).toEqual(['sha100']); // one read for three rounds
+    expect(x.h.audits.filter((a) => a.event === 'verify-not-requested')).toEqual([
+      expect.objectContaining({ reason: 'failed-under-the-leader-before', pr: 100, head: 'sha100' }),
+    ]);
+    // The leader's own check of main comes back green: that alone is no reason to test the old red again.
+    x.over.health = 'healthy';
+    await x.w.tick();
+    expect(x.k.requested).toEqual([]);
+    // A new lead reads again.
+    x.over.health = 'main-suspect'; x.h.deps.leaseEpoch = () => 2; x.h.state.lastActingEpoch = 2;
+    await x.w.tick();
+    expect(x.reads).toEqual(['sha100', 'sha100']);
+    // A machine with its own green main reads nothing.
+    const own = await on(async () => true, [pr()], 'healthy');
+    expect([own.reads, own.k.requested]).toEqual([[], [100]]);
+    // Failed heads give their places away in the same round, and a new head of the same change is asked for.
+    const many = [1, 2, 3, 4, 5].map((n) => pr({ number: n, headRefOid: `h${n}` }));
+    const y = await on(async (head) => ['h1', 'h2', 'h3'].includes(head), many);
+    expect(y.k.requested).toEqual([4, 5]);
+    many[0] = pr({ number: 1, headRefOid: 'h1-new' });
+    await y.w.tick();
+    y.h.clock.t += VERIFY_HEAD_STABLE_MS;
+    await y.w.tick();
+    expect(y.k.requested).toContain(1);
+    expect(y.k.requested).not.toContain(2);
+  });
+
   /** A machine that has just started: the clock runs, and nobody calls tick() by hand. */
   async function started(over: Partial<PrSummary>, run: (x: { h: H; w: GreenPrAutoMerger; k: ReturnType<typeof hook>; prs: PrSummary[]; ticks: () => number }) => Promise<void>, prep?: (h: H) => void) {
     vi.useFakeTimers({ now: Date.UTC(2026, 11, 28, 14, 54, 35) });

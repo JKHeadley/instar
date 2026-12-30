@@ -382,6 +382,11 @@ export interface GreenPrAutoMergerDeps {
    * precheck uses). Optional: absent or throwing ⇒ no verify is requested.
    */
   rulesetReviewPolicy?(): Promise<RulesetReviewPolicy>;
+  /**
+   * Did the newest finished Local Verify answer on GitHub for this head report a failed test run? Null: it could
+   * not be read. Absent, null or throwing ⇒ the test is requested as before.
+   */
+  verifyFailedBefore?(headSha: string): Promise<boolean | null>;
   runner: MergeRunner;
   latches: Pick<GuardLatchStore, 'isMergeAllowed'>;
   /**
@@ -621,6 +626,8 @@ export class GreenPrAutoMerger extends EventEmitter {
   private startRound = false;
   /** How long the youngest-waiting head of the last round still has to stay unchanged; null = none waits. */
   private headWaitMs: number | null = null;
+  /** What GitHub said about each head this leader wanted to ask for (verifyFailedBefore); a new lead starts empty. */
+  private failedBefore: { epoch: number; heads: Map<string, boolean> } = { epoch: -1, heads: new Map() };
   private inFlight = false;
   /**
    * Resolves once the tick that owns the attempt in flight has SAVED its state (a merge
@@ -1416,6 +1423,9 @@ export class GreenPrAutoMerger extends EventEmitter {
     let policy: RulesetReviewPolicy | null = null;
     try { policy = this.deps.rulesetReviewPolicy ? await this.deps.rulesetReviewPolicy() : null; } catch { /* @silent-fallback-ok: local-verify fail-safe — an unreadable review policy requests nothing */ policy = null; }
     if (!policy) return;
+    const epoch = safeNum(() => this.deps.leaseEpoch(), 0);
+    if (this.failedBefore.epoch !== epoch) this.failedBefore = { epoch, heads: new Map() };
+    const failedBefore = this.failedBefore.heads;
     const needsReview = reviewRequired({ policy });
     const readySince = state.reviewReadySince ?? {};
     const nextReady: Record<number, number> = {};
@@ -1432,19 +1442,26 @@ export class GreenPrAutoMerger extends EventEmitter {
       }
       return nextReady[pr.number];
     };
-    const ready = prs
+    let ready = prs
       .filter((pr) => nextReady[pr.number] !== undefined)
       .filter((pr) => classifyCandidate(pr, this.cfg.agentNamespace, { floor: 'local', hasRecord: false, expectedGhLogin: this.cfg.expectedGhLogin }).skip === 'no-verify-record')
       .filter((pr) => !this.recordFor(pr))
-      // Red under the leader before: this machine has no record of it, and must not test it again.
-      .filter((pr) => !(unknownMain && pr.failingChecks?.some((c) => c.name === LOCAL_VERIFY_CHECK)))
+      // Red under the leader before: this machine has no record of it, and must not test it again. Its own status
+      // loop may already have written "awaiting-verify" over the red, so GitHub's list is asked too (anyFailedBefore below).
+      .filter((pr) => !(unknownMain && pr.failingChecks?.some((c) => c.name === LOCAL_VERIFY_CHECK)) && !failedBefore.get(pr.headRefOid))
       .filter((pr) => {
         const wait = next[pr.number].firstSeenAt + VERIFY_HEAD_STABLE_MS - nowMs;
         if (wait > 0) this.headWaitMs = Math.min(wait, this.headWaitMs ?? wait);
         return wait <= 0;
       })
       .sort((a, b) => (readyAt(a) - readyAt(b)) || (a.number - b.number));
-    const { picks, cycle, startedCycle } = nextVerifySlots(ready, state.verifyCycle);
+    let slots = nextVerifySlots(ready, state.verifyCycle);
+    // One read per head and lead, only for a head about to be asked for. A failed one gives its place to the next.
+    while (unknownMain && await this.anyFailedBefore(slots.picks, failedBefore)) {
+      ready = ready.filter((pr) => !failedBefore.get(pr.headRefOid));
+      slots = nextVerifySlots(ready, state.verifyCycle);
+    }
+    const { picks, cycle, startedCycle } = slots;
     // Every chosen slot is consumed before its request: a refusal, a queue-full answer or a
     // throw never puts it back, so the cycle always ends after at most ceil(size / budget) passes.
     state.verifyCycle = cycle;
@@ -1468,6 +1485,21 @@ export class GreenPrAutoMerger extends EventEmitter {
         cycleStarted: startedCycle, budget: AUTO_VERIFY_REQUESTS_PER_PASS,
       });
     }
+  }
+
+  /** Reads what is not known yet of these heads into `known`; true when one of them failed under the leader before. */
+  private async anyFailedBefore(picks: PrSummary[], known: Map<string, boolean>): Promise<boolean> {
+    let any = false;
+    for (const pr of picks) {
+      if (known.has(pr.headRefOid)) continue;
+      let failed: boolean | null = null;
+      try { failed = await this.deps.verifyFailedBefore?.(pr.headRefOid) ?? null; } catch { /* @silent-fallback-ok: an unreadable answer asks for the test, as before */ failed = null; }
+      known.set(pr.headRefOid, failed === true);
+      if (!failed) continue;
+      any = true;
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'verify-not-requested', reason: 'failed-under-the-leader-before', pr: pr.number, head: pr.headRefOid });
+    }
+    return any;
   }
 
   private admittedOnUnhealthyMain(target: PrSummary): boolean {
