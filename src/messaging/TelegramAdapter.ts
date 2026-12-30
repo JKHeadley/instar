@@ -4613,10 +4613,9 @@ export class TelegramAdapter implements MessagingAdapter {
         });
 
         if (shouldAlert && (!this.onIsSessionAlive || this.onIsSessionAlive(pending.sessionName))) {
-          const status = alive ? 'running but not responding' : 'no longer running';
           withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(
             pending.topicId,
-            `\u26a0\ufe0f No response after ${minutesAgo} minutes. "${pending.sessionName}" is ${status}.\n\nYour message: "${pending.messageText}..."`,
+            "I haven't answered your last message yet.",
           )).catch(err => {
             console.error(`[telegram] Stall alert failed: ${err}`);
           });

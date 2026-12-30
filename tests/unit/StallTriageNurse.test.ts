@@ -11,18 +11,19 @@ import type {
   TriageContext,
   TriageDiagnosis,
 } from '../../src/monitoring/StallTriageNurse.types.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { DP_STALL_TRIAGE_DIAGNOSIS } from '../../src/data/provenanceCoverage.js';
 
 // ─── Test Helpers ──────────────────────────────────────────
 
-function createMockDeps(): TriageDeps {
+function createMockDeps(): TriageDeps & { sendToTopic: ReturnType<typeof vi.fn> } {
   return {
     captureSessionOutput: vi.fn().mockReturnValue('some output'),
     isSessionAlive: vi.fn().mockReturnValue(true),
     sendKey: vi.fn().mockReturnValue(true),
     sendInput: vi.fn().mockReturnValue(true),
     getTopicHistory: vi.fn().mockReturnValue([]),
-    sendToTopic: vi.fn().mockResolvedValue({}),
+    sendToTopic: vi.fn().mockResolvedValue({}), // not a dependency any more: proves that nothing is sent
     respawnSession: vi.fn().mockResolvedValue(undefined),
     clearStallForTopic: vi.fn(),
   };
@@ -69,7 +70,7 @@ const TEST_CONFIG: Partial<StallTriageConfig> = {
 // ─── Tests ─────────────────────────────────────────────────
 
 describe('StallTriageNurse', () => {
-  let deps: TriageDeps;
+  let deps: ReturnType<typeof createMockDeps>;
   let mockIntelligence: ReturnType<typeof createMockIntelligence>;
   let mockState: ReturnType<typeof createMockState>;
 
@@ -457,7 +458,7 @@ describe('StallTriageNurse', () => {
     let nurse: StallTriageNurse;
 
     beforeEach(() => {
-      // Use status_update diagnosis so initial action is just sendToTopic
+      // A status_update diagnosis: the initial action touches nothing
       mockIntelligence = createMockIntelligence(VALID_DIAGNOSIS_JSON);
       nurse = new StallTriageNurse(deps, {
         config: TEST_CONFIG,
@@ -465,16 +466,21 @@ describe('StallTriageNurse', () => {
       });
     });
 
-    it('status_update calls sendToTopic', async () => {
-      // status_update diagnosis -> verifyAction returns true
-      const result = await nurse.triage(1, 'sess', 'hello', Date.now());
+    // The helper's own dependencies have no way to reach a person; the stand-in is handed over all the same.
+    it.each(['status_update', 'nudge', 'interrupt', 'unstick', 'restart'])('%s says nothing to the person', async (action) => {
+      nurse = new StallTriageNurse(deps, {
+        config: TEST_CONFIG,
+        intelligence: createMockIntelligence(JSON.stringify({
+          summary: 'lamp', action, confidence: 'high', userMessage: 'Session "lamp-7" is stuck. Sending Ctrl+C to recover...',
+        })) as any,
+      });
+      (deps.captureSessionOutput as ReturnType<typeof vi.fn>).mockReturnValueOnce('some output').mockReturnValue('some output\nRead(lamp.txt)');
 
-      expect(deps.sendToTopic).toHaveBeenCalledWith(
-        1,
-        expect.stringContaining('busy building'),
-        expect.objectContaining({ model: expect.objectContaining({ status: 'unknown', reason: 'author-provider-model-unavailable' }) }),
-      );
-      expect(result.actionsTaken).toContain('status_update');
+      const result = await nurse.triage(1, 'lamp-7', 'is the lamp on?', Date.now());
+
+      expect(result.actionsTaken).toEqual([action]);
+      expect(result.resolved).toBe(true);
+      expect(deps.sendToTopic).not.toHaveBeenCalled();
     });
 
     it('status_update does not call sendKey or sendInput', async () => {
@@ -503,24 +509,6 @@ describe('StallTriageNurse', () => {
       expect(deps.sendInput).toHaveBeenCalledWith('sess', '');
     });
 
-    it('nudge also notifies user via sendToTopic', async () => {
-      mockIntelligence = createMockIntelligence(NUDGE_DIAGNOSIS_JSON);
-      nurse = new StallTriageNurse(deps, {
-        config: TEST_CONFIG,
-        intelligence: mockIntelligence as any,
-      });
-
-      let callCount = 0;
-      (deps.captureSessionOutput as ReturnType<typeof vi.fn>).mockImplementation(() => {
-        callCount++;
-        return callCount > 1 ? 'new output' : 'some output';
-      });
-
-      await nurse.triage(2, 'sess', 'hello', Date.now());
-
-      expect(deps.sendToTopic).toHaveBeenCalledWith(2, expect.any(String));
-    });
-
     it('interrupt calls sendKey with Escape', async () => {
       mockIntelligence = createMockIntelligence(JSON.stringify({
         summary: 'stuck', action: 'interrupt', confidence: 'high', userMessage: 'Interrupting...',
@@ -541,26 +529,6 @@ describe('StallTriageNurse', () => {
       expect(deps.sendKey).toHaveBeenCalledWith('sess', 'Escape');
     });
 
-    it('interrupt also notifies user', async () => {
-      mockIntelligence = createMockIntelligence(JSON.stringify({
-        summary: 'stuck', action: 'interrupt', confidence: 'high', userMessage: 'Interrupting...',
-      }));
-      nurse = new StallTriageNurse(deps, {
-        config: TEST_CONFIG,
-        intelligence: mockIntelligence as any,
-      });
-
-      let callCount = 0;
-      (deps.captureSessionOutput as ReturnType<typeof vi.fn>).mockImplementation(() => {
-        callCount++;
-        return callCount > 1 ? 'new output' : 'some output';
-      });
-
-      await nurse.triage(3, 'sess', 'hello', Date.now());
-
-      expect(deps.sendToTopic).toHaveBeenCalledWith(3, expect.stringContaining('Interrupting'), expect.objectContaining({ model: expect.objectContaining({ status: 'unknown' }) }));
-    });
-
     it('unstick calls sendKey with C-c', async () => {
       mockIntelligence = createMockIntelligence(JSON.stringify({
         summary: 'hung', action: 'unstick', confidence: 'high', userMessage: 'Unsticking...',
@@ -579,26 +547,6 @@ describe('StallTriageNurse', () => {
       await nurse.triage(4, 'sess', 'hello', Date.now());
 
       expect(deps.sendKey).toHaveBeenCalledWith('sess', 'C-c');
-    });
-
-    it('unstick also notifies user', async () => {
-      mockIntelligence = createMockIntelligence(JSON.stringify({
-        summary: 'hung', action: 'unstick', confidence: 'high', userMessage: 'Unsticking...',
-      }));
-      nurse = new StallTriageNurse(deps, {
-        config: TEST_CONFIG,
-        intelligence: mockIntelligence as any,
-      });
-
-      let callCount = 0;
-      (deps.captureSessionOutput as ReturnType<typeof vi.fn>).mockImplementation(() => {
-        callCount++;
-        return callCount > 1 ? 'new output' : 'some output';
-      });
-
-      await nurse.triage(4, 'sess', 'hello', Date.now());
-
-      expect(deps.sendToTopic).toHaveBeenCalledWith(4, expect.stringContaining('Unsticking'), expect.objectContaining({ model: expect.objectContaining({ status: 'unknown' }) }));
     });
 
     it('restarts silently before reporting any failure', async () => {
@@ -1012,7 +960,7 @@ describe('StallTriageNurse', () => {
 
       expect(result.resolved).toBe(false);
       expect(result.fallbackReason).toBe('max_escalations_reached');
-      expect(deps.sendToTopic).not.toHaveBeenCalledWith(1, expect.stringContaining("couldn't restore"));
+      expect(deps.sendToTopic).not.toHaveBeenCalled();
     });
 
     it('emits escalation events', async () => {
@@ -1074,24 +1022,8 @@ describe('StallTriageNurse', () => {
       expect(result.diagnosis).not.toBeNull();
     });
 
-    it('handles sendToTopic throwing without crashing triage', async () => {
-      (deps.sendToTopic as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('Telegram down'));
-
-      const nurse = new StallTriageNurse(deps, {
-        config: TEST_CONFIG,
-        intelligence: mockIntelligence as any,
-      });
-
-      // executeAction catches sendToTopic errors internally (.catch)
-      // So triage should still complete
-      const result = await nurse.triage(1, 'sess', 'hello', Date.now());
-
-      expect(result).toBeDefined();
-      // status_update verifyAction still returns true
-      expect(result.resolved).toBe(true);
-    });
-
     it('handles respawnSession throwing and reports error', async () => {
+      DegradationReporter.resetForTesting();
       (deps.isSessionAlive as ReturnType<typeof vi.fn>).mockReturnValue(false);
       (deps.respawnSession as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('spawn failed'));
 
@@ -1105,6 +1037,9 @@ describe('StallTriageNurse', () => {
       // Dead session -> short-circuit restart -> respawn throws -> caught in try/catch
       expect(result.resolved).toBe(false);
       expect(result.fallbackReason).toContain('spawn failed');
+      const filed = DegradationReporter.getInstance().getEvents().filter(e => e.feature === 'StallTriageNurse.recovery');
+      expect(filed).toEqual([expect.objectContaining({ internalOnly: true, reason: 'The recovery itself stopped with an error' })]);
+      expect(JSON.stringify(filed)).not.toContain('spawn failed');
     });
   });
 

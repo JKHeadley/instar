@@ -14,6 +14,8 @@ import { StallTriageNurse } from '../../src/monitoring/StallTriageNurse.js';
 import type { TriageDeps } from '../../src/monitoring/StallTriageNurse.types.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
+import { PresenceProxy } from '../../src/monitoring/PresenceProxy.js';
 import { createTempProject } from '../helpers/setup.js';
 import type { TempProject } from '../helpers/setup.js';
 
@@ -73,7 +75,7 @@ function createTestEnvironment(opts?: {
   };
 
   // Build TriageDeps using the same pattern as server.ts
-  const deps: TriageDeps = {
+  const deps: TriageDeps & { sendToTopic: ReturnType<typeof vi.fn> } = {
     captureSessionOutput: vi.fn((name: string, _lines: number) => {
       const session = sessions.get(name);
       if (!session) return null;
@@ -168,6 +170,7 @@ describe('Stall Recovery E2E', () => {
 
   beforeEach(() => {
     project = createTempProject();
+    DegradationReporter.resetForTesting();
   });
 
   afterEach(() => {
@@ -227,7 +230,7 @@ describe('Stall Recovery E2E', () => {
   // ─── Scenario 2: Alive Session, Diagnosed Working ─────
 
   describe('alive session diagnosed as working', () => {
-    it('sends status update to user without intervening', async () => {
+    it('leaves a working session alone and says nothing', async () => {
       const env = createTestEnvironment({
         sessions: [{
           name: 'busy-session',
@@ -254,10 +257,7 @@ describe('Stall Recovery E2E', () => {
       expect(result.resolved).toBe(true);
       expect(result.actionsTaken).toEqual(['status_update']);
 
-      // User got an informative message
-      const userMessages = env.getMessagesForTopic(2);
-      expect(userMessages.length).toBeGreaterThanOrEqual(1);
-      expect(userMessages[0].text).toContain('busy building');
+      expect(env.getMessagesForTopic(2)).toEqual([]);
 
       // No intervention happened
       expect(env.deps.sendKey).not.toHaveBeenCalled();
@@ -269,7 +269,7 @@ describe('Stall Recovery E2E', () => {
   // ─── Scenario 3: Nudge Recovers ──────────────────────
 
   describe('nudge recovers stalled session', () => {
-    it('nudges session, session recovers, user notified', async () => {
+    it('nudges session, session recovers, nobody is told', async () => {
       const env = createTestEnvironment({
         sessions: [{
           name: 'idle-session',
@@ -308,6 +308,7 @@ describe('Stall Recovery E2E', () => {
       expect(result.actionsTaken).toEqual(['nudge']);
       expect(env.deps.sendInput).toHaveBeenCalledWith('idle-session', '');
       expect(env.deps.clearStallForTopic).toHaveBeenCalledWith(3);
+      expect(env.getMessagesForTopic(3)).toEqual([]);
     });
   });
 
@@ -351,16 +352,14 @@ describe('Stall Recovery E2E', () => {
       expect(result.resolved).toBe(true);
       expect(result.actionsTaken).toEqual(['nudge', 'interrupt', 'unstick']);
 
-      // User received escalation messages
-      const userMessages = env.getMessagesForTopic(4);
-      expect(userMessages.length).toBeGreaterThanOrEqual(3); // nudge + interrupt + unstick messages
+      expect(env.getMessagesForTopic(4)).toEqual([]);
     });
   });
 
   // ─── Scenario 5: All Escalations Fail ─────────────────
 
   describe('all escalations exhausted', () => {
-    it('force-restarts after exhausting escalations, notifies user on failure', async () => {
+    it('force-restarts after exhausting escalations; the failure is filed, not sent, and the person still counts as waiting', async () => {
       const env = createTestEnvironment({
         sessions: [{
           name: 'hopeless-session',
@@ -385,6 +384,20 @@ describe('Stall Recovery E2E', () => {
       // All verifications fail (output never changes)
       (env.deps.captureSessionOutput as ReturnType<typeof vi.fn>).mockReturnValue('Completely frozen');
 
+      // The person's message, as the standby program sees it; the helper's messages reach it like any logged line.
+      const line = (text: string, fromUser: boolean) => ({ messageId: 1, channelId: '5', text, fromUser, timestamp: new Date().toISOString(), sessionName: 'hopeless-session' });
+      const standby = new PresenceProxy({
+        stateDir: project.stateDir, intelligence: env.intelligence, agentName: 'TestAgent',
+        captureSessionOutput: () => 'Completely frozen', getSessionForTopic: () => 'hopeless-session', isSessionAlive: () => true,
+        sendMessage: async () => {}, getAuthorizedUserIds: () => [], getProcessTree: () => [],
+      });
+      standby.start();
+      standby.onMessageLogged(line('is the lamp on?', true));
+      (env.deps.sendToTopic as ReturnType<typeof vi.fn>).mockImplementation(async (topicId: number, text: string) => {
+        env.telegram.sentMessages.push({ topicId, text });
+        standby.onMessageLogged(line(text, false));
+      });
+
       // After force-restart, session is still dead
       (env.deps.isSessionAlive as ReturnType<typeof vi.fn>)
         .mockReturnValueOnce(true)    // gatherContext: alive
@@ -398,9 +411,15 @@ describe('Stall Recovery E2E', () => {
       expect(result.actionsTaken).toContain('nudge');
       expect(result.actionsTaken).toContain('restart');
 
-      // Earlier intervention updates can exist, but triage must not issue
-      // the final recovery-failure notice owned by SessionMonitor.
-      expect(env.getMessagesForTopic(5).some(m => m.text.includes("wasn't able to recover"))).toBe(false);
+      const filed = DegradationReporter.getInstance().getEvents().filter(e => e.feature === 'StallTriageNurse.recovery');
+      expect(filed).toEqual([expect.objectContaining({
+        internalOnly: true, reason: 'Every recovery step failed', impact: 'Topic 5 is unanswered after: nudge, interrupt, unstick, restart',
+      })]);
+
+      // Any line logged for the agent would end the standby lines of the person who waits.
+      expect(env.getMessagesForTopic(5)).toEqual([]);
+      expect(standby.getState(5)?.cancelled).toBe(false);
+      standby.stop();
     });
   });
 
