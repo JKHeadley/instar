@@ -9406,9 +9406,9 @@ export class AgentServer {
     const placementRuntime=()=>options.conversationGraphReplicationRuntime??options.conversationGraphDefault?.runtime??null;
     const ownerPlaced=ownerPlacedInTree({placements:()=>options.chiefOfStaffLoop?.placements??null,runtime:placementRuntime,telegramChatId:graphTelegramChatId,mayPresent:graphMayPresent});
     const openRegistryProjects=()=>new Set(graphRegistryProjects().filter(row=>row.status==='active'||row.status==='paused').flatMap(row=>{const id=registryTopicId(row.telegramTopicId);return id===null?[]:[`telegram:${id}`];}));
-    const chatPlaces=options.chiefOfStaffLoop?new ChatMovePlaces({telegramChatId:graphTelegramChatId,chats:()=>listedChats?.()??null,tree:()=>{
+    const chatPlaces=options.chiefOfStaffLoop?new ChatMovePlaces({telegramChatId:graphTelegramChatId,rests:()=>options.conversationGraphDefault?.resting===true,holdsRecord:()=>options.conversationGraphDefault?.holdsRecord!==false,chats:()=>listedChats?.()??null,tree:()=>{
       const now=options.chiefOfStaffLoop!.placementsNow?.()??null,root=graphChiefOfStaffTopicId();if(!now||now==='off')return now;
-      return{parents:now.parents,projects:new Set([...now.confirmedProjects,...(options.initiativeTracker?openRegistryProjects():[])]),root:root===null?null:`telegram:${root}`};
+      return{groups:now.groups,parents:now.parents,projects:new Set([...now.confirmedProjects,...(options.initiativeTracker?openRegistryProjects():[])]),root:root===null?null:`telegram:${root}`};
     }}):undefined;
     options.chiefOfStaffLoop?.placements?.connect({
       mayShow:chat=>!chat.startsWith('app:')||graphMayPresent({kind:'conversation',platform:'app',conversationKey:chat.slice(4)}),

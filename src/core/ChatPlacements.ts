@@ -13,9 +13,9 @@
  */
 import crypto from 'node:crypto';
 import {
-  buildTreePut, buildTreeTombstone, foldBindingState, isValidConversationKey, treeNoPersonFound, treePlacementFields, treeWinners,
+  buildChatGroupPut, buildTreePut, buildTreeTombstone, chatGroupMembers, foldBindingState, foldChatGroups, inProject, isValidConversationKey, treeNoPersonFound, treePlacementFields, treeWinners,
   TREE_IMPORT_BASES, TREE_IMPORT_BATCH_RE, TREE_IMPORT_KINDS, TREE_MEMORY_MAX,
-  type TreeImportBasis, type TreeImportKind, type TreeNoPersonFound, type TreeWinner, type UnionEntry,
+  type ChatGroup, type ChatGroupInput, type ChatTree, type TreeImportBasis, type TreeImportKind, type TreeNoPersonFound, type TreeWinner, type UnionEntry,
 } from './ChiefOfStaffStore.js';
 
 /** Rows in one request. The journal takes a burst of 100 records a second, so a batch never outruns it. */
@@ -30,6 +30,10 @@ export type PlacementBlock =
   | 'chief-of-staff-off' | 'not-this-machine' | 'history-unreadable' | 'projects-unreadable' | 'owner-changes-unreadable' | 'visibility-unreadable' | 'machines-unreadable';
 /** `olderMachines` names the machines that answer now and do not know placements yet: they show the chat there, and read the record in full after their update. */
 export type PlacementResult = { ok: true; rows: PlacementOutcome[]; olderMachines?: string[] } | { ok: false; reason: PlacementBlock };
+
+export type GroupSkip = 'not-visible' | 'is-root' | 'is-project' | 'in-a-project' | 'owner-decided' | 'owner-change-waiting' | 'in-another-group';
+export type GroupResult = { ok: true; id: string } | { ok: false; reason: PlacementBlock | 'no-such-group' | 'not-written' }
+  | { ok: false; reason: 'chats-refused'; chats: Array<{ chat: string; reason: GroupSkip }> };
 
 /** A strict read of the request: null when any row is malformed, so a batch is never placed in part by mistake. */
 export function parsePlacementRows(raw: unknown, now = Date.now()): PlacementRow[] | null {
@@ -56,6 +60,8 @@ export interface PlacementPlanInput {
   root: string | null;
   /** Chats an owner change names that is saved but not yet carried out, or that the shared graph holds. */
   ownerChoices: ReadonlySet<string>;
+  /** One made of a place takes chats under that place; one that lists its chats takes none. */
+  groups: readonly ChatGroup[];
   mayShow(chat: string): boolean;
 }
 
@@ -79,7 +85,7 @@ function refusal(row: PlacementRow, input: PlacementPlanInput, parents: Readonly
   if (held && treePlacementFields(held.data).undoneParents?.includes(row.parent)) return 'taken-back-before';
   if (row.parent === null) return row.kind === 'project' ? 'parent-needed' : null;
   const seen = new Set<string>();
-  let inProject = false;
+  let inProject = false, inPlace = false;
   for (let at: string | null = row.parent; at !== null; at = parents.get(at) ?? null) {
     if (!input.mayShow(at)) return 'not-visible';
     if (at === row.chat || seen.has(at)) return 'loop';
@@ -88,9 +94,10 @@ function refusal(row: PlacementRow, input: PlacementPlanInput, parents: Readonly
       if (!project) return null;
       inProject = true;
     }
+    inPlace ||= !project && input.groups.some((group) => group.place === at);
     seen.add(at);
   }
-  return inProject ? null : 'parent-not-in-a-project';
+  return inProject || inPlace ? null : 'parent-not-in-a-project';
 }
 
 /** Which rows to place now. A row may stand under one placed by an earlier or later row of the same batch. */
@@ -166,7 +173,7 @@ export class ChatPlacements {
     if (!registry || !projectParents) return { ok: false, reason: 'projects-unreadable' };
     const projects = new Set(registry);
     for (const [key, b] of foldBindingState(union)) if (b.binding && b.confirmed && !b.closed) projects.add(key);
-    return { olderMachines, history: treeWinners(union), projects, projectParents, root: this.d.root(), ownerChoices, mayShow: (chat) => this.server!.mayShow(chat) };
+    return { olderMachines, groups: foldChatGroups(union), history: treeWinners(union), projects, projectParents, root: this.d.root(), ownerChoices, mayShow: (chat) => this.server!.mayShow(chat) };
   }
 
   /** Which chats an answer may name; null when that cannot be read. A chat whose own check fails is not named. */
@@ -199,7 +206,8 @@ export class ChatPlacements {
       let plan: ReturnType<typeof planPlacements>;
       try { plan = planPlacements(rows, input); } catch { return { ok: false, reason: 'visibility-unreadable' }; } // @silent-fallback-ok: the batch is refused with its reason
       const done = new Map<string, PlacementOutcome>();
-      const parents = new Set(input.projects);
+      // The chat of an ended project can have no place of its own.
+      const parents = new Set([...input.projects, ...input.groups.flatMap((group) => group.place ?? [])]);
       for (const [chat, w] of input.history) if (w.data.op !== 'delete') parents.add(chat);
       for (const row of plan.place) {
         // A row whose parent was not written stays out too, so no chat hangs under one that has no place.
@@ -274,6 +282,53 @@ export class ChatPlacements {
       const moved = tree.find(({ fields }) => fields.ownerIntent === withdraws)?.chat;
       if (!isValidConversationKey(moved) || tree.some(({ fields }) => fields.withdraws === withdraws)) return true;
       return this.write(moved as string, buildTreeTombstone(moved as string, new Date(this.d.now()).toISOString(), { withdraws })) && await this.saved();
+    });
+  }
+
+  /**
+   * A new group. All its chats are taken or none, each refused one named with its reason. The same group sent again keeps
+   * its id. A place may be a project's chat: the group then waits, and shows once that project has ended.
+   */
+  makeGroup(group: ChatGroupInput): Promise<GroupResult> {
+    return this.serial(async (): Promise<GroupResult> => {
+      const input = await this.read();
+      if ('ok' in input) return input;
+      const parents = new Map<string, string | null>();
+      for (const [key, w] of input.history) if (w.data.op !== 'delete') parents.set(key, typeof w.data.parentConversationKey === 'string' ? w.data.parentConversationKey : null);
+      const tree: ChatTree = { parents, projects: input.projects, root: input.root }, list = 'chats' in group;
+      const same = input.groups.find((g) => g.title === group.title && (list ? g.chats?.length === group.chats.length && group.chats.every((c) => g.chats!.includes(c)) : g.place === group.place));
+      if (same) return { ok: true, id: same.id };
+      const taken = new Set(input.groups.flatMap((g) => [...chatGroupMembers(g, tree), ...(g.place === null ? [] : [g.place])]));
+      const why = (chat: string): GroupSkip | null => !input.mayShow(chat) ? 'not-visible' : chat === input.root ? 'is-root'
+        : taken.has(chat) ? 'in-another-group' : !list ? null : input.projects.has(chat) ? 'is-project' : inProject(chat, tree) ? 'in-a-project'
+        : input.history.get(chat)?.decided ? 'owner-decided' : input.ownerChoices.has(chat) ? 'owner-change-waiting' : null;
+      let chats: Array<{ chat: string; reason: GroupSkip }>;
+      try { chats = (list ? group.chats : [group.place]).flatMap((chat) => { const reason = why(chat); return reason ? [{ chat, reason }] : []; }); }
+      catch { return { ok: false, reason: 'visibility-unreadable' }; } // @silent-fallback-ok: the group is refused with its reason
+      if (chats.length) return { ok: false, reason: 'chats-refused', chats };
+      const id = crypto.randomUUID();
+      return this.write(`chat-group:${id}`, buildChatGroupPut(id, group)) && await this.saved() ? { ok: true, id } : { ok: false, reason: 'not-written' };
+    });
+  }
+
+  /** Take a group back. Its chats stay where they are. */
+  removeGroup(id: string): Promise<GroupResult> {
+    return this.serial(async (): Promise<GroupResult> => {
+      if (!this.d.enabled()) return { ok: false, reason: 'chief-of-staff-off' };
+      if (!this.d.holdsLease()) return { ok: false, reason: 'not-this-machine' };
+      const groups = this.groups();
+      if (!groups) return { ok: false, reason: 'history-unreadable' };
+      if (!groups.some((g) => g.id === id)) return { ok: false, reason: 'no-such-group' };
+      return this.write(`chat-group:${id}`, buildChatGroupPut(id, null)) && await this.saved() ? { ok: true, id } : { ok: false, reason: 'not-written' };
+    });
+  }
+
+  /** The groups that stand; null when the history could not be read. A chat that may not be shown is not named, nor is a group whose place it is or that has fewer than two others. */
+  groups(): ChatGroup[] | null {
+    const union = this.d.loadComplete(), shown = this.shown();
+    return union && shown && foldChatGroups(union).map((g) => {
+      const chats = g.chats && g.chats.filter(shown), place = g.place !== null && shown(g.place) ? g.place : null;
+      return { id: g.id, title: place !== null || (chats && (chats.length === g.chats!.length || chats.length > 1)) ? g.title : '', chats, place };
     });
   }
 

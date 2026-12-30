@@ -59,7 +59,7 @@ export function chiefOfStaffStoreEnabled(config: { developmentAgent?: boolean; c
 const WITHDRAWAL_RECORD_PREFIX = 'owner-ask-withdrawal:';
 
 export const COS_RECORD_TYPES = [
-  'tree', 'binding', 'binding-lifecycle', 'check-event', 'project-inspection', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
+  'tree', 'binding', 'binding-lifecycle', 'check-event', 'project-inspection', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal', 'chat-group',
 ] as const;
 export type CosRecordType = typeof COS_RECORD_TYPES[number];
 
@@ -212,6 +212,8 @@ const KNOWN_FIELDS = [
   // Chat placements (ChatPlacements.ts): what the agent placed itself, and the owner's own moves. Records of the first
   // build may hold madeByAgent, lastMessage and goneInTelegram; nothing reads them any more.
   'importBatch', 'importKind', 'importBasis', 'madeByAgent', 'lastMessage', 'goneInTelegram', 'noPersonFound', 'undoneParents', 'ownerIntent', 'decidedAt', 'withdraws',
+  // Chat groups (foldChatGroups).
+  'groupTitle', 'groupChats', 'groupPlace', 'groupRemoved',
 ] as const;
 
 /** A lifecycle event name a later build may add: one or more lower-case words joined by '-'. */
@@ -220,7 +222,7 @@ const UNKNOWN_EVENT_RE = /^[a-z]+(-[a-z]+)*$/;
  *  outcome keys start with a conversation key), and the lifecycle/check/settle/owner-ask key namespaces. An unknown record
  *  type may not use any of these as its name (CMT-2419). */
 const RESERVED_KEY_PREFIXES: ReadonlySet<string> = new Set([
-  'tree', 'binding', 'binding-lifecycle', 'check-event', 'project-inspection', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
+  'tree', 'binding', 'binding-lifecycle', 'check-event', 'project-inspection', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal', 'chat-group',
   'telegram', 'app', 'slack', 'imessage', 'whatsapp', 'lifecycle', 'lc', 'check', 'cos-settle', 'owner-ask-completion',
 ]);
 const KEY_NAMESPACE_RE = /^([a-z]+(?:-[a-z]+)*):/;
@@ -337,6 +339,29 @@ export function treePlacementFields(raw: Readonly<Record<string, unknown>>): Tre
   return out;
 }
 
+/**
+ * A group: conversations that belong together and are no project. It names them in one of two forms: `chats`, a list; or
+ * `place`, one chat, which then stands for itself and everything under it in the tree at the time of reading.
+ */
+export interface ChatGroup { id: string; title: string; chats: readonly string[] | null; place: string | null }
+export type ChatGroupInput = { title: string; chats: readonly string[] } | { title: string; place: string };
+export const CHAT_GROUP_CHATS_MAX = 50;
+const CHAT_GROUP_PREFIX = 'chat-group:';
+const CHAT_GROUP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** A strict read of a group's own fields; null when they are not exactly one of the two forms. */
+export function parseChatGroup(title: unknown, chats: unknown, place: unknown): ChatGroupInput | null {
+  if (!isShortText(title, 120) || !title.trim()) return null;
+  if (chats === undefined) return isValidConversationKey(place) ? { title: title.trim(), place: place as string } : null;
+  if (place !== undefined || !Array.isArray(chats) || chats.length < 2 || chats.length > CHAT_GROUP_CHATS_MAX) return null;
+  return chats.every(isValidConversationKey) && new Set(chats).size === chats.length ? { title: title.trim(), chats: chats as string[] } : null;
+}
+function chatGroupFields(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  if (raw.groupRemoved === true) return { groupRemoved: true };
+  const group = parseChatGroup(raw.groupTitle, raw.groupChats, raw.groupPlace);
+  return group ? { groupTitle: group.title, ...('chats' in group ? { groupChats: group.chats } : { groupPlace: group.place }) } : {};
+}
+
 export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
   knownFields: KNOWN_FIELDS as unknown as ReadonlyArray<string>,
   pathSensitiveFields: ['machine', 'by', 'writer', 'principal', 'role', 'renewedVia'],
@@ -351,6 +376,12 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
       const withdrawal = decodeOwnerNeedsWithdrawal(raw.withdrawal);
       if (!withdrawal || raw.recordKey !== WITHDRAWAL_RECORD_PREFIX + withdrawal.key) return null;
       return { recordType: 'owner-ask-withdrawal', withdrawal };
+    }
+    const groupKey = typeof raw.recordKey === 'string' && raw.recordKey.startsWith(CHAT_GROUP_PREFIX);
+    if (groupKey || raw.recordType === 'chat-group') {
+      if (!groupKey || raw.recordType !== 'chat-group' || raw.op !== 'put' || !CHAT_GROUP_ID_RE.test((raw.recordKey as string).slice(CHAT_GROUP_PREFIX.length))) return null;
+      // A form this build cannot read (a later one) is kept and shown nowhere: refusing it would stop the writer's whole stream.
+      return { recordType: 'chat-group', ...chatGroupFields(raw) };
     }
     const completionKey = typeof raw.recordKey === 'string' && raw.recordKey.startsWith('owner-ask-completion:');
     if (completionKey && (raw.recordType !== 'binding-lifecycle' || raw.event !== 'owner-ask-completed' || raw.op !== 'put')) return null;
@@ -633,6 +664,14 @@ export function buildTreePut(conversationKey: string, parentConversationKey: str
     if (!isValidConversationKey(conversationKey)) return null;
     return envelope(conversationKey, hlc, origin, observed, 'put', { recordType: 'tree', conversationKey, parentConversationKey, ...(role ? { role } : {}), ...placement });
   };
+}
+
+/** Null takes the group back. That is a record like any other: a delete in this namespace is refused by older builds. */
+export function buildChatGroupPut(id: string, group: ChatGroupInput | null): Build {
+  return (hlc, origin, observed) => CHAT_GROUP_ID_RE.test(id)
+    ? envelope(CHAT_GROUP_PREFIX + id, hlc, origin, observed, 'put', { recordType: 'chat-group',
+      ...(group ? chatGroupFields({ groupTitle: group.title, ...('chats' in group ? { groupChats: group.chats } : { groupPlace: group.place }) }) : { groupRemoved: true }) })
+    : null;
 }
 
 export function buildTreeTombstone(conversationKey: string, deletedAt: string, placement: TreePlacementFields = {}): Build {
@@ -1152,6 +1191,34 @@ export function foldTreeState(entries: UnionEntry[]): Map<string, TreeNode> {
   const out = new Map<string, TreeNode>();
   for (const w of treeWinners(entries).values()) { const node = treeNodeOf(w.data); if (node) out.set(node.conversationKey, node); }
   return out;
+}
+
+/** The groups that stand, by id. A chat whose place the owner decided, or that they took out of one, is in no listed group. */
+export function foldChatGroups(entries: UnionEntry[]): ChatGroup[] {
+  const winners = treeWinners(entries), out: ChatGroup[] = [];
+  for (const [key, { data }] of latestPerKey(entries)) {
+    const group = data.recordType === 'chat-group' ? parseChatGroup(data.groupTitle, data.groupChats, data.groupPlace) : null;
+    if (group) out.push({ id: key.slice(CHAT_GROUP_PREFIX.length), title: group.title, chats: 'chats' in group ? group.chats.filter((chat) => !winners.get(chat)?.decided) : null, place: 'place' in group ? group.place : null });
+  }
+  return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** Where each chat stands, for the question which chats a group holds now. */
+export interface ChatTree { parents: ReadonlyMap<string, string | null>; projects: ReadonlySet<string>; root: string | null }
+
+/** The chat and the ones above it, nearest first. */
+function upwards(chat: string, tree: ChatTree): Set<string> {
+  const seen = new Set<string>();
+  for (let at: string | null = chat; at !== null && !seen.has(at); at = tree.parents.get(at) ?? null) seen.add(at);
+  return seen;
+}
+/** True for a project's own chat and every chat anywhere under one. */
+export function inProject(chat: string, tree: ChatTree): boolean { return [...upwards(chat, tree)].some((at) => tree.projects.has(at)); }
+/** The chats a group holds now. A chat of a project belongs to the project, so a place that is a project holds none. */
+export function chatGroupMembers(group: ChatGroup, tree: ChatTree): string[] {
+  const { place } = group;
+  const named = place === null ? group.chats ?? [] : [...new Set([place, ...tree.parents.keys()])].filter((chat) => upwards(chat, tree).has(place));
+  return named.filter((chat) => chat !== tree.root && !inProject(chat, tree));
 }
 
 /** One live `tree` record with the identity of the write that set it (its HLC and origin machine). */
