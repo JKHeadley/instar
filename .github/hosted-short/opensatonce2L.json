@@ -1,0 +1,1 @@
+{"rows": [{"label": "opensatonce2LG", "head": "89db5f82cc7a82a4188b7118df77dc00b4b55d24", "base": "9f49f82ee9f19acb07e561b090f714997bd02193", "files": ["tests/unit/console-chats-page.test.ts", "tests/unit/console-chats-visible-read.test.ts"]}]}
