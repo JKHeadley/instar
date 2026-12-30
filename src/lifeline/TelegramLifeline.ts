@@ -646,9 +646,7 @@ export class TelegramLifeline {
 
     // Start periodic queue replay (in case server comes back between health checks)
     this.replayInterval = setInterval(() => {
-      if (this.supervisor.healthy && this.queue.length > 0) {
-        this.replayQueue();
-      }
+      this.replayWaiting();
       void this.proveIngressSecretIfDue();
       // B1 — reconcile poll-ownership to the lease intent (no-op unless
       // pollFollowsLease is on; DRY-RUN by default — see reconcilePolling).
@@ -2274,6 +2272,16 @@ export class TelegramLifeline {
     }
   }
 
+  /** The same, where a throw would deliver a message twice (after a forward) or end the lifeline (in a timer). */
+  private stayAwakeForMessage(): void {
+    try {
+      this.requestWakeIfSlept();
+    } catch (err) {
+      // @silent-fallback-ok: logged; the next round of the replay timer or the next message tries again.
+      console.warn(`[Lifeline] A pending sleep request could not be withdrawn: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   /**
    * Boolean façade kept for the inbound-handler callers that only care whether
    * the forward landed. Replay uses {@link forwardToServerClassified} so it can
@@ -2498,6 +2506,9 @@ export class TelegramLifeline {
       // and must NOT burn the replay drop budget.
       if (err instanceof ForwardBadRequestError) return 'poison';
       return 'transient';
+    } finally {
+      // The server may have asked to sleep, or been stopped, while this forward was under way: look once more.
+      this.stayAwakeForMessage();
     }
   }
 
@@ -2772,6 +2783,16 @@ export class TelegramLifeline {
   }
 
   // ── Queue Replay ──────────────────────────────────────────
+
+  /**
+   * One round of the replay timer. A message can reach the queue after the look at its arrival: its file was
+   * still downloading, or its forward failed and the server was put to sleep between two rounds.
+   */
+  private replayWaiting(): void {
+    if (this.queue.length === 0) return;
+    this.stayAwakeForMessage();
+    if (this.supervisor.healthy) void this.replayQueue();
+  }
 
   private async replayQueue(): Promise<void> {
     // Durable consume: work from a SNAPSHOT and remove a message from the
