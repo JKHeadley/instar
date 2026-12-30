@@ -57,9 +57,8 @@ describe('PresenceProxy process tree filtering', () => {
     vi.useRealTimers();
   });
 
-  it('tier 3 falls through to LLM when only claude/baseline processes are present', async () => {
+  it('an idle prompt with no child process reports the stall once', async () => {
     // With the fix, getProcessTree should return empty after filtering.
-    // This test verifies that when processes are empty, tier 3 uses LLM assessment.
     const { proxy, sentMessages } = createTestProxy({
       getProcessTree: () => [], // Filtered: claude + MCP = empty
     });
@@ -74,20 +73,14 @@ describe('PresenceProxy process tree filtering', () => {
     });
 
     // Advance to tier 3
-    vi.advanceTimersByTime(600);
-    await vi.runAllTimersAsync();
+    await vi.advanceTimersByTimeAsync(600); // Later checks recur until an answer.
 
-    // Tier 3 should have fired with LLM assessment (not short-circuited by "active processes")
-    const tier3Messages = sentMessages.filter(m => m.text.includes('5-minute check'));
-    // The LLM returned "stalled" so the message should mention stuck/recovery
-    if (tier3Messages.length > 0) {
-      expect(tier3Messages[0].text).toMatch(/stuck|stall|recovery|unstick|restart/i);
-    }
-
+    expect(proxy.getState(100)?.tier3Assessment).toBe('stalled');
+    expect(sentMessages.filter(m => m.text.includes('session is idle'))).toHaveLength(1);
     proxy.stop();
   });
 
-  it('tier 3 reports "working" when genuinely active processes exist (not just claude)', async () => {
+  it('a running build keeps an idle-looking session under watch', async () => {
     const { proxy, sentMessages } = createTestProxy({
       getProcessTree: () => [
         { pid: 9999, command: 'npm run build' },
@@ -102,15 +95,10 @@ describe('PresenceProxy process tree filtering', () => {
       timestamp: Date.now(),
     });
 
-    vi.advanceTimersByTime(600);
-    await vi.runAllTimersAsync();
+    await vi.advanceTimersByTimeAsync(600); // Later checks recur until an answer.
 
-    // With active processes, tier 3 should report working, not stalled
-    const tier3Messages = sentMessages.filter(m => m.text.includes('5-minute check'));
-    if (tier3Messages.length > 0) {
-      expect(tier3Messages[0].text).toMatch(/working|active/i);
-    }
-
+    expect(proxy.getState(200)?.tier3Assessment).toBe('waiting');
+    expect(sentMessages.some(m => m.text.includes('session is idle'))).toBe(false);
     proxy.stop();
   });
 });

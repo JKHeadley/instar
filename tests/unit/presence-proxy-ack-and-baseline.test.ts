@@ -421,7 +421,7 @@ describe('the first line while a person waits', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(s.lines()).toHaveLength(before);
     await vi.advanceTimersByTimeAsync(960); // the check at two minutes asks the model now
-    s.say(9, 'Still on it.', false);
+    s.say(9, 'On it.', false);
     await vi.advanceTimersByTimeAsync(200);
     expect(s.lines()).toHaveLength(before);
     await vi.advanceTimersByTimeAsync(3500);
