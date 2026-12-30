@@ -278,13 +278,13 @@ A card for every decision, answer or sign-off the agent needs from a person. Off
 | GET | `/evolution/proposals` | List proposals (`?status=`, `?type=`) |
 | POST | `/evolution/proposals` | Create a proposal |
 | PATCH | `/evolution/proposals/:id` | Update proposal status |
-| GET | `/evolution/learnings` | List learnings (`?applied=`, `?category=`) |
+| GET | `/evolution/learnings` | List learnings (`?applied=`, `?category=`). `otherMachines` beside the own list: see below |
 | POST | `/evolution/learnings` | Record a learning |
 | PATCH | `/evolution/learnings/:id/apply` | Mark learning applied |
 | GET | `/evolution/gaps` | List capability gaps |
 | POST | `/evolution/gaps` | Report a gap |
 | PATCH | `/evolution/gaps/:id/address` | Mark gap addressed |
-| GET | `/evolution/actions` | List action items |
+| GET | `/evolution/actions` | List action items (`?status=`, `?priority=`). `otherMachines` beside the own list: see below |
 | POST | `/evolution/actions` | Create an action item |
 | GET | `/evolution/actions/overdue` | List overdue actions |
 | GET | `/evolution/session-brief` | Fast-track lane for session start — actions overdue for at most 7 days plus `fast-track`-tagged ones still in window, with rendered surfacing lines |
@@ -865,6 +865,17 @@ The framework-issue ledger from framework onboarding (observability only, never 
 - `POST /jobs/:slug/unfork`
 - `POST /jobs/migration-abandon`
 - `POST /jobs/migration-confirm`
+
+## /knowledge
+- `GET /knowledge/catalog`
+
+The knowledge sources held on this machine (`?tag=`), and beside them `otherMachines`.
+
+`otherMachines` is also part of `GET /evolution/learnings` and `GET /evolution/actions`. It is read from the copies
+this machine already has of the agent's other active machines; no other machine is asked. `records` holds up to 100
+entries that fit the question, each with its `machine`: first those that are newer than this machine's own entry, then
+the newest. `total` counts all that fit. `missing` names the machines whose records have not arrived, cannot be read
+in full or cannot be compared with this machine's own. The text of a knowledge source is not among them: it stays on the machine that holds it.
 
 ## /listener
 - `GET /listener/health`
