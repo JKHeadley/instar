@@ -31,7 +31,7 @@ import {
   UNFINISHED_KEY, pollUnion, createScheduler, ANNOUNCE_EVERY_MS, readMarkFor, firstUnreadId, telegramReadOnlyNote,
   setupRefusal, approvalWords, privateChatWords, blobTypeFor, attachmentView, readAttachmentBrowsePage, listPinned, orderWithTree,
   pinsFrom, pinBarText, nextPinIndex, pinIdOf, pinsPathOf, pinOutcomeWords,
-  listPinnedRows, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
+  listPinnedRows, listMutedRefs, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
   LIST_VIEW_KEY, listViewFrom, inboxActivity, inboxSections, projectChatTree, projectRequest, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
   effortMembers, trackedProjects, projectHref, projectsForGroups, groupSections, rebuildQuickPage,
   nestedMembers, groupExpanded, delegatedWorkers, agentWorkRows,
@@ -790,7 +790,7 @@ class ChatsPage {
     const rows = listRows(data).map(row => row.messageActions ? { ...row, actionsReadAt: now() } : row);
     if (!more) { this.chiefRow = listPinned(data); this.pinnedKey = this.chiefRow?.key || null; } // the first page carries the Chief of Staff pin (§1.4); a later page keeps it
     // Conversations this person pinned (conversation-list-pins): the first page carries them; null ⇒ the feature is off here.
-    if (!more) this.listPins = listPinnedRows(data);
+    if (!more) { this.listPins = listPinnedRows(data); this.mutedRefs = listMutedRefs(data); this.paintMute(); }
     if (!more) this.attention = data.attention;
     if (more) this.listDepth += LIST_PAGE_SIZE;
     // For depths beyond the server's limit, keep the older rows and their cursor.
@@ -1296,6 +1296,28 @@ class ChatsPage {
     await this.loadList(false);
   }
 
+  /** "Mute" in the open conversation: shown once the first page said what is muted, never on a guess. */
+  paintMute() {
+    const btn = this.view?.mute;
+    if (!btn) return;
+    const muted = this.mutedRefs?.has(listPinRefOf(this.view));
+    btn.hidden = !this.mutedRefs;
+    btn.textContent = muted ? 'Unmute' : 'Mute';
+    btn.title = muted ? 'Replies here send no notice, except a question or a request with "please" or "I need your …".' : 'No notices for replies here, except a question or a request with "please" or "I need your …".';
+  }
+  async setMuted(v) {
+    const ref = listPinRefOf(v);
+    const muted = !this.mutedRefs?.has(ref);
+    v.mute.disabled = true;
+    const r = await this.call('POST', '/mobile/conversations/pins', { json: { ref, muted } });
+    v.mute.disabled = false;
+    if (!this.live || !v.live || r.gone) return;
+    const words = listPinOutcomeWords(r);
+    if (words) { v.statusLine.textContent = words; return; }
+    v.statusLine.textContent = muted ? 'Muted. You still get a notice for a question, or when I write "please" or "I need your …".' : 'Notices are on again here.';
+    await this.loadList(false);
+  }
+
   async newConversation() {
     const input = el('input', { class: 'chat-input', type: 'text', maxlength: '80', 'aria-label': 'Title' });
     const err = el('p', { class: 'unlock-error', role: 'alert' });
@@ -1407,6 +1429,12 @@ class ChatsPage {
         menu.append(attachments);
       }
       menu.append(rename, del);
+      v.mute = el('button', { class: 'btn-quiet chat-mute', type: 'button', hidden: true });
+      v.mute.addEventListener('click', () => this.setMuted(v));
+      // On a phone the title needs the room: the other buttons open under it.
+      menu.classList.add('chat-menu-folded');
+      v.more = el('button', { class: 'btn-quiet chat-menu-more', type: 'button', text: '⋯', 'aria-label': 'More for this conversation', 'aria-expanded': 'false' });
+      v.more.addEventListener('click', () => { v.more.setAttribute('aria-expanded', String(!menu.classList.toggle('chat-menu-folded'))); });
     }
     if (ref.kind === 'app' || ref.kind === 'telegram') {
       v.moveLink = el('a', { class: 'btn-quiet', href: `#/work/conversations?node=${encodeURIComponent(refString(ref))}`, text: 'Move', 'aria-label': 'Move this conversation', hidden: !this.canMove });
@@ -1443,10 +1471,11 @@ class ChatsPage {
     v.projectOpen = el('a', { class: 'btn-quiet btn-inline chat-open-project-in-chat', href: '#', text: 'Open project', hidden: true, 'aria-label': 'Open project' });
     v.liveSession = el('p', { class: 'card-line chat-muted chat-live-session', role: 'status', hidden: true });
     setKids(this.viewEl, el('div', { class: 'chat-open' },
-      el('div', { class: 'chat-bar' }, back, el('div', { class: 'chat-titles' }, title, el('p', { class: 'chat-sub', text: row ? row.kindLabel : ({ app: 'App', telegram: 'Telegram', slack: 'Slack' })[ref.kind] }), v.projectOpen), menu),
+      el('div', { class: 'chat-bar' }, back, el('div', { class: 'chat-titles' }, title, el('p', { class: 'chat-sub', text: row ? row.kindLabel : ({ app: 'App', telegram: 'Telegram', slack: 'Slack' })[ref.kind] }), v.projectOpen), v.mute, v.more, menu),
       v.cardSlot,
       v.appStrip, v.liveSession, v.pinBar, v.paused, v.sourceNotice, v.since, v.earlier, v.msgs, v.newMessages, this.composer(v), v.statusLine));
     this.pageEl.classList.add('has-open');
+    this.paintMute();
     const insert = this.promiseQuestion;
     this.promiseQuestion = null;
     if (insert && v.textInput) {
