@@ -4968,7 +4968,7 @@ async function wireSystemTopicAdoption(input: {
   });
 }
 
-function systemTopicsHooks(state: StateManager) {
+export function systemTopicsHooks(state: StateManager) {
   return {
     // A read-only StateManager is the standby signal (MultiMachineCoordinator sets it
     // from the lease before Telegram boots); a single machine is never read-only.

@@ -1,4 +1,5 @@
 import { resolveOriginStageDeadline, type OriginStageDeadlines } from './OriginStageDeadlines.js';
+import { classifyTopicSendError } from '../topicGone.js';
 import { categoryForProducer } from '../notificationCategories.js';
 import { NotificationSelectivityGate, QuietRecordedError, notificationContext, verifiedReplyEnvelope, isVerifiedReplyEnvelope, verifiedJobEnvelope, isVerifiedJobEnvelope } from '../NotificationSelectivityGate.js';
 import type { OutboundEnvelope } from '../NotificationSelectivityGate.js';
@@ -1000,6 +1001,7 @@ export class TelegramOriginService {
           const saved = await this.options.store.recordOutcome({ ...claim.child, outcome: 'known-failed', reason: `telegram-${response.status}`,
             ...(nextAttemptAt === undefined ? {} : { nextAttemptAt }) });
           const error = new TelegramOriginHoldError(`telegram-${response.status}`, operation.record.operationId, 'known-failed');
+          if (response.status === 400) error.topicRefusal = classifyTopicSendError(String(parsed.description ?? '')) ?? undefined;
           // Telegram's own description is the only record of WHY a send was refused; without it a run of
           // telegram-400 refusals in one topic (2026-11-27, topic 2) could not be diagnosed from any log.
           console.warn(`[telegram-origin] Telegram refused ${operation.record.operationId} (${request.method}, status ${response.status}): ${describeTelegramRefusal(parsed?.description)}; request ${describeRequestShape(request.body)}`);

@@ -1,0 +1,152 @@
+{
+  "ts": "2026-12-29T12:06:10.043Z",
+  "slug": "group-notice-to-a-deleted-topic-arrives",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 252,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/telegram-origin/TelegramOriginService.ts",
+      "src/messaging/telegram-origin/types.ts",
+      "src/messaging/topicGone.ts",
+      "src/monitoring/sentinelConsolidatedSend.ts"
+    ],
+    "addedLines": 224,
+    "deletedLines": 28
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e0ec69d28553a4b335c40c259cbd3af553a36abb8de447462f285de5dfd145e4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It decides where a refused notice to the person goes. A session that did not write it reads that nothing is sent twice and no topic is renamed.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T12-05-49-024Z-group-notice-to-a-deleted-topic-arrives-bd2e5f1b.json",
+      "hash": "242020032688e985a44feb6acfe6608fbd1e72cb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-notice-to-a-deleted-topic-arrives.md",
+      "hash": "fd000b964ff9b09eda5e13ec5c1e9598421dabd7",
+      "stagedHash": "fd000b964ff9b09eda5e13ec5c1e9598421dabd7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 54
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 144
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 85
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 245
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 52
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 178
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 137
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1437
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d0cc429ff551414ad47044ceb66c3cc1fb1b5b6b",
+        "stagedBlob": "fa2545fc9e205adda1f259e15c475f92e59cd1c8"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 42,
+        "deleted": 3,
+        "baseBlob": "068a393b8705a0563a60cab075ed2dc203af7264",
+        "stagedBlob": "4ce6dafc8d86fa134e4c74a2fd5d0bf2c44b00e6"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 139,
+        "deleted": 17,
+        "baseBlob": "92a3e04f7cd9f336c1b2a74c94b0aca3f2ff4096",
+        "stagedBlob": "bf42f48816aa8d53597cccc98766435840fee433"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginService.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "52b8e113483d3e6b39b3e0f60dc7275c2317f74a",
+        "stagedBlob": "3e2215769a386cee961dc9c1a9f40eb4a3814725"
+      },
+      {
+        "path": "src/messaging/telegram-origin/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "6e097d8d48efe1d99f7cedd3c1efde8eac5c4dc0",
+        "stagedBlob": "3fee5341177bec00fe26053d20c840e0c1431fbc"
+      },
+      {
+        "path": "src/messaging/topicGone.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "79130b4b01f97b3059cb1d1b38645ee317b6efb2",
+        "stagedBlob": "0ebbbabe17d14eb8f06abaf336623778a093d642"
+      },
+      {
+        "path": "src/monitoring/sentinelConsolidatedSend.ts",
+        "added": 11,
+        "deleted": 7,
+        "baseBlob": "6935529b5a809b16344e00a26267031ed5d0163e",
+        "stagedBlob": "ed7d230a61ba09e9fa099747f25388b91c4f0a10"
+      }
+    ]
+  }
+}

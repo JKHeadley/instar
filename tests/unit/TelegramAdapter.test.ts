@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import { systemTopicsHooks } from '../../src/commands/server.js';
+import { ISSUES_TOPIC_OFFSET } from '../../src/messaging/telegramTopicSpace.js';
 
 describe('TelegramAdapter', () => {
   let adapter: TelegramAdapter;
@@ -170,6 +174,156 @@ describe('TelegramAdapter', () => {
     expect(received[0].metadata.username).toBe('testuser');
 
     vi.unstubAllGlobals();
+  });
+
+  describe('a message to a Lifeline topic that is gone', () => {
+    const GONE = 'Bad Request: message thread not found';
+    let agent: TelegramAdapter;
+    let home: string;
+    /** Topics that refuse messages; the typing signal passes for them, as it can at Telegram. */
+    let dead: Set<number>;
+    let arrived: Array<{ topic: number; text: string }>;
+    let calls: Array<{ method: string; topic?: number; chat?: string }>;
+    let nextTopic: number;
+    let createFails: string | null;
+    let unclear: boolean;
+    const calledFor = (method: string) => calls.filter((c) => c.method === method).length;
+    const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf-8')).messaging[0].config;
+    const savedTopic = () => saved().lifelineTopicId;
+
+    /** An adapter on this agent's folder; a second call is a restart. */
+    function boot(extra: Record<string, unknown> = {}) {
+      agent = new TelegramAdapter({ token: 'test-token-123', chatId: '-100123456', pollIntervalMs: 100, lifelineTopicId: savedTopic(), lifelineFormerTopicIds: saved().lifelineFormerTopicIds, ...extra }, home);
+      return agent;
+    }
+
+    beforeEach(() => {
+      home = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'instar-lifeline-gone-')), 'agent');
+      fs.mkdirSync(home);
+      fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ messaging: [{ type: 'telegram', config: { lifelineTopicId: 2 } }] }));
+      dead = new Set([2]); arrived = []; calls = []; nextTopic = 900; createFails = null; unclear = false;
+      DegradationReporter.resetForTesting();
+      vi.stubGlobal('fetch', vi.fn(async (url: string, options: { body: string }) => {
+        const method = String(url).split('/').pop()!;
+        const body = JSON.parse(options.body) as { chat_id?: string; message_thread_id?: number; text?: string };
+        calls.push({ method, topic: body.message_thread_id, chat: body.chat_id });
+        const refuse = (text: string) => ({ ok: false, status: 400, text: async () => text });
+        const answer = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ ok: true, result }) });
+        if (method === 'sendMessage') {
+          if (unclear) throw new Error('This operation was aborted');
+          if (dead.has(body.message_thread_id!)) return refuse(GONE);
+          arrived.push({ topic: body.message_thread_id!, text: body.text! });
+          return answer({ message_id: arrived.length });
+        }
+        if (method === 'createForumTopic') return createFails ? refuse(createFails) : answer({ message_thread_id: nextTopic++, name: '🛡️ Lifeline' });
+        return answer(true);
+      }));
+    });
+
+    afterEach(async () => {
+      await agent.stop();
+      vi.unstubAllGlobals();
+      DegradationReporter.resetForTesting();
+      SafeFsExecutor.safeRmSync(path.dirname(home), { recursive: true, force: true, operation: 'tests/unit/TelegramAdapter.test.ts:lifeline-gone' });
+    });
+
+    it('goes once to the one alerts topic, and so does the next one', async () => {
+      boot({ getAttentionHubTopicId: () => 50 });
+      expect(await agent.ensureLifelineTopic()).toBe(2); // the typing signal passes: the start cannot see it
+      await expect(agent.sendToTopic(2, 'Spending is high')).resolves.toMatchObject({ topicId: 50 });
+      const refusedBefore = calls.filter((c) => c.method === 'sendMessage' && c.topic === 2).length;
+      await agent.sendToTopic(2, 'Still high'); // a caller that kept the old number
+      expect(arrived).toEqual([{ topic: 50, text: 'Spending is high' }, { topic: 50, text: 'Still high' }]);
+      expect(calledFor('createForumTopic')).toBe(0);
+      expect(savedTopic()).toBe(50);
+      await agent.stop();
+      await expect(boot().sendToTopic(2, 'An answer to the old conversation')).resolves.toMatchObject({ topicId: 50 });
+      expect(calls.filter((c) => c.method === 'sendMessage' && c.topic === 2).length).toBe(refusedBefore);
+    });
+
+    it('a question with buttons goes there too', async () => {
+      boot({ getAttentionHubTopicId: () => 50 });
+      expect(await agent.sendOfferList(2, 'Let Robin in?', [{ text: 'Yes', data: 'y' }])).toBe(1);
+      expect(arrived).toEqual([{ topic: 50, text: 'Let Robin in?' }]);
+      // A tap counts only from the topic the card stands in, so the card names the living one.
+      expect(await agent.sendTopicCard(2, 'Approve?', { button: { text: 'Approve', data: 'a' } })).toMatchObject({ topicId: 50 });
+    });
+
+    it('three at the same moment make one new topic, also after a restart', async () => {
+      boot();
+      await expect(Promise.all(['a', 'b', 'c'].map((text) => agent.sendToTopic(2, text)))).resolves.toHaveLength(3);
+      expect(arrived.map((m) => m.text).sort()).toEqual(['a', 'b', 'c']);
+      expect(new Set(arrived.map((m) => m.topic))).toEqual(new Set([900]));
+      await agent.stop();
+      // The number was not saved before the restart: the topic is found by its name.
+      fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ messaging: [{ type: 'telegram', config: { lifelineTopicId: 2 } }] }));
+      boot();
+      await agent.sendToTopic(2, 'd');
+      expect(arrived.at(-1)).toEqual({ topic: 900, text: 'd' });
+      expect(calledFor('createForumTopic')).toBe(1);
+    });
+
+    it('no place found: the caller hears it, health shows it, and nothing repeats by itself', async () => {
+      createFails = 'Bad Request: not enough rights to create a topic';
+      boot();
+      await expect(agent.sendToTopic(2, 'x')).rejects.toThrow(GONE);
+      expect(calledFor('createForumTopic')).toBe(1);
+      expect(DegradationReporter.getInstance().getEvents().filter((e) => e.feature === 'Telegram.Lifeline')).toMatchObject([{ internalOnly: true }]);
+      await agent.stop();
+      boot({ systemTopics: { canCreate: () => false } }); // a machine that does not serve
+      await expect(agent.sendToTopic(2, 'x')).rejects.toThrow(GONE);
+      expect(calledFor('createForumTopic')).toBe(1);
+      await agent.stop();
+      createFails = null; dead.add(900); // the new topic takes no message either: no further one is made
+      boot();
+      for (const text of ['a', 'b', 'c']) await expect(agent.sendToTopic(2, text)).rejects.toThrow(GONE);
+      expect(calledFor('createForumTopic')).toBe(2);
+    });
+
+    it('an unclear outcome and another topic that is gone stay as they are', async () => {
+      boot({ getAttentionHubTopicId: () => 50 });
+      dead.add(7);
+      await expect(agent.sendToTopic(7, 'to a closed conversation')).rejects.toThrow(GONE);
+      unclear = true;
+      await expect(agent.sendToTopic(2, 'maybe arrived')).rejects.toThrow();
+      expect(calls.some((c) => c.topic === 50)).toBe(false);
+      expect(savedTopic()).toBe(2);
+    });
+
+    it('never goes to the group that other people read', async () => {
+      boot({ issuesChatId: '-100999', getAttentionHubTopicId: () => ISSUES_TOPIC_OFFSET + 7 });
+      await expect(agent.sendToTopic(2, 'Spending is high')).resolves.toMatchObject({ topicId: 900 });
+      expect(calls.filter((c) => c.chat === '-100999')).toEqual([]);
+    });
+
+    it('two machines at the same moment: only the one that serves makes a topic', async () => {
+      expect(systemTopicsHooks).toBeTypeOf('function'); // the rule of the server itself, not a copy of it
+      const machine = (name: string, standby: boolean) => {
+        const dir = path.join(path.dirname(home), name), state = new StateManager(dir);
+        fs.mkdirSync(dir);
+        state.setReadOnly(standby);
+        return new TelegramAdapter({ token: 'test-token-123', chatId: '-100123456', pollIntervalMs: 100, lifelineTopicId: 2, systemTopics: systemTopicsHooks(state) }, dir);
+      };
+      agent = machine('serves', false);
+      const standby = machine('stands-by', true);
+      const [refused, sent] = await Promise.allSettled([standby.sendToTopic(2, 'from the standby'), agent.sendToTopic(2, 'from the one that serves')]);
+      expect(refused).toMatchObject({ status: 'rejected' }); // its caller hears that nothing arrived
+      expect(sent).toMatchObject({ status: 'fulfilled', value: { topicId: 900 } });
+      expect(arrived).toEqual([{ topic: 900, text: 'from the one that serves' }]);
+      expect(calledFor('createForumTopic')).toBe(1);
+      await standby.stop();
+    });
+
+    it('a living topic with a name of its own keeps it, also after a failed alarm', async () => {
+      dead.clear();
+      boot({ getAttentionHubTopicId: () => 50 });
+      (agent as unknown as { topicToName: Map<number, string> }).topicToName.set(50, 'Garden plans').set(2, 'Holiday');
+      expect(await agent.ensureLifelineTopic()).toBe(2);
+      dead.add(2);
+      await expect(agent.sendToTopic(2, 'x')).resolves.toMatchObject({ topicId: 50 });
+      expect(await agent.ensureLifelineTopic()).toBe(50);
+      expect(calledFor('editForumTopic')).toBe(0);
+    });
   });
 
   it('isForumChat defaults to true', () => {
