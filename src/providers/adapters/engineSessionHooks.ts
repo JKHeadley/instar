@@ -2,9 +2,10 @@
  * Per-engine hooks used by engine-neutral code (2.0 Rule 30: engine special-casing lives in the
  * adapter tree, behind a table keyed by framework id, never as branches in core code).
  *
- *  - PROJECT_TRUST_SEEDERS — before an interactive launch, record the agent's own launch folder as
- *    trusted in that engine's home, so the session cannot stall at a "trust this folder?" dialog
- *    (never-silent-conversation §1.5). Codex records trust in `<CODEX_HOME>/config.toml`.
+ *  - PROJECT_TRUST_SEEDERS — before a launch, record the agent's own launch folder as trusted in that
+ *    engine's home: an interactive session would stall at a "trust this folder?" dialog
+ *    (never-silent-conversation §1.5), a one-shot helper would silently skip the folder's own
+ *    settings, its start text included. Codex records trust in `<CODEX_HOME>/config.toml`.
  *  - ENGINE_LOGIN_READERS — the engine's OWN structured login answer for one config home, used as
  *    evidence by the never-silent judge (§3.2, §3.6). Claude Code: `claude auth status`, with the
  *    empty-home canary (a NO counts only once the check has been shown able to say no).
@@ -28,16 +29,52 @@ export type ProjectTrustSeeder = (
   envOverrides: Record<string, string | undefined>,
   projectDir: string,
   opts: { allowDefaultHome: boolean },
-) => { home: string | null; result: CodexTrustResult };
+) => { home: string | null; homeEnv: string; result: CodexTrustResult };
 
 export const PROJECT_TRUST_SEEDERS: Partial<Record<IntelligenceFramework, ProjectTrustSeeder>> = {
   'codex-cli': (envOverrides, projectDir, opts) => {
     const home = envOverrides.CODEX_HOME
       ?? (opts.allowDefaultHome ? (process.env.CODEX_HOME || path.join(os.homedir(), '.codex')) : undefined)
       ?? null;
-    return { home, result: ensureCodexProjectTrusted(home, projectDir) };
+    return { home, homeEnv: 'CODEX_HOME', result: ensureCodexProjectTrusted(home, projectDir) };
   },
 };
+
+/** Failures already logged, one line per engine home and reason. */
+const folderTrustWarned = new Set<string>();
+
+/**
+ * Record `launchDir` as trusted in the engine's own home, for an engine that asks. Never throws: a
+ * home that cannot be written starts the session as before. Under vitest the default home is skipped,
+ * because it is the operator's real home.
+ */
+export function recordFolderTrust(framework: IntelligenceFramework, env: Record<string, string | undefined>, launchDir: string): { home: string; homeEnv: string } | null {
+  const seeder = PROJECT_TRUST_SEEDERS[framework];
+  if (!seeder) return null;
+  const { home, homeEnv, result } = seeder(env, launchDir, { allowDefaultHome: !process.env.VITEST });
+  if (!home) return null;
+  if (result.patched) console.log(`[folder-trust] ${framework}: trusted the launch folder in ${home}`);
+  else if (result.reason !== 'already-recorded') {
+    const key = `${framework}|${home}|${result.reason}`;
+    if (!folderTrustWarned.has(key)) {
+      folderTrustWarned.add(key);
+      console.warn(`[folder-trust] ${framework}: could not record folder trust in ${home} — ${result.reason}`);
+    }
+  }
+  return { home, homeEnv };
+}
+
+/**
+ * The same step before a one-shot helper: only the agent's OWN folder, never another one a caller names.
+ * The home is resolved once and written into `env`, the helper's own launch block: a tmux server keeps
+ * the environment it was started with, so an unnamed home could be another one than the home trusted here.
+ */
+export function recordOwnFolderTrust(framework: IntelligenceFramework, env: Record<string, string | undefined>, launchDir: string, ownDir: string): void {
+  const own = path.resolve(ownDir);
+  if (path.resolve(launchDir) !== own) return;
+  const used = recordFolderTrust(framework, env, own);
+  if (used) env[used.homeEnv] = used.home;
+}
 
 export type EngineLoginReader = (configHome: string) => Promise<{ loggedIn: boolean | null; detail?: string }>;
 

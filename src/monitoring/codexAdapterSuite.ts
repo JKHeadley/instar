@@ -312,7 +312,9 @@ export function runCodexAdapterSuite(o: {
 
   const env: NodeJS.ProcessEnv = { ...baseEnv, INSTAR_FRAMEWORK: CODEX_ENGINE, CODEX_HOME: codexHome };
   delete env.INSTAR_ADAPTER_SUITE_CLI;
-  const common = ['--json', '--dangerously-bypass-hook-trust', '-s', 'workspace-write', '-c', `projects."${W}".trust_level="trusted"`];
+  // Without the trust no project hook runs. As a table: Codex 0.180.0 does not take a quoted path inside the dotted key.
+  // The real path: Codex compares it with the folder it runs in, and the macOS temp folder is a symlink.
+  const common = ['--json', '--dangerously-bypass-hook-trust', '-s', 'workspace-write', '-c', `projects={${JSON.stringify(fs.realpathSync(W))}={trust_level="trusted"}}`];
   const codex = (args: string[], label: string): CommandResult => {
     const r = o.run(args, { cwd: W, env, timeoutMs });
     if (r.status !== 0) e.errors.push(`codex ${label}: exit ${r.status}: ${(r.stderr || r.stdout).slice(-200)}`);

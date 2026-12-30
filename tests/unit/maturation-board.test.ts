@@ -432,3 +432,51 @@ describe('review state', () => {
     expect(buildMaturationBoard(input({ reviews: [], reviewUnavailable: { machine: 'Studio', since: null } })).reviewState).toBe('unavailable');
   });
 });
+
+describe('the first plan and the outcome of each stage', () => {
+  it('keeps a postponed first plan, ignores carried verdicts and separates stages', () => {
+    const reviews = [
+      parsed('2026-10-01', [row('a', 'stalled', { stage: 'dark', expectedBy: '2026-10-05' })]),
+      parsed('2026-10-03', [row('a', 'ready', { stage: 'dark', expectedBy: '2026-10-12', evidenceReadToday: false })]),
+      parsed('2026-10-09', [row('a', 'ready', { stage: 'dark', stageCompletedOn: '2026-10-07' })]),
+      parsed('2026-10-12', [row('a', 'on-track', { stage: 'dry-run', expectedBy: '2026-11-01', shippedAt: '2026-10-10' })]),
+    ];
+    const result = buildMaturationBoard(input({ reviews })).features[0];
+    expect(result.stageDates).toEqual([
+      { stage: 'dark', first: '2026-10-05', completed: '2026-10-07', confirmed: '2026-10-09' },
+      { stage: 'dry-run', first: '2026-11-01', completed: null, confirmed: null },
+    ]);
+  });
+
+  it('keeps a reopened stage separate and ignores a claim with no evidence', () => {
+    const reviews = [
+      parsed('2026-10-01', [row('a', 'live', { stage: 'fleet', stageCompletedOn: '2026-10-01' })]),
+      parsed('2026-10-04', [row('a', 'regressed', { stage: 'fleet', expectedBy: '2026-10-10' })]),
+      parsed('2026-10-05', [row('a', 'ready', { stage: 'fleet', stageCompletedOn: '2026-10-05', evidence: '' })]),
+    ];
+    const result = buildMaturationBoard(input({ reviews })).features[0];
+    expect(result.stageDates).toEqual([
+      { stage: 'fleet', first: null, confirmed: '2026-10-01', completed: '2026-10-01' },
+      { stage: 'fleet', first: '2026-10-10', confirmed: null, completed: null },
+    ]);
+  });
+
+  it('accepts a later report only for completion on or before first confirmation', () => {
+    const reviews = [
+      parsed('2026-10-10', [row('a', 'ready'), row('b', 'ready')]),
+      parsed('2026-10-15', [row('a', 'live', { stageCompletedOn: '2026-10-11' }),
+        row('b', 'live', { stageCompletedOn: '2026-10-09' })]),
+    ];
+    const outcomes = buildMaturationBoard(input({ reviews })).features;
+    expect(outcomes.find(f => f.id === 'a')?.stageDates[0]).toMatchObject({ confirmed: '2026-10-10', completed: null });
+    expect(outcomes.find(f => f.id === 'b')?.stageDates[0]).toMatchObject({ confirmed: '2026-10-10', completed: '2026-10-09' });
+  });
+
+  it('never substitutes a review, an impossible date or a future date for completion', () => {
+    const reviews = [parsed('2026-10-20', ['2026-11-01', '2026-09-31', null].map((stageCompletedOn, i) =>
+      row('a' + i, 'live', { stage: 'fleet', expectedBy: '2026-10-01', stageCompletedOn })))];
+    for (const f of buildMaturationBoard(input({ reviews })).features) {
+      expect(f.stageDates).toEqual([{ stage: 'fleet', first: '2026-10-01', confirmed: '2026-10-20', completed: null }]);
+    }
+  });
+});

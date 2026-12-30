@@ -99,6 +99,7 @@ Producer: the review job (body updated 2026-10-30). Consumer: the board. Validat
 | `evidenceReadToday` | boolean |
 | `commitments[]` | ≤ 16 strings matching `^CMT-\d{1,8}$` |
 | `expectedBy`, `shippedAt` | ISO date/instant or null |
+| `stageCompletedOn` | Optional calendar day of a verified result for this stage, YYYY-MM-DD. Omit it if the exact day is unknown. |
 
 A file that fails validation is rejected whole and listed in `sources[]` with the failing field.
 Markdown reviews (the format before 2026-10-30) are read from the `## Full table` section: rows
@@ -121,6 +122,7 @@ interface BoardFeature {
     decision: string | null; action: string | null; commitments: string[];
   };
   history: Array<{ date: string; verdict: Verdict }>;   // one per valid review, oldest first, ≤ 52
+  stageDates: Array<{ stage: string | null; first: string | null; completed: string | null; confirmed: string | null }>;
   shippedAt: { date: string; source: 'review' } | null; // as the review recorded it; null ⇒ "ship date not recorded"
   transitions: Array<{ at: string; from: string | null; to: string; source: 'dark-flag'; machine: string }>;
                                        // dated stage history exists only in the dark-flag registry; rollout records hold the current stage only
@@ -465,3 +467,7 @@ the page and tile show the off state, the review job leaves the link out; nothin
 
 New config key with a dev-gate default (no `migrateConfig` write needed); CLAUDE.md template section
 plus `migrateClaudeMd` guard so existing agents learn the route and page.
+
+### Timing in each stage
+
+Use the first target in each uninterrupted stage in the retained history. Older records can lack dates. A fresh review with a ready or live verdict can report a verified day in `stageCompletedOn`. The date of the review is separate. It tells us when the result was confirmed. Never infer the day of completion from the initial shipment, a switch on a different machine, or a copied verdict. Show the difference in calendar days only with two recorded dates. Both views share the same detail card. The feature's current verdict stays independent.

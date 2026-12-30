@@ -57,3 +57,7 @@ under 5%) · up from 14% · fix due Nov 4". Tapping it shows five short lines: w
 to be true for it to move up, where it stands now compared with its goal and with the last review,
 the plan, and the due date. The raw evidence is still there, folded away. A feature with a written
 plan but no task yet now says so, instead of "nobody on it".
+
+### How did the timing compare with the plan?
+
+Open a feature to see its first recorded target for each stage. When the review identifies the actual day the stage finished, the board shows both dates and how early or late it was. When only a review date is available, the board tells you when the review confirmed the result. Switching on a feature and measuring its effect can happen on different days.

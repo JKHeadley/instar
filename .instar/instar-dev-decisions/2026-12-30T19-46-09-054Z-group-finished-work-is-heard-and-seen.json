@@ -1,0 +1,239 @@
+{
+  "ts": "2026-12-30T19:46:09.054Z",
+  "slug": "group-finished-work-is-heard-and-seen",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 20,
+  "loc": 634,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/conversations.js",
+      "dashboard/console/maturation-board-model.js",
+      "dashboard/console/maturation-board.js",
+      "dashboard/console/needs-model.js",
+      "src/core/DerivedWaits.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SessionWaits.ts",
+      "src/data/awareness/feature-stage-dates.md",
+      "src/data/awareness/orders-come-back.md",
+      "src/data/awareness/project-momentum.md",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/MaturationBoard.ts",
+      "src/monitoring/codexAdapterSuite.ts",
+      "src/orders/orderModel.ts",
+      "src/providers/adapters/engineSessionHooks.ts",
+      "src/server/maturationBoardRoutes.ts",
+      "src/server/orderRoutes.ts",
+      "src/server/routes.ts",
+      "src/threadline/PipeSessionSpawner.ts"
+    ],
+    "addedLines": 574,
+    "deletedLines": 60
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "84926ee684bf24d822fa8b2fe52a10af86d041957463cd635ca0de1150a4df4a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer or job is added. The look at waits runs inside the round for registered waits, with half of its time and half of its outside reads."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small repairs and one small addition. The first reads waits out of orders and commitments that exist, inside a round that exists, and closes none of them. The second runs a step that conversations have before a short Codex helper too, for the own folder of the agent only. The third adds a line and a date to a page, with project names for the owner only. The fourth shows the first planned date of a feature beside the day it was finished. No setting, no route and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T19-45-43-362Z-group-finished-work-is-heard-and-seen-5d026bd7.json",
+      "hash": "20492770485447d4f03e604e57790c264dbbabf3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-finished-work-is-heard-and-seen.md",
+      "hash": "98d4a45cbb3b7fde92b1b9ba0ea4303e1a3e9221",
+      "stagedHash": "98d4a45cbb3b7fde92b1b9ba0ea4303e1a3e9221"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 182
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 933
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1344
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5bae255928297f5af8fc529cda3b64fc2994c4e7",
+        "stagedBlob": "92a2dce050f93a825b91a7057f5cf204b93293d4"
+      },
+      {
+        "path": "dashboard/console/conversations.js",
+        "added": 74,
+        "deleted": 16,
+        "baseBlob": "6c027bec4ea81ab4b5ff63db3a042b9178448469",
+        "stagedBlob": "184007b2cee9de84ca5002afcb0b63ce11d92202"
+      },
+      {
+        "path": "dashboard/console/maturation-board-model.js",
+        "added": 41,
+        "deleted": 1,
+        "baseBlob": "fdf40f09a004ad76647d92ded128cca078d5ac51",
+        "stagedBlob": "433ef285ff084b520d841b10d9cb109ba6839c20"
+      },
+      {
+        "path": "dashboard/console/maturation-board.js",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "6f3cfb185240371e9e8a6f7a6883415c7c813657",
+        "stagedBlob": "fe4dd366f7253f79a2a723991e2accafaca653cf"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "22524e7dcdc0087721c534e2a2e28746c6eb2e53",
+        "stagedBlob": "be6f517722c5516a2bd17016a358c44382e7e78e"
+      },
+      {
+        "path": "src/core/DerivedWaits.ts",
+        "added": 292,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "911b620727a237a200c72fb011ff92218bb31a3e"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 4,
+        "deleted": 9,
+        "baseBlob": "54fde393869096740d10ddfe623fe0770a79de0b",
+        "stagedBlob": "067ba19c5b1f7ca14a19325a8b4c28740b3c3dec"
+      },
+      {
+        "path": "src/core/SessionWaits.ts",
+        "added": 34,
+        "deleted": 18,
+        "baseBlob": "ab5b1c5a339b7df39e9cc11ef40e1a59e2db3b23",
+        "stagedBlob": "3b64a30bfbde805268f09de3e5e72722bf6c22c1"
+      },
+      {
+        "path": "src/data/awareness/feature-stage-dates.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9f5cafb6a969a3d435fdab521512e8de40f88fef"
+      },
+      {
+        "path": "src/data/awareness/orders-come-back.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "91bc407831a72568ee8e9c126560219fdc7acb86",
+        "stagedBlob": "b2df728066901ce4829093d480000ae59f87020b"
+      },
+      {
+        "path": "src/data/awareness/project-momentum.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c86f473d45d911fcc726be283dd20c355a4f07c7",
+        "stagedBlob": "60cb79d857e8d357bff216e82bf662e9f00bb5b4"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "fa9fd0b1a077da3d0621e97f39f8a3c52e8bc917",
+        "stagedBlob": "b94f3c840316285eb67fc6f04054f974cfd54fa4"
+      },
+      {
+        "path": "src/monitoring/MaturationBoard.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "f7dcfe14ce51218e984262d8430d70575ffaf1e1",
+        "stagedBlob": "2d371484140eef37448f402e38fa093ff6a90c29"
+      },
+      {
+        "path": "src/monitoring/codexAdapterSuite.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "05627caf27581dd74697e06d807e7a879c9a97c0",
+        "stagedBlob": "7541e0163ab04dd6e65a1eb712227464a8c26f36"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "91d6a858ab93231af4afd78181e5cd6c783985d7",
+        "stagedBlob": "506ec6184f3f384cc08af86ad7933fdccdcb5648"
+      },
+      {
+        "path": "src/providers/adapters/engineSessionHooks.ts",
+        "added": 42,
+        "deleted": 5,
+        "baseBlob": "8515bc5f14ecd3e2de2763eb4ecc26428a2734ce",
+        "stagedBlob": "2aa2bf0247c005f0b76c19e591bcd1262b24559c"
+      },
+      {
+        "path": "src/server/maturationBoardRoutes.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "a423f690043c2d1ddfaec04559e1418f1ecb5ebf",
+        "stagedBlob": "7a067fc7e71853b484a7dbc589a083b4c8247578"
+      },
+      {
+        "path": "src/server/orderRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bba6fb3bf52c95e19143bb0ad498731e41b61346",
+        "stagedBlob": "93f29826109270d9aa5b1f4f1a344b78de6963e2"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "b44b854cad789f0358a927501d2f92de6e71eb77",
+        "stagedBlob": "a2dd791b2bc6fdaa5d5652bfd16ead2f304e3899"
+      },
+      {
+        "path": "src/threadline/PipeSessionSpawner.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "fe1da240631daf9bb0a2e2784cec19cdf82ee825",
+        "stagedBlob": "68aff04564867111a913c79814b3825b710de240"
+      }
+    ]
+  }
+}

@@ -562,3 +562,145 @@ it('mounts source cards beside the original history after owner unlock', async (
   const read=requests.find(r=>r.url.startsWith('/work-board?'));expect(read?.headers['X-Instar-Operator-Session']).toBe('human-proof');
   expect(read?.url).toContain('sourceConversationKey=telegram%3A42');
 });
+
+describe('conversation row state', () => {
+  const activity = '2026-12-16T10:45:00Z';
+  const conversation = (topicId: number, title = 'Market') => ({
+    ref: { kind: 'conversation', platform: 'telegram', chatId: '-1001', topicId }, title, sourceFreshness: activity,
+  });
+  const project = (id: number, title: string, state = 'moving', stateWords = 'Moving') => ({
+    conversationKey: 'telegram:' + id, title, state, stateWords,
+  });
+  const answer = (projects: unknown[], role = 'owner') => ({ body: { projects, viewer: { role }, complete: true } });
+  const pending = { body: { items: [], total: 0, nextOffset: null } };
+
+  it('draws first rows before one project answer, then enriches by key across Show more without replacing links', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { main, requests } = await boot('#/work/conversations?view=all', async url => {
+      if (url.endsWith('/pending')) return pending;
+      if (url === '/work/projects') {
+        await gate;
+        return answer([
+          project(3, 'Market', 'waiting-on-you', 'Waiting on you'),
+          project(2, '<b>Meadow</b>', 'quiet', 'Quiet since Dec 16'),
+          { ...project(1, 'Orchard'), chatNeedsOwner: true },
+        ]);
+      }
+      return { body: url.includes('cursor=') ? page([conversation(3)]) : page([conversation(1), conversation(2)], 'next') };
+    });
+    const first = main.querySelector('a.conversation-row')!;
+    expect(first.querySelector('time')?.dateTime).toBe(activity);
+    expect(first.textContent).not.toContain('Orchard');
+    release();
+    await flush();
+    expect(main.querySelector('a.conversation-row')).toBe(first);
+    expect(first.textContent).toMatch(/Waiting on you.*Moving.*Orchard/);
+    const second = main.querySelectorAll('.conversation-row')[1];
+    expect(second.textContent).toContain('Quiet since Dec 16');
+    expect(second.textContent).toContain('<b>Meadow</b>');
+    expect(second.querySelector('b')).toBeNull();
+    expect(second.textContent).not.toContain('Waiting on you');
+    [...main.querySelectorAll('button')].find(b => b.textContent === 'Show more')!.click();
+    await flush();
+    const third = main.querySelectorAll('.conversation-row')[2];
+    expect(third.textContent?.match(/Market/g)).toHaveLength(1);
+    expect(third.textContent?.match(/Waiting on you/g)).toHaveLength(1);
+    expect(requests.filter(r => r.url === '/work/projects')).toMatchObject([
+      { method: 'GET', headers: { 'X-Instar-Operator-Session': 'human-proof' } },
+    ]);
+  });
+
+  it('uses the visible front door on Overview and never guesses from a matching title', async () => {
+    const root = conversation(1);
+    const group = { ...row(2), metadata: { frontDoor: conversation(2).ref } };
+    const unrelated = { ...row(3), title: 'Willow' };
+    const { main } = await boot('#/work/conversations', url => {
+      if (url === '/work/projects') return answer([project(1, 'Forest'), project(2, 'Willow', 'paused', 'Paused by you since Dec 16')]);
+      if (url.startsWith('/conversation-graph/roots')) return { body: { ...page([group, unrelated]), root } };
+      return pending;
+    });
+    const [top, linked, plain] = main.querySelectorAll('.conversation-row');
+    expect(top.textContent).toContain('Forest');
+    expect(linked.textContent).toContain('Paused by you since Dec 16');
+    expect(linked.querySelector('time')).toBeNull();
+    expect(plain.textContent).toBe('Willow›');
+  });
+
+  it('shares the effort read with children and keeps Proposed in the same detail line', async () => {
+    const { main, requests } = await boot('#/work/conversations?node=effort', url => {
+      if (url === '/work/projects') return answer([project(1, 'Daisies'), project(2, 'Tulips')]);
+      if (url.endsWith('/pending')) return pending;
+      return { body: { partial: false, node: row(1), children: page([conversation(1)]), proposed: page([conversation(2)]) } };
+    });
+    const [child, proposed] = main.querySelectorAll('.conversation-row');
+    expect(child.textContent).toContain('Daisies');
+    expect(proposed.textContent).toContain('Tulips');
+    expect(proposed.textContent).toContain('Proposed');
+    expect(proposed.querySelectorAll('.row-sub')).toHaveLength(1);
+    expect(requests.filter(r => r.url === '/work/projects')).toHaveLength(1);
+  });
+
+  it('shows a known request for the owner even when project state is unknown', async () => {
+    const { main } = await boot('#/work/conversations?view=all', url => {
+      if (url === '/work/projects') return answer([{ ...project(1, 'Orchard', 'unknown', 'Not known yet'), chatNeedsOwner: true }]);
+      if (url.endsWith('/pending')) return pending;
+      return { body: page([conversation(1)]) };
+    });
+    await flush();
+    expect(main.querySelector('.conversation-row .row-sub')?.textContent).toBe('Waiting on you · Orchard');
+  });
+
+  it.each([
+    answer([project(1, 'Hidden', 'unknown', 'Not known yet')]),
+    answer([project(1, 'Hidden')], 'member'),
+    answer([project(9, 'Market')]),
+    { status: 403, body: { error: 'projects-viewer-unknown' } },
+    { status: 503, body: { error: 'unavailable' } },
+    { body: { projects: {}, viewer: { role: 'owner' } } },
+  ])('leaves unknown, missing and unreadable data silent (%#)', async result => {
+    const { main } = await boot('#/work/conversations?view=all', url => {
+      if (url === '/work/projects') return result;
+      if (url.endsWith('/pending')) return pending;
+      return { body: page([{ ...conversation(1), sourceFreshness: 'invalid' }]) };
+    });
+    expect(main.querySelector('.conversation-row')?.textContent).toBe('Market›');
+  });
+
+  it('does not apply a project answer to a replacement sign-in on the same page', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { main, requests } = await boot('#/work/conversations?view=all', async url => {
+      if (url.endsWith('/pending')) return pending;
+      if (url !== '/work/projects') return { body: page([conversation(1)]) };
+      await gate;
+      return answer([project(1, 'First reader only')]);
+    });
+    expect(requests.some(r => r.url === '/work/projects')).toBe(true);
+    const { rememberOperatorSession } = await import('../../dashboard/console/ui.js');
+    rememberOperatorSession({ operatorSessionToken: 'replacement', operatorSessionExpiresAt: new Date(Date.now() + 900000).toISOString() });
+    release();
+    await flush();
+    expect(main.textContent).not.toContain('First reader only');
+  });
+
+  it('discards a late project answer after navigation even if the next list has the same key', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let count = 0;
+    const { main, render } = await boot('#/work/conversations?view=all', async url => {
+      if (url.endsWith('/pending')) return pending;
+      if (url !== '/work/projects') return { body: page([conversation(1)]) };
+      if (++count === 1) { await gate; return answer([project(1, 'Old name')]); }
+      return answer([project(1, 'New name')]);
+    });
+    const oldRow = main.querySelector('.conversation-row')!;
+    location.hash = '#/work/conversations?view=all&q=Market';
+    await render();
+    release();
+    await flush();
+    expect(main.textContent).toContain('New name');
+    expect(main.textContent).not.toContain('Old name');
+    expect(oldRow.textContent).not.toContain('Old name');
+  });
+});

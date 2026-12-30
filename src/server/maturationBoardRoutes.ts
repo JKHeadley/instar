@@ -426,7 +426,7 @@ interface ReviewPayload {
   format: 'json' | 'md';
   rows: ReviewRow[];
   /** `due` and `stage` are absent from a machine that has not updated yet. */
-  history: Array<{ date: string; id: string; verdict: string; carried: boolean; due?: string; stage?: string }>;
+  history: Array<{ date: string; id: string; verdict: string; carried: boolean; due?: string; completed?: string; stage?: string; evidencePresent?: boolean }>;
   commitments: CommitmentFact[] | null;
   commitmentsTruncated: boolean;
   unparsedRows: number;
@@ -493,7 +493,7 @@ export function createMaturationBoardRoutes(ctx: BoardCtx, timings: MaturationBo
       hash: reviewHash(latest),
       format: latest.format,
       rows: latest.rows,
-      history: series.flatMap(r => r.rows.map(x => ({ date: r.date, id: x.id, verdict: x.verdict, carried: x.evidenceReadToday === false, ...(x.expectedBy ? { due: x.expectedBy.slice(0, 10) } : {}), ...(x.stage ? { stage: x.stage } : {}) }))),
+      history: series.flatMap(r => r.rows.map(x => ({ date: r.date, id: x.id, verdict: x.verdict, carried: x.evidenceReadToday === false, ...(x.evidenceReadToday === true && x.evidence?.trim() ? { evidencePresent: true } : {}), ...(x.stageCompletedOn ? { completed: x.stageCompletedOn } : {}), ...(x.expectedBy ? { due: x.expectedBy.slice(0, 10) } : {}), ...(x.stage ? { stage: x.stage } : {}) }))),
       commitments: proj.map ? [...proj.map.values()] : null,
       commitmentsTruncated: proj.truncated,
       unparsedRows: latest.unparsedRows,
@@ -506,7 +506,7 @@ export function createMaturationBoardRoutes(ctx: BoardCtx, timings: MaturationBo
     const byDate = new Map<string, ReviewRow[]>();
     for (const h of p.history) {
       const rows = byDate.get(h.date) ?? [];
-      rows.push({ id: h.id, title: null, area: null, summary: null, nextStep: null, purpose: null, goal: null, plan: null, line: null, measure: null, stage: h.stage ?? null, verdict: h.verdict as ReviewRow['verdict'], verdictRaw: h.verdict, evidence: null, evidenceReadToday: !h.carried, measures: null, rule: null, decision: null, action: null, commitments: [], expectedBy: h.due ?? null, shippedAt: null });
+      rows.push({ id: h.id, title: null, area: null, summary: null, nextStep: null, purpose: null, goal: null, plan: null, line: null, measure: null, stage: h.stage ?? null, verdict: h.verdict as ReviewRow['verdict'], verdictRaw: h.verdict, evidence: null, evidenceReadToday: h.carried ? false : h.evidencePresent ? true : null, peerEvidencePresent: h.evidencePresent, stageCompletedOn: h.completed, measures: null, rule: null, decision: null, action: null, commitments: [], expectedBy: h.due ?? null, shippedAt: null });
       byDate.set(h.date, rows);
     }
     const older: ParsedReview[] = [...byDate.entries()].map(([date, rows]) => ({ date, format: 'json', fileName: `${date}.json`, rows, duplicatesDropped: 0, unparsedRows: 0 }));
@@ -771,7 +771,8 @@ export function createMaturationBoardRoutes(ctx: BoardCtx, timings: MaturationBo
       rows: res.review.rows.map(r => ({ ...r, evidenceReadToday: p.rows.find(x => x.id === r.id)?.evidenceReadToday ?? r.evidenceReadToday })),
       history: p.history.slice(0, MAX_HISTORY * 1024)
         .filter(h => h && typeof h.id === 'string' && typeof h.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.date) && typeof h.verdict === 'string')
-        .map(h => ({ date: h.date, id: h.id.slice(0, 160), verdict: h.verdict.slice(0, 32), carried: h.carried === true,
+        .map(h => ({ date: h.date, id: h.id.slice(0, 160), verdict: h.verdict.slice(0, 32), carried: h.carried === true, evidencePresent: h.evidencePresent === true,
+          ...(typeof h.completed === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.completed) ? { completed: h.completed } : {}),
           ...(typeof h.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.due) ? { due: h.due } : {}), ...(typeof h.stage === 'string' ? { stage: h.stage.slice(0, 32) } : {}) })),
     };
     return reviewsFromPayload(safe);

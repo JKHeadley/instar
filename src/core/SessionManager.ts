@@ -82,7 +82,7 @@ import { initialConfinedStartupState, stepConfinedStartup, classifyConfinedStart
 const squash = (text: string): string => text.replace(/\s+/g, '');
 import { extractGeminiFinalAssistantBlock, meaningfulTail, meaningfulNonBlankTail } from './paneText.js';
 import { ensureClaudeFirstRunAnswered } from './ensureInteractiveReady.js';
-import { PROJECT_TRUST_SEEDERS, ENGINE_PRETOOL_GUARDS } from '../providers/adapters/engineSessionHooks.js';
+import { recordFolderTrust, recordOwnFolderTrust, ENGINE_PRETOOL_GUARDS } from '../providers/adapters/engineSessionHooks.js';
 import { isEngineGuardHooksRefusedError, resolveGuardNodePath } from './engineGuardHooks.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 import { endNotedCommands, noteCommands, type NotedCommands, type StoppedCommands } from './stoppedCommands.js';
@@ -6094,6 +6094,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const leased = codexAccount && 'validUntil' in codexAccount ? codexAccount : null;
     if (leased) this.applyLeasedCodexLaunchSettings(argv, envOverrides);
     assertBrowserMcpProfilesSafe(cwd, framework, this.originConfigHome(framework, envOverrides), this.config.projectDir);
+    recordOwnFolderTrust(framework, envOverrides, cwd, this.config.projectDir);
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...envOverrides,
@@ -7193,6 +7194,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
     }
     assertBrowserMcpProfilesSafe(resolvedCwd, headlessFramework, this.originConfigHome(headlessFramework, headlessSpec.envOverrides), this.config.projectDir);
+    recordOwnFolderTrust(headlessFramework, headlessSpec.envOverrides, resolvedCwd, this.config.projectDir);
     const frameworkEnvFlags: string[] = [];
     for (const [k, v] of Object.entries(headlessSpec.envOverrides)) {
       frameworkEnvFlags.push('-e', `${k}=${v}`);
@@ -11765,14 +11767,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // at a "trust this folder?" dialog and never answer. Record the agent's own launch folder first,
     // through the engine's own seeder (adapter table). Under vitest the default home is skipped: it is
     // the operator's real home.
-    const trustSeeder = PROJECT_TRUST_SEEDERS[framework];
-    if (trustSeeder) {
-      const seeded = trustSeeder(launchSpec.envOverrides, options?.cwd ?? this.config.projectDir, { allowDefaultHome: !process.env.VITEST });
-      if (seeded.result.patched) console.log(`[SessionManager] ${framework}: trusted the launch folder in ${seeded.home}`);
-      else if (seeded.result.reason !== 'already-recorded' && seeded.result.reason !== 'no-home') {
-        console.warn(`[SessionManager] ${framework}: could not record folder trust in ${seeded.home} — ${seeded.result.reason}`);
-      }
-    }
+    recordFolderTrust(framework, launchSpec.envOverrides, options?.cwd ?? this.config.projectDir);
     const memoryScoped = Boolean(memoryPlan?.scopeDir && memoryPlan.settingsPath);
     if (memoryScoped) {
       applyMemorySessionLaunch(launchSpec.argv, memoryPlan!.settingsPath!, memoryPlan!.scopeDir!);

@@ -104,6 +104,7 @@ describe('maturation board — production wiring', () => {
     const df = res.body.sources.find((s: { name: string }) => s.name === 'dark-flag');
     expect(df).toBeDefined();
     expect(df.reason).not.toBe('registry-not-running');
+    expect(res.body.features[0].stageDates).toEqual([{ stage: null, first: '2026-01-10', completed: null, confirmed: null }]);
     // The console tile probe answers.
     const probe = await request(server.getApp()).get('/maturation/board?part=probe');
     expect(probe.status).toBe(200);

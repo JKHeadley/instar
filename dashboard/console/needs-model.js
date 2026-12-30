@@ -285,6 +285,7 @@ export const NEED_SOURCES = [
  * fails the floor. `file` + `phrase` must both match the line.
  */
 export const NEED_EXEMPT = [
+  { file: 'conversations.js', phrase: 'Waiting on you', why: 'The conversation row repeats an existing project status. The original question keeps its own action and link.' },
   { file: 'home-model.js', phrase: '', why: 'Home itself: the card the sources feed, which the Needs-you list draws.' },
   { file: 'console.js', phrase: 'What needs you', why: 'Home itself: the card title.' },
   { file: 'needs-strip.js', phrase: '', why: 'The Needs-you strip itself: it draws GET /needs, which these sources feed.' },
