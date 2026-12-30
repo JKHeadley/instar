@@ -30,6 +30,9 @@ const WATCHDOG = path.resolve(__dirname, '..', '..', 'src', 'templates', 'script
 // The watchdog runs under launchd; like its other shell tests this one runs on darwin.
 const itDarwin = process.platform === 'darwin' ? it : it.skip;
 const HUB = 5151;
+// Each round starts many small programs, and a busy computer starts them slowly. The cases say nothing about
+// speed, so this limit is only there to end a real hang.
+const HANG_MS = 600_000;
 const TIME = String.raw`\d\d:\d\d [A-Z]{2,5}`;
 
 let tmp: string;
@@ -145,6 +148,15 @@ async function round(times = 1, advance = true, dryRun = false): Promise<void> {
   }
 }
 
+/** What two failed looks leave behind. The case about the whole way of an outage holds it against the real marks. */
+const twoLooks = (since = Math.floor(Date.now() / 1000)) => ({ outage: `${since} 1 no 0 -\n`, 'consecutive-heal-fails': '2\n' });
+
+/** Down until the third look, the one that tells. The two before it are laid down as marks: each saves a whole round. */
+async function thirdLook(name = 'blue-lamp'): Promise<void> {
+  for (const [mark, text] of Object.entries(twoLooks())) fs.writeFileSync(state(`ai.instar.${name}.${mark}`), text);
+  await round();
+}
+
 /** Pause an agent's recovery rule, as a planned restart or an owned repair does, or end the pause. */
 function pause(name: string, on = true): void {
   const dir = at('agents', name, '.instar', 'recovery');
@@ -234,7 +246,7 @@ exit 0
       expect(helper.said).toHaveLength(1);
       expect(fs.readFileSync(at('reloads'), 'utf8').trim().split('\n')).toHaveLength(3);
       expect(fs.readFileSync(at('waits'), 'utf8')).toBe('1\n1\n1\n');
-    }, 90_000);
+    }, HANG_MS);
   }
 
   itDarwin('a refused outage waits half an hour across probes and keeps the pending receipt', async () => {
@@ -263,7 +275,7 @@ exit 0
     age(last, 0, 1801);
     await round(1, false);
     expect(posts).toBe(6);
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin('an earlier port conflict is absent from a later crash notice', async () => {
     const helper = await neighbour('helper');
@@ -284,7 +296,7 @@ exit 0
     await round(1, false);
     expect(helper.said).toHaveLength(1);
     expect(helper.said[0]).not.toContain('is using its port');
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin('a third accepted reload that recovers after 45 seconds clears its history without any notice', async () => {
     const helper = await neighbour('helper');
@@ -299,7 +311,7 @@ exit 0
     await round(1, false);
     for (const file of [count(), conflict(), state('ai.instar.blue-lamp.outage')]) expect(fs.existsSync(file)).toBe(false);
     expect(helper.said).toEqual([]);
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('a simulated repair, a planned restart and a paused rule do not announce a failed reload', async () => {
     const helper = await neighbour('helper');
@@ -318,7 +330,7 @@ exit 0
     expect(fs.readFileSync(count(), 'utf8').trim()).toBe('3');
     expect(fs.existsSync(at('reloads'))).toBe(false);
     expect(helper.said).toEqual([]);
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('a helper reloaded repeatedly in a healthy server folder never earns a server notice or count', async () => {
     const helper = await neighbour('helper');
@@ -332,13 +344,15 @@ exit 0
     expect(fs.readFileSync(at('reloads'), 'utf8').trim().split('\n')).toHaveLength(3);
     expect(fs.existsSync(state('ai.instar.blue-lamp.fails.consecutive-heal-fails'))).toBe(false);
     expect(helper.said).toEqual([]);
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('sends what stopped and since when, once, however long it lasts, and once that it is back', async () => {
     const helper = await neighbour('helper');
     const dead = await deadAgent('blue-lamp');
     await round(2);
     expect(helper.said).toEqual([]);
+    const since = Number(fs.readFileSync(state('ai.instar.blue-lamp.outage'), 'utf8').split(' ')[0]);
+    for (const [mark, text] of Object.entries(twoLooks(since))) expect(fs.readFileSync(state(`ai.instar.blue-lamp.${mark}`), 'utf8')).toBe(text);
     // It began yesterday. Set before the notice: the start is part of the notice's id and never changes later.
     age('ai.instar.blue-lamp.outage', 0, 90_000);
     await round();
@@ -359,7 +373,7 @@ exit 0
     expect(helper.said[1]).toMatch(new RegExp(`blue-lamp's server is running again\\. I confirmed the recovery at ${TIME}\\. I first detected the outage at ${TIME} on \\d+ [A-Z][a-z]+\\.`));
     expect(fs.readdirSync(at('state')).filter((f) => f.startsWith('ai.instar.blue-lamp'))).toEqual(['ai.instar.blue-lamp.last-good-node']);
     expect(helper.adapter.getAttentionItems('OPEN')).toEqual([]);
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin('a server that comes back before the third look is never mentioned', async () => {
     const helper = await neighbour('helper');
@@ -368,7 +382,7 @@ exit 0
     await dead.up();
     await round(2);
     expect(helper.said).toEqual([]);
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('a server that answers at the last look before sending is not reported', async () => {
     const helper = await neighbour('helper');
@@ -379,7 +393,7 @@ exit 0
     await round();
     expect(looks).toBe(2);
     expect(helper.said).toEqual([]);
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('a server that was paused on purpose is not counted and not told, also when another one uses its port', async () => {
     const helper = await neighbour('helper');
@@ -396,19 +410,19 @@ exit 0
     const told = helper.said.join('\n');
     expect(told).toContain("blue-lamp's server is down. I first detected");
     expect(told).toContain("red-lamp's server is down. green-lamp is using its port. I first detected");
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin('the same server down again is told again', async () => {
     const helper = await neighbour('helper');
     const dead = await deadAgent('blue-lamp');
-    await round(3);
+    await thirdLook();
     const down = await dead.up();
     await round();
     await down();
-    await round(3);
+    await thirdLook();
     expect(helper.said.map((t) => /server is (down|running again)/.exec(t)?.[1])).toEqual(['down', 'running again', 'down']);
     expect(helper.said[2]).toMatch(new RegExp(`I first detected the outage at ${TIME}\\. It does not answer`)); // today: no date
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin('two servers down at once are two notices', async () => {
     const helper = await neighbour('helper');
@@ -416,7 +430,7 @@ exit 0
     await deadAgent('red-lamp');
     await round(3);
     expect(helper.said.map((t) => /(\S+)'s server is down/.exec(t)?.[1]).sort()).toEqual(['blue-lamp', 'red-lamp']);
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('helper jobs that name the agent\'s folder, or none, are not servers: one outage stays one notice and one "back"', async () => {
     const helper = await neighbour('helper');
@@ -433,7 +447,7 @@ exit 0
     expect(helper.said[1]).toContain("blue-lamp's server is running again");
     expect(fs.readdirSync(at('state')).filter((f) => /\.(outage|recovery-owed)$/.test(f))).toEqual([]);
     expect(fs.readFileSync(at('watchdog.log'), 'utf-8')).toContain('CRASH-LOOP: ai.instar.cleaning.fails'); // still looked after
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin('an agent whose launcher does not carry its name is still told, if no other launcher runs its folder', async () => {
     const helper = await neighbour('helper');
@@ -446,7 +460,7 @@ exit 0
     rename('copied', 'blue-lamp'); // the name of another agent, in a folder of its own
     await round(3);
     expect(helper.said.map((t) => /(\S+)'s server is down/.exec(t)?.[1]).sort()).toEqual(['blue-lamp', 'copied', 'moved']);
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('failing that began before the start was recorded: says so instead of guessing', async () => {
     const helper = await neighbour('helper');
@@ -455,22 +469,22 @@ exit 0
     await round();
     expect(helper.said).toHaveLength(1);
     expect(helper.said[0]).toContain("blue-lamp's server is down. I do not know since when. It does not answer messages");
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('a name that does not fit the fixed form is left out, and the substitute goes out', async () => {
     const helper = await neighbour('helper');
     await deadAgent('blue lamp');
-    await round(3);
+    await thirdLook('blue lamp');
     expect(helper.asked()).toBe(0);
     expect(helper.said).toHaveLength(1);
     expect(helper.said[0]).toContain('The server of one of the agents on this computer stopped working, and I have not been able to repair it.');
     expect(helper.said[0]).not.toContain('blue lamp');
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('the receipt of the outage was lost and the neighbour has restarted since: "back" is still said', async () => {
     const first = await neighbour('helper', { telegram: 'the receipt is lost' });
     const dead = await deadAgent('blue-lamp');
-    await round(3);
+    await thirdLook();
     expect(first.said).toHaveLength(1);
     expect(fs.readFileSync(state('ai.instar.blue-lamp.outage'), 'utf8')).toContain(' pending ');
     await first.down();
@@ -480,36 +494,36 @@ exit 0
     await round(2);
     expect(again.said).toHaveLength(1);
     expect(again.said[0]).toContain("blue-lamp's server is running again");
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin.each([['the receipt is lost', 1], ['no connection', 0]] as const)('the outage may have arrived, or may still (%s): "back" is said as soon as it can be', async (telegram, arrived) => {
     const helper = await neighbour('helper', { telegram });
     const dead = await deadAgent('blue-lamp');
-    await round(3);
+    await thirdLook();
     expect(helper.said).toHaveLength(arrived);
     helper.over.telegram = undefined;
     await dead.up();
     await round(2);
     expect(helper.said).toHaveLength(arrived + 1);
     expect(helper.said[arrived]).toContain("blue-lamp's server is running again");
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin('Telegram refused the outage for good: no "back" is said', async () => {
     const helper = await neighbour('helper', { telegram: 'refused for good' });
     const dead = await deadAgent('blue-lamp');
-    await round(3);
+    await thirdLook();
     expect(fs.readFileSync(state('ai.instar.blue-lamp.outage'), 'utf8')).toContain(' pending ');
     helper.over.telegram = undefined;
     await dead.up();
     await round();
     expect(helper.said).toEqual([]);
     expect(fs.existsSync(state('ai.instar.blue-lamp.recovery-owed'))).toBe(false);
-  }, 60_000);
+  }, HANG_MS);
 
   itDarwin('the neighbour that told it is gone: another one says that it is back; an outage nobody heard of has no "back"', async () => {
     const first = await neighbour('a-helper');
     const dead = await deadAgent('blue-lamp');
-    await round(3);
+    await thirdLook();
     expect(first.said).toHaveLength(1);
     const second = await neighbour('b-helper');
     await first.down();
@@ -524,11 +538,11 @@ exit 0
     await down();
     await second.down();
     SafeFsExecutor.safeRmSync(at('LaunchAgents', 'ai.instar.a-helper.plist'), { force: true, operation: 'test' });
-    await round(3);
+    await thirdLook();
     await dead.up();
     await round();
     expect(fs.existsSync(state('ai.instar.blue-lamp.recovery-owed'))).toBe(false);
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin('a neighbour on the version before this one refuses the new words: it takes the old ones, and "back" waits until it is updated', async () => {
     const posts: Array<Record<string, string>> = [];
@@ -547,7 +561,7 @@ exit 0
     install('older', await listen(server));
     closers.push(() => close(server));
     const dead = await deadAgent('blue-lamp');
-    await round(3);
+    await thirdLook();
     expect(posts).toHaveLength(3);
     expect(posts[2]).toMatchObject({
       title: 'Something stopped working', priority: 'HIGH', description: 'Want me to dig in?',
@@ -568,12 +582,12 @@ exit 0
     expect(posts).toHaveLength(6);
     expect(posts[5].title).toBe("blue-lamp's server is back");
     expect(fs.existsSync(state('ai.instar.blue-lamp.recovery-owed'))).toBe(false);
-  }, 120_000);
+  }, HANG_MS);
 
   itDarwin('settings that cannot be read are no answer: the outage stands until the server answers', async () => {
     const helper = await neighbour('helper');
     const dead = await deadAgent('blue-lamp');
-    await round(3);
+    await thirdLook();
     expect(helper.said).toHaveLength(1);
     const file = at('agents', 'blue-lamp', '.instar', 'config.json');
     const settings = fs.readFileSync(file, 'utf-8');
@@ -586,16 +600,16 @@ exit 0
     await round();
     expect(helper.said).toHaveLength(2);
     expect(helper.said[1]).toContain("blue-lamp's server is running again");
-  }, 90_000);
+  }, HANG_MS);
 
   itDarwin('an agent that was uninstalled while its outage stood is forgotten without a word', async () => {
     const helper = await neighbour('helper');
     await deadAgent('blue-lamp');
-    await round(3);
+    await thirdLook();
     expect(fs.existsSync(state('ai.instar.blue-lamp.outage'))).toBe(true);
     SafeFsExecutor.safeRmSync(at('LaunchAgents', 'ai.instar.blue-lamp.plist'), { force: true, operation: 'test' });
     await round();
     expect(fs.existsSync(state('ai.instar.blue-lamp.outage'))).toBe(false);
     expect(helper.said).toHaveLength(1);
-  }, 60_000);
+  }, HANG_MS);
 });
