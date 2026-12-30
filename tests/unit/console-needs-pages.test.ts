@@ -388,15 +388,67 @@ describe('the Needs-you strip is one calm line until opened (Justin, 2026-11-20)
       { id: 'b', title: 'Second', why: '', tone: 'attn', action: { kind: 'href', href: '#/x' } }], ...over } });
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-  it('closed: one button with the dot, "Needs you · 12+", the first need, and no list or could-not-check prose', async () => {
+  it('closed: separate list button and title link with the dot, "Needs you · 12+", the first need, and no list or could-not-check prose', async () => {
     stop = mountNeedsStrip(host, { get: async () => answer(), hrefFor: (a: { href: string }) => a.href, open: false });
     await settle();
     const line = host.querySelector('button.needs-compact')!;
     expect(line.getAttribute('aria-expanded')).toBe('false');
+    expect(line.querySelector('a')).toBeNull();
+    expect(host.querySelector('a.needs-compact-first')?.getAttribute('href')).toBe('#/work/plans');
     expect(host.querySelector('.needs-compact-label')!.textContent).toBe('Needs you · 12+');
     expect(host.querySelector('.needs-compact-first')!.textContent).toBe('Rebuild any machine in one step');
     expect(host.querySelector('.needs-rows')).toBeNull();
     expect(host.textContent).not.toContain('Could not check');
+  });
+  it('restores a focused collapsed Inbox link only for the same request and destination', async () => {
+    vi.useFakeTimers();
+    try {
+      let id = 'a', href = '#/work/plans';
+      const get = vi.fn(async () => answer({ complete: true, count: 1,
+        items: [{ id, title: 'Plan failed', action: { kind: 'href', href } }] }));
+      stop = mountNeedsStrip(host, { get, hrefFor: (a: { href: string }) => a.href, open: false });
+      setInboxMode(host, true);
+      await vi.advanceTimersByTimeAsync(0);
+      host.querySelector<HTMLButtonElement>('.needs-close')!.click();
+      const link = () => host.querySelector<HTMLAnchorElement>('a.needs-compact-first')!;
+      expect(link()?.getAttribute('href')).toBe(href);
+      link().focus();
+      await vi.advanceTimersByTimeAsync(STRIP_REFRESH_MS);
+      expect(document.activeElement).toBe(link());
+      id = 'b';
+      await vi.advanceTimersByTimeAsync(STRIP_REFRESH_MS);
+      expect(document.activeElement).toBe(host.querySelector('button.needs-compact'));
+      expect(link()?.getAttribute('href')).toBe(href);
+      link().focus();
+      href = '#/work/board';
+      await vi.advanceTimersByTimeAsync(STRIP_REFRESH_MS);
+      expect(link().getAttribute('href')).toBe(href);
+      expect(document.activeElement).toBe(host.querySelector('button.needs-compact'));
+    } finally {
+      stop?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a title without a destination in the list button', async () => {
+    stop = mountNeedsStrip(host, { get: async () => answer(), hrefFor: () => null, open: false });
+    await settle();
+    expect(host.querySelector('a')).toBeNull();
+    expect(host.querySelector('button.needs-compact .needs-compact-first')?.textContent).toBe('Rebuild any machine in one step');
+  });
+  it.each([true, false])('links only the first visible request after filtering (instructions first %s)', async (instructionsFirst) => {
+    const mismatch = { title: 'Wrong card', presentation: 'work-card-question', source: 'workBoard',
+      action: { kind: 'answer', cardId: 'wc_1111111111111111' }, detail: { cardRead: '/work-board/cards/wc_2222222222222222' } };
+    const instruction = { title: 'Choose a time', action: { kind: 'instructions', steps: ['Open the calendar'] } };
+    const href = '#/work/board?card=wc_0123456789abcdef';
+    const failure = { title: 'Garden backup failed', legacy: true, parser: 'legacy-v1', action: { kind: 'href', href } };
+    const items = [mismatch, ...(instructionsFirst ? [instruction, failure] : [failure, instruction])];
+    stop = mountNeedsStrip(host, { get: async () => answer({ schemaVersion: 2, items, count: 3 }),
+      hrefFor: (a: { href: string }) => a.href, open: false });
+    await settle();
+    expect(host.querySelector('.needs-compact-first')?.textContent).toBe(instructionsFirst ? instruction.title : failure.title);
+    expect(host.querySelector('a')?.getAttribute('href')).toBe(instructionsFirst ? undefined : href);
+    expect(host.textContent).not.toContain('Wrong card');
   });
   it('opening shows the full list and the could-not-check line; Hide closes it again', async () => {
     stop = mountNeedsStrip(host, { get: async () => answer(), hrefFor: (a: { href: string }) => a.href, open: false });

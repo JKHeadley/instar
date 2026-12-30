@@ -559,21 +559,35 @@ function paintCard(def, model, repaint = false) {
   return model;
 }
 
+const headlineKeys = new WeakMap();
 function paintHeadline(models) {
   const h = headline(models);
   const h1 = $('#heroTitle');
   const sub = $('#heroSub');
   if (!h1) return;
   h1.closest('.hero').setAttribute('data-tone', h.tone);
-  h1.replaceChildren();
   const href = h.href || actionHref(h.action);
-  if ((h.tone === 'attn' || h.tone === 'bad') && href) {
-    h1.append(el('a', { class: 'hero-action', href, target: href.startsWith('https://') ? '_blank' : null,
-      rel: href.startsWith('https://') ? 'noopener' : null, text: h.text }));
+  const linked = (h.tone === 'attn' || h.tone === 'bad') && href;
+  const key = linked ? JSON.stringify([models.needs?.firstId, href, h.text]) : null;
+  const previous = h1.querySelector('a.hero-action');
+  const keep = previous && linked && headlineKeys.get(previous) === key;
+  const lostFocus = previous && document.activeElement === previous && !keep;
+  if (!keep) h1.replaceChildren();
+  if (keep) {
+    previous.classList.remove('hero-first-line');
+  } else if (linked) {
+    const link = el('a', { class: 'hero-action', href, target: href.startsWith('https://') ? '_blank' : null,
+      rel: href.startsWith('https://') ? 'noopener' : null, text: h.text });
+    headlineKeys.set(link, key);
+    h1.append(link);
   } else if (h.tone === 'ok') {
     const words = h.text.split(' ');
     h1.append(document.createTextNode(words.slice(0, -1).join(' ') + (words.length > 1 ? ' ' : '')), el('span', { class: 'accent', text: words[words.length - 1] }));
   } else h1.textContent = h.text;
+  if (lostFocus) {
+    h1.tabIndex = -1;
+    h1.focus({ preventScroll: true });
+  }
   // The count itself is explained by the "What needs you" card underneath; the sub-line only qualifies it.
   sub.textContent = h.sub || '';
   // A question too long for the headline's room stands in the card below; the headline then says how many there are.
@@ -582,8 +596,11 @@ function paintHeadline(models) {
     // Measured at the reserved height, so a long question never moves the page, not even for a moment.
     hero.style.height = hero.ownerDocument.defaultView.getComputedStyle(hero).minHeight;
     if (Math.max(h1.getBoundingClientRect().bottom, sub.getBoundingClientRect().bottom) > hero.getBoundingClientRect().bottom + 1) {
-      (h1.querySelector('a') || h1).textContent = h.short;
-      sub.textContent = h.action ? 'Tap to review and respond.' : '';
+      // A generic count must never navigate to just one of several requests.
+      const link = h1.querySelector('a');
+      if (link) link.classList.add('hero-first-line');
+      else h1.textContent = h.short;
+      sub.textContent = link ? 'Open the first request.' : '';
     }
     hero.style.height = '';
   }
