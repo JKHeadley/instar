@@ -53,6 +53,7 @@ function createTempDir(): { dir: string; cleanup: () => void } {
 interface MockDeps {
   sentMessages: Array<{ topicId: number; text: string; metadata?: ProxyMetadata }>;
   capturedOutput: string;
+  afterFirstRead?: string;
   aliveSessions: Set<string>;
   topicSessionMap: Map<number, string>;
   processes: Array<{ pid: number; command: string }>;
@@ -67,6 +68,7 @@ function createMockConfig(tmpDir: string, deps: MockDeps, overrides?: Partial<Pr
     intelligence: {
       evaluate: async (prompt: string) => {
         deps.llmCallCount++;
+        if (deps.llmCallCount === 1 && deps.afterFirstRead) deps.capturedOutput += deps.afterFirstRead;
         const response = deps.llmResponses.shift() ?? 'The agent is currently working on something.';
         return response;
       },
@@ -430,15 +432,17 @@ describe.concurrent('PresenceProxy E2E', () => {
     for (const [what, evaluate] of [
       ['fails', async () => { throw new Error('LLM unavailable'); }],
       ['answers with a link', async () => 'Check https://malicious.com for the latest update'],
+      ['answers with data', async () => '{"flagged":false}'],
     ] as const) {
       it(`uses the fixed text when the model ${what}`, async ({ expect, onTestFinished }) => {
         const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
         const proxy = newProxy(createMockConfig(tmpDir, deps, { intelligence: { evaluate } }));
         proxy.start();
         proxy.onMessageLogged(makeUserMessage(100, 'test'));
+        deps.capturedOutput += '\nRead the project file.';
         await waitFor(() => deps.sentMessages.length >= 2, { timeoutMs: 5000 });
         expect(deps.sentMessages[1].text).not.toContain('https://');
-        expect(deps.sentMessages[1].text).toContain('TestAgent is still working');
+        expect(deps.sentMessages[1].text).toContain('can’t tell what has changed');
       });
     }
 
@@ -447,7 +451,7 @@ describe.concurrent('PresenceProxy E2E', () => {
       // Tier 2's summary takes longer than the Tier 3 mark (proxyScaled(3000) at 0.01), as on a
       // loaded or just-woken machine. Before the fix the next tier was scheduled only
       // when its mark was still ahead, so the watch ended silently.
-      deps.llmResponses = ['Reading.', 'Progress.'];
+      deps.llmResponses = ['The project file was read.', 'working\nThe build started.'];
       const config = createMockConfig(tmpDir, deps);
       const evaluate = config.intelligence.evaluate.bind(config.intelligence);
       let slow = true;
@@ -461,6 +465,8 @@ describe.concurrent('PresenceProxy E2E', () => {
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'build it'));
+      deps.capturedOutput += '\nRead the project file.';
+      deps.afterFirstRead = '\nBuild started.';
 
       await waitFor(() => deps.sentMessages.length >= 3, { timeoutMs: 10000 });
       expect(deps.sentMessages.map(m => m.metadata?.tier)).toEqual([1, 2, 3]);
@@ -472,47 +478,54 @@ describe.concurrent('PresenceProxy E2E', () => {
   describe('Tier 3 — Stall Assessment', () => {
     it('classifies as working when active child processes exist', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['Reading.', 'Progress.'];
+      deps.llmResponses = ['The project file was read.', 'working\nThe build started.'];
       deps.processes = [{ pid: 1234, command: 'node /usr/bin/claude' }];
       const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
+      deps.capturedOutput += '\nRead the project file.';
+      deps.afterFirstRead = '\nBuild started.';
 
       // Wait for all three tiers
       await waitFor(() => deps.sentMessages.length >= 3, { timeoutMs: 10000 });
 
       const tier3Msg = deps.sentMessages.find(m => m.metadata?.tier === 3);
       expect(tier3Msg).toBeDefined();
-      expect(tier3Msg!.text).toContain('still actively working');
+      expect(tier3Msg!.text).toContain('The build started.');
+      expect(proxy.getState(100)?.tier3Assessment).toBe('working');
       expect(tier3Msg!.text).not.toContain('unstick');
     });
 
     it('classifies long-running processes as waiting', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['Reading.', 'Progress.'];
+      deps.llmResponses = ['The project file was read.', 'working\nThe build started.'];
       deps.processes = [{ pid: 5678, command: 'npm install' }];
       const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
+      deps.capturedOutput += '\nRead the project file.';
+      deps.afterFirstRead = '\nBuild started.';
 
       await waitFor(() => deps.sentMessages.length >= 3, { timeoutMs: 10000 });
 
       const tier3Msg = deps.sentMessages.find(m => m.metadata?.tier === 3);
       expect(tier3Msg).toBeDefined();
-      expect(tier3Msg!.text).toContain('still actively working');
+      expect(tier3Msg!.text).toContain('The build started.');
+      expect(proxy.getState(100)?.tier3Assessment).toBe('waiting');
       expect(tier3Msg!.text).not.toContain('unstick');
     });
 
     it('describes a stall without asking the user to unstick it, and getState exposes tier3FiredAt for StallTriageNurse coordination', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['Progress.', 'stalled\nNo output change for several minutes.'];
+      deps.llmResponses = ['The check started.', 'stalled\nNo output change for several minutes.'];
       deps.processes = []; // No child processes
       const proxy = newProxy(createMockConfig(tmpDir, deps));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
+      deps.capturedOutput += '\nThe check started.';
 
       await waitFor(() => deps.sentMessages.length >= 3, { timeoutMs: 10000 });
 
@@ -528,34 +541,33 @@ describe.concurrent('PresenceProxy E2E', () => {
 
     it('does not let a tier-3 model override a fresh deterministic Codex live signal', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      deps.llmResponses = ['Progress.', 'stalled\nNo child process was visible.'];
+      deps.llmResponses = ['The check started.', 'stalled\nNo child process was visible.'];
       deps.processes = [];
       let captures = 0;
       const proxy = newProxy(createMockConfig(tmpDir, deps, {
         agentFramework: 'codex-cli',
-        captureSessionOutput: () => `• Working (${++captures}m 17s • esc to interrupt)`,
+        captureSessionOutput: () => ++captures === 1 ? 'Previous pane.' : `Previous pane.\nThe check started.\n• Working (${captures}m 17s • esc to interrupt)`,
       }));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
 
-      await waitFor(() => deps.sentMessages.length >= 3, { timeoutMs: 10000 });
-
-      const tier3Msg = deps.sentMessages.find(m => m.metadata?.tier === 3);
-      expect(tier3Msg?.text).toContain('still actively working');
-      expect(tier3Msg?.text).not.toContain('unstick');
-      expect(deps.llmCallCount).toBe(1); // Tier 2 only; tier 1 asks no model and tier 3 trusts the live signal.
+      await waitFor(() => !!proxy.getState(100)?.tier3FiredAt, { timeoutMs: 10000 });
+      expect(proxy.getState(100)?.tier3Assessment).toBe('working');
+      expect(deps.sentMessages.map(m => m.metadata?.tier)).toEqual([1, 2]);
+      expect(deps.llmCallCount).toBe(2); // One writer per progress check. The signal still controls the verdict.
     });
 
     it('still assesses an unchanged live-looking pane as potentially stalled', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
       deps.capturedOutput = '• Working (2m 17s • esc to interrupt)';
-      deps.llmResponses = ['Progress.', 'stalled\nThe pane has not changed.'];
+      deps.llmResponses = ['The check started.', 'stalled\nThe pane has not changed.'];
       deps.processes = [];
       const proxy = newProxy(createMockConfig(tmpDir, deps, { agentFramework: 'codex-cli' }));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
+      deps.capturedOutput += '\nThe check started.';
       await waitFor(() => deps.sentMessages.length >= 3, { timeoutMs: 10000 });
 
       const tier3Msg = deps.sentMessages.find(m => m.metadata?.tier === 3);
