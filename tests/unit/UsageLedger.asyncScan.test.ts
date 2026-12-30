@@ -205,6 +205,74 @@ describe('UsageLedger.scanTickAsync', () => {
     expect(asked()).toBe(3);
   });
 
+  describe('with the ledger in a file, as on the server', () => {
+    const ALL = 'SELECT path, inode, offset FROM checkpoints';
+    function fileLedger() {
+      const dbPath = path.join(tmp, 'ledger.db');
+      const db = new Database(dbPath);
+      const ledger = newLedger({ dbPath, databaseFactory: () => db });
+      const prepare = vi.spyOn(db, 'prepare');
+      return { db, dbPath, ledger, askedHere: () => prepare.mock.calls.filter(([sql]) => sql === ALL).length };
+    }
+    const grown = () => path.join(claudeA, 'projects', encodeClaudeProjectDir(home), 's1.jsonl');
+
+    it('never reads the whole checkpoint table on the main thread, and still reads exactly the file that grew', async () => {
+      const { ledger, askedHere } = fileLedger();
+      expect((await ledger.scanTickAsync()).filesRead).toBe(5);
+      expect((await ledger.scanTickAsync()).filesRead).toBe(0);
+      fs.appendFileSync(grown(), line('s1', home));
+      expect(await ledger.scanTickAsync()).toMatchObject({ filesRead: 1, rowsInserted: 1 });
+      expect((await ledger.scanTickAsync()).filesRead).toBe(0);
+      expect(askedHere()).toBe(0);
+    });
+
+    it('reads a file again when its checkpoint was cleaned up, without counting it twice', async () => {
+      const { ledger, askedHere } = fileLedger();
+      await ledger.scanTickAsync();
+      const total = ledger.totals(T0 - DAY);
+      fs.renameSync(grown(), grown() + '.away');
+      expect(await ledger.dropMissingCheckpointsAsync()).toBe(1);
+      fs.renameSync(grown() + '.away', grown());
+      expect(await ledger.scanTickAsync()).toMatchObject({ filesRead: 1, rowsInserted: 0 });
+      expect(ledger.totals(T0 - DAY)).toEqual(total);
+      expect(askedHere()).toBe(0);
+    });
+
+    it('reads a file again after its batch was rolled back', async () => {
+      const { db, ledger, askedHere } = fileLedger();
+      await ledger.scanTickAsync();
+      const total = ledger.totals(T0 - DAY);
+      let refused = 1;
+      db.function('refused', () => refused);
+      db.exec("CREATE TEMP TRIGGER refuse BEFORE UPDATE ON checkpoints WHEN refused() = 1 BEGIN SELECT RAISE(ABORT, 'refused'); END");
+      fs.appendFileSync(grown(), line('s1', home));
+      await ledger.scanTickAsync().catch(() => undefined);
+      expect(ledger.totals(T0 - DAY)).toEqual(total);
+      refused = 0;
+      expect(await ledger.scanTickAsync()).toMatchObject({ filesRead: 1, rowsInserted: 1 });
+      expect(askedHere()).toBe(0);
+    });
+
+    it('asks on the main thread, as before, when the worker gives no answer', async () => {
+      const { dbPath, ledger, askedHere } = fileLedger();
+      await ledger.scanTickAsync();
+      // The worker opens the file by its name; the open ledger does not need the name.
+      fs.renameSync(dbPath, dbPath + '.moved');
+      fs.appendFileSync(grown(), line('s1', home));
+      expect(await ledger.scanTickAsync()).toMatchObject({ filesRead: 1, rowsInserted: 1 });
+      expect(askedHere()).toBeGreaterThan(0);
+    });
+
+    it('ends without an error when the ledger closes while the worker reads', async () => {
+      const { ledger, askedHere } = fileLedger();
+      await ledger.scanTickAsync();
+      const pending = ledger.scanTickAsync();
+      ledger.close();
+      await expect(pending).resolves.toMatchObject({ filesRead: 0, rowsInserted: 0 });
+      expect(askedHere()).toBe(0);
+    });
+  });
+
   it('matches live totals after growth, shrinkage, a new inode and a write just after a size check', async () => {
     const sync = newLedger(), ledger = newLedger();
     const file = path.join(claudeA, 'projects', encodeClaudeProjectDir(home), 's1.jsonl');
