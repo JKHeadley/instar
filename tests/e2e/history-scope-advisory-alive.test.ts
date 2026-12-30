@@ -17,6 +17,7 @@ describe('historical scope advisory is alive in AgentServer', () => {
   const prompts: string[] = [];
   const sent: string[] = [];
   let pass = false;
+  let rule = 'B27_HISTORY_SCOPE';
   beforeAll(async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'history-scope-agent-'));
     const stateDir = path.join(home, '.instar');
@@ -24,14 +25,14 @@ describe('historical scope advisory is alive in AgentServer', () => {
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     const config = {
       projectName: 'fixture', projectDir: home, stateDir, port: 0, authToken: 'fixture-history', version: '0.0.0',
-      toneGate: { advisoryMigration: false },
+      toneGate: { advisoryMigration: false, strongCheck: { enabled: true } },
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], monitoring: {}, updates: {},
     } as unknown as InstarConfig;
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'fixture', port: 0 }));
-    const intelligence: IntelligenceProvider = { evaluate: async (prompt) => {
+    const intelligence: IntelligenceProvider = { singleSubscription: true, evaluate: async (prompt) => {
       prompts.push(prompt);
-      return JSON.stringify(pass ? { pass: true, rule: '', issue: '', suggestion: '' } : { pass: false, rule: 'B27_HISTORY_SCOPE', issue: 'Unqualified historical absence.', suggestion: 'State the evidence limits.' });
+      return JSON.stringify(pass ? { pass: true, rule: '', issue: '', suggestion: '' } : { pass: false, rule, issue: 'Unqualified historical absence.', suggestion: 'State the evidence limits.' });
     } };
     // Same gate construction and config resolver as commands/server.ts; only the model and Telegram wire are scripted.
     const gate = new MessagingToneGate(intelligence, () => resolveToneGateOperatorConfig(config));
@@ -59,5 +60,15 @@ describe('historical scope advisory is alive in AgentServer', () => {
     const delivered = await request(server.getApp()).post('/telegram/reply/42').set('Authorization', 'Bearer fixture-history').send({ text, metadata: { toneAdvisoryComplied: 'B27_HISTORY_SCOPE' } });
     expect(delivered.status).toBe(200);
     expect(sent).toEqual([text]);
+  });
+  it('hands a message that only corrects an earlier one back to the agent, with what to do instead', async () => {
+    pass = false; rule = 'B29_CORRECTS_EARLIER';
+    const before = sent.length;
+    const held = await request(server.getApp()).post('/telegram/reply/42').set('Authorization', 'Bearer fixture-history').send({ text: 'Correction: I said the bakery opens at eight, it is nine.' });
+    expect(held.status).toBe(422);
+    expect(held.body).toMatchObject({ error: 'tone-gate-advisory', rule: 'B29_CORRECTS_EARLIER', notSent: true });
+    expect(held.body.suggestion).toContain('repair the fact where it stands');
+    expect(prompts.at(-1)).toContain('=== CORRECTIONS OF EARLIER MESSAGES ===');
+    expect(sent).toHaveLength(before);
   });
 });
