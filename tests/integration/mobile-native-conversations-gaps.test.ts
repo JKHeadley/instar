@@ -305,7 +305,7 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
           chiefOfStaff: () => ({ pinnedKey: null, parents: new Map([[`telegram:${OLD}`, null]]), noPersonFound: new Map(over.checkedAt === null ? [] : [[`telegram:${OLD}`, over.checkedAt ?? days(2)]]) }),
           creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map(), confirmedProjects: new Set(over.projects ?? []),
             cardEvidence: [], resolveRef: raw => (raw === `telegram:${OLD}` ? raw : null) }),
-          ...(over.pinned ? { listPins: { pinnedFor: () => [{ ref: `telegram:${OLD}`, atMs: 1 }] } as never } : {}),
+          ...(over.pinned ? { listPins: { pinnedFor: () => [{ ref: `telegram:${OLD}`, atMs: 1 }], mutedFor: () => [] } as never } : {}),
           ...over.work,
         } });
     };
@@ -526,7 +526,7 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
         topics: ([[700, -0.1], [701, 1], [705, 2], [702, 20], [703, 30], [704, 40]] as const).map(([topicId, n]) => ({ topicId, topicName: 'Trail', lastActivity: days(n) })),
         work: {
           unread: { enabled: () => true, resolveReader: () => ({ key: 'owner' }), touchBaseline: () => undefined, readUpTo: () => null, rowFields, rowMark } as never,
-          listPins: { pinnedFor: () => [{ ref: 'telegram:704', atMs: 1 }] } as never, projectRowsBeside: () => on,
+          listPins: { pinnedFor: () => [{ ref: 'telegram:704', atMs: 1 }], mutedFor: () => [] } as never, projectRowsBeside: () => on,
           creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map([['telegram:702', 'telegram:701'], ['telegram:704', 'telegram:701']]),
             confirmedProjects: new Set(['telegram:701', `app:${key}`]), cardEvidence: [], resolveRef: (raw) => raw }),
         },
