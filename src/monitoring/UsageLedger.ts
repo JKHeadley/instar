@@ -693,8 +693,8 @@ export class UsageLedger {
     set.run('machine_id', this.opts.machineId);
     set.run('agent_id', this.opts.agentId);
     set.run('change_seq', '0');
-    set.run('raw_rows', String((this.db.prepare('SELECT COUNT(*) AS n FROM usage_events').get() as { n: number }).n));
-    void get;
+    // Counting reads the whole table, which grows by the day: only once, when the number does not stand there yet.
+    if (!get.get('raw_rows')) set.run('raw_rows', String((this.db.prepare('SELECT COUNT(*) AS n FROM usage_events').get() as { n: number }).n));
   }
 
   private metaGet(key: string): string | null {
