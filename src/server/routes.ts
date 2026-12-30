@@ -1015,7 +1015,7 @@ import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
 import { withNoticeConversation, telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
-import { acceptedTap, ANSWER_HINT, ANSWER_TAP_PREFIX, answersFromSection, hasAskSection, namedAnswers, type AnswerTapOutcome } from '../messaging/answerButtons.js';
+import { acceptedTap, ANSWER_HINT, ANSWER_TAP_PREFIX, answersFromSection, hasAskSection, namedAnswers, withClearNo, type AnswerTapOutcome } from '../messaging/answerButtons.js';
 import { answerWorkCardTap, namedTasksOffer, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
 import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
 import { callerHasDocumentHome, detectOldViewLink } from '../documents/readablePages.js';
@@ -25676,7 +25676,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     // The answers the sender named for its question (`--answer`). Ones that do not fit on buttons never hold the message: it goes out as text.
     const named = namedAnswers(metadata?.answers);
-    const senderAnswers = named && (Array.isArray(named) ? named : []);
+    const senderAnswers = named && (Array.isArray(named) ? withClearNo(named) : []);
 
     // ── X-Instar-DeliveryId server-side dedup (Layer 3 spec §3d step 4) ──
     // 24h LRU keyed on the header value. A duplicate POST with the same
