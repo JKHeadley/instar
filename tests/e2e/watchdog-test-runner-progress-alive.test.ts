@@ -341,6 +341,10 @@ describe('E2E: a real test run past the floor is spared while it is still workin
       await pollBoth();
       await delay(POLL_GAP_MS);
       await pollBoth();
+      if (!idle.signal.mock.calls.length) {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
+        try { await (idle.wd as any).checkSession('echo-real-suite'); } finally { clock.mockRestore(); }
+      }
     }, 90_000);
 
     it('does not judge or interrupt it, and says why, while its CPU time is climbing', () => {
