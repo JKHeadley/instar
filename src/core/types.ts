@@ -3038,6 +3038,9 @@ export interface MultiMachineConfig {
     cosTreeImport?: boolean;
     /** Machine ids to sign when the graph is first created. Absent means every paired machine. Has no effect afterwards. */
     genesisMembers?: string[];
+    /** True lets the shared record rest on this machine while it holds none of it: nothing opens it, no machine is asked
+     *  for it, and Conversations answers from the project list. Absent or false: as always. Read at start. */
+    sharedRecordRests?: boolean;
     storage?: { enabled: boolean; /** Resource budget only; per-record/proof wire caps remain fixed. Default 32 MiB. */ stagingDiskQuotaBytes?: number };
     agentId?: string;
     membership?: import('./GraphMembershipTypes.js').GraphMembershipEpoch;

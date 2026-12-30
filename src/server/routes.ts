@@ -21,7 +21,7 @@ import { authorOfLatestInbound, ordinaryPairedSend, standingPeerEligibility, isS
 import { sameAgentThreadlineTarget, sameAgentThreadlineRefusal } from '../core/sameAgentThreadlineSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
-import { OWNER_WORD_NOTE_MAX } from '../core/ChiefOfStaffStore.js';
+import { CHAT_GROUP_CHATS_MAX, OWNER_WORD_NOTE_MAX, parseChatGroup } from '../core/ChiefOfStaffStore.js';
 import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
 import { parseTelegramInboundStatusNotice } from '../messaging/userNotices.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
@@ -11834,6 +11834,24 @@ export function createRoutes(ctx: RouteContext): Router {
     const batches = ctx.chiefOfStaffLoop.placements.batches();
     if (!batches) { res.status(503).json({ error: 'history-unreadable' }); return; }
     res.json({ batches });
+  });
+  // Chat groups (ChatPlacements.ts makeGroup): conversations that belong together and are no project.
+  router.post('/chief-of-staff/groups', async (req, res) => {
+    if (!ctx.chiefOfStaffLoop?.placements) { res.status(503).json({ error: 'chief-of-staff not enabled on this agent' }); return; }
+    const { title, chats, place, id, remove, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+    const back = remove === true && typeof id === 'string' && title === undefined && chats === undefined && place === undefined;
+    const group = remove === undefined && id === undefined ? parseChatGroup(title, chats, place) : null;
+    if (Object.keys(rest).length || (!back && !group)) {
+      res.status(400).json({ error: `send { title, chats: [2 to ${CHAT_GROUP_CHATS_MAX} chats] } or { title, place: chat } to make a group, or { id, remove: true } to take it back` }); return;
+    }
+    const r = back ? await ctx.chiefOfStaffLoop.placements.removeGroup(id as string) : await ctx.chiefOfStaffLoop.placements.makeGroup(group!);
+    res.status(!r.ok && r.reason === 'no-such-group' ? 404 : placementStatus(r)).json(r);
+  });
+  router.get('/chief-of-staff/groups', (_req, res) => {
+    if (!ctx.chiefOfStaffLoop?.placements) { res.status(503).json({ error: 'chief-of-staff not enabled on this agent' }); return; }
+    const groups = ctx.chiefOfStaffLoop.placements.groups();
+    if (!groups) { res.status(503).json({ error: 'history-unreadable' }); return; }
+    res.json({ groups });
   });
   // POST /chief-of-staff/projects — the owner binds a conversation as a project (spec §1.3: a binding is
   // written ONLY by an owner tap; here the dashboard's PIN is that tap). Body: conversationKey, goal,
