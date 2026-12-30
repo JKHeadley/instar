@@ -2769,14 +2769,6 @@ export interface MachineCapacity {
      *  → a fronting peer never proxies a /view to it (it stays local-only there).
      *  Advertised only when the dark ws44PoolLinks flag resolved on. */
     ws44PoolLinks?: boolean;
-    /** WS4.3 (§WS4.3 "Cutover discipline"): this machine claims scheduled jobs
-     *  via the durable, epoch-fenced JOURNAL LEASE rather than the legacy AgentBus
-     *  broadcast. The cutover engages pool-wide ONLY when EVERY online peer
-     *  advertises this — a peer that does not (older version, flag off there)
-     *  keeps the whole pool on the bus (invariant-5 flag coherence). ABSENT/false
-     *  = non-participant (the conservative side). Advertised only when the dark
-     *  ws43JournalLease flag is on AND not dry-run. */
-    ws43JournalLease?: boolean;
     /** WS4.4 (f) global pool-cache unification (§WS4.4 clause (f)): this machine
      *  routes its pool-scope per-peer fan-out through the shared PoolPollCache.
      *  Advertised only when the dark ws44PoolCache flag resolved on; ABSENT/false
@@ -2983,6 +2975,8 @@ export interface LeaseSelfHealConfig {
  * Spec: docs/specs/multi-transport-mesh-comms.md §Frontloaded Decisions.
  */
 export interface MeshTransportConfig {
+  /** Stable reachable address for a host whose network namespace cannot discover it. */
+  advertisedAddress?: string;
   /** Master switch for Layers 0-2 + the 0.0.0.0 server bind. Default true; single-machine no-op. */
   enabled?: boolean;
   /** Hedge delay before firing the remaining ropes in parallel (Decision 3). Default 1500ms. Min 0. */
@@ -3232,15 +3226,6 @@ export interface MultiMachineConfig {
    */
   pollFollowsLease?: { enabled?: boolean; dryRun?: boolean };
   /**
-   * lease-lapse-deferred-role-restart — after a pure self-lapse with no other holder, defer the role
-   * restart within a bounded paused-time budget. Dev-gated: omitted means live on a development
-   * agent and dark on the fleet; an explicit false restores the shipped path byte for byte. Read at
-   * every deferral decision and re-check.
-   */
-  deferRoleRestartOnSelfLapse?: boolean;
-  /** Paused-time budget per lapse episode, ms (default 300000, clamped to [240000, 900000]); read at boot. */
-  deferredRoleRestartGraceMs?: number;
-  /**
    * B1 — explicit operator poll override (LOCAL config floor above the lease
    * intent). 'force-mute' = never poll (Phase-0 telegramPolling:false also maps
    * here); 'force-poll' = always poll. Absent = follow the lease.
@@ -3425,24 +3410,6 @@ export interface MultiMachineConfig {
      * attention item. Single-machine agents always hold the lease → never fires.
      */
     ws43RoleGuard?: boolean;
-    /**
-     * WS4.3 journal-lease cutover (§WS4.3, "Cutover discipline"). When on AND
-     * the pool is flag-coherent (every online peer advertises ws43JournalLease),
-     * job claims upgrade from the best-effort AgentBus broadcast to a durable,
-     * epoch-fenced lease over the replicated journal. The cutover gate
-     * (JobLeaseCutoverGate) guarantees the two mechanisms are NEVER both live for
-     * a job set (the named migration hazard). DEFAULT (undefined/false) = strict
-     * no-op (legacy bus path). A mixed/older pool, or single-machine, also stays
-     * on the bus — degrade conservatively.
-     */
-    ws43JournalLease?: boolean;
-    /**
-     * WS4.3 journal-lease DRY-RUN (the WS-wide "log intended claims" posture).
-     * When coherent-but-dry-run, the intended journal claim is LOGGED but the
-     * legacy bus path still runs. DEFAULT (undefined→true via ConfigDefaults) =
-     * dry-run, the first rung of the rollout ladder.
-     */
-    ws43JournalLeaseDryRun?: boolean;
     /**
      * WS4.4 (f) load-shed: when the fronting machine is over this 1-min
      * load-per-core threshold, holder-resolution serves the last-cached
