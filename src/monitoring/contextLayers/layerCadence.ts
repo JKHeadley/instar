@@ -54,9 +54,10 @@ export interface LayerBudgetLimits {
   componentDailyInputTokens: number;
 }
 
+/** A brake for a runaway, above a full busy day of notes and longer summaries. Reached, every note stops until the window rolls. */
 export const DEFAULT_LAYER_BUDGET: LayerBudgetLimits = {
-  perTopicDailyInputTokens: 400_000,
-  componentDailyInputTokens: 4_000_000,
+  perTopicDailyInputTokens: 4_000_000,
+  componentDailyInputTokens: 80_000_000,
 };
 
 export type BudgetVerdict = { ok: true } | { ok: false; reason: 'topic-ceiling' | 'component-ceiling' };

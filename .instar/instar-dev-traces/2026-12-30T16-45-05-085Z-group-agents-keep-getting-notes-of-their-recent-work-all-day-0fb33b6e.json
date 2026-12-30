@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-agents-keep-getting-notes-of-their-recent-work-all-day",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T16:45:05.085Z",
+  "artifactPath": "upgrades/side-effects/group-agents-keep-getting-notes-of-their-recent-work-all-day.md",
+  "artifactSha256": "bfe495965027e4280cdc1f55c3598cb9244ba9fe90c30112174fb027d0d4c55d",
+  "coveredFiles": [
+    "src/monitoring/contextLayers/layerCadence.ts",
+    "tests/unit/context-layer-cadence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two numbers in one file. No logic changes, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/agents-keep-getting-notes-of-their-recent-work-all-day.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-agents-keep-getting-notes-of-their-recent-work-all-day.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7eeea1da8332e0fd8890779bd048251c31fcf4bd6113d61a5b75c3920ab9a8f6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T16:45:05.291Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

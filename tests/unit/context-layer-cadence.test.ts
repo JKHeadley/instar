@@ -54,6 +54,19 @@ describe('TopicLayerBudget', () => {
     t = 86_400_001;
     expect(b.admit('b', 60).ok).toBe(true);
   });
+
+  it('the ordinary ceilings carry a full day of notes for 25 conversations and still stop a runaway', () => {
+    let t = 0;
+    const b = new TopicLayerBudget({ now: () => t });
+    let refused = 0;
+    for (let round = 0; round < 48; round++, t += 30 * 60_000)
+      for (let topic = 0; topic < 25; topic++) if (!b.admit(String(topic), 18_000).ok) refused++;
+    expect(refused).toBe(0);
+    const loop = new TopicLayerBudget({ now: () => 0 });
+    let admitted = 0;
+    while (admitted < 1_000 && loop.admit('loop', 18_000).ok) admitted++;
+    expect(admitted).toBeLessThan(300);
+  });
 });
 
 describe('tick policy', () => {
