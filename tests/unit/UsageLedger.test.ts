@@ -2,7 +2,8 @@
  * UsageLedger — Slice 1 (docs/specs/unified-usage-ledger.md): store, record, membership,
  * attribution, replay safety, rollups and retention for Claude transcripts.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -252,6 +253,20 @@ describe('UsageLedger — Slice 1', () => {
     expect(l.rawRowCount).toBe(1);
     expect(l.totals(T0).calls).toBe(3);
     l.close();
+  });
+
+  it('counts its rows once, and a later start takes the number that stands there', () => {
+    const dbPath = path.join(tmp, 'usage.db');
+    const open = (): number => {
+      const asked = vi.spyOn(Database.prototype, 'prepare');
+      const opened = newLedger(dbPath);
+      const counts = asked.mock.calls.filter(([sql]) => /COUNT\(\*\) AS n FROM usage_events/.test(String(sql))).length;
+      asked.mockRestore();
+      expect(opened.rawRowCount).toBe(0);
+      opened.close();
+      return counts;
+    };
+    expect([open(), open()]).toEqual([1, 0]);
   });
 
   it('change_seq increases and a persisted ledger keeps its generation id', () => {
