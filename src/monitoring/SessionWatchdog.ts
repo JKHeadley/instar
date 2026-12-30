@@ -164,7 +164,9 @@ export enum EscalationLevel {
   KillSession = 4,
 }
 
+const SECOND_LOOK_MS = 10 * 60_000;
 interface ChildProcessInfo {
+  started?: string; // ps lstart, stable across polls even when elapsed time is rounded
   pid: number;
   parentPid: number;
   command: string;
@@ -179,6 +181,7 @@ interface EscalationState {
   levelEnteredAt: number;
   stuckChildPid: number;
   stuckChildParentPid: number;
+  stuckChildStart?: string;
   stuckCommand: string;
   sessionId?: string;
   sessionStartedAt?: string;
@@ -911,6 +914,11 @@ export class SessionWatchdog extends EventEmitter {
   // Defer readers until their siblings get a turn. On the next sweep a fresh
   // pipe observation can spare another model call. Never cache permission to signal.
   private pipelineReaders = new Map<number, 'deferred' | 'recheck'>();
+  // A second look belongs to the same process, even when a PID is reused
+  // between polls. No independent timer or persistent record.
+  private secondLooks = new Map<number, {
+    session: string; started?: string; due: number; result?: 'confirmed' | 'ceiling';
+  }>();
   /** Temporarily exempted commands (LLM confirmed as legitimate long-running) */
   private temporaryExclusions = new Set<number>(); // PIDs
   /**
@@ -1105,6 +1113,9 @@ export class SessionWatchdog extends EventEmitter {
 
     try {
       const sessions = this.sessionManager.listRunningSessions();
+      for (const [pid, look] of this.secondLooks) {
+        if (!sessions.some(s => s.tmuxSession === look.session)) this.secondLooks.delete(pid);
+      }
       const currentIncarnations = new Set(sessions.map((s) => `${s.tmuxSession}:${s.startedAt}`));
       for (const incarnation of this.observedIncarnations) {
         if (!currentIncarnations.has(incarnation)) this.frameworkProvenance.endIncarnation(incarnation);
@@ -1164,6 +1175,11 @@ export class SessionWatchdog extends EventEmitter {
     const framework = sessionRecord?.framework;
     const children = await this.getChildProcesses(claudePid, true);
     if (sessionRecord?.id) rememberCommands(sessionRecord.id, children);
+    for (const [pid, look] of this.secondLooks) {
+      if (look.session === tmuxSession && !children.some(c => c.pid === pid && c.started === look.started)) {
+        this.secondLooks.delete(pid);
+      }
+    }
     let stuckChild: ChildProcessInfo | undefined;
     const stuckThresholdMs = this.currentStuckThresholdMs();
     // Subtrees of a protected test runner. They are skipped and the search goes
@@ -1270,6 +1286,9 @@ export class SessionWatchdog extends EventEmitter {
           }
           continue;
         }
+        // A pending second opinion must not hide a sibling.
+        const look = this.secondLooks.get(c.pid);
+        if (look?.session === tmuxSession && observedAt < look.due) continue;
         stuckChild = c; break;
       }
     }
@@ -1296,7 +1315,23 @@ export class SessionWatchdog extends EventEmitter {
       if (this.pipelineReaders.delete(stuckChild.pid)) {
         if (await this.liveTransportWait(tmuxSession, stuckChild, true)) return;
       }
-      const judged = await this.judgeCommand(stuckChild.command, stuckChild.elapsedMs, recentOutput, tmuxSession);
+      const pending = this.secondLooks.get(stuckChild.pid);
+      const look = pending?.session === tmuxSession ? pending : undefined;
+      // A live pipe can defer a confirmed interruption. Recheck the guard,
+      // not the model. An undecided second look can only reach the ceiling.
+      const judged = look?.result === 'confirmed' ? { verdict: 'stuck', by: 'judge' } as const
+        : look?.result === 'ceiling' ? {
+          verdict: this.hardCeilingExceeded(stuckChild.elapsedMs) ? 'stuck' : 'undecided', by: 'ceiling',
+        } as const
+        : await this.judgeCommand(stuckChild.command, stuckChild.elapsedMs, recentOutput, tmuxSession);
+      if (look) {
+        if (judged.verdict === 'legitimate') this.secondLooks.delete(stuckChild.pid);
+        else look.result = judged.by === 'judge' ? 'confirmed' : 'ceiling';
+      } else if (judged.by === 'judge' && judged.verdict === 'stuck') {
+        this.secondLooks.set(stuckChild.pid, {
+          session: tmuxSession, started: stuckChild.started, due: Date.now() + SECOND_LOOK_MS,
+        });
+      }
       this.undecidedPids.delete(stuckChild.pid);
       if (judged.verdict === 'legitimate') {
         // The judge said legitimate — temporarily exclude this PID from future checks
@@ -1334,6 +1369,9 @@ export class SessionWatchdog extends EventEmitter {
 
       if (await this.liveTransportWait(tmuxSession, stuckChild, true)) return;
 
+      // Keep the existing pipe observation even on the first verdict.
+      if (!look && judged.by === 'judge') return;
+
       // Decided here, where the live descendant snapshot is still in hand: an
       // ancestor of a test runner (a shell wrapper, a `git push` running a
       // pre-push tier) cannot be recognised from its own argv later on.
@@ -1346,6 +1384,7 @@ export class SessionWatchdog extends EventEmitter {
         levelEnteredAt: Date.now(),
         stuckChildPid: stuckChild.pid,
         stuckChildParentPid: stuckChild.parentPid,
+        stuckChildStart: stuckChild.started,
         stuckCommand: stuckChild.command,
         sessionId: sessionRecord?.id,
         sessionStartedAt: sessionRecord?.startedAt,
@@ -1637,6 +1676,7 @@ export class SessionWatchdog extends EventEmitter {
       const interrupted = await this.signalIfIdentityMatches({
         pid: state.stuckChildPid,
         parentPid: state.stuckChildParentPid,
+        started: state.stuckChildStart,
         command: state.stuckCommand,
         elapsedMs: 0,
       }, 'SIGINT');
@@ -1654,7 +1694,7 @@ export class SessionWatchdog extends EventEmitter {
     state.level = nextLevel as EscalationLevel;
     state.levelEnteredAt = now;
 
-    const child = { pid: state.stuckChildPid, parentPid: state.stuckChildParentPid, command: state.stuckCommand, elapsedMs: 0 };
+    const child = { pid: state.stuckChildPid, started: state.stuckChildStart, parentPid: state.stuckChildParentPid, command: state.stuckCommand, elapsedMs: 0 };
 
     switch (state.level) {
       case EscalationLevel.SigTerm:
@@ -2091,14 +2131,14 @@ export class SessionWatchdog extends EventEmitter {
       // child-only enumeration let a protected framework host hide real user
       // commands below it; recursive pgrep would add an unbounded subprocess
       // hot path. This keeps both correctness and poll cost bounded.
-      const output = (await this.readTable('ps -axo pid=,ppid=,etime=,time=,command= 2>/dev/null', shared)).trim();
+      const output = (await this.readTable('ps -axo pid=,ppid=,etime=,time=,lstart=,command= 2>/dev/null', shared)).trim();
       if (!output) return [];
       const rows = new Map<number, { parentPid: number; info: ChildProcessInfo }>();
       for (const line of output.split('\n')) {
-        // Columns: pid ppid etime time command. `etime` is wall clock since
+        // Columns: pid ppid etime time lstart command. `etime` is wall clock since
         // start, `time` is cumulative CPU — both match the same character
         // class, so they are read positionally, never by shape.
-        const match = line.trim().match(/^(\d+)\s+(\d+)\s+([\d:.-]+)\s+([\d:.-]+)\s+(.+)$/);
+        const match = line.trim().match(/^(\d+)\s+(\d+)\s+([\d:.-]+)\s+([\d:.-]+)\s+((?:\S+\s+){4}\S+)\s+(.+)$/);
         if (!match) continue;
         const childPid = parseInt(match[1], 10);
         const parentPid = parseInt(match[2], 10);
@@ -2109,7 +2149,8 @@ export class SessionWatchdog extends EventEmitter {
           info: {
             pid: childPid,
             parentPid,
-            command: match[5],
+            started: match[5],
+            command: match[6],
             elapsedMs: this.parseElapsed(match[3]),
             ...(cpuMs !== undefined ? { cpuMs } : {}),
           },
@@ -2244,12 +2285,13 @@ export class SessionWatchdog extends EventEmitter {
   /** Action-time PID reuse/parent-edge/argv fence for every descendant signal. */
   private async processIdentityMatches(child: ChildProcessInfo): Promise<boolean> {
     const output = (await shellExecAsync(
-      `ps -p ${child.pid} -o ppid=,command= 2>/dev/null`,
+      `ps -p ${child.pid} -o ppid=,lstart=,command= 2>/dev/null`,
     )).trim();
-    const match = output.match(/^(\d+)\s+(.+)$/);
+    const match = output.match(/^(\d+)\s+((?:\S+\s+){4}\S+)\s+(.+)$/);
     if (!match) return false;
     const parentPid = Number(match[1]);
-    const command = match[2];
+    if (child.started && match[2] !== child.started) return false;
+    const command = match[3];
     return parentPid === child.parentPid && command === child.command;
   }
 

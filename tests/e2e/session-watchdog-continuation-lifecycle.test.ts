@@ -26,6 +26,7 @@ describe('SessionWatchdog targeted interruption lifecycle', () => {
     expect(wd.signalIfIdentityMatches).not.toHaveBeenCalled();
     expect(evaluate).toHaveBeenCalledTimes(1);
     live = false;
+    vi.advanceTimersByTime(600_000);
     await wd.checkSession('reader');
     expect(evaluate).toHaveBeenCalledTimes(2);
     expect(wd.signalIfIdentityMatches).toHaveBeenCalledWith(expect.objectContaining({ pid: 900001 }), 'SIGINT');
@@ -64,6 +65,9 @@ describe('SessionWatchdog targeted interruption lifecycle', () => {
     wd.on('intervention', event => interventions.push(event));
 
     await (wd as any).checkSession('topic-59199');
+    expect(targetedSignal).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(600_000);
+    await (wd as any).checkSession('topic-59199');
     await vi.advanceTimersByTimeAsync(1_500);
 
     expect(targetedSignal).toHaveBeenCalledWith(expect.objectContaining({ pid: 21 }), 'SIGINT');
@@ -100,6 +104,9 @@ describe('SessionWatchdog targeted interruption lifecycle', () => {
     const interventions: any[] = [];
     wd.on('intervention', event => interventions.push(event));
 
+    await (wd as any).checkSession('topic-59199');
+    expect((wd as any).signalIfIdentityMatches).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(600_000);
     await (wd as any).checkSession('topic-59199');
     await vi.advanceTimersByTimeAsync(1_500);
 

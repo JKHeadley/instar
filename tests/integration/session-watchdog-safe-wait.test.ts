@@ -8,6 +8,12 @@ import { classifyLongLivedServiceProcess, SessionWatchdog } from '../../src/moni
 import { MIN_PROGRESS_CPU_DELTA_MS, TestRunnerProgressTracker } from '../../src/monitoring/testRunnerProgress.js';
 import { formatWatchdogUserMessage } from '../../src/monitoring/watchdog-notifications.js';
 
+async function confirmStall(wd: SessionWatchdog, session = 'echo-test-runner') {
+  if ((wd as any).signalIfIdentityMatches.mock.calls.length) return;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
+  try { await (wd as any).checkSession(session); } finally { clock.mockRestore(); }
+}
+
 describe('SessionWatchdog safe-wait pipeline', () => {
   const cleanups: Array<() => Promise<void>> = [];
   afterEach(async () => {
@@ -32,6 +38,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     await wd.checkSession('pipeline');
     expect(wd.signalIfIdentityMatches).not.toHaveBeenCalled();
     await wd.checkSession('pipeline');
+    await confirmStall(wd, 'pipeline');
     expect(wd.signalIfIdentityMatches).toHaveBeenCalledWith(expect.objectContaining({ pid: 900002 }), 'SIGINT');
     wd.stop();
   });
@@ -153,15 +160,20 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     (wd as any).getChildProcesses = vi.fn(async () => incidentPush.slice(0, 3));
     await (wd as any).checkSession('echo-test-runner');
     expect(evaluate).toHaveBeenCalledTimes(1);
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 12 }), 'SIGINT');
   });
 
   it('judges a separate transport outside the push even when it names the same remote', async () => {
     const { wd, signal } = testRunnerWatchdog({ command: 'git push', elapsedMs: 758_000 });
+    let runnerCpu = incidentPush.at(-1)!.cpuMs;
     (wd as any).getChildProcesses = vi.fn(async () => [
-      ...incidentPush, { ...incidentPush[1], pid: 22, parentPid: 10 },
+      ...incidentPush.map(row => row.pid === 17 ? { ...row, cpuMs: runnerCpu } : row),
+      { ...incidentPush[1], pid: 22, parentPid: 10 },
     ]);
     await (wd as any).checkSession('echo-test-runner');
+    runnerCpu += 2000; // The unrelated push's hook is still working at the second look.
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalledTimes(1);
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 22 }), 'SIGINT');
   });
@@ -191,6 +203,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     await delay(5);
     await (wd as any).checkSession('echo-test-runner');
     expect(evaluate).toHaveBeenCalledTimes(1);
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 13 }), 'SIGINT');
   });
 
@@ -210,6 +223,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
       await (wd as any).checkSession('echo-test-runner');
       await delay(5);
       await (wd as any).checkSession('echo-test-runner');
+      await confirmStall(wd);
       expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 13 }), 'SIGINT');
       const event = lastEvent(wd);
       expect(event.stuckPid).toBe(13);
@@ -235,6 +249,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
       (wd as any).temporaryExclusions.add(12);
       (wd as any).getChildProcesses = vi.fn(async () => incidentPush.slice(0, 3));
       await (wd as any).checkSession('echo-test-runner');
+      await confirmStall(wd);
       expect(signal).toHaveBeenCalledTimes(1);
       const event = lastEvent(wd);
       expect(event.stuckPid).toBe(13);
@@ -252,6 +267,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
         { pid: 31, parentPid: 30, command: '/opt/homebrew/opt/git/libexec/git-core/git-remote-https origin https://github.com/JKHeadley/instar.git', elapsedMs: 238_000, cpuMs: 5 },
       ]);
       await (wd as any).checkSession('echo-test-runner');
+      await confirmStall(wd);
       expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 31 }), 'SIGINT');
       const event = lastEvent(wd);
       expect(event.gitTransport).toEqual({ underPush: false, prePushHook: 'absent' });
@@ -260,6 +276,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     it('a stuck command that is not a Git helper carries no transport context', async () => {
       const { wd, signal } = testRunnerWatchdog({ command: 'python3 /tmp/poll.py', elapsedMs: 300_000 });
       await (wd as any).checkSession('echo-test-runner');
+      await confirmStall(wd);
       expect(signal).toHaveBeenCalledTimes(1);
       expect(lastEvent(wd).gitTransport).toBeUndefined();
     });
@@ -300,6 +317,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     ]);
     await (wd as any).checkSession('echo-test-runner');
     expect(evaluate).toHaveBeenCalledTimes(1);
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalledTimes(1);
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 21 }), 'SIGINT');
   });
@@ -314,6 +332,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     ]);
     await (wd as any).checkSession('echo-test-runner');
     expect(evaluate).toHaveBeenCalledTimes(1);
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalledTimes(1);
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 21 }), 'SIGINT');
   });
@@ -327,6 +346,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     ]);
     await (wd as any).checkSession('echo-test-runner');
     expect(evaluate).toHaveBeenCalledTimes(1);
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 11 }), 'SIGINT');
   });
 
@@ -343,6 +363,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     const stuck = testRunnerWatchdog({ command: 'npm test', elapsedMs: 61 * 60_000, judge: 'stuck' });
     await (stuck.wd as any).checkSession('echo-test-runner');
     expect(stuck.evaluate).toHaveBeenCalledTimes(1);
+    await confirmStall(stuck.wd);
     expect(stuck.signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 12 }), 'SIGINT');
 
     const legit = testRunnerWatchdog({ command: 'npm test', elapsedMs: 61 * 60_000, judge: 'legitimate' });
@@ -372,6 +393,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     const { wd, evaluate, signal } = testRunnerWatchdog({ command: 'python3 /tmp/poll.py', elapsedMs: 190_000 });
     await (wd as any).checkSession('echo-test-runner');
     expect(evaluate).toHaveBeenCalledTimes(1);
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 12 }), 'SIGINT');
   });
 
@@ -570,6 +592,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     await delay(5);
     await (wd as any).checkSession('echo-test-runner');
     expect(evaluate).toHaveBeenCalled();
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 12 }), 'SIGINT');
   });
 
@@ -582,7 +605,10 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     await (wd as any).checkSession('echo-test-runner');
     await delay(5);
     cpu += 25_000;
-    await (wd as any).checkSession('echo-test-runner');
+    // A full sample interval lets the active-tree guard see that progress.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 30_000);
+    try { await (wd as any).checkSession('echo-test-runner'); } finally { clock.mockRestore(); }
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 12 }), 'SIGINT');
   });
 
@@ -596,6 +622,7 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     await (wd as any).checkSession('echo-test-runner');
     await delay(5);
     await (wd as any).checkSession('echo-test-runner');
+    await confirmStall(wd);
     expect(signal).toHaveBeenCalled();
     expect(seen).toHaveLength(1);
     expect(seen[0].stuckCommandKind).toBe('test-runner');
