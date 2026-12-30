@@ -17,6 +17,7 @@ function world(over: Partial<SuggestionDeps> = {}, answer: string | null = '{"su
     evidence: () => ['target passed'],
     ask: async (p) => { asks.push(p); return answer === null ? { kind: 'refused', why: 'component-budget' } : { kind: 'answer', text: answer }; },
     reviewConfigured: () => false,
+    lookWithoutReview: () => true,
     openCard: (i) => { if (cards.has(i.cardId)) return { ok: false, error: 'exists' }; cards.set(i.cardId, { answers: [], approved: false, closed: false, openQuestion: true, need: i.need }); return { ok: true }; },
     readCard: (id) => cards.get(id) ?? null,
     askAgain: (id) => { const c = cards.get(id); if (c) c.openQuestion = true; return { ok: true }; },
@@ -53,12 +54,38 @@ describe('MomentumPrioritySuggestionService', () => {
     expect(of(w.entries, 'momentum-state')[0]).toMatchObject({ couldNotCheck: true });
   });
 
+  it('skips the nightly fallback but still records an answer to an earlier card', async () => {
+    let hour = 22;
+    const w = world({ localHour: () => hour, lookWithoutReview: undefined });
+    for (hour of [22, 23]) {
+      expect(await w.svc.tick()).toMatchObject({ assessed: false, suggested: 0, verdicts: 0 });
+    }
+    expect(w.asks).toHaveLength(0);
+    expect(w.entries).toHaveLength(0);
+    expect(w.cards.size).toBe(0);
+
+    const yesterday = '2026-11-28';
+    const prior = world({ localDate: () => yesterday });
+    await prior.svc.tick();
+    const id = cardIdFor(yesterday);
+    const card = prior.cards.get(id)!;
+    card.answers.push('none');
+    card.openQuestion = false;
+    w.cards.set(id, card);
+    w.entries.push(...prior.entries);
+    expect(await w.svc.tick()).toMatchObject({ assessed: false, verdicts: 1 });
+    expect(of(w.entries, 'priority-suggestion-verdict')).toMatchObject([{ verdict: 'no' }]);
+    expect(w.entries).toHaveLength(prior.entries.length + 1);
+    expect(w.asks).toHaveLength(0);
+    expect(w.cards.has(cardIdFor(DATE))).toBe(false);
+  });
+
   it('waits for today’s review to be written and quiet; the fallback hour applies only with no review configured', async () => {
     const early = world({ localHour: () => 20 });
     expect(await early.svc.tick()).toMatchObject({ assessed: false });
     const writing = world({ localHour: () => 21, reviewConfigured: () => true, now: () => 1_000_000, purposeReview: () => ({ folder: 'alignment-20261129', reviewedAt: 1_000_000 - 10 * 60_000, results: new Map() }) });
     expect(await writing.svc.tick()).toMatchObject({ assessed: false }); // still being written
-    const quiet = world({ localHour: () => 21, reviewConfigured: () => true, now: () => 10_000_000, purposeReview: () => ({ folder: 'alignment-20261129', reviewedAt: 1, results: new Map() }) });
+    const quiet = world({ lookWithoutReview: undefined, localHour: () => 21, reviewConfigured: () => true, now: () => 10_000_000, purposeReview: () => ({ folder: 'alignment-20261129', reviewedAt: 1, results: new Map() }) });
     expect(await quiet.svc.tick()).toMatchObject({ assessed: true });
     const late = world({ localHour: () => 23, reviewConfigured: () => true, purposeReview: () => null });
     expect(await late.svc.tick()).toMatchObject({ assessed: false }); // a configured review that hasn't come: no fallback

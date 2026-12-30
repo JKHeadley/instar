@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-30T17:01:26.542Z",
+  "slug": "group-no-priority-card-from-delays-alone",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/MomentumPrioritySuggestionService.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c9a7bbe14050d073eb8f1b17fc2d5b3f6a6d33ac8f4554f9f3c950041c10af13",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One condition in one service. No route, no setting, no stored format.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T17-01-04-938Z-group-no-priority-card-from-delays-alone-ce0704e7.json",
+      "hash": "ad1a3e6599a258ec4542a9032f97cf9e3e04a1a6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-priority-card-from-delays-alone.md",
+      "hash": "1fa9edb43266fa03f5f7f4d6398c31fcfda4c5a2",
+      "stagedHash": "1fa9edb43266fa03f5f7f4d6398c31fcfda4c5a2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 193
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 147
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 175
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 77
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 197
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 101
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 90
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 51
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1229
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/MomentumPrioritySuggestionService.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "11a50e15bced69845e07cb9150b5ee5c4ada1ac5",
+        "stagedBlob": "1b56a06d60aca2d60829395e2393a00d78bdbae5"
+      }
+    ]
+  }
+}

@@ -269,6 +269,15 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     expect(read('src/core/MomentumRolloutLookup.ts')).toContain('{ readonly: true, fileMustExist: true }');
   });
 
+  it('requires a purpose review for new priority assessments in the running server', () => {
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    const start = rt.indexOf('const suggestions = new MomentumPrioritySuggestionService({');
+    const end = rt.indexOf('const suggestionTimer', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    expect(rt.slice(start, end)).not.toContain('lookWithoutReview');
+  });
+
   it('S8: the runtime starts the daily suggestion service under its own component; server.ts passes the Work Board; routes read the register and the purpose review', () => {
     const rt = read('src/server/projectMomentumRuntime.ts');
     expect(rt).toContain('const suggestions = new MomentumPrioritySuggestionService({');
