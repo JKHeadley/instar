@@ -97,6 +97,10 @@ export function layer2RetryDecision(
   const interval = durableLane
     ? Math.min(LAYER2_RETRY_WINDOW_MS, LAYER2_RETRY_INTERVAL_MS * 2 ** Math.max(0, attempts - 1))
     : LAYER2_RETRY_INTERVAL_MS;
+  // The pauses double, so the next try can fall behind the end of the window. One is then due shortly before it, while
+  // a letter may still be typed: a session that came back meanwhile gets it. Not right after another try.
+  const lastTryAt = durableLane ? state!.firstAttemptAt! + LAYER2_RETRY_WINDOW_MS - LAYER2_RETRY_INTERVAL_MS : Infinity;
+  if (nowMs >= lastTryAt && state!.lastAttemptAt < lastTryAt - LAYER2_RETRY_INTERVAL_MS) return 'attempt';
   if (nowMs - (state?.lastAttemptAt ?? 0) < interval) return 'wait';
   return 'attempt';
 }
