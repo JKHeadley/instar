@@ -1,6 +1,6 @@
 /** HTTP pipeline for mobile push (docs/specs/mobile-push.md). */
 import { waitFor } from '../helpers/setup.js';
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -134,6 +134,14 @@ describe('mobile push routes', () => {
     expect(st.body.devices[0]).toMatchObject({ sent24h: 1, throttled: false });
     const off = setup({ pushOff: true });
     expect((await request(off.app).post('/mobile/push/notify').set('Authorization', 'Bearer tok-1').send(body)).status).toBe(503);
+  });
+
+  it('another machine says that its reply asks nothing, and a muted phone stays quiet', async () => {
+    const c = setup();
+    const received = vi.spyOn(c.svc.push!, 'receive');
+    const body = { kind: 'reply', conversationKey: '11111111-2222-4333-8444-555555555555', messageId: 'am-1', dedupeKey: 'app-reply:am-1', sourceMachine: 'm_peer' };
+    for (const asksNothing of [true, 'yes']) await request(c.app).post('/mobile/push/notify').set('Authorization', 'Bearer tok-1').send({ ...body, asksNothing });
+    expect(received.mock.calls.map(([t]) => t.asksNothing)).toEqual([true, undefined]);
   });
 
   it('onHubPost notifies own devices', async () => {

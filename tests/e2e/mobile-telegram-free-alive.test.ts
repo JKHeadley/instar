@@ -244,7 +244,7 @@ describe('pairing and push without Telegram — production wiring', () => {
     const reminders = (k: string) => svc.store.browseMessages(k, null, 50).messages.filter(x => x.text === NO_BACKUP_TEXT);
     expect(reminders(key)).toHaveLength(1);
     expect(reminders(empty.body.conversationKey)).toHaveLength(0);
-    expect(toPhones.mock.calls).toEqual([[key, reminders(key)[0]!.messageId]]); // like any answer; one right behind another is folded there
+    expect(toPhones.mock.calls).toEqual([[key, reminders(key)[0]!.messageId, false]]); // like any answer; it says how to answer, so a muted chat rings too
     toPhones.mockRestore();
     // The next week the owner has written in the other chat last: it goes there, and a repeat of the same notice adds nothing.
     const other = empty.body.conversationKey as string;
