@@ -14,13 +14,16 @@ import type { HeldForwardDetail } from '../../src/messaging/telegram-origin/Orig
 import type { OriginPreparedBotOperation } from '../../src/messaging/telegram-origin/TelegramOriginService.js';
 import type { TelegramOriginRecord } from '../../src/messaging/telegram-origin/types.js';
 import { compileOriginWorker, temporaryState } from '../helpers/telegramOriginStore.js';
+import { HeldReporter, PeerHeldDebtStore, StandbyHeldDebtLedger } from '../../src/messaging/telegram-origin/TokenlessHeldDebt.js';
+import { handleOriginMesh } from '../../src/messaging/telegram-origin/OriginMesh.js';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
 const fixtureBotUrl = new URL('/bot123/sendMessage', 'https://api.telegram.org').toString();
 let worker: URL;
 const runtimes: TelegramOriginRuntime[] = [];
-const privateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+const keys = generateKeyPairSync('ed25519');
+const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 beforeAll(async () => { worker = await compileOriginWorker(); });
 afterEach(async () => { for (const runtime of runtimes.splice(0)) await runtime.close(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -134,6 +137,40 @@ describe('the entry for a reply that waits for the machine that sends', () => {
     expect(h.late).toEqual([]);
     expect(h.items).toEqual([]);
     expect(h.lines).toEqual([expect.stringContaining(ended.record.operationId)]);
+  });
+});
+
+describe('the other machines know which answers wait here', () => {
+  it('a machine with a bot token tells them once about a held answer, also after they could not be reached, never the text, and reports its end', async () => {
+    const h = await harness();
+    const key = { machineId: 'author', agentId: 'echo', keyId: 'author-1', keyEpoch: 1, publicKey: keys.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+      validFrom: null, validUntil: null, revokedAt: null, status: 'active' };
+    const dir = temporaryState(), leader = new PeerHeldDebtStore(dir), sent: string[] = [];
+    let reachable = false;
+    const runtime = { options: { identity: { agentId: 'echo', originMachineId: 'holder' }, bot: { token: 'x', accountId: 'bot-1' } }, store: { putVerifiedEvidence: async () => ({}) } } as never;
+    const reporter = new HeldReporter({ ledger: new StandbyHeldDebtLedger(temporaryState()), peers: () => ['holder'],
+      record: async id => (await h.runtime.store.getOperation(id))?.record,
+      send: async (_peer, command) => {
+        if (!reachable) throw new Error('unreachable');
+        sent.push(JSON.stringify(command));
+        return { ok: true, result: await handleOriginMesh({ runtime, authenticatedSender: 'author', resolveKey: () => key as never, heldDebt: leader,
+          command: { type: 'telegram-origin', protocol: 'instar-telegram-origin-v1', ...command } as never }) };
+      } });
+    let done: Promise<void> = Promise.resolve();
+    h.runtime.options.onHeldRows = (rows, complete) => { done = reporter.sync(rows, complete); };
+    const refresh = async () => { await h.runtime.refreshHeldForward({ force: true }); await done; };
+    const op = await h.heldForward();
+    await refresh();
+    expect(leader.overdue(0)).toEqual([]);
+    reachable = true;
+    await refresh();
+    expect(leader.overdue(0)).toEqual([expect.objectContaining({ originMachineId: 'author', count: 1, topicIds: ['42'] })]);
+    await refresh();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toContain('The authored answer.');
+    await h.expire(op);
+    await refresh();
+    expect(leader.overdue(0)).toEqual([]);
   });
 });
 

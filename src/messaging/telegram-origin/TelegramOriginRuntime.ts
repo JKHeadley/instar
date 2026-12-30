@@ -122,6 +122,8 @@ export interface TelegramOriginRuntimeOptions {
   /** §4.2 — a DIRECT-path `lease-not-held` hold (owner = this machine, no forward
    * detail) was observed for the first time: the server sends the notice/item. */
   onLeaseHoldObserved?: (row: import('./StoreTypes.js').HeldOperationRow) => Promise<void> | void;
+  /** Every refresh: the replies this machine holds because it does not lead. `complete` is false when the read filled its page. */
+  onHeldRows?: (rows: import('./StoreTypes.js').HeldOperationRow[], complete: boolean) => void;
   /** Mirror a recovered, receipt-confirmed Bot API message into topic history.
    * native-conversation-base §3a item 2 — `firstPreparedAt` and `lateMarkedAt` travel beside `preparedAt`. */
   onRecoveredMessage?: (input: { operationId: string; chatId: string; threadId: number | null; messageId: number; text: string; acceptedAt: number; preparedAt: number; producerKind: string; sessionId?: string | null;
@@ -515,6 +517,7 @@ export class TelegramOriginRuntime {
       try { await this.store.recordOperationState({ operationId: row.operationId, state: 'held', holdDetail: { kind: 'direct-lease-hold', reportedAt: now } }); }
       catch { /* the in-memory set still dedupes this process; a restart may repeat the notice once */ }
     }
+    try { this.options.onHeldRows?.(held, rows.length < 500); } catch { /* told on the next refresh */ }
     const sessionReplies = held.filter(row => row.producerKind === 'session').length;
     const automaticMessages = held.filter(row => row.producerKind === 'server-automation').length;
     this.#heldForward = { count: held.length, sessionReplies, automaticMessages, otherMessages: held.length - sessionReplies - automaticMessages,
