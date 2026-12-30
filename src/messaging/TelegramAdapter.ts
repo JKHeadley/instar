@@ -3,7 +3,7 @@ import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.j
 import { settleCard, tappedCard, type CardButton, type TapAnswer } from './settledCard.js';
 import { acceptedTap, ANSWER_HINT, ANSWER_HISTORY_ROWS, ANSWER_TAP_PREFIX, ANSWER_TAP_TEXT, ANSWER_TAP_WAIT_MS, answerMarkup, answeredQuestions, answersOnButtons, delayedTapNotice, tappedAnswer, tapWithWords, typedSince, type AnswerTapOutcome } from './answerButtons.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
-import { UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
+import { QUOTA_LINE_START, UNREADABLE_KIND_NOTICES, isTelegramInboundStatusNotice, oversizedDocumentNotice, unreadableKind } from './userNotices.js';
 import { categoryForAttention } from './notificationCategories.js';
 import { timedSync } from '../monitoring/timedSync.js';
 import { resolveAttentionRoutingMode } from './attentionRoutingMode.js';
@@ -920,6 +920,8 @@ export class TelegramAdapter implements MessagingAdapter {
   public onListSessions: (() => Array<{ name: string; tmuxSession: string; status: string; alive: boolean }>) | null = null;
   public onIsSessionAlive: ((tmuxSession: string) => boolean) | null = null;
   public onIsSessionActive: ((tmuxSession: string) => Promise<boolean>) | null = null;
+  /** True while never-silent watches a waiting message of this topic and tells the person itself: no second line from here. */
+  public onWaitingLineElsewhere: ((topicId: number) => boolean) | null = null;
 
   /**
    * Route-command handler. Called when a user posts `/route <framework>`
@@ -4640,7 +4642,23 @@ export class TelegramAdapter implements MessagingAdapter {
     }
   }
 
+  private checkingStalls = false;
+  /** The conversation whose waiting message is being looked at. */
+  private lookingAt: number | null = null;
+  /** True while the look at this conversation's waiting message is still to come or under way: it may find a used-up account. */
+  stallLookOpen(topicId: number): boolean {
+    if (!this.stallCheckInterval || (this.config.stallTimeoutMinutes ?? 5) > 5) return false;
+    const waiting = [...this.pendingMessages.values()].filter((p) => p.topicId === topicId);
+    return this.lookingAt === topicId || (waiting.length > 0 && !waiting.some((p) => p.alerted));
+  }
+  /** One look at a time: a look takes seconds, and two side by side would tell the person twice. */
   private async checkForStalls(): Promise<void> {
+    if (this.checkingStalls) return;
+    this.checkingStalls = true;
+    try { await this.lookForStalls(); } finally { this.checkingStalls = false; this.lookingAt = null; }
+  }
+
+  private async lookForStalls(): Promise<void> {
     const stallMinutes = this.config.stallTimeoutMinutes ?? 5;
     const stallThresholdMs = stallMinutes * 60 * 1000;
     const now = Date.now();
@@ -4648,6 +4666,7 @@ export class TelegramAdapter implements MessagingAdapter {
     for (const [key, pending] of this.pendingMessages) {
       if (pending.alerted) continue;
       if (now - pending.injectedAt < stallThresholdMs) continue;
+      this.lookingAt = pending.topicId;
 
       // Check if session is still alive
       const alive = this.onIsSessionAlive
@@ -4667,6 +4686,8 @@ export class TelegramAdapter implements MessagingAdapter {
         } catch {
           // Verifier failed — fall through to alert
         }
+        // The look takes seconds: an answer that came meanwhile has taken this message off the list.
+        if (this.pendingMessages.get(key) !== pending) continue;
       }
 
       pending.alerted = true;
@@ -4704,9 +4725,9 @@ export class TelegramAdapter implements MessagingAdapter {
           const classification = await this.onClassifySessionDeath(pending.sessionName);
           if (classification && classification.cause === 'quota_exhaustion') {
             isQuotaDeath = true;
-            withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(
+            await withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(
               pending.topicId,
-              `\ud83d\udd34 Session hit quota limit \u2014 "${pending.sessionName}" can't respond.\n\n` +
+              `${QUOTA_LINE_START} \u2014 "${pending.sessionName}" can't respond.\n\n` +
               `${classification.detail}\n\n` +
               `Use /quota to check accounts, /switch-account to switch, or /login to authenticate a new account.`
             )).catch(err => {
@@ -4718,7 +4739,7 @@ export class TelegramAdapter implements MessagingAdapter {
         }
       }
 
-      if (!isQuotaDeath) {
+      if (!isQuotaDeath && !this.onWaitingLineElsewhere?.(pending.topicId)) {
         const minutesAgo = Math.round((now - pending.injectedAt) / 60000);
 
         // LLM gate: confirm alert is warranted before sending user-facing message
@@ -4876,7 +4897,7 @@ export class TelegramAdapter implements MessagingAdapter {
             isQuotaDeath = true;
             withNotificationEnvelope(stampNotification(), async () => this.sendToTopic(
               topicId,
-              `\ud83d\udd34 Session hit quota limit \u2014 "${event.sessionName}" can't respond.\n\n` +
+              `${QUOTA_LINE_START} \u2014 "${event.sessionName}" can't respond.\n\n` +
               `${classification.detail}\n\n` +
               `Use /quota to check accounts, /switch-account to switch, or /login to authenticate a new account.`
             )).catch(err => console.error(`[telegram] Quota stall alert failed: ${err}`));
