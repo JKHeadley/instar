@@ -1,0 +1,103 @@
+{
+  "ts": "2026-12-29T11:41:33.245Z",
+  "slug": "group-kept-compiled-packages-go",
+  "headCommit": "0535a7946d7c93f9be5913ce3d69372fd63d0c0d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 33,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/keptCode.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "56cc49af56ef8e9545e7110a39830faad1593133ad8a931755d77c1b56419863",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "instrument-semantic-darkness",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/orchestrator.test.ts",
+      "howCaught": "The cases of the run compare its steps and its environment; a run that still used a store would show it there."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two files lose a branch that was off; the cases about what a run does stay as they are.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T11-41-10-976Z-group-kept-compiled-packages-go-a1ac6a40.json",
+      "hash": "1dd500fa4a6b64ce06ddf6b1e67ad9fedee5dc41",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-kept-compiled-packages-go.md",
+      "hash": "e321e38d38d740f5d6f1505192c9ed0e0c08887c",
+      "stagedHash": "e321e38d38d740f5d6f1505192c9ed0e0c08887c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 130
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 566
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "2fb0da13e5f7de990cc3ddf4a6861fba6e43fa9b",
+        "stagedBlob": "ec08b51fd9c8ea47b635de0a4161df5b35c853c3"
+      },
+      {
+        "path": "src/localVerify/keptCode.ts",
+        "added": 0,
+        "deleted": 24,
+        "baseBlob": "e91d344cd5fea8d7507c67335a21613009e419b6",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 1,
+        "deleted": 3,
+        "baseBlob": "620408ddb52aebe44b26c7cef370176a526cbec0",
+        "stagedBlob": "5d6bf3ab6e539767ddf73be266d67b706c367da0"
+      }
+    ]
+  }
+}
