@@ -26,6 +26,7 @@ import { isNeverServed } from '../../src/server/fileRoutes.js';
 import {
   recordPostCompact,
   listPostCompactRecords,
+  listPostCompactStamps,
   postCompactDir,
   redactLiveValues,
   MAX_RECORDS_PER_TOPIC,
@@ -53,6 +54,23 @@ describe('recordPostCompact', () => {
     expect(fs.statSync(postCompactDir(stateDir, '141133')).mode & 0o777).toBe(0o700);
     expect(fs.statSync(path.join(stateDir, 'state', 'context-layers')).mode & 0o777).toBe(0o700);
     expect(listPostCompactRecords(stateDir, '141133')).toHaveLength(1);
+  });
+
+  it('the names say the same as the records: time and session, as the writer makes them', () => {
+    const made = [base(), base({ claudeSessionId: '-a_b-1-2', receivedAt: 20 }), base({ claudeSessionId: 'x'.repeat(128), receivedAt: 1_798_657_577_290 })];
+    for (const input of made) expect(recordPostCompact(stateDir, input).recorded).toBe(true);
+    const byTime = (a: { receivedAt: number }, b: { receivedAt: number }) => a.receivedAt - b.receivedAt;
+    const written = listPostCompactRecords(stateDir, '141133').map(({ receivedAt, claudeSessionId }) => ({ receivedAt, claudeSessionId }));
+    expect(written).toHaveLength(3);
+    expect(listPostCompactStamps(stateDir, '141133').sort(byTime)).toEqual(written.sort(byTime));
+  });
+
+  it('a name the writer never makes is skipped; no folder and an unsafe topic have no records', () => {
+    recordPostCompact(stateDir, base());
+    for (const name of ['notes.json', '12.json', `7-${CS}.json.tmp`, `x7-${CS}.json`]) fs.writeFileSync(path.join(postCompactDir(stateDir, '141133'), name), '{}');
+    expect(listPostCompactStamps(stateDir, '141133')).toEqual([{ receivedAt: 1_000, claudeSessionId: CS }]);
+    expect(listPostCompactStamps(stateDir, '7')).toEqual([]);
+    expect(listPostCompactStamps(stateDir, '../141133')).toEqual([]);
   });
 
   it('normalises an unknown trigger', () => {
