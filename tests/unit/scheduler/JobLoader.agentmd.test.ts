@@ -178,6 +178,35 @@ describe('JobLoader · agentmd (Phase 1a)', () => {
       }
     });
 
+    it('reads an unchanged manifest from disk once and notices a rewrite with the same size and time', () => {
+      const a = setup({ manifests: { steady: mkManifest({ slug: 'steady' }) }, instarMd: { steady: mkAgentMd() }, jobsJson: [] });
+      const file = path.join(path.dirname(a.jobsFile), 'jobs', 'schedule', 'steady.json');
+      const schedule = () => loadJobsDetailed(a.jobsFile, { quiet: true }).jobs.find((job) => job.slug === 'steady')?.schedule;
+      const whole = new Date('2026-01-02T03:04:05Z'); // a whole second, so it can be set again exactly
+      fs.utimesSync(file, whole, whole);
+      const read = vi.spyOn(fs, 'readFileSync');
+      const reads = () => read.mock.calls.filter(([name]) => name === file).length;
+      try {
+        const before = schedule();
+        expect(before).toBeDefined();
+        expect(schedule()).toBe(before);
+        expect(schedule()).toBe(before);
+        expect(reads()).toBe(1);
+
+        const text = fs.readFileSync(file, 'utf-8');
+        const stat = () => fs.statSync(file, { bigint: true });
+        const was = stat();
+        const after = `${before![0] === '7' ? '8' : '7'}${before!.slice(1)}`;
+        for (let n = 0; n < 2_000 && stat().ctimeNs === was.ctimeNs; n++) { // some file systems move this time in steps of a few milliseconds
+          fs.writeFileSync(file, text.replace(JSON.stringify(before), JSON.stringify(after)));
+          fs.utimesSync(file, whole, whole);
+        }
+        expect(stat().ctimeNs).not.toBe(was.ctimeNs);
+        expect([stat().size, stat().mtimeNs]).toEqual([was.size, was.mtimeNs]);
+        expect(schedule()).toBe(after);
+      } finally { read.mockRestore(); }
+    });
+
     it('exposes the bounded-concurrency limit at 32', () => {
       expect(READ_CONCURRENCY_LIMIT).toBe(32);
     });
