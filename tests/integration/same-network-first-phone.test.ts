@@ -16,6 +16,7 @@ import { SameNetworkListener } from '../../src/server/sameNetworkListener.js';
 import { sameNetworkGate, homeAddressInUse, NUMBER_SCREEN_SAY, SECOND_PHONE_SAY } from '../../src/server/phoneSetupRoutes.js';
 import type { NetworkObservation } from '../../src/core/SameNetworkNetwork.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
+import { freePort } from '../helpers/freePort.js';
 import { pinnedRequest, signedHeaders, PinMismatchError } from '../helpers/pinnedPhone.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -30,7 +31,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/same-network-first-phone.test.ts' });
 });
 
-function setup(opts: { telegramOwner?: boolean; dir?: string; noPin?: boolean } = {}) {
+async function setup(opts: { telegramOwner?: boolean; dir?: string; noPin?: boolean } = {}) {
   const dir = opts.dir ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'sn-int-'));
   if (!opts.dir) dirs.push(dir);
   const config = {
@@ -50,7 +51,7 @@ function setup(opts: { telegramOwner?: boolean; dir?: string; noPin?: boolean } 
   };
   const svc = new MobilePairingService(deps);
   const listener: SameNetworkListener = new SameNetworkListener({
-    stateDir: dir, agentName: 'Wintest', machineName: 'DESKTOP-1', mainPort: 4321, app, port: 0, bindHost: '127.0.0.1', wsl: false, announce: false,
+    stateDir: dir, agentName: 'Wintest', machineName: 'DESKTOP-1', mainPort: 4321, app, port: await freePort(), bindHost: '127.0.0.1', wsl: false, announce: false,
     observe: async () => network.now,
     inUse: () => homeAddressInUse(svc),
     gate: sameNetworkGate({ device: (id) => svc.devices.get(id), deviceRoute: (m, p) => DEVICE_ALLOWLIST.some((r) => r.method === m && r.re.test(p)), ownHost: () => (listener.listening() ? listener.host() : null) }),
@@ -84,7 +85,7 @@ async function phoneSigned(port: number, scanned: ReturnType<typeof parseV2>, de
 
 describe('identity A4: the first phone over the same network', () => {
   it('end to end: PIN, QR v2, pinned redeem waits, number at the computer, signed activation lets it in', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     // The listener is absent before "Add your phone".
     expect(ctx.listener.listening()).toBe(false);
     const s = await startSetup(ctx.app);
@@ -161,7 +162,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('a phone that pinned another certificate stops before anything is sent; a wrong pinned hash is refused by the agent', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -180,12 +181,12 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('the fresh check comes before any code: no PIN, a wrong PIN, no PIN set, or a forwarded request shows nothing', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     expect((await startSetup(ctx.app, {})).status).toBe(403);
     expect((await startSetup(ctx.app, { pin: '000000' })).status).toBe(403);
     expect((await bearer(request(ctx.app).post('/mobile/phone-setup')).set('X-Forwarded-For', '203.0.113.9').send({ pin: PIN })).status).toBe(403);
     expect(ctx.listener.listening()).toBe(false);
-    const noPin = setup({ noPin: true });
+    const noPin = await setup({ noPin: true });
     const r = await startSetup(noPin.app, { pin: PIN });
     expect(r.status).toBe(409);
     expect(r.body.error).toBe('pin-required');
@@ -193,7 +194,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('three wrong numbers end the setup and decline the phone; an ended setup lets nothing in', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -211,7 +212,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('security review: a second phone on the same code ends the setup, turns the waiting phone away, and the computer says why', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -239,7 +240,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('security review: a retry from the waiting phone itself is refused but does not end the setup', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -253,7 +254,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('security review: a second phone after the right number was typed still ends the setup before the phone signs in', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -273,7 +274,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('security review: a first phone is refused when another of the agent\'s machines cannot be checked for its phones', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     fs.mkdirSync(path.join(ctx.dir, 'machines'), { recursive: true });
     fs.writeFileSync(path.join(ctx.dir, 'machines', 'registry.json'), JSON.stringify({ version: 1, machines: {
       m_self: { status: 'active', role: 'awake' }, m_other: { status: 'active', role: 'standby' },
@@ -291,7 +292,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('a Telegram owner that appears during the setup ends it before the phone is let in', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -306,7 +307,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('with a Telegram owner the code still comes from the computer, and the phone confirms through the private chat', async () => {
-    const ctx = setup({ telegramOwner: true });
+    const ctx = await setup({ telegramOwner: true });
     const s = await startSetup(ctx.app);
     expect(s.status).toBe(200);
     expect(s.body.approval).toBe('telegram');
@@ -324,7 +325,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('the listener serves no dashboard, PIN, token or computer-bound route; a same-network code is not redeemable on the main listener', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -344,7 +345,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('review fix: a waiting phone cannot be let in by any approval path but the number (tap, introduction, dashboard, code)', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -365,7 +366,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('review fix: a phone let in at the computer cannot approve, and knows only its home address', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -396,7 +397,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('review fix: the redeem on the listener ignores a hostile Host header; cancelling closes an unused home address', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     const scanned = parseV2(s.body.link);
     const port = Number(scanned.host.split(':')[1]);
@@ -412,7 +413,7 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('closed on a second network until the owner allows it at the computer; reopens by itself only on an allowed network; survives a restart', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     const s = await startSetup(ctx.app);
     expect(s.status).toBe(200);
     expect(ctx.listener.listening()).toBe(true);
@@ -446,7 +447,7 @@ describe('identity A4: the first phone over the same network', () => {
     await ctx.listener.stop();
     // A restart: a new process reads the state file and its device registry, and reopens on an
     // allowed network with the same port and key, because a phone uses it.
-    const again = setup({ dir: ctx.dir });
+    const again = await setup({ dir: ctx.dir });
     await again.listener.start();
     expect(again.listener.listening()).toBe(true);
     expect(again.listener.status().port).toBe(port);
@@ -458,11 +459,11 @@ describe('identity A4: the first phone over the same network', () => {
   });
 
   it('review fix: after a restart with no setup open and no phone paired on it, the home address closes by itself', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     expect((await startSetup(ctx.app)).status).toBe(200);
     expect(ctx.listener.listening()).toBe(true);
     await ctx.listener.stop();
-    const again = setup({ dir: ctx.dir });
+    const again = await setup({ dir: ctx.dir });
     await again.listener.start();
     expect(again.listener.listening()).toBe(false);
     expect(again.listener.status().wanted).toBe(false);
