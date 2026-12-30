@@ -6,7 +6,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ConversationReadMarkerStore } from '../../src/core/ConversationReadMarkers.js';
+import { ConversationReadMarkerStore, telegramRowId } from '../../src/core/ConversationReadMarkers.js';
 import { ConversationUnreadService, type Reader, type TelegramRowLike } from '../../src/core/ConversationUnreadService.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { ResolvedPerson } from '../../src/core/MobilePeople.js';
@@ -59,7 +59,9 @@ describe('unread count and the Telegram log', () => {
       expect(mark).toMatchObject({ hasUnread: unread });
       expect(mark).not.toHaveProperty('unreadCount');
       const counted = svc.rowFields(reader, { platform: 'telegram', id: 7, lastActivity: last.timestamp })!;
-      expect(mark).toEqual({ hasUnread: counted.hasUnread, readUpTo: counted.readUpTo });
+      const newestUnread = unread ? { atMs: 400, id: telegramRowId(last) } : undefined; // never the reader's own, and only while it is unread
+      expect(mark).toEqual({ hasUnread: counted.hasUnread, readUpTo: counted.readUpTo, newestUnread });
+      expect(counted.newestUnread).toEqual(newestUnread);
       svc.stop();
     }
   });

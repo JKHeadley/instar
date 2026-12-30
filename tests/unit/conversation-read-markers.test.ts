@@ -341,6 +341,32 @@ describe('the service (§3.4–§3.5)', () => {
     expect(svc.badgeFor(reader, { conversationKey: UUID, messageId: 'a2' })).toBe(2);
     expect(svc.badgeFor(reader, { conversationKey: UUID, messageId: 'not-here-yet' })).toBe(3);
     expect(svc.badgeFor({ key: 'owner', person: null, viaDevice: true })).toBeNull();
+    // A muted conversation counts nothing on the icon, not even the reply that caused the notice.
+    expect(svc.badgeFor(reader, { conversationKey: UUID, messageId: 'not-here-yet' }, [`app:${UUID}`])).toBe(0);
+    expect(svc.badgeFor(reader, undefined, ['app:11111111-2222-4333-8444-555555555555'])).toBe(2);
+    svc.stop();
+  });
+  it('says when the newest unread question was asked, and nothing at all while that is not certain', () => {
+    const rows = { [UUID]: [ag('a1', 100), { ...ag('a2', 200), text: 'Shall we plant?' }, ag('a3', 300)] };
+    const { svc, store } = service({ rows });
+    expect(typeof svc.unreadAskedAt).toBe('function');
+    store.setBaseline('owner', 0);
+    expect(svc.unreadAskedAt(reader, UUID, t(300))).toBe(t(200)); // a plain reply after it does not move the time
+    rows[UUID]!.push({ ...ag('a4', 400), text: 'I need your approval to proceed.' });
+    expect(svc.unreadAskedAt(reader, UUID, t(400))).toBe(t(400));
+    expect(svc.unreadAskedAt(reader, UUID, t(401))).toBeUndefined(); // the list knows a newer message than this machine
+    store.advance('owner', `app:${UUID}`, { atMs: 400, id: 'a4' });
+    for (let i = 0; i < 120; i++) rows[UUID]!.push(ag(`b${i}`, 500 + i));
+    expect(svc.unreadAskedAt(reader, UUID, t(619))).toBeNull(); // more than a page unread, and the page asks nothing
+    // Another person's message this reader may not see changes nothing; one that could not be read leaves it open.
+    const deps = (svc as unknown as { deps: { app: { browseMessages(...a: unknown[]): object }; mayReadMessage?: unknown } }).deps;
+    rows[UUID]!.push(op('o1', 700, { senderRole: 'team' }), ag('c1', 800));
+    expect(svc.unreadAskedAt(reader, UUID, t(800))).toBe(t(700));
+    deps.mayReadMessage = (_p: unknown, _k: string, m: { eventId: string }) => m.eventId !== 'o1';
+    expect(svc.unreadAskedAt(reader, UUID, t(800))).toBeNull();
+    const browse = deps.app.browseMessages;
+    deps.app.browseMessages = (...a) => ({ ...browse(...a), incomplete: true });
+    expect(svc.unreadAskedAt(reader, UUID, t(800))).toBeUndefined();
     svc.stop();
   });
   it('a reader is removed only on positive evidence: an unresolvable team key alone is "not known here yet"', () => {

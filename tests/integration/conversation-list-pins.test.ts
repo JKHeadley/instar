@@ -179,6 +179,25 @@ describe('conversation-list pins — HTTP', () => {
     expect(after.body.pinnedRows).toEqual([]);
   });
 
+  it('a person mutes an app conversation for themselves; one of Telegram is refused with the reason', async () => {
+    const e = setup();
+    const owner = phone(e);
+    const key = await create(e, owner, 'Quiet');
+    const choose = (body: object) => signed(e, owner, 'POST', '/mobile/conversations/pins', { ref: `app:${key}`, ...body });
+    expect((await choose({ muted: true })).body).toMatchObject({ ok: true, changed: true, muted: true, pinned: [] });
+    expect((await choose({ pinned: true })).body).toMatchObject({ muted: true });
+    const list = await signed(e, owner, 'GET', '/mobile/conversations');
+    expect(list.body.mutedRefs).toEqual([`app:${key}`]);
+    expect(list.body.pinnedRows.map((r: { id: string }) => r.id)).toEqual([key]);
+    // It is this person's choice alone: a guest neither has it nor may mute a conversation they cannot see.
+    expect((await bearer(e, 'post', '/mobile/conversations/pins?reader=msp:m1:visitor').send({ ref: `app:${key}`, muted: true })).status).toBe(404);
+    expect(e.pins.mutedFor('msp:m1:visitor')).toEqual([]);
+    expect((await choose({ ref: `telegram:${TOPIC}`, muted: true })).body.error).toBe('mute-app-only');
+    expect((await choose({ pinned: true, muted: true })).body.error).toBe('bad-pin');
+    expect((await choose({ muted: false })).body).toMatchObject({ changed: true, muted: false });
+    expect((await signed(e, owner, 'GET', '/mobile/conversations')).body.mutedRefs).toEqual([]);
+  });
+
   it('bad bodies are refused; a missing app conversation is 404', async () => {
     const e = setup();
     const owner = phone(e);
@@ -329,7 +348,7 @@ describe('Internal work from an older peer', () => {
 });
 
 describe('a silent machine does not hold up the first page', () => {
-  type Row = { id: string | number; platform: 'app' | 'telegram'; title: string; lastActivity: string; hasUnread?: boolean; unreadCount?: number; readUpTo?: { atMs: number; id: string } };
+  type Row = { id: string | number; platform: 'app' | 'telegram'; title: string; lastActivity: string; hasUnread?: boolean; unreadCount?: number; readUpTo?: { atMs: number; id: string }; newestUnread?: { atMs: number; id: string } };
   const at = (n: number) => new Date(Date.UTC(2031, 0, 1, 0, n)).toISOString();
   const topic = (id: number, n: number, more: Partial<Row> = {}): Row => ({ id, platform: 'telegram', title: `Topic ${id}`, lastActivity: at(n), ...more });
 
@@ -497,6 +516,22 @@ describe('a silent machine does not hold up the first page', () => {
     expect(list.conversations.find((c: Row) => c.id === 900)).toMatchObject({ hasUnread: false, unreadCount: 0 });
     expect(list.conversations.find((c: Row) => c.id === 901)).toMatchObject({ hasUnread: true, unreadCount: 2 });
     expect(list.unreadTotal).toBe(2);
+  });
+
+  it('a remembered row stays unread while its newest message lies behind the last one read, also at the same time', async () => {
+    const atMs = Date.now() - 60_000;
+    const row = (id: number, later = 0) => topic(id, 5, { lastActivity: new Date(atMs + later).toISOString(), hasUnread: true, unreadCount: 2, readUpTo: { atMs: 1, id: 'out:1' }, newestUnread: { atMs, id: 'out:42' } });
+    const other = await otherMachine([row(900), row(901), row(902), row(903, 30_000)]);
+    const e = setup({ peerUrl: other.url, unread: true });
+    const owner = phone(e);
+    const read = async () => (await signed(e, owner, 'GET', LIST)).body.conversations.filter((c: Row) => c.id !== TOPIC).map((c: Row) => [c.id, c.hasUnread, c.newestUnread]).sort();
+    expect(await read()).toEqual([900, 901, 902, 903].map((id) => [id, true, { atMs, id: 'out:42' }]));
+    const unnamed = (await bearer(e, 'get', LIST)).body.conversations.find((c: Row) => c.id === 900);
+    expect([unnamed.hasUnread, unnamed.newestUnread]).toEqual([undefined, undefined]); // no reader, no unread fields
+    other.mode = 'drop';
+    await signed(e, owner, 'POST', '/mobile/conversations/read', { marks: [[900, 41], [901, 42], [902, 43], [903, 42]].map(([id, m]) => ({ ref: `telegram:${id}`, id: `out:${m}`, atMs, machine: 'm2' })) });
+    expect(await read()).toEqual([[900, true, { atMs, id: 'out:42' }], [901, false, undefined], [902, false, undefined],
+      [903, true, undefined]]); // the message it names is read, but something newer happened there
   });
 
   it('a refusal drops the last page at once', async () => {

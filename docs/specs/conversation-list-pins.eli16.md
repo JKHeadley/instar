@@ -21,10 +21,19 @@ and shares it again the next time it starts.
 The conversation list sends the pinned conversations along with its first page, including any pinned
 conversation that is too old to be on that page, so a pinned conversation always shows at the top.
 
+## Quiet conversations
+
+A person can also mute a conversation of the app. New replies in it then come without a notice on their phone.
+They are not lost: the conversation still shows as unread, only the number on the app icon leaves it out. If the agent asks something there, with a question mark or with
+words like "please", "I need your approval" or 'Answer "yes"', the notice comes anyway, and so does every approval and everything that waits under Needs you. Muting counts for one
+person only, on all their devices. Conversations of Telegram and Slack are muted in those apps, because they send their
+own notices.
+
 ## What you see
 
 In the dashboard, a "Pinned" group appears at the top of the Conversations list, and every conversation has a
-small Pin or Unpin button. If something is refused, such as a 51st pin, a short plain sentence says why.
+small Pin or Unpin button. An open conversation of the app has a Mute or Unmute button in its bar. Where
+there is little room, the other buttons there open with one tap on the three dots, so the title has room. If something is refused, such as a 51st pin, a short plain sentence says why.
 
 ## Safeguards
 
