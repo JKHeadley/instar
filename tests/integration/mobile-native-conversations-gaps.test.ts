@@ -446,7 +446,7 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
           cursor = body.nextCursor;
           if (!cursor) break;
         }
-        expect(seen).toEqual([[503, undefined], [OLD, true], [502, true], [503, undefined], [502, true]]);
+        expect(seen).toEqual([[503, undefined], [OLD, true], [502, true]]);
       } finally { servers.forEach((s) => s.close()); }
     });
 
@@ -630,8 +630,8 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
       const once = [`601 ${at(9)} m_peer0`, `603 ${at(7)} m1`, `602 ${at(5)} m1`];
       expect(await read()).toEqual(once); // the first reading of all, page by page
       expect(await read(1)).toEqual(once);
-      up = false; // the other machine is away: its date is known, and this machine's own row stands there
-      expect(await read(3)).toEqual([`601 ${at(9)} m1`, ...once.slice(1)]);
+      up = false; // the other machine is away: its last known row stands in
+      expect(await read(3)).toEqual(once);
     } finally { server.close(); }
   });
 

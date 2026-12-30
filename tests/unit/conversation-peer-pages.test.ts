@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConversationKnownRows } from '../../src/server/conversationKnownRows.js';
+import { ConversationListShown } from '../../src/server/conversationListShown.js';
 import { CONVERSATION_PEER_DEADLINE_MS } from '../../src/server/conversationPeerDeadline.js';
 import { BACKGROUND_LIMIT_MS, ConversationPeerPages, MAX_PAUSE_MS, PAGE_WAIT_MS, SILENT_WAIT_MS, type PeerAnswer } from '../../src/server/conversationPeerPages.js';
 
@@ -217,5 +219,85 @@ describe('ConversationPeerPages', () => {
     expect((await timed(big.read('m2', '/a', m.ask))).part).toMatchObject({ page: null });
     await vi.advanceTimersByTimeAsync(24 * 60 * 60_000 + 1);
     expect((await timed(big.read('m2', '/b', m.ask))).part).toMatchObject({ page: null });
+  });
+
+  it('a page that was asked for before a refusal and comes in after it is not kept', async () => {
+    const pages = new ConversationPeerPages<string>();
+    const m = machine({ after: 5000, answer: page('old') });
+    await timed(pages.read('m2', '/list', m.ask));
+    pages.drop('m2');
+    await vi.advanceTimersByTimeAsync(5000);
+    Object.assign(m, { after: 60_000 });
+    expect((await timed(pages.read('m2', '/list', m.ask))).part).toMatchObject({ page: null });
+  });
+});
+
+describe('the known rows of a machine, for later pages', () => {
+  type Row = { id: string; at: number };
+  let clock = 1_800_000_000_000;
+  const known = (maxRows?: number) => new ConversationKnownRows<Row>((r) => r.id, (r) => String(r.at), (r, c) => c === null || r.at < Number(c), maxRows, () => clock);
+  const ids = (k: ConversationKnownRows<Row>, machine: string, cursor: string | null = null) => k.after(machine, 'owner', cursor, new Set())?.rows.map((r) => r.id).sort().join('') ?? null;
+  const rows = (names: string, from: number): Row[] => [...names].map((id, i) => ({ id, at: from - i }));
+
+  it('an older answer that comes in late never undoes a newer one, or a refusal', () => {
+    const k = known(); const [early, late] = [k.ticket(), k.ticket()];
+    k.learn('A', 'owner', null, { rows: rows('abc', 9), more: false }, late);
+    k.learn('A', 'owner', null, { rows: rows('b', 3), more: false }, early);
+    expect(ids(k, 'A')).toBe('abc');
+    k.learn('B', 'owner', null, { rows: [], more: false }, late); // nothing left there
+    k.learn('B', 'owner', null, { rows: rows('xy', 9), more: false }, early);
+    expect(ids(k, 'B')).toBeNull();
+    // Only the part that the newer answer covered: the rest of the older one counts.
+    k.learn('C', 'owner', null, { rows: rows('pq', 9), more: true }, late);
+    k.learn('C', 'owner', null, { rows: [...rows('op', 10), ...rows('st', 7)], more: false }, early);
+    expect(ids(k, 'C')).toBe('pqst');
+    k.forget('A');
+    k.learn('A', 'owner', null, { rows: rows('abc', 9), more: false }, late);
+    expect(ids(k, 'A')).toBeNull();
+  });
+
+  it('leaves out what is too old, and what the list has shown already', () => {
+    const k = known();
+    k.learn('A', 'owner', null, { rows: rows('xyz', 9), more: false }, k.ticket());
+    expect(k.after('A', 'owner', null, new Set(['y']))?.rows.map((r) => r.id)).toEqual(['x', 'z']);
+    clock += 25 * 60 * 60_000;
+    expect(ids(k, 'A')).toBeNull();
+  });
+
+  it('it holds a fixed number of rows: the machine read longest ago goes first', () => {
+    const k = known(5);
+    k.learn('A', 'owner', null, { rows: rows('abc', 9), more: false }, k.ticket());
+    k.learn('B', 'owner', null, { rows: rows('xyz', 9), more: false }, k.ticket());
+    expect([ids(k, 'A'), ids(k, 'B')]).toEqual([null, 'xyz']);
+  });
+});
+
+describe('what a list read page by page has shown', () => {
+  const read = (l: ConversationListShown, cursor: string | null, show: string, next: string | null, reader = 'r') => {
+    const { shown, before } = l.open(reader, cursor);
+    return { had: [...shown].sort().join(''), next: l.close(reader, before, new Set(show), next) };
+  };
+
+  it('is carried from page to page, apart for every reader, and a list it does not know has shown nothing', () => {
+    const l = new ConversationListShown();
+    const one = read(l, null, 'ab', 'x|telegram:1'), two = read(l, one.next, 'cd', 'w|telegram:2');
+    expect([one.had, two.had, read(l, two.next, 'e', null)]).toEqual(['', 'ab', { had: 'abcd', next: null }]);
+    expect(l.open('r', two.next).cursor).toBe('w|telegram:2');
+    expect(read(l, null, 'ab', 'x|telegram:1')).toEqual(one); // read anew without a change: the same cursor
+    for (const unknown of [l.open('other', two.next), l.open('r', 'w|telegram:2'), new ConversationListShown().open('r', two.next)]) {
+      expect(unknown).toEqual({ cursor: 'w|telegram:2', shown: new Set(), before: null });
+    }
+  });
+
+  it('two lists of one reader that end at the same chat are never taken for one', () => {
+    const l = new ConversationListShown();
+    const [one, other] = [read(l, null, 'ab', 'x|telegram:1'), read(l, null, 'cab', 'x|telegram:1')];
+    expect([read(l, one.next, '', null).had, read(l, other.next, '', null).had]).toEqual(['ab', 'abc']);
+  });
+
+  it('holds a fixed number of pages: the one read longest ago goes first', () => {
+    const l = new ConversationListShown(2);
+    const a = read(l, null, 'a', 'x|telegram:1'), b = read(l, a.next, 'b', 'w|telegram:2'), c = read(l, b.next, 'c', 'v|telegram:3');
+    expect([a, b, c].map((p) => read(l, p.next, '', null).had)).toEqual(['', 'b', 'bc']); // also what a kept page stands on
   });
 });

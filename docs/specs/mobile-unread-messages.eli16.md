@@ -17,6 +17,7 @@ The app already lists app, Telegram and Slack conversations together, and it can
 - **Unread counts on the list**, counted on the server from the messages after the marker, not counting your own messages.
 - **Your own reply counts as reading.** Telegram and Slack don't let the agent see what you've read in their own apps. But if you reply there, everything before your reply is treated as read. The app says this plainly on Telegram and Slack conversations.
 - **A route for the phone to say "I've read up to here"** as messages scroll into view, sent in small batches.
+- **One alert per message**: an unread Telegram chat also names its newest message, so an app can tell a new message from one it has already announced.
 - **The app icon badge**: the agent's reply notifications now carry the total unread number.
 
 ## Safeguards in plain terms

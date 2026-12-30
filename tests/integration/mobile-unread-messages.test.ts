@@ -75,7 +75,7 @@ function setup(opts: Opts = {}) {
   const enabled = opts.unreadEnabled ?? { on: !opts.unreadOff };
   const unread = new ConversationUnreadService({
     store, enabled: () => enabled.on, machineId: () => machine, app: svc.store,
-    telegram: topics.length ? { history: (id, limit) => (id === 7 ? tgRows.slice(-limit) : []), version: () => tgRows.length, exists: (id) => topics.includes(id) } : null,
+    telegram: topics.length ? { history: (id, limit) => (id === 7 ? tgRows.slice(-limit) : []), version: () => tgRows.length, newest: (id) => (id === 7 ? tgRows[tgRows.length - 1] ?? null : null), exists: (id) => topics.includes(id) } : null,
     ownerIdentity: () => pairing.ownerIdentity(), personOfReaderKey: (key) => personOfReaderKey(pairing, key),
     mayUse: (p, ref, op) => pairing.mayUse(p, ref, op ?? 'read'),
     peers: opts.peers, authToken: () => 'tok-1', now: () => 5_000_000,
@@ -173,7 +173,7 @@ describe('unread messages — list fields and totals (§3.5)', () => {
     const e = setup({ telegram: tg });
     const list = await signed(e, 'GET', '/mobile/conversations');
     const row = list.body.conversations.find((r: { platform: string }) => r.platform === 'telegram');
-    expect(row).toMatchObject({ id: 7, hasUnread: true, unreadCount: 2, readUpTo: { atMs: 6_000_100, id: 'in:2' } });
+    expect(row).toMatchObject({ id: 7, hasUnread: true, unreadCount: 2, readUpTo: { atMs: 6_000_100, id: 'in:2' }, newestUnread: { atMs: 6_000_300, id: 'in:4' } });
     expect(list.body.unreadTotal).toBe(2);
   });
 
@@ -279,7 +279,7 @@ describe('unread messages — the read route (§3.5)', () => {
     const list = await signed(here, 'GET', '/mobile/conversations?scope=pool');
     expect(list.status).toBe(200);
     const tgRow = list.body.conversations.find((r: { platform: string }) => r.platform === 'telegram');
-    expect(tgRow).toMatchObject({ id: 7, machine: 'm2', hasUnread: true, unreadCount: 2 });
+    expect(tgRow).toMatchObject({ id: 7, machine: 'm2', hasUnread: true, unreadCount: 2, newestUnread: { atMs: 6_000_100, id: 'out:2' } });
     const appRow = list.body.conversations.find((r: { platform: string }) => r.platform === 'app');
     expect(appRow).toMatchObject({ id: key, unreadCount: 1 });
     expect(list.body).toMatchObject({ unreadTotal: 3, unreadTotalMore: false, pool: { failed: [] } });

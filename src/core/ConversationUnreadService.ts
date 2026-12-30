@@ -119,6 +119,8 @@ export interface UnreadFields {
   unreadCount?: number;
   unreadMore?: true;
   readUpTo: MessagePosition | null;
+  /** A Telegram row with something unread: its newest message, when that is known here and not the reader's own. Its id is only compared for being the same. */
+  newestUnread?: MessagePosition;
 }
 
 export interface ReadMark { ref: string; id: string; atMs: number; machine?: string }
@@ -230,8 +232,11 @@ export class ConversationUnreadService {
     if (!stored) return { hasUnread: false, unreadCount: 0, readUpTo: null };
     if (!this.preFilterHasUnread(reader, ref, row.lastActivity)) return { hasUnread: false, unreadCount: 0, readUpTo: stored };
     const c = this.countFor(reader, ref);
-    if (!c) return { hasUnread: true, readUpTo: stored };
-    return { hasUnread: c.count > 0 || c.more, unreadCount: c.count, ...(c.more ? { unreadMore: true as const } : {}), readUpTo: c.effective ?? stored };
+    const newest = row.platform === 'telegram' ? this.rowMark(reader, Number(row.id)) : null;
+    const newestUnread = newest && newest !== 'later' && newest.newestUnread ? { newestUnread: newest.newestUnread } : {};
+    if (!c) return { hasUnread: true, readUpTo: stored, ...newestUnread };
+    const hasUnread = c.count > 0 || c.more;
+    return { hasUnread, unreadCount: c.count, ...(c.more ? { unreadMore: true as const } : {}), readUpTo: c.effective ?? stored, ...(hasUnread ? newestUnread : {}) };
   }
 
   /**
@@ -252,7 +257,7 @@ export class ConversationUnreadService {
     const atMs = atMsOf(r.timestamp), id = telegramRowId(r);
     if (atMs === null || !id) return null;
     if (comparePositions({ atMs, id }, stored) <= 0) return { hasUnread: false, readUpTo: stored };
-    return this.isOwn(reader, telegramSender(r)) ? { hasUnread: false, readUpTo: { atMs, id } } : { hasUnread: true, readUpTo: stored };
+    return this.isOwn(reader, telegramSender(r)) ? { hasUnread: false, readUpTo: { atMs, id } } : { hasUnread: true, readUpTo: stored, newestUnread: { atMs, id } };
   }
 
   /** The reader's effective position in a conversation, for the history divider (§3.5). */

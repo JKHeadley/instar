@@ -44,31 +44,14 @@ export function silentSince(checkedAt: unknown, lastActivity: string | null, log
  * dates and this one does not stands in the list twice: once at its date and once, undated, at the very end.
  */
 export class KnownTopicDates {
-  /** About as long as one list is read, page by page. */
-  static readonly SETTLED_MS = 120_000;
-  private readonly dates = new Map<number, { at: string; learned: number; from: string }>();
-  private readonly missed = new Map<string, number>();
+  private readonly dates = new Map<number, string>();
 
-  learn(id: number, at: string | null, from: string, now: number): void {
-    const t = timeOf(at), held = timeOf(this.dates.get(id)?.at);
-    if (t !== null && (held === null || t > held)) this.dates.set(id, { at: at as string, learned: now, from });
+  learn(id: number, at: string | null): void {
+    const t = timeOf(at), held = timeOf(this.dates.get(id));
+    if (t !== null && (held === null || t > held)) this.dates.set(id, at as string);
   }
-  /** A machine did not answer: a list being read now may lack what it dates. */
-  missing(machine: string, now: number): void { this.missed.set(machine, now); }
-  /** The newest date known, for any question about age. */
   newest(id: number, own: string | null): string | null {
     const known = this.dates.get(id);
-    return known && (timeOf(known.at) as number) > (timeOf(own) ?? -Infinity) ? known.at : own;
-  }
-  /**
-   * The date to list a chat at. On a later page the chat may only stand at an earlier place if that page surely showed
-   * it there: not when its message just arrived, nor when the machine that dates it was missing while the list was read.
-   */
-  at(id: number, own: string | null, laterPage: boolean, now: number): string | null {
-    const known = this.dates.get(id);
-    if (!known) return own;
-    const recent = (t: number | undefined) => t !== undefined && Math.abs(now - t) < KnownTopicDates.SETTLED_MS;
-    if (laterPage && (recent(timeOf(known.at) as number) || (recent(known.learned) && recent(this.missed.get(known.from))))) return own;
-    return this.newest(id, own);
+    return known !== undefined && (timeOf(known) as number) > (timeOf(own) ?? -Infinity) ? known : own;
   }
 }
