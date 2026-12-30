@@ -148,10 +148,14 @@ describe('Commitment auto-expiry API lifecycle', () => {
     expect(await activeIds()).toContain(id);
 
     // As an earlier version left it: ended by its age, long ago.
-    await tracker.mutate(id, c => ({ ...c, status: 'expired', resolvedAt: '2026-01-05T12:00:00.000Z', resolution: 'auto-expired' }));
+    await tracker.mutate(id, c => ({ ...c, status: 'expired', resolvedAt: '2026-01-05T12:00:00.000Z', resolution: 'auto-expired', softDeadlineAt: '2026-01-04T12:00:00.000Z' }));
     expect(await activeIds()).not.toContain(id);
     const back = await request(app).post(`/commitments/${id}/reopen`).set(auth()).send({ reason: 'the plants still need water' }).expect(200);
     expect(back.body).toMatchObject({ reopened: true, commitment: { status: 'pending', priorClosures: [{ status: 'expired', resolution: 'auto-expired' }] } });
+    // Its old time is named for the caller, and no longer makes the open promise late.
+    expect(back.body.deadlinePassed).toEqual(['softDeadlineAt']);
+    expect(back.body.redate).toContain('a new softDeadlineAt');
+    expect(back.body.commitment.softDeadlineAt).toBeUndefined();
     expect(await activeIds()).toContain(id);
   });
 });
