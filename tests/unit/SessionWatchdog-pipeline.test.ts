@@ -36,6 +36,13 @@ describe('SessionWatchdog pipeline guard', () => {
   let watchdog: SessionWatchdog;
   let sessionManager: ReturnType<typeof createMockSessionManager>;
 
+  async function confirmStall() {
+    const wd = watchdog as any;
+    if (wd.signalIfIdentityMatches.mock.calls.length) return; // Never advance an active escalation.
+    vi.advanceTimersByTime(600_000);
+    await wd.checkSession('test-session');
+  }
+
   beforeEach(() => {
     vi.useFakeTimers();
     sessionManager = createMockSessionManager();
@@ -47,6 +54,92 @@ describe('SessionWatchdog pipeline guard', () => {
   afterEach(() => {
     watchdog.stop();
     vi.useRealTimers();
+  });
+
+  describe('second look at a model verdict', () => {
+    function trial() {
+      const wd = watchdog as any;
+      const child = { pid: 87654, parentPid: 1000, started: 'Tue Dec 29 12:00:00 2026', command: 'make report', elapsedMs: 240_000 };
+      const children = [child];
+      wd.getChildProcesses = async () => children;
+      wd.isProcessAlive = () => true;
+      wd.hasActivePipelineSibling = async () => false;
+      wd.recordIntervention = vi.fn();
+      const evaluate = vi.fn().mockResolvedValue('stuck');
+      wd.intelligence = { evaluate };
+      const poll = async (ms = 0) => {
+        vi.advanceTimersByTime(ms);
+        for (const c of children) c.elapsedMs += ms;
+        await wd.checkSession('test-session');
+      };
+      return { child, children, evaluate, poll, signal: wd.signalIfIdentityMatches };
+    }
+
+    it('waits ten minutes and asks again with fresh output before the first signal', async () => {
+      const { evaluate, poll, signal } = trial();
+      sessionManager.captureOutput.mockReturnValue('first reading');
+      await poll();
+      expect(signal).not.toHaveBeenCalled();
+      await poll(599_999);
+      expect(evaluate).toHaveBeenCalledTimes(1);
+      expect(sessionManager.sendKey).not.toHaveBeenCalled();
+      expect(signal).not.toHaveBeenCalled();
+      sessionManager.captureOutput.mockReturnValue('later reading');
+      await poll(1);
+      expect(evaluate).toHaveBeenCalledTimes(2);
+      expect(evaluate.mock.calls[1][0]).toContain('later reading');
+      expect(signal).toHaveBeenCalledTimes(1);
+      expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 87654 }), 'SIGINT');
+    });
+
+    it('leaves the command alone after a legitimate second reading', async () => {
+      const { evaluate, poll, signal } = trial();
+      await poll();
+      expect(signal).not.toHaveBeenCalled();
+      evaluate.mockResolvedValue('legitimate');
+      await poll(600_000);
+      await poll(3_600_000);
+      expect(evaluate).toHaveBeenCalledTimes(2);
+      expect(signal).not.toHaveBeenCalled();
+    });
+
+    it('starts over when a new process has the same number and command', async () => {
+      const { child, evaluate, poll, signal } = trial();
+      await poll();
+      expect(signal).not.toHaveBeenCalled();
+      child.started = 'Tue Dec 29 12:05:00 2026';
+      await poll(600_000);
+      expect(evaluate).toHaveBeenCalledTimes(2);
+      expect(signal).not.toHaveBeenCalled();
+      await poll(600_000);
+      expect(evaluate).toHaveBeenCalledTimes(3);
+      expect(signal).toHaveBeenCalledTimes(1);
+    });
+
+    it('reaches a sibling during the wait and forgets a departed process', async () => {
+      const { child, children, evaluate, poll, signal } = trial();
+      children.push({ ...child, pid: 87655, command: 'make summary' });
+      await poll();
+      expect(signal).not.toHaveBeenCalled();
+      await poll(30_000);
+      expect(evaluate.mock.calls[1][0]).toContain('make summary');
+      children.shift();
+      await poll(600_000);
+      expect((watchdog as any).secondLooks.has(child.pid)).toBe(false);
+      expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 87655 }), 'SIGINT');
+    });
+
+    it('defers an unavailable second verdict to the ceiling without a third question', async () => {
+      const { evaluate, poll, signal } = trial();
+      await poll();
+      expect(signal).not.toHaveBeenCalled();
+      evaluate.mockRejectedValue(new Error('unavailable'));
+      await poll(600_000);
+      expect(signal).not.toHaveBeenCalled();
+      await poll(1_200_000);
+      expect(evaluate).toHaveBeenCalledTimes(2);
+      expect(signal).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('hasActivePipelineSibling', () => {
@@ -140,6 +233,7 @@ describe('SessionWatchdog pipeline guard', () => {
       await (watchdog as any).checkSession('test-session');            // poll 2: skips 66661, reaches 66662
       expect(evaluate).toHaveBeenCalledTimes(1);
       expect(String(evaluate.mock.calls[0][0])).toContain('Command: make all');
+      await confirmStall();
       expect((watchdog as any).signalIfIdentityMatches).toHaveBeenCalledWith(
         expect.objectContaining({ pid: 66662 }),
         'SIGINT',
@@ -185,6 +279,7 @@ describe('SessionWatchdog pipeline guard', () => {
       ]);
       await (watchdog as any).checkSession('test-session');
       const signal = (watchdog as any).signalIfIdentityMatches;
+      await confirmStall();
       expect(signal).toHaveBeenCalledTimes(1);
       expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 77003 }), 'SIGINT');
     });
@@ -203,6 +298,7 @@ describe('SessionWatchdog pipeline guard', () => {
       wd.intelligence = { evaluate: async () => 'stuck' };
       wd.pipeDescriptors = async () => 'p900001\nf0\nau\ntunix\nd0x12\nn->0x34\n';
       await wd.checkSession('test-session');
+      await confirmStall();
       expect(wd.signalIfIdentityMatches).toHaveBeenCalledWith(expect.objectContaining({ pid: 900001 }), 'SIGINT');
     });
 
@@ -217,6 +313,7 @@ describe('SessionWatchdog pipeline guard', () => {
         ? 'p900001\nf0\nar\ntFIFO\nD0xf\ni9\nnpipe\n'
         : 'p900002\nf1\naw\ntFIFO\nD0xf\ni9\nnpipe\n';
       await wd.checkSession('test-session');
+      await confirmStall();
       expect(wd.signalIfIdentityMatches).toHaveBeenCalledWith(expect.objectContaining({ pid: 900001 }), 'SIGINT');
     });
 
@@ -249,6 +346,7 @@ describe('SessionWatchdog pipeline guard', () => {
 
       await (watchdog as any).checkSession('test-session');
 
+      await confirmStall();
       expect((watchdog as any).signalIfIdentityMatches).toHaveBeenCalledWith(
         expect.objectContaining({ pid: 77777, command: 'tail -40' }),
         'SIGINT',
@@ -367,6 +465,7 @@ describe('SessionWatchdog pipeline guard', () => {
 
       await (watchdog as any).checkSession('test-session');
 
+      await confirmStall();
       expect((watchdog as any).signalIfIdentityMatches).toHaveBeenCalledWith(
         expect.objectContaining({ pid: 77777 }), 'SIGINT',
       );
@@ -400,6 +499,7 @@ describe('SessionWatchdog pipeline guard', () => {
 
       await (watchdog as any).checkSession('test-session');
 
+      await confirmStall();
       expect((watchdog as any).signalIfIdentityMatches).toHaveBeenCalledWith(
         expect.objectContaining({ pid: 77777 }), 'SIGINT',
       );

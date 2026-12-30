@@ -131,6 +131,7 @@ describe('SessionWatchdog poll-loop wiring', () => {
   });
 
   it('protects Claude helpers but still interrupts stuck shells and descendants', async () => {
+    vi.useFakeTimers();
     const child = (command: string, pid = 5001, parentPid = 12345) => ({ command, pid, parentPid, elapsedMs: 900_000 });
     const interrupted = async (children: object[], framework = 'claude-code') => {
       const manager = sessionManager();
@@ -143,6 +144,10 @@ describe('SessionWatchdog poll-loop wiring', () => {
       wd.recordIntervention = vi.fn();
       try {
         await wd.checkSession('s');
+        if (!wd.signalIfIdentityMatches.mock.calls.length) {
+          vi.advanceTimersByTime(600_000);
+          await wd.checkSession('s');
+        }
         return wd.signalIfIdentityMatches.mock.calls.map((call: any[]) => call[0].pid);
       } finally { wd.stop(); }
     };
@@ -188,6 +193,7 @@ describe('SessionWatchdog poll-loop wiring', () => {
   });
 
   it('a Python wait is left alone for two hours and does not hide a stuck sibling', async () => {
+    vi.useFakeTimers();
     // 19 to 23 Dec 2026: at least 11 waiting Python scripts were interrupted as stuck.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-py-'));
     try {
@@ -211,6 +217,10 @@ describe('SessionWatchdog poll-loop wiring', () => {
         wd.recordIntervention = vi.fn();
         wd.getChildProcesses = vi.fn().mockResolvedValue(children);
         await wd.checkSession('s');
+        if (!wd.signalIfIdentityMatches.mock.calls.length) {
+          vi.advanceTimersByTime(600_000);
+          await wd.checkSession('s');
+        }
         wd.stop?.();
         return wd.signalIfIdentityMatches.mock.calls.map((call: any[]) => call[0].pid);
       };
