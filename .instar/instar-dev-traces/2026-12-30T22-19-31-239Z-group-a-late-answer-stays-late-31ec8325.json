@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-a-late-answer-stays-late",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-30T22:19:31.239Z",
+  "artifactPath": "upgrades/side-effects/group-a-late-answer-stays-late.md",
+  "artifactSha256": "a24121d56703cc1de9a98fd14cd9e965d9128579490b6e17c6da889bb422f99b",
+  "coveredFiles": [
+    "tests/e2e/session-hooks-full-run-injections.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file, no product code; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-late-answer-stays-late.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-late-answer-stays-late.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e007c2d3288793a3f17e1aca8280520c78afb0dbfa16946a3bd5534b08121e86",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T22:19:31.354Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}

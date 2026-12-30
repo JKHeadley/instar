@@ -34,8 +34,10 @@ const PYTHON_DIR = path.dirname(execFileSync('/bin/sh', ['-c', 'command -v pytho
 
 /** Another answer for one case, by what the script says about its session. */
 let answerFor: ((scope: string) => string) | null = null;
-/** The agent's own routes for the wishes, and how long they take. */
-let real: { app: express.Express; delayMs: number } | null = null;
+/** The agent's own routes for the wishes. `late`: they answer only when no script is running any more, so never in time. */
+let real: { app: express.Express; late?: boolean } | null = null;
+let running = 0;
+const whenOver: Array<() => void> = [];
 /** Questions about the wishes that the routes have not answered yet, also when the script no longer waits for them. */
 let unanswered = 0;
 const allAnswered = () => vi.waitFor(() => expect(unanswered).toBe(0), { timeout: 15_000 });
@@ -76,7 +78,8 @@ function runHook(name: 'session-start' | 'compaction-recovery', input: string, f
     ...(scope ? { INSTAR_MEMORY_SCOPE: scope } : {}),
     ...(engine ? { INSTAR_FRAMEWORK: engine } : {}),
   };
-  return new Promise((resolve, reject) => {
+  running++;
+  return new Promise<{ stdout: string; code: number | null }>((resolve, reject) => {
     // /bin/bash on purpose: installed hooks run under it (bash 3.2 on macOS).
     const child = spawn('/bin/bash', [hookPath], { cwd: tmpDir, env });
     let stdout = '';
@@ -86,6 +89,8 @@ function runHook(name: 'session-start' | 'compaction-recovery', input: string, f
     child.on('error', reject);
     child.on('close', (code) => resolve({ stdout, code }));
     child.stdin.end(input);
+  }).finally(() => {
+    if (--running === 0) for (const answer of whenOver.splice(0)) answer();
   });
 }
 
@@ -100,11 +105,12 @@ beforeAll(async () => {
     if (authed && url.pathname === '/preferences/session-context') {
       askedFor.push(String(req.headers['x-instar-topic'] ?? ''));
       if (real) {
-        const { app, delayMs } = real;
+        const { app, late } = real;
         unanswered++;
         const end = res.end.bind(res) as (...a: unknown[]) => http.ServerResponse;
         res.end = ((...a: unknown[]) => { unanswered--; return end(...a); }) as typeof res.end;
-        setTimeout(() => app(req, res), delayMs);
+        if (late && running > 0) whenOver.push(() => app(req, res)); // its script can be over already when this program itself stood still
+        else app(req, res);
         return;
       }
       res.end(JSON.stringify({ present: true, block: answerFor?.(String(req.headers['x-instar-memory-scope'] ?? '')) ?? prefBlock }));
@@ -222,7 +228,7 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
     }
   }, 60_000);
 
-  it.each(['session-start', 'compaction-recovery'] as const)('%s: a server that answers after five seconds costs the operator no wish, nobody else gets them, and a wish taken back stays away', async (name) => {
+  it.each(['session-start', 'compaction-recovery'] as const)('%s: a server that answers too late costs the operator no wish, nobody else gets them, and a wish taken back stays away', async (name) => {
     const stateDir = path.join(tmpDir, '.instar');
     const prefs = path.join(stateDir, 'preferences.json');
     const ask = (scope: string, topic: string = TOPIC) => runHook(name, '{"source":"startup"}', `${name}-${scope}-${topic}`, scope, topic).then((r) => r.stdout);
@@ -239,7 +245,7 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
       startTime: new Date(),
     } as unknown as RouteContext));
     try {
-      real = { app, delayMs: 0 };
+      real = { app };
       const inTime = await ask('owner');
       expect(inTime).toContain('Label every bag.');
       expect(inTime).not.toContain('did not answer in time');
@@ -247,7 +253,7 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
 
       expect(inTime).toContain('are left out here');
 
-      real.delayMs = 5_000;
+      real.late = true;
       const [owner, person, elsewhere] = await Promise.all([ask('owner'), ask('person-fern'), ask('owner', '4343')]);
       expect(owner).toContain('Label every bag.');
       expect(owner).toContain('are left out here');
@@ -261,7 +267,7 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
       // A server that is still starting answers 503 at once. That is no answer about the wishes; "switched off" is one.
       const working = real.app;
       const says = (body: object) => { const small = express(); small.use((_req, res) => { res.status(503).json(body); }); return small; };
-      real = { app: says({ status: 'starting' }), delayMs: 0 };
+      real = { app: says({ status: 'starting' }) };
       expect(await ask('owner')).toContain('Label every bag.');
       // A session without a label gets the kept answer only while one person is proven to reach the agent.
       await allAnswered(); // an answer that comes late clears kept answers, so it must be out before one is laid there
@@ -289,11 +295,11 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
       fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(plain), memoryPrivacy: { enabled: false } }));
       expect(await ask('')).not.toContain('Please label each one');
       fs.writeFileSync(config, plain);
-      real = { app: says({ error: 'correction-learning disabled' }), delayMs: 0 };
+      real = { app: says({ error: 'correction-learning disabled' }) };
       const off = await ask('owner');
       expect(off).not.toContain('Label every bag.');
       expect(off).not.toContain(missing);
-      real = { app: working, delayMs: 5_000 };
+      real = { app: working, late: true };
 
       // Taken back while the server is slow: the kept answer is older than the list.
       await allAnswered(); // an answer that comes late is still kept, so it must be out before the wish is taken back
@@ -306,5 +312,5 @@ describe('whole generated session hooks print their injections (ir_curl)', () =>
       await allAnswered();
       SafeFsExecutor.safeRmSync(prefs, { force: true, operation: 'session-hooks-full-run-injections:wishes' });
     }
-  }, 60_000);
+  }, 600_000); // about twelve whole starts; ends only a real hang
 });
