@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ChatPlacements, parsePlacementRows, type ChatPlacementsServer, type PlacementResult } from '../../src/core/ChatPlacements.js';
-import { buildBindingPut, chiefOfStaffRecordStoreSchema, foldTreeState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { buildBindingPut, buildChatGroupPut, chatGroupMembers, chiefOfStaffRecordStoreSchema, foldTreeState, parseChatGroup, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 
 const ctx = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
@@ -224,6 +224,98 @@ describe('ChatPlacements', () => {
     await m.placements.place('garden', [row('telegram:1'), row('telegram:2', 'telegram:1')], false);
     expect(await m.placements.ownerMoved('telegram:1', 'telegram:2', 'loop', new Date(clock).toISOString())).toBe(false);
     expect(m.tree().get('telegram:1')?.parentConversationKey).toBe(PROJECT);
+  });
+
+  const APP = 'app:2d7c4e10-5b3f-4c8a-9e21-6f0a1b2c3d4e';
+  it('makes one group of a Telegram chat and an app chat, also when it is sent twice, and takes it back', async () => {
+    const m = machine('m_a'), other = machine('m_b');
+    const made = await m.placements.makeGroup({ title: 'Harbour walk', chats: ['telegram:5', APP] });
+    if (!made.ok) throw new Error(made.reason);
+    expect(await m.placements.makeGroup({ title: 'Harbour walk', chats: [APP, 'telegram:5'] })).toEqual(made);
+    expect(m.own).toHaveLength(1);
+    const group = { id: made.id, title: 'Harbour walk', chats: ['telegram:5', APP], place: null };
+    other.hear(m);
+    expect([m.placements.groups(), other.placements.groups()]).toEqual([[group], [group]]);
+    expect(await m.placements.removeGroup(made.id)).toEqual(made);
+    expect(m.placements.groups()).toEqual([]);
+    expect(await m.placements.removeGroup(made.id)).toEqual({ ok: false, reason: 'no-such-group' });
+    expect(m.tree().size).toBe(0);
+  });
+
+  it('refuses a whole group and names each chat that has another place', async () => {
+    const m = machine('m_a', { ownerChoices: async () => new Set(['telegram:4']), mayShow: (chat) => chat !== 'telegram:6' });
+    await m.placements.place('garden', [row('telegram:2'), row('telegram:21', 'telegram:2', 'helper')], false);
+    expect(await m.placements.ownerMoved('telegram:3', null, 'owner-change-1', new Date(++clock).toISOString())).toBe(true);
+    const chats = [PROJECT, 'telegram:2', 'telegram:21', 'telegram:3', 'telegram:4', 'telegram:6', ROOT, 'telegram:7'];
+    expect(await m.placements.makeGroup({ title: 'Harbour walk', chats })).toEqual({ ok: false, reason: 'chats-refused', chats: [
+      { chat: PROJECT, reason: 'is-project' }, { chat: 'telegram:2', reason: 'in-a-project' }, { chat: 'telegram:21', reason: 'in-a-project' }, { chat: 'telegram:3', reason: 'owner-decided' },
+      { chat: 'telegram:4', reason: 'owner-change-waiting' }, { chat: 'telegram:6', reason: 'not-visible' }, { chat: ROOT, reason: 'is-root' }] });
+    expect(m.placements.groups()).toEqual([]);
+    expect((await m.placements.makeGroup({ title: 'Harbour walk', chats: ['telegram:7', 'telegram:8'] })).ok).toBe(true);
+    expect(await m.placements.makeGroup({ title: 'Boat trip', chats: ['telegram:8', 'telegram:10'] })).toEqual({ ok: false, reason: 'chats-refused', chats: [{ chat: 'telegram:8', reason: 'in-another-group' }] });
+    // A place the owner chooses later wins over the group.
+    expect(await m.placements.ownerMoved('telegram:8', PROJECT, 'owner-change-2', new Date(++clock).toISOString())).toBe(true);
+    expect(m.placements.groups()![0].chats).toEqual(['telegram:7']);
+    m.breakRead();
+    expect([await m.placements.makeGroup({ title: 'Boat trip', chats: ['telegram:10', 'telegram:11'] }), m.placements.groups()]).toEqual([{ ok: false, reason: 'history-unreadable' }, null]);
+    expect(await machine('m_b', {}, false).placements.makeGroup({ title: 'Boat trip', chats: ['telegram:10', 'telegram:11'] })).toEqual({ ok: false, reason: 'not-this-machine' });
+  });
+
+  it('a group made of a place holds nothing while that chat is a project, and then the chat with all that stands under it', async () => {
+    const hidden = new Set<string>(), m = machine('m_a', { mayShow: (chat) => !hidden.has(chat) });
+    await m.placements.place('garden', [row('telegram:2'), row('telegram:21', 'telegram:2', 'helper')], false);
+    await m.placements.ownerMoved('telegram:3', PROJECT, 'owner-change-1', new Date(++clock).toISOString());
+    expect((await m.placements.makeGroup({ title: 'Old garden', place: PROJECT })).ok).toBe(true);
+    const [group] = m.placements.groups()!, parents = new Map([...m.tree()].map(([key, node]) => [key, node.parentConversationKey]));
+    // While the place may not be shown, the list of groups gives neither it nor the title away.
+    hidden.add(PROJECT);
+    expect(m.placements.groups()).toEqual([{ id: group.id, title: '', chats: null, place: null }]);
+    hidden.clear();
+    const now = (projects: string[]) => chatGroupMembers(group, { parents, projects: new Set(projects), root: ROOT }).sort();
+    expect(now([PROJECT])).toEqual([]);
+    expect(now([])).toEqual(['telegram:2', 'telegram:21', 'telegram:3', PROJECT].sort());
+    // One of them that is a project itself keeps its own chats.
+    expect(now(['telegram:2'])).toEqual(['telegram:3', PROJECT].sort());
+  });
+
+  it('places a new chat under a group made of a place, at any depth, and takes it back with its batch', async () => {
+    const m = machine('m_a', { mayShow: (chat) => chat !== 'telegram:66' });
+    await m.placements.ownerMoved('telegram:63', 'telegram:60', 'owner-change-1', new Date(++clock).toISOString());
+    await m.placements.ownerMoved('telegram:66', 'telegram:60', 'owner-change-2', new Date(++clock).toISOString());
+    expect((await m.placements.makeGroup({ title: 'Old garden', place: 'telegram:60' })).ok).toBe(true);
+    const rows = [row('telegram:62', 'telegram:61', 'helper'), row('telegram:61', 'telegram:60'), row('telegram:64', 'telegram:63'),
+      row('telegram:63', 'telegram:61'), row('telegram:65', 'telegram:66'), row('telegram:60', 'telegram:61')];
+    // What the owner chose, a hidden parent and a loop are refused as under a project.
+    expect(said(await m.placements.place('garden', rows, false))).toEqual(['placed', 'placed', 'placed', 'owner-decided', 'not-visible', 'loop']);
+    const [group] = m.placements.groups()!, held = () => chatGroupMembers(group, { parents: new Map([...m.tree()].map(([key, node]) => [key, node.parentConversationKey])), projects: new Set(), root: ROOT }).sort();
+    expect(held()).toEqual(['telegram:60', 'telegram:61', 'telegram:62', 'telegram:63', 'telegram:64', 'telegram:66']);
+    expect(await m.placements.undo('garden', null)).toMatchObject({ ok: true });
+    expect(held()).toEqual(['telegram:60', 'telegram:63', 'telegram:66']);
+  });
+
+  it('places no chat under a group that lists its chats or was taken back, and under a place that is a project again as under a project', async () => {
+    const projects = new Set([PROJECT]), m = machine('m_a', { registryProjects: () => projects });
+    const place = async (chat: string, parent: string, batch = 'garden') => said(await m.placements.place(batch, [row(chat, parent)], false));
+    await m.placements.makeGroup({ title: 'Harbour walk', chats: ['telegram:5', APP] });
+    expect([await place('telegram:70', 'telegram:5'), await place('telegram:70', APP)]).toEqual([['parent-not-in-a-project'], ['parent-not-in-a-project']]);
+    const made = await m.placements.makeGroup({ title: 'Old garden', place: 'telegram:60' });
+    if (!made.ok) throw new Error(made.reason);
+    expect(await place('telegram:71', 'telegram:60')).toEqual(['placed']);
+    projects.add('telegram:60');
+    expect([await place('telegram:72', 'telegram:60'), await place('telegram:60', PROJECT)]).toEqual([['placed'], ['is-project']]);
+    projects.delete('telegram:60');
+    await m.placements.removeGroup(made.id);
+    expect([await place('telegram:73', 'telegram:60'), await place('telegram:73', 'telegram:71')]).toEqual([['parent-not-in-a-project'], ['parent-not-in-a-project']]);
+  });
+
+  it('keeps a group record it cannot read without showing it, and refuses one in a wrong place', () => {
+    const id = '7a1c9e52-3b4d-4f6a-8c0e-1d2f3a4b5c6d', hlc = { physical: 1, logical: 0, node: 'm_a' };
+    const group = buildChatGroupPut(id, { title: ' Harbour walk ', chats: ['telegram:5', APP] })(hlc, 'm_a')!, read = (over: object) => chiefOfStaffRecordStoreSchema.validate({ ...group, ...over }, ctx());
+    expect(read({})).toEqual({ recordType: 'chat-group', groupTitle: 'Harbour walk', groupChats: ['telegram:5', APP] });
+    for (const later of [{ groupPlace: 'telegram:5' }, { groupChats: ['telegram:5'] }, { groupTitle: 7 }, { groupChats: undefined, groupTitle: undefined }]) expect(read(later)).toEqual({ recordType: 'chat-group' });
+    for (const wrong of [{ op: 'delete' }, { recordKey: 'chat-group:garden' }, { recordKey: 'telegram:5' }, { recordType: 'tree' }]) expect(read(wrong)).toBeNull();
+    for (const [title, chats, place] of [['Walk', ['telegram:5', 'telegram:5'], undefined], ['Walk', ['telegram:5', 'garden'], undefined], ['Walk', undefined, undefined], ['  ', undefined, 'telegram:5'], ['Walk', ['telegram:5', APP], 'telegram:5'], ['x'.repeat(121), undefined, 'telegram:5']])
+      expect(parseChatGroup(title, chats, place)).toBeNull();
   });
 
   it('a chat that may not be shown is not placed, is no place for another, and is not named or counted', async () => {

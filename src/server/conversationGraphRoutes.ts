@@ -35,7 +35,7 @@ export interface ConversationGraphRouteDeps {
    * throwing, means the tree says `projects: 'unknown'` and labels nothing.
    */
   projects?: () => TreeProject[];
-  /** What the Chief of Staff tree can say about a chat while the graph is not ready. */
+  /** What the Chief of Staff tree can say about the chats while the graph is not ready. */
   chatPlaces?: ChatMovePlaces;
 }
 
@@ -52,6 +52,15 @@ const INVALID_QUERY = Symbol('invalid-query');
 function param(v: unknown, max: number): string | null | typeof INVALID_QUERY {
   if (v === undefined) return null;
   return typeof v === 'string' && v.length <= max ? v : INVALID_QUERY;
+}
+
+/** The projects for one tree, or null when they cannot be read. */
+export function readTreeProjects(read: (() => TreeProject[]) | undefined): TreeProject[] | null {
+  if (!read) return null;
+  try { const rows = read(); return Array.isArray(rows) ? rows : null; } catch {
+    // @silent-fallback-ok — unreadable projects are reported in the body as projects:'unknown'; nothing is labelled.
+    return null;
+  }
 }
 
 /** The graph's own answer, unless it is not ready and the tree has one. */
@@ -85,7 +94,7 @@ export function createConversationGraphRouter(deps: ConversationGraphRouteDeps):
       if (q === INVALID_QUERY) return void res.status(400).json({ code: 'invalid-query' });
       const cursor = param(req.query.cursor, 2048);
       if (cursor === INVALID_QUERY) return void res.status(409).json({ code: 'cursor-stale', reason: 'cursor-invalid' });
-      authorizedSend(req, res, surface, viewer, deps.model.roots(viewer, { view, q, cursor }));
+      authorizedSend(req, res, surface, viewer, unlessPending(deps.model.roots(viewer, { view, q, cursor }), () => deps.chatPlaces?.roots(viewer, { view, q, cursor })));
     });
 
     router.get(`${prefix}/nodes/:ref`, (req: Request, res: Response) => {
@@ -115,14 +124,8 @@ export function createConversationGraphRouter(deps: ConversationGraphRouteDeps):
       if (!viewer) return void res.status(403).json({ code: 'hierarchy-owner-only' });
       const cursor = param(req.query.cursor, 2048);
       if (cursor === INVALID_QUERY) return void res.status(409).json({ code: 'cursor-stale', reason: 'cursor-invalid' });
-      let projects: TreeProject[] | null = null;
-      if (deps.projects) {
-        try { const rows = deps.projects(); projects = Array.isArray(rows) ? rows : null; } catch {
-          // @silent-fallback-ok — unreadable projects are reported in the body as projects:'unknown'; nothing is labelled.
-          projects = null;
-        }
-      }
-      authorizedSend(req, res, surface, viewer, deps.model.tree(viewer, { cursor, projects }));
+      const projects = readTreeProjects(deps.projects);
+      authorizedSend(req, res, surface, viewer, unlessPending(deps.model.tree(viewer, { cursor, projects }), () => deps.chatPlaces?.tree(viewer, { cursor, projects })));
     });
   }
 

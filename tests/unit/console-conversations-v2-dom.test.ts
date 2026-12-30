@@ -27,6 +27,14 @@ describe('owned-custody v2 mounted dashboard',()=>{
   const f=await boot(path=>path.includes('/pending?offset=64')?{data:{items:[pending(65)],total:65,nextOffset:null}}:path.includes('/pending')?{data:{items:first,total:65,nextOffset:64}}:{data:{partial:false,items:[],nextCursor:null}});
   await f.render();expect(f.main.textContent).not.toContain('PENDING-PRIVATE');f.button('Show more pending changes').click();await settle();expect(f.main.textContent).toContain('PENDING-PRIVATE-NAME-65');expect(f.main.querySelectorAll('.conversation-pending-row')).toHaveLength(65);
  });
+ it('says of a group made while the shared record rests that it is saved and not shown yet, and never that it waits for a sync',async()=>{
+  const made=(rests:boolean)=>({...pending(),...(rests?{rests:true,waitingMachines:[]}:{waitingMachines:[{name:'Laptop'}]}),localIntent:{v:1,change:{kind:'create-effort',projectScope:[]}}});
+  for(const rests of [true,false]){
+   const f=await boot(path=>path.includes('/pending')?{data:{items:[made(rests)],total:1,nextOffset:null}}:{data:{partial:false,items:[],nextCursor:null}});await f.render();
+   const words=f.main.textContent!;expect(/sync|waiting|agreed/i.test(words)).toBe(!rests);
+   if(rests){expect(words).toContain('New group · saved, but not shown as a group yet.');expect(words).toContain('Saved here on Studio.');}else expect(words).toContain('Changes recorded here are waiting for sync.');
+  }
+ });
  it('says plainly when this machine has not joined, and keeps the general wording otherwise',async()=>{
   const {localOnlyWords,localOnlyEnvelope}=await import('../../dashboard/console/conversations-model.js');
   const base={status:503,data:{code:'conversation-graph-pending',reason:'owned-custody-pending',capabilities:{recordLocal:true,canonical:false}}};
@@ -102,7 +110,8 @@ describe('owned-custody v2 mounted dashboard',()=>{
   });
   const {correctionControls}=await import('../../dashboard/console/conversation-corrections.js');const {encodeNodeRef,nodeModel}=await import('../../dashboard/console/conversations-model.js');
   const key=encodeNodeRef(chat),send=async(path:string,body?:any)=>{const raw=await (globalThis.fetch as any)(path,body?{body:JSON.stringify(body)}:{});return{ok:raw.ok,status:raw.status,data:await raw.json()};};
-  const page=nodeModel((await send(`/conversation-graph/nodes/${key}`)).data);expect(page).toMatchObject({ok:true,fromTree:true});expect(page.sync).toContain('Shown from your projects');
+  const page=nodeModel((await send(`/conversation-graph/nodes/${key}`)).data);expect(page).toMatchObject({ok:true,fromTree:true});expect(page.sync).toBe('');
+  expect(nodeModel({...(await send(`/conversation-graph/nodes/${key}`)).data,ownGroupsLoading:true}).sync).toBe('Your own groups are still loading.');
   f.main.append(correctionControls({node:page.node,correction:page.correction,current:()=>true,unlock:()=>{},refresh:()=>{},send})!);
   f.button('Move').click();await settle();f.button('Garden').click();await settle();f.button('Confirm move').click();await settle();
   const words=()=>document.querySelector('[role=dialog]')?.textContent;

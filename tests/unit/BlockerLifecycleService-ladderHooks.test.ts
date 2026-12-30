@@ -19,7 +19,7 @@ afterEach(() => {
 function make(now = Date.parse('2026-11-03T00:00:00Z')) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'd7-ladder-'));
   roots.push(root);
-  const ledger = new BlockerLifecycleLedger({ dbPath: path.join(root, 'x.db') });
+  const ledger = new BlockerLifecycleLedger({ dbPath: path.join(root, 'x.db'), now: () => now });
   const tracker = Object.assign(new EventEmitter(), { getAll: () => [], getBlockerEpisodeDropBuckets: () => ({}) }) as never;
   const svc = new BlockerLifecycleService(tracker, ledger, 'm1', () => now);
   services.push(svc);
