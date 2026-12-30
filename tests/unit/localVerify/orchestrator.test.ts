@@ -2278,15 +2278,27 @@ describe('runVerify — a failed file that imports a changed file, on named main
       expect((await go(plain)).record.outcome).toBe('success');
       expect(rows(plain)[0]).toMatchObject({ oldRule: true, result: 'passed' });
     });
-    it('with the repeat by name, one line after both passes: a red second pass is no save, and 60 seconds hold for both', async () => {
-      const byName: NamedTest[] = [{ name: 's ok', status: 'skipped' }, { name: 's flaky', status: 'passed' }];
-      const named = { namedFlakeRetry: { quarantined: [] } };
-      for (const [second, ms, outcome, result, seconds] of [[SOLO_OK, 1000, 'success', 'passed', 2], [LANE, 1000, 'failure', 'failed', 2], [SOLO_OK, 40_000, 'failure', 'over 60 seconds', expect.any(Number)]] as Array<[NamedTest[], number, string, string, number]>) {
-        const f = fake(related({ rerunNamed: { [X]: [byName, second] }, rerunMs: ms }));
-        expect((await go(f, named)).record.outcome).toBe(outcome);
-        expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 2);
-        expect(rows(f)).toEqual([expect.objectContaining({ file: X, oldRule: false, result, seconds })]);
+    it('with the repeat by name, only the failed case runs, once: its whole file does not follow in the same 60 seconds', async () => {
+      const [ok, flaky]: NamedTest[] = [{ name: 's ok', status: 'skipped' }, { name: 's flaky', status: 'passed' }];
+      const cases: Array<[NamedTest[], number, string, string]> = [
+        [[ok, flaky], 40_000, 'success', 'passed'],
+        [[ok, { ...flaky, status: 'failed', msg: 'AssertionError: again' }], 1000, 'failure', 'failed'],
+        [[ok, flaky], 61_000, 'failure', 'over 60 seconds'],
+        [[ok, { ...flaky, status: 'skipped' }], 1000, 'failure', 'failed'], // no case of that name ran
+        [[ok, flaky, { name: 's new', status: 'skipped' }], 1000, 'failure', 'inventory-changed'],
+      ];
+      for (const [solo, ms, outcome, result] of cases) {
+        const f = fake(related({ rerunNamed: { [X]: [solo] }, rerunMs: ms }));
+        expect((await go(f, { namedFlakeRetry: { quarantined: [] } })).record.outcome, result).toBe(outcome);
+        expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 1);
+        expect(rows(f)).toEqual([expect.objectContaining({ file: X, oldRule: false, result })]);
       }
+    });
+    it('a repeat the old rule allows still runs the whole file after the case', async () => {
+      const f = fake(related({ imports: {}, rerunNamed: { [X]: [[{ name: 's ok', status: 'skipped' }, { name: 's flaky', status: 'passed' }], LANE] } }));
+      expect((await go(f, { namedFlakeRetry: { quarantined: [] } })).record.outcome).toBe('failure');
+      expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 2);
+      expect(rows(f)).toEqual([expect.objectContaining({ file: X, oldRule: true, result: 'failed' })]);
     });
     it('is over at the named time, and a time more than 48 hours ahead is no trial', () => {
       const now = Date.parse('2026-12-29T08:00:00Z');
