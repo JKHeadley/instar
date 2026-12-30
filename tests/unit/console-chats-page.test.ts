@@ -762,7 +762,8 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: 145738, platform: 'telegram', title: 'Parity', lastActivity: newest, lastPreview: 'hi' }], nextCursor: null } };
       if (c.url.startsWith('/telegram/topics/145738/messages')) {
-        (c.url.includes('scope=pool') ? pool : quick).push(c.url);
+        if (c.url.includes('scope=pool')) pool.push(c.url);
+        else if (c.url.includes('knownRows=')) quick.push(c.url); // the opening also reads its own computer once, without hashes
         if (c.url.includes('scope=pool')) return { status: 200, body: { topicId: 145738, historyCursorVersion: 2, messages: reopened ? [] : rows } };
         const known = new URL(c.url, 'http://localhost').searchParams.get('knownRows') || '';
         const changed = rows.filter((_, i) => !known.split(',').includes(hashes[i]));
@@ -2769,12 +2770,13 @@ describe('interactive chat history explanations', () => {
     const opened = await boot(c => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: UUID, platform: 'app', title: 'Plans', lastActivity: new Date().toISOString(), lastPreview: '' }], nextCursor: null } };
-      if (c.url.startsWith(`/mobile/chat/app/${UUID}/messages`)) return history(c);
+      // These cases are about the read over all computers. The opening also asks its own computer alone, which has no answer here.
+      if (c.url.startsWith(`/mobile/chat/app/${UUID}/messages`)) return c.url.includes('scope=pool') ? history(c) : { status: 503 };
       if (c.url.includes('/events')) return { status: 200, body: { events: [], cursor: 'c1' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
     // Even intentionally unresolved reads must have reached the signed request.
-    await vi.waitFor(() => expect(calls.some(c => c.url.startsWith(`/mobile/chat/app/${UUID}/messages`))).toBe(true));
+    await vi.waitFor(() => expect(calls.some(c => c.url.startsWith(`/mobile/chat/app/${UUID}/messages`) && c.url.includes('scope=pool'))).toBe(true));
     return opened;
   }
 
