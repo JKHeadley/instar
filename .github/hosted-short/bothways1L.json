@@ -1,0 +1,1 @@
+{"rows": [{"label": "bothways1LG", "head": "ac12f90e7a60df5f0ea7a164de84eeabf04883ed", "base": "12bde831b4d8ccf652ad9d4d8c856b191384d16f", "files": ["tests/integration/standing-engine-rule-real-parts.test.ts", "tests/unit/standing-engine-rule.test.ts", "tests/unit/telegram-standing-rule-log.test.ts"]}]}
