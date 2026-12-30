@@ -659,6 +659,14 @@ class ChatsPage {
     this.activitySample = null;
     this.inboxOpen.clear();
     this.settleNotice = null;
+    this.rows = [];
+    this.listPins = null;
+    this.pinnedKey = null;
+    this.attention = null;
+    this.peerNames = {};
+    this.peerNamesAt = -Infinity;
+    this.meta = { nextCursor: null, failed: [] };
+    this.listDepth = LIST_PAGE_SIZE;
     this.settledQuery = '';
     this.agentWorkQuery = '';
     this.agentWorkOpen = false;
@@ -677,7 +685,7 @@ class ChatsPage {
     return this.listDepth > LIST_WINDOW_LIMIT ? LIST_PAGE_SIZE : this.listDepth;
   }
   listPath(more = false, limit = more ? LIST_PAGE_SIZE : this.listLimit()) {
-    return `/mobile/conversations?scope=pool&limit=${limit}${more ? `&cursor=${encodeURIComponent(this.meta.nextCursor)}` : ''}`;
+    return `/mobile/conversations?scope=pool&limit=${limit}&waiting=1${more ? `&cursor=${encodeURIComponent(this.meta.nextCursor)}` : ''}`;
   }
   paintListReadState() {
     if (!this.listStatusEl) return;
@@ -701,6 +709,14 @@ class ChatsPage {
     this.moreBtn.hidden = this.listFeatureOff || !this.meta.nextCursor;
     this.listEl.setAttribute('aria-busy', String(Boolean(request)));
   }
+  listDelay(result) {
+    const pool = result?.data?.pool;
+    if (!result?.ok || result.stale || result.gone || result.data?.listCoverageComplete !== false ||
+        !Array.isArray(pool?.waiting) || !pool.waiting.some(w => w?.state === 'answering' && w.machineId) ||
+        !Number.isSafeInteger(pool.readAgainMs) || pool.readAgainMs <= 0) return 0;
+    return pool.readAgainMs;
+  }
+
   loadList(more, background = false) {
     if (!this.live || !this.listEl?.isConnected) return Promise.resolve({ gone: true });
     if (more && !this.meta.nextCursor) return Promise.resolve({ gone: true });
@@ -734,6 +750,12 @@ class ChatsPage {
         if (result.ok) {
           result = { ...result, listLimit: limit };
           this.applyList(result.data, more, limit, background);
+          // The scheduled path handles its own reply in finish(). Never repeat a cursor page.
+          const delay = !background && !more && this.listDelay(result);
+          if (delay && document.visibilityState === 'visible') {
+            if (!this.leader) this.post({ type: 'repeat-list', delay });
+            else if (this.scheduler.repeatList(now(), delay)) this.loop();
+          }
         } else if (this.listRevision === request.revision) {
           if ([401, 403, 410].includes(result.status)) this.saved?.end(true);
           this.listError = { more, unreadable: result.unreadable, off: result.status === 503 && result.data?.error === 'native-conversations-off' };
@@ -763,8 +785,8 @@ class ChatsPage {
     if (!this.listReadable(data)) { this.listError = { more, unreadable: true }; this.paintListReadState(); return; }
     const meta = listMeta(data);
     meta.workFresh = !more || this.meta.workFresh;
-    meta.partial = data.listCoverageComplete === false;
-    if (meta.failed.length && this.ctx.get && now() - this.peerNamesAt >= 60000) {
+    meta.partial = data.listCoverageComplete === false || meta.waiting.size > 0;
+    if ((meta.failed.length || meta.waiting.size) && this.ctx.get && now() - this.peerNamesAt >= 60000) {
       this.peerNamesAt = now();
       const page = this.pageEl;
       this.ctx.get('/pool').then(answer => {
@@ -773,7 +795,7 @@ class ChatsPage {
         this.paintList(background);
       });
     }
-    if (limit > LIST_PAGE_SIZE && (data.listCoverageComplete !== true || meta.failed.length)) {
+    if (limit > LIST_PAGE_SIZE && (data.listCoverageComplete !== true || meta.failed.length || meta.waiting.size)) {
       this.listError = { more, partial: true };
       this.meta = { ...this.meta, failed: meta.failed, partial: true };
       this.paintList(background);
@@ -800,6 +822,9 @@ class ChatsPage {
     if (firstPageOnly) meta.workFresh = false;
     if (more || firstPageOnly) {
       meta.partial ||= this.meta.partial;
+      for (const [id, at] of this.meta.waiting || []) {
+        if (!meta.waiting.has(id) || meta.waiting.get(id) === null) meta.waiting.set(id, at);
+      }
       meta.failed = [...new Map([...this.meta.failed, ...meta.failed].map(f => [f.machineId, f])).values()];
     }
     this.meta = firstPageOnly ? { ...meta, nextCursor: this.meta.nextCursor } : meta;
@@ -980,7 +1005,7 @@ class ChatsPage {
     }
     if (!this.rows.length && !this.chiefRow && !(this.listPins?.length) && !(ready && this.inboxProjects.projects.length)) {
       const text = !this.listHasLoaded || this.listFeatureOff ? '' : this.meta.nextCursor ? 'No conversations on this page. More pages are available.'
-        : this.meta.failed.length ? 'No conversations found on the machines that answered.' : 'No conversations yet. Use New conversation to start one.';
+        : this.meta.failed.length || this.meta.partial ? 'No conversations found on the machines that answered.' : 'No conversations yet. Use New conversation to start one.';
       setKids(this.listEl, text ? el('p', { class: 'card-line chat-muted', text }) : null);
     }
     else {
@@ -1014,12 +1039,13 @@ class ChatsPage {
         const link = el('a', { class: `row chat-row${project ? ' chat-project-chat chat-depth-1' : ''}${r.key === open ? ' open' : ''}${r.key === this.pinnedKey ? ' chat-pinned' : ''} chat-depth-${isPinned ? 0 : Math.min(r.depth || 0, 3)}`, href: hashFor(r.ref), role: 'listitem', ...(this.listFeatureOff ? { 'aria-disabled': 'true', tabindex: '-1' } : {}), onclick: event => { if (this.listFeatureOff) event.preventDefault(); } },
           el('span', { class: 'chat-row-main' },
             el('span', { class: 'chat-row-top' }, el('span', { class: 'chat-row-title', text: r.title }), project ? null : el('span', { class: `chat-kind chat-kind-${r.kind}`, text: r.kindLabel }), project && project.status ? el('span', { class: `chat-project-status tone-${project.status.tone}`, text: project.status.label }) : null),
-            el('span', { class: 'chat-row-preview', text: r.preview || ' ' })),
+            el('span', { class: 'chat-row-preview', text: r.preview || ' ' }),
+            r.remembered ? el('span', { class: 'chat-muted chat-row-saved',
+              text: rememberedLabel(this.peerNames[r.machine], r.rowsAt, r.wasUnread && r.key !== open) }) : null),
           el('span', { class: 'chat-row-side' },
             r.lastActivity ? el('span', { class: 'chat-row-time', text: shortTime(r.lastActivity) }) : null,
             // The conversation on screen is being read (and reported read, which clears the count on the phone too): no badge for it.
             r.unread > 0 && r.key !== open ? el('span', { class: 'chat-unread', text: String(r.unread), 'aria-label': `${r.unread} unread` }) : null));
-        if (r.parentUnknown && !project) link.querySelector('.chat-row-main').append(el('span', { class: 'chat-row-preview', text: 'Parent unknown' }));
         if (!pinsOn || r.summaryOnly || !listPinRefOf(r)) return link;
         const btn = el('button', { class: `btn-quiet chat-list-pin${isPinned ? ' chat-list-unpin' : ''}`, type: 'button', disabled: this.listFeatureOff, text: isPinned ? 'Unpin' : 'Pin', 'aria-label': `${isPinned ? 'Unpin' : 'Pin'} ${r.title}` });
         btn.addEventListener('click', () => this.setListPin(r, !isPinned, btn));
@@ -1085,7 +1111,7 @@ class ChatsPage {
             const item = choices.get(row.key);
             const at = Date.parse(row.lastActivity);
             if (chatRequestLinks(this.requestHost).some(link => link.chat === hashFor(row.ref))) return true;
-            if (!item || !Number.isFinite(at) || !(at <= Date.parse(item.closedAt)) || row.unread > 0 || row.summaryOnly) return true;
+            if (row.remembered || !item || !Number.isFinite(at) || !(at <= Date.parse(item.closedAt)) || row.unread > 0 || row.summaryOnly) return true;
             (item.throughMs === at ? sections.settled : sections.done).push(row);
             return false;
           });
@@ -1261,6 +1287,15 @@ class ChatsPage {
     this.failedEl.textContent = this.failedEl.hidden ? '' : names.length
       ? `Some chats may be missing. Could not check ${names.join(', ')}.`
       : 'Some chats may be missing. The list could not be checked in full.';
+    if (this.meta.waiting?.size) {
+      const waiting = this.meta.waiting;
+      const id = [...waiting.keys()].find(key => typeof this.peerNames[key] === 'string');
+      const count = waiting.size;
+      const extra = count === 2 ? ' and one more' : count > 2 ? ' and ' + (count - 1) + ' more' : '';
+      const who = id ? this.peerNames[id] + extra
+        : count === 1 ? 'one computer' : count + ' computers';
+      this.failedEl.textContent = 'Some chats may be missing. No current list from ' + who + '.';
+    }
     if (workSearch) {
       const search = this.listEl.querySelector('[data-work-search]');
       search?.focus({ preventScroll: true });
@@ -2250,7 +2285,7 @@ class ChatsPage {
 
   // Freeze the list snapshot before this view reports the newest message as read.
   captureVisit(v, row) {
-    if (!row || v.visit) return;
+    if (!row || row.remembered || v.visit) return;
     v.visit = row;
     // A deep link can receive history before the conversation list.
     this.resolveUnread(v);
@@ -2866,7 +2901,7 @@ class ChatsPage {
       if (!this.pageEl) return this.startOutcome !== 'network';
     }
     const view = this.view;
-    const list = await this.catchupRead('/mobile/conversations?scope=pool&limit=50');
+    const list = await this.catchupRead(this.listPath(false, LIST_PAGE_SIZE));
     if (!this.live) return false;
     if (!list.ok) return this.catchupFinishedWith(list, view);
     this.applyList(list.data, false, LIST_PAGE_SIZE, true);
@@ -3201,6 +3236,8 @@ class ChatsPage {
     else if (m.type === 'withdraw' && m.tab) { this.announcements.delete(m.tab); if (this.leader) this.replan(); }
     else if (m.type === 'who') this.announce();
     else if (m.type === 'spent' && this.leader) this.scheduler.spend(Number(m.at) || now());
+    else if (m.type === 'repeat-list' && this.leader && document.visibilityState === 'visible' &&
+        this.scheduler.repeatList(now(), m.delay)) this.loop();
     else if (m.type === 'attachment-access-unverified' || m.type === 'attachment-context-observed') this.clearUnverifiedAttachmentSheet(m);
     else if (m.type === 'result') this.applyResult(m);
   }
@@ -3296,7 +3333,8 @@ class ChatsPage {
         : v?.live && task.ref === refString(v.ref) ? await this.readHistory(v, path) : await this.call('GET', path);
     } catch { r = { ok: false, status: 0 }; }
     if (!this.live || task.mode === 'list' && this.listEl !== listOwner) return;
-    this.scheduler.finish(task, now(), { status: r.status, retryAfterMs: r.retryAfterMs });
+    this.scheduler.finish(task, now(), { status: r.status, retryAfterMs: r.retryAfterMs,
+      listDelay: task.mode === 'list' ? this.listDelay(r) : 0 });
     const contextUnverified = !r.ok || task.mode === 'fallback';
     if (attachmentSheet && this.view === attachmentView && attachmentView.attachmentSheet === attachmentSheet
       && task.ref === refString(attachmentView.ref)
@@ -3416,6 +3454,15 @@ async function dashboardRead(path) {
     return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
   } catch { return { ok: false, status: 0 }; }
 }
+function rememberedLabel(name, at, wasUnread) {
+  const unread = wasUnread ? ' · Unread then' : '';
+  const source = typeof name === 'string' && name ? name : 'One computer';
+  if (at == null) return source + ' · Update time unknown' + unread;
+  return source + ' · Last checked ' + new Date(at).toLocaleString([], {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  }) + unread;
+}
+
 function shortTime(isoText) {
   const t = Date.parse(isoText);
   if (!Number.isFinite(t)) return '';
