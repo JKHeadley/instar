@@ -88,6 +88,17 @@ describe('applyOwnerMutation — verdict matrix (§3.4)', () => {
     const r2 = await applyOwnerMutation(t, payload({ id: c.id, op: 'patch-beacon', args: { evil: true } }));
     expect(r2.verdict).toBe('idempotent-noop');
   });
+
+  it('patch-beacon: a promise on another machine keeps the same rule for its times, and says why', async () => {
+    const t = makeTracker();
+    const c = t.record({ userRequest: 'V', type: 'follow-up', source: 'manual', checkInAt: '2099-01-03T00:00:00Z' } as Parameters<CommitmentTracker['record']>[0]);
+    const move = (args: Record<string, unknown>) => applyOwnerMutation(t, payload({ id: c.id, op: 'patch-beacon', args }));
+    const refused = await move({ nextUpdateDueAt: '2099-06-01T00:00:00Z' });
+    expect(refused).toMatchObject({ verdict: 'invalid-transition', reason: expect.stringContaining('checkInAt is still 2099-01-03T00:00:00Z') });
+    expect(t.get(c.id)!.nextUpdateDueAt).toBeUndefined();
+    expect((await move({ nextUpdateDueAt: '2099-06-01T00:00:00Z', checkInAt: '2099-06-01T09:00:00Z' })).verdict).toBe('applied');
+    expect(t.get(c.id)).toMatchObject({ nextUpdateDueAt: '2099-06-01T00:00:00Z', checkInAt: '2099-06-01T09:00:00Z' });
+  });
 });
 
 describe('OpKeyWindow — durable replay control (§3.4)', () => {
