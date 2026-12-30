@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-old-chats-stay-folded-while-a-computer-gives-no-usable-answer",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T23:57:15.732Z",
+  "artifactPath": "upgrades/side-effects/group-old-chats-stay-folded-while-a-computer-gives-no-usable-answer.md",
+  "artifactSha256": "a85a8a7fd80e4e468cb35ef4d79e8cbf90f66b84f981da12b2857b659733506d",
+  "coveredFiles": [
+    "src/server/mobileConversationRoutes.ts",
+    "tests/e2e/mobile-native-conversations-alive.test.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts",
+    "tests/unit/conversation-list-telegram-partial.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One line in the naming of a failed read. No route, no stored format, no setting. Refusals keep their effect, and cases hold that.",
+  "eli16Path": "upgrades/side-effects/old-chats-stay-folded-while-a-computer-gives-no-usable-answer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-old-chats-stay-folded-while-a-computer-gives-no-usable-answer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "66e5f4d49f3a9f1e937ee1a64da48d85b80de008cc2acf42d68683b12c89a970",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T23:57:16.063Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
