@@ -1,0 +1,209 @@
+{
+  "ts": "2026-12-30T03:09:53.522Z",
+  "slug": "group-harmless-commands-go-on-and-five-card-taps",
+  "headCommit": "b1abcebdf5afddbc8c447b1cd33d898b88829f76",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SecretStore.ts matches SecretDrop / never-on-disk invariant",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 16,
+  "loc": 726,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/OAuthRefresher.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/QuotaPoller.ts",
+      "src/core/SecretStore.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/dangerousCommandAnchor.ts",
+      "src/core/keychainRefusal.ts",
+      "src/core/prMergeGuard.ts",
+      "src/data/awareness/phone-work-cards.md",
+      "src/data/stageBCertifiedSet.ts",
+      "src/monitoring/unreadableLogins.ts",
+      "src/server/everydayPhoneTap.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 652,
+    "deletedLines": 74
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "949653894b4901b68efbda54824d92ab4b0eb46324b9a479e3f8323cd7dd4f52",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One look a minute reads a value in memory and writes one record for one fault. A refused read is asked again after one minute, then rarer, at most every ten minutes. Nothing starts more often than before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The automatic signal may read tier 2 because one path belongs to the secret store. Declared 1: a plain read there only waits longer after a refusal, whatever may write a key asks at once as before, and no key is made or replaced. The guard refuses less where no harm can be read, and five more taps take a lighter proof bound to the card as shown. No setting, nothing new for a person to decide.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T03-09-24-541Z-group-harmless-commands-go-on-and-five-card-taps-b042eb9b.json",
+      "hash": "15fe0f94ba839f814713713132e881fa6639afda",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-harmless-commands-go-on-and-five-card-taps.md",
+      "hash": "e6a2d6de77378cc8604c7df3856b824a2b79f4d2",
+      "stagedHash": "e6a2d6de77378cc8604c7df3856b824a2b79f4d2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 134
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "2b9934802f768830518a0d4a1ed4188e2cf7502b",
+        "stagedBlob": "f113e3533e849700dfbaf9e6bae01fd4555f88f7"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "251ff534d82e43a0b6cd187a12992c99d4a1a11f",
+        "stagedBlob": "bbb9679752c81397d4ca678804c0d3b420b74b65"
+      },
+      {
+        "path": "src/core/OAuthRefresher.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "e49d3e3d76f3d3b825cb30757d81f33000791fa9",
+        "stagedBlob": "c5a655466a57d24adca6c1eec5ce381d07e86bc8"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "77a873b19adb17a29f2ddb2ed903426e79230791",
+        "stagedBlob": "7506494d56f5007fd396e441528b71f17757b4c9"
+      },
+      {
+        "path": "src/core/QuotaPoller.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "f92686d81b12636bd42eafa0a82575979ed02a84",
+        "stagedBlob": "700e2f79618f24907d68a0d47da1c745022bb840"
+      },
+      {
+        "path": "src/core/SecretStore.ts",
+        "added": 22,
+        "deleted": 3,
+        "baseBlob": "f45d5be2871a3bad05a8d5c2e91877119bacc906",
+        "stagedBlob": "6fb2dbb889384508c6ee1b8a808eae9b0871dd4b"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "cd36ea37b02d3f665c27b1703e77332dd7effb22",
+        "stagedBlob": "47a3846ad21835d70ac55108ad8e46eb1f178680"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "348d9fba7604a6d1220c9d8bf647c7565c700473",
+        "stagedBlob": "b25e17d56d6c71edfd2e4afced3bf02eefb76b98"
+      },
+      {
+        "path": "src/core/dangerousCommandAnchor.ts",
+        "added": 183,
+        "deleted": 13,
+        "baseBlob": "187c2415fece0137b5488c56fa6bbfd8d5f99f34",
+        "stagedBlob": "b7b55e6e7c4c7f1fda3fcba9d272cdcca1ef7e70"
+      },
+      {
+        "path": "src/core/keychainRefusal.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4deedf98109cda5fddf9c1883387c73e0bba2531"
+      },
+      {
+        "path": "src/core/prMergeGuard.ts",
+        "added": 164,
+        "deleted": 34,
+        "baseBlob": "3694d1a4059e4fa798f460dc859682fd02652934",
+        "stagedBlob": "4e59162008423ca23e8bbcd0b6aaaaa27e1f201e"
+      },
+      {
+        "path": "src/data/awareness/phone-work-cards.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "aa27d5796afd2f0a924b7de5cacbd309cba3cb43",
+        "stagedBlob": "b7f3f352333c57c3be6833111d19353f6e6cb152"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "10b0ef5aacd9f17d0e720f2ac6ccf7179333b35f",
+        "stagedBlob": "545d9f1395a9dfeeb8275cd7c851c935b854d487"
+      },
+      {
+        "path": "src/monitoring/unreadableLogins.ts",
+        "added": 39,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "725fba1c0106bba1d66fec7d88e1160b0d69eeb8"
+      },
+      {
+        "path": "src/server/everydayPhoneTap.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "95387535c8a5edd9041c4a018719909deedcd3b4",
+        "stagedBlob": "f53849a176d3e50315854e04bece61e27dc9f326"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 181,
+        "deleted": 14,
+        "baseBlob": "fab45934a491ab8eb671437877c06afabfcec085",
+        "stagedBlob": "339b7c8c0b49d10be78d798e7cedc4ed677deaa4"
+      }
+    ]
+  }
+}

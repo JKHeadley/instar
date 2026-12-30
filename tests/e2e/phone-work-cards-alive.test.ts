@@ -297,9 +297,56 @@ describe('Work cards from the owner phone E2E (feature is alive)', () => {
       expect(late.status).toBe(409); expect(late.body.error).toBe('presence-required'); expect(approvedBy(fourth.id)).toBeNull();
       report('1.3.2216');
 
-      // What leaves the team, and what stops or closes, keeps Face ID.
+      // What leaves the team keeps Face ID.
       expect((await offer(await newCard({ outward: true }))).proof).toBe('presence');
-      for (const action of ['hold', 'archive']) expect((await offer(fourth, action)).proof, action).toBe('presence');
+
+      // Stopping, closing and signing off: one touch counts for exactly the card the phone showed.
+      const { svc } = rig.runtime; const agent = { kind: 'agent' } as const;
+      type Shown = { id: string; materialHash?: string; titleHash: string };
+      const settle = async (c: Shown, action: string, claimId?: string, sign: typeof oneTouch | typeof faceId = oneTouch) => {
+        // One phone may ask for twelve challenges a minute; this case needs more, and the limit is not what it checks.
+        (pairing as unknown as { deviceBucket: Map<string, number[]> }).deviceBucket.clear();
+        const fields = { ...(c.materialHash ? { materialHash: c.materialHash } : {}), titleHash: c.titleHash, ...(claimId ? { claimId } : {}) };
+        const o = (await send(app, owner, 'POST', '/mobile/permissions/challenge', { action: 'work-card-tap', target: c.id, tapAction: action, ...fields })).body as { challenge: string; proof: string };
+        const done = await send(app, owner, 'POST', `/mobile/work-board/cards/${c.id}/tap`, { action, ...fields, ...sign({ challenge: o.challenge, line: tapActionLine({ cardId: c.id, action, ...fields }) }) });
+        return { proof: o.proof, status: done.status, error: done.body.error as string | undefined };
+      };
+      const claimed = async () => {
+        const c = await newCard();
+        expect((await tap(c, oneTouch(await offer(c)))).status).toBe(200);
+        expect(svc.addEvidence(agent, c.id, { itemId: 'd1', text: 'The table is booked' }).ok).toBe(true);
+        const claim = svc.claimDone(agent, c.id);
+        if (!claim.ok) throw new Error(JSON.stringify(claim));
+        return { card: c, claimId: claim.claimId };
+      };
+      const taps = ['hold', 'withdraw-approval', 'reopen', 'archive', 'confirm-done'];
+      const a = await claimed();
+      for (const action of ['confirm-done', 'reopen', 'hold', 'withdraw-approval', 'archive']) {
+        const claimId = action === 'confirm-done' || action === 'reopen' ? a.claimId : undefined;
+        expect(await settle(a.card, action, claimId), action).toEqual({ proof: 'device', status: 200, error: undefined });
+        expect(svc.recordsOf(a.card.id).filter((r) => r.d.action === action).map((r) => (r.d.by as { proof?: string }).proof), action).toEqual(['device']);
+      }
+      // Without the hash, or with that of a card that has changed since, nothing is written.
+      const b = await claimed();
+      const outward = await newCard({ outward: true });
+      const [before5, outwardBefore] = [b.card.id, outward.id].map((id) => svc.recordsOf(id).length);
+      for (const action of taps) {
+        expect(await settle({ id: b.card.id, titleHash: b.card.titleHash }, action, b.claimId), `${action} without the hash`).toEqual({ proof: 'presence', status: 409, error: 'presence-required' });
+        expect(await settle(outward, action, b.claimId), `${action} on a card that goes outside`).toEqual({ proof: 'presence', status: 409, error: 'presence-required' });
+      }
+      expect(svc.recordsOf(b.card.id)).toHaveLength(before5);
+      expect(svc.recordsOf(outward.id)).toHaveLength(outwardBefore);
+      expect(svc.edit(agent, b.card.id, { need: 'Choose another one' }).ok).toBe(true);
+      for (const [how, sign] of [['one touch', oneTouch], ['Face ID', faceId]] as const) {
+        for (const action of taps) expect(await settle(b.card, action, b.claimId, sign), `${action} on a changed card, ${how}`).toEqual({ proof: 'device', status: 409, error: 'stale-card' });
+      }
+      expect(svc.recordsOf(b.card.id)).toHaveLength(before5 + 1); // the edit only
+      // An app that never names the card goes on as before with Face ID; confirming done needed the hash already.
+      const unnamed = { id: b.card.id, titleHash: b.card.titleHash };
+      expect(await settle(unnamed, 'confirm-done', b.claimId, faceId)).toEqual({ proof: 'presence', status: 409, error: 'stale-card' });
+      for (const action of ['hold', 'withdraw-approval', 'reopen', 'archive']) {
+        expect(await settle(unnamed, action, b.claimId, faceId), `${action} from an app that names no card`).toEqual({ proof: 'presence', status: 200, error: undefined });
+      }
     } finally { journal.close(); await server.stop(); rig.runtime.stop?.(); }
   });
 });

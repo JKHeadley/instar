@@ -6,6 +6,7 @@
 import { versionAtLeast } from '../core/poolSignedReads.js';
 import { deviceFingerprint, deviceKeyOf, isBrowserDevice, keyHashOf } from '../core/MobileDeviceKeys.js';
 import { ledgerRowId } from '../core/MobileDeviceKeyLedger.js';
+import { SHOWN_CARD_TAPS } from '../core/WorkCardStore.js';
 import { parseLevel1Endorsement, type Level1Endorsement } from '../core/Level1EndorsementReplicatedStore.js';
 import { currentActivationKeyHash, endorsementCovers, verifyLevel1Endorsement, type EndorsementVerdict } from './level1EndorsementReader.js';
 import { tapPinReason, type CardScope } from './everydayCards.js';
@@ -18,7 +19,7 @@ export const DEVICE_TAP_VERSION = 'instar-permission-device-v1';
 /** The first release that reads a tap recorded with `proof: 'device'`. An older machine would stop at such a record. */
 export const DEVICE_TAP_READER_RELEASE = '1.3.2216';
 
-/** Of the everyday card taps (everydayCards.ts), the ones that let work go on; those that stop or close keep Face ID. */
+/** The everyday card taps (everydayCards.ts) that let work go on. Those that stop, close or sign off (`SHOWN_CARD_TAPS`) count only with the hash of the card as shown. */
 const CARD_TAPS: ReadonlySet<string> = new Set(['approve', 'retry', 'answer', 'unhold', 'unarchive']);
 
 /** The owner's Face ID evidence for a phone's pairing key: the replicated record, read and written. */
@@ -42,7 +43,9 @@ export type TapProof = { proof: 'device'; key: string } | { proof: 'presence'; e
 
 function everydayAct(action: PermissionAction, deps: EverydayPhoneDeps): boolean {
   if (action.kind === 'project-pause' || action.kind === 'project-item-check' || action.kind === 'project-finish') return true;
-  if (action.kind !== 'work-card-tap' || !CARD_TAPS.has(action.tap.action)) return false;
+  if (action.kind !== 'work-card-tap') return false;
+  // An app that does not send the hash keeps Face ID for these, as before.
+  if (!CARD_TAPS.has(action.tap.action) && !(SHOWN_CARD_TAPS.has(action.tap.action) && action.tap.materialHash)) return false;
   const c = deps.card(action.target);
   return !!c && tapPinReason(c.scope, c.phoneOnly, { action: action.tap.action }) === null;
 }

@@ -101,6 +101,9 @@ export function isAskKind(v: unknown): v is string {
 
 export function isRestrictingTap(a: string): boolean { return (RESTRICTING_TAPS as ReadonlyArray<string>).includes(a); }
 
+/** Taps that a phone signs with one touch only together with the hash of the card it showed (`materialHash`). */
+export const SHOWN_CARD_TAPS: ReadonlySet<string> = new Set(['hold', 'withdraw-approval', 'reopen', 'archive', 'confirm-done']);
+
 export const POLICIES = ['every-agent-card', 'outward-only'] as const;
 export type ApprovalPolicy = typeof POLICIES[number];
 

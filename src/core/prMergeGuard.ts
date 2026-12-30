@@ -1,3 +1,5 @@
+import { PYTHON_INERT } from './dangerousCommandAnchor.js';
+
 // Shared by fresh installation and update. Keep shell escaping identical in both.
 // Governed by: Verify the State, Not Its Symbol; Migration Parity.
 export const PR_MERGE_GUARD = `# github does not hold the letters gh side by side, so a merge by the web interface is named here on its own.
@@ -7,7 +9,8 @@ if [ -n "\${DCG_MERGE_SCAN:-}" ]; then
   # form (a plain 'gh pr merge' in the command text), a merge goes ahead only when its program, arguments, PR, repository,
   # host and environment are all established, and its checks were read successfully (gh exit 0) and all pass. --auto
   # needs the same explicit target and is left to GitHub, which merges once the repository's required checks pass.
-  # Anything the parser cannot pin down, and any failed lookup, is refused. Out of reach of a command-text guard: a merge
+  # Any failed lookup, and any landing the parser cannot pin down, is refused; a text without a readable landing goes on.
+  # Out of reach of a command-text guard: a merge
   # run indirectly (a script file, a renamed gh), and the window between this checks read and the merge of the head.
   # One metadata line per merge-gate decision (no command text), so refusals and admissions can be counted. A failed
   # write never changes the decision.
@@ -126,18 +129,13 @@ def strip_candidates(text):
 GH_NO_RUN = {'auth', 'config', 'secret', 'variable', 'ssh-key', 'gpg-key', 'org', 'ruleset', 'attestation', 'completion', 'help', 'codespace', 'cs'}
 GH_TEXT_OK = {'pr', 'issue', 'search', 'run', 'repo', 'release', 'label', 'browse', 'status', 'gist', 'project', 'cache', 'workflow'}
 
+ASKED = sys.argv[1]
+
 def refuse(why):
-    print('REFUSE\\t' + why)
+    print(('REFUSE\\t' if names_landing(ASKED) else 'PASS\\t') + why)
     sys.exit(0)
 
 ANYHD = re.compile(r'(?<!<)<{2}(?!<)-?[ \\t]*([\\x27\\x22]?)([A-Za-z_][A-Za-z0-9_]*)\\1')
-for hm in ANYHD.finditer(sys.argv[1]):
-    # gh reading a heredoc (graphql -F query=@-, --input -) runs its body as a request unless it is a text subcommand.
-    hl = sys.argv[1].rfind('\\n', 0, hm.start()) + 1
-    hseg = re.split(r'[;&|\\x28]', sys.argv[1][hl:hm.start()])[-1].split()
-    if hseg and hseg[0].lower() == 'gh' and not hd_reader_ok(hseg, False):
-        if re.search('merge', sys.argv[1][hm.end():], re.I):
-            refuse('gh reads a heredoc that mentions merge; it may send it as a merge request')
 SQ, DQ, LP, RP = chr(39), chr(34), chr(40), chr(41)
 OPS = sorted([';;&', ';;', ';&', '&>>', '<<<', '<<-', '&&', '||', '|&', '>>', '>|', '>&', '&>', '<<', '<>', '<&',
               ';', '&', '|', LP, RP, '<', '>', '\\n'], key=len, reverse=True)
@@ -351,6 +349,18 @@ def api_lands(call):
 
 CALLER = r'(?:(?<![A-Za-z0-9_-])gh|[$]\\x7b?[A-Za-z_][A-Za-z0-9_]*\\x7d?)[\\x22\\x27]?\\s+(?:-\\S+\\s+(?:[^\\s-]\\S*\\s+)?)*?'
 
+def readings(text):
+    # The words of a text, read twice, and its calls, read twice (see above).
+    listed = re.sub(r'([,\\x5b(])\\s*\\n\\s*', r'\\1 ', text)
+    # In a list of arguments a bare name behind a comma is a variable of the script.
+    listed = re.sub(r'([\\x22\\x27](?:gh|pr)[\\x22\\x27]\\s*(?:\\x5d\\s*[+]|,))\\s*(?=[*A-Za-z_])', r'\\1 $', listed)
+    # The same call as a list of arguments in a script: commas go, a bare name is one unknown word, a starred one is open.
+    called = re.sub(r'([\\x22\\x27]\\s*,\\s*)\\x5b', r'\\1', listed)
+    called = re.sub(r'(?<=[\\x22\\x27])\\s*,\\s*(?=[A-Za-z_][A-Za-z0-9_.]*\\s*[,\\x5d])', ' VAR ', called)
+    called = re.sub(r'(?<=[\\x22\\x27])\\s*,\\s*[*]', ' $', called)
+    called = re.sub(r'(?<![A-Za-z0-9_])f?([\\x22\\x27])([^\\s\\x22\\x27$][^\\s\\x22\\x27]*)\\1\\s*,?', r'\\2 ', called)
+    return (re.sub(r'[\\x22\\x27\\x5c]', '', text), re.sub(r'[\\x22\\x27\\x5c,\\x5b\\x5d]', ' ', listed)), (text, called)
+
 def may_land(text):
     text = text_bodies_out(text.replace('\\\\\\n', ' '))
     if re.search(r'(?<![A-Za-z0-9_.$\\x7b-])gh[ \\t]+[$\\x60]', re.sub(r'[\\x22\\x27\\x5c]', '', text), re.I):
@@ -360,10 +370,8 @@ def may_land(text):
     if len(re.findall(r'(?<![A-Za-z0-9_.-])(?:gh|pr|api)(?![A-Za-z0-9_-])', text, re.I)) > 1000:
         return 'yes'  # too many places to read in the time a check has
     elsewhere = bool(FEEDS.search(text) or MRW.search(text))
-    listed = re.sub(r'([,\\x5b(])\\s*\\n\\s*', r'\\1 ', text)
-    # In a list of arguments a bare name behind a comma is a variable of the script.
-    listed = re.sub(r'([\\x22\\x27](?:gh|pr)[\\x22\\x27]\\s*(?:\\x5d\\s*[+]|,))\\s*(?=[*A-Za-z_])', r'\\1 $', listed)
-    for joined in (re.sub(r'[\\x22\\x27\\x5c]', '', text), re.sub(r'[\\x22\\x27\\x5c,\\x5b\\x5d]', ' ', listed)):
+    joined_words, shown_calls = readings(text)
+    for joined in joined_words:
         for m in re.finditer(r'(?<![A-Za-z0-9_./-])pr(?![A-Za-z0-9_./=-])', joined):
             rest = re.split(r'[;|&\\n)]', joined[m.end():m.end() + 400], maxsplit=1)[0]
             word = action(rest.split())
@@ -402,12 +410,7 @@ def may_land(text):
             verb = action(words[1:]).lower()
             if verb[:1] == '$' or verb in WRITES and verb not in WRITES_PASS.get(group, ()):
                 return 'yes'
-    # The same call as a list of arguments in a script: commas go, a bare name is one unknown word, a starred one is open.
-    called = re.sub(r'([\\x22\\x27]\\s*,\\s*)\\x5b', r'\\1', listed)
-    called = re.sub(r'(?<=[\\x22\\x27])\\s*,\\s*(?=[A-Za-z_][A-Za-z0-9_.]*\\s*[,\\x5d])', ' VAR ', called)
-    called = re.sub(r'(?<=[\\x22\\x27])\\s*,\\s*[*]', ' $', called)
-    called = re.sub(r'(?<![A-Za-z0-9_])f?([\\x22\\x27])([^\\s\\x22\\x27$][^\\s\\x22\\x27]*)\\1\\s*,?', r'\\2 ', called)
-    for shown in (text, called):
+    for shown in shown_calls:
         for m in re.finditer(CALLER + r'[\\x22\\x27]?api(?=[\\s\\x22\\x27])', shown, re.I):
             call = re.match(r'(?:[^;|&\\n)\\x22\\x27]|\\x22[^\\x22]*\\x22|\\x27[^\\x27]*\\x27)*', shown[m.end():m.end() + 9000]).group()
             if len(call) > 8000 or api_lands(call):
@@ -446,6 +449,125 @@ def runs_later(text):
         return True
     return False
 
+# 29 Dec 2026: a refusal needs a landing that can be read. Whatever the checks below cannot follow is asked one more question:
+# do the words of a landing stand anywhere in this text? If not, the command goes on and is recorded by its form.
+MERGEISH = re.compile(r'(?<![A-Za-z0-9_])(?<![A-Za-z0-9_]-)mer[^A-Za-z0-9\\n]{0,4}ge(?![A-Za-z0-9_-])', re.I)
+ONLY_MERGE = re.compile(r'(?<![A-Za-z0-9_-])--(?:squash|admin|match-head-commit)(?![A-Za-z0-9_-])')  # options that only a landing has
+XARGS_GH = re.compile(r'(?<![A-Za-z0-9_-])(?:xargs|parallel)(?![A-Za-z0-9_-])[^;|&\\n]{0,300}\\sgh(?:\\s+pr)?\\s*(?:[;|&\\n]|\\Z)')
+${PYTHON_INERT}
+FILLS = re.compile(r'\\s*(?:cat[ \\t]*>>?|tee(?:[ \\t]+-a)?)[ \\t]*\\x22?([A-Za-z0-9_./$\\x7b\\x7d-]+[.](?:md|txt|json|jsonl|csv|tsv|html|log|test[.]ts))\\x22?(?:[ \\t]*>[ \\t]*/dev/null)?\\s*\\Z')
+
+def python_text(body, main):
+    # A Python text that only reads, prints or writes text: a landing named in it is only a word.
+    files = python_inert(body)
+    if files is None:
+        return False
+    # What it prints or writes must not be run by the rest of the command.
+    if re.search(SHELLS, main) or FEEDS.search(main) or re.search(r'(?:\\A|[\\n;|&(])\\s*(?:[.]{0,2}/|[.]\\s|[$\\x60])|[$\\x60]\\x28?\\s*(?:\\S*/)?python', main):
+        return False
+    if re.search(r'[|]&?[ \\t]*(?!(?:cat|cut|grep|head|jq|sort|tail|uniq|wc)(?![A-Za-z0-9_-])|[|])', main.replace('||', ';')):
+        return False
+    return all(only_read(f, main) for f in files)
+
+def written_out(text):
+    # Leaves out each body that only fills a file which is only read, or that is a Python text which starts nothing.
+    cut = excise_heredocs(text)
+    if cut is None or not cut[1]:
+        return text
+    main, bodies = cut
+    keep = [main]
+    for is_data, body, reader in bodies:
+        joined = '\\n'.join(body)
+        m = FILLS.match(reader)
+        if not is_data and not re.search(r'[$]\\x28|\\x60', joined) and m and not FEEDS.search(main):
+            is_data = only_read(m.group(1), main)
+        if not is_data and re.fullmatch(r'\\s*(?:\\S*/)?python3?(?:[ \\t]+-[A-Za-z]*)*\\s*', reader):
+            is_data = python_text(joined, main)
+        if not is_data:
+            keep.append(joined)
+    return '\\n'.join(keep)
+
+def handed_over(text):
+    # The words that a variable in command position, eval or a shell with -c would run, with every value the text gives them.
+    values = {}
+    for n, v in re.findall(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)[+]?=((?:\\x22[^\\x22]*\\x22|\\x27[^\\x27]*\\x27|\\x28[^\\x29]*\\x29|[^\\s;&|\\x22\\x27])*)', text):
+        values.setdefault(n, []).append(v)
+    runs = re.findall(r'(?:(?:\\A|[\\n;|&(])\\s{0,20}|(?<![A-Za-z0-9_-])(?:do|then|else|exec|command|env)\\s{1,20})(\\x22?[$]\\x7b?[A-Za-z_][^\\n;|&]{0,2000})', text)
+    runs += re.findall(r'(?<![A-Za-z0-9_-])(?:eval|(?:sh|bash|zsh|dash|ksh)[ \\t]+-[a-z]*c)[ \\t]([^\\n]{0,2000})', text)
+    for run in runs[:200]:
+        seen = set()
+        while True:
+            names = set(re.findall(r'[$]\\x7b?([A-Za-z_][A-Za-z0-9_]*)', run)) - seen
+            if not names or len(run) > 20000:
+                break
+            seen |= names
+            run += ' ' + ' '.join(v for n in sorted(names) for v in values.get(n, []))
+        yield run
+
+# Acts on the code host that stay refused beside a part that cannot be read, as long as the act itself can be read:
+# a repository or release removed, its settings or keys changed, a check result or an approval set, main written directly.
+HOST_ACT = re.compile(r'(?<![A-Za-z0-9_./-])(?:repo[ \\t]+(?:delete|archive|unarchive|edit|rename|sync|deploy-key[ \\t]+(?:add|delete))|release[ \\t]+delete(?:-asset)?|ruleset[ \\t]+(?:delete|edit))(?![A-Za-z0-9_/-])', re.I)
+HOST_CHANGE = re.compile(r'(?:create[C]ommitOnBranch|(?:update|delete)Refs?|mergeBranch|(?:create|delete|update|archive|unarchive)Repository(?:Ruleset)?|(?:create|update|delete)BranchProtectionRule|(?:add|submit|update)PullRequestReview|(?:create|update)Check(?:Run|Suite)|(?:create|delete)DeployKey)(?![A-Za-z0-9_])')
+HOST_PATH = re.compile(r'repos/[^/\\s]+/[^/\\s]+(?:/(?:rulesets|branches/\\S+/protection|statuses|check-(?:runs|suites)|keys|releases/\\d|git/refs/tags|git/refs/heads/(?:main|master)(?![\\w./-]))\\S*)?(?=\\s|$)', re.I)
+HOST_WRITE = re.compile(r'(?<![\\w-])(?:-[XfF]|--(?:method|field|raw-field|input)(?![\\w-]))(?![ =]*GET(?!\\w))')
+
+def names_host_act(text):
+    text = re.sub(r'([,\\x5b(])\\s*\\n\\s*', r'\\1 ', text.replace('\\\\\\n', ' '))
+    if HOST_CHANGE.search(text) and re.search(r'(?<![A-Za-z0-9_])mutation(?![A-Za-z0-9_])', text):
+        return True
+    # Each command of the text, to its end; once more with separators inside quotes taken as words.
+    inside = re.sub(r'\\x22[^\\x22]*\\x22|\\x27[^\\x27]*\\x27', lambda q: re.sub(r'[;|&\\n]', ' ', q.group()), text)
+    for one in (text, inside):
+        for call in re.split(r'[;|&\\n]', re.sub(r'[\\x22\\x27,\\[\\]]+', ' ', one)):
+            if HOST_ACT.search(call): return True
+            if not re.search(r'(?<![A-Za-z0-9_./-])api(?=\\s)', call) or not HOST_WRITE.search(call): continue
+            if re.search(r'/pulls/[^/\\s]+/[$\\x60]', call) and re.search(r'(?<![\\w-])(?:-X|--method)[ =]*PUT(?!\\w)', call): return True
+            if HOST_PATH.search(call) or re.search(r'/reviews(?!\\S)', call) and re.search(r'APPROVE', call): return True
+            if re.search(r'/contents/\\S', call) and not re.search(r'(?<!\\w)branch=(?!(?:main|master)(?!\\S))[\\w./-]+', call): return True
+    return False
+
+def names_landing(text):
+    text = text.replace('\\\\\\n', ' ')
+    if by_web(text) or names_host_act(text):
+        return True
+    text = written_out(text)
+    bare = re.sub(r'[$]\\x28[^\\x28\\x29]*\\x29|\\x60[^\\x60]*\\x60', '', text)  # what a substitution stands between, joined
+    word = bool(MERGEISH.search(text) or MERGEISH.search(bare) or ONLY_MERGE.search(text))
+    lands = bool(LANDS.search(text))
+    if not word and not lands:
+        return False
+    if len(re.findall(r'(?<![A-Za-z0-9_.-])(?:gh|pr|api)(?![A-Za-z0-9_-])', text, re.I)) > 1000:
+        return True  # too many places to read in the time a check has, and the words of a landing are there
+    if word and XARGS_GH.search(text):
+        return True
+    joined, shown = readings(text)
+    for one in joined + (re.sub(r'[\\x22\\x27\\x5c]', '', bare),):
+        for m in re.finditer(r'(?<![A-Za-z0-9_./-])pr(?![A-Za-z0-9_./=-])', one):
+            rest = re.split(r'[;|&\\n)]', one[m.end():m.end() + 400], maxsplit=1)[0]
+            verb = action(rest.split())
+            if re.fullmatch(r'\\W*merge\\W*', verb, re.I):
+                return True
+            # An action that is filled in at run time, beside the word that would make it a landing.
+            if word and (re.search(r'[$\\x60\\x7b%]', verb) or verb[:1] in ('+', '') or re.match(r'\\)[A-Za-z]', one[m.end() + len(rest):])) \\
+                    and re.search(CALLER + r'\\Z', one[max(0, m.start() - 200):m.start()], re.I):
+                return True
+        if word and re.search(r'(?<![A-Za-z0-9_.$\\x7b-])gh[ \\t]+[$\\x60]', one, re.I):
+            return True
+    for one in shown:
+        for m in re.finditer(CALLER + r'[\\x22\\x27]?api(?=[\\s\\x22\\x27])', one, re.I):
+            call = re.match(r'(?:[^;|&\\n)\\x22\\x27]|\\x22[^\\x22]*\\x22|\\x27[^\\x27]*\\x27)*', one[m.end():m.end() + 9000]).group()
+            writes = re.search(r'(?<![A-Za-z0-9_-])(?:-[XfF]|--(?:method|field|raw-field|input)(?![A-Za-z0-9_-]))(?![\\x22\\x27 =]*GET(?![A-Za-z0-9_]))', call)
+            if len(call) > 8000 or LANDS.search(call) and writes or (lands or word and dynamic(call)) and api_lands(call):
+                return True
+    return any(re.search(r'(?<![A-Za-z0-9_-])(?:gh|pr)(?![A-Za-z0-9_-])', run, re.I) and MERGEISH.search(run) for run in handed_over(text))
+
+for hm in ANYHD.finditer(sys.argv[1]):
+    # gh reading a heredoc (graphql -F query=@-, --input -) runs its body as a request unless it is a text subcommand.
+    hl = sys.argv[1].rfind('\\n', 0, hm.start()) + 1
+    hseg = re.split(r'[;&|\\x28]', sys.argv[1][hl:hm.start()])[-1].split()
+    if hseg and hseg[0].lower() == 'gh' and not hd_reader_ok(hseg, False):
+        if re.search('merge', sys.argv[1][hm.end():], re.I):
+            refuse('gh reads a heredoc that mentions merge; it may send it as a merge request')
 if by_web(sys.argv[1]):
     refuse('a merge by the web interface without gh cannot be checked here; use the plain form of gh')
 if not re.search('gh', sys.argv[1], re.I):
@@ -766,6 +888,29 @@ INSTAR_MERGE_PY
   DCG_FIRST_ROW=1
   while IFS="$TAB" read -r KIND PR_NUM REPO PIN; do
     [ -n "$KIND" ] || continue
+    if [ "$KIND" = "REFUSE" ] || [ "$KIND" = "PASS" ]; then
+      # The explanation can contain arguments. Only fixed labels belong in the rule field.
+      case "$PR_NUM" in
+        *'is given '*) reason=indirect ;;
+        *substitution*) reason=substitution ;;
+        *heredoc*) reason=heredoc ;;
+        *'shell comment'*) reason=comment ;;
+        *'quoted shell operator'*|*'unbalanced quote'*) reason=quoting ;;
+        *'piped into'*) reason=pipeline ;;
+        *'alias or extension'*) reason=alias ;;
+        *'environment setting'*|*'shell state'*|GH_HOST*) reason=environment ;;
+        'name the PR '*|'the PR selector '*|'more than one PR '*) reason=selector ;;
+        'the repository '*|'the -R value '*|'two different repositories '*|'the PR URL '*) reason=repository ;;
+        *'option '*|--*) reason=option ;;
+        *) reason=unrecognized-command ;;
+      esac
+    fi
+    if [ "$KIND" = "PASS" ]; then
+      # No landing can be read in it, so what the check could not follow is no reason to stop it: only its form is kept.
+      guard_log_pass "merge:$reason"
+      dcg_note merge-unread-passed
+      continue
+    fi
     if [ "$KIND" = "REFUSE" ]; then
       echo "BLOCKED: The pull request check stopped this command. $PR_NUM." >&2
       echo "To write program source or tests in your own work copy, use the file editing tools." >&2
@@ -774,21 +919,6 @@ INSTAR_MERGE_PY
       echo "(or 'gh pr merge 1234 -R owner/repo --auto', which GitHub merges once the repository's required checks pass)." >&2
       # Later rows may have spent the lookup budget. Never start another logger after a lookup.
       if [ "$DCG_FIRST_ROW" = 1 ]; then
-        # The explanation can contain arguments. Only fixed labels belong in the rule field.
-        case "$PR_NUM" in
-          *'is given '*) reason=indirect ;;
-          *substitution*) reason=substitution ;;
-          *heredoc*) reason=heredoc ;;
-          *'shell comment'*) reason=comment ;;
-          *'quoted shell operator'*|*'unbalanced quote'*) reason=quoting ;;
-          *'piped into'*) reason=pipeline ;;
-          *'alias or extension'*) reason=alias ;;
-          *'environment setting'*|*'shell state'*|GH_HOST*) reason=environment ;;
-          'name the PR '*|'the PR selector '*|'more than one PR '*) reason=selector ;;
-          'the repository '*|'the -R value '*|'two different repositories '*|'the PR URL '*) reason=repository ;;
-          *'option '*|--*) reason=option ;;
-          *) reason=unrecognized-command ;;
-        esac
         # The refusal writer discards the command and records only a fixed vocabulary.
         guard_log_refusal "merge:$reason"
       fi

@@ -24617,7 +24617,7 @@ if guard_no_match -qiE "\${RISKY_PATTERNS[@]}" && guard_no_word_check "\${RISKY_
 for pattern in "\${RISKY_PATTERNS[@]}"; do
   if echo "$INPUT" | grep -qiE -e "$pattern" || guard_needs_word_check "$pattern"; then
     # Only inside text that is data (a message, a heredoc body, a search): not a command.
-    guard_anchor_verdict "$pattern" >/dev/null 2>&1
+    guard_anchor_clear "$pattern"
     if [ "$?" -eq 0 ]; then continue; fi
     if [ "$FORCE_WITH_LEASE_OWN_BRANCH" -eq 1 ] && echo "$pattern" | grep -qiE 'git push (--force|-f)'; then
       continue
