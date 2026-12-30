@@ -21,6 +21,7 @@ import { UnexpectedError } from '../../errors.js';
 import type { InteractivePoolConfig } from './config.js';
 import { ANTHROPIC_INTERACTIVE_POOL_ID } from './errors.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from '../../../core/safeErrorDetail.js';
+import { paidSessionKeyTmuxArgs } from '../../../core/credentialEnvNames.js';
 import { prepareTmuxPrivateLaunch } from '../../../core/tmuxPrivateLaunch.js';
 
 const execFileAsync = promisify(execFile);
@@ -334,7 +335,7 @@ export class InteractivePool extends EventEmitter {
     if (this.config.workingDirectory) {
       args.push('-c', this.config.workingDirectory);
     }
-    args.push(...envFlags);
+    args.push(...envFlags, ...paidSessionKeyTmuxArgs());
     args.push(...buildPoolReplArgs(this.config));
 
     try {

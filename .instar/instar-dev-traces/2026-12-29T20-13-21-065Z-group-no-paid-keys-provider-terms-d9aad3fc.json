@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "slug": "group-no-paid-keys-provider-terms",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T20:13:21.065Z",
+  "artifactPath": "upgrades/side-effects/group-no-paid-keys-provider-terms.md",
+  "artifactSha256": "1f5d320f665cfd3a3e6ef6100f35d16de377eed8c22269a7598ba767b0da7786",
+  "coveredFiles": [
+    "site/src/content/docs/features/account-follow-me.md",
+    "site/src/content/docs/features/codex-account-pool.md",
+    "site/src/content/docs/features/multi-machine.md",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/codexHookArm.ts",
+    "src/core/credentialEnvNames.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/providers/adapters/anthropic-headless/transport/agenticSessionHeadless.ts",
+    "src/providers/adapters/anthropic-interactive-pool/pool.ts",
+    "src/providers/adapters/gemini-cli/transport/geminiSpawn.ts",
+    "src/providers/adapters/openai-codex/transport/agenticSessionHeadless.ts",
+    "src/scaffold/templates.ts",
+    "src/threadline/PipeSessionSpawner.ts",
+    "tests/integration/codex-arm-self-destruct-real-tmux.test.ts",
+    "tests/unit/PostUpdateMigrator-codexDeviceLimitAwareness.test.ts",
+    "tests/unit/ProjectRoundExecution.test.ts",
+    "tests/unit/gemini-cli-adapter.test.ts",
+    "tests/unit/grok-build-round17-security.test.ts",
+    "tests/unit/metered-key-adapter-factories.test.ts",
+    "tests/unit/pipeSessionSpawnerFrameworkPortability.test.ts",
+    "tests/unit/providers/adapters/openai-codex/agenticSessionHeadless-env.test.ts",
+    "tests/unit/session-manager-telemetry-env.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections in places that exist; none of them gains authority.",
+  "eli16Path": "upgrades/side-effects/no-paid-keys-provider-terms.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-paid-keys-provider-terms.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "550ce223235b2e86b63ee33050f2e99bf381807c62299c5f5a22a9b5d12a554c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T20:13:22.089Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

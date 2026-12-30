@@ -92,6 +92,9 @@ function makeManager(tmpDir: string, mode: 'off' | 'force', opts: SessionManager
 const envOf = (argv: string[]) => argv.filter((_a, i) => argv[i - 1] === '-e');
 const keysOf = (argv: string[]) => envOf(argv).map((kv) => kv.split('=')[0]);
 
+/** Written out here on purpose: a name that drops out of the shared list must fail. */
+const PAID_KEYS = ['XAI_API_KEY', 'GROK_DEPLOYMENT_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY'];
+
 /** The four spawn sites, each driven through its public entry. */
 const SITES: Record<string, (m: SessionManager, n: number) => Promise<void>> = {
   'headless (spawnSession, mode off)': async (m, n) => {
@@ -150,6 +153,13 @@ describe('INSTAR_MACHINE_ID / INSTAR_TOPIC_ID tmux exports (skill-learning slice
         const argv = newSessionArgvs.at(-1)!;
         expect(keysOf(argv)).not.toContain('INSTAR_MACHINE_ID');
         expect(envOf(argv)).toContain(`INSTAR_SESSION_NAME=${argv[argv.indexOf('-s') + 1]}`);
+      });
+
+      it('sets every paid key of another provider empty, once, so the tmux server cannot hand it on', async () => {
+        n += 1;
+        await drive(makeManager(tmpDir, modeOf(site)), n);
+        const env = envOf(newSessionArgvs.at(-1)!);
+        for (const key of PAID_KEYS) expect(env.filter((kv) => kv.startsWith(`${key}=`)), key).toEqual([`${key}=`]);
       });
 
       it('omits INSTAR_MACHINE_ID when no provider is wired at all', async () => {

@@ -24,6 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { paidSessionKeyTmuxArgs } from './credentialEnvNames.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 import { buildInstarCodexHookGroups, INSTAR_HOOK_PATH_MARKER } from './installCodexHooks.js';
 import { codexHooksArmingStatus, expectedHookSlots } from './codexHookTrust.js';
@@ -201,7 +202,7 @@ export function armSessionCreateArgv(
   const job = `sleep ${seconds}; if ${t} has-session -t '=${session}' >/dev/null 2>&1; then ${t} kill-session -t '=${session}' >/dev/null 2>&1; fi; exit 0`;
   return [
     'new-session', '-d', '-s', session, '-c', opts.projectDir, '-x', '200', '-y', '50',
-    '-e', `CODEX_HOME=${opts.codexHome}`,
+    '-e', `CODEX_HOME=${opts.codexHome}`, ...paidSessionKeyTmuxArgs(),
     ';',
     'run-shell', '-b', job,
   ];

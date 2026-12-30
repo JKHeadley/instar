@@ -21,6 +21,24 @@ export function isCredentialEnvName(name: string): boolean {
 }
 
 /**
+ * Paid keys of other providers that no session, resume or helper inherits (no paid API use). tmux gives a
+ * new session its server's global environment, so each start sets them empty. One list: a next key is added
+ * here only. A key the owner chooses for an engine lives in that engine's own settings or sign-in file and
+ * is not touched. geminiSpawn.ts names the same keys itself; gemini-cli-adapter.test.ts keeps both equal.
+ */
+export const PAID_SESSION_KEYS = ['XAI_API_KEY', 'GROK_DEPLOYMENT_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY'] as const;
+
+/** tmux `new-session` flags that set those keys empty for the new session. */
+export function paidSessionKeyTmuxArgs(): string[] {
+  return PAID_SESSION_KEYS.flatMap((key) => ['-e', `${key}=`]);
+}
+
+/** The same as entries of a child environment. */
+export function paidSessionKeyBlanks(): Record<string, string> {
+  return Object.fromEntries(PAID_SESSION_KEYS.map((key) => [key, '']));
+}
+
+/**
  * CLI arguments a confined Claude Code session runs with INSTEAD of `--dangerously-skip-permissions`:
  * `dontAsk` refuses every tool use the settings do not allow (an allowlist — in bypass mode only
  * deny rules apply, and a write to a path created after spawn slipped through; the live canary

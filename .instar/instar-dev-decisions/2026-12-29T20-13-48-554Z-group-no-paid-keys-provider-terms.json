@@ -1,0 +1,168 @@
+{
+  "ts": "2026-12-29T20:13:48.554Z",
+  "slug": "group-no-paid-keys-provider-terms",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 126,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/codexHookArm.ts",
+      "src/core/credentialEnvNames.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/providers/adapters/anthropic-headless/transport/agenticSessionHeadless.ts",
+      "src/providers/adapters/anthropic-interactive-pool/pool.ts",
+      "src/providers/adapters/gemini-cli/transport/geminiSpawn.ts",
+      "src/providers/adapters/openai-codex/transport/agenticSessionHeadless.ts",
+      "src/scaffold/templates.ts",
+      "src/threadline/PipeSessionSpawner.ts"
+    ],
+    "addedLines": 85,
+    "deletedLines": 41
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "550ce223235b2e86b63ee33050f2e99bf381807c62299c5f5a22a9b5d12a554c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections in places that exist; none of them gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-29T20-13-21-065Z-group-no-paid-keys-provider-terms-d9aad3fc.json",
+      "hash": "9f18b6e757b44180c909b06281e6a475810e43a4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-paid-keys-provider-terms.md",
+      "hash": "6051b58609532fa1e506de8ce8afa59c59d17cd7",
+      "stagedHash": "6051b58609532fa1e506de8ce8afa59c59d17cd7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 74
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 37,
+        "deleted": 1,
+        "baseBlob": "a660347d8fe30613ef00f74fb691c53da78ce9c5",
+        "stagedBlob": "e2592f4afa4833ef9e2d4e58ab515de5f7c001df"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 7,
+        "deleted": 30,
+        "baseBlob": "92d026a5024b2efb9fa64f567d106941638bbc4e",
+        "stagedBlob": "40c6f4e2c7ec4e1a6ce8d680534225531bad30e7"
+      },
+      {
+        "path": "src/core/codexHookArm.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "81ed6d0e5b83e0529dee832983521812f068c1f0",
+        "stagedBlob": "e94ad0c4c8075c8c73808b618aae8c53b3e4da12"
+      },
+      {
+        "path": "src/core/credentialEnvNames.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "2f0d777be07292f9c3523f047372275126d1d68e",
+        "stagedBlob": "6183ccaa0559e74328b54f749c16fe8c715ee6a7"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "068a393b8705a0563a60cab075ed2dc203af7264",
+        "stagedBlob": "0a760dcbd533dfe4ba412ec3e7718a1d599d69b1"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-headless/transport/agenticSessionHeadless.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "888f9036cc66593645bceb4da01cc7083ffb890f",
+        "stagedBlob": "e114a9fb9eaee25384ac53487db15cab4169e966"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-interactive-pool/pool.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "89871753c13af593ecd291f300c6e144af24f8d4",
+        "stagedBlob": "0d83447d6e87aaede18badf7435726e66dea836c"
+      },
+      {
+        "path": "src/providers/adapters/gemini-cli/transport/geminiSpawn.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "e81b8ff7dfb7c49bced3deba060ace33c01f8a16",
+        "stagedBlob": "b908764f570ce457cf9990ae10a2994ca13ea149"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/transport/agenticSessionHeadless.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "1b1a9b68158802ed182de58e83b630a1ba69ff92",
+        "stagedBlob": "ee85998231d9768c40e56999fde1b3efc1f3061e"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "8eb58e1c7a637410fd67b0bd914d9e8fe503f80c",
+        "stagedBlob": "5eecf3260d9aedd83cbeb16137e76c8fee3dddae"
+      },
+      {
+        "path": "src/threadline/PipeSessionSpawner.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "837937f89101c13aa0f1e1f87921516372f15546",
+        "stagedBlob": "fe1da240631daf9bb0a2e2784cec19cdf82ee825"
+      }
+    ]
+  }
+}

@@ -1429,6 +1429,32 @@ When response review is enabled, specialist reviewers check each finished conver
 /** The one `google-passkey` bullet inside the Playwright Profile Registry section (also patched into existing CLAUDE.md files). */
 export const PASSKEY_LOGIN_METHOD_CLAUDEMD_BULLET = `- **Passkey login method (\`google-passkey\`, ⚗️ dark)**: an account may carry \`loginMethod: "google-passkey"\` with a \`vaultBindings.passkey\` entry KEY (a machine-local passkey store key, never material; refused unless that store exists on this machine). The registry records the method it REPLACED as \`priorLoginMethod\`. Rollback lever: \`POST /passkeys/revert-method\` with the dashboard PIN (\`{"pin":"…"}\`, optional \`accounts:[{profileId,service,identity}]\`; default = every passkey account) restores the prior method and lists accounts with none as \`noPriorMethod\` — it never guesses a method. Repair for a passkey account is admitted ONLY when its cell is \`ready\`; on this build the cell always reads unknown, so the path is inert.\n- **Passkey grants + issuers (per account × machine, ⚗️ dark)**: a passkey may be minted/loaded on a machine only under a GRANT written on that machine. Read them: \`GET /passkeys/grants\` (grants, issued peer-grant copies, confirmed issuers, revoke high-water, \`issuerBootstrapRequired\`). PIN levers: \`POST /passkeys/grant\` \`{"pin":"…","email":"…"}\`, \`POST /passkeys/revoke\` \`{"pin":"…","email":"…"}\` (stops THIS agent's passkey path only — live sessions and stored passwords remain), \`POST /passkeys/issuer-add\` / \`issuer-remove\` \`{"pin":"…","machineId":"…"}\`. Add \`targetMachineId\` to act on a PEER: the op is signed with this machine's identity key as a \`passkey-cell\` mandate and delivered to the peer's \`POST /passkeys/cell-action\`, which accepts it only from a machine the operator confirmed as an issuer on THAT machine's own dashboard (no trust-on-first-use), once per nonce, within 15 minutes (revokes never expire). On a multi-machine agent the first grant is refused with \`issuer-bootstrap-required\` until a peer issuer is confirmed. NEVER ask the user to paste the PIN into chat. No dashboard screen offers these passkey levers yet, so never send the user to one.\n`;
 
+export const PROVIDER_TERMS_BULLET = "- **Before a second account of the same provider** — Explain this once per owner, before they first add a second account. Skip it for anyone who already uses several accounts. Claude Code limits assume ordinary individual use. OpenAI prohibits working around usage limits. Switching accounts to get past a limit may violate those terms. Both providers prohibit sharing a login with someone else and can close an account. Offer this as information only, without giving legal advice or promising that pooling accounts is safe or allowed.";
+
+// Only replace the exact shipped paragraph. Local edits belong to the owner.
+const previousFollowMe = "**Cross-Machine Account Follow-Me (WS5.2 — seamless account/quota sharing)** — When I run on more than one machine, \"log in once, the account works everywhere\" is delivered the ToS-SAFE way: each machine RE-MINTS its OWN login (operator approves once per machine; Mechanism B — default), and NO Claude OAuth token is ever copied between machines (Anthropic's ToS forbids relocating a Claude login). Only a redacted, credential-free METADATA projection of each account (id, nickname, email, provider, framework, status, quota) replicates so a peer KNOWS an account's depth/quota — the login LOCATION (configHome) and every credential field are STRIPPED and never cross the wire. A cross-machine credential SHARE (Mechanism A, sealed-transport) is fully designed but REFUSED for Anthropic by default (per-provider allowlist, default empty). Authorization is operator-mandate-gated (deny-by-default; a peer can NEVER enroll an account onto itself via the mesh), the cross-machine mandate carries an asymmetric Ed25519 issuance signature (the local HMAC proof is machine-local), de-pairing ROTATES the recipient key so old sealed credentials die, and per-account spend is lease-sliced (sum-of-leases bound). Ships DARK on the fleet, LIVE on a development agent (dogfooding); gate: `multiMachine.accountFollowMe`. Spec: `docs/specs/ws52-account-follow-me-security.md`.";
+const currentFollowMe = "**Cross-Machine Account Follow-Me (WS5.2 — seamless account/quota sharing)** — When I run on more than one machine, \"log in once, the account works everywhere\" is delivered without copying a login: each machine RE-MINTS its OWN login (operator approves once per machine; Mechanism B — default), and NO Claude OAuth token is ever copied between machines (Anthropic says developers may not collect, store or intermediate Claude login credentials). Only a redacted, credential-free METADATA projection of each account (id, nickname, email, provider, framework, status, quota) replicates so a peer KNOWS an account's depth/quota — the login LOCATION (configHome) and every credential field are STRIPPED and never cross the wire. A cross-machine credential SHARE (Mechanism A, sealed-transport) is fully designed but REFUSED for Anthropic by default (per-provider allowlist, default empty). Authorization is operator-mandate-gated (deny-by-default; a peer can NEVER enroll an account onto itself via the mesh), the cross-machine mandate carries an asymmetric Ed25519 issuance signature (the local HMAC proof is machine-local), de-pairing ROTATES the recipient key so old sealed credentials die, and per-account spend is lease-sliced (sum-of-leases bound). Ships DARK on the fleet, LIVE on a development agent (dogfooding); gate: `multiMachine.accountFollowMe`. Spec: `docs/specs/ws52-account-follow-me-security.md`.";
+
+function refreshProviderTerms(text: string): string {
+  const addWarning = !text.includes('**Before a second account of the same provider**');
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(eol);
+  const old = lines.indexOf(previousFollowMe);
+  if (old >= 0) lines[old] = currentFollowMe;
+  if (addWarning) {
+    const enroll = lines.findIndex(row => row.startsWith('- **Enroll a new account from your phone**'));
+    const pool = lines.findIndex(row => row.startsWith('**Subscription Pool (multi-account quota + auto-swap + enrollment)**'));
+    if (enroll >= 0) lines.splice(enroll, 0, PROVIDER_TERMS_BULLET);
+    else if (pool >= 0) {
+      // Preserve the position of the device-limit warning and existing bullets.
+      let end = pool + 1;
+      while (lines[end]?.startsWith('- ')) end++;
+      lines.splice(end, 0, PROVIDER_TERMS_BULLET);
+    }
+  }
+  return lines.join(eol);
+}
+
 /**
  * Codex device-limit tripwire (docs/specs/codex-device-limit-tripwire.md §11): the one bullet
  * under the Subscription Pool section. generateClaudeMd emits it; migrateClaudeMd inserts it into
@@ -16901,7 +16927,7 @@ When enabled, certain stores (preferences, relationships) replicate across my ma
     // marker; spliced before the "**Relationships**" anchor that follows the One Memory block.
     if (!content.includes('Cross-Machine Account Follow-Me (WS5.2')) {
       const ws52Section =
-        '**Cross-Machine Account Follow-Me (WS5.2 — seamless account/quota sharing)** — When I run on more than one machine, "log in once, the account works everywhere" is delivered the ToS-SAFE way: each machine RE-MINTS its OWN login (operator approves once per machine; Mechanism B — default), and NO Claude OAuth token is ever copied between machines (Anthropic\'s ToS forbids relocating a Claude login). Only a redacted, credential-free METADATA projection of each account (id, nickname, email, provider, framework, status, quota) replicates so a peer KNOWS an account\'s depth/quota — the login LOCATION (configHome) and every credential field are STRIPPED and never cross the wire. A cross-machine credential SHARE (Mechanism A, sealed-transport) is fully designed but REFUSED for Anthropic by default (per-provider allowlist, default empty). Authorization is operator-mandate-gated (deny-by-default; a peer can NEVER enroll an account onto itself via the mesh), the cross-machine mandate carries an asymmetric Ed25519 issuance signature (the local HMAC proof is machine-local), de-pairing ROTATES the recipient key so old sealed credentials die, and per-account spend is lease-sliced (sum-of-leases bound). Ships DARK on the fleet, LIVE on a development agent (dogfooding); gate: `multiMachine.accountFollowMe`. Spec: `docs/specs/ws52-account-follow-me-security.md`.\n' +
+        currentFollowMe + '\n' +
         '- **When to use** (PROACTIVE): the user asks "do I have to log my account in on every machine?" / "share my account across machines" → explain the re-mint-per-machine model (one approval per machine, then that machine serves from the shared pool\'s quota; no token copied). "is my login copied to my other machines?" → NO — only non-credential account metadata replicates; each machine holds its own grant.\n' +
         '- **Cancel a mis-tapped cell** (PROACTIVE): if the operator started a matrix cell (◷ in-progress) by mistake, they tap **Cancel** on that cell in the dashboard Subscriptions grid — it abandons the in-flight login and tears down its sign-in pane on the owning machine (self OR peer, via the Bearer-only `POST /subscription-pool/follow-me/cancel` relay), freeing the cell to re-tap. No PIN (a per-machine PIN can\'t cross the mesh, like the code-submit step).\n\n';
       const relAnchor = '**Relationships** — Track people I interact with.';
@@ -16913,6 +16939,13 @@ When enabled, certain stores (preferences, relationships) replicate across my ma
       }
       patched = true;
       result.upgraded.push('CLAUDE.md: added WS5.2 Account Follow-Me awareness section');
+    }
+
+    const providerTerms = refreshProviderTerms(content);
+    if (providerTerms !== content) {
+      content = providerTerms;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: updated the guide to subscription account terms');
     }
 
     // WS5.2 matrix-cell Cancel awareness — a TARGETED top-up for agents that ALREADY have
@@ -20310,6 +20343,9 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         }
         appended = withNotes;
       }
+
+      const withTerms = refreshProviderTerms(appended);
+      if (withTerms !== appended) { appended = withTerms; mirrored++; }
 
       // Last, because everything above appends at the end and Codex reads only the beginning.
       if (shadowName === 'AGENTS.md') {

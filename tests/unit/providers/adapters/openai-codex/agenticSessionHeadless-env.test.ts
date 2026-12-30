@@ -92,6 +92,14 @@ describe('openai-codex agenticSessionHeadless — Rule 1a tmux spawn env scrub',
     expect(eFlagPayloads.find((p) => p.startsWith('OPENAI_PROJECT_ID='))).toBeUndefined();
   });
 
+  it('sets the paid keys of other providers empty: the scrubbed client env does not reach a running tmux server', async () => {
+    await createAgenticSessionHeadless(baseConfig).start({ prompt: 'hello', env: { GEMINI_API_KEY: 'invented-caller-key' } });
+    const tmuxArgs = execFileSyncSpy.mock.calls[0][1] as string[];
+    for (const key of ['XAI_API_KEY', 'GROK_DEPLOYMENT_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY']) {
+      expect(tmuxArgs.filter((arg, i) => tmuxArgs[i - 1] === '-e' && arg.startsWith(`${key}=`)), key).toEqual([`${key}=`]);
+    }
+  });
+
   it('does emit CODEX_HOME via -e when configured', async () => {
     const sess = createAgenticSessionHeadless(baseConfig);
     await sess.start({ prompt: 'hello' });

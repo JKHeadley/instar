@@ -59,6 +59,7 @@ import { OPENAI_CODEX_ID } from '../errors.js';
 import { resolveCliModelFlag } from '../models.js';
 import { codexModelForCliAsync } from '../../../../core/codexCapabilities.js';
 import { normalizeCodexJsonlEvent } from '../observability/eventNormalizer.js';
+import { paidSessionKeyTmuxArgs } from '../../../../core/credentialEnvNames.js';
 import { buildCodexChildEnv, buildCodexTmuxSessionEnv } from './codexSpawn.js';
 import type { OpenAiCodexConfig } from '../config.js';
 
@@ -101,6 +102,8 @@ class OpenAiCodexAgenticSession implements AgenticSessionHeadless {
 
     const tmuxArgs = ['new-session', '-d', '-s', tmuxName, '-c', cwd];
     for (const [k, v] of sessionEnv) tmuxArgs.push('-e', `${k}=${v}`);
+    // The scrubbed client environment below does not reach a tmux server that already runs.
+    tmuxArgs.push(...paidSessionKeyTmuxArgs());
     tmuxArgs.push(this.config.codexPath, ...codexArgs);
 
     // tmux itself inherits its parent's env unless we override it. Without

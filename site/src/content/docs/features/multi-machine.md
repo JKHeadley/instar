@@ -218,7 +218,7 @@ Because materializing a whole store can be heavy, `StoreSnapshotEngine` runs the
 
 ## Account Follow-Me across machines
 
-A subscription account you logged into one machine becomes usable on the others the ToS-safe way: each machine re-mints its own login (you approve once), and no login token is copied. The security primitives — `AccountCredentialShare`, `CrossMachineMandate`, `PairingEpochManager`, `AccountFollowMeGrants`, and the credential-free `SubscriptionAccountMetaReplicatedStore` metadata kind — are detailed on the [Account Follow-Me](/features/account-follow-me/) page. The detection layer (`AccountFollowMeOrchestrator`, `AccountFollowMeDetector`, `AccountFollowMeService`, `AccountFollowMeEmailGate`) notices a machine with no usable account and surfaces a one-tap consent — it never self-enrolls. All dark behind `multiMachine.accountFollowMe`.
+A subscription account you logged into one machine becomes usable on the others without copying a login: each machine re-mints its own login (you approve once), and no login token is copied. The security primitives — `AccountCredentialShare`, `CrossMachineMandate`, `PairingEpochManager`, `AccountFollowMeGrants`, and the credential-free `SubscriptionAccountMetaReplicatedStore` metadata kind — are detailed on the [Account Follow-Me](/features/account-follow-me/) page. The detection layer (`AccountFollowMeOrchestrator`, `AccountFollowMeDetector`, `AccountFollowMeService`, `AccountFollowMeEmailGate`) notices a machine with no usable account and surfaces a one-tap consent — it never self-enrolls. All dark behind `multiMachine.accountFollowMe`.
 
 ### Read markers follow the person, not the machine
 

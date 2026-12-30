@@ -161,7 +161,7 @@ describe('round-17: the operator-only config fence covers both authority classes
 });
 
 describe('round-19: the metered-key scrub is checked by MEMBERSHIP, not by a count', () => {
-  it('every tmux spawn site in src/ that scrubs any credential also scrubs the grok keys', () => {
+  it('every tmux spawn site in src/ that scrubs any credential also scrubs the shared list of paid keys', () => {
     // ROUND-19: the round-18 version compared two GREP COUNTS in ONE FILE.
     // Two independent failures, both proven by execution:
     //   1. A total cannot answer a membership question — moving one scrub from
@@ -208,7 +208,7 @@ describe('round-19: the metered-key scrub is checked by MEMBERSHIP, not by a cou
         const argv = end === -1 ? region : region.slice(0, end);
         if (/'-e', '[A-Z_]+='/.test(argv) || /unset [A-Z_ ]*API_KEY/.test(argv)) {
           sitesChecked++;
-          if (!argv.includes("'-e', 'XAI_API_KEY='") && !/unset [A-Z_ ]*XAI_API_KEY/.test(argv)) {
+          if (!argv.includes('...paidSessionKeyTmuxArgs()') && !/unset [A-Z_ ]*\$\{PAID_SESSION_KEYS\.join\(' '\)\}/.test(argv)) {
             offenders.push(`${path.basename(file)} (spawn site at offset ${idx})`);
           }
         }
@@ -218,7 +218,7 @@ describe('round-19: the metered-key scrub is checked by MEMBERSHIP, not by a cou
 
     // Control: a zero denominator would make the assertion below vacuous.
     expect(sitesChecked, 'no scrubbing spawn sites found — the walk is broken').toBeGreaterThan(0);
-    expect(offenders, `spawn sites scrubbing credentials but NOT the grok key: ${offenders.join(', ')}`).toEqual([]);
+    expect(offenders, `spawn sites scrubbing credentials but NOT the paid session keys: ${offenders.join(', ')}`).toEqual([]);
   });
 });
 
@@ -253,6 +253,6 @@ describe('round-20: a spawner that COMPUTES env overrides must APPLY them', () =
       'utf-8',
     );
     expect(src).toContain('new-session');
-    expect(src).toMatch(/unset[^\n]*XAI_API_KEY/);
+    expect(src).toMatch(/unset[^\n]*PAID_SESSION_KEYS/);
   });
 });
