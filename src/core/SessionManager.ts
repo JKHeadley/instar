@@ -62,6 +62,7 @@ import { claudeSessionIdFromPidFiles, isNestedClaudeHook, confirmSessionUsageLim
 import { resolveFrameworkTranscriptPath } from './FrameworkSessionStore.js';
 import type { OriginSessionLaunch, OriginSessionLifecycle } from '../messaging/telegram-origin/OriginSessionRegistry.js';
 import { captureOriginHookSettings } from '../messaging/telegram-origin/OriginNativeHookProof.js';
+import { codexComposerIdleReading } from './codexIdleReading.js';
 import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // ONE definition, imported by both this probe and the stand-down drain predicate
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
@@ -4531,6 +4532,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return { terminated: false, skipped: `already-${session.status}` };
     }
 
+    const codexTransfer = opts?.topicTransferClose === true && !opts.bypassActiveProcessKeep && session.framework === CODEX_CLI_FRAMEWORK;
     const origin = opts?.origin ?? 'autonomous';
     const disposition = opts?.disposition ?? 'terminal';
     const holdsServingLease = origin === 'operator'
@@ -4627,7 +4629,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // the cascade. `protected` (#1) is never added here and so always wins.
         const bypassedReasons: string[] = [];
         if (opts?.bypassRecoveryFlag) bypassedReasons.push('recovery-in-flight');
-        if (opts?.bypassActiveProcessKeep) bypassedReasons.push('active-process');
+        if (opts?.bypassActiveProcessKeep || codexTransfer) bypassedReasons.push('active-process');
         if (opts?.bypassActiveProjectKeep) bypassedReasons.push('active-project');
         // A rerouted one-shot is an interactive REPL, so a live child process can
         // remain after its hard deadline. The monitor's private capability and
@@ -4722,7 +4724,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
         // A cooldown look is only advisory. Once the lease and other vetoes
         // have cleared, check again even for a precomputed idle verdict.
-        if (!bypassedReasons.includes('active-process') && this.finalProcessCheck?.(session.tmuxSession)) {
+        if (codexTransfer ? this.codexTransferBusy(session.tmuxSession)
+          : !bypassedReasons.includes('active-process') && this.finalProcessCheck?.(session.tmuxSession)) {
           this.emit('reapBlocked', { session, reason, skipped: 'active-process', origin });
           return { terminated: false, skipped: 'active-process' };
         }
@@ -4754,7 +4757,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             });
             // A bypassActiveProcessKeep kill means the killer PROVED the
             // process tree idle — the fallback must not re-assert it (R2.1).
-            if (opts?.bypassActiveProcessKeep) {
+            if (opts?.bypassActiveProcessKeep || codexTransfer) {
               workEvidence = workEvidence.filter((e) => e !== 'active-process');
             }
           } catch {
@@ -8642,6 +8645,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     extraBaseline: readonly RegExp[] = [],
     /** A process matching one of these is skipped WITH everything it started. */
     idleSubtrees: readonly RegExp[] = [],
+    codexTransfer = false,
   ): boolean {
     // Build a map of PID → { ppid, command }
     const processes = new Map<string, { ppid: string; command: string }>();
@@ -8651,6 +8655,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         processes.set(match[1], { ppid: match[2], command: match[3] });
       }
     }
+
+    if (codexTransfer && !processes.has(panePid)) return true;
 
     // Walk the tree: find all descendants of panePid
     const descendants: Array<{ pid: string; command: string }> = [];
@@ -8676,6 +8682,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // What it started is still judged.
       if (CLAUDE_FILE_WATCHER_PATTERN.test(p.command)) return false;
       if (isToolShellCommand(p.command)) return true;
+      // Only the resident listener itself. A command mentioning the binary, or
+      // work beneath it, must still protect the conversation.
+      if (codexTransfer && processes.get(p.pid)?.ppid === panePid
+          && /^(?:\S*\/)?codex-code-mode-host --listen \S+$/.test(p.command)) return false;
       if (extraBaseline.some(pattern => pattern.test(p.command))) return false;
       return !BASELINE_PROCESS_PATTERNS.some(pattern => pattern.test(p.command));
     });
@@ -8700,7 +8710,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return nonClaude.length > 0;
   }
 
-  hasActiveProcesses(tmuxSession: string, fresh = false, observedPid?: string): boolean {
+  hasActiveProcesses(tmuxSession: string, fresh = false, observedPid?: string, codexTransfer = false): boolean {
     try {
       // Get the tmux pane's shell PID
       const panePid = observedPid ?? withSyncOp(() => execFileSync(
@@ -8709,13 +8719,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
         { encoding: 'utf-8', timeout: 5000 }
       )).trim();
 
-      if (!panePid || !/^\d+$/.test(panePid)) return false;
+      if (!panePid || !/^\d+$/.test(panePid)) return codexTransfer;
 
       // Get all descendant processes of the pane PID
       // Use ps to find all processes whose parent is in our tree
       const psOutput = this.psTableSync('pid,ppid,command', fresh);
 
-      return this.computeHasActiveProcesses(panePid, psOutput);
+      return this.computeHasActiveProcesses(panePid, psOutput, [], [], codexTransfer);
     } catch {
       // If we can't check processes, assume active (fail-safe: don't kill)
       return true;
@@ -9012,10 +9022,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * "stuck" and re-inject into, burying the user's real message. A session
    * that is genuinely idle at its prompt, or one that has wedged and fast-fails
    * every turn, shows neither tell and returns false (recovery proceeds
-   * unchanged). Never throws — a capture/ps failure resolves to false.
+   * unchanged). A Codex transfer needs positive evidence that it is idle.
    */
-  isSessionActivelyWorking(tmuxSession: string): boolean {
+  isSessionActivelyWorking(tmuxSession: string, purpose?: 'topic-transfer'): boolean {
     try {
+      if (purpose === 'topic-transfer') {
+        const session = this.latestTopicSession(tmuxSession);
+        if (session?.framework === CODEX_CLI_FRAMEWORK) return this.codexTransferBusy(tmuxSession);
+      }
       if (!this.tmuxSessionExists(tmuxSession)) return false;
       const pane = this.captureOutput(tmuxSession, 30);
       if (this.paneShowsActiveWork(pane)) return true;
@@ -9023,6 +9037,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     } catch { /* @silent-fallback-ok: probe failure cannot positively claim active work */
       return false;
     }
+  }
+
+  /** A move needs an empty composer and a fresh process tree, both at poll and at close. */
+  private codexTransferBusy(tmuxSession: string): boolean {
+    return codexComposerIdleReading(this.captureCodexComposerFrame(tmuxSession)) !== 'confirmed-idle'
+      || this.hasActiveProcesses(tmuxSession, true, undefined, true);
   }
 
   // ── swap-continuity-antithrash §4.1: the tri-state work-state probe ──────
