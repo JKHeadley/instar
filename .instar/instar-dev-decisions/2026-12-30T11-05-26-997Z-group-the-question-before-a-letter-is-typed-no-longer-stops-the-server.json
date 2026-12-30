@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-30T11:05:26.997Z",
+  "slug": "group-the-question-before-a-letter-is-typed-no-longer-stops-the-server",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 43,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts"
+    ],
+    "addedLines": 34,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "94ec25db6825ea462ac404fa2caa0f2924090c8cd4af8b135c78c8089b83a89b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new action. A letter is typed once, under the same conditions as before"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About thirty lines in the two files that deliver a letter, with the same question, the same refusals and the same checks before the typing. No stored format, no route, no setting. If it is wrong, a revert brings the waiting call back. The size alone would suggest tier 2; the risk floor is 1.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T11-05-02-763Z-group-the-question-before-a-letter-is-typed-no-longer-stops-the-server-dc7f19cf.json",
+      "hash": "7ac4d4339d310605ca1b4acf136f63922827225e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-question-before-a-letter-is-typed-no-longer-stops-the-server.md",
+      "hash": "74cfa925e5abd943bb8638f394d9e0983b88b63b",
+      "stagedHash": "74cfa925e5abd943bb8638f394d9e0983b88b63b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 161
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 98
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 227
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 25
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 57
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 253
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 140
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 33
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 58
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 212
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 16,
+        "deleted": 4,
+        "baseBlob": "dc050a8838f061f0cc9b0f87e0ff1a5a5f55cf6b",
+        "stagedBlob": "140d522cf20597eca78d10276c68f94736794705"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 18,
+        "deleted": 5,
+        "baseBlob": "083f312f81accccdb575d74e51a55f632690eb42",
+        "stagedBlob": "fb8286e9de15042321711b37f2b4d23f9bedc6fe"
+      }
+    ]
+  }
+}

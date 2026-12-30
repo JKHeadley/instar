@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-the-question-before-a-letter-is-typed-no-longer-stops-the-server",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T11:05:02.763Z",
+  "artifactPath": "upgrades/side-effects/group-the-question-before-a-letter-is-typed-no-longer-stops-the-server.md",
+  "artifactSha256": "192b2ddab2d0b718f11be5d4f510bffffb0ee7e91313837e02bd55e6248a18fa",
+  "coveredFiles": [
+    "src/messaging/MessageDelivery.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "tests/unit/message-delivery-tmux-ops-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About thirty lines in the two files that deliver a letter, with the same question, the same refusals and the same checks before the typing. No stored format, no route, no setting. If it is wrong, a revert brings the waiting call back. The size alone would suggest tier 2; the risk floor is 1.",
+  "eli16Path": "upgrades/side-effects/the-question-before-a-letter-is-typed-no-longer-stops-the-server.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-question-before-a-letter-is-typed-no-longer-stops-the-server.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "94ec25db6825ea462ac404fa2caa0f2924090c8cd4af8b135c78c8089b83a89b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T11:05:03.020Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new action. A letter is typed once, under the same conditions as before"
+  }
+}

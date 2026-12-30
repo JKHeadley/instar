@@ -45,7 +45,7 @@ import { PEER_PLACE_SESSION_MARKER } from '../users/peerPlaceAdmission.js';
 
 /** Interface for tmux operations — injectable for testing */
 export interface TmuxOperations {
-  getForegroundProcess(tmuxSession: string): string;
+  getForegroundProcess(tmuxSession: string): string | Promise<string>;
   isSessionAlive(tmuxSession: string): boolean;
   /** True when this foreground process is an agent program: then the session is alive and need not be asked again. */
   isAgentProgram?(foregroundProcess: string): boolean;
@@ -72,6 +72,8 @@ export interface TmuxOperations {
 export class MessageDelivery implements IMessageDelivery {
   private readonly formatter: MessageFormatter;
   private readonly tmux: TmuxOperations;
+  /** The last delivery per session: the question before typing takes time, and a later letter must not overtake. */
+  private readonly turns = new Map<string, Promise<unknown>>();
 
   constructor(formatter: MessageFormatter, tmux: TmuxOperations) {
     this.formatter = formatter;
@@ -86,7 +88,8 @@ export class MessageDelivery implements IMessageDelivery {
     return this.tmux.isOneShotRun?.(tmuxSession) === true;
   }
 
-  async checkInjectionSafety(tmuxSession: string, foregroundProcess = this.tmux.getForegroundProcess(tmuxSession)): Promise<InjectionSafety> {
+  async checkInjectionSafety(tmuxSession: string, known?: string): Promise<InjectionSafety> {
+    const foregroundProcess = known ?? await this.tmux.getForegroundProcess(tmuxSession);
     const isSafeProcess = (ALLOWED_INJECTION_PROCESSES as readonly string[]).includes(foregroundProcess);
     const hasHumanInput = this.tmux.hasActiveHumanInput(tmuxSession);
 
@@ -97,11 +100,20 @@ export class MessageDelivery implements IMessageDelivery {
     };
   }
 
-  async deliverToSession(sessionId: string, envelope: MessageEnvelope, ahead: AgentMessage[] = []): Promise<DeliveryResult> {
+  deliverToSession(sessionId: string, envelope: MessageEnvelope, ahead: AgentMessage[] = []): Promise<DeliveryResult> {
+    const deliver = () => this.deliverInTurn(sessionId, envelope, ahead);
+    const result = (this.turns.get(sessionId) ?? Promise.resolve()).then(deliver, deliver);
+    this.turns.set(sessionId, result);
+    const done = () => { if (this.turns.get(sessionId) === result) this.turns.delete(sessionId); };
+    result.then(done, done);
+    return result;
+  }
+
+  private async deliverInTurn(sessionId: string, envelope: MessageEnvelope, ahead: AgentMessage[]): Promise<DeliveryResult> {
     let safety: InjectionSafety;
     try {
       // These operations only inspect state; no physical injection has begun.
-      const foreground = this.tmux.getForegroundProcess(sessionId);
+      const foreground = await this.tmux.getForegroundProcess(sessionId);
       if (!this.tmux.isAgentProgram?.(foreground) && !this.tmux.isSessionAlive(sessionId)) {
         return { success: false, phase: 'queued', failureReason: 'Session not alive', shouldRetry: true };
       }
