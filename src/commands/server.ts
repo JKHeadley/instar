@@ -292,6 +292,7 @@ import { WorkingMemoryAssembler } from '../memory/WorkingMemoryAssembler.js';
 import { QuotaTracker } from '../monitoring/QuotaTracker.js';
 import { quotaBrakes } from '../monitoring/quotaBrake.js';
 import { sendConsolidatedWithSelfHeal } from '../monitoring/sentinelConsolidatedSend.js';
+import { screenChanges } from '../monitoring/screenChanges.js';
 import { AccountSwitcher } from '../monitoring/AccountSwitcher.js';
 import { QuotaNotifier } from '../monitoring/QuotaNotifier.js';
 import { QuotaManager } from '../monitoring/QuotaManager.js';
@@ -2613,27 +2614,8 @@ function wireTelegramCallbacks(
     return sessionManager.isSessionAlive(sessionName);
   };
 
-  // Stall verification — check if session has recent output activity
-  telegram.onIsSessionActive = async (sessionName: string): Promise<boolean> => {
-    const output = sessionManager.captureOutput(sessionName, 20);
-    if (!output) return false;
-
-    const lines = output.trim().split('\n').slice(-15);
-    // Look for signs of Claude Code activity in recent output
-    const activePatterns = [
-      /\bRead\b|\bWrite\b|\bEdit\b|\bBash\b|\bGrep\b|\bGlob\b/,  // Tool names
-      /⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏/,  // Spinner characters
-      /\d+\s*tokens?/i,     // Token counts
-      /Sent \d+ chars/,     // Telegram reply confirmation
-    ];
-
-    for (const line of lines) {
-      for (const pattern of activePatterns) {
-        if (pattern.test(line)) return true;
-      }
-    }
-    return false;
-  };
+  // Stall verification: a session at work changes its screen. Words that stand there still may be hours old.
+  telegram.onIsSessionActive = (sessionName: string): Promise<boolean> => screenChanges(() => sessionManager.captureOutput(sessionName, 20));
 
   // /switch-account — swap active Claude Code account
   if (accountSwitcher) {
@@ -22036,6 +22018,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (nsTelegram) {
         _neverSilentSignedSink = (platform, key, messageId, signedByAgent) => neverSilent.observeSigned(platform, key, messageId, signedByAgent);
         nsTelegram.setNeverSilentAskHandler((tap) => neverSilent.handleTelegramTap(tap));
+        nsTelegram.onWaitingLineElsewhere = (topicId) => nsCfg().enabled && neverSilent.store.openFor('telegram', String(topicId)).length > 0;
         const priorNs = nsTelegram.onMessageLogged;
         nsTelegram.onMessageLogged = (entry) => {
           if (priorNs) priorNs(entry);
