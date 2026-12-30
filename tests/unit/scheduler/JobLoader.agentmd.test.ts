@@ -178,6 +178,29 @@ describe('JobLoader · agentmd (Phase 1a)', () => {
       }
     });
 
+    it('reads an unchanged manifest from disk once and notices a rewrite with the same size and time', () => {
+      const a = setup({ manifests: { steady: mkManifest({ slug: 'steady' }) }, instarMd: { steady: mkAgentMd() }, jobsJson: [] });
+      const file = path.join(path.dirname(a.jobsFile), 'jobs', 'schedule', 'steady.json');
+      const schedule = () => loadJobsDetailed(a.jobsFile, { quiet: true }).jobs.find((job) => job.slug === 'steady')?.schedule;
+      const read = vi.spyOn(fs, 'readFileSync');
+      const reads = () => read.mock.calls.filter(([name]) => name === file).length;
+      try {
+        const before = schedule();
+        expect(before).toBeDefined();
+        expect(schedule()).toBe(before);
+        expect(schedule()).toBe(before);
+        expect(reads()).toBe(1);
+
+        const text = fs.readFileSync(file, 'utf-8');
+        const { size, atime, mtime } = fs.statSync(file);
+        const after = `${before![0] === '7' ? '8' : '7'}${before!.slice(1)}`;
+        fs.writeFileSync(file, text.replace(JSON.stringify(before), JSON.stringify(after)));
+        fs.utimesSync(file, atime, mtime);
+        expect(fs.statSync(file).size).toBe(size);
+        expect(schedule()).toBe(after);
+      } finally { read.mockRestore(); }
+    });
+
     it('exposes the bounded-concurrency limit at 32', () => {
       expect(READ_CONCURRENCY_LIMIT).toBe(32);
     });
