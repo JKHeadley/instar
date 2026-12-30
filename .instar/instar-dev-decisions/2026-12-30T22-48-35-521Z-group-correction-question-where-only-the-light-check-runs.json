@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-30T22:48:35.521Z",
+  "slug": "group-correction-question-where-only-the-light-check-runs",
+  "headCommit": "103160839edf89b91e515ba9a710706696e73447",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 145,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/IntelligenceRouter.ts",
+      "src/core/MessagingToneGate.ts",
+      "src/core/types.ts",
+      "src/data/awareness/correction-question.md",
+      "src/data/feature-ladders.json"
+    ],
+    "addedLines": 143,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dfabd66e75c7ab7bd02b6313af13dfa30301551456aa6fe5f1dcdf761263d2e3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It can hand a reply to a person back to its writer once, on every agent with a Claude or Codex subscription; no fault can hold a message.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T22-48-08-849Z-group-correction-question-where-only-the-light-check-runs-84125b70.json",
+      "hash": "d9dd98f7b42112b070e38141067dc7b0255d3c71",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-correction-question-where-only-the-light-check-runs.md",
+      "hash": "fb63e7a3eaa2d802399c8056c053b8538c74aef8",
+      "stagedHash": "fb63e7a3eaa2d802399c8056c053b8538c74aef8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 191
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 238
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 121
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 468
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 138
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 326
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 346
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 176
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1560
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "00f71c626aba68501261439471eeee08fbff7dd9",
+        "stagedBlob": "0b8acef9ad597b6ab5b2aa8b8974c51295366566"
+      },
+      {
+        "path": "src/core/IntelligenceRouter.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "d2a5a87990a41e2148b02f315f50472470d7ae2c",
+        "stagedBlob": "c9935d41c9931b9ea19ff5847c108fa38c1b9dcf"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 119,
+        "deleted": 0,
+        "baseBlob": "cdb3a95b57164ffd4d4b5eee1ee0bc6ee2551e62",
+        "stagedBlob": "0a5b8935a2f9bf63bdd66a794a9162d11ebb4d25"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "f4a3299e41331a23b2d589100e9acaac62a5142e",
+        "stagedBlob": "54df8b2b6f074ce69420e09d30b24533d720ffcc"
+      },
+      {
+        "path": "src/data/awareness/correction-question.md",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "dd8b6a6d1f92264d82a7299c4bb9b15b95776405"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "28f940d5ea9de7e6c0b6fb37e21d795532caa243",
+        "stagedBlob": "eb27a96e775e704f8e07fd2e9b75c5717bcfe440"
+      }
+    ]
+  }
+}

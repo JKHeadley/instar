@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
+import { MessagingToneGate, resolveToneGateOperatorConfig } from '../../src/core/MessagingToneGate.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
@@ -40,7 +41,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/app-conversations-pool.test.ts' });
 });
 
-function setup(opts: { machine?: string; holds?: boolean; route?: (m: InboundMessage) => Promise<RouteOutcome> } = {}) {
+function setup(opts: { machine?: string; holds?: boolean; route?: (m: InboundMessage) => Promise<RouteOutcome>; gate?: MessagingToneGate } = {}) {
   const machine = opts.machine ?? 'm_holder';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-pool-int-'));
   dirs.push(dir);
@@ -84,7 +85,7 @@ function setup(opts: { machine?: string; holds?: boolean; route?: (m: InboundMes
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [], getCoherenceJournal: () => undefined },
     conversationRegistry: registry, conversationBindAuth: bindAuth, appConversations: svc,
     sessionOwnershipRegistry: { read: (k: string) => v.records.get(k) ?? null, ownerOf: () => null }, topicPinStore: { get: () => null },
-    machinePoolRegistry: { getCapacities: () => [] }, resolveRouterUrl: () => null,
+    machinePoolRegistry: { getCapacities: () => [] }, resolveRouterUrl: () => null, messagingToneGate: opts.gate ?? null,
   } as unknown as RouteContext;
   const app = express();
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
@@ -249,8 +250,8 @@ describe('stop (§2.4)', () => {
 });
 
 describe('/app/session-reply, per conversation (§2.1)', () => {
-  const reply = (e: Env, alias: number, text: string) => bearer(e, '/app/session-reply')
-    .set('X-Instar-Bind-Token', e.bindAuth.mint('sess-app', [alias])).send({ conversationId: alias, text });
+  const reply = (e: Env, alias: number, text: string, metadata?: Record<string, unknown>) => bearer(e, '/app/session-reply')
+    .set('X-Instar-Bind-Token', e.bindAuth.mint('sess-app', [alias])).send({ conversationId: alias, text, metadata });
   const aliasOf = async (e: Env) => { const key = await create(e); const alias = e.registry.appAliasFor(key)!; e.svc.leaseTick(); return { key, alias }; };
 
   it('accepted on the owner off the lease; refused on the holder once the record names another machine', async () => {
@@ -268,6 +269,26 @@ describe('/app/session-reply, per conversation (§2.1)', () => {
     const refused = await reply(holder, h.alias, 'stale copy');
     expect(refused.status).toBe(409);
     expect(refused.body.error).toBe('not-owner');
+  });
+
+  it('on an agent with only the light check, a correction comes back once and goes out when its writer names the harm', async () => {
+    const asked: string[] = [];
+    const gate = new MessagingToneGate({ singleSubscription: true, frameworkId: 'claude-code', evaluate: async (prompt, o) => {
+      const alone = prompt.startsWith('You check ONE message'); asked.push(`${o?.model} ${alone ? 'corrections' : 'ordinary'}`);
+      return JSON.stringify(alone ? { pass: false, rule: 'B29_CORRECTS_EARLIER', issue: 'It corrects an opening time.' } : { pass: true, rule: '', issue: '', suggestion: '' });
+    } }, () => resolveToneGateOperatorConfig({}));
+    const e = setup({ gate });
+    const { key, alias } = await aliasOf(e);
+    const text = 'Correction: I said the bakery opens at eight, it is nine.';
+    const said = () => e.svc.store.browseMessages(key, null, 20).messages.filter((m) => m.role === 'agent').map((m) => m.text);
+    const held = await reply(e, alias, text);
+    expect(held.status).toBe(422);
+    expect(held.body).toMatchObject({ error: 'tone-gate-advisory', rule: 'B29_CORRECTS_EARLIER', notSent: true });
+    expect(said()).toEqual([]);
+    const again = await reply(e, alias, text, { toneAdvisoryAck: 'B29_CORRECTS_EARLIER', toneAdvisoryAckReason: 'They leave for the bakery in ten minutes.' });
+    expect(again.status).toBe(200);
+    expect(said()).toEqual([text]);
+    expect([...asked].sort()).toEqual(['balanced corrections', 'fast ordinary', 'fast ordinary']);
   });
 
   it('the drain\'s last turn lands from the draining owner; once the runner ends it does not', async () => {
