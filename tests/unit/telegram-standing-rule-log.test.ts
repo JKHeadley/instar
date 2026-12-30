@@ -28,6 +28,14 @@ describe('readForStandingRule', () => {
     expect(await read([row(5, 7, true), row(50, 51), row(50, 52, true)])).toMatchObject({ rows: 2, others: 1 });
   });
 
+  it('tells whether the agent itself wrote after the last person: a notice of the server is no answer', async () => {
+    const by = (messageId: number, over: object) => JSON.stringify({ ...JSON.parse(row(50, messageId)), ...over });
+    const asked = [row(5, 7, true), by(51, { provenance: 'agent' }), row(50, 52, true), by(53, { provenance: 'automation', sessionName: 's' }), by(54, {})];
+    expect(await read(asked)).toMatchObject({ people: [{ messageId: 52 }], answered: false });
+    await adapter.stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'standing-rule-log test cleanup' });
+    expect(await read([...asked, by(55, { sessionName: 's' })])).toMatchObject({ answered: true });
+  });
+
   it('a trimmed start is not complete, also when an older row was added later', async () => {
     expect(await read([row(50, 60), row(5, 7, true)])).toMatchObject({ rows: 1, reachesBack: false });
   });

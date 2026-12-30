@@ -4686,8 +4686,8 @@ export interface InstarConfig {
     spawnFailureBreakerThreshold?: number;
     /** §8 'switch now' confirmation validity window, ms (default 300000). */
     switchNowConfirmTtlMs?: number;
-    /** Where the owner's standing instruction to leave Codex stands, and the workers' conversations it is for
-     *  (standingEngineRule.ts). In these conversations an agent may also set model, thinking mode and effort. Absent = no such rule. */
+    /** The workers' conversations in which an agent may set engine (Claude Code or Codex), model, thinking mode and effort
+     *  (standingEngineRule.ts), and the owner's message the list goes back to. Absent = no such rule. */
     standingEngineRule?: { topicId: number; messageId: number; workerTopics: number[] };
     /** Where the owner's order stands to replace a model everywhere, by the model it moves away from (standingEngineRule.ts
      *  knows two). An agent may then make that one change where the present choice is older than the order. Absent = no. */

@@ -45,7 +45,7 @@
  *  - new-axis live writes apply at the next natural spawn, told out loud.
  */
 
-import { ORDERED_MODEL_MARK, STANDING_RULE_PRINCIPAL, type StandingRuleVerdict } from './standingEngineRule.js';
+import { ORDERED_MODEL_MARK, STANDING_RULE_PRINCIPAL, STANDING_RULE_REPLIES, type StandingRuleVerdict } from './standingEngineRule.js';
 import type { TopicProfileStore, TopicProfile } from './TopicProfileStore.js';
 import { ProfileValidationRefusal, ProfileLockTimeoutError, ProfileDisplayConflictError, FlushRefusedError } from './TopicProfileStore.js';
 import type { TopicProfileResolver } from './TopicProfileResolver.js';
@@ -135,7 +135,7 @@ export interface TopicProfileWriteSurfaceDeps {
    */
   tokenMayWrite?: (topicKey: string) => { ok: true } | { ok: false; reply: string };
   /**
-   * Does the owner's standing instruction carry this token write to a conversation without an operator
+   * May an agent make this token write in a conversation of its own workers, which never gets an operator
    * (standingEngineRule.ts)? Absent ⇒ it carries nothing.
    */
   standingRule?: (topicKey: string, patch: Record<string, unknown>) => Promise<StandingRuleVerdict>;
@@ -881,10 +881,12 @@ export class TopicProfileWriteSurface {
       if (!bound) {
         const rule = standing && this.deps.standingRule && /^\d+$/.test(topicKey) ? await this.deps.standingRule(topicKey, standing.patch) : null;
         if (standing && rule?.ok) { standing.authorizedBy = rule.authorizedBy; standing.stillHolds = rule.stillHolds; return null; }
-        this.deps.audit({ type: 'write', outcome: 'refused', reason: 'no-bound-operator', topic: topicKey, principal: 'api-token', origin, ...(rule && !rule.ok && rule.reason !== 'no-standing-rule' ? { standingRule: rule.reason } : {}) });
+        this.deps.audit({ type: 'write', outcome: 'refused', reason: 'no-bound-operator', topic: topicKey, principal: 'api-token', origin, ...(rule && !rule.ok && rule.reason !== 'no-standing-rule' ? { standingRule: rule.reason, fields: Object.keys(standing!.patch) } : {}) });
         return {
           ok: false,
-          reply: this.deps.remoteTokenOperatorBound
+          reply: rule && !rule.ok && Object.hasOwn(STANDING_RULE_REPLIES, rule.reason)
+            ? STANDING_RULE_REPLIES[rule.reason]!
+            : this.deps.remoteTokenOperatorBound
             ? 'I could not verify this conversation’s operator record on this machine or reach a trusted record on another machine. No settings changed.'
             : 'Send one message in this topic first, then switch. The topic only learns who its operator is from that first message.',
           refusal: { reason: 'no-bound-operator' },
