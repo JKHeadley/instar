@@ -19613,6 +19613,15 @@ export async function startServer(options: StartOptions): Promise<void> {
       quotaPoller.start();
       console.log(pc.green('  Subscription quota poller started'));
     }
+    if (telegram && process.platform === 'darwin') {
+      const { startUnreadableLoginsNotice } = await import('../monitoring/unreadableLoginsNotice.js');
+      startUnreadableLoginsNotice({
+        telegram,
+        machineId: _meshSelfId ?? os.hostname(),
+        machineName: () => coordinator.identity?.name || os.hostname(),
+        hasClaudeAccounts: () => subscriptionPool.list().some((a) => a.framework === 'claude-code' && a.status !== 'disabled'),
+      });
+    }
 
     // Antigravity quota gate + reader, spawn gates, credit verification, key boot, rollback hooks (antigravityWiring.ts).
     await agyWiring.wireAgyQuotaGate({
