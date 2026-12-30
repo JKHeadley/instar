@@ -15,6 +15,7 @@ export interface TailEntry {
   text: string;
   fromUser: boolean;
   timestamp: string;
+  albumId?: string;
   senderName?: string;
   senderUsername?: string;
   telegramUserId?: number;
@@ -32,7 +33,7 @@ export const MAX_TAIL_AGE_MS = 60 * 60_000;
 export function formatTailRow({ text, ...e }: TailEntry): string {
   const head = {
     messageId: e.messageId, fromUser: e.fromUser, timestamp: e.timestamp, provenance: e.provenance,
-    senderName: e.senderName, senderUsername: e.senderUsername, telegramUserId: e.telegramUserId,
+    albumId: e.albumId, senderName: e.senderName, senderUsername: e.senderUsername, telegramUserId: e.telegramUserId,
     via: e.via, rowOrigin: e.rowOrigin, authorship: e.authorship,
   };
   return `${ROW}${JSON.stringify(head)}\n${String(text ?? '').replaceAll(ROW, ' ')}\n`;

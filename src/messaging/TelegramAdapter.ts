@@ -331,6 +331,11 @@ export function answeredMessage(answeredId: unknown, isTopicCreation: boolean, t
   return isTopicCreation || answeredId === Number(threadId) ? {} : { replyToMessageId: answeredId };
 }
 
+/** Keep Telegram's album identifier as text, even when it exceeds integer precision. */
+export function telegramAlbum(value: unknown): { albumId?: string } {
+  return typeof value === 'string' && /^\d{1,32}$/.test(value) ? { albumId: value } : {};
+}
+
 interface TelegramUpdate {
   update_id: number;
   message?: {
@@ -365,6 +370,7 @@ interface TelegramUpdate {
       height: number;
       file_size?: number;
     }>;
+    media_group_id?: string;
     caption?: string;
     document?: {
       file_id: string;
@@ -413,6 +419,7 @@ interface LogEntry {
    * with no `forwarded` field is forwarded-UNKNOWN and does not count (fail-safe).
    */
   forwarded?: boolean;
+  albumId?: string;
   /** The message this one was sent as a reply to. A hint for reading only, never a permission. */
   replyToMessageId?: number;
   /** The answers this message offered as buttons (answerButtons.ts). */
@@ -2336,7 +2343,7 @@ export class TelegramAdapter implements MessagingAdapter {
     /** BIAS-TO-ACTION-SPEC D10: forwarded provenance from the lifeline wire.
      *  Persisted EXPLICITLY (defaults to false) so an approval
      *  reader can prove a lifeline-ingested operator row is non-forwarded. */
-    forwarded?: boolean; replyToMessageId?: number;
+    forwarded?: boolean; replyToMessageId?: number; albumId?: string;
     /** A native-app message: recorded with forwarded UNKNOWN so no durable-evidence
      *  reader (standing authorization, approvals) ever counts it. */
     via?: 'mobile-device';
@@ -2361,6 +2368,7 @@ export class TelegramAdapter implements MessagingAdapter {
       senderName: entry.senderName,
       senderUsername: entry.senderUsername,
       telegramUserId: entry.telegramUserId,
+      ...(!fromApp && telegramAlbum(entry.albumId)),
       forwarded: fromApp ? undefined : entry.forwarded === true, ...(entry.replyToMessageId !== undefined ? { replyToMessageId: entry.replyToMessageId } : {}),
       ...(fromApp ? { via: 'mobile-device' as const, deviceId: entry.deviceId, eventId: entry.eventId } : {}),
       ...(fromApp && entry.senderRole ? { senderRole: entry.senderRole } : {}),
@@ -6055,6 +6063,7 @@ export class TelegramAdapter implements MessagingAdapter {
         senderUsername: entry.senderUsername,
         platformUserId: entry.telegramUserId,
         platform: 'telegram',
+        ...telegramAlbum(entry.albumId),
         forwarded: entry.forwarded, ...(entry.replyToMessageId !== undefined ? { replyToMessageId: entry.replyToMessageId } : {}),
         ...(entry.via ? { via: entry.via, deviceId: entry.deviceId, eventId: entry.eventId } : {}),
         provenance: entry.provenance,
@@ -8455,6 +8464,7 @@ export class TelegramAdapter implements MessagingAdapter {
         messageId: msg.message_id,
         topicId,
         text: historyTextFor(caption, media),
+        ...telegramAlbum(msg.media_group_id),
         fromUser: true,
         timestamp: new Date(msg.date * 1000).toISOString(),
         sessionName: this.topicToSession.get(topicId) ?? null,
@@ -8535,6 +8545,7 @@ export class TelegramAdapter implements MessagingAdapter {
         messageId: msg.message_id,
         topicId,
         text: historyTextFor(caption, media),
+        ...telegramAlbum(msg.media_group_id),
         fromUser: true,
         timestamp: new Date(msg.date * 1000).toISOString(),
         sessionName: this.topicToSession.get(topicId) ?? null,
