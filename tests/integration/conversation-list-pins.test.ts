@@ -542,14 +542,157 @@ describe('a silent machine does not hold up the first page', () => {
     expect(seen).toEqual([905, 904, 903, 902, 901, TOPIC]);
   }, 15_000);
 
-  it('a long first page still waits for every machine and shows no older rows', async () => {
+  /** Every page of one read, as an app scrolls through it; `between` runs after the first page. */
+  async function scroll(e: ReturnType<typeof setup>, who: ReturnType<typeof phone>, limit: number, between?: () => unknown) {
+    const seen: Array<string | number> = []; const pages: Array<{ listCoverageComplete: boolean; pool: { failed: Array<{ machineId: string }> } }> = [];
+    let cursor: string | null = null;
+    do {
+      const r: { listCoverageComplete: boolean; pool: { failed: Array<{ machineId: string }> }; conversations: Array<{ id: string | number }>; nextCursor: string | null } = (await signed(e, who, 'GET', `/mobile/conversations?scope=pool&limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)).body;
+      if (pages.length === 0) await between?.();
+      seen.push(...ids(r)); pages.push(r); cursor = r.nextCursor;
+    } while (cursor && pages.length < 20);
+    return { seen, pages };
+  }
+  const five = () => [1, 2, 3, 4, 5].map((n) => topic(900 + n, n));
+
+  it('a later page keeps the last known rows of a machine that gives no answer, and stays incomplete', async () => {
+    const other = await otherMachine(five());
+    const e = setup({ peerUrl: other.url }); const owner = phone(e);
+    const whole = (await scroll(e, owner, 2)).seen;
+    expect(whole).toEqual([905, 904, 903, 902, 901, TOPIC]);
+    // Silent in the middle of a read, and silent through a whole read: no row is missing and none comes twice.
+    const middle = await scroll(e, owner, 2, () => { other.mode = 'drop'; });
+    expect(middle.seen).toEqual(whole);
+    for (const p of middle.pages.slice(1)) {
+      expect(p.listCoverageComplete).toBe(false);
+      expect(p.pool.failed.map((f) => f.machineId)).toEqual(['m2']);
+    }
+    expect((await scroll(e, owner, 2)).seen).toEqual(whole);
+  }, 15_000);
+
+  it('a long read asks every machine, and shows the last known rows of a silent one as older', async () => {
     const other = await otherMachine([topic(900, 5)]);
     const e = setup({ peerUrl: other.url });
     const owner = phone(e);
-    expect(ids((await signed(e, owner, 'GET', LIST.replace('50', '100'))).body)).toContain(900);
+    const long = `${LIST.replace('50', '500')}&waiting=1`;
+    expect(ids((await signed(e, owner, 'GET', long)).body)).toContain(900);
     other.mode = 'drop';
-    const r = (await signed(e, owner, 'GET', `${LIST.replace('50', '100')}&waiting=1`)).body;
+    const r = (await signed(e, owner, 'GET', long)).body;
+    expect(ids(r)).toContain(900);
+    expect(r.listCoverageComplete).toBe(false);
+    expect(r.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.stringMatching(/^\d{4}-/) }] });
+    // A refusal is an answer: the rows go, and a later silence does not bring them back.
+    other.mode = 403;
+    expect(ids((await signed(e, owner, 'GET', long)).body)).not.toContain(900);
+    other.mode = 'drop';
+    expect(ids((await signed(e, owner, 'GET', long)).body)).not.toContain(900);
+  });
+
+  it('a chat that moved up, or is gone, since an older page stands in one place at most', async () => {
+    const other = await otherMachine(five());
+    const e = setup({ peerUrl: other.url }); const owner = phone(e);
+    await scroll(e, owner, 2);
+    other.rows = [topic(901, 9), ...five().filter((r) => r.id !== 901 && r.id !== 902)];
+    await signed(e, owner, 'GET', LIST.replace('50', '500')); // the newest rows, while the short first page is remembered from before
+    other.mode = 'drop';
+    expect((await scroll(e, owner, 2)).seen).toEqual([901, 905, 904, 903, TOPIC]);
+  }, 15_000);
+
+  it('a chat this machine also holds, with an older date, comes once when the other machine falls silent while scrolling', async () => {
+    for (const afterwards of ['ok', 'drop'] as const) {
+      const other = await otherMachine([topic(905, 9), topic(904, 8), topic(903, 7), topic(TOPIC, 6), topic(902, 2)]);
+      const e = setup({ peerUrl: other.url }); const owner = phone(e);
+      // Read once in full: rows that the other machine never gave cannot be known.
+      const whole = [905, 904, 903, TOPIC, 902];
+      expect((await scroll(e, owner, 2)).seen).toEqual(whole);
+      expect((await scroll(e, owner, 2, () => { other.mode = 'drop'; })).seen).toEqual(whole);
+      // Its message comes while a list is read that began without it. That list has the chat at the older date, also
+      // when another list of the same person, which has it at the top, ended at the same chat meanwhile.
+      const late = await scroll(e, owner, 2, async () => {
+        other.mode = 'ok'; other.rows = [topic(TOPIC, 10), ...other.rows.filter((r) => r.id !== TOPIC)];
+        await signed(e, owner, 'GET', LIST.replace('50', '500'));
+        expect(ids((await signed(e, owner, 'GET', LIST.replace('50', '3'))).body)).toEqual([TOPIC, 905, 904]);
+        other.mode = afterwards;
+      });
+      expect(late.seen).toEqual([905, 904, 903, 902, TOPIC]);
+      expect((await scroll(e, owner, 2)).seen).toEqual([TOPIC, 905, 904, 903, 902]);
+    }
+  }, 15_000);
+
+  it('a chat that was hidden from the reader on one page is still listed on a later one', async () => {
+    const key = crypto.randomUUID();
+    const chat = (n: number): Row => ({ ...topic(0, n), id: key, platform: 'app' });
+    const other = await otherMachine([chat(9), topic(905, 8), topic(904, 7), topic(903, 6)]);
+    const e = setup({ peerUrl: other.url }); const owner = phone(e);
+    const hidden = vi.spyOn(e.svc.store, 'isHiddenConversation').mockImplementation((id) => id === key);
+    const { seen } = await scroll(e, owner, 2, () => { hidden.mockRestore(); other.rows = [...other.rows.slice(1), chat(5)]; });
+    expect(seen).toEqual([905, 904, 903, key, TOPIC]);
+  });
+
+  it('a refusal on one kind of read voids what the other kind remembers, both ways', async () => {
+    const other = await otherMachine([topic(900, 5)]);
+    const e = setup({ peerUrl: other.url }); const owner = phone(e);
+    const long = LIST.replace('50', '500');
+    const has = async (url: string) => ids((await signed(e, owner, 'GET', url)).body).includes(900);
+    for (const [refusedOn, thenOn] of [[long, LIST], [LIST, long]] as const) {
+      other.mode = 'ok';
+      // After two silences the short read rests for two seconds before it asks the machine again.
+      await vi.waitFor(async () => expect(await has(LIST)).toBe(true), { timeout: 10_000 });
+      expect(await has(long)).toBe(true);
+      other.mode = 'drop';
+      expect([await has(LIST), await has(long)]).toEqual([true, true]); // both stand in before the refusal
+      other.mode = 403;
+      // A machine that was silent just now is asked behind the answer, so the refusal may count one read later.
+      await vi.waitFor(async () => expect(await has(refusedOn)).toBe(false), { timeout: 10_000 });
+      other.mode = 'drop';
+      expect([await has(thenOn), await has(refusedOn)]).toEqual([false, false]);
+    }
+  }, 15_000);
+
+  it('a first page of another length keeps the newest chats of a silent machine', async () => {
+    const other = await otherMachine(five());
+    const e = setup({ peerUrl: other.url }); const owner = phone(e);
+    await signed(e, owner, 'GET', LIST.replace('50', '500'));
+    other.mode = 'drop';
+    const first = (await signed(e, owner, 'GET', `${LIST.replace('50', '2')}&waiting=1`)).body;
+    expect(ids(first)).toEqual([905, 904]);
+    expect(first.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: expect.stringMatching(/^\d{4}-/) }] });
+    expect((await scroll(e, owner, 2)).seen).toEqual([905, 904, 903, 902, 901, TOPIC]);
+  }, 15_000);
+
+  it.each([[true, 500], [true, 2], [false, 500], [false, 2]])('two people never share the known rows of a page (unread counts on: %s, %s rows)', async (unread, limit) => {
+    const other = await otherMachine(five());
+    const e = setup({ peerUrl: other.url, unread });
+    const owner = phone(e); const msp = phone(e, { userId: 'justin', role: 'msp' });
+    const peerRows = (body: { conversations: Array<{ id: string | number }> }) => ids(body).filter((id) => id !== TOPIC);
+    const of = async (p: ReturnType<typeof phone>, n = limit) => peerRows((await signed(e, p, 'GET', LIST.replace('50', String(n)))).body);
+    const token = async (reader = '', n = limit) => peerRows((await bearer(e, 'get', `${LIST.replace('50', String(n))}${reader}`)).body);
+    const own = await of(owner);
+    expect(own).toEqual([905, 904, 903, 902, 901].slice(0, limit));
+    other.mode = 'drop';
+    // Nothing was ever read for the second person, for a service that names nobody, or for somebody unknown.
+    expect(await of(msp)).toEqual([]);
+    expect(await token()).toEqual([]);
+    expect(await token('&reader=msp:m1:nobody')).toEqual([]);
+    expect(await of(owner)).toEqual(own);
+    // Each has rows of their own after a read of their own; somebody who cannot be told never has.
+    other.mode = 'ok';
+    const live = [await of(msp, 500), await token('', 500)];
+    await token('&reader=msp:m1:nobody', 500);
+    other.mode = 'drop';
+    expect([await of(msp), await token()]).toEqual(live.map((r) => r.slice(0, limit)));
+    expect(await token('&reader=msp:m1:nobody')).toEqual([]);
+  }, 15_000);
+
+  it('a chat that is gone in a longer read does not come back on the first page', async () => {
+    const other = await otherMachine([topic(900, 5)]);
+    const e = setup({ peerUrl: other.url }); const owner = phone(e);
+    expect(ids((await signed(e, owner, 'GET', LIST)).body)).toContain(900);
+    other.rows = [];
+    await signed(e, owner, 'GET', LIST.replace('50', '500'));
+    other.mode = 'drop';
+    const r = (await signed(e, owner, 'GET', LIST)).body;
     expect(ids(r)).not.toContain(900);
-    expect(r.pool).toEqual({ failed: [{ machineId: 'm2', reason: 'unreachable' }], waiting: [{ machineId: 'm2', state: 'failed', rowsAt: null }] });
+    expect(r.pool.failed).toEqual([{ machineId: 'm2', reason: 'unreachable' }]);
   });
 });

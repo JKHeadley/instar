@@ -1,5 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { CONVERSATION_PEER_DEADLINE_MS } from './conversationPeerDeadline.js';
+import { ConversationKnownRows } from './conversationKnownRows.js';
+import { ConversationListShown } from './conversationListShown.js';
 import { ConversationPeerPages, READ_AGAIN_MS, type PeerAnswer, type PeerPart, type WaitingMachine } from './conversationPeerPages.js';
 import {DegradationReporter} from '../monitoring/DegradationReporter.js';
 /**
@@ -323,59 +325,73 @@ function peersFor(ctx: PoolReadCtx, pathFor: string): { known: PoolPeer[]; asked
   return { known, asked, refused };
 }
 
-interface PeerReads<T> { results: T[]; failed: Array<{ machineId: string; reason: string }>; answered: Set<string>; allAnswered: boolean }
+/** `silent`: no answer from the machine itself. `barred`: this machine may not send it its token. */
+interface PeerReads<T> { results: T[]; failed: Array<{ machineId: string; reason: string }>; answered: Set<string>; allAnswered: boolean; known: string[]; silent: string[]; barred: string[] }
+
+/** Called for every answer when it comes in, also one that comes after the read was served. */
+type Settled = (machineId: string, answer: PeerAnswer<unknown>) => void;
 
 /** GET every peer's own read and wait for all of them, each up to the normal limit. */
 async function fetchPeers<T>(
-  ctx: PoolReadCtx, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T,
+  ctx: PoolReadCtx, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T, settled?: Settled,
 ): Promise<PeerReads<T>> {
   const { known, asked, refused } = peersFor(ctx, pathFor);
   const results: T[] = [];
   const failed = refused.map((p) => ({ machineId: p.machineId, reason: 'peer-url-refused' }));
   const answered = new Set<string>();
+  const silent: string[] = [];
   await Promise.all(asked.map(async (p) => {
     const a = await askPeer(ctx, p, pathFor, maxBytes, CONVERSATION_PEER_DEADLINE_MS, take);
+    settled?.(p.machineId, a);
     if (a.kind === 'failed') failed.push({ machineId: p.machineId, reason: a.reason });
     else if (a.kind !== 'absent') answered.add(p.machineId);
     if (a.kind === 'page') results.push(a.value);
+    else if (a.kind === 'failed' && a.silent) silent.push(p.machineId);
   }));
-  return { results, failed, answered, allAnswered: known.every((p) => answered.has(p.machineId)) };
+  return { results, failed, answered, allAnswered: known.every((p) => answered.has(p.machineId)), known: known.map((p) => p.machineId), silent, barred: refused.map((p) => p.machineId) };
 }
 
-/** The first page of every peer without standing still for a silent one: its last page stands in, see ConversationPeerPages. */
+/** The first page of every peer without standing still for a silent one, see ConversationPeerPages. `key` names the
+ *  question and who asks it: two readers never share an answer or a request, also when the path is the same. */
 async function firstPeerPages<T>(
-  ctx: PoolReadCtx, pages: ConversationPeerPages<T>, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T,
-): Promise<PeerReads<T> & { remembered: T[]; waiting: WaitingMachine[] }> {
+  ctx: PoolReadCtx, pages: ConversationPeerPages<T>, key: string, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T, settled: Settled,
+): Promise<PeerReads<T> & { waiting: WaitingMachine[] }> {
   const { known, asked, refused } = peersFor(ctx, pathFor);
   pages.retain(known.map((p) => p.machineId));
   for (const p of refused) pages.forget(p.machineId);
   const parts: PeerPart<T>[] = [
     ...refused.map((p) => ({ machineId: p.machineId, state: 'failed' as const, reason: 'peer-url-refused', page: null })),
-    ...await Promise.all(asked.map((p) => pages.read(p.machineId, pathFor, (limitMs) => askPeer(ctx, p, pathFor, maxBytes, limitMs, take)))),
+    ...await Promise.all(asked.map((p) => pages.read(p.machineId, key, async (limitMs) => {
+      const a = await askPeer(ctx, p, pathFor, maxBytes, limitMs, take);
+      settled(p.machineId, a);
+      return a;
+    }))),
   ];
   const results: T[] = [];
-  const remembered: T[] = [];
   const failed: Array<{ machineId: string; reason: string }> = [];
   const waiting: WaitingMachine[] = [];
   const answered = new Set<string>();
+  const silent: string[] = [];
   for (const part of parts) {
     if ('fresh' in part) {
       if (part.fresh.kind === 'page') results.push(part.fresh.value);
       if (part.fresh.kind !== 'absent') answered.add(part.machineId);
       continue;
     }
-    if (part.page) remembered.push(part.page.value);
-    // An app that takes an empty `failed` as complete must not drop a machine's rows: a late machine is missing only while its rows are.
-    if (part.state === 'failed' || !part.page) failed.push({ machineId: part.machineId, reason: part.reason });
-    waiting.push({ machineId: part.machineId, state: part.state, rowsAt: part.page ? new Date(part.page.at).toISOString() : null });
+    if (part.reason !== 'peer-url-refused') silent.push(part.machineId);
+    if (part.state === 'failed') failed.push({ machineId: part.machineId, reason: part.reason });
+    waiting.push({ machineId: part.machineId, state: part.state, rowsAt: null });
   }
-  return { results, remembered, failed, waiting, answered, allAnswered: known.every((p) => answered.has(p.machineId)) };
+  return { results, failed, waiting, answered, allAnswered: known.every((p) => answered.has(p.machineId)), known: known.map((p) => p.machineId), silent, barred: refused.map((p) => p.machineId) };
 }
 
 /** The fields for an app that asked with `waiting=1`: every machine that is not fresh; none = absent. */
-function waitingOut(peers: PeerReads<unknown>, first: WaitingMachine[] | undefined): { waiting?: WaitingMachine[]; readAgainMs?: number } {
-  // A read that waited for every machine holds no older rows and asks nobody in the background.
-  const waiting = first ?? peers.failed.map((f) => ({ machineId: f.machineId, state: f.reason === 'deadline' ? 'answering' as const : 'failed' as const, rowsAt: null }));
+function waitingOut(peers: PeerReads<unknown>, first: WaitingMachine[] | undefined, rowsAt: ReadonlyMap<string, number> = new Map()): { waiting?: WaitingMachine[]; readAgainMs?: number } {
+  // A read that waited for every machine asks nobody in the background; `rowsAt` says whose older rows stand in.
+  const waiting = (first ?? peers.failed.map((f) => ({ machineId: f.machineId, state: f.reason === 'deadline' ? 'answering' as const : 'failed' as const, rowsAt: null }))).map((w) => {
+    const at = rowsAt.get(w.machineId);
+    return { ...w, rowsAt: at === undefined ? null : new Date(at).toISOString() };
+  });
   if (waiting.length === 0) return {};
   return { waiting, ...(first?.some((w) => w.state === 'answering') ? { readAgainMs: READ_AGAIN_MS } : {}) };
 }
@@ -608,6 +624,9 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   const svc = deps.service;
   const peerListPages = new ConversationPeerPages<PeerListPage>();
   const topicDates = new KnownTopicDates();
+  const listShown = new ConversationListShown();
+  /** The rows of the same machines, for every place in the list and every length of read (see there). */
+  const peerKnownRows = new ConversationKnownRows<ConversationListRow>(conversationSortKey, listCursorFor, (r, c) => isAfterListCursor(r, parseListCursor(c)));
   /** What a reader reported as read here for topics another machine holds: its remembered count may be older. */
   const reportedRead = new Map<string, MessagePosition>();
   const creationProjection = deps.creationHierarchyProjection ?? (svc ? new AppCreationHierarchyProjection(svc.store, () => deps.creationHierarchySource?.()) : null);
@@ -827,6 +846,13 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     }
     return null;
   };
+  /** Whose remembered rows a list read may use, whether or not unread or pins are on: one person's, or those of a
+   *  service that names nobody. A person who cannot be told gets none. */
+  const knownReaderOf = (req: Request): string | null => {
+    if (principalOf(req).kind === 'token' && req.query.reader === undefined) return 'service';
+    const reader = pinReaderOf(req);
+    return reader?.person ? `person:${reader.key}` : null;
+  };
   /** May this reader see the conversation? The phone's own check, or the named person's (fail closed). */
   const pinReaderMay = (req: Request, reader: { person: ResolvedPerson | null; viaDevice: boolean }, accessRef: string): boolean => {
     if (reader.viaDevice) return deviceMayUse(deps.pairing, req, accessRef);
@@ -868,19 +894,23 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (!readGate(req, res)) return;
     if (req.query.scope !== undefined && req.query.scope !== 'pool') { res.status(400).json({ error: 'invalid-scope' }); return; }
     const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
-    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
+    // Only a list over all machines remembers what it has shown; every machine is asked with the plain cursor.
+    const listReader = knownReaderOf(req) ?? '';
+    const { cursor, shown, before: pageBefore } = listShown.open(listReader, typeof req.query.cursor === 'string' ? req.query.cursor : null);
     const ownerRead = ownerMetadata(req) && (principalOf(req).kind !== 'token'
       || req.query.reader === undefined || req.query.reader === 'owner');
     const history = req.query.scope === 'pool' && ownerRead ? deps.telegramHumanHistory : undefined;
     const inventory = new Set<number>();
     const mapped = history || (!cursor && ownerRead && deps.attentionTopics) ? inventory : undefined;
-    // In a pool read this machine lists a chat at the newest date any machine gave for it.
+    // In a pool read this machine lists a chat at the newest date any machine gave for it. Where that date lies before
+    // this page and the list has not shown the chat, the date came too late for it, and the chat stands at its own.
     const readAt = Date.now();
     const poolRead = req.query.scope === 'pool' && !!deps.pool && devicePersonOf(req)?.role !== 'team';
     const ownDates = new Map<number, string | null>();
     const local = localListPage(limit, cursor, inventory, poolRead ? (id, own) => {
       ownDates.set(id, own);
-      return topicDates.at(id, own, cursor !== null, readAt);
+      const row = { id, platform: 'telegram' as const, title: null, lastActivity: topicDates.newest(id, own), lastPreview: null };
+      return isAfterListCursor(row, parseListCursor(cursor)) || shown.has(conversationSortKey(row)) ? row.lastActivity : own;
     } : undefined);
     // Use only mapped, readable ids from this machine. Evidence is for local audit only.
     const attentionOut = () => {
@@ -1163,13 +1193,15 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const readThrough = (id: number): boolean => cosView?.noPersonFound?.has(`telegram:${id}`) === true;
     const mayRemember = (id: number): boolean => (mapped?.has(id) || readThrough(id))
       && deviceMayUse(deps.pairing, req, `telegram:${id}`);
+    const knownReader = knownReaderOf(req);
+    const ticket = peerKnownRows.ticket();
     const take = (body: Record<string, unknown>, machineId: string): PeerListPage => {
       const raw = Array.isArray(body.conversations) ? body.conversations : null;
       const sanitized = (raw ?? []).slice(0, limit).map((r) => sanitizePeerConversation(r, machineId));
       const rows = sanitized.filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor)));
       const more = typeof body.nextCursor === 'string' && body.nextCursor.length > 0;
       const projected = body.ownerProjectionVersion === 1;
-      for (const r of rows) if (r.platform === 'telegram' && (inventory.has(Number(r.id)) || readThrough(Number(r.id)))) topicDates.learn(Number(r.id), r.lastActivity, machineId, Date.now());
+      for (const r of rows) if (r.platform === 'telegram' && (inventory.has(Number(r.id)) || readThrough(Number(r.id)))) topicDates.learn(Number(r.id), r.lastActivity);
       const written = history ? readTopicHistory(body.telegramHistory) : null;
       for (const id of written?.humans ?? []) if (mayRemember(id)) observations.push({ id, machine: machineId });
       // Keep this separate from sanitized rows, which may also be used for pins.
@@ -1187,18 +1219,42 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         seen.add(key);
       });
       if (poolReadFinished && observations.length) history?.remember(observations.splice(0));
+      if (raw && knownReader !== null) peerKnownRows.learn(machineId, knownReader, cursor, { rows, more: more || raw.length > limit }, ticket);
       return { rows, more, agentRows, history: written, olderVersion: body.telegramHistory === undefined, complete: projected && body.listCoverageComplete === true && raw !== null
         && raw.length === rows.length && (body.nextCursor === null || more),
       beyond: projected && body.unreadBeyondPage === true, projectionIncomplete: !projected && body.unreadBeyondPage === true };
     };
-    // Only the first page does without a silent machine; a later page or a long one must be whole and waits for every machine.
-    const first = deps.pool && cursor === null && limit <= 50 ? await firstPeerPages(deps.pool, peerListPages, q, MAX_POOL_LIST_BYTES, take) : null;
+    // It answered, and not with rows: whatever is remembered of it is void, for every place and length of read.
+    const settled: Settled = (machineId, a) => {
+      if (a.kind === 'page' || (a.kind === 'failed' && a.silent)) return;
+      peerKnownRows.forget(machineId);
+      peerListPages.drop(machineId);
+    };
+    // Only the first page does without a silent machine; a later page or a long one waits for every machine.
+    const first = deps.pool && cursor === null && limit <= 50 && knownReader !== null ? await firstPeerPages(deps.pool, peerListPages, `${knownReader}\n${q}`, q, MAX_POOL_LIST_BYTES, take, settled) : null;
     const peers: PeerReads<PeerListPage> = first ?? (deps.pool
-      ? await fetchPeers(deps.pool, q, MAX_POOL_LIST_BYTES, take)
-      : { results: [], failed: [], answered: new Set<string>(), allAnswered: true });
-    for (const p of [...peers.failed, ...(first?.waiting ?? [])]) topicDates.missing(p.machineId, Date.now());
+      ? await fetchPeers(deps.pool, q, MAX_POOL_LIST_BYTES, take, settled)
+      : { results: [], failed: [], answered: new Set<string>(), allAnswered: true, known: [], silent: [], barred: [] });
     poolReadFinished = true;
     if (observations.length) history?.remember(observations.splice(0));
+    peerKnownRows.retain(peers.known);
+    peerListPages.retain(peers.known);
+    for (const id of peers.barred) { peerKnownRows.forget(id); peerListPages.forget(id); }
+    // A machine that gave no answer is shown from its last known rows. The read stays incomplete.
+    const standIns: PeerListPage[] = [];
+    const rowsAt = new Map<string, number>();
+    if (peers.silent.length > 0) {
+      for (const id of peers.silent) {
+        const known = knownReader === null ? null : peerKnownRows.after(id, knownReader, cursor, shown);
+        if (known) {
+          rowsAt.set(id, known.at);
+          standIns.push({ rows: known.rows, more: known.more, agentRows: new Map(), history: null, olderVersion: false, complete: false, beyond: false, projectionIncomplete: false });
+        } else if (!peers.failed.some((f) => f.machineId === id)) {
+          // An app that takes an empty `failed` as complete must not drop a machine's rows: a late machine is missing only while its rows are.
+          peers.failed.push({ machineId: id, reason: 'deadline' });
+        }
+      }
+    }
     const peerBeyond = peers.results.some((p) => p.beyond);
     const unreadProjectionIncomplete = peers.results.some((p) => p.projectionIncomplete);
     /** A remembered row's count is as old as its page: what the reader has read since then is taken off. */
@@ -1214,7 +1270,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       return (atMsOf(r.lastActivity) ?? 0) <= mark.atMs ? { ...rest, hasUnread: false, unreadCount: 0, readUpTo: mark } : { ...rest, readUpTo: mark };
     };
     // This machine's own copy of an app conversation is newer than a remembered one.
-    const remembered = (first?.remembered ?? []).map((p) => ({
+    const remembered = standIns.map((p) => ({
       ...p, rows: p.rows.filter((r) => r.platform !== 'app' || !svc!.store.getConversation(String(r.id))).map(readSince),
     }));
     // A peer's Slack rows are never listed: a Slack conversation id is local to the machine that
@@ -1227,13 +1283,8 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     }));
     const localRows = withFields(local.rows.map((r) => ({ ...r, machine: self })), false);
     const merged = mergeConversationPages([{ rows: localRows, more: local.more }, ...peerPages], limit);
-    // The same chat at an older or missing date is a second copy: this machine lists it at its newest one. Taken out
-    // after the merge, so the cursor still advances over it.
-    const m = { ...merged, rows: merged.rows.filter((r) => {
-      if (r.platform !== 'telegram' || !ownDates.has(Number(r.id))) return true;
-      const listed = topicDates.at(Number(r.id), ownDates.get(Number(r.id)) ?? null, cursor !== null, Date.now());
-      return (atMsOf(r.lastActivity) ?? 0) >= (atMsOf(listed) ?? 0) || (cursor !== null && Math.abs(Date.now() - (atMsOf(listed) ?? 0)) < KnownTopicDates.SETTLED_MS);
-    }) };
+    // What this list has shown already is a second copy. Taken out after the merge, so the cursor still advances over it.
+    const m = { ...merged, rows: merged.rows.filter((r) => !shown.has(conversationSortKey(r))) };
     // A peer's app row is checked against THIS machine's copy of the conversation: one not
     // replicated here yet is not shown to an MSP phone (fail closed).
     const rows = withFields(visible(m.rows), true);
@@ -1248,7 +1299,9 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const registeredComputersCovered = deps.pool?.listPoolMachines?.().every((p) => p.machineId === self || peers.answered.has(p.machineId)) ?? true;
     const listCoverageComplete = !local.partial && peers.allAnswered && registeredComputersCovered && peers.results.every((p) => p.complete);
     const treeRows = withQuiet(await withWork(withTree(rows), listCoverageComplete && peers.answered.size === peers.results.length, peers.results), peers, localRows, peerPages);
-    res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...(foldsQuietChats ? { foldsQuietChats: true } : {}), ...ownerNote, ...attentionOut(), pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    // Only what the reader gets counts as shown, not a row that is still hidden from them.
+    const nextCursor = listShown.close(listReader, pageBefore, new Set(treeRows.map(conversationSortKey)), m.nextCursor);
+    res.json({ ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor, listCoverageComplete, ...(foldsQuietChats ? { foldsQuietChats: true } : {}), ...ownerNote, ...attentionOut(), pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting, rowsAt) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });
