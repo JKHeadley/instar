@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-test-prices-do-not-run-out",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T00:28:04.340Z",
+  "artifactPath": "upgrades/side-effects/group-test-prices-do-not-run-out.md",
+  "artifactSha256": "0465280544254eec7cb6ae0bc37ed934e75467cb9df366198a78988f60f1baff",
+  "coveredFiles": [
+    "tests/e2e/gemini-payg-go-live-alive.test.ts",
+    "tests/integration/geminiPaygGoLiveHarness.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A few lines in two test files, no product code; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/test-prices-do-not-run-out.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-prices-do-not-run-out.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ec479383b8b1a22697299507c9e8e9e557f41fc4ddbee132658383481c8e4fd8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T00:28:04.751Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}

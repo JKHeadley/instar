@@ -85,7 +85,7 @@ describe('Gemini pay-per-use go-live — the whole operator path, across a resta
   beforeAll(async () => {
     projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-golive-proj-'));
     stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-golive-state-'));
-    seedManifest(projectDir, true);
+    seedManifest(projectDir, true, clock);
     google = await startFakeGoogle();
   });
   afterAll(async () => {
