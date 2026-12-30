@@ -2007,6 +2007,93 @@ describe('card source message navigation', () => {
     } finally { create.mockRestore(); }
   });
 
+  it('opens a selected grid preview at full size and zooms by touch, wheel and keyboard without fetching again', async () => {
+    const makeUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:http://localhost/grid');
+    try {
+      let failOnce = true;
+      const attachments = ['a', 'b', 'c'].map(n => ({
+        sha256: n.repeat(64), filename: n + '.png', size: 9000, mediaType: 'image/png', kind: 'photo',
+      }));
+      const { doc } = await sourcePage(() => ({ status: 200, body: { conversationKey: UUID, nextBefore: null,
+        messages: [{ ...message('source-event'), attachments }] } }), 'source-event', c => {
+        if (!c.url.startsWith('/mobile/media/')) return undefined;
+        const small = c.url.includes('preview=1');
+        if (!small && failOnce && c.url.includes(attachments[0]!.sha256)) {
+          failOnce = false;
+          return { status: 503, body: {} };
+        }
+        return { status: 200, body: new Uint8Array([1]), headers: small ? { 'X-Instar-Media-Variant': 'preview' } : {} };
+      });
+      const requests = () => calls.filter(c => c.url.startsWith('/mobile/media/'));
+      await vi.waitFor(() => expect(doc.querySelectorAll('.chat-files img')).toHaveLength(3), { timeout: 10_000 });
+      expect(doc.querySelectorAll('.chat-picture-grid .chat-img-open')).toHaveLength(3);
+      expect(requests().every(c => c.url.includes('preview=1'))).toBe(true);
+      const preview = doc.querySelector<HTMLButtonElement>('[aria-label="Open b.png"]')!;
+      preview.focus();
+      preview.click();
+      await vi.waitFor(() => expect(doc.querySelector('.sheet img')?.getAttribute('alt')).toBe('b.png'));
+      const stage = doc.querySelector<HTMLElement>('.chat-picture-stage')!;
+      const picture = doc.querySelector<HTMLElement>('.chat-picture')!;
+      const win = doc.defaultView!;
+      stage.dispatchEvent(new win.KeyboardEvent('keydown', { key: '+', bubbles: true }));
+      expect(picture.style.width).toBe('150%');
+      stage.dispatchEvent(new win.WheelEvent('wheel', { deltaY: -1 }));
+      const zoom = () => doc.querySelector('.sheet output')?.textContent;
+      expect(zoom()).toBe('180%');
+      expect(stage.dispatchEvent(new win.WheelEvent('wheel', { ctrlKey: true, deltaY: -2, cancelable: true }))).toBe(false);
+      expect(zoom()).toBe('184%');
+      doc.querySelector<HTMLButtonElement>('[aria-label="Fit picture"]')!.click();
+      expect(picture.style.width).toBe('100%');
+      // jsdom supplies neither pointer capture nor a physical touch screen.
+      stage.setPointerCapture = vi.fn();
+      const point = (type: string, pointerId: number, clientX: number) =>
+        stage.dispatchEvent(Object.assign(new win.MouseEvent(type, { clientX }), { pointerId }));
+      point('pointerdown', 1, 20);
+      point('pointerdown', 2, 60);
+      point('pointermove', 2, 100);
+      expect(picture.style.width).toBe('200%');
+      stage.dispatchEvent(new win.KeyboardEvent('keydown', { key: '0', bubbles: true }));
+      expect(picture.style.width).toBe('100%');
+      expect(requests()).toHaveLength(4);
+      expect(requests()[3]!.url).toContain('/mobile/media/' + attachments[1]!.sha256 + '?');
+      expect(requests()[3]!.url).not.toContain('preview=1');
+
+      const key = (key: string) => doc.activeElement!.dispatchEvent(new win.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      const more = doc.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!;
+      more.focus();
+      for (let i = 0; i < 4; i++) more.click();
+      expect(zoom()).toBe('500%');
+      expect(doc.activeElement).toBe(stage);
+      key('-');
+      expect(zoom()).toBe('333%');
+      key('Escape');
+      expect(doc.activeElement).toBe(preview);
+      expect(requests()).toHaveLength(4);
+
+      const other = doc.querySelector<HTMLButtonElement>('[aria-label="Open a.png"]')!;
+      other.focus();
+      other.click();
+      key('+');
+      expect(zoom()).toBe('100%');
+      const retry = doc.querySelector<HTMLButtonElement>('.chat-picture .chat-file-load')!;
+      await vi.waitFor(() => expect(retry.textContent).toContain('Retry'));
+      expect(retry.parentElement!.style.width).toBe('100%');
+      retry.click();
+      await vi.waitFor(() => expect(doc.querySelector('.sheet img')?.getAttribute('alt')).toBe('a.png'));
+      doc.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click();
+      expect(zoom()).toBe('150%');
+      const less = doc.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')!;
+      less.focus();
+      less.click();
+      expect(zoom()).toBe('100%');
+      expect(doc.activeElement).toBe(doc.querySelector('.chat-picture-stage'));
+      key('+');
+      expect(zoom()).toBe('150%');
+      key('Escape');
+      expect(doc.activeElement).toBe(other);
+    } finally { makeUrl.mockRestore(); }
+  });
+
   it('a tapped picture is loaded before the small ones that still wait', async () => {
     const names = ['a', 'b', 'c', 'd', 'e', 'f'];
     const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:http://localhost:4040/x');

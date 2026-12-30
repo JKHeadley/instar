@@ -14,6 +14,7 @@ import { machineNames } from './home-model.js';
 
 import { exactId, reactionState, forwardDestinations, replyPreview } from './chat-message-actions.js';
 import { el, setKids, sheet, closeSheet, askPin, cardProofHeaders, forgetOperatorSession, operatorSession } from './ui.js';
+import { pictureSheet } from './chat-pictures.js';
 import { frontCouldNotReach } from './net-state.js';
 import { savedChats, savedPage, savedThread, savedWords, savedPosition, restorePosition } from './saved-chats.js';
 import { sendPageAct } from './owner-send.js';
@@ -2048,7 +2049,9 @@ class ChatsPage {
       preview ? el('blockquote', { class: 'chat-reply-preview', text: [preview.senderName, preview.preview].filter(Boolean).join(' · ') })
         : b.reply ? el('p', { class: 'chat-muted', text: 'Original message unavailable' }) : null,
       b.text ? messageTextNode(b.text) : null,
-      b.attachments.length ? el('div', { class: 'chat-files' }, b.attachments.map((a) => this.attachmentNode(v, a))) : null,
+      b.attachments.length ? el('div', {
+        class: b.attachments.filter(a => a.display === 'image').length > 1 ? 'chat-files chat-picture-grid' : 'chat-files',
+      }, b.attachments.map((a) => this.attachmentNode(v, a))) : null,
       b.originLine ? el('div', { class: 'chat-origin-line', text: b.originLine }) : null,
       el('div', { class: 'chat-meta' }, meta));
   }
@@ -3247,7 +3250,7 @@ class ChatsPage {
     const load = () => this.queueMedia(v, a, box, btn, true);
     btn.addEventListener('click', load);
     box.append(btn);
-    sheet({ title: a.filename }, box);
+    pictureSheet(a.filename, box);
     load();
   }
   showMedia(a, box, btn, url, { autoSave = true, open = null } = {}) {

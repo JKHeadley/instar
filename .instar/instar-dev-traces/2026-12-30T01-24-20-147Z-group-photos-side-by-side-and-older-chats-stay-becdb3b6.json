@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-photos-side-by-side-and-older-chats-stay",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T01:24:20.147Z",
+  "artifactPath": "upgrades/side-effects/group-photos-side-by-side-and-older-chats-stay.md",
+  "artifactSha256": "90a67b92d06d0f9e483a295cc8bc7fa7bcca35de45ae436f9ffc6905058b180f",
+  "coveredFiles": [
+    "dashboard/console/chat-pictures.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "docs/design/screens.json",
+    "site/src/content/docs/features/codex-account-pool.md",
+    "site/src/content/docs/reference/default-jobs.md",
+    "src/server/conversationKnownRows.ts",
+    "src/server/conversationListShown.ts",
+    "src/server/conversationPeerPages.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/quietAgentChats.ts",
+    "tests/e2e/mobile-native-conversations-alive.test.ts",
+    "tests/integration/conversation-list-pins.test.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/conversation-peer-pages.test.ts",
+    "tests/unit/quiet-agent-chats.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A page that arranges pictures it already has, a list that keeps its last known rows in memory, and two docs pages. Nothing is stored and no right changes.",
+  "eli16Path": "upgrades/side-effects/photos-side-by-side-and-older-chats-stay.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-photos-side-by-side-and-older-chats-stay.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2817b188b0a93774ec2cf606e6ac5543f3392ea0928b06bfa5ea6f65a8f0ce74",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-30T01:24:21.393Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

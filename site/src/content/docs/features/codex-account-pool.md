@@ -58,6 +58,9 @@ For its internal Codex calls Instar therefore also counts, **per account** and p
 clock hour, how many calls ran, how many failed and how long they took on average.
 The numbers are for reading only; they move nothing by themselves.
 
+With at least two accounts, the daily job `token-pacing-daily` records each account's
+weekly forecast on this machine; it sends nothing and moves no work.
+
 ## Moving work off a degrading account
 
 The proactive swap monitor gains a `degradation` trigger alongside its existing
