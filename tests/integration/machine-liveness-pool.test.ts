@@ -17,6 +17,7 @@ import { MachinePoolRegistry, captureHardware } from '../../src/core/MachinePool
 import { MachineEvidenceStore } from '../../src/core/MachineEvidenceStore.js';
 import { PeerPresencePuller, narrowSessionStatusToPeerCapacity } from '../../src/core/PeerPresencePuller.js';
 import type { MachineIdentity } from '../../src/core/types.js';
+import { freePort } from '../helpers/freePort.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 function identity(machineId: string, name: string, platform = 'darwin-arm64'): MachineIdentity {
@@ -108,17 +109,16 @@ describe('GET /pool — honest liveness + load report (trustworthy-machine-load 
       res.json({ result: { selfReportedLastSeen: new Date(now).toISOString(), loadAvg: 11.5, peerSightings: { m_mini: { ageMs: 120_000 } }, loadReport: { bootId: 'pc-boot', seq: 7, sampleAgeMs: 2000, verdict: 'saturated', cpuIdlePct: 3, loadPerCore: 2.8, memAvailablePct: 12 } } });
     });
     const peer = await listen(peerApp);
-    // A port that WAS listening and is now closed → a real ECONNREFUSED (fetch
+    // A port where nobody listens → a real ECONNREFUSED (fetch
     // rejects reserved ports like :9 up front with "bad port", which is not a
     // socket failure and would test the wrong thing).
-    const closed = await listen(express());
-    await closed.close();
+    const closed = `http://127.0.0.1:${await freePort()}`;
     idMgr.registerMachine(identity('m_mini', 'mac-mini'), 'standby');
     const puller = new PeerPresencePuller({
       selfMachineId: 'm_a',
       listPeers: () => [
         { machineId: 'm_pc', url: peer.url },
-        { machineId: 'm_mini', url: closed.url }, // nothing listens any more → ECONNREFUSED
+        { machineId: 'm_mini', url: closed }, // nobody listens → ECONNREFUSED
       ],
       fetchPeerCapacity: async (_id, url) => {
         const res = await fetch(url + '/mesh/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
