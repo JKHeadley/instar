@@ -1,8 +1,10 @@
 /**
  * What this machine may read from the replicated records of the agent's other machines about the
- * person it works for: learned preferences (hints) and whom a conversation belongs to (context).
+ * person it works for: learned preferences (hints) and whom a conversation belongs to (context). And
+ * what the agent asks for by itself: learnings, action items and the list of knowledge sources.
  * server.ts injects the stores; nothing here writes a peer's record into a local store.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { HybridLogicalClock } from './HybridLogicalClock.js';
 import type { BuildRecordData } from './ReplicatedRecordEmitter.js';
 import type { OwnOriginRecord } from './ReplicatedPeerStreamReader.js';
@@ -126,4 +128,58 @@ function readPeerOperator(topicId: string, chat: string, deps: PeerMemoryDeps): 
     return r.origin === origin && r.envelope.op !== 'delete' && row?.chat === chat && String(row?.topicId) === topicId;
   });
   return sameGroup ? renderForeignTopicOperatorContext({ recordKey: found.envelope.recordKey, origin, data: found.data, conflicted: false }) : null;
+}
+
+/** What the agent's other machines hold for one of its lists. */
+export interface OtherMachines {
+  /** The fields that travel between the machines, and the machine each record comes from. First those that say something newer about a record of the own list, then the newest. */
+  records: Array<Record<string, unknown>>;
+  /** How many records fit the question. More than `records` holds = ask with a narrower filter. */
+  total: number;
+  /** Active machines whose records never came or cannot be read in full. With a name here, an empty list is not "nothing there". */
+  missing: string[];
+}
+
+/** A long backlog on several machines would otherwise make one answer megabytes long. */
+const OTHER_MACHINES_MAX_RECORDS = 100;
+
+/**
+ * The records of the other machines beside this machine's own list, read from the copies already here:
+ * no call to another machine. The newest word on a record counts: withdrawn = not shown, this machine's
+ * own = it stands in the own list already. `wanted` is the question's filter. A record this machine lists
+ * for that question is answered with its newer state too, so an action finished elsewhere is seen as finished.
+ * Undefined = the copies could not be read at all; the caller still has its own list.
+ */
+export async function readOtherMachines(
+  store: string,
+  selfId: string,
+  deps: {
+    /** Absent while the journal or the sharing of this store is off. */
+    streams: () => { readNamingGaps(store: string, machineIds: readonly string[]): Promise<{ records: Map<string, OriginRecord[]>; missing: string[] }> } | undefined;
+    activePeers: PeerMemoryDeps['activePeers'];
+  },
+  wanted: (data: Record<string, unknown>) => boolean,
+): Promise<OtherMachines | undefined> {
+  try {
+    const active = deps.activePeers(store);
+    if (active.size === 0) return { records: [], total: 0, missing: [] };
+    const streams = deps.streams();
+    if (!streams) return { records: [], total: 0, missing: [...active] };
+    const read = await streams.readNamingGaps(store, [...active]);
+    const found: Array<{ last: OriginRecord; known: boolean }> = [];
+    for (const all of read.records.values()) {
+      const last = newest(all.filter((r) => r.origin === selfId || active.has(r.origin)));
+      if (!last || last.origin === selfId || last.envelope.op === 'delete') continue;
+      const own = all.find((r) => r.origin === selfId && r.envelope.op !== 'delete');
+      if (own && isDeepStrictEqual(own.data, last.data)) continue;
+      if (wanted(last.data) || (own && wanted(own.data))) found.push({ last, known: own !== undefined });
+    }
+    found.sort((x, y) => Number(y.known) - Number(x.known) || HybridLogicalClock.compare(y.last.envelope.hlc, x.last.envelope.hlc));
+    const records = found.slice(0, OTHER_MACHINES_MAX_RECORDS).map(({ last }) => ({ ...last.data, machine: last.origin }));
+    return { records, total: found.length, missing: read.missing };
+  } catch (err) { // @silent-fallback-ok: said in the log; the answer keeps this machine's own list and leaves the field out
+    // The kind of failure only: a message could quote a record.
+    console.warn(`[peer-memory] ${store}: the other machines are left out (${(err as NodeJS.ErrnoException)?.code ?? (err as Error)?.name ?? 'error'})`);
+    return undefined;
+  }
 }

@@ -880,6 +880,7 @@ import { RelayContentDedup } from '../messaging/relayContentDedup.js';
 import type { SpawnRequestManager } from '../messaging/SpawnRequestManager.js';
 import { getOutboundQueueStatus, cleanupDeliveredOutbound, buildAgentList } from '../messaging/GitSyncTransport.js';
 import type { CapabilityMapper } from '../core/CapabilityMapper.js';
+import { KnowledgeManager } from '../knowledge/KnowledgeManager.js';
 import type { SelfKnowledgeTree } from '../knowledge/SelfKnowledgeTree.js';
 import type { CoverageAuditor } from '../knowledge/CoverageAuditor.js';
 import type { TopicResumeMap } from '../core/TopicResumeMap.js';
@@ -1463,6 +1464,11 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
     default: return null;
   }
 }
+
+/** What the agent's other machines hold for a list (PeerMemoryReads.readOtherMachines). Never rejects; undefined = could not be read. */
+export type OtherMachinesOf = (
+  store: 'learnings' | 'evolutionActions' | 'knowledge', wanted: (data: Record<string, unknown>) => boolean,
+) => Promise<import('../core/PeerMemoryReads.js').OtherMachines | undefined>;
 
 export interface RouteContext {
   /** Standing owner-approved Threadline sends (StandingPeerSend). Absent = every standing request is refused. */
@@ -2525,6 +2531,7 @@ export interface RouteContext {
   preferencesUnionReader?: import('../core/ReplicatedStoreReader.js').ReplicatedStoreReader | null;
   /** Whom another machine recorded for a conversation, as quoted context (PeerMemoryReads). Never a verified operator. */
   peerOperatorContext?: ((topicId: string) => string | null) | null;
+  otherMachines?: OtherMachinesOf | null;
   /** Jev memory picker (docs/specs/jev-memory-picker.md). Null/absent ⇒
    *  POST /memory-picker/session-context answers 503. */
   jevMemoryPicker?: import('../core/JevMemoryPicker.js').JevMemoryPicker | null;
@@ -37782,12 +37789,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ ok: true, id: req.params.id, status });
   });
 
+  /** Answers with this machine's own list, unchanged, and beside it what the agent's other machines hold. */
+  const besideOtherMachines = (res: ExpressResponse, own: Record<string, unknown>, ...question: Parameters<OtherMachinesOf>): void => {
+    if (!ctx.otherMachines) { res.json(own); return; }
+    void ctx.otherMachines(...question).then((others) => { if (!res.headersSent) res.json({ ...own, ...(others ? { otherMachines: others } : {}) }); });
+  };
+
   // Learning registry
   router.get('/evolution/learnings', (req, res) => {
     if (!ctx.evolution) { res.json({ learnings: [] }); return; }
     const category = req.query.category as string | undefined;
     const applied = req.query.applied !== undefined ? req.query.applied === 'true' : undefined;
-    res.json({ learnings: ctx.evolution.listLearnings({ category, applied }) });
+    besideOtherMachines(res, { learnings: ctx.evolution.listLearnings({ category, applied }) }, 'learnings',
+      (r) => (!category || r.category === category) && (applied === undefined || r.applied === applied));
   });
 
   router.post('/evolution/learnings', async (req, res) => {
@@ -37950,7 +37964,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!ctx.evolution) { res.json({ actions: [] }); return; }
     const status = req.query.status as 'pending' | 'in_progress' | 'completed' | 'cancelled' | undefined;
     const priority = req.query.priority as string | undefined;
-    res.json({ actions: ctx.evolution.listActions({ status, priority }) });
+    besideOtherMachines(res, { actions: ctx.evolution.listActions({ status, priority }) }, 'evolutionActions',
+      (r) => (!status || r.status === status) && (!priority || r.priority === priority));
+  });
+
+  // The list of knowledge sources. A source's text stays on the machine that holds it: other machines send the entry only.
+  router.get('/knowledge/catalog', (req, res) => {
+    const tag = typeof req.query.tag === 'string' && req.query.tag ? req.query.tag : undefined;
+    besideOtherMachines(res, { sources: new KnowledgeManager(ctx.config.stateDir).getCatalog(tag) }, 'knowledge',
+      (r) => !tag || (Array.isArray(r.tags) && r.tags.includes(tag)));
   });
 
   // CMT-1132: what the auto-expiry sweep took out of the queue, in full.

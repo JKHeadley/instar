@@ -78,6 +78,22 @@ export interface OwnOriginRecord {
   lastPutFields?: Record<string, unknown>;
 }
 
+type StreamFold = Map<string, Map<string, OriginRecord>>;
+
+/** One stream file as far as it has been read. Streams only grow, so the next read takes what was added. */
+interface FollowedFile {
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  /** Behind the last whole line read. */
+  offset: number;
+  /** The bytes right before `offset`: they tell a grown file from one written anew. */
+  tail: Buffer;
+  /** A line that is no journal entry, or a last line that was never finished. */
+  damaged: boolean;
+  fold: StreamFold;
+}
+
 interface RegisteredStreamRecord {
   store: string;
   recordKey: string;
@@ -141,6 +157,9 @@ export class ReplicatedPeerStreamReader {
   private readonly logger?: (msg: string) => void;
   private witnessIndexTrusted = false;
   private readonly foldCache = new Map<string, { signature: string; fold: Map<string, Map<string, OriginRecord>> }>();
+  /** store → file → what was read of it. Holds the newest record per key, not the lines, so no size limit applies. */
+  private readonly followed = new Map<string, Map<string, FollowedFile>>();
+  private readonly following = new Map<string, Promise<{ records: Map<string, OriginRecord[]>; partial: Set<string> }>>();
   private readonly witnessIndex = new Map<string, WitnessIndexEntry>();
   private loggedWitnessParityMismatch = false;
   private witnessGeneration = 0;
@@ -193,6 +212,88 @@ export class ReplicatedPeerStreamReader {
     const out = new Map<string, OriginRecord[]>();
     for (const [recordKey, byOrigin] of this.materialize(store, true)) out.set(recordKey, structuredClone([...byOrigin.values()]));
     return out;
+  }
+
+  /**
+   * The newest record of each key and origin, and which of the named machines have no whole copy here: nothing
+   * received yet, or a file that cannot be read in full. The first call reads the streams in small steps that let
+   * other work in between; later ones read only what was added. The records are shared: do not change them.
+   */
+  async readNamingGaps(store: string, machineIds: readonly string[]): Promise<{ records: Map<string, OriginRecord[]>; missing: string[] }> {
+    const reg = this.registry.getByStore(store);
+    if (!reg) return { records: new Map(), missing: [...machineIds] };
+    const kind = reg.kind as JournalKind;
+    let running = this.following.get(store);
+    if (!running) {
+      running = this.followStore(store, kind, reg.schema).finally(() => { this.following.delete(store); });
+      this.following.set(store, running);
+    }
+    const { records, partial } = await running;
+    const missing = machineIds.filter((id) => {
+      const safe = sanitizeMachineId(id);
+      const current = path.join(this.peersDir(), `${safe}.${kind}.jsonl`);
+      const files = [...(this.io.existsSync(current) ? [current] : []), ...this.archivesFor(this.peersDir(), safe, kind)];
+      return files.length === 0 || files.some((file) => partial.has(file));
+    });
+    return { records, missing };
+  }
+
+  private async followStore(store: string, kind: JournalKind, schema: StoreFieldSchema): Promise<{ records: Map<string, OriginRecord[]>; partial: Set<string> }> {
+    const before = this.followed.get(store) ?? new Map<string, FollowedFile>();
+    const now = new Map<string, FollowedFile>();
+    const partial = new Set<string>();
+    const all: StreamFold = new Map();
+    for (const file of [...this.ownStreamFiles(this.selfMachineId, kind), ...this.peerStreamFiles(kind)]) {
+      try {
+        const seen = await this.followFile(file, kind, schema, before.get(file));
+        now.set(file, seen);
+        if (seen.damaged || seen.fold.size === 0) partial.add(file);
+        for (const byOrigin of seen.fold.values()) for (const rec of byOrigin.values()) this.keepNewest(all, rec);
+      } catch { /* @silent-fallback-ok: the file is named as partial, and the caller tells whose records are missing */
+        partial.add(file);
+      }
+    }
+    this.followed.set(store, now);
+    const records = new Map<string, OriginRecord[]>();
+    for (const [recordKey, byOrigin] of all) records.set(recordKey, [...byOrigin.values()]);
+    return { records, partial };
+  }
+
+  private async followFile(file: string, kind: JournalKind, schema: StoreFieldSchema, known?: FollowedFile): Promise<FollowedFile> {
+    const { ino, size, mtimeMs } = this.io.statSync(file);
+    if (known && known.ino === ino && known.size === size && known.mtimeMs === mtimeMs) return known;
+    const fd = this.io.openSync(file, 'r');
+    try {
+      const grown = known !== undefined && known.ino === ino && size >= known.offset && !known.damaged && this.bytesAt(fd, known.offset - known.tail.length, known.tail.length).equals(known.tail);
+      const seen: FollowedFile = grown ? known : { ino, size, mtimeMs, offset: 0, tail: Buffer.alloc(0), damaged: false, fold: new Map() };
+      let rest: Buffer = Buffer.alloc(0);
+      for (;;) {
+        const chunk = this.bytesAt(fd, seen.offset + rest.length, STREAM_CHUNK_BYTES);
+        if (chunk.length === 0) break;
+        rest = Buffer.concat([rest, chunk]);
+        const end = rest.lastIndexOf(0x0a) + 1;
+        if (end > 0) {
+          const entries: JournalEntry[] = [];
+          for (const line of rest.toString('utf-8', 0, end).split('\n')) {
+            if (line && !this.parseJournalLine(line, (entry) => entries.push(entry))) seen.damaged = true;
+          }
+          this.foldEntries(seen.fold, entries, kind, schema);
+          seen.offset += end;
+          seen.tail = Buffer.from(rest.subarray(Math.max(0, end - 64), end));
+          rest = rest.subarray(end);
+        }
+        await new Promise<void>((resolve) => { setImmediate(resolve); });
+      }
+      if (rest.length > 0) seen.damaged = true;
+      return Object.assign(seen, { size, mtimeMs });
+    } finally {
+      this.io.closeSync(fd);
+    }
+  }
+
+  private bytesAt(fd: number, position: number, length: number): Buffer {
+    const buf = Buffer.alloc(length);
+    return buf.subarray(0, this.io.readSync(fd, buf, 0, length, position));
   }
 
   /** Every recordKey the store currently holds across ALL origins (for readAll). */
@@ -434,20 +535,22 @@ export class ReplicatedPeerStreamReader {
       if (!data || typeof data !== 'object') continue;
       const result = validateReplicatedEnvelope(data as Record<string, unknown>, schema, NOOP_COUNTERS);
       if (!result.ok) continue;
-      const origin = result.envelope.origin;
-      const recordKey = result.envelope.recordKey;
-      const rec: OriginRecord = { origin, envelope: result.envelope, data: result.storeFields };
-      let byOrigin = out.get(recordKey);
-      if (!byOrigin) {
-        byOrigin = new Map<string, OriginRecord>();
-        out.set(recordKey, byOrigin);
-      }
-      const prior = byOrigin.get(origin);
-      // Keep the LATEST record per (origin, recordKey) by HLC-max (a delete is a
-      // tombstone — kept, so the union resolves delete↔put deterministically).
-      if (!prior || HybridLogicalClock.compare(rec.envelope.hlc, prior.envelope.hlc) > 0) {
-        byOrigin.set(origin, rec);
-      }
+      this.keepNewest(out, { origin: result.envelope.origin, envelope: result.envelope, data: result.storeFields });
+    }
+  }
+
+  private keepNewest(out: StreamFold, rec: OriginRecord): void {
+    const { recordKey } = rec.envelope;
+    let byOrigin = out.get(recordKey);
+    if (!byOrigin) {
+      byOrigin = new Map<string, OriginRecord>();
+      out.set(recordKey, byOrigin);
+    }
+    const prior = byOrigin.get(rec.origin);
+    // Keep the LATEST record per (origin, recordKey) by HLC-max (a delete is a
+    // tombstone — kept, so the union resolves delete↔put deterministically).
+    if (!prior || HybridLogicalClock.compare(rec.envelope.hlc, prior.envelope.hlc) > 0) {
+      byOrigin.set(rec.origin, rec);
     }
   }
 
@@ -703,13 +806,15 @@ export class ReplicatedPeerStreamReader {
     }
   }
 
-  private parseJournalLine(line: string, visit: (entry: JournalEntry) => void): void {
-    if (!line) return;
+  /** False = the line is no journal entry. */
+  private parseJournalLine(line: string, visit: (entry: JournalEntry) => void): boolean {
+    if (!line) return false;
     try {
       const obj = JSON.parse(line) as JournalEntry;
-      if (typeof obj.seq === 'number' && typeof obj.kind === 'string') visit(obj);
+      if (typeof obj.seq === 'number' && typeof obj.kind === 'string') { visit(obj); return true; }
     } catch { /* @silent-fallback-ok: tolerant journal readers skip corrupt/torn lines; authoritative repair happens at the journal layer. */
     }
+    return false;
   }
 
   // ── Path enumeration ───────────────────────────────────────────────────────

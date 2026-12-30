@@ -3,7 +3,7 @@
  * E2E: what one machine of the agent knows about its person is there at the session start of another
  * machine. Two homes with the real journal between them; machine B answers through its real routes.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,23 +25,29 @@ import { PREF_KIND_REGISTRATION, PREF_RECORD_KIND, PREF_STORE_KEY, prefTierOf, b
 import { TOPIC_OPERATOR_KIND_REGISTRATION, TOPIC_OPERATOR_RECORD_KIND, TOPIC_OPERATOR_STORE_KEY, buildTopicOperatorRecordData, buildTopicOperatorTombstoneData, deriveTopicOperatorRecordKey } from '../../src/core/TopicOperatorReplicatedStore.js';
 import { TOPIC_NAMES_KIND_REGISTRATION, TOPIC_NAMES_STORE_KEY, TOPIC_NAME_RECORD_KIND, buildTopicNameRecordData, deriveTopicNameRecordKey } from '../../src/messaging/TelegramTopicNameReplication.js';
 import { TopicOperatorStore } from '../../src/users/TopicOperatorStore.js';
-import { announceWithdrawnPreferences, peerOperatorContext, readPreferenceRecords, type PeerMemoryDeps } from '../../src/core/PeerMemoryReads.js';
+import { announceWithdrawnPreferences, peerOperatorContext, readOtherMachines, readPreferenceRecords, type PeerMemoryDeps } from '../../src/core/PeerMemoryReads.js';
+import { EvolutionManager } from '../../src/core/EvolutionManager.js';
+import { KnowledgeManager } from '../../src/knowledge/KnowledgeManager.js';
+import { LEARNING_KIND_REGISTRATION, LEARNING_RECORD_KIND, LEARNING_STORE_KEY, buildLearningRecordData, buildLearningTombstoneData, deriveLearningRecordKey } from '../../src/core/LearningsReplicatedStore.js';
+import { EVOLUTION_ACTION_KIND_REGISTRATION, EVOLUTION_ACTION_RECORD_KIND, EVOLUTION_ACTION_STORE_KEY, buildEvolutionActionRecordData, deriveEvolutionActionRecordKey } from '../../src/core/EvolutionActionsReplicatedStore.js';
+import { KNOWLEDGE_KIND_REGISTRATION, KNOWLEDGE_RECORD_KIND, KNOWLEDGE_STORE_KEY, buildKnowledgeRecordData, deriveKnowledgeRecordKey } from '../../src/core/KnowledgeReplicatedStore.js';
+import type { ActionItem, LearningEntry } from '../../src/core/types.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const CHAT = '-1000000000001';
-const KINDS = [PREF_RECORD_KIND, TOPIC_OPERATOR_RECORD_KIND, TOPIC_NAME_RECORD_KIND];
+const KINDS = [PREF_RECORD_KIND, TOPIC_OPERATOR_RECORD_KIND, TOPIC_NAME_RECORD_KIND, LEARNING_RECORD_KIND, EVOLUTION_ACTION_RECORD_KIND, KNOWLEDGE_RECORD_KIND];
 
 function makeMachine(id: string, active: () => string[]) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `peer-memory-${id}-`));
   const registry = new ReplicatedKindRegistry();
-  for (const k of [PREF_KIND_REGISTRATION, TOPIC_OPERATOR_KIND_REGISTRATION, TOPIC_NAMES_KIND_REGISTRATION]) registry.register(k);
+  for (const k of [PREF_KIND_REGISTRATION, TOPIC_OPERATOR_KIND_REGISTRATION, TOPIC_NAMES_KIND_REGISTRATION, LEARNING_KIND_REGISTRATION, EVOLUTION_ACTION_KIND_REGISTRATION, KNOWLEDGE_KIND_REGISTRATION]) registry.register(k);
   const journal = new CoherenceJournal({ stateDir: dir, machineId: id, flushIntervalMs: 1_000_000 });
   journal.open();
   journal.setReplicatedKindRegistry(registry);
   const applier = new JournalSyncApplier({ stateDir: dir, replicatedRegistry: registry });
   const reader = new ReplicatedPeerStreamReader({ stateDir: dir, registry, selfMachineId: id });
-  const stores = { preferences: { enabled: true }, topicOperator: { enabled: true }, telegramTopicNames: { enabled: true } };
+  const stores = { preferences: { enabled: true }, topicOperator: { enabled: true }, telegramTopicNames: { enabled: true }, learnings: { enabled: true }, evolutionActions: { enabled: true }, knowledge: { enabled: true } };
   const emitter = new ReplicatedRecordEmitter({
     journal, clock: new HybridLogicalClock({ node: id, now: () => Date.now() }), registry, origin: id,
     stores: () => stores as never, loadWitness: (s, k) => reader.loadWitness(s, k),
@@ -50,6 +56,18 @@ function makeMachine(id: string, active: () => string[]) {
   prefs.setReplicationEmitter({ emitPut: (entry) => { emitter.emit(PREF_STORE_KEY, entry.dedupeKey, (hlc, origin, observed) => buildPrefRecordData({ entry, hlc, op: 'put', origin, observed })); } });
   const ops = new TopicOperatorStore(dir);
   ops.setOperatorReplicationEmitter({ emitPut: (topicId, record) => { emitter.emit(TOPIC_OPERATOR_STORE_KEY, deriveTopicOperatorRecordKey(topicId, record.uid), (hlc, origin, observed) => buildTopicOperatorRecordData({ topicId, record, hlc, origin, observed })); } });
+  const evolution = new EvolutionManager({ stateDir: dir });
+  const putAction = (record: ActionItem): void => { emitter.emit(EVOLUTION_ACTION_STORE_KEY, deriveEvolutionActionRecordKey(record.title, record.commitTo, record.createdAt), (hlc, origin, observed) => buildEvolutionActionRecordData({ record, hlc, origin, observed })); };
+  evolution.setLearningReplicationEmitter({
+    emitPut: (record: LearningEntry) => { emitter.emit(LEARNING_STORE_KEY, deriveLearningRecordKey(record.title, record.category, record.source), (hlc, origin, observed) => buildLearningRecordData({ record, hlc, origin, observed })); },
+    emitDelete: () => undefined,
+  });
+  evolution.setEvolutionActionReplicationEmitter({ emitPut: putAction, emitDelete: () => undefined });
+  const knowledge = new KnowledgeManager(dir);
+  knowledge.setKnowledgeReplicationEmitter({
+    emitPut: (record) => { emitter.emit(KNOWLEDGE_STORE_KEY, deriveKnowledgeRecordKey(record.title, record.url, record.type), (hlc, origin, observed) => buildKnowledgeRecordData({ record, hlc, origin, observed })); },
+    emitDelete: () => undefined,
+  });
   const deps: PeerMemoryDeps = { streams: () => reader, activePeers: () => new Set(active().filter((m) => m !== id)) };
   const records = (s: string) => (s === PREF_STORE_KEY ? readPreferenceRecords(id, prefs.getAllForSync(), deps) : new Map());
   const preferencesUnionReader = new ReplicatedStoreReader({
@@ -58,7 +76,7 @@ function makeMachine(id: string, active: () => string[]) {
     droppedOrigins: new DroppedOriginRegistry({ stateDir: dir }), conflictStore: new ConflictStore({ stateDir: dir, now: () => new Date() }),
   });
   return {
-    id, dir, journal, applier, reader, emitter, prefs, ops, preferencesUnionReader, deps,
+    id, dir, journal, applier, reader, emitter, prefs, ops, evolution, putAction, knowledge, preferencesUnionReader, deps,
     bind: (topicId: number, uid: string, name: string) => ops.setAuthenticatedOperator(topicId, { platform: 'telegram', uid, displayName: name },
       { kind: 'authenticated-inbound', ingress: 'telegram-polling', authorization: 'telegram-is-authorized-sender', senderUid: uid, messageId: `tg-${topicId}` }),
     unbind: (topicId: number, uid: string) => emitter.emit(TOPIC_OPERATOR_STORE_KEY, deriveTopicOperatorRecordKey(topicId, uid),
@@ -101,6 +119,7 @@ describe('what one machine knows about its person reaches the session start of a
     app.use(createRoutes({
       config, stateDir: b.dir, meshSelfId: b.id, topicOperatorStore: b.ops, preferencesUnionReader: b.preferencesUnionReader,
       peerOperatorContext: (topicId: string) => peerOperatorContext(topicId, CHAT, b.deps),
+      evolution: b.evolution, otherMachines: (store: string, wanted: (data: Record<string, unknown>) => boolean) => readOtherMachines(store, b.id, { streams: () => b.reader, activePeers: b.deps.activePeers }, wanted),
     } as never));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -114,6 +133,83 @@ describe('what one machine knows about its person reaches the session start of a
   });
   const wishes = async () => (await (await fetch(`${url}/preferences/session-context`)).json()) as { present: boolean; block: string };
   const owner = async (topicId: number) => (await (await fetch(`${url}/topic-operator/session-context?topicId=${topicId}`)).json()) as { present: boolean; block?: string };
+
+  const ask = async (route: string) => (await (await fetch(`${url}${route}`)).json()) as Record<string, unknown>;
+  const lesson = (m: Machine, title: string, category = 'ops') => m.evolution.addLearning({ title, category, description: `${title} in full.`, source: { discoveredAt: '2026-01-01T00:00:00.000Z' } });
+
+  it('B answers a question for learnings with its own list and beside it what A learned, by the same filter', async () => {
+    const own = lesson(b, 'Own lesson');
+    lesson(a, 'Lesson of A'); lesson(a, 'Other field', 'design');
+    send(a, b); send(c, b);
+    expect(await ask('/evolution/learnings?category=ops')).toEqual({
+      learnings: [JSON.parse(JSON.stringify(own))],
+      otherMachines: {
+        records: [{ title: 'Lesson of A', category: 'ops', description: 'Lesson of A in full.', source: { discoveredAt: '2026-01-01T00:00:00.000Z' }, applied: false, tags: [], machine: 'm_a' }],
+        total: 1, missing: ['m_c'], // C has sent nothing yet: named, not taken for "nothing there"
+      },
+    });
+  });
+
+  it('an action finished on A is seen as finished on B, which still lists it as open', async () => {
+    const action = a.evolution.addAction({ title: 'Check the backup', description: 'Once.' });
+    fs.mkdirSync(path.join(b.dir, 'state', 'evolution'), { recursive: true });
+    fs.copyFileSync(path.join(a.dir, 'state', 'evolution', 'action-queue.json'), path.join(b.dir, 'state', 'evolution', 'action-queue.json'));
+    b.putAction(action); b.journal.flush();
+    send(a, b);
+    await new Promise((r) => setTimeout(r, 5));
+    b.putAction(action); b.journal.flush();
+    expect(await ask('/evolution/actions?status=pending')).toMatchObject({ actions: [{ title: 'Check the backup' }], otherMachines: { records: [], total: 0 } });
+    await new Promise((r) => setTimeout(r, 5));
+    a.evolution.updateAction(action.id, { status: 'completed', resolution: 'Done.' });
+    send(a, b);
+    expect(await ask('/evolution/actions?status=pending')).toMatchObject({
+      actions: [{ status: 'pending' }], otherMachines: { records: [{ title: 'Check the backup', status: 'completed', resolution: 'Done.', machine: 'm_a' }], total: 1 },
+    });
+  });
+
+  it('a record its machine deleted, or of a machine no longer active, is not shown, and that machine is not named', async () => {
+    const gone = lesson(a, 'Withdrawn lesson'); lesson(a, 'Kept lesson'); lesson(c, 'Lesson of C');
+    await new Promise((r) => setTimeout(r, 5));
+    a.emitter.emit(LEARNING_STORE_KEY, deriveLearningRecordKey(gone.title, gone.category, gone.source), (hlc, origin, observed) => buildLearningTombstoneData({ title: gone.title, category: gone.category, source: gone.source, hlc, origin, deletedAt: new Date().toISOString(), observed }));
+    send(a, b); send(c, b);
+    active = ['m_a', 'm_b'];
+    expect(await ask('/evolution/learnings')).toMatchObject({ learnings: [], otherMachines: { records: [{ title: 'Kept lesson', machine: 'm_a' }], total: 1, missing: [] } });
+  });
+
+  it('a long list is cut to the newest and says how many there are', async () => {
+    for (let i = 0; i < 105; i++) lesson(a, `Lesson ${i}`);
+    send(a, b);
+    const { otherMachines } = await ask('/evolution/learnings') as { otherMachines?: { records: unknown[]; total: number } };
+    expect([otherMachines?.records.length, otherMachines?.total]).toEqual([100, 105]);
+  });
+
+  it('a damaged copy or machine list leaves the own list whole, and no text of a record in the log', async () => {
+    lesson(b, 'Own lesson'); lesson(a, 'Lesson of A');
+    send(a, b); send(c, b);
+    active = ['m_a', 'm_b'];
+    fs.appendFileSync(path.join(b.dir, 'state', 'coherence-journal', 'peers', `m_a.${LEARNING_RECORD_KIND}.jsonl`), '{ broken\n');
+    expect(await ask('/evolution/learnings')).toMatchObject({ learnings: [{ title: 'Own lesson' }], otherMachines: { records: [{ title: 'Lesson of A' }], missing: ['m_a'] } });
+    b.deps.activePeers = () => { throw new Error('Lesson of A'); };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const body = await ask('/evolution/learnings');
+    const said = warn.mock.calls.flat().join(' ');
+    warn.mockRestore();
+    expect(body).toMatchObject({ learnings: [{ title: 'Own lesson' }] });
+    expect(body).not.toHaveProperty('otherMachines');
+    expect(said).toContain('learnings: the other machines are left out (Error)');
+    expect(said).not.toContain('Lesson of A');
+  });
+
+  it('the list of knowledge sources names those of A, without their text or file', async () => {
+    b.knowledge.ingest('Own text.', { title: 'Own source', type: 'doc', tags: ['x'] });
+    a.knowledge.ingest('Text that stays on A.', { title: 'Source of A', type: 'doc', tags: ['x'], summary: 'What it says.' });
+    a.knowledge.ingest('Another.', { title: 'Untagged source', type: 'doc' });
+    send(a, b);
+    const body = await ask('/knowledge/catalog?tag=x');
+    expect(body).toMatchObject({ sources: [{ title: 'Own source' }], otherMachines: { records: [{ title: 'Source of A', summary: 'What it says.', machine: 'm_a' }], total: 1 } });
+    const { records } = body.otherMachines as { records: Array<Record<string, unknown>> };
+    expect(Object.keys(records[0]).sort()).toEqual(['ingestedAt', 'machine', 'summary', 'tags', 'title', 'type', 'url', 'wordCount']);
+  });
 
   it('a wish learned on A stands in the session start of B', async () => {
     a.prefs.recordPreference({ learning: 'Lead with the outcome.', dedupeKey: 'outcome-first', confidence: 0.9 });
