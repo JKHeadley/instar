@@ -63,6 +63,17 @@ export function postCompactDir(stateDir: string, topicKey: string): string {
   return path.join(stateDir, 'state', 'context-layers', topicKey, 'post-compact');
 }
 
+/** When each record of a topic was made, and for which session. Both stand in the file name: no record is opened. */
+export function listPostCompactStamps(stateDir: string, topicKey: string): Array<Pick<PostCompactRecord, 'receivedAt' | 'claudeSessionId'>> {
+  if (!isSafeTopicKey(topicKey)) return [];
+  const dir = postCompactDir(stateDir, topicKey);
+  if (!fs.existsSync(dir)) return []; // no folder yet: this topic has no records. A folder that cannot be read throws: that is not "none"
+  return fs.readdirSync(dir).flatMap((name) => {
+    const m = /^(\d+)-([A-Za-z0-9_-]{1,128})\.json$/.exec(name);
+    return m ? [{ receivedAt: Number(m[1]), claudeSessionId: m[2] }] : [];
+  });
+}
+
 /** Replace every exact occurrence of a live secret value with a typed marker. */
 export function redactLiveValues(text: string, liveSecrets: readonly string[]): { text: string; hit: boolean } {
   let out = text;

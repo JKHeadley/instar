@@ -6,7 +6,7 @@
  * the transcript), states over the verification epoch. Transcript lines are
  * shaped exactly like Claude Code 2.1.321's.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -106,6 +106,23 @@ describe('compaction canary', () => {
     expect(c.report(true).recent[0]).toMatchObject({ recoveryBlock: true, postCompact: true });
     c.scan([session], true);
     expect(c.report(true).groups[0].detected).toBe(1); // never double-counted
+  });
+
+  it('finds the records by their names and opens none of them, also while one compaction stays without a record', () => {
+    const c = canary();
+    compaction();
+    now += 60_000;
+    compaction({ postCompact: false });
+    recordPostCompact(stateDir, { topicKey: T, instarSessionId: 'inst2', claudeSessionId: 'another-session', trigger: 'auto', summary: 'summary', receivedAt: now + 1_000 });
+    now += 60_000;
+    compaction();
+    const read = vi.spyOn(fs, 'readFileSync');
+    try {
+      c.scan([session], true);
+      c.scan([session], true);
+      expect(c.report(true).recent.map((d) => d.postCompact).sort()).toEqual([false, true, true]);
+      expect(read.mock.calls.map(([file]) => String(file)).filter((file) => file.includes(`${path.sep}post-compact${path.sep}`))).toEqual([]);
+    } finally { read.mockRestore(); }
   });
 
   it('healthy needs N complete detections AND a synthetic positive; until then it is accruing', () => {
