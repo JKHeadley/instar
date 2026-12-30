@@ -17,6 +17,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import type { NetworkObservation } from '../../src/core/SameNetworkNetwork.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
+import { freePort } from '../helpers/freePort.js';
 import { pinnedRequest, signedHeaders } from '../helpers/pinnedPhone.js';
 import { ceremonyCredential } from '../../src/commands/mobileCeremonyCredential.js';
 import { ceremonyCredentialPath } from '../../src/core/ceremonyCredential.js';
@@ -42,7 +43,7 @@ function newDir(): string {
   return dir;
 }
 
-async function boot(dir: string) {
+async function boot(dir: string, homePort = 0) {
   const stateDir = path.join(dir, '.instar');
   const config = {
     projectName: 'sn-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true, dashboardPin: PIN,
@@ -54,7 +55,7 @@ async function boot(dir: string) {
   sessionManager.on = () => undefined;
   const server = new AgentServer({
     config, sessionManager, state: new StateManager(stateDir),
-    sameNetwork: { port: 0, bindHost: '127.0.0.1', wsl: false, announce: false, machineName: 'e2e-box', observe: async () => HOME },
+    sameNetwork: { port: homePort, bindHost: '127.0.0.1', wsl: false, announce: false, machineName: 'e2e-box', observe: async () => HOME },
   });
   servers.push(server);
   await server.start();
@@ -66,7 +67,7 @@ const bearer = (q: request.Test) => q.set('Authorization', 'Bearer e2e-token').s
 describe('identity A4 — same-network first phone, production wiring', () => {
   it('absent before "Add your phone", alive after it end to end, back after a restart', async () => {
     const dir = newDir();
-    const server = await boot(dir);
+    const server = await boot(dir, await freePort()); // the restart below takes it again
     const svc = server.mobilePairing;
     expect(svc).not.toBeNull();
     // Wiring integrity: a real listener, wired to the real pairing service, closed until asked.
