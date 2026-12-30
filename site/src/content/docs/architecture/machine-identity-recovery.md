@@ -53,6 +53,17 @@ address shape and dial-back success cannot prove which Tailscale node owns the c
 Existing proven routes remain usable, but endpoint promotion waits for cryptographic node
 provenance.
 
+## Reaching a machine at a fixed address
+
+A machine running inside Windows Subsystem for Linux may see only its internal address.
+If the machine cannot discover an address its peers can reach, the agent sets
+`multiMachine.meshTransport.advertisedAddress` to a fixed address and checks that a
+peer can connect. Existing installations still use the address saved under
+`multiMachine.observedEndpoints.advertisedAddress` when the new setting is absent.
+
+The address tells peers where to connect. They still verify the machine’s identity
+before accepting a key change.
+
 ## Operator surface
 
 The Machines dashboard reports recovery-root availability, accepted changes awaiting
