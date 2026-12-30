@@ -137,7 +137,7 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
           ...(waiting.length > WAITING_SHOWN ? [`and ${waiting.length - WAITING_SHOWN} more`] : [])]
         : [];
       const orderLines = [
-        ...(owedLines.length ? ['Orders this conversation owes (read one: GET /orders/<id>; finish with POST /orders/<id>/deliver and evidence):', ...owedLines] : []),
+        ...(owedLines.length ? ['Orders this conversation owes (read one: GET /orders/<id>; finish with POST /orders/<id>/deliver, evidence and the header "X-Instar-Session-Id: $INSTAR_SESSION_ID"):', ...owedLines] : []),
         ...(out.text ? ['', out.text] : [])];
       // One block for all of it, the short parts first: a start text that is too long is shortened to the blocks it
       // knows by name, this one among them, and cut at its end.
