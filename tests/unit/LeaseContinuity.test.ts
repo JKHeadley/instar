@@ -76,8 +76,10 @@ describe('window resolution (§ The window)', () => {
     expect(v.windowMs).toBe(150_000 + 53_000);
     expect(v.measured).toBe(true);
   });
-  it('the floor is TTL + margin; a tiny measured boot or override cannot go under it', () => {
-    expect(echo({ bootSamplesMs: [1_000] }).windowMs).toBe(TTL + 53_000);
+  it('the floor is TTL for measured boots, TTL + margin for an override', () => {
+    expect(echo({ bootSamplesMs: [1_000] }).windowMs).toBe(TTL);
+    expect(echo({ bootSamplesMs: [1_000], windowMsOverride: 5_000 }).windowMs).toBe(TTL + 53_000);
+    expect(echo({ bootSamplesMs: [1_000], admissionMinimumMs: 90_000 }).windowMs).toBe(90_000);
     expect(echo({ windowMsOverride: 5_000 }).clamped).toBe('floor');
   });
   it('an explicit windowMs replaces the base and is still capped', () => {
@@ -181,6 +183,23 @@ describe('the continuity file (§1 step 4, §2 fold checks)', () => {
 });
 
 describe('the restart budget (§2 step 7)', () => {
+  it('an outage counts as absence, not as a slow start: the reserve after the next stop stays the ordinary lease time', () => {
+    const dir = tmp(); const st = storeFor(dir);
+    const pool = () => resolveWindowMs({ ttlMs: 180_000, pendingRenewIntervalMs: 10_000, bootSamplesMs: st.bootSamplesMs(), failoverThresholdMs: 15 * 60_000, unsignedCeilingMs: UNSIGNED_WINDOW_CEILING_MS });
+    st.appendBootSample(290_000, 'superseded', 'none');
+    for (const ms of [8_000, 12_000, 31_000, 17_000]) st.appendBootSample(ms, 'planned', 'peer-confirmed');
+    st.appendBootSample(1_020_000, 'discarded', 'none');
+    expect(st.readBudget().map((s) => s.outcome)).toEqual(['superseded', 'planned', 'planned', 'planned', 'planned', 'discarded']);
+    expect(st.bootSamplesMs()).toEqual([8_000, 12_000, 31_000, 17_000]);
+    expect(pool().windowMs).toBe(180_000);
+    st.appendBootSample(200_000, 'planned', 'peer-confirmed');
+    expect(pool().windowMs).toBe(253_000);
+  });
+  it('only absences measured: the unmeasured base', () => {
+    const st = storeFor(tmp());
+    st.appendBootSample(600_000, 'discarded', 'none');
+    expect(echo({ bootSamplesMs: st.bootSamplesMs() })).toMatchObject({ measured: false, windowMs: 233_000 });
+  });
   it('keeps the last twenty, clamps on read, and returns slowest below twenty and p95 from twenty', () => {
     const dir = tmp(); const st = storeFor(dir);
     expect(st.restartBudgetMs()).toBeNull();
