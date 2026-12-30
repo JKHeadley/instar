@@ -639,7 +639,7 @@ export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; d
 }
 
 /** The ways to close an order, the reply that carries the result first. */
-export const closeOrderLine = (orderId: string): string => `Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence}, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
+export const closeOrderLine = (orderId: string): string => `Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence} with the header "X-Instar-Session-Id: $INSTAR_SESSION_ID", which says who closed it, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
 
 /** The order message an assignee receives. Fixed template; never person-facing text. */
 export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' | 'pickup', block: OrderBlock, view: OrderView): string {
