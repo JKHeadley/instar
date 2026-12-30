@@ -1,3 +1,4 @@
+import { opensAsReceipt } from '../monitoring/PresenceProxy.js';
 import { deliverMaybeStop, maybeStop, type MaybeStop } from '../core/maybeStop.js';
 import { settleCard, tappedCard, type CardButton, type TapAnswer } from './settledCard.js';
 import { acceptedTap, ANSWER_HINT, ANSWER_HISTORY_ROWS, ANSWER_TAP_PREFIX, ANSWER_TAP_TEXT, ANSWER_TAP_WAIT_MS, answerMarkup, answeredQuestions, answersOnButtons, delayedTapNotice, tappedAnswer, tapWithWords, typedSince, type AnswerTapOutcome } from './answerButtons.js';
@@ -2752,22 +2753,19 @@ export class TelegramAdapter implements MessagingAdapter {
 
     // Promise tracking — detect agent "working on it" messages that need follow-through
     const sessionName = this.topicToSession.get(topicId);
-    if (sessionName) {
-      // Phase 1c: Delegate to shared StallDetector when flag is enabled
-      if (this.sharedStallDetector) {
-        this.sharedStallDetector.trackOutboundMessage(topicId.toString(), sessionName, text);
-      } else {
-        if (this.isPromiseMessage(text)) {
+    // The server's own notices can quote the promise verbatim. Only a session
+    // reply can start, replace or finish one, including after a relay.
+    if (sessionName && options?.provenance === 'agent' && !options.skipStallClear && !isTelegramInboundStatusNotice(text)) {
+      if (this.isPromiseMessage(text)) {
+        if (this.sharedStallDetector) {
+          this.sharedStallDetector.trackPromise(topicId.toString(), sessionName, text);
+        } else {
           this.pendingPromises.set(topicId, {
-            topicId,
-            sessionName,
-            promiseText: text.slice(0, 100),
-            promisedAt: Date.now(),
-            alerted: false,
+            topicId, sessionName, promiseText: text.slice(0, 100), promisedAt: Date.now(), alerted: false,
           });
-        } else if (this.pendingPromises.has(topicId) && this.isFollowThroughMessage(text)) {
-          this.pendingPromises.delete(topicId);
         }
+      } else if (this.isFollowThroughMessage(text)) {
+        this.clearPromiseTracking(topicId);
       }
     }
 
@@ -4524,7 +4522,7 @@ export class TelegramAdapter implements MessagingAdapter {
       /be right back/i,
       /hang on/i,
       /bear with me/i,
-      /i'll (?:get back|follow up|check|look into)/i,
+      /i['’]ll (?:get back|follow up|check|look into|have it in (?:\d+|[a-z-]+) (?:minutes?|hours?)\b)/i,
       /narrowing (?:it |this |that )?down/i,
     ];
     return promisePatterns.some(p => p.test(text));
@@ -4532,19 +4530,17 @@ export class TelegramAdapter implements MessagingAdapter {
 
   /** Detect messages that indicate the agent delivered on its promise */
   private isFollowThroughMessage(text: string): boolean {
-    // Messages that indicate the agent is delivering results (not just status updates)
-    // Must be substantially longer than a typical status update
-    if (text.length > 200) return true;
-
-    // Explicit completion signals
-    const completionPatterns = [
-      /here(?:'s| is| are) (?:what|the)/i,
-      /i found/i,
-      /the (?:issue|problem|bug|fix|solution|answer|result)/i,
-      /done|completed|finished|resolved/i,
-      /summary|overview|analysis/i,
-    ];
-    return completionPatterns.some(p => p.test(text));
+    const reply = text.trim();
+    if (!reply || opensAsReceipt(reply)) return false;
+    if (reply.length > 200) return true; // a long reply is the result, as before
+    if (/^(?:done|fixed|finished|completed|resolved|stopped|cancell?ed)[.!]/i.test(reply)) return true; // opens with the result
+    // A completion word inside an estimate is still a progress report. A short
+    // ambiguous line leaves the existing deadline alone.
+    if (/\b(?:almost|nearly|not yet|not quite|still (?:on it|working|running|checking|waiting|going|busy|to do)|in progress|more (?:time|minutes?|seconds?|hours?)|waiting for|running now|so far|half ?way|shortly|soon|remaining|remains?|going to|will(?! not\b)|(?:at )?(?:step|part|file|test|check|item) \S+ of|(?:steps?|parts?|files?|tests?|checks?|items?|things?) left)\b/i.test(reply)) return false;
+    return /\b(?:done|completed|finished|resolved|cancelled|canceled|stopped|failed|passed|summary|overview|analysis)\b/i.test(reply)
+      || /\b(?:i found|here(?:['’]s| is| are) (?:what|the)|the (?:issue|problem|bug|fix|solution|answer|result))\b/i.test(reply)
+      || /\b(?:won['’]t|will not|can['’]t|cannot|couldn['’]t|could not)\b/i.test(reply)
+      || /\b(?:is|are|was|were|contains?|has|have)\b(?!\s+(?:being|\w+ing|going to)\b).+?[.!?]$/i.test(reply);
   }
 
   /**
