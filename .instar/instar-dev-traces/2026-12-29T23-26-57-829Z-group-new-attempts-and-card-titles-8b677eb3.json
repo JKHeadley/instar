@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-new-attempts-and-card-titles",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T23:26:57.829Z",
+  "artifactPath": "upgrades/side-effects/group-new-attempts-and-card-titles.md",
+  "artifactSha256": "fca92b7496ccbf6c944a819e28549bc354052482c8ec6ec7a24b66774792f040",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffDashboardJournal.ts",
+    "src/core/WorkBoardRequestGate.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/unit/agent-work-cards-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One short memory of a reading and one cleaner label; nothing gains authority.",
+  "eli16Path": "upgrades/side-effects/new-attempts-and-card-titles.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-new-attempts-and-card-titles.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "70c20a0cd3e35faa9758eeec1ba9b6d0b8efa76b362762996dac2f8ee69acbf4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T23:26:58.182Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
