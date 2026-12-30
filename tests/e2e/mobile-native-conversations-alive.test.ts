@@ -11,7 +11,7 @@
  * Wiring integrity: the service, its store, the dispatch, the request store, the signer and the
  * ledger are real.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -23,6 +23,8 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { ConversationReadMarkerStore } from '../../src/core/ConversationReadMarkers.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS } from '../../src/core/ChiefOfStaffLoop.js';
+import { buildTreePut, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -130,6 +132,43 @@ describe('native app conversations — production wiring', () => {
     expect((await send('GET', '/mobile/conversations?limit=1')).body.pinnedRows ?? []).toEqual([]);
     closed.set('telegram:205', Date.now() + 60_000);
     expect(await read()).toMatchObject({ 202: 'telegram:201', 205: undefined });
+  });
+
+  it('the first list after a write to the project record keeps every chat under its project, a moved one under the new', async () => {
+    const topics = [401, 402, 403, 404].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}` }));
+    const telegram = { on: () => undefined, getAllTopicMappings: () => topics, getTopicHistory: () => [], latestTopicEntries: () => new Map(),
+      getTopicContentVersion: () => 1, humanTopicHistory: { has: () => false, remember: () => undefined }, topicHasHuman: () => false, topicWorkEvidence: () => false };
+    const entries: UnionEntry[] = [];
+    const place = (chat: number, parent: number) => {
+      const hlc = { physical: entries.length + 1, logical: 0, node: 'm_e2e' };
+      entries.push({ data: { ...buildTreePut(`telegram:${chat}`, `telegram:${parent}`)(hlc, 'm_e2e')!, hlc }, origin: 'm_e2e' });
+    };
+    place(402, 401); place(404, 401);
+    const loop = new ChiefOfStaffLoop({
+      now: () => Date.now(), machineId: 'm_e2e', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
+      journal: { emit: () => ({ outcome: 'emitted', seq: 1 }), loadUnion: () => entries.slice(), loadUnionCompleteReadOnly: () => entries.slice(), creationSourceVersion: () => `v${entries.length}` },
+      verifyRenewal: () => false, gather: async () => { throw new Error('n/a'); }, judge: async () => null,
+      protocol: { claim: async () => ({ outcome: 'rejected', reason: 'n/a' }), standDown: () => null, settleOpenIntent: async () => 'lost', operatorLeaseLive: () => false } as never,
+      mirrorInitiativeStatus: () => {}, sendNote: async () => {}, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 0,
+    });
+    const { server, tracker } = await boot(true, telegram, loop, true);
+    for (const id of [401, 403]) await tracker.create({ id: `invented-${id}`, title: `Invented project ${id}`, kind: 'project', description: 'Invented', phases: [{ id: 'first', name: 'First' }], telegramTopicId: String(id) });
+    const app = '5e0c1a52-0000-4000-8000-000000000401';
+    server.appConversations!.store.append({ kind: 'created', eventId: 'invented-created', conversationKey: app, title: 'Invented app chat', at: new Date().toISOString(), machineId: 'm_e2e',
+      creationContext: { v: 1, source: { kind: 'session', requestId: 'invented-request', originMachineId: 'm_e2e' }, parentConversationKey: 'telegram:401', parentBasis: 'explicit' } });
+    const read = async () => {
+      const list = await request(server.getApp()).get('/mobile/conversations').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+      expect(list.status).toBe(200);
+      return Object.fromEntries(list.body.conversations.map((row: { id: number | string; projectConversationKey?: string; parentConversationKey?: string }) =>
+        [row.id, row.id === app ? `${row.projectConversationKey} ${row.parentConversationKey}` : row.projectConversationKey]));
+    };
+    await read(); // the first read of all asks for the records
+    await expect.poll(read).toEqual({ 401: 'telegram:401', 402: 'telegram:401', 403: 'telegram:403', 404: 'telegram:401', [app]: 'telegram:401 telegram:401' });
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_000); // past the two seconds the newest records are remembered
+    try {
+      place(404, 403);
+      expect(await read()).toEqual({ 401: 'telegram:401', 402: 'telegram:401', 403: 'telegram:403', 404: 'telegram:403', [app]: 'telegram:401 telegram:401' });
+    } finally { vi.restoreAllMocks(); }
   });
 
   it('a chat without a person\'s message stands folded in the owner\'s list; a project, a fixed chat, one in use and one not read do not', async () => {
