@@ -52,6 +52,31 @@ describe('test load scale', () => {
   });
 });
 
+describe('vi.waitFor, vi.waitUntil and expect.poll outlast a stop of the computer (tests/vitest-setup.ts)', () => {
+  const standStill = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }; // nothing in this program moves meanwhile
+
+  it('a wait without a limit looks again after the stop', async () => {
+    let ready = false;
+    setTimeout(() => { ready = true; }, 100);
+    const all = Promise.all([
+      vi.waitFor(() => { expect(ready).toBe(true); return 'waited'; }),
+      vi.waitUntil(() => ready, { interval: 20 }),
+      expect.poll(() => ready).toBe(true).then(() => 'polled'),
+    ]);
+    standStill(1_500);
+    await expect(all).resolves.toEqual(['waited', true, 'polled']);
+  });
+
+  it('a wait that names its limit keeps it, and still fails with its own words', async () => {
+    vi.stubEnv('INSTAR_TEST_LOAD_SCALE', '50'); // stretched, a limit of 100 ms would last five seconds
+    const stretched = 5_000;
+    const started = performance.now();
+    await expect(vi.waitFor(() => { throw new Error('still closed'); }, { timeout: 100 })).rejects.toThrow('still closed');
+    await expect(vi.waitUntil(() => false, 100)).rejects.toThrow('Timed out in waitUntil!');
+    expect(performance.now() - started).toBeLessThan(stretched);
+  });
+});
+
 describe('shared waitFor uses the load scale', () => {
   it('a condition that comes true at 6 s passes under the default scale', async () => {
     vi.useFakeTimers();

@@ -22,7 +22,8 @@
  *       same line, before the matcher, measures elapsed time (Date.now(), performance.now(), process.hrtime, a name
  *       containing elapsed, duration or took, or a bare `ms`): a fixed wall-clock bound. A constant such as
  *       FOO_TTL_MS checked against a number is not a measurement and is not counted;
- *   D4. `vi.waitFor(` whose call (up to its closing parenthesis) names no `timeout`: vitest's 1 s default. This is a
+ *   D4. `vi.waitFor(` whose call (up to its closing parenthesis) names no `timeout`: a wait that leaves its limit to
+ *       tests/vitest-setup.ts (five seconds, stretched with load; vitest's own default is 1 s). This is a
  *       heuristic: the word `timeout` anywhere in the callback hides a default wait, and parentheses inside a
  *       string in the call can end or extend the call text early or late.
  * A limit given by an identifier or an expression (waitDeadlineMs(3000), LIMIT + MARGIN) is never counted.
