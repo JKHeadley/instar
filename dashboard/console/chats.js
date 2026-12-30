@@ -1571,9 +1571,11 @@ class ChatsPage {
       this.paintHistoryState(v);
     }, 10_000);
     this.spent();
+    let whole = false;
     try {
       // The server answers soon and names a computer that is late (Telegram only). This page then reads again by itself.
       const path = this.historyPath(v, { pool: true }) + (v.ref.kind === 'telegram' ? '&waiting=1' : '');
+      void this.showOwnFirst(v);
       let r = await this.readHistory(v, path);
       // Nothing at all yet: the messages may lie on the late computer, so this is still loading and no empty chat.
       for (let n = 0; n < LATE_READS && lateIn(r) && !r.data.messages?.length; n++) {
@@ -1594,10 +1596,11 @@ class ChatsPage {
       }
       v.waitForHistory = Boolean(lateIn(r));
       v.opening = true;
+      whole = true;
       this.applyHistory(v, r.data, { replace: true });
       // Preserve the existing open-time recovery; a history retry never resumes a send.
       if (recoverUnfinished) this.resumeUnfinished(v);
-      if (!v.keptPosition) this.scrollToEnd(v);
+      if (!v.keptPosition && !v.ownFirst) this.scrollToEnd(v);
       void this.openAtUnread(v);
       this.readLate(v, path, lateIn(r));
       this.findSource(v);
@@ -1607,6 +1610,12 @@ class ChatsPage {
       if (this.live && v.live && this.view === v) v.historyError = 'Couldn\'t load this conversation right now.';
     } finally {
       v.historyPending = false;
+      if (v.ownFirst) {
+        v.ownFirst = false;
+        // Without the whole answer the rows on the screen can have gaps: the next complete read repairs them.
+        if (whole) this.maybeMarkRead(v);
+        else v.visitGap = true;
+      }
       const jump = v.since.querySelector('.chat-first-new');
       if (jump && v.historyReady) jump.disabled = false;
 
@@ -1614,6 +1623,20 @@ class ChatsPage {
       v.historyWaitTimer = null;
       if (this.live && v.live && this.view === v) this.paintHistoryState(v);
     }
+  }
+
+  /**
+   * A chat with nothing on the screen yet shows the rows of the agent's own computer while the others are still asked.
+   * They can have gaps: they give no unread line and no earlier page, and nothing counts as read before the whole answer.
+   */
+  async showOwnFirst(v) {
+    if (v.ref.kind === 'slack' || v.sourceTarget || v.list.length || v.snapshot) return;
+    const r = await this.call('GET', this.historyPath(v)).catch(() => null);
+    if (!this.live || !v.live || this.view !== v || !v.historyPending || v.historyReady || v.snapshot || v.list.length) return;
+    if (!r?.ok || r.gone || !r.data?.messages?.length) return;
+    v.ownFirst = true;
+    this.applyHistory(v, r.data);
+    if (!v.keptPosition) this.scrollToEnd(v);
   }
 
   async openAtUnread(v) {
@@ -1761,7 +1784,7 @@ class ChatsPage {
     }
     // Messages that arrived during the first read are in v.list but in no saved copy yet: save both together.
     const overtaken = historyVersion !== (v.historyVersion || 0);
-    if (!ticket || !r.ok || (overtaken && v.historyReady)) return r;
+    if (!ticket || !r.ok || (overtaken && v.historyReady && !v.ownFirst)) return r;
     // This page's own quick read of one computer starts with the opening read and answers first. The opening read still
     // counts: it alone knows the other computers' messages, and which computer is late. Only the saved copy is not its.
     if (!ticket.latest()) return path.includes('&waiting=1') ? r : { ...r, stale: true, gone: true, ok: false };
@@ -1790,7 +1813,7 @@ class ChatsPage {
       return;
     }
     const hasMessages = v.list.length > 0;
-    v.historyNotice.hidden = hasMessages && !v.historyError;
+    v.historyNotice.hidden = hasMessages && !v.historyError && !v.ownFirst;
     v.historyRetry.hidden = v.historyPending || (!v.historyError && hasMessages);
     v.historyRetry.disabled = Boolean(v.historyPending);
     if (v.historyError) v.historyWords.textContent = hasMessages
@@ -1856,7 +1879,7 @@ class ChatsPage {
     // Saved nodes are gone even for a confirmed empty response. Keep live events
     // from other tabs that arrived after the history request began.
     v.restoringPosition = !!anchor;
-    this.setBubbles(v, mergeBubbles(v.list, next), { announceNew: !replace && !earlier });
+    this.setBubbles(v, mergeBubbles(v.list, next), { announceNew: (!replace || v.ownFirst) && !earlier });
     if (anchor) {
       restorePosition(v.msgs, anchor, v.nodes.get(anchor.id));
       v.keptPosition = true;
@@ -1905,14 +1928,14 @@ class ChatsPage {
    * read yet: the report is held, and asked for again when the end is reached or a running report is done.
    */
   async maybeMarkRead(v) {
-    if (!v || v.opening || v.restoringPosition || !v.live || document.visibilityState !== 'visible' || !(document.hasFocus && document.hasFocus())) return;
+    if (!v || v.opening || v.ownFirst || v.restoringPosition || !v.live || document.visibilityState !== 'visible' || !(document.hasFocus && document.hasFocus())) return;
     v.readHeld = Boolean(v.markInFlight) || (!v.newMessages.hidden && !this.atChatEnd(v));
     if (v.readHeld) return;
     if (!v.visit && this.listRequest) {
       await this.listRequest.promise;
       if (v.markInFlight || !v.live || this.view !== v) return;
     }
-    if (v.opening || (v.historyPending && !v.historyReady)) return;
+    if (v.opening || v.ownFirst || (v.historyPending && !v.historyReady)) return;
     // Going to the end deliberately can skip older pages, but never a missing computer's reply.
     const skippedOlder = v.reachedEnd && !!v.visitPage;
     if (v.visit?.readUpTo && (v.visitGap || v.waitForHistory || (!v.cursorReached && !v.earlier.hidden && !skippedOlder))) {
@@ -3262,8 +3285,19 @@ class ChatsPage {
     else if (a.display === 'video') node = el('video', { class: 'chat-video', src: url, controls: true });
     else if (a.display === 'audio') node = el('audio', { class: 'chat-audio', src: url, controls: true });
     else node = el('a', { class: 'btn-quiet chat-download', href: url, download: a.filename, text: `Save ${a.filename}` });
+    if (a.display === 'image' && this.view?.msgs?.contains(box)) { void this.showPictureInChat(this.view, btn, node); return; }
     btn.replaceWith(node);
     if (a.display === 'file' && autoSave) node.click();
+  }
+
+  /** A picture takes its whole height at once, and a reader at the end stays there. */
+  async showPictureInChat(v, btn, node) {
+    const img = node.querySelector('img') || node;
+    await img.decode?.().catch(() => { /* A broken picture is shown as the browser shows it. */ });
+    if (!v.live || !btn.isConnected) return;
+    const atEnd = this.atChatEnd(v);
+    btn.replaceWith(node);
+    if (atEnd) this.scrollToEnd(v);
   }
 
   // ── one poller per browser (§4.8) ──
@@ -3482,7 +3516,7 @@ class ChatsPage {
       const since = v.list.find((b) => !b.id.startsWith('local:'))?.at || null;
       const updated = applyEvents(v.list, m.data.events, { own: this.ownCheck(), since });
       this.setBubbles(v, updated, { announceNew: true });
-      if (v.historyReady && m.data.events?.length && this.saved && !this.saved.disposed()) {
+      if (v.historyReady && !v.ownFirst && m.data.events?.length && this.saved && !this.saved.disposed()) {
         this.saveSnapshot(v, this.saved.begin(this.device.record, m.ref), updated);
       }
       if (Array.isArray(m.data.events) && m.data.events.some((e) => e && e.kind === 'pin')) this.loadPins(v);
