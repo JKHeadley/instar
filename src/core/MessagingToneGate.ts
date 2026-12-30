@@ -2729,3 +2729,17 @@ export const TONE_GATE_PROMPT_TEMPLATE: string = renderToneGatePrompt({
   boundary: '{{boundary}}',
   candidateJson: '{{candidate}}',
 });
+
+// The route matches the original decision. Only a new, completed review can
+// repeat its advice. A blocking result or a fallback never earns this credit.
+const revisableAdvisories = new Set([
+  'B21_USER_TASK_SUBSTITUTION', 'B22_SURFACE_REFERRAL', 'B26_WAITING_ASK_UNLINKED', 'B27_HISTORY_SCOPE',
+]);
+
+export function repeatsReviewedAdvice(result: ToneReviewResult, rule: string, originalRef: string): boolean {
+  return revisableAdvisories.has(rule) && result.rule === rule && result.advisory === true
+    && RULE_DISPOSITIONS[result.rule] === 'advisory'
+    && !!originalRef && !!result.decisionRef && result.decisionRef !== originalRef
+    && !result.pass && !result.failedOpen && !result.failedClosed && !result.budgetExceeded
+    && !result.degradedToDeterministic && !result.invalidRule;
+}

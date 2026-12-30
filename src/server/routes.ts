@@ -499,7 +499,7 @@ import { hasMachinePick, resolveCreateMachineChoice, safeMachineLabel, type Crea
 import { reviewWithinBudget } from './outboundGateBudget.js';
 import { resolveToneRecipientClass } from './toneRecipientClass.js';
 import { recentSpecConstitutionChecks, judgeSpecApprovalAsk, SpecCheckPeerCache } from '../core/specConstitutionCheckLedger.js';
-import { INCOMPLETE_REVIEW_SUGGESTION, RULE_DISPOSITIONS, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate, B26_LINKED_TEXT_BUDGET_CHARS, serializeAskCardRow } from '../core/MessagingToneGate.js';
+import { repeatsReviewedAdvice, INCOMPLETE_REVIEW_SUGGESTION, RULE_DISPOSITIONS, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate, B26_LINKED_TEXT_BUDGET_CHARS, serializeAskCardRow } from '../core/MessagingToneGate.js';
 import type { WriteOperation, WriteToken } from '../core/StateWriteAuthority.js';
 import { writeLifelineRestartSignal } from '../core/version-skew.js';
 import { LifelineIngressGuard } from './LifelineIngressGuard.js';
@@ -1012,7 +1012,7 @@ import { detectJargon } from '../core/JargonDetector.js';
 import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
-import { telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
+import { withNoticeConversation, telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
 import { acceptedTap, ANSWER_HINT, ANSWER_TAP_PREFIX, answersFromSection, hasAskSection, namedAnswers, type AnswerTapOutcome } from '../messaging/answerButtons.js';
 import { answerWorkCardTap, namedTasksOffer, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
 import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
@@ -5859,20 +5859,20 @@ export function createRoutes(ctx: RouteContext): Router {
   // silently discard exactly the compliances worth recording.
   const ADVISORY_PENDING_TTL_MS = 10 * 60 * 1000;
   const ADVISORY_PENDING_MAX = 500;
-  const pendingAdvisories = new Map<number, { rule: string; decisionRef?: string; textSha: string; at: number }>();
+  const pendingAdvisories = new Map<number, { channel: string; rule: string; decisionRef?: string; textSha: string; at: number }>();
 
   function sha256Short(s: string): string {
     return createHash('sha256').update(s).digest('hex').slice(0, 32);
   }
 
-  function notePendingAdvisory(topicId: number | undefined, rule: string, decisionRef: string | undefined, text: string): void {
+  function notePendingAdvisory(topicId: number | undefined, channel: string, rule: string, decisionRef: string | undefined, text: string): void {
     if (typeof topicId !== 'number') return;
     // Bounded: drop the oldest rather than grow without limit.
     if (pendingAdvisories.size >= ADVISORY_PENDING_MAX) {
       const oldest = [...pendingAdvisories.entries()].sort((a, b) => a[1].at - b[1].at)[0];
       if (oldest) pendingAdvisories.delete(oldest[0]);
     }
-    pendingAdvisories.set(topicId, { rule, decisionRef, textSha: sha256Short(text), at: Date.now() });
+    pendingAdvisories.set(topicId, { channel, rule, decisionRef, textSha: sha256Short(text), at: Date.now() });
   }
 
   /** Returns the reaction to record, if this passing send revises a pending advisory. */
@@ -6611,6 +6611,12 @@ export function createRoutes(ctx: RouteContext): Router {
         && options.liveArtefactSignals === true && options.noReactionPossible !== true && recipientClass === 'operator'
         && !answersHint ? ownerAnsweredBefore(text, options.topicId, channel, options.attributionConversation, hit => { standing.hit = hit; }) : null;
       const reviewStartedAt = Date.now();
+      // Keep the original decision across the await. Another reply can
+      // replace or consume it while the gate reviews the full revised text.
+      const pendingRevision = options.topicId !== undefined && kindForSignals === 'reply'
+        && options.liveArtefactSignals === true && !options.noReactionPossible
+        && options.toneAdvisoryComplied && !options.toneAdvisoryAck
+        ? pendingAdvisories.get(options.topicId) : undefined;
       const runGateReview = (reviewReach: AgentReach | undefined, budgetMs: number) => reviewWithinBudget(
         ctx.messagingToneGate!.review(text, {
           deadlineAt: Date.now() + budgetMs,
@@ -6783,6 +6789,19 @@ export function createRoutes(ctx: RouteContext): Router {
         signals,
         result,
       });
+
+      // Preserve the actual verdict in the log above. Credit one corrected
+      // reply through the existing compliance path, which consumes the decision.
+      if (pendingRevision?.decisionRef && options.topicId !== undefined
+        && pendingAdvisories.get(options.topicId) === pendingRevision
+        && pendingRevision.channel === channel && pendingRevision.rule === options.toneAdvisoryComplied
+        && pendingRevision.decisionRef === options.toneAdvisoryDecisionRef
+        && Date.now() - pendingRevision.at <= ADVISORY_PENDING_TTL_MS
+        && pendingRevision.textSha !== sha256Short(text)
+        && repeatsReviewedAdvice(result, pendingRevision.rule, pendingRevision.decisionRef)) {
+        logToneGateDecision({ text, channel, topicId: options.topicId, signals, result: { ...result, pass: true }, reason: 'repeat-after-correction' });
+        result = { pass: true, rule: '', issue: '', suggestion: '', latencyMs: result.latencyMs, decisionRef: result.decisionRef };
+      }
 
       // ── Compliance credit ────────────────────────────────────────────────
       // The revised re-send passed → the ORIGINAL verdict is graded `right`.
@@ -6996,7 +7015,7 @@ export function createRoutes(ctx: RouteContext): Router {
           }
           // Remember it so a later revised send is credited WITHOUT the agent
           // having to carry metadata back (the asymmetry fix).
-          notePendingAdvisory(options.topicId, result.rule, result.decisionRef, text);
+          notePendingAdvisory(options.topicId, channel, result.rule, result.decisionRef, text);
           return {
             ok: false,
             status: 422,
@@ -45304,6 +45323,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         } : {}),
         send: async (topicId, text, identity) => {
           if (!telegram) throw new Error('no-delivery-transport');
+          // Use the same body for the reservation, origin proof and delivery.
+          if ('kind' in identity && identity.kind === 'late') {
+            text = withNoticeConversation(text, () => ({ ...askTelegramChats(), topicId }));
+          }
           // The origin boundary owns the reservation for the private
           // reminder scope below; legacy delivery reserves here instead.
           const originOwnsContent = !!ctx.telegramOrigin;
