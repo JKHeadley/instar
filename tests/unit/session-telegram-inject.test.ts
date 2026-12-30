@@ -144,6 +144,52 @@ describe('SessionManager.injectTelegramMessage', () => {
     expect(countFilesFor(topicId)).toBe(2);
   });
 
+  describe('a message that comes a second time', () => {
+    // The pane's own guard refuses `refusals` times; what gets past it is typed.
+    const room = (refusals: number) => {
+      const sm = mkSm();
+      const inner = sm as unknown as { confinedWriteRefused(s: string, what: string): boolean; performTmuxInjectionEffect(s: string, text: string): void };
+      const typed: string[] = [];
+      const guard = vi.spyOn(inner, 'confinedWriteRefused').mockReturnValue(false);
+      for (let i = 0; i < refusals; i++) guard.mockReturnValueOnce(true);
+      const pane = vi.spyOn(inner, 'performTmuxInjectionEffect').mockImplementation((s, text) => { typed.push(`${s}: ${text.split('] ')[1]}`); });
+      const say = (id: number, s = 'shed') => sm.injectTelegramMessage(s, 42, 'water the plants', 'Garden', 'Robin', 12, id);
+      return { say, typed, pane };
+    };
+
+    it('arrives once when it was refused before', () => {
+      const { say, typed } = room(1);
+      expect(say(601)).toBe(false);
+      expect(say(601)).toBe(true);
+      expect(say(601)).toBe(true);
+      expect(typed).toEqual(['shed: water the plants']);
+    });
+
+    it('arrives once after two refusals', () => {
+      const { say, typed } = room(2);
+      expect([say(602), say(602), say(602), say(602)]).toEqual([false, false, true, true]);
+      expect(typed).toHaveLength(1);
+    });
+
+    it('is not typed again when nobody knows whether the first one arrived', () => {
+      const { say, pane } = room(1);
+      expect(say(603)).toBe(false); // an older refusal of another message
+      pane.mockImplementationOnce(() => { throw new Error('the terminal went away'); });
+      expect(say(604)).toBe(false);
+      say(604);
+      expect(pane).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refusal in one session leaves the other alone', () => {
+      const { say, typed } = room(1);
+      expect(say(605)).toBe(false);
+      expect(say(605, 'barn')).toBe(true);
+      expect(say(605, 'barn')).toBe(true);
+      expect(say(605)).toBe(true);
+      expect(typed).toEqual(['barn: water the plants', 'shed: water the plants']);
+    });
+  });
+
   it('a refused tap is not replayed on death and a new tap reaches the session once', async () => {
     const sm = mkSm();
     const name = 'tap-room';
