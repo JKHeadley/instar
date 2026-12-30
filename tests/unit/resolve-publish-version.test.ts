@@ -107,3 +107,16 @@ describe('staged npm versions (fb-354bb7b5-b5d)', () => {
     expect(r.version).toBe('1.4.1');
   });
 });
+
+describe('fleet releases with a stationary latest tag', () => {
+  it('advances twice even when the first release tag could not be pushed', async () => {
+    // @ts-expect-error — scripts are plain JavaScript
+    const { highestPublishedVersion } = await import('../../scripts/resolve-publish-version.mjs');
+    const published = ['1.2.8', '1.2.9', '2.0.0-dev.1'];
+    const first = resolvePublishVersion('1.2.9', highestPublishedVersion(published)).version;
+    expect(first).toBe('1.2.10');
+    published.unshift(first);
+    expect(resolvePublishVersion(first, highestPublishedVersion(published), null).version).toBe('1.2.11');
+    expect(() => highestPublishedVersion(['1.3.0-dev.1'])).toThrow();
+  });
+});
