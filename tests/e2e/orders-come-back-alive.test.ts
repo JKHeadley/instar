@@ -20,6 +20,8 @@ import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { MomentumWaitCheckService } from '../../src/core/MomentumWaitCheckService.js';
+import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { OrderStore } from '../../src/orders/OrderStore.js';
@@ -56,7 +58,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
 
   let usedRouter: unknown = messageRouter;
 
-  async function bootServer(): Promise<AgentServer> {
+  async function bootServer(extra: Record<string, unknown> = {}): Promise<AgentServer> {
     const bridge = createOrdersBridge();
     bridge.startConversation = async (key, brief) => { starts.push({ key, brief }); return { started: true, reason: 'started its session' }; };
     // Bind port 0 and then record the port the server holds in the config it was handed: the pass's
@@ -75,6 +77,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       commitmentTracker: tracker,
       messageRouter: usedRouter as any,
       ordersBridge: bridge,
+      ...extra,
     } as any);
     await server.start();
     const bound = server.boundPort;
@@ -228,6 +231,33 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       usedRouter = messageRouter;
       await store.destroy();
       sessions.pop();
+    }
+  });
+
+  it('the running server looks at an order nobody registered and notes who closed it by the session id', async () => {
+    const rows: MomentumUnionEntry[] = [];
+    const waits = new MomentumWaitCheckService({
+      enabled: () => true, holdsLease: () => true, isOwnerPaused: () => false, deterministicReaders: {},
+      readUnion: () => ({ complete: true, entries: [...rows] }), readTelegramThread: () => null, smallModel: null, spend: null,
+    });
+    const server = await bootServer({ projectMomentumWaitCheck: waits, replicatedRecordEmitter: { emit: (_store: string, _key: string, build: (hlc: unknown, origin: string) => MomentumUnionEntry['data'] | null) => {
+      const data = build({ physical: Date.now(), logical: rows.length, node: 'a' }, 'a');
+      if (data) rows.push({ data, origin: 'a' });
+      return { outcome: data ? 'emitted' : 'refused' };
+    } } });
+    try {
+      const given = await request(server.getApp()).post('/orders').set(auth()).set('X-Instar-Session-Id', 'sid-cos')
+        .send({ assignee: 'telegram:22', softDeadlineAt: new Date(Date.now() + 4 * 60 * 60_000).toISOString(), expectedResult: 'made-up result', kind: 'routine', retryId: 'e2e-look' });
+      expect(given.status).toBe(201);
+      expect(given.body.issuer.conversationKey).toBe('telegram:11');
+      await waits.tick();
+      await waits.tick();
+      const lines = fs.readFileSync(path.join(stateDir, 'logs', 'wait-looks.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(lines.at(-1).order.looked).toBeGreaterThan(0);
+      const done = await request(server.getApp()).post(`/orders/${given.body.orderId}/deliver`).set(auth()).set('X-Instar-Session-Id', 'sid-cos').send({ evidence: 'made-up proof' });
+      expect(done.body.history.at(-1).actor.conversationKey).toBe('telegram:11');
+    } finally {
+      await server.stop();
     }
   });
 
