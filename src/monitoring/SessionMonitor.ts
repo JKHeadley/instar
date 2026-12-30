@@ -26,6 +26,7 @@ import type { SessionRecovery, RecoveryResult } from './SessionRecovery.js';
 import { detectContextExhaustion } from './QuotaExhaustionDetector.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
 import type { SessionOwnershipRecord } from '../core/SessionOwnership.js';
+import { QUIET_ASKS, QUIET_ASK_WAIT_MS, QUIET_FOR_MS, recordStill, saysQuiet, stillScreen, type QuietSessionReads } from './quietSession.js';
 import { isSystemOrProxyMessage } from '../messaging/shared/isSystemOrProxyMessage.js';
 
 /** A server-written row does not answer the person; recorded provenance beats text matching. */
@@ -91,6 +92,7 @@ export interface SessionMonitorEvents {
   'monitor:mechanical-recovery': { topicId: number; sessionName: string; result: RecoveryResult };
   'monitor:user-notified': { topicId: number; message: string };
   'monitor:recovery-deferred': { topicId: number; sessionName: string };
+  'monitor:quiet-restart': { topicId: number; sessionName: string; restarted: boolean };
   'monitor:liveness-indeterminate': { topicId: number; sessionName: string; polls: number };
 }
 
@@ -149,6 +151,10 @@ export interface SessionMonitorDeps {
    *  the in-memory guards and re-posted the same death (2026-11-02: a Slack
    *  agent re-posted the notice in one channel a dozen times in a morning). */
   deadNoticeStatePath?: string;
+  /** Optional: reads and the ordinary restart for a session that took a message and went quiet. With
+   *  `quietStatePath`, the file that keeps "restarted for this message" across server restarts. */
+  quietSession?: QuietSessionReads;
+  quietStatePath?: string;
 }
 
 interface DeadNoticeEntry {
@@ -206,6 +212,9 @@ export class SessionMonitor extends EventEmitter {
   private deadNotified = new Map<number, DeadNoticeEntry>();
   private deadPersistWarned = false;
   private deadRecoveryAttempts = new Map<number, DeadRecoveryAttempt>();
+  /** One question to the model in one pass: a slow or absent model must not hold up the look at the other conversations. */
+  private quietAskedThisPass = false;
+  private quietAsked = new Map<number, { userMessageAt: number; asks: number; at: number }>();
 
   constructor(deps: SessionMonitorDeps, config?: Partial<SessionMonitorConfig>) {
     super();
@@ -370,6 +379,7 @@ export class SessionMonitor extends EventEmitter {
     this.running = true;
     this.pollStartedAt = Date.now();
     this.skippedPolls = 0;
+    this.quietAskedThisPass = false;
 
     try {
       const activeTopics = this.deps.getActiveTopicSessions();
@@ -417,6 +427,57 @@ export class SessionMonitor extends EventEmitter {
     if (!this.ownedByPeer(topicId)) return false;
     this.snapshots.delete(topicId);
     return true;
+  }
+
+  /**
+   * A session that took the message and then stopped without a word: the ordinary restart, once for one message.
+   * Before the restart it is written down; what cannot be written down is not done, so a server restart starts no series.
+   */
+  private async restartIfQuiet(topicId: number, sessionName: string, snap: SessionSnapshot, now: number): Promise<boolean> {
+    const reads = this.deps.quietSession;
+    const file = this.deps.quietStatePath;
+    const message = snap.lastUserMessageAt;
+    if (!reads || !file || this.quietAskedThisPass || now - message >= DEAD_RECOVERY_MAX_AGE_MS || now - snap.lastOutputAt < QUIET_FOR_MS) return false;
+    const last = this.quietAsked.get(topicId);
+    const same = last?.userMessageAt === message ? last : undefined;
+    const asks = same?.asks ?? 0;
+    if (asks >= QUIET_ASKS || (same && now - same.at < QUIET_ASK_WAIT_MS)) return false;
+    // Also asked after the model has answered and right before the session is ended.
+    const stillWanted = (): boolean => !this.ownedByPeer(topicId) && !this.deps.isSessionStarting?.(topicId)
+      && this.deps.getActiveTopicSessions().get(topicId) === sessionName
+      && !this.deps.operatorStoppedSince?.(topicId, message) && !this.deps.hasAgentRepliedSince?.(topicId, message);
+    try {
+      const done = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, number> : {};
+      if (done[topicId] >= message || !stillWanted()) return false;
+      const screen = await stillScreen(reads, sessionName, now);
+      if (screen === null) return false;
+      this.quietAskedThisPass = true;
+      this.quietAsked.set(topicId, { userMessageAt: message, asks, at: now });
+      const minutes = (at: number) => Math.floor((now - at) / 60_000);
+      const verdict = await reads.judge(sessionName, message, screen, [
+        `measured: the screen has not changed for ${minutes(snap.lastOutputAt)} minutes`,
+        `measured: the session last wrote to its own record ${minutes(reads.recordChangedAt(sessionName) ?? now)} minutes ago; right now it runs no program`,
+        'only the last lines of the screen are shown below',
+      ]);
+      if (verdict && verdict.silenceClass !== 'undetermined') this.quietAsked.set(topicId, { userMessageAt: message, asks: asks + 1, at: now });
+      if (!saysQuiet(verdict) || await stillScreen(reads, sessionName, Date.now()) !== screen || !stillWanted()) return false;
+      const kept = Object.entries(done).filter(([, at]) => now - at < DEAD_RECOVERY_MAX_AGE_MS);
+      const note = (restartedFor: Record<string, number>): void => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(`${file}.tmp`, JSON.stringify(restartedFor));
+        fs.renameSync(`${file}.tmp`, file);
+      };
+      note({ ...Object.fromEntries(kept), [topicId]: message });
+      const restarted = await reads.restart(sessionName, () => stillWanted() && recordStill(reads, sessionName, Date.now()));
+      if (!restarted) note(Object.fromEntries(kept)); // refused: the message keeps its restart, the number of answers is the limit
+      console.log(`[SessionMonitor] Topic ${topicId} went quiet with a message waiting: ${restarted ? 'restarted once' : 'the restart was refused'}`);
+      this.emit('monitor:quiet-restart', { topicId, sessionName, restarted });
+      return restarted;
+    } catch (err) {
+      // @silent-fallback-ok: said in the log; leaving the session alone is the safe side, a wrong restart ends its work.
+      console.error(`[SessionMonitor] The quiet check failed for topic ${topicId}; it is not known to have restarted anything:`, err);
+      return false;
+    }
   }
 
   private async checkSession(topicId: number, sessionName: string): Promise<void> {
@@ -594,6 +655,7 @@ export class SessionMonitor extends EventEmitter {
 
     // Take action based on health status
     if (snap.status === 'healthy') return;
+    if (snap.status === 'unresponsive' && await this.restartIfQuiet(topicId, sessionName, snap, now)) return;
     if (snap.status === prevStatus && snap.notifiedAt) return; // Already handled
 
     // Check notification cooldown — use BOTH snapshot-level and persistent topic-level cooldown.
