@@ -167,7 +167,11 @@ describe('what counts as sent', () => {
   it('a long record of pushes is read to its end', async () => {
     const old = commit('config.json');
     const many = Array.from({ length: 1200 }, (_, n) => `commit refs/heads/new\ncommitter Made Up <made-up@example.invalid> ${1_700_000_000 + n} +0000\ndata 1\nx\n`);
-    execFileSync('git', ['fast-import', '--quiet'], { cwd: dir, input: many.join('\n'), stdio: 'pipe' });
+    // From a file: a text above 64 KB that Node hands over through a pipe now and then never ends on a Mac.
+    const from = path.join(dir, '.git', 'many');
+    fs.writeFileSync(from, many.join('\n'));
+    const fd = fs.openSync(from, 'r');
+    try { execFileSync('git', ['fast-import', '--quiet'], { cwd: dir, stdio: [fd, 'pipe', 'pipe'] }); } finally { fs.closeSync(fd); }
     pushed(old, ...git(dir, 'rev-list', '--reverse', 'refs/heads/new').split('\n'));
     await pass();
     expect(texts()).toEqual([`Your agent's Git backup included settings. ${UNKNOWN}`]);
