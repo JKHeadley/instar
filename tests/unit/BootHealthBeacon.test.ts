@@ -6,6 +6,7 @@ import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import http from 'node:http';
 import { BootHealthBeacon } from '../../src/server/BootHealthBeacon.js';
 import { bootReadiness, resetBootReadinessForTests, BOOT_STATE_HEADER } from '../../src/server/BootReadiness.js';
+import { freePort } from '../helpers/freePort.js';
 
 // Each beacon binds port 0 and the test reads the port it was given from boundPort.
 // Reserving a port, closing it and binding it later let another process take it.
@@ -89,8 +90,10 @@ describe('BootHealthBeacon', () => {
   });
 
   it('stop() releases the port so the real server can bind it (the handoff)', async () => {
-    const { b, port } = await startedBeacon();
-    beacon = b;
+    const port = await freePort(); // nobody else gets it between stop() and the second bind
+    beacon = new BootHealthBeacon(port);
+    await beacon.start();
+    expect(beacon.boundPort).toBe(port);
     await beacon.stop();
     expect(beacon.active).toBe(false);
     // The real server must be able to listen on the same port immediately.
