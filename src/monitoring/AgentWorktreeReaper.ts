@@ -67,12 +67,19 @@ export interface AgentWorktreeReaperConfig {
   githubMergeCheck: boolean;
 }
 
+/**
+ * Least time from one complete live pass to the next. One pass over about 220 checkouts costs
+ * 80 to 95 s of processor time, and it used to run hourly and again after every server start.
+ */
+export const MIN_LIVE_PASS_GAP_MS = 24 * 3600 * 1000;
+
 export const DEFAULT_AGENT_WORKTREE_REAPER_CONFIG: AgentWorktreeReaperConfig = {
   enabled: false,
   dryRun: true,
   // Hourly (spec reaper-removal-out-of-process §4): a worktree that becomes
   // eligible is reclaimed within about an hour, and the measured backlog drains
   // in about six runs. The dry-run pass is off the main thread (a worker).
+  // While removal is live this is only how often the reaper LOOKS: see MIN_LIVE_PASS_GAP_MS.
   reapIntervalMs: 3600 * 1000,
   initialPassDelayMs: 15 * 60 * 1000,
   maxReapsPerPass: 20,
@@ -147,6 +154,8 @@ export interface ReclaimRunnerPort {
   readReport(): Promise<ReclaimReportFile | null>;
   /** True while a run's process group is alive (or its ownership is unresolved). */
   busy(): boolean;
+  /** When the last run ended, if it was a complete pass; null = none on record, so a pass is due. Survives a restart. */
+  lastCompletePassAt?(): Promise<number | null>;
   /** A run ended with a complete list: renew the time of the last cleanup (diskSteward/cleanupMark.ts). */
   markCleanupAlive?(): void;
 }
@@ -364,7 +373,7 @@ export class AgentWorktreeReaper extends EventEmitter {
   start(): void {
     if (this.timer || !this.cfg.enabled) return;
     /* @self-action-controller: worktree-reclaim-run-spawn */
-    this.timer = setInterval(() => { void this.reap(); }, this.cfg.reapIntervalMs);
+    this.timer = setInterval(() => { void this.timerPass(); }, this.cfg.reapIntervalMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
     // One-time initial pass shortly after boot. Without it, the first pass is a
     // full reapIntervalMs (24h) away — which on real deployments (servers restart
@@ -373,10 +382,32 @@ export class AgentWorktreeReaper extends EventEmitter {
     if (this.cfg.initialPassDelayMs > 0) {
       this.initialTimer = setTimeout(() => {
         this.initialTimer = undefined;
-        void this.reap();
+        void this.timerPass();
       }, this.cfg.initialPassDelayMs);
       if (typeof this.initialTimer.unref === 'function') this.initialTimer.unref();
     }
+  }
+
+  /**
+   * What a timer does. A live pass runs only when the last complete one, as it stands on disk, is a
+   * day old: a restart then neither starts a pass nor puts it off. Anything else on disk means due.
+   */
+  private async timerPass(): Promise<void> {
+    const runner = this.deps.reclaimRunner;
+    if (runner?.lastCompletePassAt && this.killsEnabled) {
+      try {
+        const last = await runner.lastCompletePassAt();
+        const age = last === null ? null : this.now() - last;
+        if (age !== null && age >= 0 && age < Math.max(MIN_LIVE_PASS_GAP_MS, this.cfg.reapIntervalMs)) {
+          await this.loadReclaimReport(runner); // after a restart the guard view still shows that pass
+          return;
+        }
+      } catch (err) {
+        // @silent-fallback-ok — not silent: warned here, and the pass runs as if none were on record.
+        this.warn(`[agent-worktree-reaper] reading the last pass FAILED: ${summarizeEnumerationError(err)}`);
+      }
+    }
+    await this.reap();
   }
 
   stop(): void {

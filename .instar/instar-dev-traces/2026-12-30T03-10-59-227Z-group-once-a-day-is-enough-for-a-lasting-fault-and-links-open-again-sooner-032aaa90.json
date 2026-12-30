@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-once-a-day-is-enough-for-a-lasting-fault-and-links-open-again-sooner",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T03:10:59.227Z",
+  "artifactPath": "upgrades/side-effects/group-once-a-day-is-enough-for-a-lasting-fault-and-links-open-again-sooner.md",
+  "artifactSha256": "41bb56ddbd3391821fa707648fdfe187747f9368cca18898c20e392ab59db94d",
+  "coveredFiles": [
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/monitoring/AgentWorktreeReaper.ts",
+    "src/monitoring/agentWorktreeReclaimRunner.ts",
+    "src/server/ConversationGraphDefault.ts",
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "src/testing/selfActionRegistry.ts",
+    "src/tunnel/TunnelManager.ts",
+    "tests/e2e/conversation-graph-report-throttle-alive.test.ts",
+    "tests/integration/chat-placements-owner-move.test.ts",
+    "tests/integration/graph-peer-policy-blocked-planning.test.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts",
+    "tests/unit/agent-worktree-reaper-out-of-process.test.ts",
+    "tests/unit/agent-worktree-reclaim-runner.test.ts",
+    "tests/unit/tunnel-manager-rewrite.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two times after which the same work is done again, one more moment at which a waiting letter is tried, and one shorter pause between two tries for an address. No new authority.",
+  "eli16Path": "upgrades/side-effects/once-a-day-is-enough-for-a-lasting-fault-and-links-open-again-sooner.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-once-a-day-is-enough-for-a-lasting-fault-and-links-open-again-sooner.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f24479aa9c4a4075e1d08ca8562277d417d83ea777005913cbe6dc0ed32250b8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T03:11:00.167Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each letter gets at most one try more, inside the same five minutes and the same limit of ten tries. No loop and no timer is added; the others start less often, or wait two minutes instead of fifteen, on a permanent address only."
+  }
+}

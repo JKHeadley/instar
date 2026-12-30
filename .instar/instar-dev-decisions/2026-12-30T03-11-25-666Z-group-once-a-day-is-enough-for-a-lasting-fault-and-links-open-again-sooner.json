@@ -1,0 +1,135 @@
+{
+  "ts": "2026-12-30T03:11:25.666Z",
+  "slug": "group-once-a-day-is-enough-for-a-lasting-fault-and-links-open-again-sooner",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/AgentWorktreeReaper.ts matches session reaper"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 101,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/DeliveryRetryManager.ts",
+      "src/monitoring/AgentWorktreeReaper.ts",
+      "src/monitoring/agentWorktreeReclaimRunner.ts",
+      "src/server/ConversationGraphDefault.ts",
+      "src/server/ConversationGraphReplicationRuntime.ts",
+      "src/testing/selfActionRegistry.ts",
+      "src/tunnel/TunnelManager.ts"
+    ],
+    "addedLines": 87,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f24479aa9c4a4075e1d08ca8562277d417d83ea777005913cbe6dc0ed32250b8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each letter gets at most one try more, inside the same five minutes and the same limit of ten tries. No loop and no timer is added; the others start less often, or wait two minutes instead of fifteen, on a permanent address only."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two times after which the same work is done again, one more moment at which a waiting letter is tried, and one shorter pause between two tries for an address. No new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T03-10-59-227Z-group-once-a-day-is-enough-for-a-lasting-fault-and-links-open-again-sooner-032aaa90.json",
+      "hash": "a81e5467269b6d151511f4e9d76dadf118dde463",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-once-a-day-is-enough-for-a-lasting-fault-and-links-open-again-sooner.md",
+      "hash": "218e7db0ee6339ee2e6856c55923d983c842e102",
+      "stagedHash": "218e7db0ee6339ee2e6856c55923d983c842e102"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 99
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "6f8e22be259991642fc82761cb87a11419771e78",
+        "stagedBlob": "bf18815ddc202068325b13f30fb57a9544a6b1fa"
+      },
+      {
+        "path": "src/monitoring/AgentWorktreeReaper.ts",
+        "added": 33,
+        "deleted": 2,
+        "baseBlob": "5ad648265d028d9f3caa83f13ea9f09ac3806254",
+        "stagedBlob": "fa682c5d336a0dd5e6bc257ea5d5305d3c95b614"
+      },
+      {
+        "path": "src/monitoring/agentWorktreeReclaimRunner.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "62c0d4688aeac55695a6a389542ab147a7029fad",
+        "stagedBlob": "d9399634bb32f1d970e18465ac8cdbd13ea1dfbf"
+      },
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "9913f7a5a94ff3c13acfc2977776ef478d8e03ff",
+        "stagedBlob": "79140e7993934c3b0a3771bbc9dee4aa47b7b154"
+      },
+      {
+        "path": "src/server/ConversationGraphReplicationRuntime.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8305483796596409a3b6d07cf6150e021d33f7f6",
+        "stagedBlob": "9de1d04136687487ab537df541183d2c3fcb9d53"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "f664ea3924bd8d71c0e83e9c014b642bfb465089",
+        "stagedBlob": "6049111581e68cd2fba36d8cb3fcfab236fe85b4"
+      },
+      {
+        "path": "src/tunnel/TunnelManager.ts",
+        "added": 16,
+        "deleted": 4,
+        "baseBlob": "0d1cd019bf8e5b6cd2fb0fa2fe125958eb71889c",
+        "stagedBlob": "821d9bf5ca8c8ffba29ed2a16a85d1c1ac82d494"
+      }
+    ]
+  }
+}
