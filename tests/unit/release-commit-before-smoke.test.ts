@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { scaled } from '../helpers/loadScale.js';
@@ -27,7 +28,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
 
 type Step = { name?: string; id?: string; if?: string; run?: string; 'continue-on-error'?: boolean; uses?: string; env?: Record<string, string>; with?: Record<string, unknown> };
-type Job = { needs?: string; if?: string; outputs?: Record<string, string>; permissions?: Record<string, string>; 'timeout-minutes'?: number; steps: Step[] };
+type Job = { needs?: string | string[]; if?: string; 'continue-on-error'?: boolean; 'cache-mode'?: string; outputs?: Record<string, string>; permissions?: Record<string, string>; 'timeout-minutes'?: number; steps: Step[] };
 type Workflow = { on: Record<string, any>; concurrency?: { group: string }; permissions?: Record<string, string>; jobs: Record<string, Job> };
 const read = (file: string) => load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', file), 'utf-8')) as Workflow;
 
@@ -39,7 +40,6 @@ const starter = release.jobs['start-smoke'];
 const smokeSteps = smoke.jobs.smoke.steps;
 
 const COMMIT = 'Commit version bump & tag';
-const OFFER = 'Offer the package to our own machines';
 const PUBLISH = 'Publish to npm';
 const CONSUMED = 'Mark the version as consumed (published/ tag)';
 const SCRIPT = 'scripts/post-publish-smoke.mjs';
@@ -65,37 +65,61 @@ function runStep(step: Step, env: Record<string, string>, ghFailures = 0) {
 }
 
 describe('stable publish: the release commit ends the serialized work', () => {
-  it('publishes, marks the version consumed, then commits and pushes; only the short offer may follow', () => {
+  it('publishes, marks the version consumed, then commits and pushes; nothing follows', () => {
     for (const n of [PUBLISH, CONSUMED, COMMIT]) expect(names.filter((x) => x === n), n).toHaveLength(1);
     const at = (n: string) => names.indexOf(n);
     expect(at(PUBLISH)).toBeLessThan(at(CONSUMED));
     expect(at(CONSUMED)).toBeLessThan(at(COMMIT));
-    // The next release waits for whatever stands behind the commit: one step, short, and unable to fail the release.
-    expect(steps.slice(at(COMMIT) + 1)).toEqual([expect.objectContaining({ name: OFFER, 'continue-on-error': true, 'timeout-minutes': 3 })]);
-    expect(steps[at(OFFER)].if).toBe("steps.release-commit.outputs.version != ''");
+    expect(steps.slice(at(COMMIT) + 1)).toEqual([]);
   });
 
-  it('packs once for npm and for our machines, and a smoke test that hangs holds up nothing', () => {
+  it('installs and starts the packed release only in a job that cannot publish, sign, push or fill a cache', () => {
+    const starts = (job: Job) => job.steps.some((s) => /released-package\.mjs smoke\b/.test(s.run ?? ''));
+    const jobs = Object.entries(release.jobs).filter(([, job]) => starts(job));
+    expect(jobs.map(([name]) => name)).toEqual(['start-package']);
+    const job = jobs[0][1];
+    expect(job.permissions).toEqual({ actions: 'read', contents: 'read' });
+    expect(job['cache-mode']).toBe('none'); // the release job restores a cache
+    expect(JSON.stringify(job)).not.toContain('secrets.');
+    expect(job.steps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['persist-credentials']).toBe(false);
+    expect(job.steps.find((s) => s.run?.includes(' smoke '))?.env).toBeUndefined(); // no key in reach of that code
+    // The job may fail without failing the release, so its output must not speak for a start that failed.
+    expect(job.outputs).toEqual({ 'started-sha512': "${{ steps.start.outcome == 'success' && steps.start.outputs.sha512 || '' }}" });
+    expect(job).toMatchObject({ needs: 'build-desktop-host', if: release.jobs.publish.if, 'continue-on-error': true });
+  });
+
+  it('signs in a job that installs nothing, behind both, and only in the attempt that published', () => {
+    const job = release.jobs['offer-package'];
+    // The next release waits for this job: short, and unable to fail the release.
+    expect(job).toMatchObject({ needs: ['build-desktop-host', 'publish', 'start-package'], 'continue-on-error': true, 'timeout-minutes': 2 });
+    expect(job.if?.split(' && ')).toEqual(['!cancelled()', "needs.publish.result == 'success'", "needs.publish.outputs.published-version != ''",
+      "needs.start-package.outputs.started-sha512 != ''", 'needs.publish.outputs.attempt == github.run_attempt']);
+    expect(job.steps.map((s) => s.uses ?? s.name)).toEqual(['actions/checkout@v4', 'actions/setup-node@v4', 'actions/download-artifact@v4', 'Sign and offer']);
+    expect(job.steps[3].run).not.toMatch(/npm (install|ci|exec)|npx/);
+    expect(job.steps[3].env).toMatchObject({ PACKED: '${{ needs.publish.outputs.package-sha512 }}', STARTED: '${{ needs.start-package.outputs.started-sha512 }}' });
+    expect(release.jobs.publish.outputs).toMatchObject({ 'package-sha512': '${{ steps.package.outputs.sha512 }}', attempt: '${{ github.run_attempt }}' });
+  });
+
+  it('packs once for npm and for our machines, and says which file by its sum', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-pack-step-'));
     try {
       const made = path.join(dir, 'instar-1.2.3.tgz');
       writeStandInScript(path.join(dir, 'npm'), '#!/bin/bash\necho "npm $*" >> "$PROBE_DIR/calls"\n');
       writeStandInScript(path.join(dir, 'node'), '#!/bin/bash\necho "node $*" >> "$PROBE_DIR/calls"\n' +
         'case "$2" in pack) mkdir -p "$4"; echo x > "$PROBE_DIR/instar-1.2.3.tgz"; echo "a note"; echo "$PROBE_DIR/instar-1.2.3.tgz";;\n' +
-        'smoke) while [ ! -e "$PROBE_DIR/stop" ]; do sleep 0.2; done;; esac\n');
+        'esac\n');
       const step = steps[names.indexOf('Pack the release once')];
       const run = (step.run ?? 'exit 99').replaceAll('${{ needs.build-desktop-host.outputs.source_sha }}', 'a'.repeat(40));
       const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', run], {
         env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PROBE_DIR: dir, RUNNER_TEMP: dir, GITHUB_OUTPUT: path.join(dir, 'output') },
         encoding: 'utf8', timeout: scaled(5_000),
       });
-      expect(result.status, result.stderr).toBe(0); // the smoke test is still hanging here
-      expect(fs.readFileSync(path.join(dir, 'output'), 'utf8')).toBe(`file=${made}\n`);
-      expect(fs.readFileSync(path.join(dir, 'calls'), 'utf8').split('\n').slice(0, 2)).toEqual(
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(path.join(dir, 'output'), 'utf8')).toBe(`file=${made}\nsha512=${createHash('sha512').update('x\n').digest('hex')}\n`);
+      expect(fs.readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n')).toEqual(
         ['npm run prepublishOnly', `node scripts/released-package.mjs pack ${'a'.repeat(40)} ${dir}/release`]);
       expect(steps[names.indexOf(PUBLISH)].run).toBe(`bash scripts/publish-npm-release.sh "\${{ steps.${step.id}.outputs.file }}"`);
     } finally {
-      fs.writeFileSync(path.join(dir, 'stop'), '');
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'publish-pack test cleanup' });
     }
   });

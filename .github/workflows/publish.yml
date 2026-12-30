@@ -175,6 +175,10 @@ jobs:
     outputs:
       # Set only after the release commit is on main; empty when nothing was published.
       published-version: ${{ steps.release-commit.outputs.version }}
+      cut-sha: ${{ steps.release-commit.outputs.cut }}
+      # Which file this job packed and gave to npm. The jobs below get the file itself, and trust only this sum.
+      package-sha512: ${{ steps.package.outputs.sha512 }}
+      attempt: ${{ github.run_attempt }}
     permissions:
       contents: write
       id-token: write
@@ -398,7 +402,7 @@ jobs:
         continue-on-error: false
 
       # Everything `npm publish` used to do inside itself for a folder, then ONE file: npm gets it, the
-      # smoke test starts it, and our machines can install it before npm lists the version.
+      # job start-package starts it, and our machines can install it before npm lists the version.
       # A fault here never stops a release: without a file the next step publishes the folder as before and warns.
       - name: Pack the release once
         id: package
@@ -408,9 +412,21 @@ jobs:
           npm run prepublishOnly
           file="$(node scripts/released-package.mjs pack "${{ needs.build-desktop-host.outputs.source_sha }}" "$RUNNER_TEMP/release" | tail -n 1)"
           test -s "$file"
-          echo "file=$file" >> "$GITHUB_OUTPUT"
-          # In the background and with its own time limits: nothing below waits for it, and a failure never stops the release.
-          nohup node scripts/released-package.mjs smoke "$file" "$RUNNER_TEMP/release/smoke.json" > "$RUNNER_TEMP/release/smoke.log" 2>&1 &
+          sum="$(shasum -a 512 "$file" | cut -d ' ' -f 1)"
+          printf 'file=%s\nsha512=%s\n' "$file" "$sum" >> "$GITHUB_OUTPUT"
+
+      # For start-package, which has been waiting for it. Nothing here waits for that job, and a failure never stops the release.
+      - name: Hand the packed file to the job that starts it
+        if: steps.package.outputs.file != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: packed-release-${{ github.run_attempt }}
+          path: ${{ steps.package.outputs.file }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
       - name: Publish to npm
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
@@ -467,20 +483,91 @@ jobs:
           fi
           # The tag remains on the published cut; the rebased main commit can
           # include a later PR's code and release-note fragments.
+          echo "cut=$(git rev-parse "refs/tags/v${{ steps.bump.outputs.version }}^{commit}")" >> "$GITHUB_OUTPUT"
           echo "version=${{ steps.bump.outputs.version }}" >> "$GITHUB_OUTPUT"
 
-      # After main has the release commit, because the next publication waits for that. The next release waits for
-      # this step, so it is short and can only warn: without it our machines wait for npm, as they always did.
-      - name: Offer the package to our own machines
-        if: steps.release-commit.outputs.version != ''
-        continue-on-error: true
-        timeout-minutes: 3
+  # A clean install downloads the newest fitting version of every dependency and runs it. That happens here, in a job
+  # that can only read: it cannot publish, sign, push or fill the cache that a later release restores.
+  # It starts beside the release and waits for the packed file, so that it is through when npm has taken the file.
+  start-package:
+    name: Start the packed release
+    runs-on: ubuntu-latest
+    needs: build-desktop-host
+    if: "github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]') && needs.build-desktop-host.outputs.superseded != 'true'"
+    continue-on-error: true
+    timeout-minutes: 15
+    permissions:
+      actions: read # is the packed file there yet?
+      contents: read
+    cache-mode: none
+    outputs:
+      # The sum of the file that started; empty when none did.
+      started-sha512: ${{ steps.start.outcome == 'success' && steps.start.outputs.sha512 || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-desktop-host.outputs.source_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Wait for the packed file
+        id: wait
         env:
           GH_TOKEN: ${{ github.token }}
+        run: node scripts/released-package.mjs wait "packed-release-${{ github.run_attempt }}"
+      - uses: actions/download-artifact@v4
+        if: steps.wait.outputs.there == 'true'
+        with:
+          name: packed-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+      - name: Install and start exactly this file
+        id: start
+        if: steps.wait.outputs.there == 'true'
+        run: node scripts/released-package.mjs smoke "$RUNNER_TEMP"/release/instar-*.tgz
+      - name: Say that this release did not start
+        if: "!cancelled() && steps.wait.outputs.there == 'true' && steps.start.outcome != 'success'"
+        run: echo "::warning::the packed release did not start here, so it is not offered to our own machines; they install it from npm"
+
+  # Signs, and installs nothing. The next release waits for this job, so it is short and can only warn: without it our
+  # machines wait for npm, as they always did. Only in the attempt that published: the signature names the attempt.
+  offer-package:
+    name: Offer the package to our own machines
+    runs-on: ubuntu-latest
+    needs: [build-desktop-host, publish, start-package]
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published-version != ''
+      && needs.start-package.outputs.started-sha512 != '' && needs.publish.outputs.attempt == github.run_attempt
+    continue-on-error: true
+    timeout-minutes: 2
+    permissions:
+      contents: write
+      id-token: write
+    cache-mode: none
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-desktop-host.outputs.source_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: packed-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+      - name: Sign and offer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKED: ${{ needs.publish.outputs.package-sha512 }}
+          STARTED: ${{ needs.start-package.outputs.started-sha512 }}
+          SOURCE: ${{ needs.build-desktop-host.outputs.source_sha }}
+          CUT: ${{ needs.publish.outputs.cut-sha }}
         run: |
-          node scripts/released-package.mjs offer "${{ steps.package.outputs.file }}" "$RUNNER_TEMP/release/smoke.json" "${{ needs.build-desktop-host.outputs.source_sha }}" \
-            "$(git rev-parse "refs/tags/v${{ steps.release-commit.outputs.version }}^{commit}")" \
-            || { tail -n 20 "$RUNNER_TEMP/release/smoke.log" || true; echo "::warning::this version was not offered to our own machines; they install it from npm"; }
+          node scripts/released-package.mjs offer "$RUNNER_TEMP"/release/instar-*.tgz "$PACKED" "$STARTED" "$SOURCE" "$CUT" \
+            || echo "::warning::this version was not offered to our own machines; they install it from npm"
 
   # The post-publish smoke test runs in its own workflow, on purpose: it waits for
   # npm to show the new version (about 10 minutes, up to 45), and a run of this
