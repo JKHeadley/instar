@@ -178,7 +178,7 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       q('#homeNeedsStrip .needs-close').click();
       const closed = status(), row = height();
       const released = Number(await (await fetch('/release')).text());
-      await wait('closed request and sessions', () => q('#homeNeedsStrip .needs-compact')?.textContent.includes('Which paper') && /task-5|See all 5|5 sessions/.test(q('#card-doing').textContent));
+      await wait('closed request and sessions', () => q('#homeNeedsStrip .needs-compact-first')?.textContent.includes('Which paper') && /task-5|See all 5|5 sessions/.test(q('#card-doing').textContent));
       const late = status(), lateRow = height(), sideways = doc().documentElement.scrollWidth > ${width};
       q('#homeNeedsStrip .needs-compact').click();
       return { initial, closed, row, released, late, lateRow, sideways, reopened: status(), text: strip.textContent };

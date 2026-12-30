@@ -80,11 +80,15 @@ export function stripModel(res, { expanded = false, max = STRIP_ROWS } = {}) {
 export function homeNeedsModel(model) {
   const count = Number.parseInt(model.badge, 10);
   return {
+    ...(model.firstHref ? { firstId: model.rows[0]?.id } : {}),
     combined: true,
     authoritative: true,
     state: model.state === 'loading' ? 'loading' : model.incomplete ? (count > 0 ? 'partial' : 'unknown') : model.state,
     count,
-    rows: model.rows.map((row) => ({ main: row.title })),
+    rows: model.rows.map((row, index) => ({
+      main: row.title,
+      ...(index === 0 && model.firstHref ? { action: { kind: 'href', href: model.firstHref } } : {}),
+    })),
     statusNote: model.line,
   };
 }
@@ -165,6 +169,7 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
   });
   const quiet = (text, click, attrs = {}) => button(text, click, { class: 'btn-quiet', ...attrs });
   let inbox = false, later = false, undo = null;
+  let compactKey = null;
   const save = async (row, until) => {
     if (!active || actionBusy || !inbox) return;
     if (until !== null && !(until > Date.now())) { actionStatus = 'Choose a time in the future.'; paint(); return; }
@@ -211,7 +216,9 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
   };
   const paint = () => {
     const max = home ? HOME_ROWS : STRIP_ROWS;
-    const m = stripModel(answer, { expanded, max });
+    // An unavailable request must not use up the only visible place on Home.
+    const filterFirst = answer?.data?.schemaVersion === 2 && !expanded;
+    const m = stripModel(answer, { expanded: expanded || filterFirst, max });
     const counts = inbox && answer?.ok && m.badge !== '?' && answer.data?.inbox;
     if (counts) {
       later = counts.showingLater;
@@ -228,6 +235,10 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
       if (m.rows.length < pageLength) {
         m.line = [m.line, 'Some requests cannot be completed on this device.'].filter(Boolean).join(' ');
       }
+    }
+    if (m.strict && filterFirst) {
+      m.more = Math.max(0, m.rows.length - max);
+      m.rows = m.rows.slice(0, max);
     }
     if (!home && hrefFor) {
       const all = stripModel(answer, { expanded: true });
@@ -258,7 +269,10 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
           host.dispatchEvent(new host.ownerDocument.defaultView.Event('chat-requests'));
       });
     }
-    onModel?.(m);
+    // Only use the destination of a row we actually draw. In-place actions stay in the list.
+    const rowHref = (row) => row && hrefFor && (!m.strict || isLegacyRow(row)) ? hrefFor(row.action) : null;
+    const firstHref = rowHref(m.rows[0]);
+    onModel?.({ ...m, firstHref });
     delete host.dataset.cut;
     host.hidden = !m.show && !home && !actionStatus;
     if (!m.show && (home || actionStatus)) {
@@ -276,11 +290,16 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     if (!open) {
       const c = compactLine(m);
       if (counts && counts.later) c.label = 'Needs you · ' + counts.active + ' · Later · ' + counts.later;
-      host.replaceChildren(el('button', { type: 'button', class: 'needs-compact', 'aria-expanded': 'false', 'aria-label': `${c.label}${c.first ? `: ${c.first}` : ''}. Show the list`, onclick: () => toggle(true) },
+      const linked = firstHref && c.first;
+      compactKey = linked ? JSON.stringify([m.rows[0].id, firstHref, m.rows[0].title]) : null;
+      const toggleList = el('button', { type: 'button', class: 'needs-compact', 'aria-expanded': 'false',
+        'aria-label': `${c.label}${!linked && c.first ? ': ' + c.first : ''}. Show the list`, onclick: () => toggle(true) },
         el('span', { class: TONE_DOT[c.tone] || 'dot attn', 'aria-hidden': 'true' }),
         el('span', { class: 'needs-compact-label', text: c.label }),
-        el('span', { class: 'needs-compact-first', text: c.first }),
-        el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' })));
+        ...(!linked ? [el('span', { class: 'needs-compact-first', text: c.first })] : []),
+        el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }));
+      host.replaceChildren(linked ? el('div', { class: 'needs-split' }, toggleList,
+        el('a', { class: 'needs-compact-first', text: c.first, href: firstHref })) : toggleList);
       return;
     }
     const heading = el('h2', { class: 'needs-heading', tabindex: '-1', text: m.title });
@@ -307,7 +326,7 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
           ...(signInMatchLine(r) ? [el('span', { class: 'needs-why needs-match', text: signInMatchLine(r) })] : []),
           createStrictAction(r, adapters))), reminderControls(r));
       }
-      const href = hrefFor ? hrefFor(r.action) : null;
+      const href = rowHref(r);
       const body = [el('span', { class: TONE_DOT[r.tone] || 'dot attn', 'aria-hidden': 'true' }),
         el('span', { class: 'needs-text' }, el('span', { class: 'needs-title', text: r.title }), el('span', { class: 'needs-why', text: r.why || '' }))];
       // A row that is its card (needs-one-list) keeps the source's own page one tap away; a row only linked to a card
@@ -405,17 +424,24 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     }
     const focused = document.activeElement;
     const focusInStrip = host.contains(focused);
+    const closedFocus = background && !open && focusInStrip;
+    const previousKey = closedFocus && focused.matches('a.needs-compact-first') ? compactKey : null;
     // Protect an existing action during polling. Focus on Hide while loading must not discard the first answer.
     // A background poll must not close the date picker or discard an unfinished edit.
     if (background && inbox && !denied && host.querySelector('details[open]')) return;
-    if (background && !inbox && answer?.ok && res?.ok && !failure && focusInStrip && focused.matches('a, button, .needs-groups')) return;
+    if (background && !closedFocus && !inbox && answer?.ok && res?.ok && !failure && focusInStrip && focused.matches('a, button, .needs-groups')) return;
     failure = res?.ok || denied ? null : res?.status === 409 ? 'stale' : 'retry';
     retryTarget = denied ? { cursor: null, start: 0 } : target;
     cursor = denied ? null : target.cursor;
     if (denied) expanded = false;
     answer = res || { ok: false, reason: 'no answer' };
     paint();
-    if ((background && focusInStrip) || (!background && document.activeElement === document.body)) host.querySelector('.needs-heading')?.focus();
+    if (closedFocus && !host.hidden) {
+      // Never redirect Enter to a different request after a background update.
+      const same = previousKey && previousKey === compactKey;
+      const target = same && host.querySelector('a.needs-compact-first');
+      (target || host.querySelector('button.needs-compact, .needs-heading'))?.focus({ preventScroll: true });
+    } else if ((background && focusInStrip) || (!background && document.activeElement === document.body)) host.querySelector('.needs-heading')?.focus();
   };
   const timer = setInterval(() => {
     if (!host.isConnected) { stop(); return; }

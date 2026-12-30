@@ -176,6 +176,41 @@ describe('console shell (jsdom)', () => {
     expect(doc.querySelector('#heroTitle')?.textContent).toBe('Choose a time');
   });
 
+  it('opens the failure named by Home using its own card link, without borrowing another row’s action', async () => {
+    const href = '#/work/board?card=wc_0123456789abcdef';
+    const failure = { id: 'backup', title: 'Garden backup failed', tone: 'bad', legacy: true, parser: 'legacy-v1', action: { kind: 'href', href } };
+    const mismatch = { title: 'Wrong card', presentation: 'work-card-question', source: 'workBoard',
+      action: { kind: 'answer', cardId: 'wc_1111111111111111' }, detail: { cardRead: '/work-board/cards/wc_2222222222222222' } };
+    const doc = await boot('t', () => needs([mismatch, failure, instruction('Choose a time')]));
+    expect(doc.querySelector('#heroTitle')?.textContent).toBe('Garden backup failed');
+    expect(doc.querySelector('#heroTitle a')?.getAttribute('href')).toBe(href);
+    expect(doc.querySelector('#homeNeedsStrip .needs-row-link')?.getAttribute('href')).toBe(href);
+  });
+
+  it('keeps keyboard focus on the same Home request and parks it on the heading when the destination changes', async () => {
+    let href = '#/work/board?card=wc_0123456789abcdef';
+    const doc = await boot('t', () => needs([{ id: 'backup', title: 'Garden backup failed', tone: 'bad',
+      legacy: true, parser: 'legacy-v1', action: { kind: 'href', href } }]));
+    Object.defineProperty(doc, 'visibilityState', { configurable: true, value: 'visible' });
+    const first = doc.querySelector<HTMLAnchorElement>('#heroTitle a')!;
+    expect(first?.getAttribute('href')).toBe(href);
+    first.focus();
+    const { STRIP_REFRESH_MS } = await import('../../dashboard/console/needs-strip.js');
+    await vi.advanceTimersByTimeAsync(STRIP_REFRESH_MS);
+    expect(doc.activeElement).toBe(first);
+    href = '#/work/board?card=wc_1111111111111111';
+    await vi.advanceTimersByTimeAsync(STRIP_REFRESH_MS);
+    expect(doc.querySelector('#heroTitle a')?.getAttribute('href')).toBe(href);
+    expect(doc.activeElement).toBe(doc.querySelector('#heroTitle'));
+  });
+
+  it('keeps Home unlinked when the first instruction has no link and the second row does', async () => {
+    const other = { title: 'Garden backup failed', legacy: true, parser: 'legacy-v1', action: { kind: 'href', href: '#/work/plans' } };
+    const doc = await boot('t', () => needs([instruction('Choose a time'), other]));
+    expect(doc.querySelector('#heroTitle')?.textContent).toBe('Choose a time');
+    expect(doc.querySelector('#heroTitle a')).toBeNull();
+  });
+
   it('uses a successful authoritative read while a separate promise status read fails', async () => {
     const old = ROUTES['/commitments?scope=mesh'];
     ROUTES['/commitments?scope=mesh'] = null;
@@ -191,6 +226,7 @@ describe('console shell (jsdom)', () => {
       complete: false, couldNotCheck: ['promises'],
     }));
     expect(doc.querySelector('#heroTitle')?.textContent).toBe('Choose a time');
+    expect(doc.querySelector('#heroTitle a')).toBeNull();
     expect(doc.querySelector('#heroSub')?.textContent).not.toContain('promises');
     expect(doc.querySelector('#homeStatusNote')?.textContent).toContain('Could not check promises.');
   });
