@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-30T11:07:32.872Z",
+  "slug": "group-first-message-is-looked-for-again",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 215,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 178,
+    "deletedLines": 37
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "11a2bf326dc05b9bf1b03394d23619774374bf05850f38a9df81b863023e72cb",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It decides when a key is pressed in a starting session, so another session reads the code. Every added path presses fewer keys or the same.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T11-07-07-687Z-group-first-message-is-looked-for-again-33ab2a3c.json",
+      "hash": "51277105a417de9bcb873f6d07307cb1e594c975",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-first-message-is-looked-for-again.md",
+      "hash": "bec20b29a3fac8cea9d96c3dc5a2ddc936ba1db1",
+      "stagedHash": "bec20b29a3fac8cea9d96c3dc5a2ddc936ba1db1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 256
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 145
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 177
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 806
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 88
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 150
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 93
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1286
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 178,
+        "deleted": 37,
+        "baseBlob": "c518b3910b7935fb6a6f2908f28db11302de5f44",
+        "stagedBlob": "8c881af899793fa6296f921b1285503cf7ae039c"
+      }
+    ]
+  }
+}

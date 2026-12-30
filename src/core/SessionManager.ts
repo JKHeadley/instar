@@ -150,10 +150,25 @@ const FIRST_MESSAGE_PROMPT_WAIT_MS = 3000;
  */
 const FIRST_MESSAGE_MENU_WAIT_MS = 60_000;
 
-/** Thrown before a delayed Enter when a dialog opened after the first message was pasted. */
+/**
+ * How long a delayed Enter goes on looking for the pasted first message while the screen proves
+ * nothing. Two messages held after one look were submitted 3 s and more than 10 s later (2026-12-27).
+ */
+const FIRST_MESSAGE_ENTER_LOOK_MS = 10_000;
+
+/**
+ * Called with tmux's own id of the session that got the paste (null when unknown), right before a
+ * delayed key. A throw or a rejection stops the remaining keys; a promise is awaited first.
+ */
+type DelayedKeyCheck = (pastedInto: string | null) => void | Promise<void>;
+
+/** What one look at the screen shows before a first message's delayed Enter. */
+type FirstMessageBoxLook = 'message' | 'dialog' | 'empty' | 'unreadable' | 'other';
+
+/** Thrown before a delayed Enter when the first message was pasted and its Enter must not be pressed. */
 class FirstMessageHeldError extends Error {
-  constructor(tmuxSession: string) {
-    super(`the first message for "${tmuxSession}" was pasted but a dialog opened before its Enter; no key pressed`);
+  constructor(tmuxSession: string, seen: string) {
+    super(`the first message for "${tmuxSession}" was pasted, then the screen showed ${seen}; no key pressed`);
     this.name = 'FirstMessageHeldError';
   }
 }
@@ -1675,6 +1690,10 @@ export class SessionManager extends EventEmitter {
   /** Sessions whose latest accepted message was queued in the delivery ledger, not typed (CMT-2795). */
   private readonly queuedNotTyped = new Map<string, { conversationId: string; deliveryId: string; held?: HeldTicket }>();
   private menuHeldInstance?: MenuHeldMessages;
+  /** Session id → until when its first message counts as on its way ('refused' = it was not submitted). */
+  private readonly firstMessageStates = new Map<string, number | 'refused'>();
+  /** True once the waiting first messages of the previous server process were gone through. */
+  private pendingInjectsSwept = false;
   /** Sessions whose latest message was refused before anything was typed (CMT-2792). */
   private readonly refusedBeforeTyping = new Set<string>();
   /** tmux session name → when noteCodexNeverStarted asked for its restarts since it last started. */
@@ -4905,7 +4924,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (session.claudeSessionId) return false;
     const startedMs = Date.parse(session.startedAt ?? '');
     if (!Number.isFinite(startedMs) || nowMs - startedMs < CODEX_NEVER_STARTED_GRACE_MS) return false;
-    if (this.pendingInjects.hasReplayablePendingInject(session.tmuxSession)) return false;
+    if (this.firstMessageUnderway(session, nowMs)) return false;
+    // A message that waits for an open menu is meant for this session alone: a restart would lose it.
+    if (this.menuHeld()?.waitsFor(session.tmuxSession)) {
+      const pane = this.captureOutput(session.tmuxSession, 40);
+      if (!pane || paneShowsOpenMenu(pane)) return false;
+    }
+    // A first message that was refused keeps its record, but it no longer holds back one waiting behind it in the ledger.
+    const behind = this.queuedNotTyped.get(session.tmuxSession);
+    if (this.pendingInjects.hasReplayablePendingInject(session.tmuxSession)
+      && !(this.firstMessageStates?.get(session.id) === 'refused' && behind && !behind.held)) return false;
     const decision = codexNeverStartedDecision(
       this.codexNeverStartedFlagged.get(session.tmuxSession) ?? [], nowMs,
       this.codexNeverStartedExhausted.has(session.tmuxSession),
@@ -8053,7 +8081,29 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (!session || session.framework !== 'codex-cli' || session.claudeSessionId) return false;
     if (session.startedWithoutText) return this.firstMessagePaneState(tmuxSession) !== 'ready';
     const startedAt = Date.parse(session.startedAt);
-    return Number.isFinite(startedAt) && now - startedAt >= graceMs;
+    if (!Number.isFinite(startedAt) || now - startedAt < graceMs) return false;
+    // Its first message is being typed right now (after a server restart that can be long after the
+    // start). Replacing the session here would lose that message; the new one waits behind it.
+    return !this.firstMessageUnderway(session, now);
+  }
+
+  /** Note how far a session's first message is. 'refused' = not submitted, a waiting message need not wait on. */
+  private noteFirstMessage(sessionId: string | undefined, state: number | 'refused'): void {
+    if (!sessionId || !this.firstMessageStates) return; // narrow harnesses build this class without its fields
+    for (const [id, until] of this.firstMessageStates) {
+      if (until !== 'refused' && until < Date.now()) this.firstMessageStates.delete(id);
+    }
+    if (state === 'refused') for (const [id, old] of this.firstMessageStates) {
+      if (old === 'refused' && !this.state.getSession(id)) this.firstMessageStates.delete(id);
+    }
+    this.firstMessageStates.set(sessionId, state);
+  }
+
+  /** The session's first message is waiting to be typed again after a restart, being typed, or just submitted. */
+  private firstMessageUnderway(session: Session, now: number): boolean {
+    const state = this.firstMessageStates?.get(session.id);
+    if (state !== undefined) return state !== 'refused' && now < state;
+    return !this.pendingInjectsSwept && this.pendingInjects.hasReplayablePendingInject(session.tmuxSession);
   }
 
   /**
@@ -11919,13 +11969,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
     options: { wait: boolean; onHandedOff?: () => void; promptGate?: boolean },
   ): Promise<void> {
     let handedOff = false;
+    const sessionId = this.state.findSessionByTmux(tmuxSession)?.id;
     const accepted = this.injectMessage(tmuxSession, initialMessage, {
       firstParty: { source: 'session-bootstrap' },
       // A starting session's first message: at the moment of the write, one fresh capture
       // must read as the ready prompt, or nothing is typed and the pending record stays.
       ...(options.promptGate ? {
         writeGate: () => this.firstMessageWriteGate(tmuxSession),
-        beforeDelayedEnter: () => this.firstMessageDelayedEnterCheck(tmuxSession, initialMessage),
+        beforeDelayedEnter: (pastedInto) => this.firstMessageDelayedEnterCheck(tmuxSession, initialMessage, sessionId, pastedInto),
       } : {}),
       conversationId: conversationId === undefined ? undefined : String(conversationId),
       onHandedOff: () => {
@@ -11956,6 +12007,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * via the existing degradation reporter and the bridge's own respawn paths.
    */
   private async handleReadyAndInject(
+    ...args: Parameters<SessionManager['typeFirstMessageWhenReady']>
+  ): Promise<void> {
+    const sessionId = this.state.findSessionByTmux(args[0])?.id;
+    this.noteFirstMessage(sessionId, Number.POSITIVE_INFINITY);
+    try {
+      await this.typeFirstMessageWhenReady(...args);
+    } catch (err) {
+      this.noteFirstMessage(sessionId, 'refused');
+      throw err;
+    }
+    // Pasted: its Enter and the transcript that proves it follow within moments. A held Enter has said so already.
+    if (sessionId && this.firstMessageStates?.get(sessionId) !== 'refused') {
+      this.noteFirstMessage(sessionId, Date.now() + CODEX_NEVER_STARTED_GRACE_MS);
+    }
+  }
+
+  private async typeFirstMessageWhenReady(
     tmuxSession: string,
     originalName: string | undefined,
     initialMessage: string,
@@ -12224,7 +12292,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           impact: 'A queued initial message may not have reached its session; the bridge respawns on the next inbound message.',
         });
       },
-    });
+    }).finally(() => { this.pendingInjectsSwept = true; });
     const total = result.redelivered.length + result.expired.length + result.deadSession.length + result.failed.length;
     if (total > 0) {
       console.log(`[SessionManager] Pending-inject recovery: ${result.redelivered.length} redelivered, ${result.deadSession.length} dead-session, ${result.expired.length} expired, ${result.failed.length} failed.`);
@@ -13204,7 +13272,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       /** Reserved automated sends keep provenance checks and cannot enter the deferred drain. */
       momentumGate?: () => boolean;
       /** First-party only: runs before each delayed Enter after a paste; a throw stops the keys. */
-      beforeDelayedEnter?: () => void;
+      beforeDelayedEnter?: DelayedKeyCheck;
       telegramInbound?: TelegramInboundIdentity;
     },
   ): boolean {
@@ -13580,7 +13648,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    */
   private injectFirstTextOfSilentStart(
     session: Session, text: string, conversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void,
-    writeGate?: () => boolean, beforeDelayedEnter?: () => void, telegramInbound?: TelegramInboundIdentity,
+    writeGate?: () => boolean, beforeDelayedEnter?: DelayedKeyCheck, telegramInbound?: TelegramInboundIdentity,
   ): boolean {
     const { tmuxSession, telegramTopicId } = session;
     const given = conversationId ? Number(conversationId) : NaN;
@@ -13591,11 +13659,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
     });
     this.state.saveSession({ ...session, startedWithoutText: undefined });
     let gateHeld = false;
+    this.noteFirstMessage(session.id, Date.now() + CODEX_NEVER_STARTED_GRACE_MS);
     const accepted = this.rawInject(tmuxSession, text, conversationId,
       () => { this.pendingInjects.clear(tmuxSession); onHandedOff?.(); }, onSubmitted,
       () => !(gateHeld = !this.firstMessageWriteGate(tmuxSession) || writeGate?.() === false),
-      () => { this.firstMessageDelayedEnterCheck(tmuxSession, text); beforeDelayedEnter?.(); }, false, telegramInbound);
+      (pastedInto) => {
+        const looks = this.firstMessageDelayedEnterCheck(tmuxSession, text, session.id, pastedInto);
+        return looks ? looks.then(() => beforeDelayedEnter?.(pastedInto)) : beforeDelayedEnter?.(pastedInto);
+      }, false, telegramInbound);
     if (!accepted) {
+      this.noteFirstMessage(session.id, 'refused');
       // The sender hears "no" and may send it again: a kept record would type it a second time.
       this.pendingInjects.clear(tmuxSession);
       if (gateHeld || this.refusedBeforeTyping.has(tmuxSession)) this.state.saveSession(session); // nothing was typed
@@ -13607,7 +13680,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void, immediateOnly = false, telegramInbound?: TelegramInboundIdentity, mayMeetMenu = false, typedByPerson = false): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: DelayedKeyCheck, immediateOnly = false, telegramInbound?: TelegramInboundIdentity, mayMeetMenu = false, typedByPerson = false): boolean {
     const silentStart = immediateOnly ? undefined : this.silentStartReadyForText(tmuxSession);
     if (silentStart) return this.injectFirstTextOfSilentStart(silentStart, text, authoritativeConversationId, onHandedOff, onSubmitted, writeGate, beforeDelayedEnter, telegramInbound);
     this.queuedNotTyped.delete(tmuxSession);
@@ -13826,11 +13899,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Set when the first-message check stopped the delayed Enter: that path has reported once,
     // and a tracked dispatch rewraps the throw, so the flag (not the error type) marks it.
     let heldBeforeEnter = false;
-    const delayedEnterCheck = beforeDelayedEnter ? (): void => {
-      try { beforeDelayedEnter(); } catch (err) {
-        if (err instanceof FirstMessageHeldError) heldBeforeEnter = true;
-        throw err;
-      }
+    const heldOr = (err: unknown): never => {
+      if (err instanceof FirstMessageHeldError) heldBeforeEnter = true;
+      throw err;
+    };
+    const delayedEnterCheck: DelayedKeyCheck | undefined = beforeDelayedEnter ? (pastedInto) => {
+      try {
+        const looks = beforeDelayedEnter(pastedInto);
+        return looks ? looks.catch(heldOr) : undefined;
+      } catch (err) { return heldOr(err); }
     } : undefined;
     const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
     const tmuxIdAtAccept = this.injectionSequencer().isBusy(tmuxSession) ? this.tmuxSessionIdOf(tmuxSession) : null;
@@ -13876,7 +13953,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
             conversationId, trackedDelivery.deliveryId, ownerMachineId, ownerEpoch,
           ) && this.localMachineId() === ownerMachineId
             && this.ownerEpochForConversation(conversationId) === ownerEpoch,
-          effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, text, framework, () => { lease.assertHeld(); delayedEnterCheck?.(); }, typedByPerson),
+          effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, text, framework, (pastedInto) => {
+            lease.assertHeld();
+            const looks = delayedEnterCheck?.(pastedInto);
+            return looks ? looks.then(() => lease.assertHeld()) : undefined;
+          }, typedByPerson),
         });
         // Bookkeeping must never free the pane while a submit is still scheduled: a throwing
         // refresh is logged, and the tail below is still handed to the sequencer.
@@ -13961,7 +14042,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     tmuxSession: string, text: string, framework: string | null,
     /** Called immediately before every key pressed after an await; a throw stops the remaining keys.
      *  Tracked callers pass the lease's assertHeld so a lost lease never sends another key. */
-    beforeDelayedKey?: () => void,
+    beforeDelayedKey?: DelayedKeyCheck,
     typedByPerson = false,
   ): void | Promise<void> {
     // D3 (docs/specs/confined-spawn-subscription-reroute.md): the real text chokepoint. A confined
@@ -14018,7 +14099,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         if (pasted) await injectionDelay(postPasteDelayMs);
         for (let i = firstEnterDone ? 1 : 0; i < enterPresses; i++) {
           if (i > 0) await injectionDelay(300);
-          beforeDelayedKey?.();
+          const check = beforeDelayedKey?.(pastedSessionId);
+          if (check) await check;
           // The text is in; a menu that opened meanwhile must not get its Enter. The stuck-input watch sends it later.
           if (this.paneHasOpenMenu(tmuxSession)) return;
           pressEnter();
@@ -14684,19 +14766,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return false;
   }
 
-  /**
-   * Before each delayed Enter of a starting session's first message (the paste is already
-   * in): press it only on POSITIVE evidence, from one capture, that the input box holds the
-   * message (tailShowsComposerWithText) and no dialog is showing. Anything else (a menu, a
-   * footerless dialog, an unreadable pane) presses no further key. The text may be sitting
-   * unsubmitted, so the pending record is kept but marked never to be replayed (a replay
-   * would type it a second time), and one report says the outcome is uncertain.
-   */
-  private firstMessageDelayedEnterCheck(tmuxSession: string, message: string): void {
+  /** One look, from one capture, at whether the input box holds the pasted first message. */
+  private lookForFirstMessage(tmuxSession: string, message: string): FirstMessageBoxLook {
     const output = this.captureOutput(tmuxSession, 20);
-    if (output && !paneShowsAccountOwnerDialog(output) && !paneShowsDialogFooter(output) && agyBoxHoldsMessage(output, message)) return;
-    const lines = (output ?? '').split('\n').filter(l => l.trim());
-    const dialog = !!output && (paneShowsAccountOwnerDialog(output) || paneShowsDialogFooter(output));
+    if (output === null) return 'unreadable';
+    const lines = output.split('\n').filter(l => l.trim());
+    if (lines.length === 0) return 'empty';
+    if (paneShowsAccountOwnerDialog(output) || paneShowsDialogFooter(output)) return 'dialog';
+    if (agyBoxHoldsMessage(output, message)) return 'message';
     // Codex shows a paste of up to about 1,000 characters in full, so the start of a long
     // message can sit above the last eight lines. Up there only that start counts, and only
     // directly after the last prompt glyph: an empty prompt, a numbered option or another
@@ -14705,18 +14782,82 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const box = lines.map(l => /[❯›]/.test(l)).lastIndexOf(true);
     const startsAbove = start.length >= 8 && box >= 0 && box < lines.length - 8
       && lines[box].split(/[❯›]/)[1].trimStart().startsWith(start);
-    if (!dialog && lines.length > 0 && (startsAbove || tailShowsComposerWithText(lines.slice(-8).join('\n'), message))) return;
-    const pending = this.pendingInjects.list().records.find(r => r.tmuxSession === tmuxSession && !r.tombstone && !r.doNotReplay);
-    if (pending) this.pendingInjects.record({ ...pending, doNotReplay: true });
-    console.error(`[SessionManager] A menu or dialog opened in "${tmuxSession}" after the first message was pasted: no Enter pressed. Outcome uncertain; the message is not replayed.`);
+    const tail = lines.slice(-8).join('\n');
+    if (startsAbove || tailShowsComposerWithText(tail, message)) return 'message';
+    return classifyPaneReadiness(tail) === 'menu' ? 'dialog' : 'other';
+  }
+
+  /**
+   * Before each delayed Enter of a starting session's first message (the paste is already in): press
+   * it only on POSITIVE evidence, from one capture, that the input box holds the message and no dialog
+   * is showing. A dialog that is SEEN presses no key at once. A screen that proves nothing (empty,
+   * unreadable, not drawn yet, other text) is looked at again every half second for at most
+   * FIRST_MESSAGE_ENTER_LOOK_MS: one unfinished picture used to count as an open menu.
+   *
+   * The look belongs to the session that got the paste. When that one has ended or another one has
+   * its name, no key is pressed and nothing is marked: the waiting record is the other one's.
+   *
+   * Without the evidence the text may be sitting unsubmitted, so the pending record is kept but
+   * marked never to be replayed (a replay would type it a second time), and one report names what
+   * was seen. The ordinary start is decided by the first look, without a wait.
+   */
+  private firstMessageDelayedEnterCheck(
+    tmuxSession: string, message: string, sessionId: string | undefined, pastedInto: string | null,
+  ): void | Promise<void> {
+    const until = Date.now() + FIRST_MESSAGE_ENTER_LOOK_MS;
+    const proven = (): boolean => {
+      const seen = this.lookForFirstMessage(tmuxSession, message);
+      if (this.pastedSessionIsGone(tmuxSession, sessionId, pastedInto, seen)) this.holdFirstMessageOfEndedSession(tmuxSession, sessionId);
+      if (seen === 'message') return true;
+      // While the server stops there is no time for another look: the outcome is written down now.
+      if (seen === 'dialog' || Date.now() >= until || this.injectionSequencer().isClosed()) this.holdFirstMessage(tmuxSession, sessionId, seen);
+      return false;
+    };
+    if (proven()) return;
+    return (async () => {
+      do await injectionDelay(500); while (!proven());
+    })();
+  }
+
+  /** The session that got the paste has ended, or another one carries its name now. */
+  private pastedSessionIsGone(tmuxSession: string, sessionId: string | undefined, pastedInto: string | null, seen: FirstMessageBoxLook): boolean {
+    if (sessionId && this.state.findSessionByTmux(tmuxSession)?.id !== sessionId) return true;
+    const idNow = pastedInto ? this.tmuxSessionIdOf(tmuxSession) : null;
+    if (idNow) return idNow !== pastedInto;
+    return seen === 'unreadable' && !this.tmuxSessionExists(tmuxSession);
+  }
+
+  private holdFirstMessageOfEndedSession(tmuxSession: string, sessionId: string | undefined): never {
+    const seen = 'that its session had ended or been replaced';
+    this.noteFirstMessage(sessionId, 'refused');
+    console.error(`[SessionManager] The session "${tmuxSession}" ended or was replaced after its first message was pasted: no Enter pressed, and nothing changed for a session that has its name now.`);
     DegradationReporter.getInstance().report({
       feature: 'SessionManager.handleReadyAndInject',
       primary: 'Submit the initial message once it is pasted',
-      fallback: `A menu or dialog opened in "${tmuxSession}" after the paste; no Enter was pressed`,
-      reason: 'Why: Enter on a menu or dialog selects its focused option, which can quit the session.',
+      fallback: `The session "${tmuxSession}" ended or was replaced after the paste; no Enter was pressed`,
+      reason: 'Why: the Enter belongs to the session that got the text. Another session with the same name has a first message of its own.',
+      impact: 'The initial message of the ended session was not submitted there.',
+    });
+    throw new FirstMessageHeldError(tmuxSession, seen);
+  }
+
+  private holdFirstMessage(tmuxSession: string, sessionId: string | undefined, look: Exclude<FirstMessageBoxLook, 'message'>): never {
+    const seen = { dialog: 'a menu or dialog', empty: 'an empty screen', unreadable: 'nothing, because it could not be read', other: 'a text that is not the message' }[look];
+    this.noteFirstMessage(sessionId, 'refused');
+    const pending = this.pendingInjects.list().records.find(r => r.tmuxSession === tmuxSession && !r.tombstone && !r.doNotReplay
+      && (!sessionId || !r.telegramSessionId || r.telegramSessionId === sessionId));
+    if (pending) this.pendingInjects.record({ ...pending, doNotReplay: true });
+    console.error(`[SessionManager] After the first message was pasted into "${tmuxSession}" the screen showed ${seen}: no Enter pressed. Outcome uncertain; the message is not replayed.`);
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.handleReadyAndInject',
+      primary: 'Submit the initial message once it is pasted',
+      fallback: `After the paste the screen of "${tmuxSession}" showed ${seen}; no Enter was pressed`,
+      reason: look === 'dialog'
+        ? 'Why: Enter on a menu or dialog selects its focused option, which can quit the session.'
+        : `Why: Enter is pressed only when the message is seen in the input box, and it was not seen within ${FIRST_MESSAGE_ENTER_LOOK_MS / 1000} seconds.`,
       impact: 'The initial message may be sitting unsubmitted; it is NOT replayed automatically (a replay could type it twice). Its pending record is kept, marked do-not-replay, and expires; the bridge respawns on the next inbound message.',
     });
-    throw new FirstMessageHeldError(tmuxSession);
+    throw new FirstMessageHeldError(tmuxSession, seen);
   }
 
   private reportFirstMessageRefusal(tmuxSession: string, paneState: PaneReadiness | null, when: string): void {
