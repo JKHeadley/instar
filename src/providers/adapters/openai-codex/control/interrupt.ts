@@ -22,7 +22,7 @@ class OpenAiCodexInterrupt implements Interrupt {
   async interrupt(session: SessionHandle, _options?: InterruptOptions): Promise<void> {
     const tmuxName = tmuxSessionFromHandle(session);
     try {
-      execFileSync(this.config.tmuxPath, ['send-keys', '-t', tmuxName, 'C-c'], {
+      execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxName}:`, 'C-c'], {
         encoding: 'utf-8',
         timeout: 5000,
       });

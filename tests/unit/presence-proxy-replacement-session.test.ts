@@ -183,8 +183,10 @@ describe('the watch continues after a held or skipped first check', () => {
     await vi.advanceTimersByTimeAsync(T3 + 20_000);
     expect(sent.some(stoppedAlarm)).toBe(false);
     // Tier 2 ran and the real 5-minute check fired on the live replacement.
-    expect(sent.length).toBeGreaterThanOrEqual(2);
-    expect(sent.some(t => t.includes('5-minute check'))).toBe(true);
+    expect(proxy.getState(-4242)?.tier2FiredAt).toBeTruthy();
+    expect(proxy.getState(-4242)?.tier3FiredAt).toBeTruthy();
+    // A replacement with no readable progress gets only one uncertainty notice.
+    expect(sent.filter(t => t.includes('can’t tell what has changed'))).toHaveLength(1);
   });
 
   it('a spawn hold that ends after the Tier 2 mark still reaches the 5-minute check', async () => {
@@ -201,7 +203,9 @@ describe('the watch continues after a held or skipped first check', () => {
     starting = false;
     await vi.advanceTimersByTimeAsync(T3);
     expect(sent.some(stoppedAlarm)).toBe(false);
-    expect(sent.some(t => t.includes('5-minute check'))).toBe(true);
+    expect(proxy.getState(-4242)?.tier3FiredAt).toBeTruthy();
+    // A replacement with no readable progress gets only one uncertainty notice.
+    expect(sent.filter(t => t.includes('can’t tell what has changed'))).toHaveLength(1);
   });
 });
 

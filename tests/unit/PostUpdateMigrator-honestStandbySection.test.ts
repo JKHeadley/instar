@@ -61,6 +61,7 @@ describe('PostUpdateMigrator — Honest standby (turn-receipts) CLAUDE.md sectio
     const after = fs.readFileSync(claudeMdPath, 'utf-8');
     expect(after).toContain('Honest standby (turn-receipts)');
     expect(after).toContain('StuckSignatureClassifier');
+    expect(after).toContain('after two and five minutes, then every five minutes');
     expect(after).toContain('actively working');
   });
 
