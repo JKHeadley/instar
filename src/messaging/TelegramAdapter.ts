@@ -920,6 +920,8 @@ export class TelegramAdapter implements MessagingAdapter {
   public onListSessions: (() => Array<{ name: string; tmuxSession: string; status: string; alive: boolean }>) | null = null;
   public onIsSessionAlive: ((tmuxSession: string) => boolean) | null = null;
   public onIsSessionActive: ((tmuxSession: string) => Promise<boolean>) | null = null;
+  /** True while never-silent watches a waiting message of this topic and tells the person itself: no second line from here. */
+  public onWaitingLineElsewhere: ((topicId: number) => boolean) | null = null;
 
   /**
    * Route-command handler. Called when a user posts `/route <framework>`
@@ -4640,7 +4642,15 @@ export class TelegramAdapter implements MessagingAdapter {
     }
   }
 
+  private checkingStalls = false;
+  /** One look at a time: a look takes seconds, and two side by side would tell the person twice. */
   private async checkForStalls(): Promise<void> {
+    if (this.checkingStalls) return;
+    this.checkingStalls = true;
+    try { await this.lookForStalls(); } finally { this.checkingStalls = false; }
+  }
+
+  private async lookForStalls(): Promise<void> {
     const stallMinutes = this.config.stallTimeoutMinutes ?? 5;
     const stallThresholdMs = stallMinutes * 60 * 1000;
     const now = Date.now();
@@ -4667,6 +4677,8 @@ export class TelegramAdapter implements MessagingAdapter {
         } catch {
           // Verifier failed — fall through to alert
         }
+        // The look takes seconds: an answer that came meanwhile has taken this message off the list.
+        if (this.pendingMessages.get(key) !== pending) continue;
       }
 
       pending.alerted = true;
@@ -4718,7 +4730,7 @@ export class TelegramAdapter implements MessagingAdapter {
         }
       }
 
-      if (!isQuotaDeath) {
+      if (!isQuotaDeath && !this.onWaitingLineElsewhere?.(pending.topicId)) {
         const minutesAgo = Math.round((now - pending.injectedAt) / 60000);
 
         // LLM gate: confirm alert is warranted before sending user-facing message
