@@ -144,4 +144,10 @@ describe('WSL interop wiring', () => {
     expect(wait).toBeGreaterThan(-1);
     expect(wait).toBeLessThan(src.indexOf("scripts/install-windows-desktop-companion.mjs'), '--enable'"));
   });
+
+  it('the server keeps answering while the installer runs', () => {
+    const src = fs.readFileSync('src/commands/server.ts', 'utf8');
+    const script = src.indexOf("scripts/install-windows-desktop-companion.mjs'), '--enable'");
+    expect(src.slice(0, script).match(/\bexecFile\w*\(/g)?.at(-1)).toBe('execFileAsync(');
+  });
 });
