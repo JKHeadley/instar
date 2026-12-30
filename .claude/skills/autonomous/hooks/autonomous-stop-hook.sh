@@ -463,6 +463,14 @@ goal_snippet() {
 }
 # hook-capability: PLAIN_RUN_END
 # Only plain descriptions belong in the final message.
+# hook-capability: DEFERRED_END
+judged_ending() {
+  if printf '%s' "${EVAL_RESP:-}" | jq -e '.putOffByPerson == true' >/dev/null 2>&1; then
+    printf '%s has ended. You had asked to leave the rest for later.' "$(task_label)"
+  else
+    printf '%s is finished.' "$(task_label)"
+  fi
+}
 task_label() {
   local shown
   shown=$(goal_snippet)
@@ -1566,7 +1574,7 @@ if [[ "${CD_BLOCK_TERMINAL:-}" != "true" ]] && [[ -n "$COMPLETION_CONDITION" ]] 
       if realcheck_gate; then
         emit "✅ Autonomous mode: completion condition met (independent evaluator): ${EVAL_REASON}"
         run_end_call "met"
-        notify_terminal_stop "$(task_label) is finished."
+        notify_terminal_stop "$(judged_ending)"
         rm -f "$STATE_FILE" "$CD_BACKOFF_STATE" 2>/dev/null || true
         exit 0
       fi
@@ -1576,7 +1584,7 @@ if [[ "${CD_BLOCK_TERMINAL:-}" != "true" ]] && [[ -n "$COMPLETION_CONDITION" ]] 
       if realcheck_gate; then
         emit "✅ Autonomous mode: completion condition met (independent evaluator): ${EVAL_REASON}"
         run_end_call "met"
-        notify_terminal_stop "$(task_label) is finished."
+        notify_terminal_stop "$(judged_ending)"
         rm -f "$STATE_FILE"
         exit 0
       fi

@@ -10841,22 +10841,11 @@ export function createRoutes(ctx: RouteContext): Router {
   const scopeAccretionRatifier = new ScopeAccretionRatifier({
     store: autonomousRunStore,
     getOperatorUid: (topicId: number) => ctx.topicOperatorStore?.getOperator(topicId)?.uid ?? null,
-    sendToTopic: async (topicId: number, text: string, inboundMessageId?: number) => {
-      if (!ctx.telegram) throw new Error('telegram adapter unavailable');
-      const envelope = inboundMessageId !== undefined ? { origin: 'automated' as const, category: 'command-response' as const, sourceContext: 'scope-ratification', inboundMessageId: String(inboundMessageId) } : stampNotification();
-      const r = await withNotificationEnvelope(envelope, async () => (ctx.telegram)!.sendToTopic(topicId, text));
-      return r.recorded ? r : { messageId: requireTelegramDelivery(r).messageId };
+    stopped: rec => {
+      const marker = readAutonomousRunMarkers(ctx.config.stateDir, rec.topicId);
+      return !!marker?.stopped && (marker.stoppedAtMs == null || marker.stoppedAtMs >= Date.parse(rec.startedAt));
     },
-    // The phone must be able to open it: the tunnel's address when up, localhost only with no
-    // tunnel at all; while a configured tunnel is starting the link is left out (reply-to-ratify still works).
-    dashboardLink: (() => {
-      const resolveOrigin = createOperatorLinkOriginResolver({ port: ctx.config.port, tunnelConfigured: () => !!ctx.tunnel, tunnelUrl: () => ctx.tunnel?.url });
-      return (topicId: string) => {
-        const origin = originOrNull(resolveOrigin());
-        return origin ? `${origin}/dashboard?ratify-deferral=${encodeURIComponent(topicId)}` : null;
-      };
-    })(),
-    judgeYes: judgePermissionAnswer,
+    judgeYes: (question, answer) => judgeClearYes(ctx.intelligence ?? null, question, answer, 'defer'),
     recordMetric: (o) => scopeAccretionMetric(o, 'ratification'),
     log: (m) => console.warn(m),
   });
@@ -12333,6 +12322,7 @@ export function createRoutes(ctx: RouteContext): Router {
                   `${clampPathList(unbuiltPaths)}` +
                   (deletedPaths.length ? ` — DELETED accreted deliverables (deletion is not an exit): ${clampPathList(deletedPaths, 20)}` : '') +
                   (comp.degraded ? ' [corroborationDegraded: merged-PR evidence could not be fully fetched this pass]' : '') +
+                  ' If the owner puts all this work off, describe what remains in your ordinary reply, without file names or counts. The full set and the decision are in lastUnbuilt and ratifications in the run record under state/autonomous-server.' +
                   goalNote,
                 scopeAccretion: {
                   hold: true,
@@ -12396,7 +12386,8 @@ export function createRoutes(ctx: RouteContext): Router {
       // that actually leaves this handler as met:true).
       const markMetTerminal = (): void => {
         if (armedRecord && autonomousRunStore.isActive(armedRecord)) {
-          autonomousRunStore.markTerminal(armedRecord.topicId, armedRecord.runId, 'met', 'met:true final verdict');
+          const ended = autonomousRunStore.markTerminal(armedRecord.topicId, armedRecord.runId, 'met', 'met:true final verdict');
+          if (ended?.ratifiedArtifacts.length) Object.assign(verdict, { putOffByPerson: true });
         }
       };
       // ── Live-user-channel-proof veto (spec §4) ──────────────────────────────
@@ -36723,8 +36714,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
     // ── Scope-accretion ratification observer (R45 — lifeline-forward ingress) ──
     // The server's OTHER in-process receive path: lifeline-owned-polling agents
-    // never run TelegramAdapter.processUpdate, so the defer-trigger/confirmation
-    // matcher fires here too. Signal-only: fire-and-forget, never blocks routing.
+    // never run TelegramAdapter.processUpdate, so the held-work decision
+    // runs here too. Signal-only: fire-and-forget, never blocks routing.
     if (messageId && text) {
       const fwdReplyTo = typeof req.body.replyToMessageId === 'number' ? req.body.replyToMessageId : undefined;
       void scopeAccretionRatifier.observeInbound({
