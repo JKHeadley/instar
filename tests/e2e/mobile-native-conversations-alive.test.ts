@@ -14,6 +14,7 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
@@ -39,7 +40,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-conversations-alive.test.ts' });
 });
 
-async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object, live = false) {
+async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object, live = false, peerUrl?: string) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'native-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -67,7 +68,8 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
   const tracker = new InitiativeTracker(stateDir);
   const readMarkers = new ConversationReadMarkerStore({ stateDir });
   readMarkers.markCatchUpSettled();
-  const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never, ...(live ? { liveConfig: new LiveConfig(stateDir), readMarkers } : {}) });
+  const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never, ...(live ? { liveConfig: new LiveConfig(stateDir), readMarkers } : {}),
+    ...(peerUrl ? { resolvePeerUrls: () => [{ machineId: 'm_second', url: peerUrl, kind: 'lan' as const }] } : {}) });
   servers.push(server);
   return { server, stateDir, spawned, tracker };
 }
@@ -325,6 +327,28 @@ describe('native app conversations — production wiring', () => {
     expect((await read()).body.attention).toEqual({ current: 'telegram:66', earlier: ['telegram:55', 'telegram:77'] });
     state.set('agent-attention-topic', 88);
     expect((await read()).body.attention).toBeUndefined();
+  });
+
+  it('a long read keeps the chats of a second machine that gives no answer, and says that it is incomplete', async () => {
+    let answers = true;
+    const peer = http.createServer((req, res) => {
+      if (!answers) { req.socket.destroy(); return; }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ownerProjectionVersion: 1, listCoverageComplete: true, nextCursor: null,
+        conversations: [{ id: 77, platform: 'telegram', title: 'Garden plan', lastActivity: '2031-01-01T08:00:00.000Z', lastPreview: null }] }));
+    });
+    await new Promise<void>((resolve) => peer.listen(0, '127.0.0.1', resolve));
+    try {
+      const { server } = await boot(true, undefined, undefined, false, `http://127.0.0.1:${(peer.address() as { port: number }).port}`);
+      const read = async () => (await request(server.getApp()).get('/mobile/conversations?scope=pool&limit=500')
+        .set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e').expect(200)).body;
+      const ids = (b: { conversations: Array<{ id: unknown }> }) => b.conversations.map((c) => c.id);
+      expect(ids(await read())).toEqual([77]);
+      answers = false;
+      const late = await read();
+      expect(ids(late)).toEqual([77]);
+      expect(late).toMatchObject({ listCoverageComplete: false, pool: { failed: [{ machineId: 'm_second' }] } });
+    } finally { await new Promise<void>((resolve) => { peer.close(() => resolve()); peer.closeAllConnections(); }); }
   });
 
   it('is off on a fleet agent: the routes answer 503', async () => {

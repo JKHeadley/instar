@@ -32,7 +32,7 @@ import { normalizeCreationParentRef, type AppCreationContext } from '../core/App
 //   *Live-User-Channel Proof Before Done*
 
 import { withConversationPeerDeadline } from './conversationPeerDeadline.js';
-import { ConversationPeerPages, waitingFields, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
+import { ConversationPeerPages, sendWithSteadyTag, waitingFields, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
 import { parseMarker } from '../messaging/AgentTelegramComms.js';
 import { signedInPinSource } from './ownerPinSource.js';
 import { OrgPackStore } from '../core/OrgPackStore.js';
@@ -25153,7 +25153,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const unresolved = [...knownIds].filter(id => !named.has(id)).sort((a, b) => a - b);
     unnamedTopicIds = new Set(unresolved);
     poolMainNames = new Map([...named.values()].filter(t => !isIssuesTopicId(t.topicId)).map(t => [t.topicName.toLowerCase().trim(), t.topicId]));
-    res.json({
+    sendWithSteadyTag(res, {
       topics: filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId),
       pool: { failed, ...(req.query.waiting === '1' ? waitingFields(parts) : {}), unresolved },
     });
@@ -26726,7 +26726,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       .slice(-limit);
     // After the merge, own-row-wins dedupe and the device join, never before (same reason as above).
     const joinedPool = joinForDevice(merged, cutoff);
-    res.json({ topicId, ...filterKnownRows(isDevice ? stripViewSignatures(joinedPool) : joinedPool, knownRows), historyCursorVersion: 2, pool: { failed, ...waiting, queried: peers.map(p => p.machineId), via, asleepOrUnreachable, ...(truncatedBy.length ? { truncated: truncatedBy } : {}) }, ...readUpToField(), ...pinsField() });
+    sendWithSteadyTag(res, { topicId, ...filterKnownRows(isDevice ? stripViewSignatures(joinedPool) : joinedPool, knownRows), historyCursorVersion: 2, pool: { failed, ...waiting, queried: peers.map(p => p.machineId), via, asleepOrUnreachable, ...(truncatedBy.length ? { truncated: truncatedBy } : {}) }, ...readUpToField(), ...pinsField() });
   });
 
   // ── Message Log Search ──────────────────────────────────────────
