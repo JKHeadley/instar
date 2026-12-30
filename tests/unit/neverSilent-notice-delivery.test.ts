@@ -467,7 +467,6 @@ describe('one line after five minutes', () => {
 
   it.each([
     ['the answer came at 4:59', (h: ReturnType<typeof harness>) => h.w.onReply('telegram', '7')],
-    ['a standby line is out', (h: ReturnType<typeof harness>) => h.w.onStandby('telegram', '7')],
   ])('nothing when %s', async (_name, happened) => {
     const h = harness({ judge: hangs });
     h.w.onInbound('telegram', '7', '1', 'hi');
@@ -475,6 +474,75 @@ describe('one line after five minutes', () => {
     t += 14_000; happened(h);
     await lookUntil(h, 30);
     expect(h.sent).toEqual([]);
+  });
+
+  it.each([
+    ['a line that says "at work", then silence, whatever old words stand on the screen', 'Read Write Bash 1200 tokens', [5.5, LINE]],
+    ['a line that says "at work", and work to be seen', null, null],
+  ] as const)('%s', async (_name, still, told) => {
+    let step = 0;
+    const h = harness({ judge: hangs, pane: () => still ?? `step ${step++}` });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    t += 22_000; h.w.onStandby('telegram', '7');
+    await lookUntil(h, 5.25);
+    expect(h.sent).toEqual([]);
+    if (told) { await lookUntil(h, told[0]); expect(h.sent).toEqual([told[1]]); }
+    await lookUntil(h, 30);
+    expect(h.sent).toEqual(told ? [told[1]] : []);
+  });
+
+  it('work that stops after a standby line is told a minute later, not before', async () => {
+    let step = 0, working = true;
+    const h = harness({ judge: hangs, pane: () => `step ${working ? step++ : step}` });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    h.w.onStandby('telegram', '7');
+    await lookUntil(h, 12);
+    working = false;
+    await lookUntil(h, 12.75);
+    expect(h.sent).toEqual([]);
+    await lookUntil(h, 13.5);
+    expect(h.sent).toEqual([LINE]);
+  });
+
+  it('a line that did not get out waits while work is seen again, and comes once it stops', async () => {
+    let step = 0, working = false, fails = true;
+    const tried: number[] = [], got: string[] = [];
+    const h = harness({ judge: hangs, outcome: async () => ({ state: 'not-sent' }), pane: () => `step ${working ? step++ : step}`,
+      send: async (_p, _k, text) => { tried.push(t); if (fails) throw new Error('held'); got.push(text); return 'm1'; } });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    h.w.onStandby('telegram', '7');
+    await lookUntil(h, 5);
+    expect(tried).toHaveLength(1);
+    working = true; fails = false;
+    await lookUntil(h, 12);
+    expect(got).toEqual([]);
+    working = false;
+    await lookUntil(h, 30);
+    expect(got).toEqual([LINE]);
+  });
+
+  it('a standby line just before the five minutes puts the next line off by five minutes', async () => {
+    const h = harness({ judge: hangs });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    h.w.onStandby('telegram', '7');
+    await lookUntil(h, 4.75);
+    h.w.onStandby('telegram', '7');
+    await lookUntil(h, 9.5);
+    expect(h.sent).toEqual([]);
+    await lookUntil(h, 30);
+    expect(h.sent).toEqual([LINE]);
+  });
+
+  it('the judged sweep keeps the same five minutes and the same look at the screen', async () => {
+    let step = 0, working = true;
+    const h = harness({ verdict: { silenceClass: 'undetermined', confidence: 0 }, pane: () => `step ${working ? step++ : step}` });
+    h.w.onInbound('telegram', '7', '1', 'hi');
+    h.w.onStandby('telegram', '7');
+    await lookUntil(h, 12);
+    expect(h.sent).toEqual([]);
+    working = false;
+    await lookUntil(h, 30);
+    expect(h.sent).toHaveLength(1);
   });
 
   it('nothing here when another machine leads the conversation', async () => {
