@@ -6,7 +6,7 @@
  * no-loss rule (a copy is never deleted or truncated).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,35 @@ import {
   claudeConfigHomes,
 } from '../../src/core/claudeResumeTranscript.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ensureResumeTranscriptInConfigHome } from '../../src/core/SessionRefresh.js';
+
+/** Stands in for the Mac's `/bin/cp -c`: notes the call and copies the files; can die in the middle. */
+const cp = vi.hoisted(() => ({ calls: [] as string[][], dies: false, meanwhile: () => {} }));
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  const files = await import('node:fs');
+  const { basename, join } = await import('node:path');
+  const clone = (args: string[]) => {
+    cp.calls.push(args);
+    const from = args.slice(1, -1), to = args.at(-1)!, folder = files.existsSync(to);
+    for (const file of from) {
+      const made = folder ? join(to, basename(file)) : to;
+      if (cp.dies) { files.writeFileSync(made, 'part'); throw new Error('cp died'); }
+      files.copyFileSync(file, made);
+      const { atime, mtime } = files.statSync(file);
+      files.utimesSync(made, atime, mtime);
+    }
+    cp.meanwhile();
+  };
+  return {
+    ...actual,
+    execFileSync: (file: string, args: string[], options: object) => (file === '/bin/cp' ? clone(args) : actual.execFileSync(file, args, options)),
+    execFile: (file: string, args: string[], options: object, done: (error: Error | null) => void) => {
+      if (file !== '/bin/cp') return actual.execFile(file, args, options, done);
+      setImmediate(() => { try { clone(args); done(null); } catch (error) { done(error as Error); } });
+    },
+  };
+});
 
 const UUID = '56f6396f-85ff-4e3a-8003-9ed6c3bf5ca2';
 const SLUG = '-Users-justin-Documents-Projects-sagemind';
@@ -146,6 +175,63 @@ describe('placeResumeTranscript', () => {
     expect(await placeResumeTranscript(UUID, path.join(home, '.claude-followme-sagemind-dawn'), home)).toBe('copied');
     expect(fs.readFileSync(path.join(dstAttach, 'a.txt'), 'utf-8')).toBe('from source');
     expect(fs.readFileSync(path.join(dstAttach, 'b.txt'), 'utf-8')).toBe('already here');
+  });
+
+  describe('on a Mac', () => {
+    const platform = process.platform;
+    const LARGE = 8 * 1024 * 1024;
+    const from = '.claude-followme-maple', to = '.claude-followme-birch';
+    const attachments = (login: string) => path.join(home, login, 'projects', SLUG, UUID, 'tool-results');
+    const long = () => interactiveTranscript([record('user', '2026-09-15T23:34:31.416Z', { text: 'x'.repeat(LARGE) })]);
+    /** Everything below the project folder of the target, with nothing unfinished left in it. */
+    const names = () => (fs.readdirSync(path.dirname(target(to)), { recursive: true }) as string[]).sort();
+
+    beforeEach(() => {
+      Object.assign(cp, { calls: [], dies: false, meanwhile: () => {} });
+      Object.defineProperty(process, 'platform', { value: 'darwin' });
+    });
+    afterEach(() => { Object.defineProperty(process, 'platform', { value: platform }); vi.unstubAllEnvs(); });
+
+    it.each(['place', 'ensure'])('a long record is cloned into the other login instead of written again (%s)', async (way) => {
+      const source = write(from, long());
+      fs.utimesSync(source, new Date(0), new Date(0));
+      fs.mkdirSync(path.join(home, to));
+      if (way === 'place') expect(await placeResumeTranscript(UUID, path.join(home, to), home)).toBe('copied');
+      else { vi.stubEnv('HOME', home); expect(ensureResumeTranscriptInConfigHome(UUID, path.join(home, to))).toBe(true); }
+      expect(cp.calls).toEqual([['-c', source, expect.stringContaining(path.dirname(target(to)))]]);
+      expect(names()).toEqual([`${UUID}.jsonl`]);
+      expect(fs.readFileSync(target(to)).equals(fs.readFileSync(source))).toBe(true);
+      expect(fs.statSync(target(to)).mtimeMs).toBeGreaterThan(1e12);
+    });
+
+    it('the attachments of a folder are cloned in few calls, and one that is there or arrives meanwhile stays', async () => {
+      write(from, interactiveTranscript([record('user', '2026-09-15T23:34:31.416Z')]));
+      for (const login of [from, to]) fs.mkdirSync(attachments(login), { recursive: true });
+      const all = Array.from({ length: 201 }, (_, i) => `n${i}.txt`);
+      for (const name of [...all, 'there.txt', 'late.txt']) fs.writeFileSync(path.join(attachments(from), name), `from source ${name}`);
+      fs.writeFileSync(path.join(attachments(to), 'there.txt'), 'already here');
+      cp.meanwhile = () => fs.writeFileSync(path.join(attachments(to), 'late.txt'), 'came meanwhile');
+      expect(await placeResumeTranscript(UUID, path.join(home, to), home)).toBe('copied');
+      expect(cp.calls).toHaveLength(2);
+      expect(cp.calls.flat().filter((arg) => arg.endsWith('there.txt'))).toEqual([]);
+      const read = (name: string) => fs.readFileSync(path.join(attachments(to), name), 'utf-8');
+      expect(all.map(read)).toEqual(all.map((name) => `from source ${name}`));
+      expect([read('there.txt'), read('late.txt')]).toEqual(['already here', 'came meanwhile']);
+      expect(fs.statSync(path.join(attachments(to), 'n0.txt')).mode & 0o777).toBe(0o600);
+      expect(names().filter((name) => name.includes('.clone-') || name.includes('.tmp-'))).toEqual([]);
+    });
+
+    it('a clone that dies half way costs nothing: every file is copied in full', async () => {
+      const source = write(from, long());
+      fs.mkdirSync(attachments(from), { recursive: true });
+      for (const name of ['a.txt', 'b.txt']) fs.writeFileSync(path.join(attachments(from), name), `whole ${name}`);
+      cp.dies = true;
+      expect(await placeResumeTranscript(UUID, path.join(home, to), home)).toBe('copied');
+      expect(cp.calls).toHaveLength(2);
+      expect(fs.readFileSync(target(to)).equals(fs.readFileSync(source))).toBe(true);
+      expect(['a.txt', 'b.txt'].map((name) => fs.readFileSync(path.join(attachments(to), name), 'utf-8'))).toEqual(['whole a.txt', 'whole b.txt']);
+      expect(names()).toEqual([UUID, `${UUID}.jsonl`, `${UUID}/tool-results`, `${UUID}/tool-results/a.txt`, `${UUID}/tool-results/b.txt`]);
+    });
   });
 
   it('refuses an internal one-shot transcript as a resume target', async () => {

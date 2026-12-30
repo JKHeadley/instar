@@ -29,6 +29,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultClaudeConfigHome } from './AgentOwnedMemory.js';
+import { copyFileCloningLargeAsync, copyMissingFiles } from './cloneLargeFile.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 
 export type PlacementOutcome =
@@ -272,7 +273,7 @@ async function copyInto(src: string, dst: string, uuid: string): Promise<void> {
   await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
   const tmp = tempName(dir, uuid);
   try {
-    await fsp.copyFile(src, tmp, fs.constants.COPYFILE_FICLONE);
+    await copyFileCloningLargeAsync(src, tmp);
     await fsp.chmod(tmp, 0o600);
     await fsp.rename(tmp, dst);
   } catch (err) {
@@ -292,19 +293,9 @@ async function mergeAttachments(srcDir: string, dstDir: string, depth = 0): Prom
     return; // @silent-fallback-ok — no attachment folder to merge
   }
   await fsp.mkdir(dstDir, { recursive: true, mode: 0o700 });
+  await copyMissingFiles(srcDir, dstDir, entries.filter((e) => e.isFile()).map((e) => e.name));
   for (const e of entries) {
-    const s = path.join(srcDir, e.name);
-    const d = path.join(dstDir, e.name);
-    if (e.isDirectory()) {
-      await mergeAttachments(s, d, depth + 1);
-    } else if (e.isFile()) {
-      try {
-        await fsp.copyFile(s, d, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
-        await fsp.chmod(d, 0o600);
-      } catch {
-        // @silent-fallback-ok — EEXIST keeps the target's file; a missing attachment never blocks a resume.
-      }
-    }
+    if (e.isDirectory()) await mergeAttachments(path.join(srcDir, e.name), path.join(dstDir, e.name), depth + 1);
   }
 }
 

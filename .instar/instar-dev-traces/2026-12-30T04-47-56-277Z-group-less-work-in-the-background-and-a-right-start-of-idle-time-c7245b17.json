@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-less-work-in-the-background-and-a-right-start-of-idle-time",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T04:47:56.277Z",
+  "artifactPath": "upgrades/side-effects/group-less-work-in-the-background-and-a-right-start-of-idle-time.md",
+  "artifactSha256": "3c7c05e1495f774e88c931d47c57c055d464431e8c7294ad4ac239ba8fe96a40",
+  "coveredFiles": [
+    "src/core/SessionRefresh.ts",
+    "src/core/claudeResumeTranscript.ts",
+    "src/core/cloneLargeFile.ts",
+    "src/messaging/telegram-origin/OriginConfigReader.ts",
+    "src/monitoring/McpIdleOffloadSweep.ts",
+    "tests/unit/claude-resume-transcript.test.ts",
+    "tests/unit/mcp-idle-offload-sweep.test.ts",
+    "tests/unit/telegram-origin/config-reader.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Few files. The first concerns the secret store: the thread that resolves the secrets of the settings is kept for half a minute, inside the minute a key may be remembered, and ends at once when a file changes. The second counts idle time from the first idle look. The third lets the Mac clone a record instead of writing it a second time, and falls back to the full copy. No setting, no stored form and no new authority.",
+  "eli16Path": "upgrades/side-effects/less-work-in-the-background-and-a-right-start-of-idle-time.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-less-work-in-the-background-and-a-right-start-of-idle-time.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3c2f0680cd14187406f184f2c96d929b6bc574cb2799ea91b46dc74ae51721c4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T04:47:56.814Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One timer per thread is added; it ends that thread once and starts nothing."
+  }
+}
