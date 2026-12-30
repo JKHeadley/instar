@@ -12,6 +12,9 @@ on:
       - 'packages/threadline-mcp/package-lock.json'
       - 'packages/threadline-mcp/tsconfig.json'
       - '.github/workflows/publish-threadline-mcp.yml'
+      # Instar's side of the same conversation: a change there can break the package without touching it.
+      - 'src/threadline/**'
+      - 'tests/e2e/threadline/threadline-mcp-*'
 
 concurrency:
   group: publish-threadline-mcp
@@ -75,13 +78,52 @@ jobs:
           [ "$GOT" = "$WANT" ] || { echo "::error::installed threadline-mcp is $GOT, expected $WANT"; exit 1; }
           echo "packed smoke ok"
 
+  # The five test files that drive the built server against a real Instar agent. They skip themselves
+  # where the package's own dependencies are missing, which is everywhere else, so a skipped case is a
+  # failure here. Holds no secret.
+  against-instar:
+    name: Test threadline-mcp against Instar
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: "github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')"
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Instar
+        run: npm ci --no-audit --no-fund
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+
+      - name: Install and build
+        working-directory: packages/threadline-mcp
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm run build
+
+      - name: Run the five files
+        run: |
+          npx vitest run --config vitest.e2e.config.ts --reporter=basic --reporter=json --outputFile=mcp.json tests/e2e/threadline/threadline-mcp-
+          node -e '
+            const r = require("./mcp.json");
+            console.log(r.numPassedTests + " of " + r.numTotalTests + " passed");
+            if (!r.numTotalTests || r.numPassedTests !== r.numTotalTests) { console.log("::error::a case was skipped or failed"); process.exit(1); }
+          '
+
   # Publishes only from main, only after the tests pass, and only when package.json carries a
   # version newer than npm's. CI never bumps the version itself: a merge that changes the package
   # without a deliberate version bump publishes nothing (#2243). The npm token is visible to the
   # publish step alone.
   publish:
     name: Publish threadline-mcp
-    needs: test
+    needs: [test, against-instar]
     runs-on: ubuntu-latest
     # Only main can deploy to this environment (repo setting), so a branch's edited copy of this
     # workflow cannot reach what it holds (Echo's review of #2192, SEC-1).
