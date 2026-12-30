@@ -271,6 +271,18 @@ const READER_RENEWAL_QUIET_MS = 5 * 60_000;
 /** Restarts onto newer code that never enter the watchdog's daily count. */
 const UNCOUNTED_RESTARTS = ['installed-version-changed', 'drift-auto-promote', 'drift-auto-promote-deadline'];
 
+function queuedStopOrigin(msg: NonNullable<TelegramUpdate['message']>): NonNullable<QueuedMessage['stopOrigin']> {
+  const rawStopSource = msg as unknown as Record<string, unknown>;
+  return {
+    chatId: msg.chat.id,
+    chatType: msg.chat.type,
+    forwarded: Boolean(rawStopSource.forward_origin || rawStopSource.forward_from || rawStopSource.forward_date),
+    viaBot: Boolean(rawStopSource.via_bot),
+    senderIsBot: Boolean((msg.from as { is_bot?: boolean }).is_bot),
+    senderChatId: (rawStopSource.sender_chat as { id?: number } | undefined)?.id,
+  };
+}
+
 export class TelegramLifeline {
   private telegramOriginBoot?: Awaited<ReturnType<typeof import('../messaging/telegram-origin/TelegramOriginBoot.js').bootTelegramOrigin>>;
   private config: LifelineConfig;
@@ -1714,15 +1726,7 @@ export class TelegramLifeline {
       await this.sendFixedNotice(topicId, "I couldn't pass that pairing invite to the agent just now, and I don't store invites. Forward it again in a minute.");
       return;
     }
-    const rawStopSource = msg as unknown as Record<string, unknown>;
-    const stopOrigin: NonNullable<QueuedMessage['stopOrigin']> = {
-      chatId: msg.chat.id,
-      chatType: msg.chat.type,
-      forwarded: Boolean(rawStopSource.forward_origin || rawStopSource.forward_from || rawStopSource.forward_date),
-      viaBot: Boolean(rawStopSource.via_bot),
-      senderIsBot: Boolean((msg.from as { is_bot?: boolean }).is_bot),
-      senderChatId: (rawStopSource.sender_chat as { id?: number } | undefined)?.id,
-    };
+    const stopOrigin = queuedStopOrigin(msg);
     if (this.supervisor.healthy) {
       // Server appears healthy but forward failed. Preserve the message, but do
       // not announce an outage: a slow ingress decision is not a dead server.
@@ -1816,6 +1820,7 @@ export class TelegramLifeline {
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
       ...this.queuedReplyTo(msg),
+      stopOrigin: queuedStopOrigin(msg),
       photoPath,
       queueReason: serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy',
     });
@@ -1932,6 +1937,7 @@ export class TelegramLifeline {
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
       ...this.queuedReplyTo(msg),
+      stopOrigin: queuedStopOrigin(msg),
       documentPath,
       documentName: doc.file_name,
       queueReason: serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy',

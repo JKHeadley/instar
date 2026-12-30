@@ -27,6 +27,8 @@ import { createRoutes } from '../../src/server/routes.js';
 import type { RouteContext } from '../../src/server/routes.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { messagesBefore } from '../../src/core/emergencyStopJudge.js';
+import { maybeStopText } from '../../src/core/maybeStop.js';
 import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
@@ -134,6 +136,49 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
   let tmpDir: string;
   let stateDir: string;
   let spies: Spies;
+
+  it('locates a signed app message by its logged number and keeps the event identity for retries', async () => {
+    const tail = [{ messageId: 41, fromUser: false, text: 'Folding the sails now.' }];
+    const judge = vi.fn(async (_text: string, _topic?: number, id?: string) =>
+      messagesBefore(tail, id).at(-1)?.text === 'Folding the sails now.');
+    const sentinel = new MessageSentinel({ judgeEmergencyStop: judge });
+    const ctx = buildContext(stateDir, sentinel.decideInboundDisposition.bind(sentinel), spies);
+    const warnings: boolean[] = [];
+    ctx.telegram!.logInboundMessage = row => { tail.push({ messageId: row.messageId, fromUser: true, text: row.text }); };
+    ctx.telegram!.onTopicMessage = message => { warnings.push(maybeStopText(message, message.content) !== message.content); };
+    const app = makeApp(ctx);
+    app.post('/signed', (req, res) => ctx.mobileInbound!.ingest(req, res, {
+      deviceId: 'phone', eventId: 'app:event:7', sender: { role: 'owner' },
+    }));
+    for (const messageId of [42, 43]) {
+      await request(app).post('/signed').send({ topicId: TOPIC, messageId, text: 'Break that off right away.', fromUserId: 1 });
+    }
+    expect(judge.mock.calls.map(call => call[2])).toEqual(['42']);
+    expect(spies.killed).toEqual([]);
+    expect(warnings[0]).toBe(true);
+  });
+
+  it('delivers a photo whose caption is an exact stop phrase and leaves the session alive', async () => {
+    const judge = vi.fn(async (_text: string) => true);
+    const sentinel = new MessageSentinel({ judgeEmergencyStop: judge });
+    const app = makeApp(buildContext(stateDir, sentinel.decideInboundDisposition.bind(sentinel), spies));
+    const caption = "don't do this";
+    await forward(app, '[image:/fixture/sails.jpg] ' + caption);
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(judge.mock.calls[0][0]).toContain(caption);
+    expect(judge.mock.calls[0][0]).not.toContain('/fixture/');
+    expect(spies.killed).toEqual([]);
+    expect(spies.routed).toHaveLength(1);
+    expect(spies.routed[0]).toContain(caption);
+  });
+
+  it('skips the judge when a photo has no caption even if the download failed', async () => {
+    const judge = vi.fn(async () => false);
+    const sentinel = new MessageSentinel({ judgeEmergencyStop: judge });
+    await forward(makeApp(buildContext(stateDir, sentinel.decideInboundDisposition.bind(sentinel), spies)), '[image:download-failed]');
+    expect(judge).not.toHaveBeenCalled();
+    expect(spies.routed).toHaveLength(1);
+  });
 
   it('carries exact forum reader evidence only from a verified lifeline', async () => {
     const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal' }), spies);
