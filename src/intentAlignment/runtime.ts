@@ -161,7 +161,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   const enabled = () => resolveDevAgentGate(cfg().enabled, d.config);
   const seams = serverSeams;
   const store = new IntentStore({ stateDir: d.config.stateDir, machineId: d.machineId, now, emit: seams?.emit as never, loadReplicas: seams?.loadReplicas });
-  const keys = new SourceKeyStore(d.config.stateDir);
+  const keys = new SourceKeyStore(d.config.stateDir, () => store.withdrawn());
   const exchange = seams?.meshSend && seams.ownPrivateKey && seams.publicKeyOf && seams.peers
     ? new SourceKeyExchange({ keys, ownPrivateKey: seams.ownPrivateKey, publicKeyOf: seams.publicKeyOf, peers: seams.peers, send: (m, c) => seams.meshSend!(m, c) })
     : null;
@@ -342,7 +342,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     return n;
   }
   /** Apply replicated revokes: every machine destroys a tombstoned source's key. */
-  const applyRevokes = () => { for (const sk of store.fold(true).tombstones) if (!keys.isRevoked(sk)) keys.revoke(sk); };
+  const applyRevokes = () => { for (const sk of store.fold(true).tombstones) if (!keys.isRevokeSaved(sk)) keys.revoke(sk); };
 
   const timers: NodeJS.Timeout[] = [];
   if (d.timers !== false) {

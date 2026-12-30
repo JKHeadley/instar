@@ -47,6 +47,8 @@ export class IntentStore {
   private own = new Map<string, Row>();
   private coverage = new Map<string, Row>();
   private loaded = false;
+  /** A log is there and could not be read: it is read again at the next use, and never rewritten meanwhile. */
+  private unread = false;
   private foldCache: { sig: string; fold: LedgerFold } | null = null;
   /** The last peer read (null until the first): reused by `fold(false)`, refreshed by `fold(true)`. */
   private peers: { rows: Array<{ k: string; at: number; rec: IntentRecord }>; sig: string } | null = null;
@@ -66,9 +68,13 @@ export class IntentStore {
   private load(): void {
     if (this.loaded) return;
     this.loaded = true;
+    this.unread = false;
     for (const [p, m] of [[this.mainPath, this.own], [this.coveragePath, this.coverage]] as const) {
       let text = '';
-      try { text = fs.readFileSync(p, 'utf8'); } catch { continue; /* @silent-fallback-ok — first run: no log yet */ }
+      try { text = fs.readFileSync(p, 'utf8'); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') { this.unread = true; this.loaded = false; }
+        continue; /* @silent-fallback-ok — no log yet, or read again at the next use */
+      }
       for (const line of text.split('\n')) {
         if (!line.trim()) continue;
         try {
@@ -108,6 +114,7 @@ export class IntentStore {
   /** Rewrite the logs with only the latest version of each key (never drops a live record). */
   compact(): void {
     this.load();
+    if (this.unread) return;
     for (const [p, m] of [[this.mainPath, this.own], [this.coveragePath, this.coverage]] as const) {
       const tmp = `${p}.${process.pid}.tmp`;
       fs.mkdirSync(this.dir, { recursive: true });
@@ -189,6 +196,13 @@ export class IntentStore {
     }
     this.foldCache = { sig, fold };
     return fold;
+  }
+
+  /** Every withdrawn source. Throws while the own log cannot be read: an empty answer would say that none is. */
+  withdrawn(): Iterable<string> {
+    const { tombstones } = this.fold(false);
+    if (this.unread) throw new Error('the intent ledger cannot be read');
+    return tombstones;
   }
 
   ownRecord<T extends IntentRecord['t']>(t: T, key: string): Extract<IntentRecord, { t: T }> | null {
