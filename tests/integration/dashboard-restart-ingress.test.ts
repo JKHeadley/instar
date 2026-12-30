@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { expect, it } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createDashboardRestartIngress } from '../../src/tunnel/DashboardRestartIngress.js';
+import { freePort } from '../helpers/freePort.js';
 
 async function listen(server: http.Server, port = 0): Promise<number> {
   server.listen(port, '127.0.0.1');
@@ -22,7 +23,7 @@ it('keeps one ingress across an app stop, boot beacon and replacement', async ()
     socketsSeen.add(req.socket);
     res.writeHead(req.headers.authorization === 'Bearer fixture' ? 200 : 401).end('app');
   });
-  const appPort = await listen(app);
+  const appPort = await listen(app, await freePort()); // the beacon and the replacement take it again
   const ingress = createDashboardRestartIngress(appPort);
   const ingressPort = await listen(ingress);
   const base = `http://127.0.0.1:${ingressPort}`;

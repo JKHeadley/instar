@@ -37,6 +37,7 @@ import { InboundMessageGate } from '../../../src/threadline/InboundMessageGate.j
 import { buildInboundIdLedgerController, RESENT_COPY_NOTICE, type InboundIdLedgerController } from '../../../src/threadline/InboundIdLedger.js';
 import { runRelayInboundWithLedger } from '../../../src/threadline/inboundIdLedgerWiring.js';
 import { useHermeticHome } from '../../setup/hermetic-home.js';
+import { freePort } from '../../helpers/freePort.js';
 
 // HOME → temp for every test here: bootstrapThreadline() writes the user-scope
 // ~/.claude.json, and this file must never touch the operator's real one.
@@ -92,10 +93,13 @@ describe('A2A backup routes — real relay, ledger on the receiver', () => {
     return { status: r.status, body: await r.json() as Record<string, unknown> };
   };
 
-  const listenLoop = () => new Promise<void>((resolve) => {
-    loop = loopApp.listen(loopPort ?? 0, '127.0.0.1', () => { loopPort = (loop.address() as { port: number }).port; note(`listening on ${loopPort}`); resolve(); });
-    loop.on('connection', (s) => note(`connection ${s.remotePort} to ${s.localPort}`));
-  });
+  const listenLoop = async () => {
+    loopPort ||= await freePort(); // a case closes it and takes it again
+    await new Promise<void>((resolve) => {
+      loop = loopApp.listen(loopPort, '127.0.0.1', () => { note(`listening on ${loopPort}`); resolve(); });
+      loop.on('connection', (s) => note(`connection ${s.remotePort} to ${s.localPort}`));
+    });
+  };
 
   const writeKnownAgents = () => {
     fs.writeFileSync(path.join(senderState, 'threadline', 'known-agents.json'), JSON.stringify({
