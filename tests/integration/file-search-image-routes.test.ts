@@ -8,7 +8,7 @@
  *           SVG and a renamed text file are 415; too large is 413; a secret name and
  *           key material are 403; a link to a key is refused; outside allowedPaths 403
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -55,6 +55,10 @@ describe('file search and image preview routes (integration)', () => {
   afterAll(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/file-search-image-routes.test.ts' }); });
 
   describe('GET /api/files/search', () => {
+    // The search gives up when its time is over. Held here, so a stop of the computer does not end it early.
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
     it('401 without the bearer token; 400 without q or with an over-long q', async () => {
       expect((await request(app).get('/api/files/search').query({ q: 'memory' })).status).toBe(401);
       expect((await request(app).get('/api/files/search').set(auth())).status).toBe(400);

@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { withinLimit } from '../helpers/elapsedBound.js';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -175,7 +176,7 @@ describe('RelayHolderFinder — which machine holds my relay connection', () => 
     const none = mk({ 'http://hang': () => new Promise(() => {}) });
     const t2 = Date.now();
     expect(await none.finder.find()).toBeNull();
-    expect(Date.now() - t2).toBeLessThan(1000);
+    expect(Date.now() - t2).toBeLessThan(withinLimit(1000)); // the hanging peer itself never answers
   });
   it('asks at most 8 peers', async () => {
     const answers: Record<string, () => Promise<{ ok: boolean; json: () => Promise<unknown> }>> = {};

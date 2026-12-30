@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import http from 'node:http';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import { DesktopStreamManager, desktopFrameIntervalMs, type DesktopStreamSession } from '../../src/server/DesktopStreamManager.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 describe('DesktopStreamManager', () => {
   const servers: http.Server[] = [];
@@ -176,9 +177,8 @@ describe('DesktopStreamManager', () => {
     for (let i = 0; i < 3; i++) {
       ws.send(Buffer.from(JSON.stringify({ type: 'input', action: { kind: 'click', x: i / 3, y: 0.5, button: 'left' } })));
     }
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await vi.waitFor(() => expect(actions.filter(action => action.kind === 'click')).toHaveLength(3), { timeout: waitDeadlineMs(5_000) });
     expect(ws.readyState).toBe(WebSocket.OPEN);
-    expect(actions.filter(action => action.kind === 'click')).toHaveLength(3);
     expect(actions.filter(action => action.kind === 'move').at(-1)?.x).toBe(1);
     ws.send(Buffer.from(JSON.stringify({ type: 'stop' })));
     await once(ws, 'close');
@@ -233,22 +233,32 @@ describe('DesktopStreamManager', () => {
   });
 
   it('keeps a held modifier alive with pings and releases it after the pings stop', async () => {
+    // The time of the hold moves only by hand, so a stop of the computer cannot end it.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const until = async (done: () => boolean) => { while (!done()) await new Promise(resolve => setImmediate(resolve)); };
     const releases: string[] = [];
     const actions: string[] = [];
+    let pings = 0;
     const { ws } = await connect(async () => ({
       grantId: 'held-modifier', assertActive: async () => {}, captureEncrypted: async () => null,
       decryptCommand: data => JSON.parse(data.toString()),
       input: async action => { actions.push(action.kind); },
+      touch: () => { pings++; },
       revoke: async () => {}, release: reason => { releases.push(reason ?? 'none'); },
     }), 120);
     await once(ws, 'open');
     ws.send(Buffer.from(JSON.stringify({ type: 'input', action: { kind: 'keyDown', key: 'Meta' } })));
-    for (let i = 0; i < 20 && !actions.length; i++) await new Promise(resolve => setTimeout(resolve, 5));
-    await new Promise(resolve => setTimeout(resolve, 65));
+    await until(() => actions.length === 1);
+    await vi.advanceTimersByTimeAsync(100);
     ws.send(Buffer.from(JSON.stringify({ type: 'ping' })));
-    await new Promise(resolve => setTimeout(resolve, 65));
+    await until(() => pings === 1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(releases).toEqual([]);
     expect(ws.readyState).toBe(WebSocket.OPEN);
-    await once(ws, 'close');
+    const ended = once(ws, 'close');
+    await vi.advanceTimersByTimeAsync(20);
+    await ended;
     expect(releases).toEqual(['terminal']);
   });
 
@@ -329,20 +339,24 @@ describe('DesktopStreamManager', () => {
   });
 
   it('bounds authenticated keyframe and fallback floods without resetting idle activity', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now()); // one interval, however long the test takes
+    onTestFinished(() => { clock.mockRestore(); });
     let keyframes = 0;
     let fallbacks = 0;
+    let inputs = 0;
     const { ws } = await connect(async () => ({
       grantId: 'video-command-bounds', assertActive: async () => {}, captureEncrypted: async () => null,
       decryptCommand: data => JSON.parse(data.toString()),
       requestKeyframe: () => { keyframes++; }, fallbackVideo: () => { fallbacks++; },
-      input: async () => {}, revoke: async () => {}, release: () => {},
+      input: async () => { inputs++; }, revoke: async () => {}, release: () => {},
     }));
     await once(ws, 'open');
     const send = (type: string) => ws.send(Buffer.from(JSON.stringify({ type })));
     for (let i = 0; i < 100; i++) send('keyframe');
     for (let i = 0; i < 100; i++) send('video-fallback');
     for (let i = 0; i < 100; i++) send('keyframe');
-    await new Promise(resolve => setTimeout(resolve, 80));
+    ws.send(Buffer.from(JSON.stringify({ type: 'input', action: { kind: 'click', x: 0.5, y: 0.5, button: 'left' } })));
+    await vi.waitFor(() => expect(inputs).toBe(1), { timeout: waitDeadlineMs(5_000) }); // sent last, so all before it was read
     expect(keyframes).toBe(1);
     expect(fallbacks).toBe(1);
     expect(ws.readyState).toBe(WebSocket.OPEN);

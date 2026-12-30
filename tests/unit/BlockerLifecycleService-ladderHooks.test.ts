@@ -1,5 +1,6 @@
 /** D7 gets more subjects, not a new rule (feature-maturation-ladder §6). */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { workedMs } from '../helpers/elapsedBound.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -149,12 +150,11 @@ describe('BlockerLifecycleService ladder hooks', () => {
     const obs = vi.spyOn(ledger, 'maturationObservations');
     const many = Array.from({ length: 250 }, (_, i) => subject(`f${i}`, 'a.good'));
     svc.registerMaturationProjection('a.good', () => ({ value: 5, samples: 5 }));
-    const started = Date.now();
-    svc.evaluateMaturation(many);
+    const took = workedMs(() => { svc.evaluateMaturation(many); });
     expect(evals).toHaveBeenCalledTimes(1);
     expect(obs).toHaveBeenCalledTimes(1);
     expect(svc.maturationEvaluationRows(0).filter(r => r.status === 'ready')).toHaveLength(250);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(took).toBeLessThan(5_000);
   });
 
   it('a read that never finishes cannot stop the scorer', async () => {

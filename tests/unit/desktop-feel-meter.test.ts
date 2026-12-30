@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 
@@ -191,7 +191,8 @@ describe('remote desktop speed reading', () => {
   });
 
   it('a JPEG picture counts once decoded, and not if a newer stream replaced it', async () => {
-    const { meter } = setup();
+    const { meter, window } = setup();
+    vi.spyOn(window.performance, 'now').mockReturnValue(1_000); // a picture that comes too late is no answer: hold the clock
     meter.feelReset();
     const settle = () => new Promise(resolve => setTimeout(resolve, 0));
     let finish: () => void = () => {};
@@ -203,7 +204,7 @@ describe('remote desktop speed reading', () => {
     finish();
     await settle();
     expect(meter.feelSummary().answered).toBe(1);
-    meter.feelInput('click', performance.now() + 1_000);
+    meter.feelInput('click', 2_000);
     meter.feelOnDecoded(image, meter.epoch());
     meter.bumpEpoch();
     finish();

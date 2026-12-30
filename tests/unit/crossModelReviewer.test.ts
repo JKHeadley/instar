@@ -20,6 +20,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { workedMs } from '../helpers/elapsedBound.js';
 // Resolve the capable tier rather than hardcoding an id: OpenAI has retired the
 // codex capable model three times, and a literal here re-breaks on each move.
 import { resolveCliModelFlag } from '../../src/providers/adapters/openai-codex/models.js';
@@ -510,11 +511,11 @@ describe('parseReviewerReply', () => {
   });
 
   it('SEC-097 review round: a long run of attacker whitespace cannot stall the parser', () => {
-    const started = Date.now();
-    for (const line of ['-' + ' '.repeat(20_000) + 'x', 'Verdict' + ' '.repeat(20_000) + 'x', '**'.repeat(10_000) + 'Verdict' + '*'.repeat(20_000) + ':', '1.' + '• '.repeat(10_000)]) {
-      expect(extractVerdict(line)).toBe('UNKNOWN');
-    }
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(workedMs(() => {
+      for (const line of ['-' + ' '.repeat(20_000) + 'x', 'Verdict' + ' '.repeat(20_000) + 'x', '**'.repeat(10_000) + 'Verdict' + '*'.repeat(20_000) + ':', '1.' + '• '.repeat(10_000)]) {
+        expect(extractVerdict(line)).toBe('UNKNOWN');
+      }
+    })).toBeLessThan(500);
   });
 
   it('captures an empty reply as one raw finding', () => {

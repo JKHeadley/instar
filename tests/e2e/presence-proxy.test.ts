@@ -157,6 +157,9 @@ async function waitFor(
   }
 }
 
+/** Every message but the later progress report: after a stop of the computer that one is due at the same moment as the first notice. */
+const besidesReport = (deps: MockDeps) => deps.sentMessages.filter((m) => m.metadata?.tier !== 2);
+
 /** Everything one case needs, for that case alone; its proxy is stopped and its folder removed when it ends. */
 function ownCase(onTestFinished: (fn: () => void) => void) {
   const { dir: tmpDir, cleanup } = createTempDir();
@@ -287,7 +290,7 @@ describe.concurrent('PresenceProxy E2E', () => {
       // With the 0.01 multiplier, 20s becomes 200ms (times the load scale)
       await waitFor(() => deps.sentMessages.length > 0, { timeoutMs: 3000 });
 
-      expect(deps.sentMessages.length).toBe(1);
+      expect(besidesReport(deps)).toHaveLength(1);
       expect(deps.sentMessages[0].text).toMatch(/^🔭 /);
       expect(deps.sentMessages[0].metadata?.isProxy).toBe(true);
       expect(deps.sentMessages[0].metadata?.source).toBe('presence-proxy');
@@ -296,14 +299,18 @@ describe.concurrent('PresenceProxy E2E', () => {
 
     it('says a fixed sentence and asks no model', async ({ expect, onTestFinished }) => {
       const { tmpDir, deps, newProxy } = ownCase(onTestFinished);
-      const proxy = newProxy(createMockConfig(tmpDir, deps));
+      let asked: number | undefined; // model calls when the first notice went out; the later report may ask
+      const proxy = newProxy(createMockConfig(tmpDir, deps, { sendMessage: async (topicId, text, metadata) => {
+        asked ??= deps.llmCallCount;
+        deps.sentMessages.push({ topicId, text, metadata });
+      } }));
       proxy.start();
 
       proxy.onMessageLogged(makeUserMessage(100, 'refactor auth'));
 
       await waitFor(() => deps.sentMessages.length > 0, { timeoutMs: 3000 });
 
-      expect(deps.llmCallCount).toBe(0);
+      expect(asked).toBe(0);
       expect(deps.sentMessages[0].text).toBe("🔭 Your message is here. I'm checking on it.");
     });
 
@@ -402,7 +409,7 @@ describe.concurrent('PresenceProxy E2E', () => {
       // Wait a bit more to make sure no duplicates. Scaled with the tier marks so
       // the settle stays inside the Tier 1 -> Tier 2 gap (proxyScaled(1000)).
       await new Promise(r => setTimeout(r, proxyScaled(500))); // fixed-wait-ok: an observation window, nothing to poll for: proves no duplicate fires, and stays inside the scaled Tier 1 to Tier 2 gap
-      expect(deps.sentMessages.length).toBe(1);
+      expect(besidesReport(deps)).toHaveLength(1);
     });
   });
 

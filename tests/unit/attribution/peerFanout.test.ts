@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { withinLimit } from '../../helpers/elapsedBound.js';
 import { installPoolRouteGet } from '../../../src/server/poolPeerFetch.js';
 import { MAX_PEERS, MAX_PEER_RESPONSE_BYTES, PeerFanout } from '../../../src/core/attribution/peerFanout.js';
 import type { SourceRef } from '../../../src/core/attribution/marker.js';
@@ -68,7 +69,7 @@ describe('PeerFanout', () => {
     const started = Date.now();
     const answers = await new PeerFanout({ peers: () => [peer('hung')], authToken: () => 't', fetchImpl: fetchImpl as never, deadlineMs: 50 }).askResolve(ref);
     expect(answers[0].answered).toBe(false);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(Date.now() - started).toBeLessThan(withinLimit(50)); // the hung peer itself never answers
   });
 
   it('never dials a URL the credential guard refuses', async () => {

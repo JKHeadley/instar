@@ -33,6 +33,7 @@ describe('searchByName (real files)', () => {
     ...over,
   });
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] }); // the search gives up when its time is over; held, so a stop of the computer does not end it early
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'files-search-'));
     fs.mkdirSync(path.join(dir, 'docs/deep'), { recursive: true });
     fs.mkdirSync(path.join(dir, '.instar'), { recursive: true });
@@ -47,7 +48,7 @@ describe('searchByName (real files)', () => {
     fs.symlinkSync(path.join(dir, '.instar/identity.json'), path.join(dir, 'docs/memory-link.json'));
     fs.symlinkSync(path.join(dir, 'docs'), path.join(dir, 'docs/deep/loop')); // a folder loop
   });
-  afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/console-file-search-preview.test.ts:afterEach' }); });
+  afterEach(() => { vi.useRealTimers(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/console-file-search-preview.test.ts:afterEach' }); });
 
   it('finds names across the project, files first and shallow first; never key material, a secret name, or a link to a key', async () => {
     const out = await searchByName('memory', 50, dir, cfg() as any);

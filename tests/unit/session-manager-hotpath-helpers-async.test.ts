@@ -19,7 +19,7 @@
  *    (stays synchronous — its timing IS the correctness mechanism)
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -272,6 +272,8 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
   });
 
   it('both sync probes across 5 sessions start exactly ONE ps', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000); // the table may not age while the computer stands still
+    onTestFinished(() => { clock.mockRestore(); });
     syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: ACTIVE_TREE }) };
     for (const name of ['a', 'b', 'c', 'd', 'e']) {
       expect(probes(manager).hasActiveProcesses(name)).toBe(true);

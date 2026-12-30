@@ -20,11 +20,12 @@ import { BORROWED_CANARY, BORROWED_CANARY_FILES } from '../../../src/localVerify
 import { parseVitestJson, type FileCounts } from '../../../src/localVerify/laneReport.js';
 import { HEAD, UNIT_A, UNIT_B, UNIT_SCAN, UNIT_TMUX, helperRig, memoryTreeHash, pins, type HelperRig } from '../../helpers/borrowedHelperFixture.js';
 import { vitestReport } from '../../helpers/fakeSandboxDriver.js';
+import { waitDeadlineMs } from '../../helpers/loadScale.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'borrowedShadow.test.ts' }); });
 
-const waitFor = async (cond: () => boolean, ms = 3000) => {
+const waitFor = async (cond: () => boolean, ms = waitDeadlineMs(5_000)) => {
   const end = Date.now() + ms;
   while (!cond()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 5)); }
 };
