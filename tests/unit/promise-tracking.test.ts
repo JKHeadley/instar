@@ -331,6 +331,50 @@ describe('Promise Tracking', () => {
       expect(alertCall).toBeDefined();
     });
 
+    // The warning itself, whatever its words: anything but the quota line.
+    const WARNING = /^(?!.*quota limit)/s;
+    it.each([
+      ['told elsewhere', [42], null, []],
+      ['told elsewhere, and out of quota', [42], 'quota_exhaustion', [/Session hit quota limit/]],
+      ['another conversation is told elsewhere', [7], null, [WARNING]],
+      ['told nowhere else', [], null, [WARNING]],
+    ])('five minutes without an answer, %s: the repair is asked once, and the lines are the right ones', async (_name, elsewhere, cause, lines) => {
+      const repair = vi.fn(async () => ({ resolved: false }));
+      adapter.onStallDetected = repair;
+      adapter.onIsSessionAlive = () => true;
+      adapter.onIsSessionActive = async () => false;
+      adapter.onClassifySessionDeath = async () => (cause ? { cause, detail: 'the week is used up' } : null) as never;
+      (adapter as unknown as { onWaitingLineElsewhere: (topicId: number) => boolean }).onWaitingLineElsewhere = (topicId) => elsewhere.includes(topicId);
+      adapter.trackMessageInjection(42, 'test-session', 'hello?');
+      for (const pending of adapter['pendingMessages'].values()) pending.injectedAt -= 6 * 60_000;
+
+      await Promise.all([adapter['checkForStalls'](), adapter['checkForStalls']()]);
+
+      const said = () => apiCallMock.mock.calls.filter((c: any[]) => c[0] === 'sendMessage').map((c: any[]) => String(c[1]?.text));
+      if (lines.length) await vi.waitFor(() => expect(said().length).toBeGreaterThan(0), { timeout: 10_000 });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(said()).toEqual(lines.map((line) => expect.stringMatching(line)));
+      expect(repair).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['still', 'unreadable'])('an answer during the look at a %s screen: no repair and no line', async (screen) => {
+      const repair = vi.fn(async () => ({ resolved: false }));
+      adapter.onStallDetected = repair;
+      adapter.onIsSessionAlive = () => true;
+      adapter.onIsSessionActive = async () => {
+        adapter.clearStallTracking(42);
+        if (screen === 'unreadable') throw new Error('no screen');
+        return false;
+      };
+      adapter.trackMessageInjection(42, 'test-session', 'hello?');
+      for (const pending of adapter['pendingMessages'].values()) pending.injectedAt -= 6 * 60_000;
+
+      await adapter['checkForStalls']();
+
+      expect(repair).not.toHaveBeenCalled();
+      expect(apiCallMock.mock.calls.filter((c: any[]) => c[0] === 'sendMessage')).toEqual([]);
+    });
+
     it('leaves a dead promised session to the monitor without asking for another message', async () => {
       const triage = vi.fn(async () => ({ resolved: false }));
       adapter.onStallDetected = triage;
