@@ -30,6 +30,7 @@ export type NotDueReason =
   | 'unparseable-check-in-date'
   | 'not-yet-due'
   | 'already-reminded'
+  | 'reopened-after-time'
   | 'retries-exhausted'
   | 'not-open'
   | 'no-topic'
@@ -56,6 +57,7 @@ export interface DuePredicateInput {
     | 'checkInReminderAttempts'
     | 'topicId'
     | 'ownerMachineId'
+    | 'reopenedAt'
   >;
   nowMs: number;
   /**
@@ -110,6 +112,10 @@ export function isCheckInReminderDue(input: DuePredicateInput): DueVerdict {
   if (Number.isNaN(at)) return { due: false, reason: 'unparseable-check-in-date' };
 
   if (at > input.nowMs) return { due: false, reason: 'not-yet-due' };
+
+  // It was answered, and reopened after this moment: the old date says nothing about the open rest.
+  // Kept last, so this reason means "due but for the reopen" and the session is handed the promise.
+  if (Date.parse(c.reopenedAt ?? '') > at) return { due: false, reason: 'reopened-after-time' };
 
   return { due: true };
 }

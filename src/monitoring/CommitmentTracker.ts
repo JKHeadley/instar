@@ -69,6 +69,10 @@ export interface BlockerEpisode {
   clearTelemetryCompleteAtMs?: number;
 }
 
+/** The times a promise can carry. Each can reach the person once it has passed. */
+const PROMISE_TIMES = ['checkInAt', 'nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt'] as const;
+type PromiseTimes = Partial<Record<(typeof PROMISE_TIMES)[number], string>>;
+
 export interface Commitment {
   /** Unique identifier (CMT-xxx) */
   id: string;
@@ -219,7 +223,7 @@ export interface Commitment {
   reopenReason?: string;
   reopenCount?: number;
   /** Each closure a reopen undid, newest last (capped at 20), so a reopen never loses who closed it, when and why. */
-  priorClosures?: Array<{ status: 'delivered' | 'withdrawn' | 'expired'; resolvedAt?: string; resolution?: string; closedBy?: 'promise-review'; reopenedAt: string; reopenReason: string }>;
+  priorClosures?: Array<{ status: 'delivered' | 'withdrawn' | 'expired'; resolvedAt?: string; resolution?: string; closedBy?: 'promise-review'; reopenedAt: string; reopenReason: string; passedTimes?: PromiseTimes }>;
   /** A sentinel capture whose request + promise text matched this open row in the same topic within 24 h (a signal for the review, never a merge). */
   duplicateCandidateOf?: string;
   /** The new day the review gave this promise; it rests until then. */
@@ -384,6 +388,8 @@ export interface Commitment {
   lateNoticeFailedAt?: string;
   /** The promised time whose session handoff was accepted by a running session. */
   lateHandoffFor?: string;
+  /** The `reopenedAt` whose session handoff was accepted: its time had passed before it was reopened, so the person is not told. */
+  reopenHandoffFor?: string;
   /** The promised time whose due-soon session nudge was attempted. */
   dueSoonNudgeFor?: string;
   /** Soft deadline — past it, cadence doubles (no terminal transition). */
@@ -1598,6 +1604,13 @@ export class CommitmentTracker extends EventEmitter {
     }
     const at = now.toISOString();
     const why = String(reason).trim().slice(0, 500);
+    // A time that has passed belongs to the closure being undone. Kept on the row, it would tell the
+    // person at once that this promise is late. An order's date comes from its own history.
+    const passedTimes: PromiseTimes = {};
+    const dropped: PromiseTimes = {};
+    for (const k of existing.order ? [] : PROMISE_TIMES) {
+      if (Date.parse(existing[k] ?? '') <= now.getTime()) { passedTimes[k] = existing[k]; dropped[k] = undefined; }
+    }
     const updated = this.mutateSync(id, c => ({
       ...c,
       priorClosures: [...(c.priorClosures ?? []), {
@@ -1607,7 +1620,11 @@ export class CommitmentTracker extends EventEmitter {
         ...(c.closedBy ? { closedBy: c.closedBy } : {}),
         reopenedAt: at,
         reopenReason: why,
+        ...(Object.keys(passedTimes).length ? { passedTimes } : {}),
       }].slice(-20),
+      ...dropped,
+      // A named check-in also marks a promise a person waits for. The review keeps treating it so.
+      ...(passedTimes.checkInAt ? { everHigh: true } : {}),
       status: 'pending' as CommitmentStatus,
       // An end date that has passed would close the row again at the next check.
       ...(c.expiresAt && c.expiresAt < at ? { expiresAt: undefined } : {}),

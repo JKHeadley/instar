@@ -91,7 +91,8 @@ the agent also tries to post your decision in that topic.
 - `GET /commitments/:id` reads one promise. `POST /commitments` records one and requires `type`,
   `userRequest` and `agentResponse`.
 - `GET /commitments/context` and `GET /commitments/active-context` are what a session is shown.
-- `PATCH /commitments/:id` changes dates, reminders and priority of an open promise.
+- `PATCH /commitments/:id` changes dates, reminders and priority of an open promise. A new
+  `nextUpdateDueAt` past an older time is refused until that time is moved in the same call.
 - `POST /commitments/verify` checks the promises that can be checked, such as settings.
 
 ### Change a promise
@@ -99,7 +100,8 @@ the agent also tries to post your decision in that topic.
 - `POST /commitments/:id/deliver` marks it done. Without one sentence of proof or a message number the
   answer is `proof-needed` and it stays open.
 - `POST /commitments/:id/withdraw` (reason required), `POST /commitments/:id/resume` (reminders),
-  `POST /commitments/:id/reopen` (reason required).
+  `POST /commitments/:id/reopen` (reason required). Times that have passed are dropped and stay in the
+  history, so nobody is told at once that it is late.
 - `POST /commitments/:id/decide` is approve or decline for a promise that waits on the owner.
 - `POST /commitments/:id/transition` changes who has the next step and what it waits for.
 - `POST /commitments/:id/probe` records a check on an external dependency.

@@ -92,6 +92,36 @@ describe('PATCH /commitments/:id + active-context', () => {
     expect(r.body.version).toBeGreaterThan(0);
   });
 
+  it('PATCH moves the next update only together with the older times, and names those it would leave behind', async () => {
+    const c = tracker.record({
+      type: 'one-time-action', userRequest: 'x', agentResponse: 'y', topicId: 1,
+      nextUpdateDueAt: '2099-01-01T00:00:00Z', softDeadlineAt: '2099-01-02T00:00:00Z', checkInAt: '2099-01-03T00:00:00Z', hardDeadlineAt: '2099-09-01T00:00:00Z',
+    });
+    const patch = (body: unknown) => api(`/commitments/${c.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+    const before = tracker.get(c.id);
+    const refused = await patch({ nextUpdateDueAt: '2099-06-01T00:00:00Z', priority: 'low' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toContain('checkInAt is still 2099-01-03T00:00:00Z and softDeadlineAt is still 2099-01-02T00:00:00Z');
+    expect(refused.body.error).not.toContain('hardDeadlineAt');
+    expect(tracker.get(c.id)).toEqual(before);
+    const moved = await patch({ nextUpdateDueAt: '2099-06-01T00:00:00Z', softDeadlineAt: '2099-06-02T00:00:00Z', checkInAt: null });
+    expect(moved.status).toBe(200);
+    expect(moved.body).toMatchObject({ nextUpdateDueAt: '2099-06-01T00:00:00Z', softDeadlineAt: '2099-06-02T00:00:00Z', everHigh: true });
+    expect(moved.body.checkInAt).toBeUndefined();
+  });
+
+  it('PATCH sets a new check-in, which gets its own reminder; a sent one holds nothing back', async () => {
+    const c = tracker.record({ type: 'one-time-action', userRequest: 'x', agentResponse: 'y', topicId: 1, checkInAt: '2026-01-03T00:00:00Z' });
+    await tracker.mutate(c.id, (x) => ({ ...x, checkInReminderSentAt: '2026-01-03T00:01:00Z', checkInReminderAttempts: 1 }));
+    const patch = (body: unknown) => api(`/commitments/${c.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+    expect((await patch({ nextUpdateDueAt: '2099-01-01T00:00:00Z' })).status).toBe(200);
+    expect((await patch({ checkInAt: '2099-01-05' })).status).toBe(400); // a bare date is an hour nobody chose
+    expect(tracker.get(c.id)!.checkInReminderSentAt).toBe('2026-01-03T00:01:00Z');
+    const moved = await patch({ checkInAt: '2099-01-05T09:00:00Z' });
+    expect(moved.body.checkInAt).toBe('2099-01-05T09:00:00Z');
+    expect([moved.body.checkInReminderSentAt, moved.body.checkInReminderAttempts]).toEqual([undefined, undefined]);
+  });
+
   it('PATCH rejects unknown fields with 400', async () => {
     const c = tracker.record({
       type: 'one-time-action', userRequest: 'x', agentResponse: 'y',

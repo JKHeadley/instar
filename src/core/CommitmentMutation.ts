@@ -68,11 +68,43 @@ export interface MutateOutcome {
   /** Set when the caller acted on a stale view (observedStatus mismatch). */
   staleObservation?: boolean;
   status?: string;
+  /** Why the owner refused, in one sentence for the caller. */
+  reason?: string;
 }
 
 // ── Verdict-bearing owner-side apply (§3.4) ─────────────────────────
 
 const TERMINAL = new Set(['verified', 'violated', 'expired', 'withdrawn', 'delivered']);
+
+/**
+ * The times of an open promise move together. Moving only the next update leaves an older time
+ * behind, and that one still tells the person the promise is late. So such a change is refused as
+ * a whole, with the times that stand in the way. A new `checkInAt` gets its own reminder.
+ */
+export function promiseTimeChange(
+  existing: Commitment,
+  args: Record<string, unknown>,
+): { refusal: string; invalid?: true } | { patch: Partial<Commitment> } {
+  const { checkInAt, nextUpdateDueAt } = args;
+  if (checkInAt !== undefined && checkInAt !== null
+    && !(typeof checkInAt === 'string' && /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(checkInAt) && Number.isFinite(Date.parse(checkInAt)))) {
+    return { invalid: true, refusal: '"checkInAt" must be an ISO 8601 instant with a time, not a bare date, e.g. 2026-10-24T17:00:00Z' };
+  }
+  const next = typeof nextUpdateDueAt === 'string' && nextUpdateDueAt !== existing.nextUpdateDueAt ? Date.parse(nextUpdateDueAt) : NaN;
+  // An order's date comes from its own history and is moved there.
+  const left = existing.order ? [] : (['checkInAt', 'softDeadlineAt', 'hardDeadlineAt'] as const).filter((k) =>
+    !(k in args) && !(k === 'checkInAt' && existing.checkInReminderSentAt) && Date.parse(existing[k] ?? '') < next);
+  if (left.length) {
+    return { refusal: `Nothing was changed: ${left.map((k) => `${k} is still ${existing[k]}`).join(' and ')}, before the new nextUpdateDueAt; `
+      + `send ${left.join(' and ')} in the same call, with a new time or null.` };
+  }
+  if (checkInAt === undefined || checkInAt === existing.checkInAt) return { patch: {} };
+  return { patch: {
+    checkInAt: checkInAt ?? undefined, checkInReminderSentAt: undefined, checkInReminderAttempts: undefined, checkInReminderFailedAt: undefined,
+    // A named check-in also marks a promise a person waits for. The review keeps treating it so.
+    ...(existing.checkInAt && !checkInAt ? { everHigh: true } : {}),
+  } };
+}
 
 /**
  * Apply one op through the UNCHANGED tracker state machine, returning a
@@ -127,7 +159,9 @@ export async function applyOwnerMutation(
     }
     case 'patch-beacon': {
       const allowed = new Set(['beaconEnabled', 'cadenceMs', 'nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt']);
-      const patch: Record<string, unknown> = {};
+      const times = promiseTimeChange(existing, payload.args ?? {});
+      if ('refusal' in times) return { verdict: 'invalid-transition', status: existing.status, reason: times.refusal };
+      const patch: Record<string, unknown> = { ...times.patch };
       for (const [k, v] of Object.entries(payload.args ?? {})) {
         if (allowed.has(k)) patch[k] = v;
       }

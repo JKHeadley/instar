@@ -520,6 +520,27 @@ describe('reopen', () => {
     expect(t.get(a.id)!.expiresAt).toBe(later);
   });
 
+  it('a reopened promise keeps only the times still ahead, and the passed ones stay in its history', async () => {
+    const passed = new Date(Date.now() - 60_000).toISOString();
+    const later = new Date(Date.now() + 86_400_000).toISOString();
+    const times = ['checkInAt', 'nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt'] as const;
+    const all = (t: string) => Object.fromEntries(times.map((k) => [k, t]));
+    const of = (id: string) => times.map((k) => t.get(id)![k]);
+    const a = mk({ agentResponse: 'I will bring the example basket', ...all(passed) });
+    t.deliver(a.id);
+    expect(review.reopen(a.id, 'the basket was still empty').ok).toBe(true);
+    expect(of(a.id)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(t.get(a.id)!.priorClosures![0].passedTimes).toEqual(all(passed));
+    // The named check-in still marks it as a promise somebody waits for.
+    expect(t.get(a.id)!.everHigh).toBe(true);
+
+    const b = mk({ agentResponse: 'I will paint the example fence', ...all(later) });
+    t.deliver(b.id);
+    expect(review.reopen(b.id, 'closed the wrong row').ok).toBe(true);
+    expect(of(b.id)).toEqual([later, later, later, later]);
+    expect(t.get(b.id)!.priorClosures![0].passedTimes).toBeUndefined();
+  });
+
   it('an order and a rule that ended by time are not reopened here', async () => {
     const o = mk({ topicId: undefined, order: { orderId: 'ord_example' } as Commitment['order'] });
     t.expire(o.id);
