@@ -3,7 +3,8 @@
  * Integration (docs/specs/app-conversations-in-the-pool.md §6): the production auth middleware, the
  * real routes and the real conversation service, with the pool's own seams driven per case.
  */
-import { describe, it, expect, afterAll, afterEach, beforeAll } from 'vitest';
+import { MessageSentinel } from '../../src/core/MessageSentinel.js';
+import { describe, it, expect, vi, afterAll, afterEach, beforeAll } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -295,6 +296,37 @@ describe('a forwarded send on the owner (§2.4)', () => {
       app: { isApp: (c) => receiver.isApp(c.session), urgentAccepted: (c) => receiver.urgentAccepted(c.session, c.payload, c.ownershipEpoch), canTake: (c) => canTakeOverride?.() ?? receiver.canTake(c.session), ingest: (c) => receiver.ingest(c.session, c.payload) },
     });
   }
+
+  it('judges a forwarded app message against the receiving machine’s earlier messages and still delivers it', async () => {
+    const holder = setup({ route: async () => ({ action: 'forwarded', acked: true }) });
+    const key = await create(holder);
+    for (const text of ['Folding the sails now.', 'Break that off right away.']) {
+      await signed(holder, 'POST', `/mobile/chat/app/${key}`, { text, requestId: rid() });
+    }
+    const owner = setup({ machine: 'm_owner', holds: false });
+    owner.v.records.set(`app:${key}`, record(key));
+    owner.svc.ingestReplicated([
+      { eventId: 'cr', kind: 'created', conversationKey: key, title: 'Sails', at: new Date().toISOString(), machineId: 'm_holder' },
+      parseAppForward(holder.routed[0].payload)!.event,
+    ]);
+    const pause = vi.spyOn(owner.svc, 'pause');
+    const sentinel = new MessageSentinel({
+      judgeEmergencyStop: async (_text, _topic, _id, history) => history?.().at(-1)?.text === 'Folding the sails now.',
+    });
+    const receiver = createAppOwnerReceiver({
+      service: () => owner.svc, storedEpoch: () => 5, markInjected: () => undefined,
+      classify: async (text, alias, id, history) => {
+        const d = await sentinel.decideInboundDisposition(text, alias, id, true, history);
+        return d.disposition === 'route-through' ? 'deliver' : d.disposition;
+      },
+    });
+    const payload = holder.routed[1].payload;
+    expect(receiver.ingest(`app:${key}`, payload)).toBe(true);
+    receiver.accepted(`app:${key}`, parseAppForward(payload)!.event.messageId, payload);
+    await vi.waitFor(() => expect(owner.dispatched).toHaveLength(1));
+    expect(pause.mock.calls).toEqual([[key]]);
+    expect(owner.killed).toEqual([]);
+  });
 
   it('a signed event is ingested once and delivered with its verdict; a replay is a duplicate', async () => {
     const holder = setup({ route: async () => ({ action: 'forwarded', acked: true }) });
