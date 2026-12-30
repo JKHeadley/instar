@@ -217,14 +217,28 @@ export class MessageWaker {
     return (own.length > 0 || recorded !== topicId) && own.every((s) => s.status !== 'running');
   }
 
+  /** True when this machine knows the conversation only from the topic list: its sessions ran on another computer, or long ago. */
+  private onlyListed(target: string): boolean {
+    const sessions = this.d.sessions();
+    if (topicOfTarget(target, sessions, this.d.prefix) !== undefined) return false;
+    const topicId = this.d.topicForListedName?.(target) ?? undefined;
+    return topicId !== undefined && !sessions.some((s) => s.telegramTopicId === topicId && !s.jobSlug);
+  }
+
   private decide(envelope: MessageEnvelope): string | null {
     const m = envelope.message;
     if (m.type === 'delivery-notice') return null;
     delete envelope.delivery.waitsForPlace; // judged anew on every try
+    delete envelope.delivery.waitsForSession;
     if (m.report === true) {
       // A report starts nobody. It waits for the next session of a sleeping conversation, within its own time limit.
       if (this.asleep(m.to.session)) envelope.delivery.waitsForPlace = true;
       return 'This message is marked as a report. Reports do not request a conversation start. If it asks for work, omit report:true.';
+    }
+    if (this.onlyListed(m.to.session)) {
+      // How its last session ended is not known here, so nothing is started. The letter waits within its own time limit.
+      envelope.delivery.waitsForPlace = envelope.delivery.waitsForSession = true;
+      return 'this computer has no record of a session of it, so this message does not start one';
     }
     const start = this.d.start();
     if (!start || this.d.serverUptimeMs() < QUIET_AFTER_SERVER_START_MS) return null;

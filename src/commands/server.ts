@@ -23402,6 +23402,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     });
     const messageRouter = new MessageRouter(messageStore, messageDelivery, {
       waker: messageWaker,
+      conversationOn: (target) => {
+        const topicId = topicForListedName(target);
+        const held = topicId === null ? null : sessionOwnershipRegistry?.read(String(topicId));
+        return held?.status === 'active' && isOwnerReachableShared(held.ownerMachineId) ? held.ownerMachineId : null;
+      },
       // Minutes a report waits at most for the next letter to its running session; 0 types it at once.
       reportHoldMinutes: () => liveConfig.get<number>('messages.reportHoldMinutes', 60),
       // SEC-164 §3.5: masks live keys in a new same-agent message before it is saved or signed.

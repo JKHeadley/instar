@@ -114,6 +114,8 @@ export interface MessageRouterConfig {
   reportHoldMinutes?: () => number;
   /** Starts a conversation whose last session did not end on purpose (messaging/wakeForMessage.ts). */
   waker?: { noteSent(envelope: MessageEnvelope): void; consider(envelope: MessageEnvelope): string | null };
+  /** The other computer that has the named conversation now and can be reached, or null. A waiting letter goes on to it. */
+  conversationOn?: (target: string) => string | null;
   /**
    * messages-reach-renamed-sessions §A: who holds the role a same-agent message
    * names, as of `asOf` (ms). Absent ⇒ today's exact-name behaviour.
@@ -323,11 +325,20 @@ export class MessageRouter implements IMessageRouter {
     const current = await this.store.get(env.message.id).catch(() => null);
     if (current && current.delivery.phase !== 'relaying') return;
     if (outcome.kind === 'received') {
+      delete env.delivery.waitsForPlace;
+      delete env.delivery.waitsForSession;
       await this.setPhase(env, 'received', `relayed to machine ${env.message.to.machine} via ${outcome.via} (signed ack)`,
         { relayedTo: { machine: env.message.to.machine, via: outcome.via, at: new Date().toISOString() } });
       return;
     }
     const reason = outcome.kind === 'refused' ? `refused on ${env.message.to.machine}: ${outcome.code}` : outcome.reason;
+    // A letter that waited here goes on waiting when it certainly did not arrive there. Otherwise it is never sent or typed again.
+    if (env.delivery.waitsForPlace && !(outcome.kind === 'unreachable' && outcome.mayHaveArrived)) {
+      env.message.to = { ...env.message.to, machine: 'local' };
+      await this.store.updateEnvelope(env);
+      await this.setPhase(env, 'received', `waits here again: ${reason}`, { holderPending: true });
+      return;
+    }
     await this.setPhase(env, 'failed', reason);
     if (env.message.type !== 'delivery-notice') this.reportTerminalFailure(env, reason);
   }
@@ -808,7 +819,7 @@ export class MessageRouter implements IMessageRouter {
     } else if (isLocalAgent && delivery?.phase === 'received' && delivery.holderPending) {
       result.notice = `The message was saved but has not been delivered because ${delivery.refusalDetail ?? 'no session holds this conversation right now'}. `
         + (delivery.waitsForPlace
-          ? `It waits and is delivered ${envelope.message.report ? 'when the conversation runs again' : 'as soon as there is room'}. Do not send it again.`
+          ? `It waits and is delivered ${envelope.message.report || delivery.waitsForSession ? 'when the conversation runs again' : 'as soon as there is room'}. Do not send it again.`
           : 'The server will retry for a few minutes and then give up. Check whether it arrived before sending it again.');
     } else if (isLocalAgent && delivery?.phase === 'failed'
       && addressFailure(delivery.failureReason)) {
@@ -1414,6 +1425,7 @@ export class MessageRouter implements IMessageRouter {
         };
         delete envelope.delivery.holderPending;
         delete envelope.delivery.waitsForPlace;
+        delete envelope.delivery.waitsForSession;
         try { await this.store.updateDelivery(envelope.message.id, envelope.delivery); } catch (err) {
           // @silent-fallback-ok: leave the persisted envelope for recovery; never type without a durable pin
           console.warn(`[message-router] pin write failed for ${envelope.message.id}: ${err instanceof Error ? err.message : err}`);
@@ -1432,6 +1444,7 @@ export class MessageRouter implements IMessageRouter {
         if (holderPending) {
           const said = this.config.waker?.consider(envelope);
           if (said) refusalDetail += `; ${said}`;
+          if (await this.handOn(envelope)) return;
         }
         const failureReason = addressFailure(reason);
         if (!holderPending && failureReason) {
@@ -1786,6 +1799,25 @@ export class MessageRouter implements IMessageRouter {
 
     // Also update local store
     await this.store.updateDelivery(envelope.message.id, envelope.delivery);
+  }
+
+  /**
+   * A waiting letter of this computer goes on, under the same id, to the computer that has its conversation now.
+   * That one decides as for any letter: it types it, starts the conversation, or lets it wait.
+   */
+  private async handOn(envelope: MessageEnvelope): Promise<boolean> {
+    const { from, to } = envelope.message;
+    if (!envelope.delivery.waitsForPlace || !this.relayQueue || (from.machine && from.machine !== 'local' && from.machine !== this.config.localMachine)) return false;
+    let machine: string | null = null;
+    try { machine = this.config.conversationOn?.(to.session) ?? null; } catch (err) {
+      // @silent-fallback-ok: said here; the letter goes on waiting and is asked for again at the next try
+      console.warn(`[message-router] who has the conversation of ${envelope.message.id} is not known: ${err instanceof Error ? err.message : err}`);
+    }
+    if (!machine || machine === this.config.localMachine || !this.crossMachine?.identityManager.isMachineActive(machine)) return false;
+    envelope.message.to = { ...to, machine };
+    delete envelope.delivery.holderPending;
+    await this.routeCrossMachine(envelope);
+    return true;
   }
 
   // ── Routing: Cross-Machine ─────────────────────────────────────

@@ -25,7 +25,7 @@ export interface RelayResponseBody { ack?: RelayAnswer; nack?: RelayAnswer; sig?
 export type RelayPassOutcome =
   | { kind: 'received'; via: string }
   | { kind: 'refused'; code: string; via: string }
-  | { kind: 'unreachable'; reason: string };
+  | { kind: 'unreachable'; reason: string; mayHaveArrived?: boolean };
 
 export interface CrossMachineRelayQueueDeps {
   localMachine: string;
@@ -146,6 +146,6 @@ export class CrossMachineRelayQueue {
     const notes: string[] = [];
     if (acklessSuccess) notes.push(`a server stored it without confirming (an older version of ${machine}, or something in between)`);
     const prefix = timedOut ? 'unconfirmed: may have arrived; ' : '';
-    return { kind: 'unreachable', reason: `${prefix}${machine} not reachable now (resend later)${notes.length ? `; ${notes.join('; ')}` : ''} [${readings.join(' | ')}]` };
+    return { kind: 'unreachable', mayHaveArrived: timedOut || acklessSuccess, reason: `${prefix}${machine} not reachable now (resend later)${notes.length ? `; ${notes.join('; ')}` : ''} [${readings.join(' | ')}]` };
   }
 }
