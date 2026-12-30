@@ -79,10 +79,10 @@ describe('the wait at the start of the server', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('a machine that never answers holds the start for three seconds, not longer', async () => {
+  it('a machine that never answers holds the start for a quarter of a second, not longer', async () => {
     const went = vi.fn();
     void waitForActivationAtStart(new Promise(() => {}), vi.fn()).then(went);
-    await vi.advanceTimersByTimeAsync(2_999);
+    await vi.advanceTimersByTimeAsync(249);
     expect(went).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(went).toHaveBeenCalledWith(false);
