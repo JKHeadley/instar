@@ -566,6 +566,66 @@ describe('TunnelManager (rewrite) — the owned connector exits on its own', () 
     }
   });
 
+  it('asks for a named address every 2 minutes, but for a temporary one still only every 15', async () => {
+    vi.useFakeTimers();
+    const named = mockProvider({ name: 'cloudflare-named', startResult: { error: 'network down' } });
+    const quick = mockProvider({ name: 'cloudflare-quick', startResult: { error: 'network down' } });
+    const mgr = new TunnelManager(
+      { ...baseConfig, stateDir, relaysEnabled: false },
+      { providers: [named, quick], fetch: vi.fn(async () => okResponse()), reachabilityRetryDelaysMs: [] },
+    );
+    mgr.on('error', () => {});
+    try {
+      await expect(mgr.start()).rejects.toThrow('network down');
+      for (let n = 0; n < 10; n++) await vi.advanceTimersByTimeAsync(Math.min(5000 * 2 ** n, 120_000));
+      expect(named.start).toHaveBeenCalledTimes(11);
+      expect(quick.start).toHaveBeenCalledTimes(11);
+      await vi.advanceTimersByTimeAsync(119_999);
+      expect(named.start).toHaveBeenCalledTimes(11);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(named.start).toHaveBeenCalledTimes(12);
+      await vi.advanceTimersByTimeAsync(12 * 60_000); // 14 minutes after the last quick try
+      expect(named.start).toHaveBeenCalledTimes(18);
+      expect(quick.start).toHaveBeenCalledTimes(11);
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      expect(quick.start).toHaveBeenCalledTimes(12);
+      vi.mocked(named.start).mockResolvedValueOnce({ url: 'https://back.example', stop: async () => {} });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(mgr.isRunning).toBe(true);
+      expect(mgr.url).toBe('https://back.example');
+    } finally {
+      await mgr.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([11, 21])('after an outage of %i minutes the named address is back within 2 minutes, without a message', async (minutes) => {
+    vi.useFakeTimers();
+    const named = mockProvider({ name: 'cloudflare-named', startResult: { error: 'network down' } });
+    const sent: string[] = [];
+    const mgr = new TunnelManager(
+      { ...baseConfig, stateDir },
+      {
+        providers: [named], fetch: vi.fn(async () => okResponse()), reachabilityRetryDelaysMs: [],
+        notifierSink: { sendGroup: async (m) => { sent.push(m); }, sendOwnerDM: async (m) => { sent.push(m); } },
+      },
+    );
+    mgr.on('error', () => {});
+    try {
+      await expect(mgr.start()).rejects.toThrow('network down');
+      await vi.advanceTimersByTimeAsync(minutes * 60_000);
+      expect(mgr.isRunning).toBe(false);
+      vi.mocked(named.start).mockResolvedValueOnce({ url: 'https://back.example', stop: async () => {} });
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      expect(mgr.isRunning).toBe(true);
+      expect(mgr.pendingConsent).toBeNull();
+      expect(sent).toEqual([]);
+    } finally {
+      await mgr.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps retrying on the slow cadence once a connector dying young has used up the backoff ladder', async () => {
     vi.useFakeTimers();
     try {
@@ -576,23 +636,23 @@ describe('TunnelManager (rewrite) — the owned connector exits on its own', () 
       );
       await mgr.start();
       // Ten deaths right after each start (young, so the counter is kept) walk the whole
-      // backoff ladder: 5 s doubling, capped at 5 min.
+      // backoff ladder: 5 s doubling, capped at 2 min for a named address.
       let delay = 5_000;
       for (let death = 0; death < 10; death++) {
         named.fired[death]!({ code: 1, signal: null });
         await vi.advanceTimersByTimeAsync(delay);
         expect(named.starts).toBe(death + 2);
-        delay = Math.min(delay * 2, 5 * 60_000);
+        delay = Math.min(delay * 2, 2 * 60_000);
       }
       // The eleventh young death is past the ladder: no fast retry is armed, and the slow
-      // post-exhausted cadence (15 min) takes over instead of silence.
+      // post-exhausted cadence (2 min for a named address) takes over instead of silence.
       named.fired[10]!({ code: 1, signal: null });
       expect(mgr.isRunning).toBe(false);
       expect(mgr.lifecycleState.lastState).toBe('retrying');
       expect(named.starts).toBe(11);
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await vi.advanceTimersByTimeAsync(2 * 60_000 - 1);
       expect(named.starts).toBe(11);
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      await vi.advanceTimersByTimeAsync(1);
       expect(named.starts).toBe(12);
       expect(mgr.isRunning).toBe(true);
       await mgr.stop();
