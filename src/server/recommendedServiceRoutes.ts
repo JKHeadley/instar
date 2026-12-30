@@ -17,7 +17,8 @@ import { parseCloudflareSecret } from '../recommended/cloudflareDomain.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { NO_REASONS, OFFER_LIST_EVERY_MS, type NoReason, type RecommendedServicesLedger, type ReofferRow } from '../recommended/RecommendedServicesLedger.js';
 import { EVENT_FRESH_MS, isDuplicateEvent, noteOutage, serviceForProblem, isProblemKind, nextReoffer, renderReoffer, type ReofferFacts } from '../recommended/reoffers.js';
-import { newListId, offerCandidates, renderOfferList } from '../recommended/offerList.js';
+import { SHOW_ALL, newListId, offerCandidates, renderAllOffers, renderOfferList, renderShortOffers } from '../recommended/offerList.js';
+import { MAX_OFFERS, OFFER_LINES } from '../recommended/offerChoice.js';
 import { OfferTapStore } from '../recommended/offerTaps.js';
 import { RECOMMENDED_SERVICE_CATALOG, isServiceAvailable, offerTextHash, type CatalogRow } from '../recommended/catalog.js';
 import { ConfirmTokenStore, ConfirmTokensFullError } from '../recommended/confirmTokens.js';
@@ -145,7 +146,11 @@ export interface RecommendedServiceRouteDeps {
   appOffer?: () => { send(text: string, listId: string): string | null } | null;
   appListReceipt?: (listId: string) => string | null;
   sendOfferList?: (text: string, buttons: Array<{ text: string; data: string }>) => Promise<string | number | null>;
-  /** The address the person can open the confirm page at (tunnel or home network), or null when there is none. */
+  /** The owner's own messages in the one private chat the offers go to, oldest first, and the id of the newest; null when they can't be read. */
+  ownMessages?: () => { texts: string[]; newest: string } | null;
+  /** Names the open services those messages ask for. Throws when there is no usable answer. */
+  chooseOffers?: (rows: readonly CatalogRow[], texts: readonly string[]) => Promise<string[]>;
+  /** The address the person can open the confirm page at from anywhere, or null when there is none. */
   linkBase?: () => string | null;
   /** Lets the adapter hand offer-button taps to these routes. */
   registerOfferTapHandler?: (handler: OfferTapHandler) => void;
@@ -163,6 +168,8 @@ export type OfferTapHandler = (tap: { action: 'no' | 'yes'; nonce: string; fromI
 
 /** Between two sends of the same pending list, when the first returned no message id. */
 export const OFFER_RESEND_AFTER_MS = 60 * 60_000;
+/** One request can only repeat the details; a loop must not fill the person's chat with them. */
+export const SHOW_EVERY_MS = 20_000;
 
 /** What the list shows about setup on this machine. */
 function setupView(state: ServiceSetupState | undefined): { verified: ServiceSetupState['verified'] | null; alreadyHeld: boolean; stalled: boolean; held: boolean; stopped: ServiceSetupState['stopped'] | null; switchingOff: boolean } {
@@ -565,6 +572,9 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
    * fact about this machine, never a choice, and it keeps the row out of the list.
    */
   let lastOfferAttemptAt = 0;
+  /** The newest message an answered look has read. A look that failed is not kept here, so it is tried again. */
+  let lastRead: string | null = null;
+  let lastShownAt = 0;
   // One list build at a time: the regular check's timer does not wait for a slow tick, and two overlapping
   // builds would each write pending rows and send. A second tick while one runs simply skips.
   let offering = false;
@@ -577,6 +587,8 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       offering = false;
     }
   };
+  /** What the ledger keeps of one list: its services, or the one general line. */
+  const listed = (rows: readonly CatalogRow[]): string[] => (rows.length ? rows.map((row) => row.id) : [SHOW_ALL]);
   const buildAndSendOfferList = async (ledger: RecommendedServicesLedger, nowMs: number): Promise<void> => {
     if (!offersLive() || !deps.sendOfferList) return;
     const owner = offerOwner(ledger);
@@ -585,16 +597,50 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     // Stamped before any probe or write, so a failing ledger write or a refused send costs one try an hour, not one a tick.
     lastOfferAttemptAt = nowMs;
     // Resume a list that was written but never proven delivered (a crash, a lease move, a refused send).
-    const pending = ledger.pendingOffers(owner, nowMs);
+    // A service answered meanwhile is no longer waiting.
+    const waiting = ledger.pendingOffers(owner, nowMs).filter((r) => r.service === SHOW_ALL || ledger.effective(r.service).choice === 'unset');
+    // An older version wrote every open service into one list. That is more than a short message holds and nobody
+    // asked for it, so it is not resumed: a new look decides. If the app holds that very message, all of it was shown.
+    const sizes = new Map<string, number>();
+    for (const r of ledger.offerRows(owner)) if (r.state === 'pending') sizes.set(r.listId, (sizes.get(r.listId) ?? 0) + 1);
+    const notResumed = new Set([...sizes].filter(([, size]) => size > MAX_OFFERS).map(([id]) => id));
+    // The one general line is for a person who was shown nothing, has looked at nothing and has answered nothing.
+    const untouched = (without: ReadonlySet<string>) => ledger.lastListAt(owner, without) === null && confirmStats.ownerOpens() === 0
+      && !catalog.some((row) => ledger.effective(row.id).choice !== 'unset');
+    // So a general line that never arrived is repeated only while that still holds.
+    const general = waiting.filter((r) => r.service === SHOW_ALL).map((r) => r.listId);
+    if (general.length && !untouched(new Set([...notResumed, ...general]))) for (const id of general) notResumed.add(id);
+    const dropped = waiting.filter((r) => notResumed.has(r.listId));
+    for (const r of dropped) {
+      const shown = deps.appListReceipt?.(r.listId) ?? null;
+      if (shown) ledger.recordOfferDelivered({ service: r.service, owner, listId: r.listId, messageId: shown });
+    }
+    const pending = waiting.filter((r) => !notResumed.has(r.listId));
     let listId: string;
     let rows: CatalogRow[];
     if (pending.length) {
       listId = pending[0]!.listId;
-      rows = catalog.filter((row) => pending.some((r) => r.service === row.id && r.listId === listId));
+      rows = catalog.filter((row) => pending.some((r) => r.service === row.id && r.listId === listId)).slice(0, MAX_OFFERS);
+      if (!rows.length && pending[0]!.service !== SHOW_ALL) return;
     } else {
-      const last = ledger.lastListAt(owner);
-      if (last !== null && nowMs - last < OFFER_LIST_EVERY_MS) return;
-      const candidates = offerCandidates(catalog, (row) => ({ choice: ledger.effective(row.id), offer: ledger.offerState(row.id, owner, nowMs), inUse: !!readSetupStates(deps.stateDir)[row.id]?.inUse }));
+      const idle = new Set(dropped.map((r) => r.service));
+      const shownThisWeek = () => {
+        const last = ledger.lastListAt(owner, notResumed);
+        return last !== null && nowMs - last < OFFER_LIST_EVERY_MS;
+      };
+      if (shownThisWeek()) return;
+      const offerNow = (service: string) => {
+        const state = ledger.offerState(service, owner, nowMs);
+        return state === 'pending' && idle.has(service) ? 'none' : state;
+      };
+      const openNow = () => offerCandidates(catalog, (row) => ({ choice: ledger.effective(row.id), offer: offerNow(row.id), inUse: !!readSetupStates(deps.stateDir)[row.id]?.inUse }));
+      const candidates = openNow();
+      const own = deps.ownMessages?.() ?? null;
+      if (!candidates.length || !own || !deps.chooseOffers) return;
+      const first = readDeliveredFirstResult(deps.stateDir);
+      const quietWeek = () => !!first && nowMs - Date.parse(first.at) >= OFFER_LIST_EVERY_MS && untouched(notResumed);
+      const unread = own.newest !== lastRead;
+      if (!unread && !quietWeek()) return;
       rows = [];
       for (const row of candidates) {
         // In use already? Only a passing check on this machine says so; an unmeasurable one keeps the row.
@@ -611,31 +657,45 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
         rows.push(row);
       }
       if (!rows.length) return;
+      let picked: string[] = [];
+      if (unread) {
+        try {
+          picked = await deps.chooseOffers(rows, own.texts);
+        } catch (err) {
+          report('Choose the first offers', err, 'Nothing was offered; a later check looks again.');
+          return;
+        }
+      }
+      // The checks and the look take a moment. The person can answer or ask to see a service in it, so only what is
+      // still open goes out, and a choice emptied that way says nothing at all.
+      if (shownThisWeek()) return;
+      if (unread) lastRead = own.newest;
+      const open = openNow().filter((row) => rows.includes(row));
+      rows = picked.map((id) => open.find((row) => row.id === id)).filter((row): row is CatalogRow => !!row);
+      if (!rows.length && (picked.length || !quietWeek())) return;
       listId = newListId();
       try {
-        for (const row of rows) ledger.recordOfferPending({ service: row.id, owner, listId });
+        for (const service of listed(rows)) ledger.recordOfferPending({ service, owner, listId });
       } catch (err) { // @silent-fallback-ok — reported through report(), and no list is sent on this path
         report('Write the pending offers', err, 'No list was sent; the next check tries again.');
         return;
       }
     }
-    const linkBase = deps.linkBase?.() ?? null;
     if (!reach() || offerOwner(ledger) !== owner) return;
     const app = deps.appOffer?.();
-    const rendered = renderOfferList(rows, { listId, linkBase, hasAddress: linkBase !== null, now: nowMs, app: !!app });
+    const text = renderShortOffers(rows.map((row) => OFFER_LINES[row.id]?.line ?? row.benefit));
     let messageId: string | number | null = null;
     let stored: string | null = null;
     try {
       stored = deps.appListReceipt?.(listId) ?? null;
-      messageId = stored ?? (app ? app.send(rendered.text, listId) : await deps.sendOfferList(rendered.text, rendered.buttons));
+      messageId = stored ?? (app ? app.send(text, listId) : await deps.sendOfferList(text, []));
     } catch (err) {
       report('Send the first list of services', err, 'The list stays pending and is sent again later.');
       return;
     }
     if (messageId === null || messageId === undefined || messageId === '') return;
-    if (!app && !stored) try { taps.add(rendered.taps); } catch (err) { report('Write the offer buttons', err, 'The buttons under the list answer "expired"; the dashboard still works.'); }
     try {
-      for (const row of rows) ledger.recordOfferDelivered({ service: row.id, owner, listId, messageId });
+      for (const service of listed(rows)) ledger.recordOfferDelivered({ service, owner, listId, messageId });
     } catch (err) {
       report('Record the delivered offers', err, 'The list was sent; the record is missing, so one repeat is possible.');
     }
@@ -978,6 +1038,66 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   });
 
   /** Asks for nothing and grants nothing: it only stops this session being restarted, so it needs no PIN. */
+  // What one service needs, or a line for every open one ("show all"), in the owner's own conversation. The person
+  // asked in chat, so the agent calls this; what leaves the machine and the cost stand beside the yes. It approves nothing.
+  router.post('/recommended-services/show', async (req, res) => {
+    const ledger = ledgerOr503(res);
+    if (!ledger) return;
+    if (req.headers['x-instar-request'] !== '1') {
+      res.status(403).json({ error: 'X-Instar-Request: 1 required' });
+      return;
+    }
+    const id = (req.body as { service?: unknown } | undefined)?.service;
+    const rows = catalog.filter((row) => isServiceAvailable(row) && (id === undefined ? ledger.effective(row.id).choice === 'unset' : row.id === id));
+    if (id !== undefined && !rows.length) {
+      res.status(404).json({ error: 'unknown-service' });
+      return;
+    }
+    const owner = offerOwner(ledger);
+    if (owner === null || !reach()) {
+      res.status(409).json({ error: owner === null ? 'no-owner' : 'cannot-reach-you' });
+      return;
+    }
+    const nowMs = deps.now?.() ?? Date.now();
+    if (nowMs - lastShownAt < SHOW_EVERY_MS) {
+      res.status(429).json({ error: 'too-soon', retryAfterSeconds: Math.ceil((lastShownAt + SHOW_EVERY_MS - nowMs) / 1000) });
+      return;
+    }
+    if (!rows.length) {
+      res.json({ sent: false, reason: 'nothing-open' });
+      return;
+    }
+    lastShownAt = nowMs;
+    const listId = newListId();
+    const linkBase = deps.linkBase?.() ?? null;
+    const app = deps.appOffer?.();
+    const rendered = id === undefined ? { text: renderAllOffers(rows), buttons: [], taps: [] }
+      : renderOfferList(rows, { listId, linkBase, hasAddress: linkBase !== null, now: nowMs, app: !!app });
+    try {
+      const messageId = app ? app.send(rendered.text, listId) : await deps.sendOfferList?.(rendered.text, rendered.buttons);
+      if (!messageId) {
+        res.status(502).json({ error: 'not-sent' });
+        return;
+      }
+      // Sent is sent: a failing write below must not make the agent send it again.
+      try {
+        if (!app) taps.add(rendered.taps);
+      } catch (err) {
+        report('Keep the buttons of the shown service', err, 'The message arrived; its buttons do not work, the page does.');
+      }
+      try {
+        // What the person has just seen is not offered again as news. This is no yes and no no.
+        for (const { id: service } of rows) if (ledger.offerState(service, owner, nowMs) !== 'offered') ledger.recordOfferDelivered({ service, owner, listId, messageId });
+      } catch (err) {
+        report('Record what was shown', err, 'The message arrived; the same service may be offered once more.');
+      }
+      res.json({ sent: true, services: rows.map((row) => row.id) });
+    } catch (err) {
+      report('Show what a service needs', err, 'The person can still open the dashboard.');
+      res.status(502).json({ error: 'not-sent' });
+    }
+  });
+
   router.post('/recommended-services/:id/hold', (req, res) => {
     const row = catalog.find((r) => r.id === req.params.id);
     if (!row || !recipeFor(row)) {

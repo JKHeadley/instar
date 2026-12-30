@@ -714,6 +714,14 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'Input-coherence verdict over an inbound prompt and recent topic context; provenance stores only bounded identities and shape.',
   },
   {
+    decisionPoint: 'first-service-offers',
+    component: 'FirstServiceOffers',
+    status: 'pending:backlog:decision-quality-enrolment',
+    contentClass: 'content-bearing',
+    reason:
+      "Names the optional services a person's own messages ask for. It chooses what is shown and approves nothing; the call leaves no record.",
+  },
+  {
     decisionPoint: 'inbox-catch-up',
     component: 'InboxCatchUp',
     status: 'pending:backlog:decision-quality-enrolment',

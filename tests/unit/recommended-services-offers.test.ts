@@ -115,7 +115,7 @@ describe('which rows a list holds', () => {
     expect(yesButtons.length).toBeGreaterThan(0);
     expect(out.text).not.toContain('/dashboard/service-yes');
     expect(out.text).toContain('the button below');
-    expect(out.text).toContain('once you have an address for me');
+    expect(out.text).toContain('on the computer I run on');
     expect(out.taps.filter((t) => t.action === 'yes').every((t) => picked.find((r) => r.id === t.service)?.wayIn)).toBe(true);
   });
 });

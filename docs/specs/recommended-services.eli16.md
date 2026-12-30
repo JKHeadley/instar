@@ -11,14 +11,14 @@ Instar already records whether a person accepted or declined an optional feature
 ## What is new
 
 - **A list of services.** Each entry says what the service is for and what the backup is, and whether anyone has actually tested that backup.
-- **One short offer.** Each service is offered once, after the agent's first result has reached you. An unanswered offer isn't sent again, but stays in the dashboard and app.
+- **One short offer.** After the agent's first result has reached you, it offers at most three services that fit something you wrote, one line each. You can ask for the details, or for all of them. Each service is offered once. An unanswered offer isn't sent again, but stays in the dashboard and app.
 - **Saying yes.** A confirm page on your phone says what leaves your machine, who gets it, and what it costs. Only you can approve it. From there, everything is the agent's job until it has proven the service works: researching it, creating the account, getting the key and setting it up. You only ever approve decisions or supply credentials. The agent can fully manage your own accounts, like an executive assistant, can use accounts of its own, or both, and that's your choice.
 - **Saying no.** One tap, and it sticks. Anything already running stops, and you're told about any copies left behind.
 - **Coming back after a no.** An offer can return for a real problem, such as your address going down three times in a day. It can also return for a change that matters to you, or after a long cool-off of at least 90 days if there's good reason to think your answer would differ. When you say no, you can tap a reason such as cost or privacy. The agent weighs that, and firm limits sit behind its judgment. The cool-off doubles after a second no, these re-offers stop after three, and there's at most one re-offer a day. The agent's judgment starts in practice mode, so at first only real problems bring an offer back. If unsure, it doesn't ask. Each offer says why it's asking now.
 
 ## Safeguards
 
-- If every AI subscription is down, the offer and the setup still work, because they don't need AI.
+- If every AI subscription is down, the setup and the offer after a real problem still work, because they don't need AI. The first short offer waits, because a small AI call chooses what fits you.
 - A GitHub backup must be private, or the agent won't send anything to it.
 - Your choices follow you across machines.
 
