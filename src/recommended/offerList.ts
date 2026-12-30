@@ -81,7 +81,7 @@ export function renderOfferList(rows: readonly CatalogRow[], opts: { listId: str
     }
     if (opts.linkBase) lines.push(`   Yes: ${opts.linkBase}/dashboard/service-yes?service=${encodeURIComponent(row.id)} (your PIN)`);
     else if (row.wayIn) lines.push('   Yes: the button below. It needs you, not me.');
-    else lines.push('   Yes: open my dashboard once you have an address for me, and say yes there with your PIN.');
+    else lines.push('   Yes: open my dashboard on the computer I run on, and say yes there with your PIN.');
     lines.push('');
     const no = newOfferNonce();
     taps.push({ nonce: no, service: row.id, action: 'no', listId: opts.listId, expiresAt: opts.now + OFFER_TAP_TTL_MS });
@@ -97,6 +97,24 @@ export function renderOfferList(rows: readonly CatalogRow[], opts: { listId: str
   }
   lines.push('A no is final until there is a real reason to ask again, and I will say what it is. Not answering is fine too: the list stays on my dashboard.');
   return { text: lines.join('\n'), buttons, taps };
+}
+
+/** The ledger name of the one line sent when no offer fitted in the first week. No service has this id. */
+export const SHOW_ALL = 'show-all';
+
+/**
+ * The first message: at most three lines, or the one general line for no rows. It takes no yes, because what
+ * leaves the machine and the cost are not in it; those follow on demand (renderOfferList). It carries no
+ * address, since one that works only at home is a dead end.
+ */
+export function renderShortOffers(lines: readonly string[]): string {
+  if (!lines.length) return 'There are a few extras I can set up for you, such as email or voice notes. Say "show all" to see them.';
+  return `${lines.join('\n')}\n\nSay which one, and I'll show what it needs. Say "show all" for the rest.`;
+}
+
+/** Every open service, one line each: with all their details the message would be longer than Telegram takes. */
+export function renderAllOffers(rows: readonly CatalogRow[]): string {
+  return `${rows.map((row) => `• ${row.name}: ${row.benefit}`).join('\n')}\n\nSay which one, and I'll show what it needs.`;
 }
 
 export function newListId(): string {
