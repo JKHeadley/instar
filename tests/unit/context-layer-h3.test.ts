@@ -98,6 +98,13 @@ describe('selectH3Inputs — the bounded selection (§6.5)', () => {
     expect(sel.substantive).toBe(7);
   });
 
+  it('the last message is the last in the story, not the one with the highest number', () => {
+    const s = store();
+    chunk(s, 1, { ids: [10, 4_600_000_000_000_000] }); // the second was typed in the app
+    chunk(s, 2, { ids: [20, 30] });
+    expect(selectH3Inputs(s, T).lastMessageId).toBe(30);
+  });
+
   it('under a tight budget, older ranges are read through C2 and the oldest are left out — never the open chunks, and it says so in-band', () => {
     const s = store();
     for (let i = 1; i <= 9; i++) chunk(s, i, { rangeId: `r-${Math.floor((i - 1) / 3) * 3 + 1}-${Math.floor((i - 1) / 3) * 3 + 3}`, words: 200 });
