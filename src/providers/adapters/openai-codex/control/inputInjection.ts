@@ -74,14 +74,14 @@ class OpenAiCodexInputInjection implements InputInjection {
       // large injected input fails with `command too long`
       // (src/core/tmuxLiteralSend.ts).
       for (const chunk of chunkLiteralForTmux(input)) {
-        execFileSync(this.config.tmuxPath, buildLiteralSendArgs(tmuxName, chunk), {
+        execFileSync(this.config.tmuxPath, buildLiteralSendArgs(`=${tmuxName}:`, chunk), {
           encoding: 'utf-8',
           timeout: 5000,
         });
       }
       if (submit) {
         if (padding > 0) await new Promise((r) => setTimeout(r, padding));
-        execFileSync(this.config.tmuxPath, ['send-keys', '-t', tmuxName, 'Enter'], {
+        execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxName}:`, 'Enter'], {
           encoding: 'utf-8',
           timeout: 5000,
         });
@@ -99,7 +99,7 @@ class OpenAiCodexInputInjection implements InputInjection {
     const tmuxName = tmuxSessionFromHandle(session);
     const tmuxKey = KEY_TO_TMUX[key];
     try {
-      execFileSync(this.config.tmuxPath, ['send-keys', '-t', tmuxName, tmuxKey], {
+      execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxName}:`, tmuxKey], {
         encoding: 'utf-8',
         timeout: 5000,
       });

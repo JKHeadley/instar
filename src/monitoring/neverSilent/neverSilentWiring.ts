@@ -7,7 +7,7 @@ import type { TapAnswer } from '../../messaging/settledCard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { NeverSilentStore, type ConversationPlatform } from './NeverSilentStore.js';
-import { NeverSilentWatcher, parseAskCallback, type LabelledRedrive, type NeverSilentConfig, type NoticeSendOutcome, type NoticeUndelivered, type SessionFacts, type OwnerPushResult } from './NeverSilentWatcher.js';
+import { NeverSilentWatcher, type NeverSilentDeps, parseAskCallback, type LabelledRedrive, type NeverSilentConfig, type NoticeSendOutcome, type NoticeUndelivered, type SessionFacts, type OwnerPushResult } from './NeverSilentWatcher.js';
 import type { PushBatch } from './NeverSilentStore.js';
 import { ConversationSilenceJudge, type RefereeRoute } from './ConversationSilenceJudge.js';
 import { ENGINE_LOGIN_READERS } from '../../providers/adapters/engineSessionHooks.js';
@@ -56,6 +56,7 @@ export interface PoolAccountLike {
 }
 
 export interface NeverSilentWiringInput {
+  reserveWaitingLine?: NeverSilentDeps['reserveWaitingLine'];
   stateDir: string;
   logsDir: string;
   config: () => NeverSilentConfig;
@@ -178,6 +179,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
   const watcher = new NeverSilentWatcher({
     store,
     config: input.config,
+    reserveWaitingLine: input.reserveWaitingLine,
     judge,
     resolveSession: resolve,
     ...(input.awaitingMachineFor ? { awaitingMachine: input.awaitingMachineFor } : {}),

@@ -95,6 +95,7 @@ export interface SessionFacts {
 }
 
 export interface NeverSilentDeps {
+  reserveWaitingLine?: (platform: ConversationPlatform, key: string) => boolean;
   store: NeverSilentStore;
   config: () => NeverSilentConfig;
   judge: ConversationSilenceJudge | null;
@@ -715,6 +716,7 @@ export class NeverSilentWatcher {
     const open = this.d.store.openFor(platform, key);
     const r = this.renderPending(incident, { kind, revision, render }, open);
     if (!r) return;
+    if (kind === 'waiting' && this.d.reserveWaitingLine?.(platform, key) === false) return;
     const noticeKey = this.d.store.nextNoticeKey(incident.id, kind);
     // The brake also covers first attempts: a backlog during an outage goes straight to the push (§2.2).
     if (this.brakeSet(platform)) {
@@ -869,6 +871,11 @@ export class NeverSilentWatcher {
       // The answer or a standby line may have arrived while the outcome was read.
       const inc = this.d.store.getIncident(incidentId), r = inc && !inc.closedAt && inc.pending?.[kind] === p ? this.renderPending(inc, p, this.d.store.openFor(platform, key)) : null;
       if (!r) return null;
+      if (kind === 'waiting' && this.d.reserveWaitingLine?.(platform, key) === false) {
+        c.nextAttemptAt = this.now() + NOTICE_RETRY_GAP_MS;
+        this.d.store.commit();
+        return null;
+      }
       c.attempts += 1; c.lastAttemptAt = this.now(); c.parkedByBrake = false;
       if (c.sendId) this.late.delete(c.sendId);
       c.sendId = `${p.noticeKey}:${c.attempts}`;

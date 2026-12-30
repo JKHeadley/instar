@@ -2,13 +2,14 @@
  * User Intent Alignment: record validation, sealed words and the local ledger store
  * (docs/specs/user-intent-alignment.md §2).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { validateIntentRecord, recordKeyOf, isCoverageOnly, intentRequestStoreSchema, INTENT_REQUEST_STORE, INTENT_RECEIPT_STORE } from '../../src/intentAlignment/IntentRecords.js';
 import { seal, unseal, keyedTextHash, sourceKeyId, SourceKeyStore, newSourceKey } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
+import { startUserIntentAlignment } from '../../src/intentAlignment/runtime.js';
 import type { ReceiptRecord } from '../../src/intentAlignment/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -82,6 +83,144 @@ describe('sealed words', () => {
     expect(fs.existsSync(path.join(dir, SourceKeyStore.folderName(), `${sourceKeyId(sk)}.key`))).toBe(false);
     // A fresh store instance (restart) still honours the revoke.
     expect(new SourceKeyStore(dir).keyFor(sk)).toBeNull();
+  });
+
+  it('reads an unchanged key from disk once and sees at once what another program did to the file', () => {
+    const ks = new SourceKeyStore(dir);
+    const id = sourceKeyId('telegram:default:telegram_42:8');
+    const read = vi.spyOn(fs, 'readFileSync');
+    const files = () => read.mock.calls.map(([file]) => String(file)).filter((file) => file.endsWith(`${id}.key`));
+    try {
+      expect(ks.getById(id)).toBeNull();
+      const first = newSourceKey();
+      expect(ks.putById(id, first)).toBe(true); // a key that was missing is found as soon as it is there
+      const before = files().length;
+      for (let i = 0; i < 5; i++) expect(ks.getById(id)?.equals(first)).toBe(true);
+      expect(files().length - before).toBe(1);
+      const second = newSourceKey();
+      expect(ks.putById(id, second)).toBe(true);
+      expect(ks.getById(id)?.equals(second)).toBe(true);
+
+      const file = files()[0]!;
+      const third = newSourceKey(); // from outside, the way a store in another process writes it
+      fs.writeFileSync(`${file}.other`, third);
+      fs.renameSync(`${file}.other`, file);
+      expect(ks.getById(id)?.equals(third)).toBe(true);
+      fs.renameSync(file, `${file}.gone`); // taken away from outside
+      expect(ks.getById(id)).toBeNull();
+    } finally { read.mockRestore(); }
+  });
+
+  it('a revoke counts at once in every other store that already knows the key, also through a linked folder', () => {
+    const sk = 'telegram:default:telegram_42:9';
+    const linked = path.join(dir, 'linked');
+    fs.symlinkSync(dir, linked);
+    const one = new SourceKeyStore(dir);
+    const others = [new SourceKeyStore(dir), new SourceKeyStore(linked)];
+    const k = one.keyFor(sk)!;
+    for (const other of others) expect(other.get(sk)?.equals(k)).toBe(true);
+    one.revoke(sk);
+    for (const store of [one, ...others]) {
+      expect(store.get(sk)).toBeNull();
+      expect(store.put(sk, k)).toBe(false);
+      expect(store.keyFor(sk)).toBeNull();
+      expect(store.get(sk)).toBeNull();
+    }
+  });
+
+  it.each([['unreadable', null], ['cut off', '["'], ['a text', '"bad"'], ['no list of ids', '["bad"]']] as const)('a revoke while the list is %s loses none: keys are refused meanwhile, and both stand afterwards', (_fault, content) => {
+    const [first, second, third] = [1, 2, 3].map((n) => `telegram:default:telegram_43:${n}`) as [string, string, string];
+    const a = new SourceKeyStore(dir);
+    const keys = [first, second, third].map((sk) => a.keyFor(sk)!);
+    a.revoke(first);
+    const list = path.join(dir, SourceKeyStore.folderName(), 'revoked.json');
+    fs.renameSync(list, `${list}.kept`);
+    if (content === null) fs.mkdirSync(list); else fs.writeFileSync(list, content);
+    const b = new SourceKeyStore(dir);
+    b.revoke(second);
+    for (const [n, sk] of [first, second, third].entries()) {
+      expect(b.get(sk)).toBeNull();
+      expect(b.put(sk, keys[n]!)).toBe(false);
+      expect(b.keyFor(sk)).toBeNull();
+    }
+    expect([first, second, third].map((sk) => b.isRevokeSaved(sk))).toEqual([false, false, false]); // a refusal in doubt is no revoke
+    if (content !== null) expect(fs.readFileSync(list, 'utf8')).toBe(content);
+    fs.renameSync(list, `${list}.bad`);
+    fs.renameSync(`${list}.kept`, list);
+    const fresh = new SourceKeyStore(dir); // asked before the store that made the revoke looks again
+    for (const [n, sk] of [first, second].entries()) {
+      expect(fresh.put(sk, keys[n]!)).toBe(false);
+      expect(fresh.keyFor(sk)).toBeNull();
+      expect(fresh.get(sk)).toBeNull();
+    }
+    expect(fresh.get(third)?.equals(keys[2]!)).toBe(true);
+    // An older version reads only the list: what it lacks is carried out again and is in it then.
+    expect([first, second].map((sk) => fresh.isRevokeSaved(sk))).toEqual([true, false]);
+    fresh.revoke(second);
+    expect(JSON.parse(fs.readFileSync(list, 'utf8'))).toEqual([sourceKeyId(first), sourceKeyId(second)]);
+    expect(b.isRevokeSaved(second)).toBe(true);
+  });
+
+  it('a revoke that cannot be written counts in every store of the process, and is written when it is carried out again', () => {
+    const sk = 'telegram:default:telegram_43:4';
+    fs.symlinkSync(dir, path.join(dir, 'linked'));
+    const stores = [new SourceKeyStore(dir), new SourceKeyStore(dir), new SourceKeyStore(path.join(dir, 'linked'))];
+    const k = stores[0]!.keyFor(sk)!;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const write = vi.spyOn(fs, 'writeFileSync').mockImplementation(() => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); });
+    try { stores[0]!.revoke(sk); } finally { write.mockRestore(); }
+    for (const store of stores) {
+      expect(store.get(sk)).toBeNull();
+      expect(store.put(sk, k)).toBe(false);
+      expect(store.keyFor(sk)).toBeNull();
+      expect(store.isRevokeSaved(sk)).toBe(false);
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0])).not.toContain('telegram_43');
+    warn.mockRestore();
+    stores[1]!.revoke(sk);
+    expect(stores.map((store) => store.isRevokeSaved(sk))).toEqual([true, true, true]);
+    expect(fs.existsSync(path.join(dir, SourceKeyStore.folderName(), `${sourceKeyId(sk)}.key`))).toBe(false);
+  });
+
+  it('a revoke that cannot be written stays in its own folder: another one with the same source keeps its key', () => {
+    const sk = 'telegram:default:telegram_43:5';
+    const [a, b] = ['a', 'b'].map((name) => { fs.mkdirSync(path.join(dir, name)); return new SourceKeyStore(path.join(dir, name)); }) as [SourceKeyStore, SourceKeyStore];
+    const [ka, kb] = [a.keyFor(sk)!, b.keyFor(sk)!];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const write = vi.spyOn(fs, 'writeFileSync').mockImplementation(() => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); });
+    try { a.revoke(sk); } finally { write.mockRestore(); warn.mockRestore(); }
+    expect(b.get(sk)?.equals(kb)).toBe(true);
+    b.revoke(sk);
+    expect(b.get(sk)).toBeNull();
+    expect(a.put(sk, ka)).toBe(false);
+    expect(a.get(sk)).toBeNull();
+  });
+
+  it('after a start no key is used before the withdrawn messages of the ledger are carried out', () => {
+    const [gone, kept] = ['telegram:default:telegram_43:6', 'telegram:default:telegram_43:7'] as const;
+    const before = new SourceKeyStore(dir);
+    const [kg, kk] = [before.keyFor(gone)!, before.keyFor(kept)!]; // the revoke of the first never reached the disk
+    const ledger = new IntentStore({ stateDir: dir, machineId: 'm1' });
+    expect(ledger.put({ t: 'tombstone', sourceKey: gone, at: '2026-12-02T10:00:00.000Z' })).toBe(true);
+
+    const log = path.join(dir, 'state', 'intent-alignment', 'ledger.jsonl');
+    fs.renameSync(log, `${log}.kept`);
+    fs.mkdirSync(log); // there, but it cannot be read
+    const rt = startUserIntentAlignment({ config: { stateDir: dir }, machineId: 'm1', timers: false, sessions: () => [] } as unknown as Parameters<typeof startUserIntentAlignment>[0]);
+    try {
+      expect(rt.keys.get(kept)).toBeNull();
+      expect(rt.keys.put(gone, kg)).toBe(false);
+      rt.store.compact(); // never writes over a log it could not read
+      expect(fs.statSync(log).isDirectory()).toBe(true);
+
+      fs.renameSync(log, `${log}.bad`);
+      fs.renameSync(`${log}.kept`, log);
+      expect(rt.keys.put(gone, kg)).toBe(false);
+      expect(rt.keys.keyFor(gone)).toBeNull();
+      expect(rt.keys.get(kept)?.equals(kk)).toBe(true);
+      expect(rt.keys.isRevokeSaved(gone)).toBe(true);
+    } finally { rt.stop(); }
   });
 
   it('refuses malformed wire ids', () => {

@@ -1,0 +1,208 @@
+{
+  "ts": "2026-12-30T21:37:30.757Z",
+  "slug": "group-true-news-and-shorter-waits",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 16,
+  "loc": 1096,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/needs-model.js",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/intentAlignment/IntentStore.ts",
+      "src/intentAlignment/SealedQuotes.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/monitoring/PresenceProxy.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/monitoring/neverSilent/neverSilentWiring.ts",
+      "src/providers/adapters/openai-codex/control/inputInjection.ts",
+      "src/providers/adapters/openai-codex/control/interrupt.ts",
+      "src/providers/adapters/openai-codex/observability/interactivePromptObserver.ts",
+      "src/providers/adapters/openai-codex/observability/liveOutputStream.ts",
+      "src/providers/adapters/openai-codex/transport/agenticSessionHeadless.ts",
+      "src/scaffold/templates.ts",
+      "src/scheduler/AgentMdJobLoader.ts"
+    ],
+    "addedLines": 670,
+    "deletedLines": 426
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d1ab9e195405abfe79aba31b07a7f758fab27e07d6d23faa05d1f3cc86f68a45",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer or job is added. The marks of the progress lines existed and end with the answer; the round for withdrawals existed."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three repairs. The first keeps in memory what was read from key files of stored quotes and from job files, looks at each file before each use, and marks each withdrawn key by a file of its own; it reads the store of these keys, changes no key and shows none. The second lets the look at a working session ask for the right window and count the session as working, so that the lines a waiting person gets come again at their marks; the model is asked at most once at a mark. The third leaves one row out of a list for at most ten minutes after a change of lead. No setting, no route and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T21-37-05-435Z-group-true-news-and-shorter-waits-7b5903a8.json",
+      "hash": "22d91ba99de4deb657ab7d0a0d7b721d7d8034d5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-true-news-and-shorter-waits.md",
+      "hash": "938a4c493509bd6b5d3e76980ffdc1819335721c",
+      "stagedHash": "938a4c493509bd6b5d3e76980ffdc1819335721c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 132
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 655
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 813
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "22524e7dcdc0087721c534e2a2e28746c6eb2e53",
+        "stagedBlob": "ff23dd1cc0466d590417023df6077a57679215bc"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 54,
+        "deleted": 42,
+        "baseBlob": "1e944d980b19bfa6d8e684dd0e68a4ed56ea9fcc",
+        "stagedBlob": "2980f6c87b61b911a00b928ef8164911ae13cbfe"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "7256d299dc294dcef1fd9c16131c1e3d1a639101",
+        "stagedBlob": "609d6f2ddf80db4add69054073572bad9ebe9d78"
+      },
+      {
+        "path": "src/intentAlignment/IntentStore.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "6d5bf3eaae88c54b38ee2bbe55f970884e3007fc",
+        "stagedBlob": "d772f5e4e1502087d2afd29bfcb83b1628a22d9d"
+      },
+      {
+        "path": "src/intentAlignment/SealedQuotes.ts",
+        "added": 110,
+        "deleted": 23,
+        "baseBlob": "ce088a6cbaecf9db9818fe2db3e9ad4e71ba8061",
+        "stagedBlob": "ce9039447368a619ecc0cbd3c7ab0833547295d7"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d3a9561351202371e05541b77d474cc6f28e73a2",
+        "stagedBlob": "f412a7305defbbf1c1354ce5882485908cc19c2c"
+      },
+      {
+        "path": "src/monitoring/PresenceProxy.ts",
+        "added": 431,
+        "deleted": 349,
+        "baseBlob": "df61e46e67d80694ec5c81f80f42c3ba1c9fdbd4",
+        "stagedBlob": "ed06fd8cffd4a1c2ec7db20d8f5e5d1075a34145"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "359c943fda8b2d94bc5afec14763c8045dee936b",
+        "stagedBlob": "80d894ec8c36d747478dd70b27f27fccc9bddab4"
+      },
+      {
+        "path": "src/monitoring/neverSilent/neverSilentWiring.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "e7817491cfcf81194479cfceb4a4998a654ec8aa",
+        "stagedBlob": "a50903f60c4d27dfb2b0b74778c3c41f328afb96"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/control/inputInjection.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "2d6072711475bd51926dce54e09b64a30e04e5fc",
+        "stagedBlob": "84bd2683b63d60d827cde308203068a4d61ff564"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/control/interrupt.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "38b233f7a084170630bd29969306e5b183c55283",
+        "stagedBlob": "5ef54ab882f68cd13182fb04111ec29c29246734"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/observability/interactivePromptObserver.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "a3700ada6acf38d276883ae3d3ee07ebca45172a",
+        "stagedBlob": "47e8ca9c9c8cec1ccd7d497109455cacb8eca192"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/observability/liveOutputStream.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0a0096d11486d0464be46e9c345e1c38277e93b2",
+        "stagedBlob": "132ab4633034983b431fe29c7785e40f843df6df"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/transport/agenticSessionHeadless.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ee85998231d9768c40e56999fde1b3efc1f3061e",
+        "stagedBlob": "6008671bb7559d0ac0a69b712491883127945a82"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3151bb4649a3dba72e62530288067505c170dc85",
+        "stagedBlob": "00b40ae09ab2279b7fd95bf46db72a9a62757c54"
+      },
+      {
+        "path": "src/scheduler/AgentMdJobLoader.ts",
+        "added": 19,
+        "deleted": 1,
+        "baseBlob": "680da5e2cee15740adeae3e2403f69b168babcf4",
+        "stagedBlob": "e937a367fbe538ffa0d9de950af9b5e09b59e2f0"
+      }
+    ]
+  }
+}

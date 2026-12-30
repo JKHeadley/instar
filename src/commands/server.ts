@@ -137,7 +137,8 @@ import { QuietTopicScanner, type RunningTopicSession } from '../core/quietTopicS
 import { RebalanceProofRunner, deliverProbeLocally, getActiveRebalanceProof, waitForSettledIdle, proofSpawnBrief, setActiveRebalanceProof, setActiveRebalanceProofStore, type ProofHistoryRow } from '../core/rebalanceProof.js';
 import { rebalanceProofState } from '../core/StageAdvancer.js';
 import { buildHandoffContinuationInstruction, type HandoffCommitment } from '../core/handoffContinuation.js';
-import { BASELINE_PROCESS_PATTERNS } from '../core/baselineProcessPatterns.js';
+import { descendantPids } from '../monitoring/processTreeActivity.js';
+import { BASELINE_PROCESS_PATTERNS, CLAUDE_FILE_WATCHER_PATTERN, FRAMEWORK_RESIDENT_HELPER_PATTERNS } from '../core/baselineProcessPatterns.js';
 import { StandDownAudit } from '../core/StandDownAudit.js';
 import { purposeReviewHub, mintPurposeRequestId, projectPurposeRequestId } from '../server/purposeReviewRuntime.js';
 import { loadConfig, getInstarVersion, ensureStateDir, detectTmuxPath, detectGeminiPath, detectClaudePath, readConfiguredAnthropicKey } from '../core/Config.js';
@@ -214,7 +215,8 @@ import { inboundDeliveryStoreOptionsFromQueue } from '../core/InboundDeliverySto
 import { paneIdleWithEmptyInput } from '../core/ModelSwapService.js';
 import { codexComposerIdleReading } from '../core/codexIdleReading.js';
 import { escalatedModelIds, normalizeTierEscalationConfig, type TierEscalationConfig } from '../core/ModelTierEscalation.js';
-import { activeAutonomousJobs, autonomousRunRemainingForTopic, listAutonomousJobs, readAutonomousRunMarkers, stopAutonomousTopic, structuralLongWorkActive } from '../core/AutonomousSessions.js';
+import { localHour } from '../orders/orderModel.js';
+import { reportableAutonomousJobs, activeAutonomousJobs, autonomousRunRemainingForTopic, listAutonomousJobs, readAutonomousRunMarkers, stopAutonomousTopic, structuralLongWorkActive } from '../core/AutonomousSessions.js';
 import { AGE_LIMIT_ACTIVE_RUN_REASON, COMMITMENT_ACTIVE_RUN_REASON } from '../core/WorkEvidence.js';
 import { gapBEligibleForTopic, recentUserMessageFromHistory, recentUserMessageAtFromHistory, resolveGapBInjectionGate, decideGapBInjection } from '../core/gapBCommitmentEvidence.js';
 import { TopicProfileTransferCarrier, createTopicProfilePullHandler } from '../core/TopicProfileTransferCarrier.js';
@@ -16092,6 +16094,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.log(pc.green('  Session Watchdog enabled'));
     }
 
+    let quietStandbyNight: ((topicId: number) => boolean) | undefined;
     // StallTriageNurse — LLM-powered session recovery (uses shared intelligence)
     // Platform-aware: works with Telegram topics AND Slack channels
     const { triageOriginSender, readTriageSessionAuthor } = await import('../monitoring/TriageOrigin.js');
@@ -16123,6 +16126,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             return [];
           },
           sendToTopic: async (topicId, text, originAuthor) => {
+            if (quietStandbyNight?.(topicId)) return;
             const slackChId = slackProxyChannelMap.get(topicId);
             if (slackChId && _slackAdapter) {
               // Never send monitoring messages to system channels (dashboard, lifeline)
@@ -16165,7 +16169,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const proxyState = presenceProxy.getState(topicId);
           if (proxyState && proxyState.tier3FiredAt && !proxyState.cancelled) {
             const tier3Age = Date.now() - proxyState.tier3FiredAt;
-            if (tier3Age < 60_000) {
+            if (tier3Age < 60_000 && !presenceProxy.isQuietNight(topicId)) {
               console.log(`[StallTriageNurse] Deferring — PresenceProxy Tier 3 active for topic ${topicId}`);
               return { resolved: false };
             }
@@ -16211,6 +16215,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             return [];
           },
           sendToTopic: async (topicId, text, originAuthor) => {
+            if (quietStandbyNight?.(topicId)) return;
             const slackChId = slackProxyChannelMap.get(topicId);
             if (slackChId && _slackAdapter) {
               if (_slackAdapter.isSystemChannel(slackChId)) return;
@@ -17772,7 +17777,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // answering the actual intent of the user's last message. Giving it the
     // same shape of context it had at first spawn removes the reason to
     // hallucinate.
-    const { isSystemOrProxyMessage, findLastRealMessage } = await import('../messaging/shared/isSystemOrProxyMessage.js');
+    const { findLastRealMessage } = await import('../messaging/shared/isSystemOrProxyMessage.js');
     const {
       buildCompactionResumePayload,
       formatInlineHistory,
@@ -20660,11 +20665,17 @@ export async function startServer(options: StartOptions): Promise<void> {
     // not a redesign.
     if (sharedIntelligence && (telegram || _slackAdapter)) {
       try {
-        const { PresenceProxy, isBriefAck } = await import('../monitoring/PresenceProxy.js');
+        const { PresenceProxy, isStandbyAnswer } = await import('../monitoring/PresenceProxy.js');
         const { execSync: shellExecSync } = await import('child_process');
 
         const messagesLogPath = path.join(config.stateDir, 'telegram-messages.jsonl');
         const slackMessagesLogPath = path.join(config.stateDir, 'slack-messages.jsonl');
+
+        const matchesTopic = (msg: { topicId?: number; channelId?: string; threadTs?: string; messageId: string | number }, topicId: number) =>
+          msg.topicId === topicId || (topicId > 0 && Number(msg.channelId) === topicId)
+          || (topicId < 0 && !!msg.channelId && slackChannelToSyntheticId(
+            _slackAdapter?.resolveRoutingKey(String(msg.channelId), msg.threadTs, String(msg.messageId)) ?? String(msg.channelId),
+          ) === topicId);
 
         // Shared helper: check a messages log file for SUBSTANTIVE agent
         // responses after a timestamp. New Telegram rows use structural
@@ -20675,7 +20686,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // taught the event path (recordAgentMessage) to ignore acks, but the
         // log-reading race guard at PresenceProxy.fireTier didn't share the
         // same classifier. The result was Tier 2 silently cancelling because
-        // the ack was on disk. Same isBriefAck export feeds both paths now.
+        // the ack was on disk. Both paths now use the same receipt check.
         const checkLogForAgentResponse = (logPath: string, topicId: number, sinceIso: string, includeBriefAck = false): boolean => {
           try {
             // Bounded TAIL read — never the whole file. This only inspects the
@@ -20688,20 +20699,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 const msg = JSON.parse(line);
                 // Slack logs use channelId (string); Telegram logs use topicId (number).
                 // For Slack synthetic IDs (negative), match against channelId via the map.
-                const matchesTopic = msg.topicId === topicId
-                  || (topicId < 0 && msg.channelId && slackChannelToSyntheticId(
-                    _slackAdapter?.resolveRoutingKey(String(msg.channelId), msg.threadTs, String(msg.messageId)) ?? String(msg.channelId),
-                  ) === topicId);
-                if (matchesTopic && !msg.fromUser && msg.timestamp > sinceIso) {
-                  if (msg.provenance === 'automation' || msg.provenance === 'user') continue;
-                  // Non-cancelling agent message kinds: system/proxy
-                  // chrome on legacy rows, and brief acks ("On it"). Both
-                  // leave tier timers running. A structurally agent-authored
-                  // row is never reclassified from its text prefix.
-                  const isNonCancelling = (msg.provenance !== 'agent' && isSystemOrProxyMessage(msg.text))
-                    || (!includeBriefAck && isBriefAck(msg.text));
-                  if (isNonCancelling) continue;
-                  return true;
+                if (matchesTopic(msg, topicId) && !msg.fromUser && msg.timestamp > sinceIso) {
+                  if (isStandbyAnswer(msg, includeBriefAck)) return true;
                 }
               } catch { /* skip malformed lines */ }
             }
@@ -20716,6 +20715,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           intelligence: sharedIntelligence,
           // WS3 one-voice gate: only this topic's owner machine speaks 🔭.
           speakerElection,
+          ownerHour: ms => localHour(ms, (config as { timezone?: string }).timezone || undefined),
+          hasAutonomousRun: topicId => topicId > 0 && reportableAutonomousJobs(config.stateDir)
+            .some(({ job, remainingSeconds }) => Number(job.topic) === topicId && (job.durationSeconds == null || remainingSeconds > 0)),
           // Same verdict as the inbound owner-only gate: a message it refused is never "delivered".
           isInboundRefused: (topicId, platformUserId) => {
             const sender = Number(platformUserId);
@@ -20759,6 +20761,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Resolved default framework so idle/stall detection uses the right
           // pane signals (Codex panes don't match Claude prompt patterns).
           agentFramework: _defaultFramework,
+          recoveryHistory: topicId => ({
+            file: topicId < 0 ? slackMessagesLogPath : messagesLogPath,
+            matches: row => matchesTopic(row, topicId),
+          }),
           hasAgentRespondedSince: (topicId, sinceMs) => {
             const sinceIso = new Date(sinceMs).toISOString();
             // Check Telegram log
@@ -20826,35 +20832,27 @@ export async function startServer(options: StartOptions): Promise<void> {
             return ownerId ? [ownerId] : [];
           },
           getProcessTree: (sessionName) => {
-            // Return only genuinely active processes — filter out Claude Code itself
-            // and baseline children (MCP servers, caffeinate, etc.) so that
-            // PresenceProxy tier 3 falls through to LLM assessment when the session
-            // is idle at its prompt. Without this filtering, the Claude node process
-            // alone makes tier 3 conclude "working" and skip stall detection.
-            // The shared baseline list (ONE definition — baselineProcessPatterns.ts)
-            // plus this consumer's two extra entries: PresenceProxy's tier-3 filter
-            // must also exclude the Claude main process itself, which the shared
-            // list deliberately does not (the drain predicate handles it by tree
-            // position, not by name). This was the third hand-copy of the list.
+            // Tools run below the session engine. Its resident helpers are not work.
             const BASELINE_PATTERNS = [
-              ...BASELINE_PROCESS_PATTERNS,
-              /\bclaude\b/,
-              /\bnode\b.*\bclaude\b/,
+              ...BASELINE_PROCESS_PATTERNS, ...FRAMEWORK_RESIDENT_HELPER_PATTERNS, CLAUDE_FILE_WATCHER_PATTERN,
+              /^(?:\S*\/)?(?:node\s+\S*\/)?(?:claude|codex)(?:\.js)?(?:\s|$)/,
             ];
             try {
               const panePid = shellExecSync(
-                `tmux display-message -t '=${sessionName}' -p '#{pane_pid}' 2>/dev/null`
+                `tmux display-message -t '=${sessionName}:' -p '#{pane_pid}' 2>/dev/null`
               ).toString().trim();
-              if (!panePid) return [];
-              const childPids = shellExecSync(
-                `pgrep -P ${panePid} 2>/dev/null`
-              ).toString().trim();
-              if (!childPids) return [];
-              const pids = childPids.split('\n').filter(Boolean).join(',');
+              if (!/^\d+$/.test(panePid)) return null;
+              const rows = sessionManager.sessionProcessTree(true).trim().split('\n').map(line => {
+                const [pid, parentPid] = line.trim().split(/\s+/, 2);
+                return { pid: Number(pid), parentPid: Number(parentPid) };
+              });
+              if (!rows.some(row => row.pid === Number(panePid))) return null;
+              const pids = descendantPids(rows, Number(panePid)).join(',');
+              if (!pids) return [];
               const psOutput = shellExecSync(
                 `ps -o pid=,command= -p ${pids} 2>/dev/null`
               ).toString().trim();
-              if (!psOutput) return [];
+              if (!psOutput) return null;
               return psOutput.split('\n').map(line => {
                 const match = line.trim().match(/^(\d+)\s+(.+)$/);
                 return match ? { pid: parseInt(match[1], 10), command: match[2] } : null;
@@ -20863,9 +20861,15 @@ export async function startServer(options: StartOptions): Promise<void> {
                 return !BASELINE_PATTERNS.some(pattern => pattern.test(p.command));
               });
             } catch {
-              return [];
+              return null; // @silent-fallback-ok — unknown is not evidence of a stall.
             }
           },
+          triggerStallTriage: triageOrchestrator || triageNurse
+            ? async (topicId, sessionName, message, since) => {
+                if (triageOrchestrator) await triageOrchestrator.activate(topicId, sessionName, 'stall_detector', message, since);
+                else await triageNurse!.triage(topicId, sessionName, message, since, 'telegram_stall');
+              }
+            : undefined,
           triggerManualTriage: triageNurse
             ? async (topicId, sessionName) => {
                 await triageNurse!.triage(topicId, sessionName, '', Date.now(), 'manual');
@@ -20937,6 +20941,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
           // Forward to PresenceProxy
           presenceProxy!.onMessageLogged({
+            rowOrigin: entry.rowOrigin,
+            provenance: entry.provenance,
             messageId: entry.messageId,
             channelId: entry.topicId?.toString() ?? '',
             text: entry.text,
@@ -21524,6 +21530,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
         }
 
+        quietStandbyNight = topicId => presenceProxy?.isQuietNight(topicId) ?? false;
         presenceProxy.start();
         sessionManager.on('telegramMessageDelivered', (e: { tmuxSession: string; topicId: number; messageId: number }) => presenceProxy?.noteHandedOver(e.topicId, e.messageId, e.tmuxSession));
 
@@ -21789,6 +21796,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             const routingKey = _slackAdapter!.resolveRoutingKey(String(entry.channelId), entry.threadTs, String(entry.messageId));
             const syntheticId = slackChannelToSyntheticId(routingKey);
             presenceProxy!.onMessageLogged({
+              rowOrigin: entry.rowOrigin,
+              provenance: entry.provenance,
               messageId: typeof entry.messageId === 'number' ? entry.messageId : parseInt(String(entry.messageId), 10) || 0,
               channelId: syntheticId.toString(),
               text: entry.text,
@@ -21866,6 +21875,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         stateDir: config.stateDir,
         logsDir: path.join(config.stateDir, '..', 'logs'),
         config: nsCfg,
+        reserveWaitingLine: (platform, key) => presenceProxy?.reserveWaitingLine(
+          platform === 'telegram' ? Number(key) : slackChannelToSyntheticId(key),
+        ) ?? true,
         sessionForTelegramTopic: (topicId) => nsTelegram?.getSessionForTopic(topicId) ?? null,
         sessionForSlackChannel: (key) => _slackAdapter?.getSessionForChannel(key) ?? null,
         // fb-faa9d074-e09: a message waiting in this machine's inbound queue for the machine that
