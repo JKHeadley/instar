@@ -6,7 +6,7 @@
  * (The REAL tmux reproduction — parent dies, session still dies — is the integration
  * test `codex-arm-self-destruct-real-tmux.test.ts`.)
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import {
   CodexArmSessionSweeper,
   isArmSessionName,
@@ -215,12 +215,14 @@ describe('CodexArmSessionSweeper', () => {
       createdEpochSec: Math.floor((NOW - 3_600_000 - i) / 1000),
     }));
     const killed: string[] = [];
+    vi.useFakeTimers({ toFake: ['Date'] }); // only the kills take time here, not a stop of the computer
+    onTestFinished(() => { vi.useRealTimers(); });
     const sweeper = new CodexArmSessionSweeper(
       { enabled: true, dryRun: false, initialPassDelayMs: 0, maxPassMs: 500 },
       {
         listSessions: () => rows,
         // each kill "takes" 400 ms of wall clock
-        killSession: (n) => { const t = Date.now(); while (Date.now() - t < 400) { /* spin */ } killed.push(n); },
+        killSession: (n) => { vi.setSystemTime(Date.now() + 400); killed.push(n); },
         now: () => NOW,
       },
     );

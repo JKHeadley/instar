@@ -17,7 +17,7 @@
  * The only mock is tmux operations (since tests run without tmux).
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, onTestFinished, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,6 +30,7 @@ import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
 import { MessageDelivery } from '../../src/messaging/MessageDelivery.js';
 import { MessageRouter } from '../../src/messaging/MessageRouter.js';
 import { createMockSessionManager } from '../helpers/setup.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import {
   generateAgentToken,
   deleteAgentToken,
@@ -1027,12 +1028,12 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
         return readFile(...args);
       });
       const inbox = request(agentB.app).get('/messages/inbox?fromAgent=private-marker')
-        .set('Authorization', authorization).timeout(2000).then(response => response);
+        .set('Authorization', authorization).timeout(waitDeadlineMs(10_000)).then(response => response);
 
       try {
         await Promise.race([scanning, inbox.then(() => { throw new Error('Inbox did not wait for disk'); })]);
         const trace = await request(agentB.app).get('/health?requestStarts=1')
-          .set('Authorization', authorization).timeout(1000).expect(200);
+          .set('Authorization', authorization).timeout(waitDeadlineMs(5_000)).expect(200);
         const { timeOriginMs, entries } = trace.body.requestStarts;
         expect(timeOriginMs).toBeGreaterThan(0);
         expect(entries.at(-1)).toEqual({
@@ -1971,6 +1972,9 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
 
   describe('spawn storm protection', () => {
     it('rapid fire spawn requests from same agent are throttled after first', async () => {
+      // The throttle lasts half a second here: hold the clock, so that all five requests fall into it.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      onTestFinished(() => { vi.useRealTimers(); });
       const uniqueAgent = `storm-agent-${Date.now()}`;
       const results: Array<{ status: number; approved: boolean }> = [];
 

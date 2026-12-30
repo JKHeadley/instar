@@ -4,7 +4,7 @@
  * deterministic delivery reduction, the derived SQLite index (catch-up + rebuild), browse/sync
  * reads, title resolution, tombstones, and the replicated-kind wire round trip.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, onTestFinished, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -237,6 +237,8 @@ describe('AppConversationStore', () => {
   });
 
   it('reconciles an unindexed tail in bounded maintenance batches without permitting append to skip it', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] }); // a batch has two seconds; held, so a stop of the computer does not end it
+    onTestFinished(() => { vi.useRealTimers(); });
     const { dir, store: initial } = mk();
     initial.close();
     const store = new AppConversationStore({ stateDir: dir, machineId: () => 'm1', attachmentBrowseEnabled: () => true });
@@ -265,6 +267,8 @@ describe('AppConversationStore', () => {
   });
 
   it('discards an oversized frame across maintenance batches before restoring readiness', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] }); // a batch has two seconds; held, so a stop of the computer does not end it
+    onTestFinished(() => { vi.useRealTimers(); });
     const { dir, store, reports } = mk();
     store.append(created());
     fs.appendFileSync(fileOf(dir), 'x'.repeat(2 * 1024 * 1024 + 7) + '\n'

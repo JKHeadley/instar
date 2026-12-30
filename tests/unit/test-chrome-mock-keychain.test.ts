@@ -52,7 +52,7 @@ afterEach(() => {
 /** Run the three debugging-protocol launch paths (tcp, pipe, plain warm-up) and return each argument list. */
 async function cdpLaunchArgs(extra?: { extraChromeArgs: readonly string[] }): Promise<string[][]> {
   const chromePath = process.execPath; // exists, never run: spawn is replaced
-  const tcp = new ChromeCdpReloginBrowser({ userDataDir: tmp(), chromePath, headless: true, launchTimeoutMs: 1_000, ...extra });
+  const tcp = new ChromeCdpReloginBrowser({ userDataDir: tmp(), chromePath, headless: true, launchTimeoutMs: 30_000, ...extra });
   await expect(tcp.open('about:blank')).rejects.toThrow('chrome-launch-exited');
   const pipe = new ChromeCdpReloginBrowser({ userDataDir: tmp(), chromePath, headless: true, passkeyMode: true, ...extra });
   await expect(pipe.open('about:blank')).rejects.toThrow('chrome-pipe-unavailable');

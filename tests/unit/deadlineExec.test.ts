@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runWithDeadline, DeadlineExecError } from '../../src/core/deadlineExec.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { withinLimit } from '../helpers/elapsedBound.js';
 
 const isWin = process.platform === 'win32';
 const root = fs.mkdtempSync(path.join('/tmp', 'deadline-exec-'));
@@ -133,7 +134,7 @@ describe.skipIf(isWin)('runWithDeadline', () => {
     // 54321 ms shows up in the watchdog's own arguments as "54.321", which marks it in the process list.
     const before = Date.now();
     await runWithDeadline('/bin/sh', ['-c', 'true'], { timeoutMs: 54_321, graceMs: 60_000, label: 'quick step' });
-    expect(Date.now() - before).toBeLessThan(2000);
+    expect(Date.now() - before).toBeLessThan(withinLimit(2000)); // held up by the watchdog it would be a minute
     const watchdogs = () => execFileSync('ps', ['-axo', 'command'], { encoding: 'utf-8' })
       .split('\n').filter((l) => l.includes('deadline-watchdog') && l.includes('54.321'));
     expect(await waitFor(() => watchdogs().length === 0, 3000), `leftover watchdog: ${watchdogs().join(' | ')}`).toBe(true);

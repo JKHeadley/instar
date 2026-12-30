@@ -1,7 +1,7 @@
 /**
  * CMT-2537: the per-pane FIFO that replaced the frozen-thread guarantee.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { InjectionSequencer } from '../../src/core/InjectionSequencer.js';
 
 function deferred() {
@@ -93,13 +93,17 @@ describe('InjectionSequencer', () => {
   });
 
   it('drainAll waits for queues and reports panes still busy at the deadline', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
     const seq = new InjectionSequencer();
     const quick = deferred();
     const stuck = deferred();
     seq.run('a', () => ({ value: 0, tail: quick.promise }), vi.fn());
     seq.run('b', () => ({ value: 0, tail: stuck.promise }), vi.fn());
     setTimeout(() => quick.resolve(), 5);
-    expect(await seq.drainAll(50)).toEqual(['b']);
+    const drained = seq.drainAll(50);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await drained).toEqual(['b']);
     stuck.resolve();
     expect(await seq.drainAll(50)).toEqual([]);
   });
@@ -114,7 +118,7 @@ describe('InjectionSequencer', () => {
       a.resolve();
       setTimeout(() => b.resolve(), 10);
     }, 5);
-    expect(await seq.drainAll(500)).toEqual([]);
+    expect(await seq.drainAll(30_000)).toEqual([]); // ends as soon as both are done
   });
 
   it('after close (shutdown) refuses every new write, while accepted ones still finish', async () => {

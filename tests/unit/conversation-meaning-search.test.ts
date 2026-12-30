@@ -128,7 +128,7 @@ describe('the feeder', () => {
     const items = Array.from({ length: 10 }, (_, i) => item('telegram:1', String(100 - i), `rocket launch number ${i}`));
     const src = memSource('telegram', items);
     const emb = new FakeEmbedder();
-    const f = new ConversationEmbeddingFeeder({ index, sources: () => [src], embedder: () => emb, enabled: () => true, ...quiet, limits: { maxEmbeds: 3, headPage: 2, sweepPage: 4 } });
+    const f = new ConversationEmbeddingFeeder({ index, sources: () => [src], embedder: () => emb, enabled: () => true, ...quiet, limits: { maxEmbeds: 3, maxEmbedMs: 60_000, headPage: 2, sweepPage: 4 } });
     const t1 = await f.tick();
     expect(t1).toMatchObject({ ran: true, embedded: 3, budget: true });
     expect(index.counts().embedded).toBe(3);
@@ -157,7 +157,7 @@ describe('the feeder', () => {
     const lazy = new Map([['e1', 'pizza for dinner tonight']]);
     const app = memSource('app', [item('app:k', 'e1', null)], { immutable: true, lazy });
     const emb = new FakeEmbedder();
-    const f = new ConversationEmbeddingFeeder({ index, sources: () => [tg, app], embedder: () => emb, enabled: () => true, ...quiet });
+    const f = new ConversationEmbeddingFeeder({ index, sources: () => [tg, app], embedder: () => emb, enabled: () => true, ...quiet, limits: { maxEmbedMs: 60_000 } });
     await f.tick();
     expect(emb.calls).toEqual(['rocket launch went well', 'pizza for dinner tonight']);
     tg.items[0] = item('telegram:1', '1', 'the storm forecast changed');

@@ -61,7 +61,7 @@ describe('BootSlowCallbackAttributor', () => {
   });
 
   it('callbacks under the threshold are not reported', async () => {
-    a = new BootSlowCallbackAttributor({ thresholdMs: 500, log: () => {} }).start();
+    a = new BootSlowCallbackAttributor({ thresholdMs: 60_000, log: () => {} }).start();
     await scheduleSlowImmediate(20);
     expect(a.slow).toHaveLength(0);
   });

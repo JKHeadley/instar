@@ -4,7 +4,7 @@
  * refused nonce durably, never during the startup grace), and the shared sender
  * helper retries exactly once above that peer's signed high mark.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import {
 } from '../../src/server/machineAuth.js';
 import { sign } from '../../src/core/MachineIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { withinLimit } from '../helpers/elapsedBound.js';
 
 function keypair() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -108,8 +109,9 @@ describe('sequence source and peer floors', () => {
   beforeEach(() => __resetPeerFloors());
 
   it('nextMachineAuthSequence is at least Date.now() and strictly increasing', () => {
+    const before = Date.now();
     const a = nextMachineAuthSequence(); const b = nextMachineAuthSequence();
-    expect(a).toBeGreaterThanOrEqual(Date.now() - 5);
+    expect(a).toBeGreaterThanOrEqual(before);
     expect(b).toBeGreaterThan(a);
   });
 
@@ -196,26 +198,33 @@ describe('signedMachineFetch', () => {
     });
     const h = harness(() => new Response('{}', { status: 200 }));
     let n = 0;
-    const slowBy = (firstMs: number, retryMs: number) => async (u: string, init: RequestInit) => {
-      await wait(++n === 1 ? firstMs : retryMs, init.signal);
+    const slowBy = (firstMs: number, retryMs: number, pass: typeof wait = wait) => async (u: string, init: RequestInit) => {
+      await pass(++n === 1 ? firstMs : retryMs, init.signal);
       const hd = init.headers as Record<string, string>;
       return n === 1 ? refusalResponse({ nonce: hd['X-Nonce'], bodyHash: sha(String(init.body)), sequence: Number(hd['X-Sequence']) }, lastSeen) : h.fetchImpl(u, init);
     };
-    // 40 ms + 40 ms inside a 200 ms budget: the retry runs and succeeds.
-    let r = await base(slowBy(40, 40), { attemptTimeoutMs: 200 });
+    // How much of the budget is used is the test's own clock, so a stop of the computer uses none of it.
+    let used = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => used);
+    onTestFinished(() => clock.mockRestore());
+    const spend = async (ms: number) => { used += ms; };
+    // 40 s + 40 s inside a 200 s budget: the retry runs and succeeds.
+    let r = await base(slowBy(40_000, 40_000, spend), { attemptTimeoutMs: 200_000 });
     expect(r.retried).toBe(true); expect(r.response.status).toBe(200);
 
-    // The first attempt used 170 of 200 ms: under a quarter is left, so no retry; the refusal stands.
+    // The first attempt used 170 of 200 s: under a quarter is left, so no retry; the refusal stands.
     __resetPeerFloors(); n = 0; records.length = 0;
-    r = await base(slowBy(170, 0), { attemptTimeoutMs: 200 });
+    r = await base(slowBy(170_000, 0, spend), { attemptTimeoutMs: 200_000 });
     expect(r.retried).toBe(false); expect(r.response.status).toBe(403); expect(n).toBe(1);
     expect(records.at(-1)).toMatchObject({ event: 'skipped-aborted', detail: 'budget' });
+
+    clock.mockRestore();
 
     // A hanging retry is cut at the call's budget, not given a second full window.
     __resetPeerFloors(); n = 0;
     const t0 = performance.now();
     await expect(base(slowBy(40, 10_000), { attemptTimeoutMs: 200 })).rejects.toMatchObject({ name: expect.stringMatching(/Abort|Timeout/) });
-    expect(performance.now() - t0).toBeLessThan(400);
+    expect(performance.now() - t0).toBeLessThan(withinLimit(400));
 
     // The caller signal still cancels.
     __resetPeerFloors(); n = 0;

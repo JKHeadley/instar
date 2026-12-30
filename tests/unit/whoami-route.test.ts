@@ -12,7 +12,7 @@
  *     noisy caller can't starve the budget for legitimate sentinel callers.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { createWhoamiHandler } from '../../src/server/routes.js';
@@ -53,10 +53,13 @@ describe('GET /whoami', () => {
   });
 
   it('rate-limits to 1 req/s per source agent-id', async () => {
+    // The clock stands still: the second request is inside the 1s window however slow the computer is.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
     const app = buildApp('echo');
     const first = await request(app).get('/whoami').set('X-Instar-AgentId', 'echo');
     expect(first.status).toBe(200);
-    // Second request inside 1s window — must be 429 with retry hint.
+    // Must be 429 with retry hint.
     const second = await request(app).get('/whoami').set('X-Instar-AgentId', 'echo');
     expect(second.status).toBe(429);
     expect(second.body.error).toMatch(/Rate limit/i);

@@ -17,7 +17,7 @@
  *  migrateConfig: default written when absent; operator override untouched + idempotent
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -160,6 +160,9 @@ describe('SessionManager idle-zombie veto-backoff (Fix A)', () => {
 
   // ── (2) cleared kill still kills (authority unchanged) ───────────────────────
   function seedTable(m: SessionManager) {
+    // The table counts as fresh for a moment only; the clock stands still, so it stays fresh for the whole case.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
     const cache = (m as unknown as { psTableSyncCache: Map<string, { atMs: number; out: string }> }).psTableSyncCache;
     cache.set('pid,ppid,time,command', { atMs: Date.now(), out: '1 0 00:00 init' });
     return cache;

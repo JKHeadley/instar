@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseDesignStandard } from '../../src/designGate/standardParser.js';
+import { workedMs } from '../helpers/elapsedBound.js';
 
 const standard = fs.readFileSync(new URL('../../docs/DESIGN-STANDARD.md', import.meta.url), 'utf8');
 const fixture = (extra = '') => `# Standard
@@ -76,8 +77,7 @@ it('reads a long malformed index row in linear time', () => {
     const row = '| DS-A-1 | ' + ' '.repeat(20000) + 'x';
     const doc = standard.replace('## Machine-checkable rules at a glance\n', `## Machine-checkable rules at a glance\n${row}\n`);
     expect(doc).not.toBe(standard);
-    const started = Date.now(); parseDesignStandard(doc);
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(workedMs(() => { parseDesignStandard(doc); })).toBeLessThan(1000);
   });
   it('reads index rows with one-sided ticks, tight cells and inner bars as before', () => {
     const extra = ['| `DS-A-1 | one-sided tick |', '|DS-C-3|tight|', '| DS-D-4 | has | inner bar |'].join('\n');

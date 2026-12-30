@@ -18,7 +18,7 @@
  *   - Temp directories are cleaned up after each test
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -30,14 +30,11 @@ import type { FileAvoidanceRequest, FileAvoidanceResponse } from '../../src/core
 import { ConflictNegotiator } from '../../src/core/ConflictNegotiator.js';
 import type { NegotiationProposal, NegotiationResponse } from '../../src/core/ConflictNegotiator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { currentTestTimeoutMs, testLoadScale } from '../helpers/loadScale.js';
 
-/** The load-scale factor for this file's stretched windows: capped at 5, and also bounded by the running
- *  config's own per-test limit, so the stretched lease and wait (about 500 ms x factor) uses at most 60% of it
- *  and never outlives the test. Under the push config's 10 s limit this falls back toward 1x (the old
- *  windows); under the full run's 120 s limit it keeps the full stretch. Never below 1x. */
-const WINDOW_FACTOR = Math.max(1, Math.min(testLoadScale(), 5, (0.6 * (currentTestTimeoutMs() ?? 120_000)) / 500));
-const windowScaled = (ms: number): number => Math.round(ms * WINDOW_FACTOR);
+/** Leases and message lifetimes here are half a second. The clock stands still until a test moves it, so a computer that
+ *  stops for a moment ends none of them. Only the date is held; timers run as usual. */
+const holdClock = (): void => { vi.useFakeTimers({ toFake: ['Date'] }); };
+const moveClock = (ms: number): void => { vi.setSystemTime(Date.now() + ms); };
 
 // -- Helpers ----------------------------------------------------------------
 
@@ -247,8 +244,8 @@ describe('Scenario 2: Full Conflict Negotiation Lifecycle', () => {
       bus: busB,
       machineId: 'machine-b',
       maxRounds: 3,
-      roundTimeoutMs: 2000,
-      totalTimeoutMs: 5000,
+      roundTimeoutMs: 60_000, // no answer is late here: the limits only end a broken exchange
+      totalTimeoutMs: 120_000,
       onProposalReceived: (proposal: NegotiationProposal, _from: string): NegotiationResponse => {
         roundsSeen++;
         if (proposal.round === 1) {
@@ -281,8 +278,8 @@ describe('Scenario 2: Full Conflict Negotiation Lifecycle', () => {
       bus: busA,
       machineId: 'machine-a',
       maxRounds: 3,
-      roundTimeoutMs: 2000,
-      totalTimeoutMs: 5000,
+      roundTimeoutMs: 60_000, // no answer is late here: the limits only end a broken exchange
+      totalTimeoutMs: 120_000,
     });
 
     // Step 2: Machine A initiates negotiation with "take-ours" strategy
@@ -356,12 +353,14 @@ describe('Scenario 3: Leadership Lifecycle', () => {
   let coordB: CoordinationProtocol;
 
   beforeEach(() => {
+    holdClock();
     tempDir = createTempStateDir('leadership');
     busA = createBus(tempDir, 'machine-a');
     busB = createBus(tempDir, 'machine-b');
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     busA.stopPolling();
     busB.stopPolling();
     cleanupDir(tempDir);
@@ -432,16 +431,14 @@ describe('Scenario 3: Leadership Lifecycle', () => {
       bus: busA,
       machineId: 'machine-a',
       stateDir: tempDir,
-      // Short lease, stretched by the load scale so a loaded machine cannot
-      // expire it before the not-yet-expired checks below run.
-      leaseTtlMs: windowScaled(200),
+      leaseTtlMs: 200,
     });
 
     coordB = new CoordinationProtocol({
       bus: busB,
       machineId: 'machine-b',
       stateDir: tempDir,
-      leaseTtlMs: windowScaled(200),
+      leaseTtlMs: 200,
     });
 
     // Machine A claims leadership
@@ -454,7 +451,7 @@ describe('Scenario 3: Leadership Lifecycle', () => {
     expect(coordB.claimLeadership()).toBeNull();
 
     // Wait for lease to expire
-    await new Promise((resolve) => setTimeout(resolve, windowScaled(300))); // fixed-wait-ok: allows the leadership lease (windowScaled(200)) to expire; scaled together so the wait stays 1.5x the TTL
+    moveClock(300);
 
     // Now the lease should be expired
     expect(coordA.isLeaseExpired()).toBe(true);
@@ -540,8 +537,8 @@ describe('Scenario 4: Negotiation Timeout and Escalation', () => {
       bus: busB,
       machineId: 'machine-b',
       maxRounds: 2,
-      roundTimeoutMs: 2000,
-      totalTimeoutMs: 5000,
+      roundTimeoutMs: 60_000, // no answer is late here: the limits only end a broken exchange
+      totalTimeoutMs: 120_000,
       onProposalReceived: (proposal: NegotiationProposal, _from: string): NegotiationResponse => {
         return {
           negotiationId: proposal.negotiationId,
@@ -560,8 +557,8 @@ describe('Scenario 4: Negotiation Timeout and Escalation', () => {
       bus: busA,
       machineId: 'machine-a',
       maxRounds: 2, // Only 2 rounds allowed
-      roundTimeoutMs: 2000,
-      totalTimeoutMs: 5000,
+      roundTimeoutMs: 60_000, // no answer is late here: the limits only end a broken exchange
+      totalTimeoutMs: 120_000,
     });
 
     // Start negotiation
@@ -604,12 +601,14 @@ describe('Scenario 5: Message Bus Full Lifecycle', () => {
   let busB: AgentBus;
 
   beforeEach(() => {
+    holdClock();
     tempDir = createTempStateDir('bus');
     busA = createBus(tempDir, 'machine-a', { defaultTtlMs: 500 }); // 500ms TTL
     busB = createBus(tempDir, 'machine-b', { defaultTtlMs: 500 });
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     busA.stopPolling();
     busB.stopPolling();
     cleanupDir(tempDir);
@@ -682,7 +681,7 @@ describe('Scenario 5: Message Bus Full Lifecycle', () => {
     expect(bReplies[0].replyTo).toBe(msg1.id);
 
     // Step 6: Wait for TTL to expire (500ms)
-    await new Promise((resolve) => setTimeout(resolve, 600)); // fixed-wait-ok: allows message TTLs to expire before cleanup
+    moveClock(600);
 
     // Step 7: Clean expired messages from the shared outbox
     // Both A and B write to the same outbox file (4 total: 3 from A + 1 from B)
@@ -727,8 +726,8 @@ describe('Scenario 5: Message Bus Full Lifecycle', () => {
       ttlMs: 0, // No expiration
     });
 
-    // Wait longer than default TTL
-    await new Promise((resolve) => setTimeout(resolve, 100)); // fixed-wait-ok: observes that a non-expiring message remains present
+    // Longer than the default TTL
+    moveClock(600);
 
     // Clean should not expire it
     const expired = busA.cleanExpired();

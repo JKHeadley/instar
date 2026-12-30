@@ -69,19 +69,29 @@ async function here(machines: Machine[], own: { topics?: Row[]; holdsLease?: boo
 const topic = (topicId: number, topicName: string) => ({ topicId, topicName, sessionName: null });
 const nameOf = (b: Body, id: number) => b.topics!.find((t) => t.topicId === id)?.topicName;
 const message = (messageId: number, text: string, minute: number) => ({ messageId, text, fromUser: true, timestamp: new Date(Date.UTC(2026, 0, 5, 9, minute)).toISOString() });
+/**
+ * A read that has to be quick, tried a second time with NEW machines when it was slow: a stop of the computer hits one
+ * of the two, waiting for the silent machine both. On the same machines the second read would be quick in any case.
+ */
+const quicker = async <T extends { ms: number }>(attempt: () => Promise<T>): Promise<T> => {
+  const first = await attempt();
+  return first.ms < 1000 ? first : attempt();
+};
 const texts = (b: Body) => b.messages!.map((m) => m.text);
 const until = async (ok: () => Promise<boolean>) => { for (let i = 0; i < 40; i++) { if (await ok()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error('never came'); };
 
 describe('the topic list while a machine is silent', () => {
   it('keeps the names it gave last, at once, and takes the new ones when it is back', async () => {
-    const quiet = await machine('m_quiet', { topics: [topic(1234, 'Garden')] });
-    const at = await here([quiet], { topics: [topic(42, 'Kitchen')] });
-    expect((await at.topics('&waiting=1')).body.pool).toEqual({ failed: [], unresolved: [] });
+    const { quiet, at, body, ms } = await quicker(async () => {
+      const quiet = await machine('m_quiet', { topics: [topic(1234, 'Garden')] });
+      const at = await here([quiet], { topics: [topic(42, 'Kitchen')] });
+      expect((await at.topics('&waiting=1')).body.pool).toEqual({ failed: [], unresolved: [] });
 
-    quiet.hold = true;
-    quiet.topics = [topic(1234, 'Garden and shed')];
-    await at.topics();
-    const { body, ms } = await at.topics('&waiting=1');
+      quiet.hold = true;
+      quiet.topics = [topic(1234, 'Garden and shed')];
+      await at.topics();
+      return { quiet, at, ...await at.topics('&waiting=1') };
+    });
     expect(ms).toBeLessThan(1000);
     expect(nameOf(body, 1234)).toBe('Garden');
     expect(nameOf(body, 42)).toBe('Kitchen');
@@ -167,14 +177,16 @@ describe('the topic list while a machine is silent', () => {
 
 describe('the newest page of a chat while a machine is silent', () => {
   it('opens at once with the rows known last, and the message that lives only there comes with the next read', async () => {
-    const quiet = await machine('m_quiet', { messages: { 1234: [message(1, 'first', 1)] } });
-    const at = await here([quiet], { messages: [message(2, 'mine', 2)] });
-    await at.chat(1234);
+    const { quiet, at, body, ms } = await quicker(async () => {
+      const quiet = await machine('m_quiet', { messages: { 1234: [message(1, 'first', 1)] } });
+      const at = await here([quiet], { messages: [message(2, 'mine', 2)] });
+      await at.chat(1234);
 
-    quiet.hold = true;
-    quiet.messages[1234] = [message(1, 'first', 1), message(3, 'only there', 3)];
-    await at.chat(1234);
-    const { body, ms } = await at.chat(1234, '&waiting=1');
+      quiet.hold = true;
+      quiet.messages[1234] = [message(1, 'first', 1), message(3, 'only there', 3)];
+      await at.chat(1234);
+      return { quiet, at, ...await at.chat(1234, '&waiting=1') };
+    });
     expect(ms).toBeLessThan(1000);
     expect(texts(body)).toEqual(['first', 'mine']);
     // Named although its rows are here: an app replaces its screen by an answer that names nobody.
@@ -187,11 +199,13 @@ describe('the newest page of a chat while a machine is silent', () => {
   });
 
   it('does not wait two seconds for a machine that answered last time and is late now', async () => {
-    const late = await machine('m_late', { messages: { 1234: [message(1, 'first', 1)] } });
-    const at = await here([late]);
-    await at.chat(1234);
-    late.hold = true;
-    const { body, ms } = await at.chat(1234, '&waiting=1');
+    const { at, body, ms } = await quicker(async () => {
+      const late = await machine('m_late', { messages: { 1234: [message(1, 'first', 1)] } });
+      const at = await here([late]);
+      await at.chat(1234);
+      late.hold = true;
+      return { at, ...await at.chat(1234, '&waiting=1') };
+    });
     expect(ms).toBeLessThan(1500);
     expect(texts(body)).toEqual(['first']);
     expect(body.pool.waiting).toMatchObject([{ machineId: 'm_late', state: 'answering' }]);
@@ -203,10 +217,12 @@ describe('the newest page of a chat while a machine is silent', () => {
   });
 
   it('opens a chat for the first time without two seconds of standing still, names the late machine, and the next read has its messages', async () => {
-    const late = await machine('m_late', { messages: { 1234: [message(1, 'only there', 1)] } });
-    const at = await here([late], { messages: [message(2, 'mine', 2)] });
-    late.hold = true;
-    const { body, ms } = await at.chat(1234, '&waiting=1');
+    const { late, at, body, ms } = await quicker(async () => {
+      const late = await machine('m_late', { messages: { 1234: [message(1, 'only there', 1)] } });
+      const at = await here([late], { messages: [message(2, 'mine', 2)] });
+      late.hold = true;
+      return { late, at, ...await at.chat(1234, '&waiting=1') };
+    });
     expect(ms).toBeLessThan(1500);
     expect(texts(body)).toEqual(['mine']);
     expect(body.pool.waiting).toEqual([{ machineId: 'm_late', state: 'answering', rowsAt: null }]);

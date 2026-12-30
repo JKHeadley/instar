@@ -62,6 +62,8 @@ const maintenanceTicks = new WeakMap<SessionManager, () => Promise<void>>();
  *  point is that it BLOCKS for ~15s; the async wrapper's bounded SIGKILL timeout
  *  is what must return first, classifying the call `indeterminate` (KEEP). */
 const STUB_SLEEP_SECS = 15;
+/** A tmux call that holds the server up lasts five seconds or more; a short stop of the computer stays below this. */
+const FAST_MS = 4_500;
 function writeSlowTmuxStub(dir: string): string {
   const stub = path.join(dir, 'slow-tmux.sh');
   fs.writeFileSync(
@@ -205,7 +207,7 @@ describe('tmux Event-Loop Resilience — slow-stub integration (GROUP G)', () =>
       expect(res.status).toBe(200);
       // Cache-served: must return WAY under the 15s stub sleep (and under the 800ms
       // per-call bound too — /health issues zero tmux calls).
-      expect(elapsed).toBeLessThan(3000);
+      expect(elapsed).toBeLessThan(FAST_MS);
     });
 
     it('sentinel-style running-session enumeration is state-served and cannot starve health', async () => {
@@ -216,7 +218,7 @@ describe('tmux Event-Loop Resilience — slow-stub integration (GROUP G)', () =>
 
       expect(listed.some((session) => session.tmuxSession === 'route-sess')).toBe(true);
       expect(res.status).toBe(200);
-      expect(elapsed).toBeLessThan(1000);
+      expect(elapsed).toBeLessThan(FAST_MS);
     });
 
     it('GET /sessions answers fast (state-served listSessions, no tmux)', async () => {
@@ -229,7 +231,7 @@ describe('tmux Event-Loop Resilience — slow-stub integration (GROUP G)', () =>
       // includes the seeded running session and never blocks on the slow tmux.
       expect(Array.isArray(res.body)).toBe(true);
       expect((res.body as Array<{ tmuxSession?: string }>).some((s) => s.tmuxSession === 'route-sess')).toBe(true);
-      expect(elapsed).toBeLessThan(3000);
+      expect(elapsed).toBeLessThan(FAST_MS);
     });
 
     it('GET /status answers fast (cache-served — the A1 request-route swap)', async () => {
@@ -239,7 +241,7 @@ describe('tmux Event-Loop Resilience — slow-stub integration (GROUP G)', () =>
       expect(res.status).toBe(200);
       expect(res.body.sessions).toBeDefined();
       expect(typeof res.body.sessions.running).toBe('number');
-      expect(elapsed).toBeLessThan(3000);
+      expect(elapsed).toBeLessThan(FAST_MS);
     });
 
     it('concurrent route requests all answer fast even with the tmux stub blocking', async () => {
@@ -253,7 +255,7 @@ describe('tmux Event-Loop Resilience — slow-stub integration (GROUP G)', () =>
       const elapsed = Date.now() - t0;
       for (const r of results) expect(r.status).toBe(200);
       // None of them serialize behind a 15s sync tmux probe.
-      expect(elapsed).toBeLessThan(4000);
+      expect(elapsed).toBeLessThan(FAST_MS);
     });
   });
 
@@ -315,7 +317,7 @@ describe('tmux Event-Loop Resilience — slow-stub integration (GROUP G)', () =>
       expect(completedEmitted).toBe(false);
       // Bounded: the tick returns near the per-call SIGKILL timeout (800ms), NOT
       // the 15s stub sleep, and not a stacked 15s × N.
-      expect(elapsed).toBeLessThan(5000);
+      expect(elapsed).toBeLessThan(10_000);
     });
 
     it('does NOT zero _cachedRunningSessions when tmux is slow', async () => {

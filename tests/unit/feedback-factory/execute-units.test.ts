@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { withinLimit } from '../../helpers/elapsedBound.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import {
   EVIDENCE_FILE, RESULT_FILE, attemptBranch, buildClaudeSandboxSettings, buildSandboxRuntimeSettings, confinedEnv, confinedNodeBinDir, credentialReadDenies, isToolingPath, nodeInstallReadAllows, testModelCacheDir,
@@ -1014,13 +1015,13 @@ describe('runner and filesystem helpers', () => {
   it('ends at the wall clock when a child exits but its descendant keeps the output pipe open', async () => {
     for (const detached of [false, true]) {
       const code = `const { spawn } = require('node:child_process');
-        spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit', detached: ${detached} }).unref();`;
+        spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: 'inherit', detached: ${detached} }).unref();`;
       const started = Date.now();
       const result = await runCapped(process.execPath, ['-e', code], {
         cwd: os.tmpdir(), env: process.env as Record<string, string>, timeoutMs: 100,
       });
       expect(result.timedOut).toBe(true);
-      expect(Date.now() - started).toBeLessThan(2_000);
+      expect(Date.now() - started).toBeLessThan(withinLimit(100)); // waiting for the descendant takes ten seconds
     }
   });
 
