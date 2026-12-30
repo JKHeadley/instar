@@ -92,6 +92,39 @@ describe('the store', () => {
     expect(s.rows()[0]!.atMs).toBe(5001);
   });
 
+  it('a conversation is muted beside its pin: neither choice undoes the other, and muting moves no pin', () => {
+    const row = ev({ pinned: true, muted: true, atMs: 9 });
+    expect(validateListPinEvent(row)).toEqual(row);
+    expect(validateListPinEvent({ ...row, muted: 'yes' as never })).toBeNull();
+    let t = 1000;
+    const s = new ConversationListPinStore({ stateDir: tmp(), now: () => (t += 1000) });
+    s.setPinned('owner', A, true);
+    s.setPinned('owner', B, true);
+    expect(s.choose('owner', A, { muted: true }).outcome).toBe('changed');
+    expect(s.choose('owner', A, { muted: true }).outcome).toBe('unchanged');
+    expect(s.pinnedFor('owner').map((p) => p.ref)).toEqual([B, A]);
+    expect(s.mutedFor('owner')).toEqual([A]);
+    s.setPinned('owner', A, false);
+    expect(s.isMuted('owner', A)).toBe(true);
+    s.choose('owner', A, { muted: false });
+    expect([s.isMuted('owner', A), s.isPinned('owner', A), s.isPinned('owner', B)]).toEqual([false, false, true]);
+  });
+
+  it('a pin on one machine and a mute on another both stay, whichever arrives first', () => {
+    for (const later of ['pin', 'mute']) {
+      const a = new ConversationListPinStore({ stateDir: tmp(), now: () => (later === 'pin' ? 2000 : 1000) });
+      const b = new ConversationListPinStore({ stateDir: tmp(), now: () => (later === 'pin' ? 1000 : 2000) });
+      expect(typeof a.choose).toBe('function');
+      a.choose('owner', A, { pinned: true });
+      b.choose('owner', A, { muted: true });
+      const [fromA, fromB] = [a.rows(), b.rows()];
+      a.ingestReplicatedAll(fromB);
+      b.ingestReplicatedAll(fromA);
+      for (const s of [a, b]) expect([s.isPinned('owner', A), s.isMuted('owner', A)]).toEqual([true, true]);
+      expect(new ConversationListPinStore({ stateDir: path.dirname(path.dirname(b.filePath)) }).mutedFor('owner')).toEqual([A]);
+    }
+  });
+
   it('refuses a pin past the cap, but an unpin still works', () => {
     const s = new ConversationListPinStore({ stateDir: tmp(), maxPerReader: 2 });
     s.setPinned('owner', A, true); s.setPinned('owner', B, true);

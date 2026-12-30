@@ -179,6 +179,25 @@ describe('conversation-list pins — HTTP', () => {
     expect(after.body.pinnedRows).toEqual([]);
   });
 
+  it('a person mutes an app conversation for themselves; one of Telegram is refused with the reason', async () => {
+    const e = setup();
+    const owner = phone(e);
+    const key = await create(e, owner, 'Quiet');
+    const choose = (body: object) => signed(e, owner, 'POST', '/mobile/conversations/pins', { ref: `app:${key}`, ...body });
+    expect((await choose({ muted: true })).body).toMatchObject({ ok: true, changed: true, muted: true, pinned: [] });
+    expect((await choose({ pinned: true })).body).toMatchObject({ muted: true });
+    const list = await signed(e, owner, 'GET', '/mobile/conversations');
+    expect(list.body.mutedRefs).toEqual([`app:${key}`]);
+    expect(list.body.pinnedRows.map((r: { id: string }) => r.id)).toEqual([key]);
+    // It is this person's choice alone: a guest neither has it nor may mute a conversation they cannot see.
+    expect((await bearer(e, 'post', '/mobile/conversations/pins?reader=msp:m1:visitor').send({ ref: `app:${key}`, muted: true })).status).toBe(404);
+    expect(e.pins.mutedFor('msp:m1:visitor')).toEqual([]);
+    expect((await choose({ ref: `telegram:${TOPIC}`, muted: true })).body.error).toBe('mute-app-only');
+    expect((await choose({ pinned: true, muted: true })).body.error).toBe('bad-pin');
+    expect((await choose({ muted: false })).body).toMatchObject({ changed: true, muted: false });
+    expect((await signed(e, owner, 'GET', '/mobile/conversations')).body.mutedRefs).toEqual([]);
+  });
+
   it('bad bodies are refused; a missing app conversation is 404', async () => {
     const e = setup();
     const owner = phone(e);

@@ -278,6 +278,26 @@ describe('MobilePushService — app conversation replies', () => {
     expect(asked).toHaveLength(1);
   });
 
+  it('a muted conversation sends no notice, except where the reply may ask something', async () => {
+    const c = setup();
+    const svc = new MobilePushService({
+      stateDir: c.dir, registry: c.reg, agentId: 'echo', agentName: 'Echo', machineId: 'm1',
+      enabled: () => true, credentials: () => ({ keyPem: KEY, keyId: 'KEY1', teamId: 'T' }),
+      transport: async (_e, _t, headers, body) => { c.sent.push({ headers, body: JSON.parse(body) }); return { status: 200 }; },
+      now: () => (c.clock.t += 3_600_000), mayNotify: () => true, mutedFor: (_d, key) => key === KEY_A,
+    });
+    const reply = (id: string, extra: object) => svc.receive({ kind: 'reply', conversationKey: KEY_A, messageId: id, dedupeKey: `app-reply:${id}`, sourceMachine: 'm1', ...extra }, false);
+    await reply('m-1', { asksNothing: true });
+    await svc.tick();
+    expect(c.sent).toHaveLength(0);
+    await reply('m-2', { asksNothing: true, conversationKey: '11111111-2222-4333-8444-555555555555' });
+    expect(c.sent).toHaveLength(1);
+    await reply('m-3', {}); // not known to ask nothing: an older machine, or a question
+    expect(c.sent).toHaveLength(2);
+    await svc.receive({ kind: 'item', itemId: 'ATT-1', conversationKey: KEY_A, dedupeKey: 'item:ATT-1', sourceMachine: 'm1' }, false);
+    expect(c.sent).toHaveLength(3);
+  });
+
   it('team access: an attention notice skips a phone that does not receive notices, and a reply still reaches it', async () => {
     const c = setup();
     const mk = (receives: boolean) => new MobilePushService({
