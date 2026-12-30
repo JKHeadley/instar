@@ -81,12 +81,20 @@ const DEFAULT_THRESHOLDS: ReflectionThresholds = {
 };
 
 const MAX_HISTORY = 20;
+/** Counts are collected this long before one write: they only suggest a reflection, and giving the file its name can hold the server up. */
+const WRITE_EVERY_MS = 60_000;
 
 // ── Implementation ─────────────────────────────────────────────────
 
 export class ReflectionMetrics {
   private file: string;
   private data: ReflectionMetricsData;
+  private unsaved = false;
+  private version = 0;
+  private savedAtOnce = 0;
+  private writing = false;
+  private timer: NodeJS.Timeout | undefined;
+  private readonly atExit = () => { if (this.unsaved) this.write(); };
 
   constructor(stateDir: string) {
     const stateSubDir = path.join(stateDir, 'state');
@@ -102,7 +110,7 @@ export class ReflectionMetrics {
    */
   recordToolCall(): void {
     this.data.toolCallsSinceReflection++;
-    this.save();
+    this.saveSoon();
   }
 
   /**
@@ -110,7 +118,7 @@ export class ReflectionMetrics {
    */
   recordSessionStart(): void {
     this.data.sessionsSinceReflection++;
-    this.save();
+    this.saveSoon();
   }
 
   /**
@@ -228,12 +236,64 @@ export class ReflectionMetrics {
     };
   }
 
+  /** A count changes with every tool call of every session: many of them share one write that waits beside the server. */
+  private saveSoon(): void {
+    this.version++;
+    this.unsaved = true;
+    this.arm();
+  }
+
+  private arm(): void {
+    // Also while a write is under way: a stop in that moment must still write what came after it.
+    process.off('exit', this.atExit).once('exit', this.atExit);
+    if (this.timer || this.writing) return;
+    this.timer = setTimeout(() => { void this.writeBehind(); }, WRITE_EVERY_MS);
+    this.timer.unref();
+  }
+
+  private async writeBehind(): Promise<void> {
+    this.timer = undefined;
+    this.writing = true;
+    const { version, savedAtOnce } = this;
+    try {
+      const tmpPath = `${this.file}.${process.pid}.behind.tmp`;
+      await fs.promises.writeFile(tmpPath, JSON.stringify(this.data, null, 2));
+      // A reflection or threshold saved meanwhile is newer: these older values are skipped, and the next write uses the same temporary file.
+      if (savedAtOnce === this.savedAtOnce) {
+        fs.renameSync(tmpPath, this.file);
+        if (version === this.version) this.unsaved = false;
+      }
+    } catch (err) { /* @silent-fallback-ok: the error is logged; the counts stay marked as unsaved and are tried again */
+      console.error('[ReflectionMetrics] Failed to save:', err);
+    }
+    this.writing = false;
+    this.settle();
+  }
+
+  /** What is not on disk yet, also after a failed write, is tried again by itself and at a stop. */
+  private settle(): void {
+    if (this.unsaved) { this.arm(); return; }
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    process.off('exit', this.atExit);
+  }
+
+  /** A reflection or a new threshold is written at once, and so are the counts so far. */
   private save(): void {
+    this.version++;
+    this.unsaved = true;
+    this.write();
+    this.settle();
+  }
+
+  private write(): void {
     try {
       const tmpPath = `${this.file}.${process.pid}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify(this.data, null, 2));
       fs.renameSync(tmpPath, this.file);
-    } catch (err) {
+      this.savedAtOnce++;
+      this.unsaved = false;
+    } catch (err) { /* @silent-fallback-ok: the error is logged; the counts stay marked as unsaved and are tried again */
       console.error('[ReflectionMetrics] Failed to save:', err);
     }
   }
