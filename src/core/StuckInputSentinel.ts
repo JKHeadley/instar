@@ -73,6 +73,7 @@
  * silently disappear after a server crash."
  */
 
+import { isPersonsMessage } from './preparedDeliveryOrder.js';
 import fs from 'node:fs';
 import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
@@ -383,6 +384,17 @@ export class StuckInputSentinel {
       error: reason,
     });
     console.warn(`[StuckInputSentinel] UNDELIVERED input in "${tmuxSession}" — ${reason}. Text has been at the prompt for ${Math.round((now - record.firstSeenAt) / 1000)}s.`);
+    if (marker?.text !== undefined && !isPersonsMessage(marker.text)) {
+      // A letter or a note of our own: no person waits for it, so no person is told to send it again.
+      DegradationReporter.getInstance().report({
+        feature: 'StuckInputSentinel.undelivered',
+        primary: 'A typed text is read by its session',
+        fallback: 'Nothing is typed on top of it; later messages wait',
+        reason,
+        impact: `A text that is not from a person stands unsent in ${tmuxSession}`,
+      });
+      return;
+    }
     try {
       this.onUndeliverable?.({
         tmuxSession,
@@ -584,7 +596,7 @@ export class StuckInputSentinel {
 
     if (existing.exhausted) return;
     if (existing.consecutiveTicks < this.minTicksBeforeFire) return;
-    if (existing.attempts >= this.maxAttempts) {
+    if (existing.attempts >= (pending?.presses ?? this.maxAttempts)) {
       this.sessionManager.markStrandedDraftExhausted?.(tmuxSession);
       // Every rung was sent and the text is STILL at an idle prompt, so it is
       // undelivered. Announce that before escalating: tier C is dark on most

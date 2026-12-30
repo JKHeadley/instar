@@ -218,6 +218,7 @@ import {
   InboundDeliveryStore,
   InboundDeliveryStoreUnavailableError,
   loadOrCreateDeliveryHmacKey,
+  type DeliveryEvidence,
   type EncryptedDeliveryTransfer,
 } from './InboundDeliveryStore.js';
 import { SWITCHED_OFF_REASONS, type StageBActivationStatus } from './StageBActivationGate.js';
@@ -226,7 +227,7 @@ import { observeCodexComposerFrame, type CodexComposerFrame } from './CodexCompo
 import { createPhysicalEffectLock } from './PhysicalEffectLock.js';
 import { TrackedPhysicalEffectDispatcher } from './TrackedPhysicalEffectDispatcher.js';
 import { InjectionSequencer, injectionDelay } from './InjectionSequencer.js';
-import { hasEarlierDrainablePrepared, type PreparedRowShape } from './preparedDeliveryOrder.js';
+import { hasEarlierDrainablePrepared, codexInputLine, isPersonsMessage, ownTextInLine, PLACES_KEPT_FOR_PEOPLE, SETTLED_AFTER_MS, type PreparedRowShape } from './preparedDeliveryOrder.js';
 import { agentMessageIdIn, closeQueuedAtSwitchOff, EARLIER_SESSION_ROW_GRACE_MS, typeQueuedAtSwitchOff, type WaitingAtSwitchOff } from '../messaging/earlierSessionCloseout.js';
 import { CODEX_NEVER_STARTED_GRACE_MS, CODEX_NEVER_STARTED_REFLAG_MS, codexNeverStartedDecision } from './codexNeverStartedPolicy.js';
 import { AgeKillBackoff } from './AgeKillBackoff.js';
@@ -1137,6 +1138,8 @@ export class SessionManager extends EventEmitter {
    * so it survives a long busy turn. */
   private strandedDraftMarkers = new Map<string, {
     marker: string; framework: string; injectedAt: number; deliveryId?: string; conversationId?: string;
+    /** The whole typed text of a tracked delivery, in memory only, and how often Return may be pressed on it again. */
+    text?: string; presses?: number;
   }>();
 
   /** Throttle stale session cleanup to every 5 minutes */
@@ -1678,6 +1681,10 @@ export class SessionManager extends EventEmitter {
   private pendingInjects!: PendingInjectStore;
   /** Sessions whose latest accepted message was queued in the delivery ledger, not typed (CMT-2795). */
   private readonly queuedNotTyped = new Map<string, { conversationId: string; deliveryId: string; held?: HeldTicket }>();
+  /** Conversations of Codex sessions in which a message is not typed yet. */
+  private readonly waitsIn = new Set<string>();
+  /** Unfinished messages one conversation may hold (the store's own limit). */
+  private placesPerConversation = 10;
   private menuHeldInstance?: MenuHeldMessages;
   /** Sessions whose latest message was refused before anything was typed (CMT-2792). */
   private readonly refusedBeforeTyping = new Set<string>();
@@ -1950,6 +1957,7 @@ export class SessionManager extends EventEmitter {
     }
     try {
       if (!this.stageBActivation.active) throw new StageBInactiveError();
+      this.placesPerConversation = opts.inboundDeliveryStoreOptions?.maxLiveRowsPerConversation ?? this.placesPerConversation;
     this.inboundDeliveries = opts.openInboundDeliveryStoreForTesting
       ? opts.openInboundDeliveryStoreForTesting(stateBase)
       // A clean-up pass is bounded by its 500 rows; the default 25 ms can run out before it removes one.
@@ -1957,7 +1965,12 @@ export class SessionManager extends EventEmitter {
     this.#cleanDeliveryRecords(DELIVERY_CLEANUP_START_PASSES);
     // Downgrade projector: old pending-inject readers see non-actionable empty
     // tombstones instead of losing delivery IDs or replaying an uncertain body.
-    this.pendingInjects.projectLifecycleCompatibility(this.inboundDeliveries.compatibilityTombstones(), { strictFloor: true });
+    const recorded = this.inboundDeliveries.compatibilityTombstones();
+    this.pendingInjects.projectLifecycleCompatibility(recorded, { strictFloor: true });
+    // What waited before a restart need not wait for the end of the present answer either.
+    for (const { conversationId, deliveryId } of recorded) {
+      if (this.inboundDeliveries.get(conversationId, deliveryId)?.transportState === 'prepared') this.waitsIn.add(conversationId);
+    }
       this.inboundDeliveryHmacKey = loadOrCreateDeliveryHmacKey(stateBase);
       this.trackedPhysicalEffects = new TrackedPhysicalEffectDispatcher(
         createPhysicalEffectLock(stateBase), this.inboundDeliveries,
@@ -12402,9 +12415,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const runningByTmux = new Map(this.state.listSessions({ status: 'running' })
       .map((session) => [session.tmuxSession, session]));
     const admission = studioTraceBegin('delivery-admission');
-    const prepared = this.tracePreparedDeliveryCandidates(admission);
+    const prepared = this.personsFirst(this.tracePreparedDeliveryCandidates(admission), runningByTmux);
+    const typedInto = new Set<string>();
     for (let delivery of prepared) {
       if (eligibleEffects >= 4) break;
+      if (typedInto.has(delivery.incarnation) || this.givenUpTextStands(delivery.incarnation)) continue;
       const session = runningByTmux.get(delivery.incarnation);
       if (!session || delivery.framework !== 'codex-cli') continue;
       // A row queued for an EARLIER session under this name is never typed into
@@ -12448,6 +12463,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         delivery = this.inboundDeliveries.get(delivery.conversationId, delivery.deliveryId) ?? delivery;
       }
       eligibleEffects += 1;
+      typedInto.add(delivery.incarnation);
       const tracked = this.trackedPhysicalEffects;
       const drained = delivery;
       this.injectionSequencer().run(drained.incarnation, () => {
@@ -12633,9 +12649,81 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /** A newer tracked delivery waits behind an older one the drain will still dispatch (CMT-2537). */
-  private hasEarlierDrainablePrepared(me: PreparedRowShape): boolean {
+  private hasEarlierDrainablePrepared(me: PreparedRowShape, fromPerson: boolean): boolean {
     if (!this.inboundDeliveries) return false;
-    return hasEarlierDrainablePrepared(me, this.inboundDeliveries.dispatchablePrepared(Number.MAX_SAFE_INTEGER));
+    // Letters never hold up a person; an earlier message of a person does.
+    if (fromPerson) return hasEarlierDrainablePrepared(me, this.waitingRows(me.conversationId).filter((row) => this.isPersonsRow(row)));
+    return hasEarlierDrainablePrepared(me, this.waitingRows(me.conversationId));
+  }
+
+  /** The unfinished rows of one conversation, oldest first. */
+  private unfinishedRows(conversationId: string): DeliveryEvidence[] {
+    const store = this.inboundDeliveries!;
+    return store.compatibilityTombstones().filter((row) => row.conversationId === conversationId)
+      .map((row) => store.get(conversationId, row.deliveryId))
+      .filter((row): row is DeliveryEvidence => row !== null
+        && !['consumed', 'dispatch-failed', 'effect-unknown'].includes(row.transportState))
+      .sort((a, b) => a.ordinal - b.ordinal);
+  }
+
+  private isPersonsRow(row: DeliveryEvidence): boolean {
+    try {
+      const envelope = this.inboundDeliveries!.openReplayEnvelope(row.conversationId, row.deliveryId, this.inboundDeliveryHmacKey!);
+      return envelope !== null && isPersonsMessage(envelope);
+    } catch { // @silent-fallback-ok: an unreadable row only loses its place in front; the loop below meets it as before
+      return false;
+    }
+  }
+
+  private waitingRows(conversationId: string): DeliveryEvidence[] {
+    return this.unfinishedRows(conversationId).filter((row) => row.transportState === 'prepared' && row.eligibilityState === 'open');
+  }
+
+  /**
+   * Who may be typed for into a Codex session that is still at work: it reads what is typed while it
+   * works, so nobody need wait for the end of its answer. Only into an input line that is visibly
+   * empty: not beside words somebody is writing, not into a question of Codex, not onto an unsent text.
+   * While Codex keeps an earlier text of ours in its own queue, a person's message joins it, a letter waits.
+   */
+  private whoMayBeTypedFor(tmuxSession: string, conversationId: string): 'all' | 'persons' | 'nobody' {
+    const store = this.inboundDeliveries!;
+    if (store.hasUnreconciledEffects(conversationId)
+      || codexInputLine(this.captureCodexComposerFrame(tmuxSession)?.ansiViewport ?? '')?.empty !== true) return 'nobody';
+    const unread = store.observableDeliveries(100)
+      .some((row) => row.conversationId === conversationId && row.transcriptState === 'unseen');
+    if (!unread) return 'all';
+    const typedAt = this.strandedDraftMarkers?.get(tmuxSession)?.injectedAt;
+    return typedAt !== undefined && Date.now() - typedAt >= SETTLED_AFTER_MS ? 'persons' : 'nobody';
+  }
+
+  /** A typed text that was given up on still stands in the input line; nothing is typed on top of it. */
+  private givenUpTextStands(tmuxSession: string): boolean {
+    const marker = this.strandedDraftMarkers?.get(tmuxSession);
+    if (!marker?.text || !marker.deliveryId || !marker.conversationId) return false;
+    const row = this.inboundDeliveries?.get(marker.conversationId, marker.deliveryId);
+    if (!row || !['unseen', 'unknown'].includes(row.transcriptState)
+      || (row.transportState === 'dispatched' && row.eligibilityState === 'open')) return false;
+    return ownTextInLine(codexInputLine(this.captureCodexComposerFrame(tmuxSession)?.ansiViewport ?? ''), marker.text) !== null;
+  }
+
+  /**
+   * The drain's order: every waiting message of a person before every letter, both oldest first. The
+   * store names rows only where nothing is under way; for a session at work the waiting rows that may
+   * be typed now come along, and the loop types one per pane.
+   */
+  private personsFirst(rows: DeliveryEvidence[], running: { has(tmuxSession: string): boolean }): DeliveryEvidence[] {
+    const all = [...rows];
+    for (const conversationId of this.waitsIn ?? []) { // `??`: narrow harnesses build this class without its fields
+      const rowsThere = this.waitingRows(conversationId);
+      if (rowsThere.length === 0) this.waitsIn.delete(conversationId);
+      const waiting = rowsThere.filter((row) => running.has(row.incarnation)); // an earlier session's pane is gone
+      if (waiting.length > 0 && !waiting.some((row) => all.some((known) => known.deliveryId === row.deliveryId))) {
+        const who = this.whoMayBeTypedFor(waiting[0].incarnation, conversationId);
+        if (who !== 'nobody') all.push(...waiting.filter((row) => who === 'all' || this.isPersonsRow(row)));
+      }
+    }
+    const persons = all.filter((row) => this.isPersonsRow(row));
+    return [...persons, ...all.filter((row) => !persons.includes(row))];
   }
 
   /** The same post-submit bookkeeping rawInject does, for a row the prepared-FIFO drain delivered:
@@ -13898,9 +13986,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
           if (match && !rolloutId) this.noteCodexNeverStarted(match);
           return refuseBeforeTyping();
         }
+        const fromPerson = isPersonsMessage(text);
         const admission = studioTraceBegin('delivery-admission', { characters: text.length });
         let outcome: 'ok' | 'error' | 'deferred' = 'error';
         try {
+          // The first text of a new session is never refused here: without it the session would not start.
+          if (!fromPerson && !preRolloutBootstrap
+            && this.unfinishedRows(conversationId).length >= Math.max(1, this.placesPerConversation - PLACES_KEPT_FOR_PEOPLE)) {
+            throw new InboundDeliveryBackpressureError('conversation-busy');
+          }
           delivery = this.inboundDeliveries.prepare({
             conversationId,
             incarnation: tmuxSession,
@@ -13914,7 +14008,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
             this.telegramInboundHandoffs.track(telegramInbound, conversationId, delivery.deliveryId);
           }
           if (this.inboundDeliveries.hasOtherActiveDispatch(conversationId, delivery.deliveryId)
-            && !this.bootstrapMayPassStaleActiveRows(tmuxSession, conversationId, preRolloutBootstrap, match)) {
+            && !this.bootstrapMayPassStaleActiveRows(tmuxSession, conversationId, preRolloutBootstrap, match)
+            && !(fromPerson ? ['all', 'persons'] : ['all']).includes(this.whoMayBeTypedFor(tmuxSession, conversationId))) {
             if (immediateOnly) {
               // The deferred drain cannot replay the reservation's evidence check.
               const closed = this.inboundDeliveries.transition(conversationId, delivery.deliveryId, 'prepared', 'dispatch-failed');
@@ -13927,13 +14022,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
             this.refreshLifecycleCompatibilityProjection();
             handedOff(); // custody is the durable journal row now
             this.queuedNotTyped.set(tmuxSession, { conversationId, deliveryId: delivery.deliveryId });
+            this.waitsIn?.add(conversationId);
             if (preRolloutBootstrap && match) this.scheduleNeverStartedRecheck(match);
             outcome = 'deferred';
             return true;
           }
           if (preRolloutBootstrap) this.closeMovedRowsBegunElsewhere(conversationId);
           if (!preRolloutBootstrap && (startUnderway || this.injectionSequencer().isBusy(tmuxSession)
-            || this.hasEarlierDrainablePrepared(delivery))) {
+            || this.givenUpTextStands(tmuxSession) || this.hasEarlierDrainablePrepared(delivery, fromPerson))) {
             if (immediateOnly) {
               // The deferred drain cannot replay the reservation's evidence check.
               const closed = this.inboundDeliveries.transition(conversationId, delivery.deliveryId, 'prepared', 'dispatch-failed');
@@ -13947,6 +14043,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             this.refreshLifecycleCompatibilityProjection();
             handedOff();
             this.queuedNotTyped.set(tmuxSession, { conversationId, deliveryId: delivery.deliveryId });
+            this.waitsIn?.add(conversationId);
             if (startUnderway && match) this.scheduleNeverStartedRecheck(match);
             outcome = 'deferred';
             return true;
@@ -14251,6 +14348,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Strip leading whitespace/newlines so we match what's visible at the prompt.
     const marker = SessionManager.extractInjectionMarker(injectedText);
     if (!marker) return; // too short to be a reliable marker
+    // The transcript of a tracked Codex session says whether it read the text. The persistent sentinel
+    // waits for that and presses Return again once, only on our own whole text.
+    if (this.strandedDraftMarkers?.get(tmuxSession)?.deliveryId && codexInputLine(this.captureCodexComposerFrame(tmuxSession)?.ansiViewport ?? '')) return;
 
     // Polling schedule in ms from injection. Each entry is the absolute
     // time-from-injection at which that attempt fires. Stops on success
@@ -14580,12 +14680,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     deliveryId?: string, conversationId = tmuxSession): void {
     const marker = SessionManager.extractInjectionMarker(text);
     if (!marker) return;
-    this.strandedDraftMarkers.set(tmuxSession, { marker, framework, injectedAt: Date.now(), deliveryId, conversationId });
+    this.strandedDraftMarkers.set(tmuxSession, { marker, framework, injectedAt: Date.now(), deliveryId, conversationId, ...(deliveryId ? { text } : {}) });
   }
 
   /** Read the stranded-draft marker record for a session (or undefined). Used by
    *  StuckInputSentinel to do marker-based recovery for codex sessions. */
-  getStrandedDraftMarker(tmuxSession: string): { marker: string; framework: string; injectedAt: number; deliveryId?: string; conversationId?: string } | undefined {
+  getStrandedDraftMarker(tmuxSession: string): { marker: string; framework: string; injectedAt: number; deliveryId?: string; conversationId?: string; text?: string; presses?: number } | undefined {
     return this.strandedDraftMarkers.get(tmuxSession);
   }
 
@@ -14604,10 +14704,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return 'unknown';
     }
     const row = this.inboundDeliveries.get(marker.conversationId, marker.deliveryId);
+    if (row && ['consumed', 'responded'].includes(row.transcriptState)) return 'cleared'; // the session has read it
     if (!row || row.transportState !== 'dispatched') return 'unknown';
-    const observed = observeCodexComposerFrame(
-      this.captureCodexComposerFrame(tmuxSession), row.envelopeHmac, this.inboundDeliveryHmacKey,
-    );
+    const frame = this.captureCodexComposerFrame(tmuxSession);
+    let observed = observeCodexComposerFrame(frame, row.envelopeHmac, this.inboundDeliveryHmacKey);
+    // The exact comparison gives up as soon as an earlier message is on the screen or the text has an
+    // empty line. Return is pressed again at most once, and never when something else stands there too.
+    const own = observed === 'present' ? 'whole' : ownTextInLine(codexInputLine(frame?.ansiViewport ?? ''), marker.text ?? '');
+    if (own) { observed = 'present'; marker.presses = own === 'whole' ? 1 : 0; }
     if (observed !== 'unknown') this.inboundDeliveries.recordComposerState(marker.conversationId, marker.deliveryId, observed);
     return observed;
   }
