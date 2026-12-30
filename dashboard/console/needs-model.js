@@ -24,6 +24,16 @@ const FEEDBACK_NEEDS_TITLE = {
   'readiness-authority': 'Feedback: approve the model that sorts incoming reports',
   'triage-authority': 'Feedback: approve the model that picks reports to fix',
 };
+/** Right after a change of lead the new computer still reads the old one's state: that settles itself, so it is a row only once it lasts. */
+const LEAD_SETTLES_MS = 10 * 60_000;
+function leadStillSettling(w, now) {
+  const gate = (w && w.gate) || {};
+  const set = (list) => Array.isArray(list) && list.length > 0;
+  if (gate.reason !== 'lead-state-unknown' || set(gate.rollback) || set(gate.emergencyPause)) return false;
+  const taken = gate.lead && gate.lead.takenAt;
+  const age = typeof taken === 'string' ? now - Date.parse(taken) : NaN;
+  return age >= 0 && age < LEAD_SETTLES_MS; // no readable time, or one ahead of this clock: the row shows
+}
 // warning-path: inline
 const row = (key, main, sub, href, refs = []) => ({ key: `need:${key}`, main, sub: sub || '', tone: 'attn', refs, action: { kind: 'href', href } });
 
@@ -180,6 +190,7 @@ export const NEED_SOURCES = [
   { id: 'merging', page: 'work/development', reads: { watcher: '/green-pr-automerge' },
     rows: ({ watcher }, now) => {
       if (agentOwnedStop(watcher.data)) return []; // the agent releases this itself; the page still shows it
+      if (leadStillSettling(watcher.data, now)) return [];
       const lead = stoppedLead(buildShipping({ watcher }, now, {}));
       return lead ? [row('merging', lead.title, lead.detail, '#/work/development')] : [];
     } },

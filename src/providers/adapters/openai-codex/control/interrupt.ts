@@ -6,6 +6,7 @@
  * path. Future iteration: when the app-server is in use, route through
  * `turn/interrupt` JSON-RPC method instead.
  */
+// RULE 3: EXEMPT — a WRITE path, not a state detector: it only sends Ctrl-C to the session's window. Nothing here reads the window or infers a state from it.
 
 import { execFileSync } from 'node:child_process';
 import type { SessionHandle } from '../../../types.js';
@@ -22,7 +23,7 @@ class OpenAiCodexInterrupt implements Interrupt {
   async interrupt(session: SessionHandle, _options?: InterruptOptions): Promise<void> {
     const tmuxName = tmuxSessionFromHandle(session);
     try {
-      execFileSync(this.config.tmuxPath, ['send-keys', '-t', tmuxName, 'C-c'], {
+      execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxName}:`, 'C-c'], {
         encoding: 'utf-8',
         timeout: 5000,
       });

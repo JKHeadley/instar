@@ -746,6 +746,24 @@ export const READ_CONCURRENCY_LIMIT = READ_CONCURRENCY;
 
 // ── Manifest validation ────────────────────────────────────────────────────
 
+/** Manifest text already read, with the stamp of the file it came from. */
+const manifestTexts = new Map<string, { stamp: string; text: string }>();
+
+/**
+ * The text of a manifest, read again only when the file changed. All manifests are loaded for every list of jobs, and
+ * while the disk is busy hundreds of small reads in a row held the whole server. The change time and the file's own
+ * number are part of the stamp: a quick rewrite can leave size and modification time equal.
+ */
+function manifestText(filePath: string): string {
+  const { ino, size, mtimeNs, ctimeNs } = fs.statSync(filePath, { bigint: true });
+  const stamp = `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+  const known = manifestTexts.get(filePath);
+  if (known?.stamp === stamp) return known.text;
+  const text = fs.readFileSync(filePath, 'utf-8');
+  manifestTexts.set(filePath, { stamp, text });
+  return text;
+}
+
 function readOneManifest(filePath: string, filename: string): {
   manifest: PerSlugManifest | null;
   sourcePath: string;
@@ -753,7 +771,7 @@ function readOneManifest(filePath: string, filename: string): {
 } {
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    raw = JSON.parse(manifestText(filePath));
   } catch (err) {
     return {
       manifest: null,

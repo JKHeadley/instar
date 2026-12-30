@@ -249,6 +249,16 @@ describe('Home: every source reaches the count and the headline', () => {
     expect(surfacedNeeds(w([{ class: 'agent' }, { class: 'operator' }]), NOW).rows).toHaveLength(1);
   });
 
+  it('an unknown state right after a change of lead asks nothing yet; one that lasts, has no readable time, or stands beside a real stop does', async () => {
+    const { surfacedNeeds } = await import(path.join(CONSOLE, 'needs-model.js'));
+    const rows = (gate: Record<string, unknown>) => surfacedNeeds({ merging: { results: { watcher: ok(watcher({ gate: { rollback: [], reason: 'lead-state-unknown', ...gate } })) } } }, NOW).rows;
+    expect(rows({ lead: { takenAt: iso(-1) } })).toHaveLength(0);
+    expect(rows({ lead: { takenAt: iso(-10) } })).toHaveLength(1);
+    for (const lead of [undefined, { takenAt: '' }, { takenAt: 'soon' }, { takenAt: iso(60) }]) expect(rows({ lead })).toHaveLength(1);
+    expect(rows({ rollback: [{ by: 'x' }], lead: { takenAt: iso(-1) } })).toHaveLength(1);
+    expect(rows({ emergencyPause: ['x'], lead: { takenAt: iso(-1) } })).toHaveLength(1);
+  });
+
   it('secret rows carry no one-time token', async () => {
     const { NEED_SOURCES } = await import(path.join(CONSOLE, 'needs-model.js'));
     const src = NEED_SOURCES.find((s: any) => s.id === 'secrets');

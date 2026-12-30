@@ -11,6 +11,7 @@
  * channel when in use, and falls back to tmux send-keys for the plain
  * `codex exec` path that doesn't expose the app-server.
  */
+// RULE 3: EXEMPT — a WRITE path, not a state detector: prompts arrive as structured events, and the window only receives the answer (respond). Nothing here reads the window or infers a state from it.
 
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -74,7 +75,7 @@ class OpenAiCodexInteractivePromptObserver implements InteractivePromptObserver 
     const tmuxName = tmuxSessionFromHandle(session);
     const text = encodeResponse(response);
     try {
-      execFileSync(this.config.tmuxPath, ['send-keys', '-t', tmuxName, text, 'Enter'], {
+      execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxName}:`, text, 'Enter'], {
         encoding: 'utf-8',
         timeout: 5000,
       });

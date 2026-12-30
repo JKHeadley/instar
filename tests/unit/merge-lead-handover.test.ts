@@ -430,6 +430,10 @@ describe('held changes move with the lead', () => {
     const a = pair(); a.studio.holds.set(7, 'x'); a.look(); a.mini.refuseHolds = true; a.takeOver();
     a.mini.allowed(); await settle();
     expect(a.mini.allowed().detail).toMatch(/could not be held here: pr-7/);
+    // The second try fails too: the time of the takeover stays, so a wait counted from it does not start again.
+    const { takenAt } = a.mini.lead.status(); a.pool.now += 6 * MIN; a.mini.allowed(); await settle();
+    expect(a.mini.allowed().detail).toMatch(/could not be held here: pr-7/);
+    expect(a.mini.lead.status().takenAt).toBe(takenAt);
     a.mini.refuseHolds = false; a.pool.now += 6 * MIN; a.mini.allowed(); await settle();
     expect(a.mini.allowed().allowed).toBe(true);
     // Refused, then held by hand here: other changes land again, without a restart.
