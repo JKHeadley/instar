@@ -7,7 +7,7 @@
  *   - `open`     at the first lapse edge, with measurements taken at that moment
  *   - `edge`     each later lapse/hold edge inside the open episode (compact, < 200 B)
  *   - `resolved` exactly once, when holding has continued for 5 quiet minutes, or a restart is
- *                requested, or the deferral's paused budget runs out
+ *                requested.
  * An `open` with no `resolved` is `interrupted` when a later `boot` line carries a different
  * `processId` (or the open's `processId` differs from the current process); otherwise `active`.
  *
@@ -19,7 +19,6 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { JsonlStore } from './storage/JsonlStore.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
-import type { DeferralEvent, IngressGateSnapshot } from './roleFollowRestart.js';
 import type { LeaseLapseState } from './LeaseCoordinator.js';
 
 export const LEASE_LAPSE_SCHEMA_VERSION = 1;
@@ -32,8 +31,6 @@ export const LEASE_LAPSE_LOG_KEEP_SEGMENTS = 5;
 export const LEASE_LAPSE_QUIET_CLOSE_MS = 5 * 60_000;
 const SAMPLE_HEAD = 10;
 const SAMPLE_TAIL = 10;
-const OUTCOME_HEAD = 5;
-const OUTCOME_TAIL = 5;
 
 export interface EventLoopWindow {
   status: 'ok' | 'not-covered';
@@ -89,12 +86,7 @@ interface OpenEpisode {
   lastHoldAt: number | null;
   acquireAttempts: HeadTail<{ at: number; outcome: 'acquired' | 'failed' }>;
   acquireOutcomeCounts: { acquired: number; failed: number };
-  deferralOutcomeCounts: Record<string, number>;
-  deferralOutcomes: HeadTail<{ at: number; resolution: string; restart: boolean }>;
-  ingressGate: IngressGateSnapshot | null;
-  restart: 'none' | 'deferred' | 'immediate' | 'throttled';
-  lastDeferralEnd: DeferralEvent | null;
-  episodePausedMs: number;
+  restart: 'none' | 'immediate' | 'throttled';
 }
 
 export class LeaseLapseRecorder {
@@ -170,35 +162,13 @@ export class LeaseLapseRecorder {
     } catch { /* @silent-fallback-ok: evidence only */ }
   }
 
-  /** Deferral start/end from RoleRestartDeferral. */
-  onDeferral(ev: DeferralEvent): void {
-    try {
-      if (!this.episode) this.openEpisode(this.now());
-      const ep = this.episode!;
-      if (ev.phase === 'start') {
-        if (!ep.ingressGate && ev.ingress) ep.ingressGate = ev.ingress;
-        if (ep.restart === 'none') ep.restart = 'deferred';
-        return;
-      }
-      const resolution = ev.resolution ?? 'unknown';
-      ep.deferralOutcomeCounts[resolution] = (ep.deferralOutcomeCounts[resolution] ?? 0) + 1;
-      ep.deferralOutcomes.push({ at: ev.at, resolution, restart: ev.restart === true });
-      ep.lastDeferralEnd = ev;
-      ep.episodePausedMs = ev.episodePausedMs ?? ep.episodePausedMs;
-      if (ev.restart) {
-        ep.restart = 'immediate';
-        this.closeEpisode(resolution);
-      }
-    } catch { /* @silent-fallback-ok: evidence only */ }
-  }
-
   /** Today's restart decision for the open episode (reconcileRole): a throttled request is recorded as such. */
   noteRoleRestartDecision(decision: 'restart' | 'too-soon'): void {
     try {
       const ep = this.episode;
       if (!ep) return;
       ep.restart = decision === 'too-soon' ? 'throttled' : 'immediate';
-      this.closeEpisode(ep.lastDeferralEnd?.resolution ?? (decision === 'too-soon' ? 'throttled' : 'failover-restart'));
+      this.closeEpisode(decision === 'too-soon' ? 'throttled' : 'failover-restart');
     } catch { /* @silent-fallback-ok: evidence only, never delays the restart */ }
   }
 
@@ -213,8 +183,7 @@ export class LeaseLapseRecorder {
         if (!ep.holding) { ep.holding = true; ep.lastHoldAt = this.now(); }
       }
       if (ep.holding && ep.lastHoldAt !== null && this.now() - ep.lastHoldAt >= LEASE_LAPSE_QUIET_CLOSE_MS) {
-        const resolution = ep.lastDeferralEnd?.resolution ?? 'no-demote';
-        this.closeEpisode(resolution);
+        this.closeEpisode('no-demote');
       }
     } catch { /* @silent-fallback-ok: evidence only */ }
   }
@@ -259,8 +228,7 @@ export class LeaseLapseRecorder {
     this.episode = {
       episodeId, openedAt: now, edgeCount: 1, reopenCount: 0, holding: false, lastHoldAt: null,
       acquireAttempts: new HeadTail(SAMPLE_HEAD, SAMPLE_TAIL), acquireOutcomeCounts: { acquired: 0, failed: 0 },
-      deferralOutcomeCounts: {}, deferralOutcomes: new HeadTail(OUTCOME_HEAD, OUTCOME_TAIL),
-      ingressGate: null, restart: 'none', lastDeferralEnd: null, episodePausedMs: 0,
+      restart: 'none',
     };
     this.write({
       kind: 'open', episodeId,
@@ -284,23 +252,17 @@ export class LeaseLapseRecorder {
     if (!ep) return;
     this.episode = null;
     const state = this.d.readState();
-    const last = ep.lastDeferralEnd;
     this.write({
       kind: 'resolved', episodeId: ep.episodeId,
       restart: ep.restart,
       resolution,
-      recoveryPath: last?.recoveryPath ?? state?.lastRecoveryPath ?? null,
-      missingEpochCount: last?.missingEpochCount ?? 0,
-      ownAcquiredEpochs: (last?.ownAcquiredEpochs ?? state?.ownAcquiredEpochs ?? []).slice(-10),
+      recoveryPath: state?.lastRecoveryPath ?? null,
+      ownAcquiredEpochs: (state?.ownAcquiredEpochs ?? []).slice(-10),
       elapsedMs: this.now() - ep.openedAt,
-      episodePausedMs: ep.episodePausedMs,
       edgeCount: ep.edgeCount,
       reopenCount: ep.reopenCount,
       acquireAttempts: ep.acquireAttempts.toJSON(),
       acquireAttemptOutcomeCounts: ep.acquireOutcomeCounts,
-      deferralOutcomeCounts: ep.deferralOutcomeCounts,
-      deferralOutcomeSamples: ep.deferralOutcomes.toJSON(),
-      ingressGate: ep.ingressGate,
     });
   }
 }

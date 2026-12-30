@@ -96,48 +96,6 @@ export class PeerEndpointRecorder {
     }
   }
 
-  /** Persist one locally-corroborated endpoint after the observation tracker has
-   * completed its floor and signed dial-back. Peer-supplied `origin` is stripped
-   * by record(); only this method can mint `origin: observed`. */
-  promoteObservedEndpoint(peerMachineId: string, endpoint: MeshEndpoint): boolean {
-    if (!this.d.meshTransportEnabled() || !peerMachineId) return false;
-    const validated = validateMeshEndpoints([{ kind: endpoint.kind, url: endpoint.url }]);
-    if (validated.length !== 1) return false;
-    try {
-      const current = this.d.getPeerEndpoints(peerMachineId) ?? [];
-      const observed: MeshEndpoint = {
-        ...validated[0],
-        origin: 'observed',
-        observedAt: endpoint.observedAt ?? new Date().toISOString(),
-      };
-      const next = [...current.filter((row) => !(row.kind === observed.kind && row.origin === 'observed')), observed];
-      if (meshEndpointsEqual(current, next)) return false;
-      this.d.updateMachineEndpoints(peerMachineId, next);
-      this.log(`promoted observed ${observed.kind} endpoint for ${peerMachineId}`);
-      return true;
-    } catch (err) { // @silent-fallback-ok: promotion is evidence-only and the logged false result leaves existing routes untouched
-      this.log(`skip observed promotion for ${peerMachineId}: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
-    }
-  }
-
-  /** Retract an exact locally-observed endpoint when later evidence proves the
-   * source is shared egress. Advertised endpoints are never touched here. */
-  removeObservedEndpoint(peerMachineId: string, endpoint: Pick<MeshEndpoint, 'kind' | 'url'>): boolean {
-    if (!this.d.meshTransportEnabled() || !peerMachineId) return false;
-    try {
-      const current = this.d.getPeerEndpoints(peerMachineId) ?? [];
-      const next = current.filter((row) => !(row.origin === 'observed' && row.kind === endpoint.kind && row.url === endpoint.url));
-      if (next.length === current.length) return false;
-      this.d.updateMachineEndpoints(peerMachineId, next);
-      this.log(`retracted shared-egress observed ${endpoint.kind} endpoint for ${peerMachineId}`);
-      return true;
-    } catch (err) {
-      this.log(`skip observed retraction for ${peerMachineId}: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
-    }
-  }
-
   /**
    * Invariant 2b — merge an omitted-but-PROVEN kind back into the advertised set.
    *

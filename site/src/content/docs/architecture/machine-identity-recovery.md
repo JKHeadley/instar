@@ -45,13 +45,16 @@ mesh paths. `IdentityPropagationReceipt` binds the recipient and applied content
 `IdentityAckPropagation` keeps accepted signing changes visible until every required peer
 has acknowledged the exact epoch and fingerprint.
 
-## Endpoint evidence
+## Reaching a machine at a fixed address
 
-`ObservedEndpointTracker` records the private source address of authenticated traffic in a
-bounded, expiring local evidence set. The observation is deliberately non-authoritative:
-address shape and dial-back success cannot prove which Tailscale node owns the connection.
-Existing proven routes remain usable, but endpoint promotion waits for cryptographic node
-provenance.
+A machine running inside Windows Subsystem for Linux may see only its internal address.
+If the machine cannot discover an address its peers can reach, the agent sets
+`multiMachine.meshTransport.advertisedAddress` to a fixed address and checks that a
+peer can connect. Existing installations still use the address saved under
+`multiMachine.observedEndpoints.advertisedAddress` when the new setting is absent.
+
+The address tells peers where to connect. They still verify the machine’s identity
+before accepting a key change.
 
 ## Operator surface
 
