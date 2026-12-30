@@ -31,7 +31,7 @@ import { PlaceSessionRegistry } from '../threadline/PlaceSessionRegistry.js';
 import { DEAD_RECOVERY_MAX_AGE_MS, DEAD_RECOVERY_WAITS_MS, deadRecoveryDue, type DeadRecoveryAttempt } from '../monitoring/SessionMonitor.js';
 import { policyRefusalSkip, policyRefusalAnnounceDue } from '../core/policyRefusalBrake.js';
 import { HUB_REPOST_MAX_ATTEMPTS, hubRepostDecision, noteAccountChangedTopic, heldExpiryReportDue, type HubRepostState } from '../messaging/telegram-origin/TokenlessNoticeBrakes.js';
-import { closeGoneEntries, type HeldDebtEntry } from '../messaging/telegram-origin/TokenlessHeldDebt.js';
+import { closeGoneEntries, heldElsewhere, type HeldDebtEntry } from '../messaging/telegram-origin/TokenlessHeldDebt.js';
 import { reachNoticeDue } from '../users/ReachablePeople.js';
 import { SENT_MAX_ATTEMPTS as ORDER_SENT_MAX_ATTEMPTS, SENT_MAX_REFUSALS as ORDER_SENT_MAX_REFUSALS, SENT_FAILURE_WAIT_BASE_MS as ORDER_WAIT_BASE_MS, SENT_FAILURE_WAIT_MAX_MS as ORDER_WAIT_MAX_MS } from '../orders/SentLedger.js';
 import { dueBackups, noteTold, type BackupHold } from '../core/earlierBackup.js';
@@ -6370,6 +6370,34 @@ const heldDebtLossNotice: SelfActionController = {
   },
 };
 
+/** held-elsewhere-line: answers wait on a machine that does not respond. Pressure: it stays away for three days
+ * and the check runs every minute. The real decision names a machine once, until its line closes. */
+const heldElsewhereLine: SelfActionController = {
+  id: 'held-elsewhere-line',
+  actionVerb: 'createAttentionItem',
+  models: 'src/commands/server.ts (server:heldElsewhere tick) over TokenlessHeldDebt.heldElsewhere (one line per machine until it closes)',
+  modelsPath: 'src/commands/server.ts',
+  // A restart does not say it again: SaidMachines keeps on disk which lines went out.
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => heldElsewhereLine.makeUnderPressure(f, sink) },
+  boundK: 1,
+  perTargetBoundK: 1,
+  ticks: 24 * 60 * 3,
+  tickMs: 60_000,
+  makeUnderPressure(f, sink) {
+    const key = 'held-elsewhere-line:said', said = new Set(f.durableState.get(key) as string[] | undefined);
+    const groups = [{ originMachineId: 'm_away', count: 2, oldestAuthoredAt: 0, topicIds: ['1'], lastToldAt: 0, label: '' }];
+    return {
+      tick() {
+        sink.considered += 1;
+        for (const g of heldElsewhere(groups, [{ machineId: 'm_away', online: false }], said, 60 * 60_000, 0, true).say) {
+          sink.emit({ verb: 'createAttentionItem', target: `held-elsewhere:${g.originMachineId}` });
+          f.durableState.set(key, [...said]);
+        }
+      },
+    };
+  },
+};
+
 /**
  * work-board-pickup (docs/specs/work-board-asks.md §6): an approved card is handed to its
  * conversation's session; the hand-over that spends (a session spawn or inject) is refused for
@@ -7912,6 +7940,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   tokenlessAccountChangedNotice,
   heldForwardExpiryReport,
   heldDebtLossNotice,
+  heldElsewhereLine,
   workBoardPickup,
   plannedRestartLeaseContinuity,
   localVerifyBorrowedHelperAsking,
