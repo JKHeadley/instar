@@ -1257,6 +1257,7 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .mb-row:hover { background: rgb(127 127 127 / 0.06); }
 .mb-row-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .mb-name { font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
+.mb-timing { color: var(--mb-c); font-size: 14px; font-weight: 650; }
 .mb-area { font-size: 13px; color: var(--text-faint); text-transform: uppercase; letter-spacing: .04em; }
 .mb-line { font-size: 15.5px; color: var(--text-muted); line-height: 1.4; }
 .mb-chip { flex: none; padding: 5px 11px; border-radius: 999px; font-size: 14px; font-weight: 650; color: var(--mb-c); background: color-mix(in srgb, var(--mb-c) 14%, transparent); white-space: nowrap; }

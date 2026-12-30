@@ -235,6 +235,18 @@ describe('rendered page (jsdom)', () => {
     expect(visible).not.toContain('multiMachine');
   });
 
+  it('shows only the comparison until opened, with no invented mark for an unknown day', async () => {
+    const first = '2026-12-31';
+    const data = board([feature('a', 'stalled', { stageDates: [{ stage: 'dark', first, completed: '2027-01-01' }] }),
+      feature('b', 'stalled', { stageDates: [{ stage: 'dark', first, completed: null }] })]);
+    const main = await render(data);
+    expect(main.querySelectorAll('.mb-timing')).toHaveLength(1);
+    expect(main.querySelector('.mb-timing')!.textContent).toBe('1 day late');
+    expect(main.querySelector('.mb-row')!.textContent).not.toContain('2026');
+    (main.querySelector('.mb-row') as HTMLButtonElement).click();
+    expect(main.querySelector('.mb-card')!.textContent).toMatch(/First planned.*2026.*Completed.*2027/);
+  });
+
   it('renders review text as text, never as markup', async () => {
     const hostile = { ...feature('x.y', 'stalled'), title: '<img src=x onerror="window.pwned=1">' };
     const main = await render(board([hostile]));
@@ -293,5 +305,18 @@ describe('sort choice', () => {
   it('names machines it could not check, without claiming they failed to answer', () => {
     const b = { features: [], sources: [{ name: 'may-be-superseded', machine: 'Mama PC, Laptop', ok: false }] };
     expect(subline(b)).toContain('Couldn’t check Mama PC, Laptop');
+  });
+});
+
+describe('stage comparisons', () => {
+  it('compares the original plan with the actual day across years, even without a postponement', () => {
+    const f = feature('a', 'live', { stageDates: [{ stage: 'dark', first: '2026-12-30', completed: '2027-01-01', confirmed: '2027-01-05' }] });
+    const text = card(f).map(r => r.text).join(' ');
+    expect(text).toMatch(/2026.*2027.*2 days late/);
+  });
+
+  it('labels the evidence date and leaves unknown dates unknown', () => {
+    const f = feature('a', 'live', { stageDates: [{ stage: 'dark', first: '2026-11-05', completed: null, confirmed: '2026-11-08' }] });
+    expect(card(f).map(r => r.text).join(' ')).toMatch(/Completion date unknown.*confirmed/i);
   });
 });
