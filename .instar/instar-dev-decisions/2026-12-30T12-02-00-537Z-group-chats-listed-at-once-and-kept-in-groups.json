@@ -1,0 +1,223 @@
+{
+  "ts": "2026-12-30T12:02:00.537Z",
+  "slug": "group-chats-listed-at-once-and-kept-in-groups",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 18,
+  "loc": 369,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/conversation-pending.js",
+      "dashboard/console/conversations-model.js",
+      "src/commands/server.ts",
+      "src/core/ChatPlacements.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/CreationPlacementSnapshot.ts",
+      "src/core/types.ts",
+      "src/data/awareness/chat-placements.md",
+      "src/data/awareness/phone-conversation-tree.md",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/ConversationGraphDefault.ts",
+      "src/server/ConversationGraphDefaultSurface.ts",
+      "src/server/ConversationGraphSurface.ts",
+      "src/server/chatMovePlaces.ts",
+      "src/server/conversationGraphRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 303,
+    "deletedLines": 66
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1e4912b416a967137f2008cecfbe9cc7cfd3fdb504353ae33996fc33b815ee4a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added by any of the four."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four small changes of conversations. The first answers the list of chats from the project list while the record shared by all machines is not ready. The second adds a named group of chats that is no project. The third lets the agent place a new chat under such a group. The fourth gives three tests their own clock and changes no program. The place the owner chose always wins, each placing can be taken back, and nothing is deleted.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T12-01-30-462Z-group-chats-listed-at-once-and-kept-in-groups-94647686.json",
+      "hash": "b1348a21984fb35456c56d97910590d2dffa675d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chats-listed-at-once-and-kept-in-groups.md",
+      "hash": "5009d45cbded1de05f7829be6f21320979ed0a93",
+      "stagedHash": "5009d45cbded1de05f7829be6f21320979ed0a93"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 233
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1004
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1301
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/conversation-pending.js",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "25b46ce012da3ca43ece79c4add6bc1bb5dfbb57",
+        "stagedBlob": "0eb24a4f4403702bb4de9716bb6eb847990b9c16"
+      },
+      {
+        "path": "dashboard/console/conversations-model.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "134c55696f27b28fd82209d4580660c8e9f296d4",
+        "stagedBlob": "0fa7a726daa5e84fdcf06bd07a39e5d9d2a7428e"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1e944d980b19bfa6d8e684dd0e68a4ed56ea9fcc",
+        "stagedBlob": "86d6f4f7b1a30585c8d990f4239a0f5ec98517f5"
+      },
+      {
+        "path": "src/core/ChatPlacements.ts",
+        "added": 61,
+        "deleted": 6,
+        "baseBlob": "b1d318268f61e6c719877e4e7f993152f5981ef7",
+        "stagedBlob": "423c63bd0a77972f455a91c72becfc26c0aeb45a"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a7c30396e1483d95138ac102158afb5884d24d29",
+        "stagedBlob": "26779118edf7933cf8f692864839f483b4719bd9"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 69,
+        "deleted": 2,
+        "baseBlob": "873dca71b1e651d78be0f42e9a860ae12bab768a",
+        "stagedBlob": "c2d27cd1a130cfbd896821238e1d52819cb4cef6"
+      },
+      {
+        "path": "src/core/CreationPlacementSnapshot.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "f256735b0654ea405ab7c82fc799f122ce125664",
+        "stagedBlob": "29b965864bcf8a4c52451e2455fe0b31c4d70ff7"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "c6aae359f1cfeac0732e29866e2cbd9904f9cf25",
+        "stagedBlob": "f4a3299e41331a23b2d589100e9acaac62a5142e"
+      },
+      {
+        "path": "src/data/awareness/chat-placements.md",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "c9d74e1c4c386a51eb67535ec6ef4e4980c5e17b",
+        "stagedBlob": "fff8f37e5ead14317f34d5325c08fc999303d782"
+      },
+      {
+        "path": "src/data/awareness/phone-conversation-tree.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "161bfc18058216cc3312816fa95aa8cb540ace6c",
+        "stagedBlob": "25116531ce87eb50daaa9af9fde42b54645f8c79"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "de6297ab1ed6964f694724dd0224a70bb185fc85",
+        "stagedBlob": "feaca0ed25f46e7325b10901c0a87a0d975cd9a1"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7f80b7dcdb470d6c07db8abfe61c91f45db93d5a",
+        "stagedBlob": "28146b17b94fd8bbbb2e85db27ada840a7cbfcd5"
+      },
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 17,
+        "deleted": 5,
+        "baseBlob": "79140e7993934c3b0a3771bbc9dee4aa47b7b154",
+        "stagedBlob": "7346ecc8dc8d0b317d10e9ca693c5fdbae20bed9"
+      },
+      {
+        "path": "src/server/ConversationGraphDefaultSurface.ts",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "f79861571aaa42c9acaeb27ae38857d9512663d8",
+        "stagedBlob": "892c7ecee02583ccd934014864e37575b99a7e03"
+      },
+      {
+        "path": "src/server/ConversationGraphSurface.ts",
+        "added": 10,
+        "deleted": 7,
+        "baseBlob": "5c1882c0c8588bd43da08c3bf15121441f27117f",
+        "stagedBlob": "6282f90bff40978c609eaf8c08638c1a8078b2be"
+      },
+      {
+        "path": "src/server/chatMovePlaces.ts",
+        "added": 77,
+        "deleted": 15,
+        "baseBlob": "8b6f61b3f105d8fea69274a29f8b9b33dd12b097",
+        "stagedBlob": "9d5891acfc754a0646d31194c3dc737ad8d8b034"
+      },
+      {
+        "path": "src/server/conversationGraphRoutes.ts",
+        "added": 13,
+        "deleted": 10,
+        "baseBlob": "971cbf315e87c61c568c647d00e67383895ae403",
+        "stagedBlob": "65c6081b771ccb8dd8e18b27a3b60c1616c019ea"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 19,
+        "deleted": 1,
+        "baseBlob": "b44b854cad789f0358a927501d2f92de6e71eb77",
+        "stagedBlob": "bde3f2c4da8a63737d4883e38113d300cd76305c"
+      }
+    ]
+  }
+}

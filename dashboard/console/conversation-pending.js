@@ -21,7 +21,7 @@ export async function mountPending({body,syncLine,baseSync='',send,current,unloc
  const region=el('section',{class:'list-section conversation-pending','aria-label':'Changes waiting to sync',style:'min-width:0;overflow-wrap:anywhere'});
  const title=el('h2',{class:'eyebrow section-label',text:'Changes waiting to sync'}),rows=el('div',{class:'rows'}),status=el('p',{class:'need-sub',role:'status'});
  const more=el('button',{type:'button',class:'btn-quiet btn-inline',text:'Show more pending changes',hidden:true});
- let offset=0,busy=false;const seen=new Set(),seenRequests=new Set(),rowRecords=new Map(),byRequest=new Map(),known=new Map(catalog.map(node=>[encodeNodeRef(node.ref),[...(node.primaryPath||[]).map(part=>part.title),node.title].filter(Boolean).join(' / ')]));
+ let offset=0,busy=false,rests=false;const seen=new Set(),seenRequests=new Set(),rowRecords=new Map(),byRequest=new Map(),known=new Map(catalog.map(node=>[encodeNodeRef(node.ref),[...(node.primaryPath||[]).map(part=>part.title),node.title].filter(Boolean).join(' / ')]));
  const names=async ref=>{
   if(!ref)return 'Unassigned';const key=encodeNodeRef(ref);if(known.has(key))return known.get(key);
   const response=await send(`/conversation-graph/nodes/${encodeURIComponent(key)}`);
@@ -32,7 +32,7 @@ export async function mountPending({body,syncLine,baseSync='',send,current,unloc
  };
  const row=item=>{
   const words=el('p',{class:'need-sub',text:item.words});
-  const detail=el('p',{class:'need-sub',text:item.details==='quarantined'?'Private change details are unavailable.':item.raw.shownInProjects===true?'Your list of projects shows this move now.':'Pending change · the agreed view stays unchanged.'});
+  const detail=el('p',{class:'need-sub',text:item.details==='quarantined'?'Private change details are unavailable.':item.raw.shownInProjects===true?'Your list of projects shows this move now.':item.raw.rests===true?'Saved, but not shown yet.':'Pending change · the agreed view stays unchanged.'});
   const actions=el('div',{class:'conversation-corrections'});
   const card=el('article',{class:'conversation-pending-row',style:'min-width:0;max-width:100%'},
    el('strong',{text:item.state==='recorded-local'?'Recorded here':independentlySaved(item.raw)?'Saved independently':item.state==='refused-local'?'Change refused':'Change waiting'}),words,detail,actions);
@@ -49,7 +49,7 @@ export async function mountPending({body,syncLine,baseSync='',send,current,unloc
   const intent=item.localIntent?.change;
   if(intent){
    if(intent.kind==='set-effort-title')detail.textContent=`Pending name: ${intent.title}`;
-   if(intent.kind==='create-effort')detail.textContent='New group · recorded locally, not yet in the agreed tree.';
+   if(intent.kind==='create-effort')detail.textContent=item.raw.rests===true?'New group · saved, but not shown as a group yet.':'New group · recorded locally, not yet in the agreed tree.';
    if(intent.kind==='set-primary-placement'||intent.kind==='set-front-door'){
     const from=intent.subject||intent.effort,to=intent.kind==='set-primary-placement'?intent.parent:intent.conversation;
     const reveal=el('button',{type:'button',class:'btn-quiet btn-inline',text:'Show intended placement',onclick:async()=>{
@@ -71,8 +71,9 @@ export async function mountPending({body,syncLine,baseSync='',send,current,unloc
    if(previous&&previous!==item.operationKey){seen.delete(previous);rowRecords.delete(previous);}
    seen.add(item.operationKey);rowRecords.set(item.operationKey,next);if(item.requestId){seenRequests.add(item.requestId);byRequest.set(item.requestId,item.operationKey);}
   }
+  rests||=page.items.some(item=>item.raw.rests===true);if(rests){title.textContent='Saved changes';region.setAttribute('aria-label','Saved changes');}
   const recorded=[...rows.children].some(node=>node.textContent.startsWith('Recorded here'));
-  syncLine.textContent=[baseSync,seen.size?(recorded?'Changes recorded here are waiting for sync.':'Changes are waiting for sync.'):''].filter(Boolean).join(' ');
+  syncLine.textContent=[baseSync,seen.size&&!rests?(recorded?'Changes recorded here are waiting for sync.':'Changes are waiting for sync.'):''].filter(Boolean).join(' ');
   more.hidden=page.nextOffset===null;more.disabled=false;
   if(page.nextOffset!==null&&page.nextOffset<=offset){more.hidden=true;status.textContent='The pending list changed. Refresh to reconcile it.';}
   else offset=page.nextOffset??offset;

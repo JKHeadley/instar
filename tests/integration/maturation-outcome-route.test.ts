@@ -19,7 +19,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const roots: string[] = []; const services: BlockerLifecycleService[] = [];
 afterEach(() => { services.splice(0).forEach(s => s.close()); roots.splice(0).forEach(r => SafeFsExecutor.safeRmSync(r, { recursive: true, force: true, operation: 'maturation-outcome-route.test' })); });
-const now = Date.parse('2026-11-05T12:00:00Z'); const at = now - 86_400_000;
+// Noon of yesterday: one case reads with the real clock, and readings are kept 90 days.
+const now = Math.floor(Date.now() / 86_400_000) * 86_400_000 - 43_200_000; const at = now - 86_400_000;
 const metric = { id: 'quality', source: 'feature-summary' as const, sourceRef: 'context-recovery.successful-recoveries', direction: 'at-least' as const, threshold: 5, minSamples: 20 };
 const outcome = { statement: 'More successful recoveries with checked outcomes', owner: 'recovery-owner', method: 'Recorded recovery outcomes', version: 'v1', outcomeMetricIds: ['quality'], qualityMetricIds: ['quality'], baseline: { origin: 'local', points: [{ id: 'quality', observedAtMs: at, descriptorVersion: 1, value: 4, samples: 40 }] } };
 const contract = { cadenceHours: 6, evidenceMaxAgeHours: 12, metrics: [metric], outcome };

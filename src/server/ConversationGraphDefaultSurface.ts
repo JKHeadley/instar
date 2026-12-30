@@ -10,7 +10,8 @@ import {ConversationGraphOwnerGrantStore} from './ConversationGraphOwnerGrant.js
 import {createConversationGraphOwnerAdmission} from './ConversationGraphOwnerAdmission.js';
 import type {GraphViewer} from '../core/conversationGraphRead.js';
 import type {ConversationGraphDefault} from './ConversationGraphDefault.js';
-import {createConversationGraphSurface,createConversationGraphOffRouter,CONVERSATION_GRAPH_PATH} from './ConversationGraphSurface.js';
+import {createConversationGraphSurface,createConversationGraphOffRouter,surfaceTreeProjects,CONVERSATION_GRAPH_PATH} from './ConversationGraphSurface.js';
+import {readTreeProjects} from './conversationGraphRoutes.js';
 import {decodeRouteRef} from '../core/conversationGraph.js';
 import {earlierMovePending,takeBackPlaced} from './ConversationGraphOwnerChanges.js';
 import {createConversationGraphViewerResolver} from './conversationGraphViewer.js';
@@ -59,12 +60,19 @@ export function createConversationGraphDefaultSurface(options:Omit<Parameters<ty
   const machine=(machineId:string)=>{const row=options.manager.identity?.loadRegistry().machines[machineId];return{machineId,name:verifiedEntityName(machineId,row?.nickname??row?.name)||'Agent machine'};};
   const waiting=()=>Object.entries(options.manager.identity?.loadRegistry().machines??{}).filter(([id,row])=>row.status==='active'&&!row.revokedAt&&id!==options.manager.identity?.loadIdentity().machineId&&!options.manager.unjoinedMachines().includes(id)).map(([id])=>machine(id));
   const blockedBy=()=>{const holder=options.manager.writerOutsideGraph();return holder?{blockedBy:{reason:'writer-not-joined',machine:machine(holder)}}:{};};
-  const places=options.chatPlaces,stands=places?.standing();
-  const reply=(view:GraphQueuedIntentView)=>({wireVersion:2,requestId:view.requestId,operationKey:view.operationKey,state:view.state,recordedAt:view.recordedAt,custody:{kind:'recorded-here',machine:machine(view.recordedMachineId)},cancelEligible:view.cancelEligible,sync:{state:'unavailable'},waitingMachines:waiting(),details:view.details,...(view.change&&view.mayServeDetails()&&view.visibleTo(ref=>owner.mayView(ref))?{localIntent:{v:1,change:view.change,...(view.createdEffort?{createdEffort:view.createdEffort}:{})}}:{}),...(view.refusalCode?{reason:view.refusalCode}:{}),...(view.state==='recorded-local'?{...blockedBy(),...(stands?.(view.change)?{shownInProjects:true}:{})}:{})});
+  const places=options.chatPlaces,stands=places?.standing(),rests=options.manager.resting;
+  const reply=(view:GraphQueuedIntentView)=>({wireVersion:2,requestId:view.requestId,operationKey:view.operationKey,state:view.state,recordedAt:view.recordedAt,custody:{kind:'recorded-here',machine:machine(view.recordedMachineId)},cancelEligible:view.cancelEligible,sync:{state:'unavailable'},waitingMachines:rests?[]:waiting(),...(rests?{rests:true}:{}),details:view.details,...(view.change&&view.mayServeDetails()&&view.visibleTo(ref=>owner.mayView(ref))?{localIntent:{v:1,change:view.change,...(view.createdEffort?{createdEffort:view.createdEffort}:{})}}:{}),...(view.refusalCode?{reason:view.refusalCode}:{}),...(view.state==='recorded-local'?{...(rests?{}:blockedBy()),...(stands?.(view.change)?{shownInProjects:true}:{})}:{})});
   let status=200,body:unknown;
   const chat=/^\/nodes\/([^/]+)(\/destinations)?$/.exec(path);
-  if(req.method==='GET'&&chat){
-   const text=(value:unknown,max:number)=>value===undefined?null:typeof value==='string'&&value.length<=max?value:undefined;
+  const text=(value:unknown,max:number)=>value===undefined?null:typeof value==='string'&&value.length<=max?value:undefined;
+  if(req.method==='GET'&&(path==='/roots'||path==='/tree')){
+   const view=req.query.view??'overview',q=text(req.query.q,200),cursor=text(req.query.cursor,2048);
+   if(path==='/roots'&&view!=='all'&&view!=='overview')return res.status(400).json({code:'invalid-view'}),true;
+   if(q===undefined)return res.status(400).json({code:'invalid-query'}),true;
+   if(cursor===undefined)return res.status(409).json({code:'cursor-stale',reason:'cursor-invalid'}),true;
+   const answer=path==='/tree'?places?.tree(owner,{cursor,projects:readTreeProjects(surfaceTreeProjects(options))}):places?.roots(owner,{view:view==='all'?'all':'overview',q,cursor});if(!answer)return false;
+   body=answer.body;status=answer.status;
+  }else if(req.method==='GET'&&chat){
    const param=decodeURIComponent(chat[1]),ref=decodeRouteRef(param)??places?.refOf(param),q=text(req.query.q,200),cursor=text(req.query.cursor,2048);
    if(!places||!ref)return false;
    if(q===undefined||cursor===undefined)return res.status(400).json({code:'invalid-query'}),true;
