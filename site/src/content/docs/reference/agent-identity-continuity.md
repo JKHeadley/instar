@@ -61,16 +61,15 @@ encryption key, agent name, expiry — and the joiner checks every field against
 **What authenticates the responder is the pairing code, not a signature.** An attacker who
 controls the response supplies its own signing key alongside it, so the signature verifies
 perfectly against the key it shipped with. The code was minted by the intended machine and
-carried out-of-band by the operator; that is what identifies it. The joiner additionally pins the
-agent fingerprint from the pairing artefact and refuses any identity that does not hash to it, so
-a listener that merely collects a code cannot hand back a fabricated identity.
+carried out-of-band by the operator; that is what identifies it. The code can pin an expected agent
+fingerprint, but `instar join` does not supply one today, so a listener that collects the code is
+not excluded.
 
-Retry is bound to the first joiner that redeems a session: the same machine may re-request until
-expiry, any other machine is refused.
+The code is single-use: it is burned on the first successful join.
 
 ### `AgentIdentityDivergenceDetector` — noticing a split at all
 
-**Written, not connected yet:** no boot runs this comparison today.
+**Superseded:** this class is not connected; `AgentIdentityCoherence` runs the live comparison every 5 minutes.
 
 A boot-time comparison of what each machine publishes, wired delayed and unref'd so it can never
 block or fail a boot.

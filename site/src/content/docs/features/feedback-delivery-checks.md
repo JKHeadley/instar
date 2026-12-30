@@ -21,7 +21,7 @@ For live counts and ages, use `GET /feedback-factory/drain/status` and
 `GET /feedback-factory/triage/summary`. For a fix attempt, use
 `GET /feedback-factory/execute/status` and inspect the linked pull request's exact head.
 The guarded merge path checks the full set of GitHub results before it merges; a queued
-or missing result keeps the pull request open. The [processing overview](./feedback-factory-processing/)
+or missing result keeps the pull request open. The [processing overview](/features/feedback-factory-processing/)
 describes the stages and their controls in more detail.
 
 ## Read the pipeline from arrival to delivery

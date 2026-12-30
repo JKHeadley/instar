@@ -22,17 +22,20 @@ This means the agent never starts cold -- it always has the context of what was 
 
 ## Full-Text Search
 
-Search across all agent knowledge:
+Search the agent's memory files:
 
 ```bash
 # CLI
 instar memory search "deployment strategy"
 
-# API
-curl "localhost:4040/memory/search?q=deployment+strategy"
+# API (like every API call on this page, send "Authorization: Bearer $AUTH")
+curl -H "Authorization: Bearer $AUTH" "localhost:4040/memory/search?q=deployment+strategy"
+
+# Conversation history
+curl -H "Authorization: Bearer $AUTH" "localhost:4040/topic/search?q=deployment+strategy"
 ```
 
-Search covers AGENT.md, USER.md, MEMORY.md, relationships, and conversation history.
+Memory search covers AGENT.md, USER.md, MEMORY.md and relationships. Conversation history has its own search.
 
 ## Semantic search (vector embeddings)
 
@@ -42,41 +45,42 @@ In addition to FTS5 keyword search, instar supports semantic search via vector e
 # Semantic search via CLI
 instar semantic search "rollout strategy"
 
-# Specific semantic API operations
-curl "localhost:4040/semantic/recall?q=...&limit=10"
-curl -X POST localhost:4040/semantic/remember -d '{"text": "..."}'
-curl -X POST localhost:4040/semantic/connect -d '{"from": "id1", "to": "id2"}'
+# These API calls require semantic memory to be enabled.
+curl -H "Authorization: Bearer $AUTH" "localhost:4040/semantic/search/hybrid?q=...&limit=10"
+curl -H "Authorization: Bearer $AUTH" localhost:4040/semantic/recall/ENTITY_ID
+curl -H "Authorization: Bearer $AUTH" -X POST localhost:4040/semantic/remember -H 'Content-Type: application/json' \
+  -d '{"type": "fact", "name": "...", "content": "...", "confidence": 0.9, "source": "session"}'
+curl -H "Authorization: Bearer $AUTH" -X POST localhost:4040/semantic/connect -H 'Content-Type: application/json' \
+  -d '{"fromId": "id1", "toId": "id2", "relation": "related_to"}'
 ```
 
-The embedding provider is pluggable. Built-in providers cover OpenAI, Anthropic, and local model backends. Configure via the `embedding` block in `.instar/config.json`.
+Embeddings are computed locally with the `all-MiniLM-L6-v2` model (downloaded on first use); no embedding API or key is needed.
 
 ### FTS5-only graceful fallback
 
 If the `sqlite-vec` extension isn't available on your host (it ships as a native binary that not every platform has prebuilds for), semantic search falls back to FTS5 transparently. You won't see vector-style results, but you also won't see an error — keyword search keeps working. Verify which mode is active:
 
 ```bash
-curl localhost:4040/memory/status
+curl -H "Authorization: Bearer $AUTH" localhost:4040/memory/stats
 ```
 
 ## Working memory assembly
 
 Components: `WorkingMemoryAssembler`, `MemoryIndex`, `Chunker`, `EvidenceRenderer`.
 
-The agent's session context isn't loaded wholesale from disk. The working memory assembler picks what's relevant for the current turn — recent messages, salient memories, evidence rows from the decision journal, identity files — and assembles them into the prompt context. The chunker handles long source documents by splitting them into searchable units while preserving boundaries. The evidence renderer formats memory entries with provenance citations so the agent can ground claims in specific past observations rather than fuzzy recall.
-
-This is the subsystem responsible for "the agent remembers exactly what you discussed three weeks ago when it's relevant." It runs invisibly on every session start and after every compaction.
+The working memory assembler builds a token-budgeted block of relevant memory: entities from semantic memory, related people, recent episode digests and the current working set. It is served by `GET /session/context/:topicId` and `GET /topic/context/:topicId?assembled=true`. The chunker splits long source documents into searchable units for the memory index, and the evidence renderer controls how the evidence attached to a memory entry is shown.
 
 ## Topic Context
 
 ```bash
 # Get summary + recent messages for a topic
-curl localhost:4040/topic/context/TOPIC_ID
+curl -H "Authorization: Bearer $AUTH" localhost:4040/topic/context/TOPIC_ID
 
-# List all topic summaries
-curl localhost:4040/topic/summary
+# List topics
+curl -H "Authorization: Bearer $AUTH" localhost:4040/topic/list
 
-# Trigger summary regeneration
-curl -X POST localhost:4040/topic/summarize
+# Get what is needed to refresh a topic's summary
+curl -H "Authorization: Bearer $AUTH" -X POST localhost:4040/topic/summarize -H 'Content-Type: application/json' -d '{"topicId": 123}'
 ```
 
 ### Context layers (development agents)
@@ -112,8 +116,8 @@ curl -H "Authorization: Bearer $AUTH" localhost:4040/context-budget/layers
 # The chapter summaries ("chunks") of a conversation's older, compressed detail,
 # newest first and paginated, then one chunk in full by its number.
 # Both return 503 while the layers are off.
-curl -H "Authorization: Bearer $AUTH" "localhost:4040/topic/141133/chunks?limit=10"
-curl -H "Authorization: Bearer $AUTH" localhost:4040/topic/141133/chunks/3
+curl -H "Authorization: Bearer $AUTH" "localhost:4040/topic/TOPIC_ID/chunks?limit=10"
+curl -H "Authorization: Bearer $AUTH" localhost:4040/topic/TOPIC_ID/chunks/3
 ```
 
 | Route | What it returns |

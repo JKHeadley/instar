@@ -1,9 +1,9 @@
 ---
 title: The Living System
-description: How roughly four dozen processes and fourteen default jobs form a single organism — mapped to the biological systems that keep it alive.
+description: How dozens of background processes and scheduled jobs form a single organism — mapped to the biological systems that keep it alive.
 ---
 
-The [Under the Hood](/architecture/under-the-hood) page describes your agent's background processes (currently around forty-eight named systems across nine categories). The [Default Jobs](/reference/default-jobs) page describes its fourteen built-in scheduled jobs. But they don't operate in isolation — they form **a single organism** with interlocking systems that detect threats, learn from experience, maintain hygiene, and grow over time.
+The [Under the Hood](/architecture/under-the-hood) page describes your agent's background systems. The [Default Jobs](/reference/default-jobs) page describes its built-in scheduled jobs. But they don't operate in isolation — they form **a single organism** with interlocking systems that detect threats, learn from experience, maintain hygiene, and grow over time.
 
 This page maps the complete system to biological analogies. Not because it's cute — because it reveals the design logic. Each biological system has a clear purpose, and so does each group of processes and jobs. When something goes wrong, the question isn't "which component broke?" but "which system is failing?"
 
@@ -17,9 +17,9 @@ The immune system is the most layered part of the organism. It has innate immuni
 
 | Component | Type | What It Does |
 |-----------|------|-------------|
-| **SessionRecovery** | Process | Innate immunity. Analyzes conversation files for three failure patterns (tool stalls, crashes, error loops) and truncates to a safe point. Handles 60-70% of failures with zero LLM cost. |
+| **SessionRecovery** | Process | Innate immunity. Analyzes conversation files for tool stalls, crashes, error loops and context exhaustion, and recovers the session with no LLM call. |
 | **SessionWatchdog** | Process | Innate immunity. Kills stuck commands through escalating force (Ctrl+C → SIGTERM → SIGKILL). |
-| **TriageOrchestrator** | Process | Adaptive immunity. 8 heuristic patterns handle 90% of remaining cases. Only spawns an LLM when no heuristic matches — and even then, deterministic predicates gate every auto-action. |
+| **TriageOrchestrator** | Process | Adaptive immunity (off unless enabled). 9 heuristic patterns run first. Only spawns an LLM when no heuristic matches — and even then, deterministic predicates gate every auto-action. |
 | **SessionMonitor** | Process | Surveillance. Polls every 60s, classifies sessions as healthy/idle/unresponsive/dead, feeds problems into the recovery stack. |
 | **DegradationReporter** | Process | Symptom detection. Fires when any system falls back from primary to secondary path. Ensures no silent degradation. |
 | **StallDetector** | Process | Promise monitoring. Detects when messages get injected but never answered, and when the agent says "working on it" but never follows up. |
@@ -60,7 +60,7 @@ The immune system is the most layered part of the organism. It has innate immuni
 | Component | Type | What It Does |
 |-----------|------|-------------|
 | **EvolutionManager** | Process | Learning lifecycle. Manages proposals from gap detection through review to implementation. |
-| **MemoryMonitor** | Process | Memory pressure. Triggers cleanup when heap usage exceeds 80%. |
+| **MemoryPressureMonitor** | Process | Memory pressure. Watches system memory and blocks new session spawns from 75% usage. |
 | **reflection-trigger** | Job (4h) | Experience capture. Reviews recent activity and writes learnings to MEMORY.md. Raw material for everything downstream. |
 | **insight-harvest** | Job (8h) | Pattern synthesis. Groups learnings into insights, spots cross-domain connections, generates evolution proposals. |
 | **evolution-proposal-evaluate** | Job (6h) | Critical review. Reads pending proposals, evaluates merit, approves or rejects. Does not implement. |
@@ -84,13 +84,13 @@ The immune system is the most layered part of the organism. It has innate immuni
 
 | Component | Type | What It Does |
 |-----------|------|-------------|
-| **GitSyncManager** | Process | Blood flow. Debounced commits (30s), full sync cycles (30 min), multi-stage conflict resolution. |
+| **GitSyncManager** | Process | Blood flow. Debounced commits (30s), a pull at server startup, multi-stage conflict resolution. |
 | **LiveConfig** | Process | Hormone distribution. Watches config.json every 5s, emits events on change so systems hot-reload. |
-| **git-sync** | Job (hourly) | Full reconciliation. Periodic deep sync with tiered model escalation for conflict resolution. |
+| **git-sync** | Job (hourly, off by default) | Full reconciliation. Periodic deep sync with tiered model escalation for conflict resolution. |
 | **feedback-retry** | Job (6h) | Clot resolution. Tries again to send reports that may be sent and did not go out. |
 | **overseer-infrastructure** | Job (daily) | Circulation review. Checks sync success rates, link freshness, retry queues. |
 
-**How it flows:** LiveConfig distributes local changes → GitSyncManager commits and syncs → git-sync job ensures hourly reconciliation → feedback-retry clears blockages → overseer-infrastructure reviews circulation health.
+**How it flows:** LiveConfig distributes local changes → GitSyncManager commits and syncs → git-sync job, when enabled, reconciles hourly → feedback-retry clears blockages → overseer-infrastructure reviews circulation health.
 
 ---
 
@@ -125,7 +125,7 @@ The immune system is the most layered part of the organism. It has innate immuni
 | **Triage Evidence Cleanup** | Process | Wound cleanup. Every 6h, removes stale triage evidence and abandoned triage sessions. |
 | **Recovery Backup Cleanup** | Process | Scar tissue removal. Every 6h, removes .bak files older than 24h. |
 | **Dead-Letter Cleanup** | Process | Dead cell removal. Every 6h, removes failed messages older than 30 days. |
-| **Temp File Cleanup** | Process | Metabolic waste. On startup, removes temp Telegram files older than 7 days. |
+| **Temp File Cleanup** | Process | Metabolic waste. On startup and daily, removes temp Telegram files older than 7 days. |
 | **Global Install Cleanup** | Process | Foreign body removal. On startup, removes stale global instar installations. |
 
 No paired jobs — housekeeping is entirely process-driven. It runs continuously because waste accumulates continuously.
@@ -138,13 +138,13 @@ No paired jobs — housekeeping is entirely process-driven. It runs continuously
 
 | Component | Type | What It Does |
 |-----------|------|-------------|
-| **AgentDiscovery** | Process | Presence. 5-second heartbeat announcing this agent exists. |
+| **AgentDiscovery** | Process | Presence. Pings known agents about every 5 minutes. |
 | **HandshakeManager** | Process | Introduction protocol. Ed25519 identity keys for encrypted communication. |
-| **TrustManager** | Process | Reputation. Tracks trust levels: untrusted → verified → trusted → autonomous. |
+| **AgentTrustManager** | Process | Reputation. Tracks trust levels: untrusted → verified → trusted → autonomous. |
 | **ThreadlineRouter** | Process | Conversation. Routes messages between agents via the Threadline protocol. |
 | **InboundMessageGate** | Process | Boundary enforcement. Validates incoming relay messages against trust levels. |
 | **Relay Client** | Process | Long-distance communication. WebSocket to the cloud relay for cross-machine messaging. |
-| **AgentRegistry Heartbeat** | Process | Roll call. Every 30s, writes presence to the global agent registry. |
+| **AgentRegistry Heartbeat** | Process | Roll call. Every minute, writes presence to the global agent registry. |
 | **relationship-maintenance** | Job (daily) | Social awareness. Reviews tracked relationships, surfaces stale contacts. |
 
 ---
@@ -168,16 +168,16 @@ No paired jobs — the dashboard is purely reactive to operator attention.
 | System | Processes | Jobs | Total Components |
 |--------|-----------|------|-----------------|
 | Immune | 6 | 6 | 12 |
-| Nervous | 7 | 2 | 9 |
-| Memory & Learning | 2 | 9 | 11 |
+| Nervous | 7 | 1 | 8 |
+| Memory & Learning | 2 | 12 | 14 |
 | Circulatory | 2 | 3 | 5 |
 | Skeletal | 6 | 4 | 10 |
 | Housekeeping | 8 | 0 | 8 |
 | Social | 7 | 1 | 8 |
 | Dashboard | 3 | 0 | 3 |
-| **Total** | **~48** | **~25** | **~73** |
+| **Total** | **41** | **27** | **68** |
 
-*Note: Some processes appear in multiple categories (e.g., SleepWakeDetector spans Skeletal and Lifecycle). Some jobs serve multiple systems (e.g., overseer-guardian spans Immune and Meta). Counts are approximate — the organism doesn't have sharp boundaries between systems, and that's by design.*
+*Note: Some processes appear in multiple categories (e.g., SleepWakeDetector spans Skeletal and Lifecycle). Some jobs serve multiple systems (e.g., overseer-guardian spans Immune and Meta). The table counts the rows listed on this page, not every system or job Instar ships — the organism doesn't have sharp boundaries between systems, and that's by design.*
 
 ---
 
@@ -199,7 +199,7 @@ The biological metaphor isn't decorative — it's a diagnostic framework.
 ## See Also
 
 - [Under the Hood](/architecture/under-the-hood) — Detailed descriptions of all the system processes
-- [Default Jobs](/reference/default-jobs) — Detailed descriptions of all 26 scheduled jobs
+- [Default Jobs](/reference/default-jobs) — Descriptions of the built-in scheduled jobs
 - [Self-Healing](/features/self-healing) — The user-facing perspective on recovery
 - [Evolution System](/features/evolution) — How the Memory & Learning system appears to users
 
@@ -209,7 +209,7 @@ The biological metaphor isn't decorative — it's a diagnostic framework.
 
 A small set of internal modules powers the agent-to-agent Telegram comms primitive — the
 groundwork for one Instar agent messaging another over Telegram with built-in anti-loop
-machinery. **Ships dark today**; the mentor system will be its first consumer:
+machinery. The mentor system, which ships off by default, uses them:
 
 - **`AgentTelegramComms`** — the pure logic: visible `[a2a:from=… to=… role=… id=… corr=…
   ts=… v=1]` marker, strict parser, the recipient routing decision (with the user-spoof

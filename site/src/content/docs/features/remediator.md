@@ -3,40 +3,38 @@ title: Self-Healing Remediator
 description: Tier-1 orchestrator that detects, diagnoses, and resolves known failure patterns automatically.
 ---
 
-The Self-Healing Remediator (v2) is the subsystem that closes detected failure patterns automatically. When the homeostasis monitor or a sentinel raises a degradation, the remediator picks it up, looks for a matching runbook, executes it with verification, and reports the outcome. It's how a long-running agent recovers from known failures without waking up the operator.
+The Self-Healing Remediator (v2) is the subsystem meant to close detected failure patterns automatically. When a subsystem reports a degradation, the remediator looks for a matching runbook, executes it with verification, and records the outcome. It is **off by default**: set `remediator.enabled: true` in the config to turn it on. While it is off, the existing alert path and built-in healers keep working.
 
 Spec: `docs/specs/SELF-HEALING-REMEDIATOR-V2-SPEC.md`.
 
 ## Components
 
 - **`Remediator`** — the Tier-1 orchestrator. Receives degradation signals, matches them against runbooks, executes the chosen runbook, verifies the result, and emits an outcome.
-- **`RemediatorBootstrap`** — handles the cold-start sequence so the remediator is up before any other subsystem starts emitting degradations it would want to handle.
-- **`RemediationContext`** — the per-incident envelope that flows through a remediation attempt. Holds the originating signal, the chosen runbook, intermediate state, and the verification results.
-- **`IntentJournal`** — a structured ledger of every remediation decision (degradation detected, runbook chosen, why, what happened). The journal is queryable and audit-tracked.
-- **`MachineLock`** — coordinates remediations across a multi-machine cluster. Only one machine attempts a given remediation at a time; others wait.
-- **`RemediationKeyVault`** — manages credentials remediations need (e.g. restarting a service that requires a secret).
-- **`TrustElevationSource`** — the source-of-truth for trust elevation events that some runbooks gate on.
+- **`RemediatorBootstrap`** — when the remediator is enabled, builds its parts at server start, registers the runbooks, and connects it to the degradation reporter. If no secret backend is available it stays disabled.
+- **`RemediationContext`** — a signed, time-limited permission token for one attempt (attempt id, runbook id, lock, deadline and abort signal). A surface can verify it before acting.
+- **`IntentJournal`** — an append-only log, written before a runbook runs, of what the attempt intends to do.
+- **`MachineLock`** — a per-machine lock so the same runbook does not run twice at once for the same failure. It does not coordinate between machines.
+- **`RemediationKeyVault`** — derives the keys that sign the remediator's own tokens, locks and audit appends.
+- **`TrustElevationSource`** — decides which runbook lifecycle changes (for example registered to live, or quarantined back to live) are allowed.
 
 ## Runbooks
 
-Each runbook lives under `src/remediation/runbooks/`. A runbook is a structured procedure: detect preconditions, take action, verify outcome, escalate if verification fails. Runbooks declare their own scope (which degradation class they handle), their model tier (most are tier1 Haiku), and any required credentials.
+Each runbook lives under `src/remediation/runbooks/`. A runbook is a structured procedure: check preconditions, take action, verify the outcome, and record a failure if verification fails. Runbooks declare which error codes and sources they handle, their blast radius, reversibility and expected run time.
 
-Runbooks marked `__proposalDerivedFrom = '<proposalId>'` track back to an evolution proposal that argued for adding them. The pre-commit gate (per spec §A11/§A22/§A32) verifies the proposal exists, was approved, and the runbook hasn't drifted from what the proposal specified.
+Runbooks marked `__proposalDerivedFrom = '<proposalId>'` track back to an evolution proposal that argued for adding them. The pre-commit gate (per spec §A11/§A22/§A32) verifies that the proposal file exists and that the producing agent id matches it, and checks the signature when the public key is available.
 
 ## Trust elevation
 
-A remediation that needs to take an action above the running autonomy profile's threshold can declare itself a candidate for trust elevation. The `TrustElevationSource` records the elevation request; the autonomy framework decides whether to grant it; the remediator either proceeds with the elevated authority or escalates to the user.
-
-This is what lets the remediator handle increasingly impactful failure classes safely as it accumulates a track record on the cheaper ones.
+Moving a runbook up its lifecycle needs more trust than moving it down. Quarantining a live runbook is always allowed. Making a registered runbook live needs the `collaborative` autonomy profile and a dry-run history; bringing one back from quarantine needs that profile plus a countersigned approval (two channels for essential runbooks). Registering, deprecating and removing runbooks happen only through source changes.
 
 ## Audit channel
 
-`src/remediation/audit/` holds the structured audit log for every remediation attempt. Entries are append-only, signed, and include enough detail to reconstruct a post-mortem without needing to query other state. Operators can stream the audit log via the dashboard or pull it as JSON via the remediation API.
+The audit writer (`src/remediation/audit/`) appends remediation attempts to `remediation/audit-projection-<machineId>.jsonl` under the state directory, after checking each append's audit token; rejected appends go to `audit-rejected.jsonl`. There is no dashboard view or API for this log. The `/remediation/proposals` routes list, show and dismiss runbook proposals.
 
 ## How it differs from sentinels
 
-Sentinels detect; the remediator resolves. A sentinel like `CompactionSentinel` or `SessionWatchdog` raises a signal when it sees something wrong. The remediator's job is to do something about it. The two-layer split keeps detection lightweight and remediation focused — and lets a new sentinel be wired in without the remediator needing to know about it (it just consumes the degradation stream).
+Sentinels and subsystems detect; the remediator resolves. They report a degradation, and the remediator's job is to do something about it. The two-layer split keeps detection lightweight and remediation focused — and lets a new sentinel be wired in without the remediator needing to know about it (it just consumes the degradation stream).
 
 ## Status of v2
 
-The v2 spec is implemented as a skeleton plus the runbook scaffolding. Runbooks land incrementally as the failure classes that warrant them get identified and characterized. The pre-commit gate ensures every runbook ships with its proposal trace and verification evidence.
+The v2 spec is partly implemented. Runbook files exist for native module mismatch, message delivery failure, supervisor preflight and database corruption; only the first two are registered at startup. The proposal check in the pre-commit gate applies only to runbooks derived from a proposal.

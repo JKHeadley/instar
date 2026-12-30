@@ -45,14 +45,14 @@ The version-skew path is silent under normal operation. You'll only see the user
 The lifeline holds a file lock to prevent multiple instances racing. On startup, the lock acquisition code distinguishes three states:
 
 - **Lock held by live process** — refuse to start, exit cleanly
-- **Lock held by stopped/zombie process** — clean up the dead PID and acquire
-- **Lock held by wedged sleeping process** (over 5 minutes in S state after SIGTERM) — escalate to SIGKILL via the `LifelineHealthWatchdog` and acquire after the process exits
+- **Lock held by a dead PID** -- remove the lock and acquire
+- **Lock held by a stopped/zombie or silent process** (lock over 5 minutes old, and either stopped/zombie or its heartbeat has stopped) -- terminate it (SIGKILL if stopped/zombie; SIGTERM, then SIGKILL, if silent) and acquire
 
 This auto-recovery means a crashed lifeline doesn't require manual cleanup to restart.
 
 ## Rate limiting and restart storm detection
 
-The lifeline tracks restarts in per-minute and per-day buckets. If restarts exceed the per-minute cap, it backs off; if they exceed the daily cap (default 3 per 24 h, excluding version-skew episodes), it stops attempting and waits for human intervention. The `isRestartStorm()` check flags coordinated multi-failure patterns so the lifeline doesn't thrash through a recoverable upstream issue.
+Watchdog self-restarts have a 10-minute cooldown and a cap of 6 per 24 h. Version-skew and planned-upgrade restarts skip the cooldown but share a cap of 3 per 24 h. When a cap is reached, that kind of restart is suppressed. `isRestartStorm()` flags 6 or more restarts within an hour and reports it; it does not itself stop restarts.
 
 ## Per-channel lifelines
 

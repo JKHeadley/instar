@@ -15,18 +15,18 @@ R1/R2 forbid routing any bounded/gating verdict through that door.
 
 When a bounded or gating LLM call's primary provider fails, the router swaps down a fallback
 chain. If that swap lands on `claude-code` requesting the `capable` tier (which resolves to
-Opus), the router now **clamps the tier down to `balanced`** (Sonnet 4.6 CLI — 99.5%, 28/28
-adversarial). This only ever *narrows* a dangerous fallback in the safe direction — it never
+Opus), the router now **clamps the tier down to `balanced`** (the Sonnet tier on the CLI; the
+benchmark measured Sonnet 4.6 there at 99.5%, 28/28 adversarial). This only ever *narrows* a dangerous fallback in the safe direction — it never
 blocks a call, and it never touches the open-ended-writing quality lane where Opus-via-CLI is
 the legitimate primary route. A build-time lint keeps the clamp intact and refuses any config
 that routes a gating call to Opus-via-Claude-CLI.
 
 ## Keeping the routing registry honest
 
-Two CI lints enforce the benchmark discipline structurally:
+CI lints enforce the benchmark discipline structurally:
 
-- **Routing-registry freshness** — every benched component must have a row in the human
-  intentional-defaults doc (`docs/LLM-ROUTING-REGISTRY.md`). A new LLM component whose routing
+- **Routing-registry freshness** — every component in the component category map must be named in
+  the human intentional-defaults doc (`docs/LLM-ROUTING-REGISTRY.md`). A new LLM component whose routing
   default was never intentionally decided fails the build.
 - **Bench-cited nature** — each benched component carries its bench-established task-nature
   (bounded verdict / critical judgment / background digest) and production chain, so *routing*

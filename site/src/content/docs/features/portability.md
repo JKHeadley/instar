@@ -20,7 +20,7 @@ The `--framework` flag steers the install wizard. With `codex-cli`, the wizard:
 - Skips the Claude Code CLI prerequisite check
 - Skips installing any `.claude/` files (a Codex-only install produces zero files in `.claude/`)
 - Configures the Codex-specific transcript path and session conventions
-- Registers the Threadline MCP server in Codex's `config.toml` instead of `.mcp.json`
+- Leaves Codex's shared `config.toml` alone for Threadline: each Codex session Instar launches gets the MCP server per launch (`instar codex connect` adds it for a hand-started Codex)
 
 Equivalent flag exists on `instar init` for adding instar to an existing project:
 
@@ -34,7 +34,7 @@ instar init --framework codex-cli
 |-----------|-------------|-----------|
 | Agent identity (AGENT.md, USER.md, MEMORY.md, soul.md) | ✓ | ✓ |
 | Telegram, WhatsApp, iMessage, Slack channels | ✓ | ✓ |
-| Job scheduler with all fourteen default jobs | ✓ | ✓ |
+| Job scheduler with the same default jobs | ✓ | ✓ |
 | Coherence Gate, Policy Enforcement Layer, specialist reviewers | ✓ | ✓ |
 | Lifeline, sentinels, watchdogs | ✓ | ✓ |
 | Threadline relay + MCP tools | ✓ | ✓ (via Codex MCP config) |
@@ -45,7 +45,7 @@ The two framework layouts coexist on the same machine. An agent that originally 
 
 ## Generic tier routing
 
-Model names like "Sonnet" and "Opus" don't translate cleanly across providers. Instar uses a generic-tier vocabulary internally — `fast`, `balanced`, `deep` — that gets resolved to provider-specific model IDs at dispatch time. This means a job that says "use the balanced model" runs Sonnet on the Claude Code path and an equivalent OpenAI tier on the Codex path, without the job definition needing to know which.
+Model names like "Sonnet" and "Opus" don't translate cleanly across providers. Instar uses a generic-tier vocabulary internally — `fast`, `balanced`, `capable` — that gets resolved to provider-specific model IDs at dispatch time. This means a job that says "use the balanced model" runs Sonnet on the Claude Code path and an equivalent OpenAI tier on the Codex path, without the job definition needing to know which.
 
 ## Framework-aware paths and stores
 
@@ -61,7 +61,7 @@ Agents that want to run both frameworks side-by-side declare so in config:
 
 ```json
 {
-  "enabledFrameworks": ["claude-cli", "codex-cli"]
+  "enabledFrameworks": ["claude-code", "codex-cli"]
 }
 ```
 
@@ -71,7 +71,7 @@ Dispatch decisions consult this list. If only one is enabled, the dispatcher ski
 
 | If you want… | Pick |
 |------|------|
-| Maximum capability for long-form reasoning | claude-cli (Sonnet 4.7 / Opus 4.7 tier) |
+| Maximum capability for long-form reasoning | claude-code (Sonnet / Opus tier) |
 | OpenAI subscription as the primary cost surface | codex-cli |
 | Both — different sessions for different cost / capability tradeoffs | both, with cost-aware routing |
 
@@ -79,9 +79,8 @@ The cross-framework support is also the foundation for future provider adapters 
 
 ## Migration
 
-If you have an agent installed pre-v1.0.13, run any of:
+If you have an agent installed pre-v1.0.13, run:
 
-- `instar upgrade-ack` (after the auto-update runs) — applies PostUpdateMigrator changes including the portability shim
-- `instar migrate` — runs the migration explicitly
+- `instar migrate --now` — runs the migration immediately (plain `instar migrate` defers it to the next server start)
 
-Either path is idempotent. Re-running causes no harm.
+The migration is idempotent. Re-running causes no harm.

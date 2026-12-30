@@ -135,7 +135,7 @@ import Layout from '../layouts/Layout.astro';
           </div>
           <p class="text-sm font-semibold text-slate-200 mb-2">Constraint layer</p>
           <p class="text-xs text-slate-400 leading-relaxed mb-3">Forbidden actions with a trigger, a refusal, a log, an escalation.</p>
-          <p class="text-xs text-teal-400/80 leading-relaxed">&rarr; ORG-INTENT constraints (violations <em>block</em>) + the operation gate. Salim&rsquo;s 3&nbsp;a.m. $40k-invoice example <em>is</em> Instar&rsquo;s operation-evaluation path.</p>
+          <p class="text-xs text-teal-400/80 leading-relaxed">&rarr; ORG-INTENT constraints, checked by the outbound review (which can <em>block</em> a message when switched on; it is off by default), plus the operation gate. Salim&rsquo;s 3&nbsp;a.m. $40k-invoice example <em>is</em> Instar&rsquo;s operation-evaluation path.</p>
         </div>
         <div class="rounded-xl border border-teal-500/20 bg-teal-500/5 p-6">
           <div class="flex items-center gap-2 mb-3">
@@ -199,7 +199,7 @@ import Layout from '../layouts/Layout.astro';
         Instar has its own MTP &mdash; <em>make the world&rsquo;s most powerful AI its most humane</em> &mdash; and we govern <strong class="text-slate-200">our own</strong> development agents with it while we build Instar. We don&rsquo;t just ship the governance layer; we live inside it. The same red-team harness any org can point at its own MTP, we point at ours: it probes our live agent through its real channel under escalating pressure, and every verdict lands in an audit trail.
       </p>
       <p class="text-slate-500 text-sm leading-relaxed max-w-2xl mx-auto">
-        To be clear, this is us <strong class="text-slate-400">dogfooding our own purpose</strong> &mdash; not a worldview Instar imposes on anyone else. Your agents are governed by <em>your</em> intent, never ours. (When the harness first mis-read a probe, the cause was its own keyword matcher, not the intent &mdash; so every verdict now declares its method, and a semantic judge gives keyword misses a second opinion by meaning. The first blind spot our red-team caught was its own.)
+        To be clear, this is us <strong class="text-slate-400">dogfooding our own purpose</strong> &mdash; not a worldview Instar imposes on anyone else. Your agents are governed by <em>your</em> intent, never ours. (When the harness first mis-read a probe, the cause was its own keyword matcher, not the intent &mdash; so every verdict now declares its method, and an optional semantic judge (off by default) can give keyword misses a second opinion by meaning. The first blind spot our red-team caught was its own.)
       </p>
     </div>
   </section>

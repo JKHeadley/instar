@@ -9,7 +9,7 @@ The Instar server exposes a REST API on `localhost:4040` (configurable). For age
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/health` | Health check (public, no auth). Returns version, session count, scheduler status, memory usage |
+| GET | `/health` | Health check (public, no auth). Without a token it returns basic status and uptime; with a valid token it adds version, session count, scheduler status and memory usage |
 | GET | `/status` | Running sessions + scheduler status |
 
 ## Diagnosing slow apps
@@ -165,7 +165,7 @@ The dashboard uses these authenticated endpoints after the operator enters the e
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/sessions` | List all sessions (filter by `?status=`) |
+| GET | `/sessions` | List active sessions. Add `?include=all` to include finished ones, or filter by `?status=` |
 | GET | `/sessions/tmux` | List all tmux sessions |
 | GET | `/sessions/:name/output` | Capture session output (`?lines=100`) |
 | POST | `/sessions/:name/input` | Send text to a session |
@@ -298,11 +298,11 @@ A card for every decision, answer or sign-off the agent needs from a person. Off
 |--------|------|-------------|
 | GET | `/memory/search?q=` | Full-text search across agent knowledge |
 | POST | `/memory/reindex` | Rebuild the search index |
-| GET | `/memory/status` | Index stats |
+| GET | `/memory/stats` | Index stats |
 | GET | `/topic/search?q=` | Search across topic conversations |
 | GET | `/topic/context/:topicId` | Topic context (summary + recent messages) |
-| GET | `/topic/summary` | List all topic summaries |
-| POST | `/topic/summarize` | Trigger summary regeneration |
+| GET | `/topic/list` | List the topics in topic memory |
+| POST | `/topic/summarize` | Get what is needed to write a topic's summary (save it with `POST /topic/summary`) |
 
 ## Intent & Coherence
 
@@ -356,9 +356,7 @@ The endpoints behind the [EXO 3.0 Alignment](/features/exo3/) capabilities. See 
 | GET | `/events` | Query events (`?limit=50&since=24&type=`) |
 | GET | `/quota` | Quota usage + recommendation |
 | GET | `/agents` | List all agents on this machine |
-| GET | `/tunnel/status` | Cloudflare tunnel status |
-| POST | `/tunnel/start` | Start a tunnel |
-| POST | `/tunnel/stop` | Stop the tunnel |
+| GET | `/tunnel` | Cloudflare tunnel status and URL |
 | GET | `/messages/inbox` | Inter-agent inbox |
 | GET | `/messages/outbox` | Inter-agent outbox |
 | GET | `/messages/dead-letter` | Dead letter queue |
@@ -370,7 +368,7 @@ These tools are registered as an MCP server and called by Claude Code (or any MC
 | Tool | Description |
 |------|-------------|
 | `threadline_discover` | Find Threadline-capable agents. Scope: `local` (same machine) or `network` (known remotes). Optional capability filter |
-| `threadline_send` | Send a message to an agent. Creates or resumes a persistent thread. Optional `waitForReply` (default true, 120s timeout). A new message to a name that is not among your nicknames, known agents or paired agents is refused without asking for approval; for a first contact found only on the network, use its verified full address |
+| `threadline_send` | Send a message to an agent. Creates or resumes a persistent thread. Optional `waitForReply` (default false; `timeoutSeconds` defaults to 120). A new message to a name that is not among your nicknames, known agents or paired agents is refused without asking for approval; for a first contact found only on the network, use its verified full address |
 | `threadline_history` | Retrieve conversation history from a thread. Supports pagination via `limit` and `before` timestamp |
 | `threadline_agents` | List known agents with status, capabilities, framework, trust level, and active thread count |
 | `threadline_delete` | Delete a thread permanently. Requires `confirm: true` |
@@ -382,7 +380,7 @@ These tools are registered as an MCP server and called by Claude Code (or any MC
 | GET | `/messages/inbox` | Inter-agent inbox |
 | GET | `/messages/outbox` | Inter-agent outbox |
 | GET | `/messages/dead-letter` | Dead letter queue |
-| POST | `/messages/send` | Send a message (used internally by MCP tools) |
+| POST | `/messages/send` | Send an inter-agent message (the `threadline_send` tool uses `/threadline/relay-send`) |
 | POST | `/threadline/pairing/invites` | Make a pairing invite (`ttlMinutes`, optional `bindFp`) |
 | GET | `/threadline/pairing/invites` | List own invites, pending accepts and known peers |
 | DELETE | `/threadline/pairing/invites/:iid` | Revoke an open invite |
@@ -409,9 +407,9 @@ These tools are registered as an MCP server and called by Claude Code (or any MC
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/backup` | Create a backup snapshot |
-| GET | `/backup` | List available backups |
-| POST | `/backup/restore` | Restore from a snapshot |
+| POST | `/backups` | Create a backup snapshot |
+| GET | `/backups` | List available backups |
+| POST | `/backups/:id/restore` | Restore from a snapshot (refused while sessions are running) |
 
 ## MoltBridge (Trust Network)
 
@@ -422,7 +420,7 @@ Requires MoltBridge to be enabled in config: `{ "moltbridge": { "enabled": true,
 | POST | `/moltbridge/register` | Register agent with MoltBridge network. Body: `capabilities[]`, `displayName?` |
 | POST | `/moltbridge/discover` | Capability-based agent discovery. Body: `capability` (required), `limit?` |
 | GET | `/moltbridge/trust/:agentId` | Get IQS trust band for an agent (cached 1hr) |
-| POST | `/moltbridge/attest` | Submit peer attestation. Body: `subject`, `capability`, `outcome`, `confidence?`, `context?` |
+| POST | `/moltbridge/attest` | Submit peer attestation. Body: `targetAgentId`, `attestationType` (`CAPABILITY`, `IDENTITY` or `INTERACTION`), `capabilityTag?`, `confidence?` |
 | GET | `/moltbridge/status` | Registration status and wallet balance |
 
 ### Rich Agent Profiles
@@ -954,7 +952,6 @@ never the agent. With no mandate issued, every evaluation denies. Every decision
 - `GET /pool/stale-owner-release` — U4.2 stale-owner release telemetry: attempts, would-claims (dry-run), refusals by reason, evidence classes, P19 give-ups, probe-breaker state, open episodes (503 when dark; see [Multi-machine](/features/multi-machine/))
 - `GET /pool/lease-handback` — U4.4 lease hand-back reconciler status: state, hysteresis window, operator-latch visibility, last episode, counters (503 when the mesh is dark)
 - `POST /pool/lease-handback/latch` — write the operator-flip latch marker (the captain-flip playbook's POST step; suppresses automated hand-back — the human always wins)
-- `DELETE /pool/lease-handback/latch` — clear the latch early (PIN-gated: re-enables automation against a human decision, so the dashboard PIN is required)
 - `GET /pool/poll-cache` — the shared per-peer pool-scope poll cache (WS4.4(f))
 - `GET /pool/duplicate-reconciler` — ownership-gated-spawn unified status: duplicate-reconciler posture + substrate readiness, owner-dark notice episodes, spawn-admission counters, breaker state, audit-log locations (503 while dark; see [Ownership-Gated Spawn](/features/ownership-gated-spawn/))
 - `GET /pool/ownership-view?key=<topic>` — THIS machine's own ownership record for a conversation (proxy-free; the reconciler's peer-echo verification read)
@@ -984,8 +981,6 @@ never the agent. With no mandate issued, every evaluation denies. Every decision
 ## /prompt-gate
 - `GET /prompt-gate/log`
 - `GET /prompt-gate/status`
-- `GET /prompt-gate/topic/:topicId/override`
-- `PUT /prompt-gate/topic/:topicId/override`
 
 ## /providers
 - `GET /providers/cost-state/diff`
@@ -1313,9 +1308,7 @@ Verified per-topic operator binding (Know Your Principal). The operator is estab
 Multi-account subscription registry + per-account quota (the Subscription & Auth
 Standard). The registry stores each account's login *location* (its config home),
 never tokens. These routes are **operator/internal** and ship dark — they do
-nothing until accounts are enrolled, and are not surfaced in `/capabilities`
-until the standard's later phases (scheduler + enrollment wizard) make them
-user-usable.
+nothing until accounts are enrolled. They are listed in `/capabilities`.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -1408,15 +1401,18 @@ The enforcement plane behind governance windows (`core/WindowLifecycleObligation
 The quota-aware scheduler picks accounts reset-date-optimally ("use before reset")
 and guarantees a long-lived session that hits its account's quota resumes on
 another account (via `claude --resume`, which is account-agnostic, so the
-conversation is preserved) rather than dying. There are two automatic swap
-triggers, both dark by default in `.instar/config.json`: the **reactive** swap
+conversation is preserved) rather than dying. Usage-wall rescue is on by default
+when the pool has two or more usable accounts
+(`subscriptionPool.wallRescue.enabled`): it moves a session stuck at its
+account's usage wall to an account with room. There are two further automatic swap
+triggers, both off by default in `.instar/config.json`: the **reactive** swap
 (`subscriptionPool.autoSwapOnRateLimit`) fires AFTER a rate-limit escalation, and
 the **proactive** pre-limit swap (`subscriptionPool.proactiveSwap.enabled`) moves a
 session OFF an account BEFORE it walls, at a lag-aware measured `thresholdPct`
 (default 80 — below the real limit because the polled reading trails real usage).
-The proactive monitor resolves an UNTAGGED session's effective account from the
-default-config login, so the primary interactive session is swap-visible instead
-of wedging at the wall. The `/subscription-pool/swap` route is the manual lever;
+The proactive monitor does not swap UNTAGGED sessions (those on the default
+login); when that login is under pressure it repoints the default login to
+another account instead. The `/subscription-pool/swap` route is the manual lever;
 `/subscription-pool/proactive-swap/check` runs one proactive pass on demand.
 
 These routes are backed by three core classes: `SubscriptionPool` (the durable
@@ -1438,12 +1434,12 @@ Examples:
 ```bash
 # List accounts and add one (login location only — never tokens)
 curl -H "Authorization: Bearer $AUTH" http://localhost:4040/subscription-pool
-curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:4040/subscription-pool \
+curl -X POST -H "Authorization: Bearer $AUTH" -H 'Content-Type: application/json' http://localhost:4040/subscription-pool \
   -d '{"id":"claude-personal","nickname":"personal","provider":"anthropic","framework":"claude-code","configHome":"~/.claude-personal"}'
 
 # Inspect, update, remove a specific account
 curl -H "Authorization: Bearer $AUTH" http://localhost:4040/subscription-pool/claude-personal
-curl -X PATCH -H "Authorization: Bearer $AUTH" http://localhost:4040/subscription-pool/claude-personal -d '{"nickname":"personal-max"}'
+curl -X PATCH -H "Authorization: Bearer $AUTH" -H 'Content-Type: application/json' http://localhost:4040/subscription-pool/claude-personal -d '{"nickname":"personal-max"}'
 curl -X DELETE -H "Authorization: Bearer $AUTH" http://localhost:4040/subscription-pool/claude-personal
 
 # Refresh live quota for all accounts, then read one account's snapshot + burn rate
@@ -1451,7 +1447,7 @@ curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:4040/subscription
 curl -H "Authorization: Bearer $AUTH" http://localhost:4040/subscription-pool/claude-personal/quota
 
 # Manually swap a session off a quota-exhausted account (continuity preserved)
-curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:4040/subscription-pool/swap \
+curl -X POST -H "Authorization: Bearer $AUTH" -H 'Content-Type: application/json' http://localhost:4040/subscription-pool/swap \
   -d '{"sessionName":"my-session","exhaustedAccountId":"claude-personal"}'
 
 # Proactive pre-limit swap: check status, then run one pass on demand

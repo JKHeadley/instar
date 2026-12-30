@@ -1,17 +1,19 @@
 ---
 title: Safety Gates
-description: LLM-supervised safety for external operations.
+description: Safety checks on external operations.
 ---
 
-When your agent calls external services (email, APIs, databases), an LLM-supervised safety gate evaluates each operation before it executes.
+When your agent uses an MCP tool to act on an external service (email, calendar, GitHub and so on), a safety gate checks the operation before it runs.
 
 ## How It Works
 
-The external operation gate is a PreToolUse hook that intercepts MCP tool calls. Before any external operation executes, it:
+The external operation gate is a PreToolUse hook that intercepts MCP tool calls. Reads pass straight through. For anything that writes, changes or deletes, it:
 
-1. **Classifies risk** -- Scores the operation on mutability, reversibility, and scope
-2. **Checks trust level** -- Each service has a trust profile that evolves over time
-3. **Decides** -- Allow, require confirmation, or block
+1. **Classifies risk** -- Scores the operation on what it does, whether it can be undone, and how many items it touches
+2. **Checks your settings** -- Per-service permissions, your trust settings, and the agent's autonomy level
+3. **Decides** -- Allow, refuse, ask you for approval, or suggest a safer alternative
+
+The risk scoring is done by fixed rules, not by a language model.
 
 ## Risk Classification
 
@@ -21,18 +23,19 @@ The external operation gate is a PreToolUse hook that intercepts MCP tool calls.
 | Reversibility | Can be undone | Permanent |
 | Scope | Single item | Bulk operation |
 
-## Adaptive Trust
+## Trust
 
-Trust levels evolve per service based on track record:
+Trust is set per service and per kind of operation (write, modify, delete), not globally:
 
-- **New services** start supervised -- every operation reviewed
-- **Consistent success** earns increasing autonomy
-- **Failures or incidents** reduce trust level
-- Trust is earned per service, not globally
+- A new kind of action with no setting yet waits for your approval
+- Services your agent already had when this machine first recorded its trust settings keep following the risk rules above, where an action that needs approval is refused
+- You can tighten a setting at any time; widening one needs your own approval from your direct chat
+
+Trust settings do not currently change on their own after successes or failures.
 
 ## Emergency Stop
 
-Say "stop everything" and the MessageSentinel halts operations immediately, before normal routing processes the message.
+Say "stop everything" and the MessageSentinel acts before normal routing processes the message. It ends the session for the conversation you sent it in, and that topic's queued restarts. It does not end every session.
 
 ## Automatic Installation
 
@@ -40,8 +43,8 @@ The safety gate hook is installed automatically for all MCP tool calls. No confi
 
 ## Related: Coherence Gate
 
-Safety Gates protect against dangerous *actions*. The [Coherence Gate](/features/coherence-gate/) protects against dangerous *messages* -- reviewing every outbound response for tone issues, fabricated claims, information leakage, and value misalignment before the user sees it. Together, they form a complete safety layer: actions are gated before execution, messages are reviewed before delivery.
+Safety Gates protect against dangerous *actions*. The [Coherence Gate](/features/coherence-gate/) protects against dangerous *messages*. When you turn it on, it reviews outbound responses for tone issues, fabricated claims, information leakage, and value misalignment before the user sees them.
 
 ## Origin
 
-Born from a real incident where an AI agent deleted a user's emails. Instar ensures your agent asks before doing anything it can't undo.
+Born from a real incident where an AI agent deleted a user's emails.

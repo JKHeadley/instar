@@ -58,7 +58,7 @@ on top of it, resolved by `ModelTierEscalation` and admitted by `EscalationGover
 The default `escalationOverride: 'inherit'` means a baseline pin does not disable escalation — only
 an explicit `'suppress'` opts the topic out. When a topic moves machines mid-escalation, the
 `EscalationHintStore` carries the escalation *trigger* (never the tier itself) so the destination
-re-decides under its own guards. See [Model-Tier Escalation](../architecture/model-tier-escalation/)
+re-decides under its own guards. See [Model-Tier Escalation](/architecture/model-tier-escalation/)
 for the full admission model.
 
 ## The swap is verified, not assumed
@@ -83,4 +83,4 @@ your message. Every write requires the topic's verified bound operator (Know You
 feature ships **dark** behind a dev-agent gate (dry-run by default); the fleet serves `503` until it
 graduates.
 
-See the [Topic Profile API reference](../reference/topic-profile-api/) for the routes and internals.
+See the [Topic Profile API reference](/reference/topic-profile-api/) for the routes and internals.

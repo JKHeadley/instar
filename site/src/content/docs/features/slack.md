@@ -15,54 +15,48 @@ Add Slack to an existing agent via the conversational flow:
 instar add slack
 ```
 
-The wizard asks for your Slack workspace, walks you through creating a bot user, captures the bot and signing tokens, and verifies the channel mapping. Tokens land in `.instar/config.json` under the `messaging` array.
+The command prints a Slack app manifest to create the app from, asks for the bot token (`xoxb-...`) and the app-level token (`xapp-...`), checks both, and asks which Slack members the agent should answer. The settings are saved in `.instar/config.json` under the `messaging` array.
 
 You can also configure Slack at setup time by selecting it from the messaging-channels menu in `npx instar`.
 
 ## How it works
 
-Inbound messages from authorized channels and authorized DMs arrive at the agent's Slack webhook endpoint, get routed to the relevant Claude Code session, and the agent's reply flows back via the adapter's outbound API.
+The agent connects to Slack with Socket Mode, so no public webhook address is needed. Messages from authorized people are routed to the relevant session, and the agent's reply flows back through the Slack adapter.
 
-Each channel maps to its own session (analogous to Telegram topics → sessions). DMs from authorized senders map to their own per-sender session. Conversation history per channel and per DM is persisted in the message store so respawned sessions resume with full context.
+Each channel maps to its own session (analogous to Telegram topics → sessions), and each DM is its own conversation. Recent history is loaded when a session is respawned, so it resumes with context.
 
-## Channels and DMs
+## Who the agent answers
 
-Authorized channels are listed in the Slack adapter config. Messages from non-authorized channels are dropped silently (fail-closed).
+Access is by person, not by channel: only the member IDs listed in `authorizedUserIds` are answered. An empty list means nobody is answered. Someone else who DMs or mentions the agent gets a short "not authorized" notice.
 
-DMs respect a configurable trigger mode similar to WhatsApp:
+In channels, `respondMode` decides when the agent replies. DMs from authorized people are always answered.
 
 | Mode | Behavior |
 |------|----------|
-| `always` | Every DM from an authorized sender arrives at the session |
-| `mention` | Only DMs that mention the bot arrive — useful when you want the bot present in shared DMs but only addressed deliberately |
-| `off` | DMs are dropped |
+| `all` | Every message from an authorized person |
+| `mention-only` | Only messages that mention the agent |
+
+The default follows `workspaceMode`: a `dedicated` workspace (the default) uses `all`, a `shared` one uses `mention-only`.
 
 ## CLI
 
-The Slack adapter ships with a dedicated CLI for inspection and management:
-
 ```bash
-instar slack-cli status        # Connection state, registered channels, recent activity
-instar slack-cli channels      # List authorized channels and their session mappings
+instar add slack               # Set up or reconfigure Slack
+instar remove slack            # Remove the Slack settings and associated data
 ```
 
 ## API
 
-The Slack adapter exposes eight HTTP routes for inbound delivery, outbound sending, and inspection. See the [API reference](/reference/api) for the full list, including the webhook endpoint that Slack delivers events to.
-
-The main operations are:
+See the [API reference](/reference/api) for the full list. The main operations are:
 
 | Route | Purpose |
 |-------|---------|
 | `POST /slack/reply/:channelId` | Send an agent reply to a channel or thread. |
-| `POST /internal/slack-forward` | Forward a Slack event to the machine that owns the conversation. |
-| `GET /slack/channels` | List authorized channels. |
-| `POST /slack/channels` | Add an authorized channel. |
+| `GET /slack/channels` | List channels in the workspace. |
+| `POST /slack/channels` | Create a channel. |
 | `GET /slack/channels/:channelId/messages` | Read stored channel history. |
 | `GET /slack/search` | Search stored Slack messages. |
 | `GET /slack/log-stats` | Inspect Slack message-log counts. |
-
-Outbound sends follow the same single-use send-token pattern as iMessage — the agent validates the recipient, gets a token, performs the send, and confirms delivery, so every send is auditable end-to-end.
 
 ## When to choose Slack vs Telegram
 
@@ -87,10 +81,10 @@ Slack settings nest under the `messaging` array in `.instar/config.json`:
       "enabled": true,
       "config": {
         "botToken": "xoxb-...",
-        "signingSecret": "...",
-        "authorizedChannels": ["C0123456789"],
-        "authorizedDmSenders": ["U0987654321"],
-        "directMessageTrigger": "always"
+        "appToken": "xapp-...",
+        "authorizedUserIds": ["U0987654321"],
+        "workspaceMode": "dedicated",
+        "respondMode": "all"
       }
     }
   ]

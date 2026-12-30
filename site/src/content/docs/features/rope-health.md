@@ -16,7 +16,8 @@ When an agent runs on more than one machine, the machines talk over multiple tra
 
 Both features ship **dev-gated**: live on a development agent from day one, dark on the
 fleet (`multiMachine.meshTransport.recoveryProbeEnabled` and `monitoring.ropeHealth.enabled`
-are omitted from config so the gate decides). Single-machine installs are a strict no-op.
+are omitted from config so the gate decides). On a single-machine install there is nothing to
+probe and no peer to alert about; the monitor can still note an expiring Tailscale key.
 
 ## Recovery probe (U4.3)
 
@@ -29,13 +30,13 @@ so a healed rope closes in minutes.
 
 - **Episode-scoped**: probing opens when a rope dies and closes when the rope reclaims
   preferred status, so a slow-but-alive rope is never probed hot forever.
-- **Bounded (P19)**: after 20 consecutive failures the cadence caps at a 15-minute floor
-  and escalates ONCE per episode — probing never hard-stops (a healed rope must always be
+- **Bounded (P19)**: the wait between failed probes doubles until it reaches a 15-minute
+  floor. After 20 consecutive failures the prober escalates ONCE per episode — probing never hard-stops (a healed rope must always be
   rediscoverable) and never spins silently.
 - **Hedge-abort neutrality**: a dial cancelled because a sibling rope won the hedge no
   longer records as a failure — the transport fix that stops the winner from perpetually
   re-poisoning the loser's recovery streak.
-- **Dry-run first**: `recoveryProbeDryRun: true` sends real probes (harmless by contract)
+- **Dry-run first**: `recoveryProbeDryRun` is `true` by default. It sends real probes (harmless by contract)
   and logs would-close verdicts without mutating health — real soak signal, zero risk.
 - Read the per-(peer, kind) state on the authed `GET /health` →
   `multiMachine.syncStatus.ropeHealth`.
@@ -50,6 +51,7 @@ seam and classifies each peer deterministically:
 | `ok` | every rope healthy | silence |
 | `degraded` | a rope down while another carries traffic, or a Tailscale key expiring within 14 days | daily digest only |
 | `peer-offline` | ALL ropes down and the peer's heartbeat **stopped** (asleep/off — expected) | daily digest only |
+| `auth-rejected` | ALL ropes down, but the peer recently answered a recovery probe by refusing this machine's signature | ONE HIGH attention item per episode |
 | `urgent` | ALL ropes down while the peer's git-synced heartbeat still **advances** — alive but partitioned | ONE HIGH attention item per episode |
 
 The urgent discriminator is **advancement-since-onset**: a heartbeat newer than the
@@ -70,8 +72,9 @@ detector is known to emit false wake events under event-loop stalls.
 - **Content scrub**: alert and digest text carries rope kind + machine nickname +
   relative times only — never IPs, tunnel hostnames, tailnet names, or account emails.
 - **Episode honesty**: during a true two-sided partition each side raises at most one
-  item (two total — coordination during the event is structurally impossible); a shared
-  deterministic episode key groups them after heal, and an already-open split-brain item
+  item (two total — coordination during the event is structurally impossible); each item
+  carries a deterministic episode key that both sides compute, so the two can be matched after
+  heal, and an already-open split-brain item
   suppresses the monitor's own.
 
 Specs: `docs/specs/u4-3-breaker-recovery-probe.md`, `docs/specs/u4-5-rope-health-alerts.md`.
