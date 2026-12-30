@@ -177,6 +177,8 @@ export const STOPPED_AFTER_MS = 60_000;
 
 const NOT_LOOKED_YET = 'not-looked-yet';
 const RECEIPT_ONLY = 'receipt-only';
+/** A screen that changed this recently shows a session at work: a standby line that says so is still true. */
+export const WORK_SHOWN_FOR_MS = 60_000;
 /** After a mere receipt, this long without a sign of work brings one line. */
 export const RECEIPT_QUIET_MS = 10 * 60_000;
 /** A session that works on for this long after its receipt is no longer watched for it. */
@@ -275,11 +277,34 @@ export class NeverSilentWatcher {
   async waitingPass(): Promise<void> {
     if (!this.d.config().enabled) return;
     this.lateTriesThisSweep.clear();
+    // The look at the screens comes first, so that a notice tried again below knows about it too.
+    const waiting = this.d.store.overdueConversations(this.now());
+    const keys = new Set(waiting.map((g) => `${g.platform}:${g.conversationKey}`));
+    for (const k of this.waitingScreens.keys()) if (!keys.has(k)) this.waitingScreens.delete(k);
+    for (const g of waiting) if (g.obligations.some((o) => o.standbySeenAt !== undefined)) this.lookForWork(g.platform, g.conversationKey);
     await Promise.all(this.d.store.incidentsWithPending()
       .map((i) => this.retryIncident(i.id).catch((err) => this.log({ event: 'retry-failed', incident: i.id, error: String(err) }))));
-    await Promise.all(this.d.store.overdueConversations(this.now()).map((g) => this.tellWaiting(g.platform, g.conversationKey)
+    await Promise.all(waiting.map((g) => this.tellWaiting(g.platform, g.conversationKey)
       .catch((err) => this.log({ event: 'handle-failed', platform: g.platform, key: g.conversationKey, error: String(err) }))));
     await this.watchReceipts();
+  }
+
+  /** When the screen last changed of a session whose message is still open after a standby line. In memory: a restart only waits a minute more. */
+  private readonly waitingScreens = new Map<string, { screen: string; changedAt: number }>();
+
+  /** Looks at the session's screen and notes when it changed. Words on a still screen are no work. */
+  private lookForWork(platform: ConversationPlatform, key: string): void {
+    const k = `${platform}:${key}`, session = this.safe(() => this.d.resolveSession(platform, key), null);
+    const screen = session?.alive ? this.safe(() => this.d.capturePane(session.tmuxSession), null) : null;
+    if (!screen) { this.waitingScreens.delete(k); return; }
+    const now = crypto.createHash('sha256').update(screen).digest('hex');
+    if (this.waitingScreens.get(k)?.screen !== now) this.waitingScreens.set(k, { screen: now, changedAt: this.now() });
+  }
+  /** A standby line says that the session is at work. That stands for five minutes, and after them for as long as the screen showed work within the last minute. */
+  private standbyHolds(platform: ConversationPlatform, key: string, open: Obligation[]): boolean {
+    const heard = open.flatMap((o) => o.standbySeenAt ?? []);
+    const seen = this.waitingScreens.get(`${platform}:${key}`);
+    return heard.length > 0 && (this.now() - Math.max(...heard) < WAITING_LINE_AFTER_MS || (!!seen && this.now() - seen.changedAt < WORK_SHOWN_FOR_MS));
   }
 
   /** When the screen of a session under watch last changed. In memory: after a restart the ten minutes begin anew. */
@@ -322,7 +347,7 @@ export class NeverSilentWatcher {
     const t = this.now(), open = this.d.store.openFor(platform, key);
     if (!open.some((o) => t - o.acceptedAt >= WAITING_LINE_AFTER_MS)) return;
     // Whatever the person already saw since the oldest open message counts: one line, not two.
-    if (open.some((o) => o.coveredBy.length || o.standbySeenAt)) return;
+    if (open.some((o) => o.coveredBy.length) || this.standbyHolds(platform, key, open)) return;
     // A refused answer has its own, later line; an answer that is only held is on its way.
     if (open.some((o) => o.replyRejectedAt !== undefined)) return;
     if (this.d.store.openSendHolds().some((h) => h.platform === platform && h.conversationKey === key && t - h.heldAt < WAITING_LINE_AFTER_MS)) return;
@@ -573,8 +598,8 @@ export class NeverSilentWatcher {
   }
 
   private async sendWaitingIfUncovered(platform: ConversationPlatform, key: string, incident: Incident, open: Obligation[], cls: SilenceClass, waitingReason?: PendingNoticeRender['waitingReason']): Promise<void> {
-    const uncovered = open.filter((o) => !o.coveredBy.includes('waiting') && !o.standbySeenAt);
-    if (!uncovered.length) return;
+    const uncovered = open.filter((o) => !o.coveredBy.includes('waiting'));
+    if (!uncovered.length || this.standbyHolds(platform, key, open)) return;
     const render: PendingNoticeRender = { silenceClass: cls, ...(waitingReason ? { waitingReason } : {}) };
     // A waiting notice already in flight carries on through its record (its retry re-renders it).
     const fresh = this.d.store.getIncident(incident.id) ?? incident;
@@ -681,8 +706,8 @@ export class NeverSilentWatcher {
       if (!this.rejectedNoticeDue(open)) return null;
     } else if (open.at(-1)?.replyRejectedAt !== undefined || this.rejectedNoticeDue(open)) return null;
     if (p.kind === 'waiting') {
-      const covered = open.filter((o) => !o.coveredBy.includes('waiting') && !o.standbySeenAt);
-      if (!covered.length) return null;
+      const covered = open.filter((o) => !o.coveredBy.includes('waiting'));
+      if (!covered.length || this.standbyHolds(incident.platform, incident.conversationKey, open)) return null;
       const text = renderNotice({ kind: 'waiting', count: covered.length, silenceClass: p.render.silenceClass, framework: incident.framework, action: null, outcome: null,
         ...(p.render.waitingReason ? { waitingReason: p.render.waitingReason } : {}) });
       return { text, covered };
