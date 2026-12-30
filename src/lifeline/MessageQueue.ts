@@ -37,6 +37,7 @@ export interface QueuedMessage {
   /** Why the initial delivery was queued. Missing means a legacy queue entry. */
   queueReason?: QueueReason;
   voiceFile?: string;
+  albumId?: string;
   photoPath?: string;
   documentPath?: string;
   documentName?: string;
