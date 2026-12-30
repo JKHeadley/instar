@@ -27,6 +27,18 @@ describe('PostUpdateMigrator — Disk Steward', () => {
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-disk-steward-mig-')); fs.mkdirSync(path.join(dir, '.instar'), { recursive: true }); });
   afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/PostUpdateMigrator-diskSteward.test.ts' }); });
 
+  it('replaces the old disk warning schedule once without changing local notes', () => {
+    const file = path.join(dir, 'CLAUDE.md');
+    const old = 'Every machine watches its own free space (every 15 minutes, inside the agent server, standbys included) and posts in the "Disk space (all machines)" topic when it gets low: under 15% or 100 GiB free (capped at 30% of small disks), more often under 10% or 60 GiB or when it is on track to fill within 3 days, and always when it reaches the 5% line where uploads are refused.';
+    fs.writeFileSync(file, ['# CLAUDE.md', '## Disk Steward', old, 'Read /disk-steward. Local note.', ''].join('\n'));
+    run(migrator(), 'migrateClaudeMd');
+    run(migrator(), 'migrateClaudeMd');
+    const text = fs.readFileSync(file, 'utf8');
+    expect(text).not.toContain(old);
+    expect(text.split('another upload refusal only after a full day')).toHaveLength(2);
+    expect(text).toContain('Local note.');
+  });
+
   it('adds the CLAUDE.md section once', () => {
     fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# CLAUDE.md\n');
     expect(run(migrator(), 'migrateClaudeMd').errors).toEqual([]);

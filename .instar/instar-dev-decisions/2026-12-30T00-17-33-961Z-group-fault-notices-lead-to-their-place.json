@@ -1,0 +1,176 @@
+{
+  "ts": "2026-12-30T00:17:33.961Z",
+  "slug": "group-fault-notices-lead-to-their-place",
+  "headCommit": "609a513ec4c99ebd55dbffb09cc8b6619bfe75c1",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 332,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/machines.js",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/messageLinks.ts",
+      "src/monitoring/ActiveWorkSilenceSentinel.ts",
+      "src/monitoring/DiskSteward.ts",
+      "src/monitoring/DiskStewardPoster.ts",
+      "src/monitoring/diskSteward/pruneRunner.ts",
+      "src/monitoring/diskSteward/wiring.ts",
+      "src/monitoring/diskStewardMain.ts",
+      "src/monitoring/sentinelWiring.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 229,
+    "deletedLines": 103
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d50c0dd625ac8d9724609711dc0dcfbf49f63c8fdbffb13618dc2a014d6dc5ff",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One link in five fixed texts, a shorter notice, and a row that shows figures the server already measures; nothing gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T00-16-37-790Z-group-fault-notices-lead-to-their-place-979b53c2.json",
+      "hash": "bec167828a3786fc808f7acdb9e4bc15bd518394",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-fault-notices-lead-to-their-place.md",
+      "hash": "89b6dc2ed72effeca0735ec41a0dd2fd74396919",
+      "stagedHash": "89b6dc2ed72effeca0735ec41a0dd2fd74396919"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 90
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 984
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1530
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/machines.js",
+        "added": 124,
+        "deleted": 4,
+        "baseBlob": "3912ccd83fe558605204521ef155a679d6852330",
+        "stagedBlob": "aec3440e256bf269dedd4e7c6f7cfcd835327b9c"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 17,
+        "deleted": 6,
+        "baseBlob": "232598943a22386b07e1cb18b409209b72e1cade",
+        "stagedBlob": "11a1961d66307b78c4f06fa440d2d02a39930ec1"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "e547d823ccb41dfe2270c089ddf5bd10cd68b75a",
+        "stagedBlob": "c1c12d2645cc79a78b4638eaf130696836ef765e"
+      },
+      {
+        "path": "src/core/messageLinks.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "dec65f2e38813e3425300665678fd458cadf0377",
+        "stagedBlob": "5793f32b0e9272bf576981a6630a875e081b17b2"
+      },
+      {
+        "path": "src/monitoring/ActiveWorkSilenceSentinel.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "822150dbe28ebdebb4d2c7c09d40cb06f9d07d51",
+        "stagedBlob": "271d6ed8dc1bb40cecf4a614ded6fcf6fb527687"
+      },
+      {
+        "path": "src/monitoring/DiskSteward.ts",
+        "added": 12,
+        "deleted": 7,
+        "baseBlob": "0ada177d85f41162da7cc1d7ee07c88ccc296aa0",
+        "stagedBlob": "3ea9d77d092cd9f44e55b9ec7c62ce10e20758b9"
+      },
+      {
+        "path": "src/monitoring/DiskStewardPoster.ts",
+        "added": 33,
+        "deleted": 80,
+        "baseBlob": "da8b3ed343c3ade1951e6e1d6ae818fd4dcd6bc4",
+        "stagedBlob": "d63fffd21149f47ac3a4c08636ab1aef66ec9f75"
+      },
+      {
+        "path": "src/monitoring/diskSteward/pruneRunner.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "80b054db68033d974fea5eefc8d10bfb06ef4cb9",
+        "stagedBlob": "29acaf20ab3f15185f16e978c5f7fb0f00450ab3"
+      },
+      {
+        "path": "src/monitoring/diskSteward/wiring.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "b6aa6e0934662d8579fd90a1e3f06613b87cfed4",
+        "stagedBlob": "db884154b8bfa2e88ffb93d92d7705a0af82df90"
+      },
+      {
+        "path": "src/monitoring/diskStewardMain.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "18e41b3804d798b6f569cd6ec1822ad22021b4a7",
+        "stagedBlob": "063f340e93b27bbf79ea309c87be57cc1836f649"
+      },
+      {
+        "path": "src/monitoring/sentinelWiring.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e2a8280436f70969c37185d0c3b7e29c12368408",
+        "stagedBlob": "e5ed4eef5c193b4f43c10196808f1067d8754955"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "5bdd6015279df7814f12d7cfcc77c203a5635dc2",
+        "stagedBlob": "dcff3dccc777e7f68d32eba5e9d382516723d31a"
+      }
+    ]
+  }
+}
