@@ -4,7 +4,7 @@
  * through POST /mobile/conversations/pins, and the owner's dashboard browser (a separate device, the same
  * person) sees it in pinnedRefs and pinnedRows of GET /mobile/conversations. Returns 200, not 503.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,6 +21,7 @@ import { canonicalString, keyHashOf } from '../../src/core/MobileDeviceKeys.js';
 import { enrollProofMessage } from '../../src/server/mobileBrowserDevices.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
+import { ConversationReadMarkerStore } from '../../src/core/ConversationReadMarkers.js';
 
 const HOST = 'echo-browser-e2e.example.dev';
 const PIN = '482915';
@@ -53,7 +54,9 @@ async function boot(peerUrl?: string) {
   sessionManager.spawnInteractiveSession = async (message: string) => { spawned.push(message); return 'app-session-1'; };
   sessionManager.injectMessage = () => true;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel,
+  const readMarkers = new ConversationReadMarkerStore({ stateDir });
+  readMarkers.setBaseline('owner', 0);
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel, readMarkers,
     ...(peerUrl ? { resolvePeerUrls: () => [{ machineId: 'm2', url: peerUrl, kind: 'lan' as const }] } : {}) });
   servers.push(server);
   return { server, spawned, config, stateDir };
@@ -99,6 +102,50 @@ describe('conversation-list pins — production wiring', () => {
     // The browser unpins through the same route (open to browser devices).
     expect((await asBrowser('POST', '/mobile/conversations/pins', { ref: `app:${key}`, pinned: false })).body).toMatchObject({ ok: true, changed: true, pinned: [] });
     expect((await asPhone('GET', '/mobile/conversations')).body.pinnedRefs).toEqual([]);
+  });
+
+  it('a muted conversation keeps its replies quiet, and a question still sends a notice', async () => {
+    const { server } = await boot();
+    const mp = server.mobilePairing!;
+    const phone = makeDevice();
+    const c = mp.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: phone.publicKey, host: HOST });
+    if (!c.ok) throw new Error('phone pending');
+    mp.devices.applyConfirm(c.device.id, { ok: true });
+    mp.devices.setPush(c.device.id, { token: 'a'.repeat(64), environment: 'sandbox', notifyTokenHash: 'b'.repeat(64), revision: 1 });
+    const send = (p: string, body: object) => {
+      const raw = Buffer.from(JSON.stringify(body));
+      const time = String(Date.now() + Math.floor(Math.random() * 1000));
+      return request(server.getApp()).post(p).set('Content-Type', 'application/json').set('Host', HOST).set('X-Instar-Device', c.device.id)
+        .set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', phone.sign(canonicalString(c.device.id, HOST, 'POST', p, time, raw))).send(raw.toString());
+    };
+    const key = (await send('/mobile/conversations', { title: 'Garden', requestId: `${Date.now()}-${crypto.randomUUID()}` })).body.conversationKey as string;
+    const chats = server.appConversations!;
+    const reply = async (text: string): Promise<number> => {
+      const messageId = crypto.randomUUID();
+      chats.store.append({ kind: 'message', conversationKey: key, eventId: crypto.randomUUID(), messageId, role: 'agent', text, at: new Date().toISOString(), machineId: chats.store.getConversation(key)!.machineId ?? 'm1' } as never);
+      const reached = vi.spyOn(mp.push as unknown as { dev(st: unknown, id: string): unknown }, 'dev');
+      chats.onAgentReplyAppended(key, messageId);
+      await new Promise((resolve) => setImmediate(resolve));
+      const n = reached.mock.calls.length;
+      reached.mockRestore();
+      return n;
+    };
+    const icon = () => (mp.push as unknown as { deps: { badgeFor(d: string, k: string, m?: string): number | null } }).deps.badgeFor(c.device.id, key);
+    expect(await reply('The beds are watered.')).toBeGreaterThan(0);
+    expect(icon()).toBe(1);
+    expect((await send('/mobile/conversations/pins', { ref: `app:${key}`, muted: true })).body).toMatchObject({ ok: true, muted: true });
+    expect(await reply('The hedge is cut.')).toBe(0);
+    expect(icon()).toBe(0);
+    const row = async () => (await request(server.getApp()).get('/mobile/conversations?reader=owner').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'browser-e2e')).body.conversations.find((r: { id: string }) => r.id === key);
+    expect(await row()).toMatchObject({ hasUnread: true, asksAt: null });
+    expect(await reply('Shall I cut the roses too?')).toBeGreaterThan(0);
+    expect(await reply('Please confirm the day for the roses.')).toBeGreaterThan(0);
+    const asked = await row();
+    expect(asked.asksAt).toBe(asked.lastActivity);
+    // When the look at the reply fails, it may ask something: its notice still goes out.
+    const read = vi.spyOn(chats.store, 'getMessageEvent').mockImplementationOnce(() => { throw new Error('unreadable'); });
+    expect(await reply('The gate is painted.')).toBeGreaterThan(0);
+    read.mockRestore();
   });
 
   it('the list over all machines keeps the rows of a machine that stopped answering', async () => {

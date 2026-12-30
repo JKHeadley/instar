@@ -116,6 +116,7 @@ describe('unread messages — production wiring', () => {
     const list = await send('GET', '/mobile/conversations');
     expect(list.body.conversations[0]).toMatchObject({ id: key, hasUnread: true, unreadCount: 1 });
     expect(list.body.unreadTotal).toBe(1);
+    expect(list.body.conversations[0]).not.toHaveProperty('newestUnread'); // only a Telegram chat names its newest message
     // The history read carries the divider position for the phone.
     const hist = await send('GET', `/mobile/chat/app/${key}/messages`);
     expect(hist.status).toBe(200);

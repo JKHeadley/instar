@@ -762,7 +762,8 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: 145738, platform: 'telegram', title: 'Parity', lastActivity: newest, lastPreview: 'hi' }], nextCursor: null } };
       if (c.url.startsWith('/telegram/topics/145738/messages')) {
-        (c.url.includes('scope=pool') ? pool : quick).push(c.url);
+        if (c.url.includes('scope=pool')) pool.push(c.url);
+        else if (c.url.includes('knownRows=')) quick.push(c.url); // the opening also reads its own computer once, without hashes
         if (c.url.includes('scope=pool')) return { status: 200, body: { topicId: 145738, historyCursorVersion: 2, messages: reopened ? [] : rows } };
         const known = new URL(c.url, 'http://localhost').searchParams.get('knownRows') || '';
         const changed = rows.filter((_, i) => !known.split(',').includes(hashes[i]));
@@ -922,6 +923,26 @@ describe('Conversations page', () => {
     expect(JSON.parse(pinCall!.body!)).toEqual({ ref: `app:${UUID}`, pinned: true });
     expect(titles()).toEqual(['Plans', 'Ops']);
     expect(doc.querySelectorAll('.chat-list-unpin')).toHaveLength(2);
+  });
+
+  it('Mute in the open conversation posts the choice signed, and the button turns to Unmute', async () => {
+    const { idb, publicKey } = await seeded();
+    const row = { id: UUID, platform: 'app', title: 'Plans', lastActivity: new Date().toISOString(), lastPreview: '' };
+    let mutedRefs: string[] = [];
+    let call: Call | null = null;
+    const { doc } = await boot((c) => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [row], nextCursor: null, pinnedRefs: [], pinnedRows: [], mutedRefs } };
+      if (c.url === '/mobile/conversations/pins' && c.method === 'POST') { call = c; mutedRefs = [`app:${UUID}`]; return { status: 200, body: { ok: true, changed: true, pinned: [], muted: true } }; }
+      return undefined;
+    }, `#/work/chats?c=app%3A${UUID}`, idb);
+    const button = () => doc.querySelector('.chat-mute') as HTMLButtonElement | null;
+    await vi.waitFor(() => expect(button()?.hidden).toBe(false), { interval: 5 });
+    expect(button()!.textContent).toBe('Mute');
+    button()!.click();
+    await vi.waitFor(() => expect(button()!.textContent).toBe('Unmute'), { interval: 5 });
+    expect(verifySigned(call!, publicKey).ok).toBe(true);
+    expect(JSON.parse(call!.body!)).toEqual({ ref: `app:${UUID}`, muted: true });
   });
 
   // ── the list grouped by the conversation hierarchy (console-chats-grouped) ──
@@ -2769,12 +2790,13 @@ describe('interactive chat history explanations', () => {
     const opened = await boot(c => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: UUID, platform: 'app', title: 'Plans', lastActivity: new Date().toISOString(), lastPreview: '' }], nextCursor: null } };
-      if (c.url.startsWith(`/mobile/chat/app/${UUID}/messages`)) return history(c);
+      // These cases are about the read over all computers. The opening also asks its own computer alone, which has no answer here.
+      if (c.url.startsWith(`/mobile/chat/app/${UUID}/messages`)) return c.url.includes('scope=pool') ? history(c) : { status: 503 };
       if (c.url.includes('/events')) return { status: 200, body: { events: [], cursor: 'c1' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
     // Even intentionally unresolved reads must have reached the signed request.
-    await vi.waitFor(() => expect(calls.some(c => c.url.startsWith(`/mobile/chat/app/${UUID}/messages`))).toBe(true));
+    await vi.waitFor(() => expect(calls.some(c => c.url.startsWith(`/mobile/chat/app/${UUID}/messages`) && c.url.includes('scope=pool'))).toBe(true));
     return opened;
   }
 

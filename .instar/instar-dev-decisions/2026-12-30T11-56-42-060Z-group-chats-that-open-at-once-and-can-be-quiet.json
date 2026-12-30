@@ -1,0 +1,173 @@
+{
+  "ts": "2026-12-30T11:56:42.060Z",
+  "slug": "group-chats-that-open-at-once-and-can-be-quiet",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 321,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "src/core/AppConversationService.ts",
+      "src/core/AppConversationStore.ts",
+      "src/core/ConversationListPins.ts",
+      "src/core/ConversationUnreadService.ts",
+      "src/core/MobilePush.ts",
+      "src/data/awareness/mute-a-conversation.md",
+      "src/server/AgentServer.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/mobilePairingRoutes.ts"
+    ],
+    "addedLines": 257,
+    "deletedLines": 64
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "197f1e4ef27fa5a7ba2375d09075624531d4c1706d00d0a72c9c20781cf9a69d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added by any of the three."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small changes of conversations. The first names the newest unread message in the list. The second lets a person mute one conversation; approvals are never held back and questions still send a notice. The third shows the messages of the connected computer first. No new permission, and nothing is deleted.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T11-56-19-045Z-group-chats-that-open-at-once-and-can-be-quiet-cef329bb.json",
+      "hash": "d70a09b52c501921b40e3dd9a4feec8d9d59a31d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chats-that-open-at-once-and-can-be-quiet.md",
+      "hash": "4ffa44f17b7229edc7b10a939de5680b7402d504",
+      "stagedHash": "4ffa44f17b7229edc7b10a939de5680b7402d504"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 189
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1588
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1990
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3125d369269cd17a2bc7532127a797df7d3a67cc",
+        "stagedBlob": "b5e3e1b24b0c23b43f6d1508c6010bf28554f5e0"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 75,
+        "deleted": 10,
+        "baseBlob": "c92e2cdafd5558aff394758a56c5d313047715bc",
+        "stagedBlob": "6c39611579bf6b6257db70f45ea06b4b3704e2da"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "5bae255928297f5af8fc529cda3b64fc2994c4e7",
+        "stagedBlob": "6d10c4f7351245d7ebf3a89924f5740a9c098686"
+      },
+      {
+        "path": "src/core/AppConversationService.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "45c244bf289fc441c5cd76fb00de7dc8daa626f2",
+        "stagedBlob": "efee729f9dc6c8d22a7155dc93aa704f4fcc0bde"
+      },
+      {
+        "path": "src/core/AppConversationStore.ts",
+        "added": 19,
+        "deleted": 4,
+        "baseBlob": "26544f4bf319e7e45abfd325358704196c82be00",
+        "stagedBlob": "9f222f49f5a2a2b0a887456c5c6c10955bfb302c"
+      },
+      {
+        "path": "src/core/ConversationListPins.ts",
+        "added": 38,
+        "deleted": 15,
+        "baseBlob": "8e15de7fbf65d2683475278bc0fc28a7731b7605",
+        "stagedBlob": "61204348feb0cc0a821a54b48fa54148463e83cf"
+      },
+      {
+        "path": "src/core/ConversationUnreadService.ts",
+        "added": 34,
+        "deleted": 7,
+        "baseBlob": "c6fb04c9fdcb8bf6be99196776d3b7b8ea96f85d",
+        "stagedBlob": "efec3e09731e2990aded21fdce4333f398d26c18"
+      },
+      {
+        "path": "src/core/MobilePush.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "3c6fd0b8da2ecffe1c1c366281d2965b215ab57b",
+        "stagedBlob": "1fe897c7dfdc058400904b15004c47d8cc5f1616"
+      },
+      {
+        "path": "src/data/awareness/mute-a-conversation.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "87b90c2d724eb2134b75463476b22f91142f4c22"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 19,
+        "deleted": 5,
+        "baseBlob": "de6297ab1ed6964f694724dd0224a70bb185fc85",
+        "stagedBlob": "c93671bed697607a239800727ac5b052fa129bad"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 41,
+        "deleted": 21,
+        "baseBlob": "47f2801225e6589d7a85792fe13a4a58305f728a",
+        "stagedBlob": "a14dbb37482d5a9a69c93966b5e634c64527c45a"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "16ab16bb11667608322445385de6a1ff3795990d",
+        "stagedBlob": "b0472211630cff29722e0d209be548b343179413"
+      }
+    ]
+  }
+}

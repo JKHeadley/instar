@@ -36,7 +36,12 @@ export function isConversationListPinsEnabled(config: InstarConfig): boolean {
   return (config.mobilePairing as { native?: { listPins?: { enabled?: unknown } } } | undefined)?.native?.listPins?.enabled !== false;
 }
 
-export interface ListPinEvent { eventId: string; reader: string; ref: string; pinned: boolean; atMs: number }
+/**
+ * A row with `muted` says only whether the conversation is muted, one without it only whether it is pinned. The two are
+ * kept apart, so a pin on one machine and a mute on another both stay. In a mute row `pinned` repeats what was so when it
+ * was written: a machine that does not know `muted` reads the row as a pin row.
+ */
+export interface ListPinEvent { eventId: string; reader: string; ref: string; pinned: boolean; atMs: number; /** Whether its replies send this person no notice. */ muted?: boolean }
 export interface PinnedRef { ref: string; atMs: number }
 
 const EVENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -51,7 +56,8 @@ export function validateListPinEvent(raw: unknown): ListPinEvent | null {
   if (!ref || ref !== r.ref) return null;
   if (typeof r.pinned !== 'boolean') return null;
   if (typeof r.atMs !== 'number' || !Number.isSafeInteger(r.atMs) || r.atMs < 0) return null;
-  return { eventId: r.eventId, reader: r.reader, ref, pinned: r.pinned, atMs: r.atMs };
+  if (r.muted !== undefined && typeof r.muted !== 'boolean') return null;
+  return { eventId: r.eventId, reader: r.reader, ref, pinned: r.pinned, atMs: r.atMs, ...(r.muted !== undefined ? { muted: r.muted as boolean } : {}) };
 }
 
 /** >0 ⇒ `a` wins over `b` for the same (reader, ref): later `atMs`, then larger `eventId`. */
@@ -60,13 +66,14 @@ export function compareListPinEvents(a: Pick<ListPinEvent, 'atMs' | 'eventId'>, 
   return a.eventId < b.eventId ? -1 : a.eventId > b.eventId ? 1 : 0;
 }
 
-function pinKey(reader: string, ref: string): string { return `${reader}\u0000${ref}`; }
+function pinKey(reader: string, ref: string, mute = false): string { return `${reader}\u0000${ref}${mute ? '\u0000mute' : ''}`; }
+function keyOf(e: ListPinEvent): string { return pinKey(e.reader, e.ref, e.muted !== undefined); }
 
-/** The fold: the latest event per (reader, ref). Order-independent. */
+/** The fold: the latest pin row and the latest mute row per (reader, ref). Order-independent. */
 export function foldListPins(events: Iterable<ListPinEvent>): Map<string, ListPinEvent> {
   const out = new Map<string, ListPinEvent>();
   for (const e of events) {
-    const k = pinKey(e.reader, e.ref);
+    const k = keyOf(e);
     const cur = out.get(k);
     if (!cur || compareListPinEvents(e, cur) > 0) out.set(k, e);
   }
@@ -76,7 +83,7 @@ export function foldListPins(events: Iterable<ListPinEvent>): Map<string, ListPi
 /** A reader's pinned refs from folded events: newest pin first (ties by ref, so the order is total). */
 export function pinnedRefsOf(folded: Iterable<ListPinEvent>, reader: string): PinnedRef[] {
   const out: PinnedRef[] = [];
-  for (const e of folded) if (e.reader === reader && e.pinned) out.push({ ref: e.ref, atMs: e.atMs });
+  for (const e of folded) if (e.reader === reader && e.muted === undefined && e.pinned) out.push({ ref: e.ref, atMs: e.atMs });
   out.sort((a, b) => (b.atMs - a.atMs) || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
   return out;
 }
@@ -122,6 +129,8 @@ interface StateFile { v: 1; events: StoredEvent[] }
 /** 'emitted' ⇒ shared (or already held by the journal); 'refused' ⇒ send again at the next boot. */
 export type ListPinEmitHook = (row: ListPinEvent) => 'emitted' | 'refused';
 export type SetPinnedOutcome = 'changed' | 'unchanged' | 'pin-limit';
+/** One choice at a time. */
+export type ListChoice = { pinned: boolean; muted?: undefined } | { muted: boolean; pinned?: undefined };
 
 export interface ListPinStoreDeps {
   stateDir: string;
@@ -136,7 +145,7 @@ export class ConversationListPinStore {
   private readonly now: () => number;
   private readonly newEventId: () => string;
   private readonly maxPerReader: number;
-  /** The latest event per (reader, ref). */
+  /** The latest pin row and the latest mute row per (reader, ref). */
   private readonly latest = new Map<string, StoredEvent>();
   private hook: ListPinEmitHook | null = null;
 
@@ -154,26 +163,40 @@ export class ConversationListPinStore {
 
   isPinned(reader: string, ref: string): boolean { return this.latest.get(pinKey(reader, ref))?.pinned === true; }
 
-  /** Every stored row (the latest per reader × ref), for tests and diagnostics. */
+  isMuted(reader: string, ref: string): boolean { return this.latest.get(pinKey(reader, ref, true))?.muted === true; }
+
+  mutedFor(reader: string): string[] { return [...this.latest.values()].filter((e) => e.reader === reader && e.muted).map((e) => e.ref).sort(); }
+
+  /** Every stored row (the latest of each choice per reader × ref), for tests and diagnostics. */
   rows(): ListPinEvent[] { return [...this.latest.values()].map(({ emitted: _e, ...e }) => e); }
 
   // ── Local writes ──
 
   /**
-   * Pin or unpin one conversation for one reader. Idempotent: a call that matches the current
+   * Pin or mute one conversation for one reader, or take it back. Idempotent: a call that matches the current
    * state writes nothing. A 51st pin is refused. A new row's `atMs` is after the row it replaces,
    * so a local change always wins over what this machine already holds, whatever its clock says.
    */
   setPinned(reader: string, ref: string, pinned: boolean): { outcome: SetPinnedOutcome; pinned: PinnedRef[] } {
+    return this.choose(reader, ref, { pinned });
+  }
+
+  choose(reader: string, ref: string, choice: ListChoice): { outcome: SetPinnedOutcome; pinned: PinnedRef[] } {
     if (!isReaderKey(reader)) throw new Error('bad reader key');
     const canonical = canonicalConversationRef(ref);
     if (!canonical || canonical !== ref) throw new Error('bad conversation ref');
-    const k = pinKey(reader, ref);
+    const { muted } = choice;
+    const k = pinKey(reader, ref, muted !== undefined);
     const cur = this.latest.get(k);
-    if ((cur?.pinned ?? false) === pinned) return { outcome: 'unchanged', pinned: this.pinnedFor(reader) };
-    if (pinned && this.pinnedFor(reader).length >= this.maxPerReader) return { outcome: 'pin-limit', pinned: this.pinnedFor(reader) };
+    const wasPinned = this.isPinned(reader, ref);
+    const pinned = choice.pinned ?? wasPinned;
+    if (muted !== undefined ? muted === this.isMuted(reader, ref) : pinned === wasPinned) return { outcome: 'unchanged', pinned: this.pinnedFor(reader) };
+    if (muted === undefined && pinned && this.pinnedFor(reader).length >= this.maxPerReader) return { outcome: 'pin-limit', pinned: this.pinnedFor(reader) };
     const atMs = Math.max(Math.floor(this.now()), cur ? cur.atMs + 1 : 0);
-    const row: StoredEvent = { eventId: this.newEventId(), reader, ref, pinned, atMs, emitted: false };
+    const row: StoredEvent = {
+      eventId: this.newEventId(), reader, ref, pinned, atMs, emitted: false,
+      ...(muted !== undefined ? { muted } : {}),
+    };
     if (!validateListPinEvent(row)) throw new Error('bad pin row');
     this.latest.set(k, row);
     this.emitOne(row);
@@ -187,7 +210,7 @@ export class ConversationListPinStore {
   ingestReplicated(raw: unknown): 'accepted' | 'ignored' | 'invalid' {
     const e = validateListPinEvent(raw);
     if (!e) return 'invalid';
-    const k = pinKey(e.reader, e.ref);
+    const k = keyOf(e);
     const cur = this.latest.get(k);
     if (cur && compareListPinEvents(e, cur) <= 0) return 'ignored';
     this.latest.set(k, { ...e, emitted: true });
@@ -242,7 +265,7 @@ export class ConversationListPinStore {
       for (const r of Array.isArray(parsed.events) ? parsed.events : []) {
         const e = validateListPinEvent(r);
         if (!e) continue;
-        const k = pinKey(e.reader, e.ref);
+        const k = keyOf(e);
         const cur = this.latest.get(k);
         if (!cur || compareListPinEvents(e, cur) > 0) this.latest.set(k, { ...e, emitted: (r as { emitted?: unknown }).emitted === true });
       }

@@ -332,6 +332,18 @@ describe('AppConversationStore', () => {
     expect(validateAppEvent({ eventId: 'x', kind: 'delivery', conversationKey: KEY, messageId: 'm', state: 'maybe', at: at(1), machineId: 'm' })).toBeNull();
   });
 
+  it('says when a message of a page could not be read', () => {
+    const { store, dir } = mk();
+    store.append(msg('q', 1)); store.append(msg('r', 2));
+    expect(store.browseMessages(KEY, null).incomplete).toBeUndefined();
+    const file = fs.readdirSync(path.join(dir, 'app-conversations')).find((f) => f.endsWith('.jsonl') && fs.readFileSync(path.join(dir, 'app-conversations', f), 'utf8').includes('"msg-q"'))!;
+    const full = path.join(dir, 'app-conversations', file);
+    fs.writeFileSync(full, fs.readFileSync(full, 'utf8').replace('{', '#'));
+    const page = store.browseMessages(KEY, null);
+    expect(page.incomplete).toBe(true);
+    expect(page.messages.length).toBeLessThan(2);
+  });
+
   it('round-trips an event through the replicated-kind wire shape (origin renamed, re-validated)', () => {
     const ev: AppEvent = {
       ...msg('w', 3), origin: { kind: 'device-signed', v: 1, deviceId: 'dev-1', keyHash: 'ab', publicKey: 'pk', host: 'h', method: 'POST', pathWithQuery: `/mobile/chat/app/${KEY}`, timeMs: '1', bodySha256: 'cd', sig: 'sg', bodyB64: 'e30=' },
