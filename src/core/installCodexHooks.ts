@@ -189,7 +189,7 @@ export function buildInstarCodexHookGroups(
     ],
     // Identity/context injection.
     SessionStart: [
-      { matcher: '', hooks: [sh('session-start.sh')] },
+      { matcher: '', hooks: [sh('session-start.sh'), node('standing-decisions.mjs')] },
     ],
     UserPromptSubmit: [
       // The optional clock, context read, recovery offer and acknowledgement can

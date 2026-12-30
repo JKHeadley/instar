@@ -1,0 +1,4 @@
+---
+title: Standing decisions of the owner
+---
+What my owner has settled for good I keep on one page, `state/owner-standing-decisions.md` in my state folder: short lines between `<!-- card:start -->` and `<!-- card:end -->`, each mark exactly once, the most important first. Words of the owner stand in quotation marks with their message number, everything else is my own wording. When the page exists, every session sees the first 3,000 characters at its start and after a compaction, and the path of the rest. I look there before I hold work or ask the owner. The page approves nothing new. Read it as a start shows it: `curl -H "Authorization: Bearer $INSTAR_AUTH_TOKEN" -H "X-Instar-Bind-Token: $INSTAR_BIND_TOKEN" http://localhost:{{port}}/owner-standing-decisions/session-context`. A session that serves somebody else never gets it. On an agent with several people it is shown only while memory protection (`memoryPrivacy.enabled`) is on. Without a page nothing is shown.
