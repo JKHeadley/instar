@@ -31,14 +31,30 @@ function machineWords(s, pool) {
  * that has no sessions of its own here, so nothing is shown). `sessionsRes` is `{ ok, data }`.
  * Answers { state: 'running' | 'none' | 'unknown', words, href?, label? }.
  */
-export function conversationSession(sessionsRes, sourceKey, now = Date.now()) {
+export function conversationSession(sessionsRes, sourceKey, now = Date.now(), holder = null) {
   if (!sourceKey) return null;
   const data = sessionsRes && sessionsRes.ok ? sessionsRes.data : null;
   if (!data || !Array.isArray(data.sessions)) {
     return { state: 'unknown', words: 'Couldn’t check whether a session is running for this conversation. Try again in a moment.' };
   }
   const pool = data.pool || {};
-  const matches = data.sessions.filter((s) => isActive(s) && sessionConversationRef(s) === sourceKey);
+  const slack = sourceKey.startsWith('slack:');
+  const self = pool.selfMachineId || (pool.enabled === false ? 'local' : null);
+  if (slack && (!holder || !/^slack:[^:]+:[^:]+(?::[^:]+)?$/.test(sourceKey))) {
+    return { state: 'unknown', words: 'Couldn’t identify the Slack conversation on this computer.' };
+  }
+  const matches = data.sessions.filter((s) => {
+    if (!isActive(s) || sessionConversationRef(s) !== sourceKey) return false;
+    if (!slack) return true;
+    if (s.remote) return holder !== self && s.machineId === holder && !!s.tmuxSession;
+    return (self || s.machineId) === holder && (!s.machineId || s.machineId === holder) && !!(s.tmuxSession || s.id || s.name);
+  });
+  if (!matches.length && slack) {
+    if (Array.isArray(pool.failed) && pool.failed.some(peer => peer?.machineId === holder)) {
+      return { state: 'unknown', words: 'Couldn’t check sessions on the computer with this Slack conversation.' };
+    }
+    return { state: 'none', words: 'No session is running for this Slack conversation right now.' };
+  }
   if (!matches.length) {
     return { state: 'none', words: 'No session is running for this conversation right now. The next message in it starts one.' };
   }

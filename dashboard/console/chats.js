@@ -793,6 +793,12 @@ class ChatsPage {
     // For depths beyond the server's limit, keep the older rows and their cursor.
     const firstPageOnly = !more && limit < this.listDepth;
     this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : mergeListPages([], rows);
+    const open = this.view;
+    if (open?.live && open.sessionRequest?.holder && open.sessionRequest.holder !== this.slackMachine(open.ref)) {
+      open.sessionRequest = null;
+      open.liveSession.hidden = true;
+      setKids(open.liveSession);
+    }
     if (this.view?.live) this.captureVisit(this.view, rows.find(r => r.key === refString(this.view.ref)));
     if (firstPageOnly) meta.workFresh = false;
     if (more || firstPageOnly) {
@@ -1441,21 +1447,22 @@ class ChatsPage {
     void this.showSnapshot(v);
     this.loadFirst(v, { recoverUnfinished: true });
     this.loadAppStrip(v);
-    this.loadLiveSession(v);
+    if (v.ref.kind !== 'slack') this.loadLiveSession(v, refString(v.ref));
     this.announce();
   }
 
-  /** "Watch the session" (Justin, topic 140618, 2026-11-14): the session answering this conversation, like the
-   *  app's Open session. Telegram and app conversations; Slack sessions are matched differently and come later. */
-  loadLiveSession(v) {
-    if (v.ref.kind !== 'telegram' && v.ref.kind !== 'app') return;
-    const key = refString(v.ref);
+  /** Slack history supplies the registry key. Its numeric list id is local to one machine. */
+  loadLiveSession(v, key, holder = null) {
+    const request = { key, holder };
+    v.sessionRequest = request;
+    v.liveSession.hidden = true;
     fetch('/sessions?scope=pool', { headers: { Authorization: `Bearer ${bearer()}` }, cache: 'no-store', signal: v.abort.signal })
       .then(async (r) => ({ ok: r.ok, data: r.ok ? await r.json() : null }))
       .catch(() => ({ ok: false }))
       .then((res) => {
-        if (!v.live || this.view !== v) return;
-        const m = conversationSession(res, key);
+        if (!v.live || this.view !== v || v.sessionRequest !== request) return;
+        if (holder && this.slackMachine(v.ref) !== holder) return;
+        const m = conversationSession(res, key, Date.now(), holder);
         if (!m) return;
         setKids(v.liveSession, m.href ? el('a', { class: 'btn-quiet btn-inline', href: m.href, text: m.label }) : null, el('span', { text: m.href ? ` ${m.words}` : m.words }));
         // The line takes height from the messages: a reader at the end stays there. One who moved up, or came
@@ -1660,6 +1667,14 @@ class ChatsPage {
     const historyVersion = v.historyVersion || 0;
     const r = await send();
     if (!this.live || !v.live || this.view !== v || r.gone) return { ...r, gone: true, ok: false };
+    if (v.ref.kind === 'slack' && r.ok && !path.includes('before=')) {
+      const holder = new URLSearchParams(path.split('?')[1]).get('machine');
+      const key = r.data?.conversationKey;
+      if (holder && holder === this.slackMachine(v.ref) && typeof key === 'string' && key.startsWith('slack:')
+          && (v.sessionRequest?.key !== key || v.sessionRequest?.holder !== holder)) {
+        this.loadLiveSession(v, key, holder);
+      }
+    }
     if (v.ref.kind === 'app' && ([401, 403, 404, 410].includes(r.status) || (r.ok && !events && !path.includes('before=')))) {
       void this.updateCardLink(v, r.ok ? r.data : null);
     }

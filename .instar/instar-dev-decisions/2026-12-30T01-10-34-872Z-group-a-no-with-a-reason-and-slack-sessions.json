@@ -1,0 +1,104 @@
+{
+  "ts": "2026-12-30T01:10:34.872Z",
+  "slug": "group-a-no-with-a-reason-and-slack-sessions",
+  "headCommit": "b1abcebdf5afddbc8c447b1cd33d898b88829f76",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 113,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "dashboard/console/conversation-session.js",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 89,
+    "deletedLines": 24
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0866923df95d3589845e60a17c3830820168ce871dc34bd5089cd6ecb861b260",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One answer of a hook where the guard refuses nothing, and one line on a page that only reads.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T01-10-10-954Z-group-a-no-with-a-reason-and-slack-sessions-9db63865.json",
+      "hash": "38fe28204aedcc4b1b958ad140de70136b3dd020",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-no-with-a-reason-and-slack-sessions.md",
+      "hash": "659a8f1165b7ed3dc5056ea36f632decbe401bd7",
+      "stagedHash": "659a8f1165b7ed3dc5056ea36f632decbe401bd7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 603
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 877
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 23,
+        "deleted": 8,
+        "baseBlob": "4be3bd30bf482c30bf8884eb29a46339808fc7e4",
+        "stagedBlob": "274afabb12f126b131494161ceb2d75a5d005ce7"
+      },
+      {
+        "path": "dashboard/console/conversation-session.js",
+        "added": 18,
+        "deleted": 2,
+        "baseBlob": "c53d28d6348b87cdfb56efc39d697cb88119add1",
+        "stagedBlob": "d8ecc5a90352d295094d22ed45d1b301bfa86750"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 48,
+        "deleted": 14,
+        "baseBlob": "77a873b19adb17a29f2ddb2ed903426e79230791",
+        "stagedBlob": "4dbfd2ee1254a343f9d71691c47ecfcccb04edd8"
+      }
+    ]
+  }
+}

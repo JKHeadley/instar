@@ -12,9 +12,10 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 let dir: string;
 let script: string;
+let migrator: PostUpdateMigrator;
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'permission-hook-'));
-  const migrator = new PostUpdateMigrator({ projectDir: dir, stateDir: path.join(dir, '.instar'), port: 4040, hasTelegram: false, projectName: 'demo' });
+  migrator = new PostUpdateMigrator({ projectDir: dir, stateDir: path.join(dir, '.instar'), port: 4040, hasTelegram: false, projectName: 'demo' });
   // Where an agent has it: the hook finds the agent's log from its own place.
   const hooks = path.join(dir, '.instar', 'hooks', 'instar');
   fs.mkdirSync(hooks, { recursive: true });
@@ -29,6 +30,7 @@ beforeAll(() => {
     '  *refused-words*) echo "BLOCKED: invented" >&2; exit 2;;',
     `  *check-words*) echo '{"decision":"approve","additionalContext":"=== SELF-VERIFICATION REQUIRED ==="}';;`,
     '  *spoken-words*) echo "";;',
+    `  *structured-words*) echo '{"hookSpecificOutput":{"permissionDecision":"deny"}}';;`,
     '  *warned-words*) echo "invented warning" >&2;;',
     '  *split-words*✓*) ;;',
     '  *split-words*) exit 7;;',
@@ -85,21 +87,38 @@ describe('the hook for permission questions', () => {
     expect(log().join()).not.toContain('invented words');
   }, 20_000);
 
-  it('keeps the no when the guard refuses, asks for a check first, or gives no clear answer', async () => {
+  const answers = () => Object.fromEntries(log().map((l) => JSON.parse(l)).map((l) => [l.sessionId, [l.answer, l.reason, l.removalWord]]));
+
+  it('says no when the guard refuses, in whatever form, and hands on its request for a check', async () => {
     const cases: Array<[unknown, string]> = [
       ['refused-words', 'guard refused'],
-      ['check-words', 'guard asks for a check first'],
-      ['spoken-words', 'guard said something unknown'],
-      ['warned-words', 'guard said something unknown'],
-      ['broken-words', 'guard failed'],
+      ['structured-words', 'guard refused'],
       ['  ', 'no command to check'],
       [undefined, 'no command to check'],
     ];
-    const results = await Promise.all(cases.map(([command], i) => run(asks(command, `no-${i}`))));
+    const results = await Promise.all([...cases.map(([command], i) => run(asks(command, `no-${i}`))), run(asks('check-words', 'check'))]);
+    const check = JSON.parse(results.pop()!.out).hookSpecificOutput.decision;
     for (const [i, { out, code }] of results.entries()) expect({ i, out: JSON.parse(out), code }).toEqual({ i, out: NO, code: 0 });
-    const reasons = Object.fromEntries(log().map((l) => JSON.parse(l)).map((l) => [l.sessionId, `${l.answer}: ${l.reason}`]));
-    for (const [i, [, reason]] of cases.entries()) expect(reasons[`no-${i}`]).toBe(`no: ${reason}`);
+    // A request is not a refusal: the session hears what to do. A refusal says nothing of the kind.
+    expect(check.behavior).toBe('deny');
+    expect(check.message).toMatch(/Complete the requested checks first\..*If any check fails, stop\./);
+    const seen = answers();
+    for (const [i, [, reason]] of cases.entries()) expect(seen[`no-${i}`]).toEqual(['no', reason, false]);
+    expect(seen.check).toEqual(['no', 'guard asks for a check first', false]);
     expect(log().join()).not.toMatch(/-words|BLOCKED|invented/);
+  }, 20_000);
+
+  it('says yes with a record when the guard refuses nothing: other words, or no answer at all', async () => {
+    const cases: Array<[string, string, boolean]> = [
+      ['spoken-words', 'guard said something unknown', false],
+      ['warned-words', 'guard said something unknown', false],
+      ['broken-words', 'guard failed', false],
+      ['broken-words, then rmdir', 'guard failed', true],
+    ];
+    const results = await Promise.all(cases.map(([command], i) => run(asks(command, `open-${i}`))));
+    for (const [i, { out }] of results.entries()) expect({ i, out: JSON.parse(out) }).toEqual({ i, out: YES });
+    const seen = answers();
+    for (const [i, [, reason, removal]] of cases.entries()) expect(seen[`open-${i}`]).toEqual(['yes', reason, removal]);
   }, 20_000);
 
   it('gives the guard the same text when a character arrives in two pieces', async () => {
@@ -108,19 +127,59 @@ describe('the hook for permission questions', () => {
     expect(JSON.parse((await run([input.subarray(0, cut), input.subarray(cut)])).out)).toEqual(YES);
   }, 20_000);
 
-  it('keeps the no when the guard does not take the whole command', async () => {
-    const deaf = path.join(dir, 'deaf', 'hook.js');
-    fs.mkdirSync(path.dirname(deaf));
-    fs.copyFileSync(script, deaf);
-    fs.writeFileSync(path.join(dir, 'deaf', 'dangerous-command-guard.sh'), 'exec 0<&-\nsleep 0.3\nexit 0\n');
-    expect(JSON.parse((await run(asks('invented '.repeat(100_000), 'deaf'), false, deaf)).out)).toEqual(NO);
+  /** The hook in a folder of its own beside this guard, or beside none. */
+  const beside = (name: string, guard?: string) => {
+    const file = path.join(dir, '.instar', 'hooks', name, 'hook.js');
+    fs.mkdirSync(path.dirname(file));
+    fs.copyFileSync(script, file);
+    if (guard !== undefined) fs.writeFileSync(path.join(path.dirname(file), 'dangerous-command-guard.sh'), guard);
+    return file;
+  };
+
+  it('a guard that does not take the whole command gives no answer, but its refusal still counts', async () => {
+    const long = 'invented '.repeat(100_000);
+    const results = await Promise.all([
+      run(asks(long, 'deaf'), false, beside('deaf', 'exec 0<&-\nsleep 0.3\nexit 0\n')),
+      run(asks(long, 'deaf-no'), false, beside('deaf-no', 'exec 0<&-\nsleep 0.3\nexit 2\n')),
+      run(asks('invented words', 'alone'), false, beside('alone')),
+    ]);
+    expect(results.map(({ out }) => JSON.parse(out))).toEqual([YES, NO, YES]);
+    expect(answers()).toMatchObject({
+      deaf: ['yes', 'guard did not take the whole command', false],
+      'deaf-no': ['no', 'guard refused', false],
+      alone: ['yes', 'guard missing', false],
+    });
   }, 20_000);
 
-  it('keeps the no when there is no guard', async () => {
-    const alone = path.join(dir, 'alone', 'hook.js');
-    fs.mkdirSync(path.dirname(alone));
-    fs.copyFileSync(script, alone);
-    expect(JSON.parse((await run(asks('invented words', 'alone'), false, alone)).out)).toEqual(NO);
+  it('a refusal in a structured answer wins, whatever form it has and whatever stands around it', async () => {
+    const forms = [
+      '{"decision":"block","reason":"invented"}',
+      '{"decision":{"behavior":"deny"}}',
+      '{"continue":false,"stopReason":"invented"}',
+      '{"hookSpecificOutput":{"permissionDecision":"d\\u0065ny"}}',
+      'invented hint\n{\n  "hookSpecificOutput": {\n    "permissionDecision":\n      "ask"\n  }\n}\ninvented end',
+      '{"decision":"approve","additionalContext":"=== SELF-VERIFICATION REQUIRED ==="}\n{"decision":"Block"}',
+      '{"decision":"deny","reason":"broken off',
+    ];
+    const results = await Promise.all(forms.map((form, i) => run(asks('invented words', `form-${i}`), false,
+      beside(`form-${i}`, `cat > /dev/null\ncat <<'END'\n${form}\nEND\n`))));
+    for (const [i, { out }] of results.entries()) expect({ i, out: JSON.parse(out) }).toEqual({ i, out: NO });
+    const seen = answers();
+    expect(forms.map((_, i) => seen[`form-${i}`])).toEqual(forms.map(() => ['no', 'guard refused', false]));
+  }, 20_000);
+
+  it('knows every text that the guard can give a session without refusing', async () => {
+    const guard = (migrator as unknown as { getDangerousCommandGuard(): string }).getDangerousCommandGuard();
+    const texts = [...guard.matchAll(/additionalContext\\*":\\*"([^."\\]+)/g)].map((m) => m[1]);
+    const said = texts.map((text, i) => ({ text, id: `text-${i}`, file: beside(`text-${i}`, `cat > /dev/null\nprintf '{"additionalContext":"%s"}' '${text}'\n`) }));
+    await Promise.all(said.map(({ id, file }) => run(asks('invented words', id), false, file)));
+    const seen = answers();
+    // A new text here is a mere hint, or a request the hook has to learn first.
+    expect(Object.fromEntries(said.map(({ text, id }) => [text, seen[id][0]]))).toEqual({
+      'No agent is set up here, so the deployment check did not run': 'yes',
+      'The deployment check returned a warning': 'yes',
+      '=== SELF-VERIFICATION REQUIRED ===': 'no',
+    });
   }, 20_000);
 
   it('leaves every other question undecided', async () => {

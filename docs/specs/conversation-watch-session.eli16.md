@@ -18,9 +18,9 @@ The dashboard has two conversation views. The Conversations view described above
 
 Since November 16 the dashboard has opened on the Conversations view by default, so on every machine it greeted people with "Conversations is not switched on here yet." The console now asks the server whether that view is switched on. When the server says it is off, the Conversations door and the first page open Chats instead. If someone still lands on the switched-off view, it explains that Chats shows the same conversations and offers an "Open Chats" button instead of a dead end. When the view is released, or when the server's answer is unclear, the door behaves exactly as before.
 
-## What it does not do yet
+## Slack conversations
 
-Slack conversations don't get the line yet, because their sessions are matched differently. That is on the list of remaining differences from the app.
+In Chats, a Slack conversation gets the line too. The number a Slack conversation has in the list is only known on its own computer, so the page waits until that computer has sent the messages. They carry the name by which the session is known. The link then leads only to a session with exactly that name on exactly that computer. Without such a name, or when the computer does not answer, the page says so and shows no link.
 
 ## What you need to decide
 

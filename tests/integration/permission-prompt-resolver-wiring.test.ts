@@ -197,4 +197,10 @@ it('a guide with the old promise gets the new text once', async () => {
   expect(once).toContain('### After it\n\nstays');
   expect(once.split('### Permission-Prompt Floor').length - 1).toBe(1);
   expect(migrate()).toBe(once);
+  // A guide that has the section from an earlier version, with its old sentence, says the same afterwards.
+  expect(once).toContain('My guard against destructive commands decides that.');
+  const at = once.indexOf('For Claude Code one question');
+  const end = 'do not show what would be allowed.';
+  fs.writeFileSync(guide, once.slice(0, at) + 'For Claude Code nobody answers that by machine: the words on a screen ' + once.slice(once.indexOf(end, at)));
+  expect(migrate()).toBe(once);
 });
