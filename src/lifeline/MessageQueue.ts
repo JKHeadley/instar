@@ -88,7 +88,7 @@ export class MessageQueue {
    *  - skips a message whose id is already queued (no duplicate copies to retry), and
    *  - skips a message whose id was already delivered/dropped this process (the
    *    replay-of-already-delivered loop).
-   * Returns true if the message was actually added.
+   * Returns true only after a durable write. Keep unsaved entries in memory for replay.
    */
   enqueue(msg: QueuedMessage): boolean {
     // A pairing invite carries a one-time secret: it is never written to disk here
@@ -113,8 +113,7 @@ export class MessageQueue {
       msg = { ...msg, replyTo: { messageId, ...(text.includes(INVITE_PREFIX) ? {} : { text: enabled ? maskInbound(text, { enabled }).text : text }) } };
     }
     this.queue.push(msg);
-    this.save();
-    return true;
+    return this.save();
   }
 
   /**
@@ -211,13 +210,15 @@ export class MessageQueue {
     }
   }
 
-  private save(): void {
+  private save(): boolean {
     try {
       const tmpPath = `${this.queuePath}.${process.pid}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify(this.queue, null, 2));
       fs.renameSync(tmpPath, this.queuePath);
+      return true;
     } catch (err) {
       console.error(`[MessageQueue] Failed to save: ${err}`);
+      return false;
     }
   }
 }
