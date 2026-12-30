@@ -75,22 +75,39 @@ const SHELL_LINE = /^[-+]?\s*(?:fi|esac|done|then|(?:el)?if \[.*|for \w+ in .*; 
 const STARTS_A_SHELL = /['"`](?:\/bin\/|\/usr\/bin\/env )?(?:ba|z)?sh['"` ]|\.sh\b/;
 /** So many lines around a change belong to its place, before and after it, in the old file and in the new one. */
 export const PLACE_LINES = 60;
+/** A source whose importers can be found by reading imports. */
+const HAS_IMPORTERS = /\.[cm]?[jt]sx?$/;
+/**
+ * With more test files than this on a Mac the whole change stays home. The Mac runs its part one file after another: a much
+ * longer list comes near the time after which that part is ended, and keeps the Mac from its other work.
+ */
+export const MAC_TESTS_MAX = 550;
+
+/** What of a change must be tested on a Mac: these changed tests, and every test that reaches one of these sources. Both empty: nothing. */
+export interface NeedsAMac { tests: string[]; sources: string[] }
 
 /**
- * Whether a change may be tested on borrowed Linux machines. Those would run only its Linux branch, with another
- * bash and other command line tools, and could call a fault green that only a Mac shows. `read` gives, for a test, the
+ * Whether a change may be tested on borrowed Linux machines, and what of it stays on a Mac. Those machines would run only
+ * its Linux branch, with another bash and other command line tools, and could call a fault green that only a Mac shows.
+ * Null: the whole change stays home. `read` gives, for a test, the
  * whole file as it stands in the tested change; for a source its difference with PLACE_LINES around it, removed lines
  * included, so that a removed Mac branch counts too. '' = a removed test; null = unreadable: the change stays home.
  * Without `read` only the paths are asked, which is enough to refuse early, never to start.
  */
-export function mayTestOutside(files: readonly string[] | null | undefined, read?: (path: string) => string | null): boolean {
-  if (!files || files.length === 0 || files.length >= 100) return false;
-  return files.map(normalizePath).every((p) => {
-    if (isShared(p) || matchesAny(p, HOME_PATHS)) return false;
+export function mayTestOutside(files: readonly string[] | null | undefined, read?: (path: string) => string | null): NeedsAMac | null {
+  if (!files || files.length === 0 || files.length >= 100) return null;
+  const needs: NeedsAMac = { tests: [], sources: [] };
+  for (const p of files.map(normalizePath)) {
+    if (isShared(p) || matchesAny(p, HOME_PATHS)) return null;
     const test = p.startsWith('tests/');
-    if (!read || (!test && !/^(src|packages)\//.test(p))) return true;
+    if (!read || (!test && !/^(src|packages)\//.test(p))) continue;
     const text = read(p);
-    if (text === null) return false;
-    return test ? !STARTS_A_SHELL.test(text) : !MAC_PLACE.test(text) && !SHELL_LINE.test(text);
-  });
+    if (text === null) return null;
+    if (test) { if (STARTS_A_SHELL.test(text)) needs.tests.push(p); continue; }
+    if (!MAC_PLACE.test(text) && !SHELL_LINE.test(text)) continue;
+    // Nothing imports a source that is gone, or one that is no code: nobody can say which tests knew it.
+    if (/^\+\+\+ \/dev\/null$/m.test(text) || !HAS_IMPORTERS.test(p)) return null;
+    needs.sources.push(p);
+  }
+  return needs;
 }

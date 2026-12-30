@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type * as TS from 'typescript';
+import { lex } from './borrowedEligibility.js';
 import { loadTypescript } from './skipRatchet.js';
 
 export type TsModule = typeof TS;
@@ -265,21 +266,106 @@ export function runtimeImportGraph(roots: readonly string[], tsModule?: TsModule
     const f = stack.pop()!;
     if (seen.has(f)) continue;
     seen.add(f);
-    // A data file (`.json`) is reached but has no imports of its own: it is a leaf, not parsed.
-    if (!CODE_EXT.test(f)) continue;
-    for (const spec of cachedSpecifiers(ts, f)) {
-      if (!spec.startsWith('./') && !spec.startsWith('../')) {
-        const target = resolveBare(f, spec, aliases);
-        if (target !== null && !seen.has(target)) stack.push(target);
-        continue;
-      }
-      const r = resolveSpecifier(f, spec);
-      // A relative import that resolves to no file is an unknown edge, not a missing one.
-      if (r === null) throw new Error(`import-scan-failed: relative import ${spec} resolves to no file in ${f}`);
-      if (!seen.has(r)) stack.push(r);
-    }
+    for (const r of importedFiles(ts, f, aliases)) if (!seen.has(r)) stack.push(r);
   }
   return [...seen].sort();
+}
+
+/** The files one file imports when it runs. Throws when one of them cannot be known. */
+function importedFiles(ts: TsModule, f: string, aliases: readonly TestAlias[]): string[] {
+  // A data file (`.json`) is reached but has no imports of its own: it is a leaf, not parsed.
+  if (!CODE_EXT.test(f)) return [];
+  const out: string[] = [];
+  for (const spec of cachedSpecifiers(ts, f)) {
+    if (!spec.startsWith('./') && !spec.startsWith('../')) {
+      const target = resolveBare(f, spec, aliases);
+      if (target !== null) out.push(target);
+      continue;
+    }
+    const r = resolveSpecifier(f, spec);
+    // A relative import that resolves to no file is an unknown edge, not a missing one.
+    if (r === null) throw new Error(`import-scan-failed: relative import ${spec} resolves to no file in ${f}`);
+    out.push(r);
+  }
+  return out;
+}
+
+/**
+ * A source file started by its place, not imported: `new URL('./x.js', import.meta.url)`, or the name of a worker or of a
+ * second program in quotes. `cli.js` is left out: it starts everything, and the tests of the built program count anyway.
+ */
+const STARTED = /new URL\(\s*['"`]\.{1,2}\/(?:[^'"`\s]*\/)?([\w.-]+)\.[cm]?[jt]s['"`]\s*,\s*import\.meta\.url|['"`](?:[^'"`\s]*\/)?([\w.-]+(?:[Ww]orker|Main|Cli))\.[cm]?js['"`]/g;
+
+/**
+ * Of `tests`, those that can reach one of `sources` when they run, directly or through other files (all repo-relative,
+ * under `runDir`). What cannot be ruled out counts: a file with an import nobody can follow, and a test-side file that
+ * names the built program, reach every source. A worker or a second program that is started by its place
+ * counts as imported. Throws when no test at all reaches one of the sources: then nobody knows what tests it.
+ * Each file is parsed once, also for thousands of tests.
+ */
+export function testsReaching(runDir: string, tests: readonly string[], sources: readonly string[], tsModule?: TsModule): string[] {
+  const root = path.resolve(runDir);
+  const ts = tsModule ?? loadTypescript([root]);
+  rootCache.clear();
+  workspaceCache.clear();
+  dependencyCache.clear();
+  const groups = new Map<string, string[]>();
+  for (const t of tests) {
+    const key = JSON.stringify(walkAliases([path.join(root, t)]));
+    groups.set(key, [...(groups.get(key) ?? []), t]);
+  }
+  const testSide = path.join(root, 'tests') + path.sep;
+  const named = new Map<string, string[]>();
+  for (const name of fs.readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' })) {
+    if (!CODE_EXT.test(name)) continue;
+    const stem = path.basename(name).replace(CODE_EXT, '');
+    named.set(stem, [...(named.get(stem) ?? []), path.join(root, 'src', name)]);
+  }
+  const texts = new Map<string, { built: boolean; starts: string[] }>();
+  const read = (f: string) => {
+    let said = texts.get(f);
+    if (said) return said;
+    const code = CODE_EXT.test(f) ? lex(fs.readFileSync(f, 'utf-8')).noComments : ''; // a comment starts nothing
+    const starts = f.startsWith(testSide) ? [] : [...code.matchAll(STARTED)].flatMap((m) => named.get(m[1] ?? m[2]) ?? []);
+    said = { built: f.startsWith(testSide) && (BUILT_OUTPUT.test(code) || RUNNABLE_ENTRY.test(code)), starts };
+    texts.set(f, said);
+    return said;
+  };
+  const reached = new Set<string>();
+  const found = new Set<string>();
+  for (const [key, group] of groups) {
+    const aliases = JSON.parse(key) as TestAlias[];
+    const importers = new Map<string, string[]>();
+    const reaching = sources.map((s) => path.join(root, s));
+    const seen = new Set<string>();
+    const stack = group.map((t) => path.join(root, t));
+    while (stack.length) {
+      const f = stack.pop()!;
+      if (seen.has(f)) continue;
+      seen.add(f);
+      try {
+        const { built, starts } = read(f);
+        if (built) reaching.push(f);
+        for (const to of [...starts, ...importedFiles(ts, f, aliases)]) {
+          const from = importers.get(to);
+          if (from) from.push(f); else importers.set(to, [f]);
+          stack.push(to);
+        }
+      } catch { reaching.push(f); } // @silent-fallback-ok — what cannot be read counts as reaching: its tests stay on the Mac
+    }
+    for (const s of sources) if (seen.has(path.join(root, s))) reached.add(s);
+    const known = new Set<string>();
+    while (reaching.length) {
+      const f = reaching.pop()!;
+      if (known.has(f)) continue;
+      known.add(f);
+      reaching.push(...(importers.get(f) ?? []));
+    }
+    for (const t of group) if (known.has(path.join(root, t))) found.add(t);
+  }
+  const alone = sources.find((s) => !reached.has(s));
+  if (alone !== undefined) throw new Error(`no test reaches ${alone}`);
+  return tests.filter((t) => found.has(t));
 }
 
 /** Why a test-side file can reach changed code at runtime without an import edge. */
