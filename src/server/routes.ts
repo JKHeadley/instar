@@ -999,6 +999,7 @@ import { isJunkPayload } from '../core/junk-payload.js';
 import { detectLocalhostLink } from '../core/localhost-link.js';
 import { foldKeyForConversation } from '../monitoring/FoldHoldStore.js';
 import { RelayRefusedError } from '../core/TelegramRelay.js';
+import { ownLinkDomains, UNSEEN_LINK_RULE, unseenLinkHint } from '../core/unseenLinks.js';
 import { isOperationReference } from '../messaging/telegram-origin/OriginPolicyVerdict.js';
 import { AdvisoryAnswerClosedError } from '../messaging/telegram-origin/types.js';
 import { scrubForStore } from '../core/durableSecretScrub.js';
@@ -5206,6 +5207,44 @@ export function createRoutes(ctx: RouteContext): Router {
       return null; // @silent-fallback-ok: the look is only a hint; the message goes out as before
     }
   };
+  /** The addresses a sender has answered for (sent anyway with a reason), so another hint's second round does not ask again. */
+  const settledLinks = new Set<string>();
+  /**
+   * A web address the sending session was never given (src/core/unseenLinks.ts): the hand-back, or null.
+   * It is asked on the machine where the session runs, because only that one has the session's record.
+   */
+  const unseenLinkRefusal = async (text: string, channel: string, options: Parameters<typeof evaluateOutbound>[2]): Promise<OutboundEvaluation | null> => {
+    if ((options.messageKind ?? 'reply') !== 'reply' || options.noReactionPossible === true) return null;
+    try {
+      const producer = ctx.telegramOrigin?.service.hasProducerContext() ? ctx.telegramOrigin.service.currentProducer() : undefined;
+      if (producer && producer.producerKind !== 'session') return null;
+      const id = options.senderSession ?? producer?.sessionId;
+      const tunnel = ctx.tunnel?.getExternalUrl?.('/');
+      const own = ownLinkDomains([tunnel ? new URL(tunnel).hostname : null, (ctx.config as { tunnel?: { hostname?: string } }).tunnel?.hostname?.replace(/^https?:\/\//, '').split(/[/:]/)[0]]);
+      const hint = await unseenLinkHint(text, { own, settled: settledLinks, record: () => {
+        const s = ctx.sessionManager.listRunningSessions().find((x) => (id ? x.id === id || x.tmuxSession === id
+          : channel === 'telegram' ? options.topicId !== undefined && x.telegramTopicId === options.topicId
+            : channel === 'slack' && !!x.slackChannelId && x.slackChannelId === options.attributionConversation));
+        return s?.claudeSessionId ? findSessionTranscript(s, ctx) : null;
+      } });
+      if (!hint) return null;
+      const reason = (options.toneAdvisoryAckReason ?? '').trim();
+      const verdict = { pass: false, rule: UNSEEN_LINK_RULE, issue: hint.issue, suggestion: hint.suggestion, latencyMs: 0, advisory: true };
+      if (options.toneAdvisoryAck === UNSEEN_LINK_RULE && reason.length >= TONE_ADVISORY_REASON_MIN) {
+        if (settledLinks.size > 500) settledLinks.clear();
+        for (const l of hint.links) settledLinks.add(l);
+        logToneGateDecision({ text, channel, topicId: options.topicId, signals: {}, result: { ...verdict, advisoryOverridden: true, overrideReasonHead: scrubForStore(reason).text.slice(0, 120) } });
+        return null;
+      }
+      logToneGateDecision({ text, channel, topicId: options.topicId, signals: {}, result: verdict });
+      const error = options.toneAdvisoryAck === UNSEEN_LINK_RULE ? 'tone-gate-advisory-reason-required' : 'tone-gate-advisory';
+      return { ok: false, status: 422, reason: error, body: { error, notSent: true, rule: UNSEEN_LINK_RULE, issue: hint.issue, suggestion: hint.suggestion,
+        howToProceed: `ADVISORY: the message was NOT sent, and the decision is yours. Correct the address, or re-send it unchanged with metadata.toneAdvisoryAck = "${UNSEEN_LINK_RULE}" ` +
+          'plus metadata.toneAdvisoryAckReason, one sentence that says where the address comes from.' } };
+    } catch {
+      return null; // @silent-fallback-ok: the look is only a hint; the message goes out as before
+    }
+  };
   /** `toneGate.waitingAskLinks.enabled`: unset = live on development agents, dark on the fleet. */
   const waitingAskLinksOn = (): boolean => {
     const boot = (ctx.config as { toneGate?: { waitingAskLinks?: { enabled?: boolean } } }).toneGate?.waitingAskLinks?.enabled;
@@ -5784,6 +5823,14 @@ export function createRoutes(ctx: RouteContext): Router {
     'Search 2-3 keywords first: GET /mobile/conversations/search?q=WORDS&scope=pool, then GET /work-board. ' +
     'If it says partial, failedMachines or unsearched, say what was not searched.';
 
+  /** What to do instead of a message that only corrects an earlier one. Fixed text, so a model never proposes to send the correction after all. */
+  const CORRECTS_EARLIER_WAY_AROUND =
+    'If the person could come to harm or act on the wrong fact before your next message, send it again now, unchanged, with ' +
+    'that as the reason: it is not held as a correction again. If not, do not send it: repair the fact where it stands and ' +
+    'give it in that next message without looking back. Leaving it out completely is the right answer here; nothing has to be ' +
+    'sent again. Other news in it: send that without the correction. If the check of your result still runs, finish it and ' +
+    'send the result once.';
+
   /**
    * Record how the agent REACTED to an advisory nudge — the tone gate's first
    * real evidence source (`tone-agent-override-v1` / `tone-agent-complied-v1`).
@@ -5860,6 +5907,9 @@ export function createRoutes(ctx: RouteContext): Router {
   const ADVISORY_PENDING_TTL_MS = 10 * 60 * 1000;
   const ADVISORY_PENDING_MAX = 500;
   const pendingAdvisories = new Map<number, { rule: string; decisionRef?: string; textSha: string; at: number }>();
+
+  /** Texts whose writer named the harm of waiting: the correction rule is not asked about them again in the same window. */
+  const harmNamedFor = new Map<string, number>();
 
   function sha256Short(s: string): string {
     return createHash('sha256').update(s).digest('hex').slice(0, 32);
@@ -6149,6 +6199,8 @@ export function createRoutes(ctx: RouteContext): Router {
       topicId?: number;
       /** A non-Telegram conversation (Slack channel, app key, JID, recipient). Feeds B23's recap test. */
       attributionConversation?: string;
+      /** The id or name of the session that wrote the text, where the caller knows it. */
+      senderSession?: string;
       allowDebugText?: boolean;
       allowDuplicate?: boolean;
       allowLocalhostLink?: boolean;
@@ -6180,6 +6232,8 @@ export function createRoutes(ctx: RouteContext): Router {
        * model-sourced signal.
        */
       liveArtefactSignals?: boolean;
+      /** The route knows that a session wrote this and reads the answer. Absent: a script may have, so a held message could be lost. */
+      writerReads?: boolean;
       /** A resend nobody can react to (a sentinel redrive): advisory-only signals that need a reaction are skipped. */
       noReactionPossible?: boolean;
       /** Word for word one of src/messaging/fixedHealthAlerts.ts: read once by people, so no model reads it again. The walls above still run. */
@@ -6259,6 +6313,8 @@ export function createRoutes(ctx: RouteContext): Router {
     }
 
     if (options.fixedHealthAlert) return { ok: true };
+    const unseenLink = await unseenLinkRefusal(text, channel, options);
+    if (unseenLink) return unseenLink;
     if (!ctx.messagingToneGate) return { ok: true }; // No authority configured — pass through
 
     try {
@@ -6601,6 +6657,18 @@ export function createRoutes(ctx: RouteContext): Router {
       const templateFingerprint =
         options.messageKind === 'automated' ? fingerprintAutomatedTemplate(text) : undefined;
       const hintReason = (options.toneAdvisoryAckReason ?? '').trim();
+      // The writer named a harm: the correction rule is not asked about this text again, every other rule still looks.
+      // Remembered, because another rule may hold the second try and the third names only that one.
+      const harmKey = `${channel}:${options.topicId ?? options.attributionConversation ?? ''}:${sha256Short(text)}`;
+      if (options.toneAdvisoryAck === 'B29_CORRECTS_EARLIER' && hintReason.length >= TONE_ADVISORY_REASON_MIN) {
+        for (const [key, at] of harmNamedFor) if (Date.now() - at > ADVISORY_PENDING_TTL_MS) harmNamedFor.delete(key);
+        harmNamedFor.set(harmKey, Date.now());
+        const held = options.topicId === undefined ? undefined : pendingAdvisories.get(options.topicId);
+        const heldHere = held?.rule === 'B29_CORRECTS_EARLIER' ? held : undefined;
+        if (heldHere) pendingAdvisories.delete(options.topicId!); // sent all the same, so no revision that proves the rule right
+        recordToneAdvisoryReaction({ decisionRef: options.toneAdvisoryDecisionRef ?? heldHere?.decisionRef, rule: 'B29_CORRECTS_EARLIER', reaction: 'override', reason: hintReason });
+      }
+      const harmNamed = Date.now() - (harmNamedFor.get(harmKey) ?? -Infinity) <= ADVISORY_PENDING_TTL_MS;
       const answersHint = options.toneAdvisoryComplied === ANSWERED_BEFORE_RULE || (options.toneAdvisoryAck === ANSWERED_BEFORE_RULE && hintReason.length >= TONE_ADVISORY_REASON_MIN);
       const answeredHint = answersHint && options.topicId !== undefined ? heldForAnswer.get(options.topicId) : undefined;
       if (answeredHint) { answeredHints.settle(options.topicId!, answeredHint); heldForAnswer.delete(options.topicId!); }
@@ -6622,6 +6690,7 @@ export function createRoutes(ctx: RouteContext): Router {
           signals,
           targetStyle: ctx.config.messagingStyle,
           messageKind: options.messageKind,
+          askCorrections: options.writerReads === true && kindForSignals === 'reply' && options.noReactionPossible !== true && !harmNamed,
           templateFingerprint,
           agentState,
           recipientClass,
@@ -6771,6 +6840,8 @@ export function createRoutes(ctx: RouteContext): Router {
       if (!result.pass && result.rule === 'B27_HISTORY_SCOPE') {
         result = { ...result, suggestion: `${HISTORY_SCOPE_WHERE_TO_LOOK}${result.suggestion ? ` ${result.suggestion}` : ''}` };
       }
+
+      if (!result.pass && result.rule === 'B29_CORRECTS_EARLIER') result = { ...result, suggestion: CORRECTS_EARLIER_WAY_AROUND };
 
       // Structured observability: log every decision the authority made. This is
       // the "why I blocked" log — over-block audits read this. Invalid-rule
@@ -7062,6 +7133,7 @@ export function createRoutes(ctx: RouteContext): Router {
       topicId?: number;
       /** A non-Telegram conversation (Slack channel, app key, JID, recipient). Feeds B23's recap test. */
       attributionConversation?: string;
+      senderSession?: string;
       allowDebugText?: boolean;
       allowDuplicate?: boolean;
       allowLocalhostLink?: boolean;
@@ -7073,6 +7145,7 @@ export function createRoutes(ctx: RouteContext): Router {
       toneAdvisoryComplied?: string;
       /** jev-signal-live opt-in — see evaluateOutbound's option doc. */
       liveArtefactSignals?: boolean;
+      writerReads?: boolean;
       /** Real conversational reply context, not an unsolicited announcement or job. */
       conversationReply?: boolean;
       /** A resend nobody can react to (a sentinel redrive); see evaluateOutbound. */
@@ -7199,7 +7272,10 @@ export function createRoutes(ctx: RouteContext): Router {
         ...(record.destination.topicId === null ? {} : { topicId: Number(record.destination.topicId) }),
         messageKind: record.producerKind === 'session' ? 'reply' : 'automated',
         ...input.reaction,
+        // A session of another machine has no record here; that machine has asked about its links itself.
+        senderSession: record.sessionId ?? 'unknown',
         liveArtefactSignals: true,
+        writerReads: true,
       });
       if (!decision.ok && record.producerKind === 'session' && record.notification?.origin !== 'automated'
         && !ctx.telegramOrigin!.service.notificationJobSession(record.sessionId)) {
@@ -25823,6 +25899,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // credential wall. (A willRelay hand-off is walled by the lease holder's
     // own receive path, which re-enters the full authority.)
     if ((isProxy || isSystemTemplate) && refuseIfCredential(text, res)) return;
+    const noReactionPossible = typeof deliveryId === 'string' && /^[0-9a-f-]{16,64}$/i.test(deliveryId) && ctx.pendingRelayLookup?.(deliveryId) === true;
     const gateLocally = async (): Promise<boolean> => {
       if (await checkOutboundMessage(text, 'telegram', res, {
         topicId,
@@ -25837,9 +25914,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         toneAdvisoryComplied,
         // jev-signal-live: this reply path carries the acknowledge-and-override fields.
         liveArtefactSignals: true,
+        writerReads: true,
         // A sentinel redrive has nobody to react to a nudge, and the recovery policy treats any 422
         // as final, so B22 must not hold it. A fabricated header does not buy this: it must match a queue row.
-        noReactionPossible: typeof deliveryId === 'string' && /^[0-9a-f-]{16,64}$/i.test(deliveryId) && ctx.pendingRelayLookup?.(deliveryId) === true,
+        noReactionPossible,
       })) return false;
       ctx.telegramOrigin?.service.markCurrentSendPolicyReviewed();
       return true;
@@ -25847,6 +25925,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // a2a-single-agent-identity §4.1: the gate skipped here for a relay is
     // re-run below if the adapter finds the send must proceed LOCALLY after all.
     const gateSkippedForRelay = !isProxy && !isSystemTemplate && willRelay;
+    if (gateSkippedForRelay) {
+      const unseenLink = await unseenLinkRefusal(text, 'telegram', { topicId, messageKind, noReactionPossible, toneAdvisoryAck, toneAdvisoryAckReason });
+      if (unseenLink && !unseenLink.ok) { res.status(unseenLink.status).json(unseenLink.body); return; }
+    }
     if (!isProxy && !isSystemTemplate && !willRelay) {
       if (!await gateLocally()) return;
     }
@@ -27988,6 +28070,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // Telegram feature. A Slack override that recorded nothing would make
         // the meter's sample silently channel-dependent.
         ...toneAdvisoryMetadata(metadata),
+        // A plain script and a queued resend carry no session mark: for them a held message would be lost.
+        writerReads: (fromSession || typeof originHeader(req) === 'string') && !(hasSlackDeliveryId && ctx.pendingRelayLookup?.(slackDeliveryId as string) === true),
         // Kind threading mirrors /telegram/reply — the jargon/filePath signal
         // computation is single-sourced inside evaluateOutbound, so every
         // channel gets it uniformly (spec outbound-jargon-filepath-gap §2.2).
@@ -28265,7 +28349,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ? req.body.metadata as Record<string, unknown> : undefined;
     // With no caption, the file names are what the operator reads: they go through the same check.
     const outboundText = text.trim() ? text : (preparedFiles?.snapshots ?? []).map(s => s.filename).join('\n');
-    if (outboundText.trim() && await checkOutboundMessage(outboundText, 'app', res, { attributionConversation: key, ...toneAdvisoryMetadata(replyMetadata) })) {
+    if (outboundText.trim() && await checkOutboundMessage(outboundText, 'app', res, { attributionConversation: key, senderSession: appBoundSession ?? undefined, writerReads: !!appBoundSession, ...toneAdvisoryMetadata(replyMetadata) })) {
       if (preparedFiles) discardPrepared(app.media, preparedFiles);
       return;
     }
