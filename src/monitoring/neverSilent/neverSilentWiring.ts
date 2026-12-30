@@ -9,7 +9,8 @@ import path from 'node:path';
 import { NeverSilentStore, type ConversationPlatform } from './NeverSilentStore.js';
 import { NeverSilentWatcher, parseAskCallback, type LabelledRedrive, type NeverSilentConfig, type NoticeSendOutcome, type NoticeUndelivered, type SessionFacts, type OwnerPushResult } from './NeverSilentWatcher.js';
 import type { PushBatch } from './NeverSilentStore.js';
-import { ConversationSilenceJudge, type RefereeRoute } from './ConversationSilenceJudge.js';
+import { ConversationSilenceJudge, type RefereeRoute, type SilenceVerdict } from './ConversationSilenceJudge.js';
+import type { NeverSilentDeps } from './NeverSilentWatcher.js';
 import { ENGINE_LOGIN_READERS } from '../../providers/adapters/engineSessionHooks.js';
 import type { IntelligenceFramework } from '../../core/intelligenceProviderFactory.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../../core/frameworkFacts.js';
@@ -119,6 +120,8 @@ export interface NeverSilentWiring {
   handleTelegramTap: (tap: { data: string; fromIsOwner: boolean }) => Promise<TapAnswer>;
   /** A reader-visible send on this platform succeeded (egress hook). */
   onPlatformSendOk: (platform: ConversationPlatform) => void;
+  /** Asks the same judge about one silent session, with what was measured beside the screen. Null = not asked. */
+  judgeSession: (tmuxSession: string, acceptedAt: number, pane: string, measured: string[]) => Promise<SilenceVerdict | null>;
   start: (intervalMs?: number) => void;
   stop: () => void;
 }
@@ -175,13 +178,8 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     return f ? { tmuxSession: tmux, ...f } : null;
   };
 
-  const watcher = new NeverSilentWatcher({
-    store,
-    config: input.config,
-    judge,
-    resolveSession: resolve,
-    ...(input.awaitingMachineFor ? { awaitingMachine: input.awaitingMachineFor } : {}),
-    capturePane: input.capturePane,
+  /** What the judge is told beside the screen. */
+  const facts: Pick<NeverSilentDeps, 'authStatus' | 'accountFacts' | 'healthyByFramework' | 'hints'> = {
     authStatus: async (framework, configHome) => {
       const reader = framework ? ENGINE_LOGIN_READERS[framework as IntelligenceFramework] : undefined;
       if (!reader || !configHome) return null;
@@ -197,12 +195,6 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       for (const a of signedIn()) out[a.framework] = (out[a.framework] ?? 0) + 1;
       return out;
     },
-    sameEngineHealthy: (fw, exclude) => !!fw && healthy(fw, exclude).length > 0,
-    fallbackEngine: (platform, stuck, tried) => {
-      if (platform !== 'telegram') return null; // engine moves are keyed on Telegram topics
-      return agyMoverCandidates(healthyEngines(), input.enabledFrameworks?.() ?? null)
-        .find((fw) => fw !== stuck && !tried.includes(fw)) ?? null;
-    },
     hints: (pane) => {
       const out: string[] = [];
       try {
@@ -210,6 +202,22 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
         if (m.loginExpired) out.push(`an older login-expired wording check matched: "${(m.matchedLine ?? '').slice(0, 80)}"`);
       } catch { /* @silent-fallback-ok — a hint only; the judge decides */ }
       return out;
+    },
+  };
+
+  const watcher = new NeverSilentWatcher({
+    store,
+    config: input.config,
+    judge,
+    resolveSession: resolve,
+    ...(input.awaitingMachineFor ? { awaitingMachine: input.awaitingMachineFor } : {}),
+    capturePane: input.capturePane,
+    ...facts,
+    sameEngineHealthy: (fw, exclude) => !!fw && healthy(fw, exclude).length > 0,
+    fallbackEngine: (platform, stuck, tried) => {
+      if (platform !== 'telegram') return null; // engine moves are keyed on Telegram topics
+      return agyMoverCandidates(healthyEngines(), input.enabledFrameworks?.() ?? null)
+        .find((fw) => fw !== stuck && !tried.includes(fw)) ?? null;
     },
     isProtected: input.isProtected,
     isPinned: (platform, key) => {
@@ -315,6 +323,15 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       const nonce = parseAskCallback(tap.data);
       if (!nonce) return 'That button is no longer active.';
       return watcher.handleAskTap(nonce, tap.fromIsOwner);
+    },
+    judgeSession: async (tmuxSession, acceptedAt, pane, measured) => {
+      const s = input.config().judge ? input.sessionFacts(tmuxSession) : null;
+      if (!s?.alive) return null;
+      return judge.judge({
+        framework: s.framework, authStatus: await facts.authStatus(s.framework, s.configHome), account: facts.accountFacts(s.accountId),
+        healthyByFramework: facts.healthyByFramework(), pane, hints: [...facts.hints(pane), ...measured],
+        timing: { acceptedAt, now: now(), sessionAlive: true, startedFirstTurn: null },
+      });
     },
     start: (intervalMs = 15_000) => {
       if (timer) return;
