@@ -13,6 +13,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const mockTmuxSessions = new Set<string>();
 const mockChildProcessControl = vi.hoisted(() => ({
+  table: null as string | null,
   killError: null as Error | null,
   lastKillOptions: null as Record<string, unknown> | null,
 }));
@@ -20,6 +21,10 @@ const mockChildProcessControl = vi.hoisted(() => ({
 vi.mock('node:child_process', () => {
   const handle = (args?: string[]) => {
     if (!args) return '';
+    if (mockChildProcessControl.table !== null) {
+      if (args[0] === 'list-panes') return '41';
+      if (args[0] === '-eo') return mockChildProcessControl.table;
+    }
     if (args[0] === 'new-session') {
       const sIdx = args.indexOf('-s');
       if (sIdx >= 0 && args[sIdx + 1]) mockTmuxSessions.add(args[sIdx + 1]);
@@ -53,6 +58,7 @@ vi.mock('node:child_process', () => {
   };
 });
 
+import { SessionDrainRunner, DEFAULT_DRAIN_RUNNER_CONFIG } from '../../src/core/SessionDrainRunner.js';
 import { SessionManager, type SessionTerminateAuthority } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { ReapGuard, type ReapGuardDeps } from '../../src/core/ReapGuard.js';
@@ -85,6 +91,7 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
       bindMaintenanceTickForTesting: (tick) => { maintenanceTick = tick; },
     });
     mockTmuxSessions.clear();
+    mockChildProcessControl.table = null;
     mockChildProcessControl.killError = null;
     mockChildProcessControl.lastKillOptions = null;
   });
@@ -402,6 +409,89 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
     const r = await terminateAuthority(s.id, 'reaped-idle', { bypassActiveProcessKeep: true });
     expect(r).toEqual({ terminated: false, skipped: 'main-process-active' });
     expect(state.getSession(s.id)!.status).toBe('running');
+  });
+
+  describe('moving a Codex conversation', () => {
+    const idle = 'PID PPID TIME COMMAND\n41 1 00:00:01 codex\n42 41 00:00:01 /bin/codex-code-mode-host --listen /tmp/test.sock';
+    const child = '\n43 42 00:00:01 node build.js';
+
+    async function setup() {
+      const s = await spawn('move-example');
+      state.saveSession({ ...s, framework: 'codex-cli' });
+      mockChildProcessControl.table = idle;
+      const footer = '  gpt-5.6-sol default · /tmp/project · Main';
+      vi.spyOn(manager, 'captureCodexComposerFrame').mockReturnValue({
+        ansiViewport: ['history', '', '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m', '', footer, '', ''].join('\n'),
+        joinedViewport: ['history', '', '› Ask Codex to do anything', '', footer, '', ''].join('\n'),
+        cursorX: 2, cursorY: 2, width: 80, height: 6, alternateOn: false, paneInMode: false, stableMetadata: true,
+      });
+      manager.setReapGuard(guardWith({ hasActiveProcesses: name => manager.hasActiveProcesses(name) }),
+        name => manager.hasActiveProcesses(name, true));
+      const quiet = () => !manager.isSessionActivelyWorking(s.tmuxSession, 'topic-transfer');
+      const close = (force: boolean) => terminateAuthority(s.id, 'moving conversation', {
+        via: 'ws12-drain', topicTransferClose: true, bypassActiveProcessKeep: force,
+      });
+      let elapsed = 0;
+      const notify = vi.fn();
+      const runner = new SessionDrainRunner({
+        selfMachineId: 'source',
+        readOwnership: () => ({ sessionKey: '7', ownerMachineId: 'source', status: 'active', ownershipEpoch: 1,
+          nonce: 'n', timestamp: 1, updatedAt: new Date(1).toISOString() }),
+        cas: () => ({ ok: true }), suspendAutonomousRun: () => ({ suspended: false }),
+        sessionQuiet: quiet, emergencyStopActive: () => false,
+        terminateSession: (_key, _reason, opts) => close(opts.force),
+        markInterrupted: vi.fn(), notifyInterrupted: notify,
+        now: () => elapsed, sleep: async ms => { elapsed += ms; }, nonce: () => 'n',
+      });
+      return { s, quiet, close, notify, elapsed: () => elapsed,
+        run: () => runner.run({ sessionKey: '7', target: 'destination', senderObservedEpoch: 1 }) };
+    }
+
+    it('moves an idle Codex listener on the first poll without an interruption notice', async () => {
+      const h = await setup();
+      const ended = vi.fn();
+      manager.on('sessionComplete', ended);
+      expect(manager.hasActiveProcesses(h.s.tmuxSession)).toBe(true);
+      expect(await h.run()).toMatchObject({ status: 'drained', drainedInMs: 0, claimLanded: true });
+      expect(ended).toHaveBeenCalledTimes(1);
+      expect(h.notify).not.toHaveBeenCalled();
+      expect(state.getSession(h.s.id)?.endedWorkEvidence ?? []).not.toContain('active-process');
+    });
+
+    it('waits thirty seconds for a command under the listener and moves with one notice', async () => {
+      const h = await setup();
+      mockChildProcessControl.table = idle + child;
+      const result = await h.run();
+      expect(h.elapsed()).toBe(DEFAULT_DRAIN_RUNNER_CONFIG.drainBoundMs);
+      expect(result).toMatchObject({ status: 'drained-interrupted', drainedInMs: 30_000, claimLanded: true });
+      expect(state.getSession(h.s.id)?.status).toBe('completed');
+      expect(h.notify).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads the tree again when a command starts after a quiet move poll', async () => {
+      const h = await setup();
+      expect(h.quiet()).toBe(true);
+      mockChildProcessControl.table = idle + '\n44 41 00:00:01 /bin/zsh -lc build';
+      expect(await h.close(false)).toEqual({ terminated: false, skipped: 'active-process' });
+      expect(state.getSession(h.s.id)?.status).toBe('running');
+    });
+
+    it('keeps Codex alive when the move cannot inspect its processes or composer', async () => {
+      const h = await setup();
+      mockChildProcessControl.table = '';
+      expect(h.quiet()).toBe(false);
+      expect(await h.close(false)).toEqual({ terminated: false, skipped: 'active-process' });
+      mockChildProcessControl.table = idle;
+      vi.mocked(manager.captureCodexComposerFrame).mockReturnValue(null);
+      expect(h.quiet()).toBe(false);
+      expect(await h.close(false)).toEqual({ terminated: false, skipped: 'active-process' });
+      expect(state.getSession(h.s.id)?.status).toBe('running');
+    });
+  });
+
+  it('keeps an idle Claude pane quiet when its session record is missing', () => {
+    mockTmuxSessions.add('claude-without-record');
+    expect(manager.isSessionActivelyWorking('claude-without-record', 'topic-transfer')).toBe(false);
   });
 
   // ── topic-transfer drain close (topicTransferClose, 2026-10-23 incident) ────

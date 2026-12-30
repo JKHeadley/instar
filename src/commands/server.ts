@@ -32697,13 +32697,13 @@ export async function startServer(options: StartOptions): Promise<void> {
             sessionQuiet: (sk) => {
               if (sk.startsWith('app:')) {
                 const name = _conversationPorts?.session(sk) ?? null;
-                return !name || !sessionManager.isSessionAlive(name) || !sessionManager.isSessionActivelyWorking(name);
+                return !name || !sessionManager.isSessionAlive(name) || !sessionManager.isSessionActivelyWorking(name, 'topic-transfer');
               }
               const topicNum = Number(sk);
               if (!Number.isFinite(topicNum) || !telegram) return true; // nothing local to drain
               const tmux = telegram.getSessionForTopic(topicNum);
               if (!tmux || !sessionManager.isSessionAlive(tmux)) return true;
-              return !sessionManager.isSessionActivelyWorking(tmux);
+              return !sessionManager.isSessionActivelyWorking(tmux, 'topic-transfer');
             },
             // Emergency stop: the durable flag file freshly touched (within the
             // drain window's scale) — a stale flag from an old stop must not
