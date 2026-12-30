@@ -18,8 +18,8 @@
 
 import crypto from 'node:crypto';
 import { validateRentalAggregate } from './rentalEvidence.js';
-import { mayTestOutside, PLACE_LINES } from './landingApart.js';
-import { OUTSIDE_MAX_MS, runOutside, type OutsideNote } from './outsideRun.js';
+import { MAC_TESTS_MAX, mayTestOutside, PLACE_LINES, type NeedsAMac } from './landingApart.js';
+import { homeFiles, OUTSIDE_MAX_MS, runOutside, type OutsideNote } from './outsideRun.js';
 import { runRental, type RentalRunInput, type RentalReceipt, type RentalTransport } from './rentalRunner.js';
 import type { SplitAssignment, SplitReport } from './splitEvidence.js';
 import { validOrdered } from './trainDispatch.js';
@@ -217,6 +217,8 @@ export interface OrchestratorSeams {
    * included): runtimeImportGraph.ts. Throws when the scan cannot be trusted; the caller refuses.
    */
   importGraph?(files: string[]): string[];
+  /** Of `tests`, those that can reach one of `sources`, all repo-relative (runtimeImportGraph.ts). Throws when nothing can be read. */
+  testsReaching?(runDir: string, tests: readonly string[], sources: readonly string[]): string[];
   /**
    * For a failed file no import edge links to the change: the first test-side file of its graph
    * (`rel`, repo-relative) that can run changed code anyway (built output, a runnable entry, a
@@ -797,6 +799,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
   let rentalCurrent: (() => boolean) | undefined;
   let outsideNote: OutsideNote | undefined;
   let sentOutside = false;
+  let needsAMac: NeedsAMac | null = null;
+  let staysHome: string[] = [];
   const tempDirs: string[] = [];
   /** Raw lane and re-run reports written this run; a red run keeps them (bounded) beside its record. */
   const rawReportFiles: string[] = [];
@@ -1040,7 +1044,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
           : ['commit-tree', mergeTree, '-p', input.baseSha, '-p', input.headSha, '-m', VERIFY_COMMIT_MESSAGE],
         'commit-tree',
       )).trim();
-      if (input.outside && !await maySendOutside()) throw new Requeue('outside-needs-a-mac');
+      if (input.outside && !(needsAMac = await maySendOutside())) throw new Requeue('outside-needs-a-mac');
     }
 
     if (trainCurrent && !trainCurrent()) throw new RunError('train-input', 'pins changed before base measurement');
@@ -1063,6 +1067,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         }
       }
     }
+    if (needsAMac && (needsAMac.tests.length || needsAMac.sources.length)) staysHome = await testsForAMac(needsAMac);
     await seams.fs.removeTree(p.reportsDir);
     seams.fs.mkdirp(p.reportsDir);
 
@@ -1409,6 +1414,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
           result = await runOutside({
             inventory, tree, node: input.nodeVersion, stop: stopLanes,
             textOf: file => seams.fs.readFile(path.join(p.runDir, file)),
+            staysHome,
             runHome: group => runLane(LANES.find(l => l.name === group.lane)!, group),
             askOutside: files => ask(outside, 'outside', files),
             ...(outsideMac ? { askMac: files => ask(outsideMac, 'mac', files) } : {}),
@@ -1452,18 +1458,37 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
     }
 
     /** The change itself, asked once more on the real files: what needs a Mac is not sent (landingApart.ts). It reads git only, so nothing is installed or built for a change that stays. */
-    async function maySendOutside(): Promise<boolean> {
+    async function maySendOutside(): Promise<NeedsAMac | null> {
       try {
         const span = input.baseSha + '...' + input.headSha;
         const rows = parseNameStatus(await gitOk(['diff', '--name-status', '--no-renames', span], 'outside'));
         const texts = new Map<string, string>();
         for (const { status, path: file } of rows) {
-          if (file.startsWith('"')) return false; // a name git had to quote
+          if (file.startsWith('"')) return null; // a name git had to quote
           if (/^(src|packages)\//.test(file)) texts.set(file, await gitOk(['diff', '--no-ext-diff', '--no-renames', '-U' + PLACE_LINES, span, '--', file], 'outside'));
           else if (file.startsWith('tests/')) texts.set(file, status === 'D' ? '' : await gitOk(['show', mergeCommit + ':' + file], 'outside'));
         }
         return mayTestOutside(rows.map(r => r.path), file => texts.get(file) ?? null);
-      } catch { return false; } // @silent-fallback-ok — what cannot be read stays with the first machine; the give-back is logged
+      } catch { return null; } // @silent-fallback-ok — what cannot be read stays with the first machine; the give-back is logged
+    }
+
+    /** The test files of this change that must run on a Mac, read from the joined checkout. Too many, or a walk that fails: the whole change stays. */
+    async function testsForAMac(needs: NeedsAMac): Promise<string[]> {
+      let on: string[] | null = null;
+      let all = 0;
+      try {
+        const files = computeInventory((await gitOk(['ls-tree', '-r', '--name-only', mergeCommit], 'inventory')).split('\n').filter(Boolean));
+        const names = files.files.map(f => f.path);
+        const own = new Set([...needs.tests, ...(needs.sources.length ? seams.testsReaching!(p.runDir, names, needs.sources) : [])]);
+        on = names.filter(f => own.has(f));
+        all = new Set([...on, ...homeFiles(files, file => seams.fs.readFile(path.join(p.runDir, file)))]).size;
+      } catch (e) {
+        // @silent-fallback-ok — the whole change stays with the first machine, and the log says why
+        seams.log({ event: 'outside-mac-tests', reason: e instanceof Error ? e.message.slice(0, 200) : 'unknown' });
+      }
+      seams.log({ event: 'outside-mac-tests', changedTests: needs.tests.length, sources: needs.sources, onAMac: all, max: MAC_TESTS_MAX });
+      if (!on || all > MAC_TESTS_MAX) throw new Requeue('outside-needs-a-mac');
+      return on;
     }
 
     /** A joined lane gets an ordinary lane's second try: its failed files run alone here, under the same rule and budget. */
