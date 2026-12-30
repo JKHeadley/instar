@@ -47,6 +47,23 @@ export interface ReadSeams {
   documentTitle: (id: string) => string | null;
   /** The text of the file of checked proofs; null when there is none or it can't be read. */
   checkedProofs?: () => string | null;
+  /** The text of the file of holders; null when there is none or it can't be read. */
+  holders?: () => string | null;
+  /** Is a session of this name running on this machine? (absent: none is) */
+  sessionRuns?: (name: string) => boolean;
+  /** The time zone a holder's day is meant in (absent: UTC). */
+  timeZone?: () => string;
+}
+
+/** A session that has a request, with the day it answers for (docs/specs/user-intent-alignment.md §8, "Held"). */
+export interface Holder {
+  request: string;
+  session: string;
+  day: string;
+  /** When this was written down (UTC): a later word of the person ends it. */
+  at: string;
+  /** The project of a request that has none yet. */
+  project?: string;
 }
 
 /** One request whose parts somebody opened the proofs of (docs/specs/user-intent-alignment.eli16.md, "Closed by an opened proof"). */
@@ -78,22 +95,40 @@ export class IntentReads {
   /** A pull request or a release could not be read since the pass set this to false. */
   releasesUnread = false;
   private readonly seenCache = new Map<string, boolean>();
-  private checkedText: { raw: string; v: Map<string, CheckedRequest> | null } | null = null;
+  private readonly fileCache = new Map<string, { raw: string; v: Map<string, unknown> | null }>();
   constructor(private readonly s: ReadSeams, private readonly now: () => number = Date.now) {}
 
   /** The checked requests by id. Null when the file is missing, broken or says `"on": false`: then nothing is closed by it and nothing it closed is reopened. */
-  checked(): Map<string, CheckedRequest> | null {
-    const raw = this.s.checkedProofs?.() ?? null;
+  checked(): Map<string, CheckedRequest> | null { return this.entriesOf<CheckedRequest>('checked', this.s.checkedProofs?.() ?? null); }
+
+  /** The entries of a file that sessions write, by request id; null when it is missing, broken or says `"on": false`. */
+  private entriesOf<T extends { request: string }>(name: string, raw: string | null): Map<string, T> | null {
     if (raw === null) return null;
-    if (this.checkedText?.raw !== raw) {
-      let v: Map<string, CheckedRequest> | null = null;
+    if (this.fileCache.get(name)?.raw !== raw) {
+      let v: Map<string, T> | null = null;
       try {
         const file = JSON.parse(raw) as { on?: unknown; requests?: unknown };
-        if (file.on !== false && Array.isArray(file.requests)) v = new Map(file.requests.filter((r): r is CheckedRequest => typeof r?.request === 'string').map((r) => [r.request, r]));
-      } catch { v = null; /* @silent-fallback-ok — a broken file closes nothing and reopens nothing */ }
-      this.checkedText = { raw, v };
+        if (file.on !== false && Array.isArray(file.requests)) v = new Map(file.requests.filter((r): r is T => typeof r?.request === 'string').map((r) => [r.request, r]));
+      } catch { v = null; /* @silent-fallback-ok — a broken file changes nothing: it closes, reopens and holds no request */ }
+      this.fileCache.set(name, { raw, v });
     }
-    return this.checkedText.v;
+    return this.fileCache.get(name)!.v as Map<string, T> | null;
+  }
+
+  /**
+   * Who has this request, by the file of holders. An entry counts through its day, while its session runs, and until the
+   * person writes about the request again. Otherwise it says nothing, and the request is judged as if it were not there.
+   */
+  holder(ids: string[], lastSourceAt: string): Holder | null {
+    const all = this.entriesOf<Holder>('holders', this.s.holders?.() ?? null);
+    const entries = ids.map((id) => all?.get(id)).filter((e): e is Holder => !!e);
+    if (!entries.length) return null;
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: this.s.timeZone?.() ?? 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(this.now());
+    const utc = (at: unknown): number => (typeof at === 'string' && /^\d{4}-\d{2}-\d{2}T.*Z$/.test(at) ? Date.parse(at) : NaN);
+    const counts = (e: Holder): boolean => typeof e.session === 'string' && !!this.s.sessionRuns?.(e.session)
+      && typeof e.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.day) && !Number.isNaN(Date.parse(e.day)) && e.day >= today
+      && utc(e.at) >= Date.parse(lastSourceAt) && utc(e.at) <= this.now();
+    return entries.find(counts) ?? null;
   }
 
   /**
