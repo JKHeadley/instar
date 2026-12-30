@@ -40,6 +40,7 @@ export function markedText(text, marks) {
 /** What the answer could not look at, one plain sentence each. */
 export function searchGaps(data, names) {
   const out = [];
+  if (data.scope === 'machine') out.push('Only conversations on the computer that answered were searched.');
   const failed = Array.isArray(data.failedMachines) ? data.failedMachines : [];
   if (failed.length) {
     const known = failed.map((id) => names[id]).filter((n) => typeof n === 'string');

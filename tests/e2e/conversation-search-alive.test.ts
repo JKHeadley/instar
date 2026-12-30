@@ -116,6 +116,11 @@ describe('conversation search — production wiring', () => {
     const tokenRead = await auth(request(app).get('/mobile/conversations/search?q=launch'));
     expect(tokenRead.status).toBe(200);
     expect(tokenRead.body.results[0].messageId).toBe('e-agent-1');
+    // The owner's phone searches every machine: the answer carries no "only this machine" note.
+    const everywhere = await send('GET', '/mobile/conversations/search?q=rocket&scope=pool');
+    expect(everywhere.status).toBe(200);
+    expect(everywhere.body.results).toHaveLength(1);
+    expect(everywhere.body).not.toHaveProperty('scope');
 
     // Meaning search: the server built the index from its own store and the injected model.
     expect(server.conversationEmbeddings).not.toBeNull();

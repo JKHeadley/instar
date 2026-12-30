@@ -20,27 +20,58 @@ function hold(reason: string): null {
 }
 
 function privateChat(app: AppConversationService, pairing: MobilePairingService, key: string, userId: string | null) {
+  const why = notPrivate(app, pairing, key, userId);
+  return why === null || hold(why);
+}
+
+/** Why this chat may not carry a message meant for the owner alone; null when it may. */
+function notPrivate(app: AppConversationService, pairing: MobilePairingService, key: string, userId: string | null): string | null {
   const c = app.liveConversation(key);
-  if (!c?.createdAt || c.ownerPerson) return hold('The conversation is unavailable or belongs to someone else.');
+  if (!c?.createdAt || c.ownerPerson) return 'The conversation is unavailable or belongs to someone else.';
   const team = pairing.teamLog();
   if (!team || team.healthState() === 'unreadable' || team.gaps().length || team.ownerOf(key)
       || team.isConfined(key) !== false || (pairing.teamOn() && pairing.teamRefusal() !== null)) {
-    return hold('The private audience cannot be verified.');
+    return 'The private audience cannot be verified.';
   }
   if ([...team.state().grants.values()].some(g => g.has(key)) ||
-      Object.values(pairing.grants.all()).some(g => g.ownerConversations)) return hold('The conversation is shared.');
+      Object.values(pairing.grants.all()).some(g => g.ownerConversations)) return 'The conversation is shared.';
   let native = false;
   for (const device of pairing.devices.list()) {
     if (device.status !== 'active' || device.scope || (device.role ?? 'owner') !== 'owner') continue;
     const publicKey = deviceKeyOf(device);
-    if (!publicKey || (device.userId ?? null) !== userId) return hold('The owner is ambiguous.');
+    if (!publicKey || (device.userId ?? null) !== userId) return 'The owner is ambiguous.';
     const identity = { userId, role: 'owner' as const, keyHash: deviceKeyHashOf(publicKey) };
     if (!revalidateQueuedOwnerAdmissionSnapshot(pairing, { deviceId: device.id, identity }).ok) {
-      return hold('An owner device cannot be verified.');
+      return 'An owner device cannot be verified.';
     }
     if (!isBrowserDevice(device)) native = true;
   }
-  return native || hold('No active owner phone is available.');
+  return native ? null : 'No active owner phone is available.';
+}
+
+/**
+ * A notice for an owner without Telegram: one message in the newest private chat the owner has written in, with the
+ * push of an ordinary answer. One notice id is stored once a day in a chat, so a repeat after a crash adds nothing. Null when no such chat is served here, so the caller tries again later. Never a shared chat.
+ */
+export function sendAppOwnerNotice(app: AppConversationService | null | undefined, pairing: MobilePairingService | null | undefined,
+  noticeId: string, text: string): string | null {
+  if (!app || !pairing || !app.deps.holdsLease()) return null;
+  const phone = pairing.devices.list().find(d => d.status === 'active' && !d.scope && (d.role ?? 'owner') === 'owner' && !isBrowserDevice(d));
+  if (!phone) return null;
+  for (const { conversationKey: key } of app.store.listConversations({ limit: 50 }).conversations) {
+    if (!app.serves(key) || notPrivate(app, pairing, key, phone.userId ?? null) !== null) continue;
+    // A message in a chat nobody has ever written in is sent and not seen.
+    if (!app.store.browseMessages(key, null, 100).messages.some(m => m.role === 'operator')) continue;
+    const at = new Date().toISOString();
+    const seed = `${noticeId}:${at.slice(0, 10)}`;
+    const messageId = derivedEventId('am', key, 'owner-notice', seed), eventId = derivedEventId('ae', key, 'owner-notice', seed);
+    // Stored already: no second push. It would ring every hour when the note that it was told cannot be saved.
+    if (app.store.hasEvent(key, eventId)) return messageId;
+    app.store.append({ kind: 'message', role: 'agent', conversationKey: key, at, machineId: app.deps.machineId(), messageId, eventId, text });
+    app.onAgentReplyAppended(key, messageId);
+    return messageId;
+  }
+  return null;
 }
 
 export function noteAppDisplay(app: AppConversationService, pairing: MobilePairingService,

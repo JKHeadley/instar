@@ -378,9 +378,9 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
       return;
     }
     const base = { query, mode: 'keyword' as const, ref: only };
-    // A team phone reads what this machine holds (as the list does): a peer's rows cannot be judged here.
+    // A team phone reads what this machine holds (as the list does): a peer's rows cannot be judged here. The answer says so.
     if (!pool || person?.role === 'team' || terms.length === 0 || !deps.pool) {
-      res.json({ ...base, results: local.results, partial: local.capped || local.unsearched.length > 0, failedMachines: [], capped: local.capped, unsearched: local.unsearched });
+      res.json({ ...base, ...ownScope(pool, person), results: local.results, partial: local.capped || local.unsearched.length > 0, failedMachines: [], capped: local.capped, unsearched: local.unsearched });
       return;
     }
     const path = `/mobile/conversations/search?mode=keyword&limit=${limit}&q=${encodeURIComponent(query)}${only ? `&ref=${encodeURIComponent(only)}` : ''}`;
@@ -412,6 +412,9 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
   });
   return router;
 }
+
+/** Every machine was asked for, but a team phone is answered from this one only: the answer names that scope and nothing about the others. */
+const ownScope = (pool: boolean, person: ReturnType<typeof devicePersonOf>): { scope?: 'machine' } => (pool && person?.role === 'team' ? { scope: 'machine' } : {});
 
 const meaningUnavailable = (res: Response, reason: 'off' | 'no-index' | 'model-failed' | 'index-failed') => {
   res.status(503).json({ error: 'meaning-unavailable', reason, detail: 'Searching by meaning is not available on this agent right now. Search by words instead.' });
@@ -446,7 +449,7 @@ async function meaningSearch(
   const base = { query: q.query, mode: 'meaning' as const, ref: q.only };
   const ownCoverage = meaning.coverage();
   if (!q.pool || q.person?.role === 'team' || !deps.pool) {
-    res.json({ ...base, results: local.results, partial: local.capped || local.unsearched.length > 0, failedMachines: [], capped: local.capped, unsearched: local.unsearched, coverage: ownCoverage });
+    res.json({ ...base, ...ownScope(q.pool, q.person), results: local.results, partial: local.capped || local.unsearched.length > 0, failedMachines: [], capped: local.capped, unsearched: local.unsearched, coverage: ownCoverage });
     return;
   }
   const path = `/mobile/conversations/search?mode=meaning&limit=${q.limit}&q=${encodeURIComponent(q.query)}${q.only ? `&ref=${encodeURIComponent(q.only)}` : ''}`;

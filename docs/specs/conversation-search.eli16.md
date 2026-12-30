@@ -30,6 +30,8 @@ shared with them, and Slack is the owner's alone.
   searched.
 - When other machines are asked, a machine that does not answer is named, and the answer says the results
   may be incomplete. The same message held on two machines appears once.
+- A team member's search looks only at the machine that answers. The answer says so, and says nothing
+  about what the other machines hold.
 - A switch can turn search off without touching anything else.
 
 ## The safeguards in plain terms

@@ -338,6 +338,14 @@ describe('Search over all conversations',()=>{
   expect(rows.map(r=>r.getAttribute('href'))).toEqual(['#/work/chats?c=slack%3A-9&m=slack%3A1.2',null]);
   expect(rows[1].textContent).toContain('does not open here');
  });
+ it('says that only this machine was searched, with matches and with none, and is silent when every machine was',async()=>{
+  const line='Only conversations on the computer that answered were searched.';
+  const {main}=await boot(path=>!isSearch(path)?ok([row]):found(path.includes('q=none')?[]:[hit()],path.includes('q=all')?{}:{scope:'machine'}));
+  const said=async words=>{await ask(main,words);return main.querySelector('.chat-search').textContent;};
+  const some=await said('gate');expect(some).toContain('1 message found.');expect(some).toContain(line);
+  const none=await said('none');expect(none).toContain('Nothing found in what could be searched.');expect(none).toContain(line);
+  expect(await said('all')).not.toContain(line);
+ });
  it('says that searching by meaning is not available instead of finding nothing',async()=>{
   const {main}=await boot(path=>!isSearch(path)?ok([row]):path.includes('mode=meaning')?{ok:false,status:503,data:{error:'meaning-unavailable'}}:found([]));
   await ask(main,'gate');expect(main.querySelector('.chat-search').textContent).toContain('Nothing found.');

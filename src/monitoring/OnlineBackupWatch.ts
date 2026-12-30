@@ -15,8 +15,8 @@ import fs from 'node:fs';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { isInstarSourceTree } from '../core/SourceTreeGuard.js';
-import { NoOnlineBackupReminder } from './NoOnlineBackupReminder.js';
-import { requireTelegramDelivery, type OutboundEnvelope } from '../messaging/NotificationSelectivityGate.js';
+import { NoOnlineBackupReminder, requireOwnerDelivery } from './NoOnlineBackupReminder.js';
+import type { OutboundEnvelope } from '../messaging/NotificationSelectivityGate.js';
 
 export const ONLINE_BACKUP_CHECK_MS = 60 * 60 * 1000;
 export const ONLINE_BACKUP_STALE_MS = 24 * 60 * 60 * 1000;
@@ -31,8 +31,9 @@ export interface OnlineBackupWatchDeps {
   /**
    * Rejects when the message did not reach the conversation; it is then tried again an hour later. After a failed send
    * the quiet rules only keep the next try: an answer without a message number is no delivery (requireTelegramDelivery).
+   * An owner without Telegram reads it in the app; `appMessageId` names the message stored there.
    */
-  send: (text: string, episode: string) => Promise<{ messageId?: number; recorded?: boolean }>;
+  send: (text: string, episode: string) => Promise<{ messageId?: number; recorded?: boolean; appMessageId?: string }>;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -95,14 +96,14 @@ export class OnlineBackupWatch {
       if (since === null) {
         this.staleLooks = 0;
         if (!this.told) return;
-        requireTelegramDelivery(await this.deps.send('My online backup works again.', 'works'));
+        requireOwnerDelivery(await this.deps.send('My online backup works again.', 'works'));
         this.told = false;
         if (fs.existsSync(this.noticeFile)) SafeFsExecutor.safeUnlinkSync(this.noticeFile, { operation: OP });
         return;
       }
       // Two looks an hour apart: right after a start or a wake-up the copy is old only because the computer was off.
       if (this.told || ++this.staleLooks < 2) return;
-      requireTelegramDelivery(await this.deps.send(`My online backup has not worked since ${day(since)}. The data is still on this computer; only the online copy is old. There is nothing you need to do. I will write here when it works again.`, String(since)));
+      requireOwnerDelivery(await this.deps.send(`My online backup has not worked since ${day(since)}. The data is still on this computer; only the online copy is old. There is nothing you need to do. I will write here when it works again.`, String(since)));
       this.told = true;
       SafeFsExecutor.atomicWriteJsonSync(this.noticeFile, { toldAt: new Date((this.deps.now ?? Date.now)()).toISOString(), since: new Date(since).toISOString() }, { operation: OP });
     } catch (err) {

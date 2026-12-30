@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
-import { OnlineBackupWatch } from '../../src/monitoring/OnlineBackupWatch.js';
+import { OnlineBackupWatch, type OnlineBackupWatchDeps } from '../../src/monitoring/OnlineBackupWatch.js';
 import { NO_BACKUP_TEXT } from '../../src/monitoring/NoOnlineBackupReminder.js';
 
 const OP = 'tests/unit/no-online-backup-reminder.test.ts';
@@ -25,10 +25,10 @@ function setup(config: Record<string, unknown> = { gitBackup: { enabled: true, a
   const settings = (c: Record<string, unknown>) => fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(c));
   settings(config);
   const sent: string[] = [];
-  const t = { now: Date.parse('2026-12-24T12:00:00Z'), speaks: true, fail: false };
+  const t = { now: Date.parse('2026-12-24T12:00:00Z'), speaks: true, fail: false, receipt: (n: number): Awaited<ReturnType<OnlineBackupWatchDeps['send']>> => ({ messageId: n }) };
   const make = () => new OnlineBackupWatch({
     projectDir, stateDir, gitBackup: config.gitBackup as { enabled?: boolean }, speaks: () => t.speaks, now: () => t.now,
-    send: async (text) => { if (t.fail) throw new Error('not delivered'); return { messageId: sent.push(text) }; },
+    send: async (text) => { if (t.fail) throw new Error('not delivered'); return t.receipt(sent.push(text)); },
   });
   const state = { watch: make() };
   /** One look a day; the server looks every hour. */
@@ -103,6 +103,22 @@ describe('an agent without any online backup', () => {
     const { sent, days } = setup({});
     await days(4);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('an owner without Telegram', () => {
+  it('is reminded once a week when the message stands in the app, and again after an hour when it stands nowhere', async () => {
+    const { sent, days, t, state } = setup();
+    t.receipt = () => ({});
+    await days(4);
+    expect(sent).toHaveLength(1);
+    t.receipt = () => ({ appMessageId: 'am-1' });
+    await state.watch.tick();
+    expect(sent).toHaveLength(2);
+    await days(6);
+    expect(sent).toHaveLength(2);
+    await days(2);
+    expect(sent).toHaveLength(3);
   });
 });
 

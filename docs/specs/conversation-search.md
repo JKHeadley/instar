@@ -37,7 +37,8 @@ value, a background index and one response field; the keyword answer does not ch
 - **`mode`:** `keyword` (the default) or `meaning` (§4). Any other value ⇒ 400 `mode-unsupported`.
 - **`scope`:** absent ⇒ this machine. `pool` ⇒ every peer is asked for its own search with the agent's
   token (5 s each, at most 16 peers, 512 KB per answer), the answers merged. A team phone's pool read
-  is answered from this machine only, as the list does.
+  is answered from this machine only, as the list does; that answer carries `"scope": "machine"`. No
+  other answer has this field, and it says nothing about what other machines hold.
 - **Off switch:** `mobilePairing.native.search.enabled` (omitted ⇒ on wherever native conversations are
   on, read live, like `pins` and `unread`). Off ⇒ 503 `search-off`. Native conversations off ⇒ 503
   `native-conversations-off`.
