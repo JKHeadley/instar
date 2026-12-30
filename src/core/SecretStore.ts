@@ -17,6 +17,7 @@ import { withSyncOp } from './InFlightSyncOpMarker.js';
  */
 
 import { writeMacKeychainKey } from './macKeychainWrite.js';
+import { isKeychainRefusal, noteKeychainAnswer } from './keychainRefusal.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -122,24 +123,36 @@ export interface EncryptedSecretPayload {
  * and anything that might write re-reads the keychain first. Linux remembers for ten
  * minutes, because one `secret-tool` lookup there stopped a busy server for about half a
  * second; a key another process changes is seen that much later.
+ *
+ * A locked macOS keychain is a third state, never "no key": every read of a secret then started the program
+ * twice and stopped the server. The same entry is not asked again for a minute, doubling to ten; the read
+ * answers what the refused one answered. Whatever may write a secret or a key asks at once.
  */
 const keychainReadTtlMs = (): number => (process.platform === 'linux' ? 600_000 : 60_000);
 const KEYCHAIN_NOT_FOUND_EXIT = 44;
 const keychainReads = new Map<string, { value: Buffer | null; at: number }>();
 let keychainReadSaidNotFound = false;
+const KEYCHAIN_REFUSED_FIRST_WAIT_MS = 60_000, KEYCHAIN_REFUSED_LONGEST_WAIT_MS = 600_000;
+const keychainRefusals = new Map<string, { at: number; wait: number }>();
+let keychainReadWasRefused = false;
 export function readKeychainMemoized(service: string, account: string, read: () => Buffer | null): Buffer | null {
   const key = service + '\u0000' + account, now = Date.now(), known = keychainReads.get(key);
   if (known && now - known.at >= 0 && now - known.at < keychainReadTtlMs()) return known.value ? Buffer.from(known.value) : null;
   if (known) { known.value?.fill(0); keychainReads.delete(key); }
-  keychainReadSaidNotFound = false;
+  const refusal = keychainRefusals.get(key);
+  if (refusal && now >= refusal.at && now - refusal.at < refusal.wait) return null;
+  keychainReadSaidNotFound = false; keychainReadWasRefused = false;
   const value = read();
-  if (value || keychainReadSaidNotFound) keychainReads.set(key, { value: value ? Buffer.from(value) : null, at: now });
+  if (value || keychainReadSaidNotFound) { keychainReads.set(key, { value: value ? Buffer.from(value) : null, at: now }); keychainRefusals.delete(key); }
+  else if (keychainReadWasRefused) keychainRefusals.set(key, { at: now, wait: Math.min(refusal ? refusal.wait * 2 : KEYCHAIN_REFUSED_FIRST_WAIT_MS, KEYCHAIN_REFUSED_LONGEST_WAIT_MS) });
   return value;
 }
 /** Test seam: what a read does when the keychain program says the item is absent. */
 export function noteKeychainNotFound(): void { keychainReadSaidNotFound = true; }
 /** Before anything that may write a key, and after any keychain write. */
-export function forgetKeychainReads(): void { for (const entry of keychainReads.values()) entry.value?.fill(0); keychainReads.clear(); }
+export function forgetKeychainReads(): void { for (const entry of keychainReads.values()) entry.value?.fill(0); keychainReads.clear(); askRefusedKeychainAgain(); }
+/** Before a change to the vault: the reads it rests on must not answer from a refusal that may be over. */
+function askRefusedKeychainAgain(): void { keychainRefusals.clear(); }
 
 /**
  * Store/retrieve the master key from the OS keychain.
@@ -281,8 +294,10 @@ export class MasterKeyManager {
           '-a', account,
           '-w', // Print password only
         ], { encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'] })).trim();
+        noteKeychainAnswer('read');
         return Buffer.from(result, 'base64');
       } catch (error) {
+        if (isKeychainRefusal(error)) { keychainReadWasRefused = true; noteKeychainAnswer('refused'); }
         // @silent-fallback-ok — platform keychain read
         if ((error as { status?: unknown }).status === KEYCHAIN_NOT_FOUND_EXIT) noteKeychainNotFound();
         return null;
@@ -486,6 +501,7 @@ export class SecretStore {
 
   /** Encrypt and write secrets to the store (v2 format — keyId header). */
   write(secrets: Secrets): void {
+    askRefusedKeychainAgain();
     // An existing vault is replaced only when a reachable key opens it, and never under a generated key.
     const known = this.exists ? this.keyManager.getCandidateKeys() : undefined;
     if (known) this.openVault(known);
@@ -518,6 +534,7 @@ export class SecretStore {
 
   /** Set a specific secret by dot-notation path. */
   set(keyPath: string, value: unknown): void {
+    askRefusedKeychainAgain();
     const secrets = this.read();
     setNestedValue(secrets, keyPath, value);
     this.write(secrets);
@@ -525,6 +542,7 @@ export class SecretStore {
 
   /** Fill missing leaves in one snapshot. Never turn an existing scalar or array into a group. */
   fillMissing(incoming: Secrets): string[] {
+    askRefusedKeychainAgain();
     const local = this.read();
     const added: string[] = [];
     const visit = (entries: Secrets, prefix = '') => {
@@ -545,6 +563,7 @@ export class SecretStore {
 
   /** Delete a specific secret by dot-notation path. */
   delete(keyPath: string): void {
+    askRefusedKeychainAgain();
     const secrets = this.read();
     deleteNestedValue(secrets, keyPath);
     this.write(secrets);

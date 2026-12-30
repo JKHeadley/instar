@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "slug": "group-harmless-commands-go-on-and-five-card-taps",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T03:09:24.541Z",
+  "artifactPath": "upgrades/side-effects/group-harmless-commands-go-on-and-five-card-taps.md",
+  "artifactSha256": "050e4492ccecf7c94169d0e7106be0bfd24f87f80fcfaa818dd6dcb0a8b46b4b",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/commands/server.ts",
+    "src/core/OAuthRefresher.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/QuotaPoller.ts",
+    "src/core/SecretStore.ts",
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/core/dangerousCommandAnchor.ts",
+    "src/core/keychainRefusal.ts",
+    "src/core/prMergeGuard.ts",
+    "src/data/awareness/phone-work-cards.md",
+    "src/data/stageBCertifiedSet.ts",
+    "src/monitoring/unreadableLogins.ts",
+    "src/server/everydayPhoneTap.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/e2e/phone-work-cards-alive.test.ts",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/integration/unreadable-logins.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-literal-credential.test.ts",
+    "tests/unit/secret-store-locked-keychain.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The automatic signal may read tier 2 because one path belongs to the secret store. Declared 1: a plain read there only waits longer after a refusal, whatever may write a key asks at once as before, and no key is made or replaced. The guard refuses less where no harm can be read, and five more taps take a lighter proof bound to the card as shown. No setting, nothing new for a person to decide.",
+  "eli16Path": "upgrades/side-effects/harmless-commands-go-on-and-five-card-taps.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-harmless-commands-go-on-and-five-card-taps.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "949653894b4901b68efbda54824d92ab4b0eb46324b9a479e3f8323cd7dd4f52",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T03:09:25.784Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One look a minute reads a value in memory and writes one record for one fault. A refused read is asked again after one minute, then rarer, at most every ten minutes. Nothing starts more often than before."
+  }
+}

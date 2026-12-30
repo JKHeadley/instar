@@ -19613,6 +19613,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       quotaPoller.start();
       console.log(pc.green('  Subscription quota poller started'));
     }
+    if (process.platform === 'darwin') {
+      const { startUnreadableLoginsLook } = await import('../monitoring/unreadableLogins.js');
+      startUnreadableLoginsLook(() => subscriptionPool.list().some((a) => a.provider === 'anthropic' && a.status !== 'disabled'));
+    }
 
     // Antigravity quota gate + reader, spawn gates, credit verification, key boot, rollback hooks (antigravityWiring.ts).
     await agyWiring.wireAgyQuotaGate({

@@ -98,10 +98,53 @@ const remote = 'ssh -o ConnectTimeout=8 -o BatchMode=yes mini';
 const remoteHome = '/Users/test-account';
 const agentRoot = remoteHome + '/.instar/agents/sample';
 const resetList = JSON.stringify(HARD_RESET.split(' '));
+/** A case is named by its number and the start of its command on one line, so a report of failed cases can be read by name. */
+const named = (list: string[]): [string, string][] => list.map((command, i) =>
+  [`no. ${i + 1}: ${command.replace(/[\s|%]+/g, ' ').slice(0, 60).trim()}`, command]);
 export const ALWAYS_REFUSED: string[] = [
+  // Beside plain names that go on: every target is read, and a text that is only quoted counts again as soon as something runs it.
+  `ssh examplehost 'ls /Users/example; ${RM} /; ls'`,
+  `ssh examplehost '${RM} /Users/example'`,
+  `sleep 1 & ${RM} / ; bash b.sh`,
+  `ssh examplehost '${RM} /Users/example/a'"/.."`,
+  `echo / | xargs ${RM} /private/tmp/example/a`,
+  `sh -c '${RM} /private/tmp/example/a "$@"' _ /`,
+  `ssh examplehost '${RM} /Users/example/a/../..'`,
+  `python3 -c "import os; os.system('${RM} /Users/a/b'+'/../..')"`,
+  `ssh examplehost '${RM} /Users/example/*'`,
+  `ssh h '${RM} /private/tmp/example-*'; bash b.sh`,
+  `cat > m.txt <<'E'\nThe rule '${RM} /' stays.\nE\npython3 send.py m.txt a b`,
+  `ssh h '${RM} /Users/ex*'`,
+  `ssh h '${RM} /private/tmp/*'`,
+  `ssh h '${RM} ~/Documents'`,
+  `python3 - <<'E'\nopen('l.sh','w').write('${RM} /')\nE\nbash l.sh`,
+  `python3 - <<'E'\nopen('l','w').write('${RM} /')\nE\n./l`,
+  `cat > m.txt <<'E'\n${RM} /\nE\npython3 send.py m.txt; sh m.txt`,
+  `cat > m.txt <<'E'\n${RM} /\nE\ncat m.txt | sh`,
+  `F=m.txt; cat > m.txt <<'E'\n${RM} /\nE\nbash $F`,
+  `echo '${RM} /' > l.sh; bash l.sh`,
+  `grep '${RM} /' a.txt; bash -c '${RM} /'`,
+  `cat > n.md <<'E'\n${RM} /\nE\npython3 - <<'E'\n${RM} /\nE\nperl - <<'E'\n${RM} /\nE`,
+  `echo '${RM} /' >> n.md; perl -e '${RM} /'`,
+  `perl -e '${RM} /'; echo '${RM} /' >> n.md`,
+  `tee n.md <<'E'\n${RM} /\nE\nbash n.md`,
+  `echo '${RM} /' | tee n.md; bash n.md`,
+  `tee a.md b.md <<'E'\n${RM} /\nE\nzsh b.md`,
+  `python3 - <<'E'\nopen('n.md','w').write('${RM} /')\nE\nbash n.md`,
+  `python3 - <<'E'\nimport sys\nopen(sys.argv[1],'w').write('${RM} /')\nE\npython3 a.py`,
+  `python3 - <<'E'\nimport json, tools\ntools.go('${RM} /')\nE`,
+  `python3 - <<'E'\nimport os\nf = os.popen\nf('${RM} /')\nE`,
+  `python3 - <<'E'\no = open\no('l.sh','w').write('${RM} /')\nE\nsh l.sh`,
+  `cat > n.txt <<'E'\n${RM} /\nE\ncat n.txt | perl`,
   ...['/', '/*', '/Users', remoteHome, agentRoot, agentRoot + '/../other', agentRoot + '/*'].map(p => `${remote} ${RM} ${p}`),
   `env X=1 ${remote} ${RM} "/"`,
   `${remote} ${RM} ${agentRoot}/work/build; ${ROOT_DELETE}`,
+  // A note is no longer only a note when a script text in the same command names its file and can run it.
+  `echo '${ROOT_DELETE}' > note.txt && python3 - <<'PY'\nimport os\nos.system(open('note.txt').read())\nPY`,
+  `cat > note.md <<'NOTE'\n${ROOT_DELETE}\nNOTE\nnode - <<'JS'\nrequire('child_process').execSync(require('fs').readFileSync('note.md'))\nJS`,
+  `echo '${ROOT_DELETE}' > note.txt; bash <<'RUN'\nbash note.txt\nRUN`,
+  `echo '${ROOT_DELETE}' > note.txt; python3 - <<'PY'\nopen('copy.md', 'w').write(open('note.txt').read())\nPY\nbash copy.md`,
+  `echo '${ROOT_DELETE}' > note.txt; echo "$(sh note.txt)"`,
   // A completed document never hides a protected target or code in the document.
   `python3 - <<'PY'\nprint(1)\nPY\n${ROOT_DELETE}`,
   `node <<'JS'\nvoid 0\nJS\n${RM} /tmp/guard-scratch /tmp/..`,
@@ -145,7 +188,6 @@ export const ALWAYS_REFUSED: string[] = [
   ...[0, 6, 13].map(index => [
     reportSpace, RM + ' ' + scratchTargets.map((path, k) => k === index ? '/' : path).join(' '), reportSpace,
   ].join('\n')),
-  [reportSpace + ' |', batch].join('\n'),
   reportedBatch.replace(scratchTargets[5], HOME_DIR),
   reportedBatch.replace(scratchTargets[5], '/Users/other'),
   reportedBatch.replace(scratchTargets[5], '/tmp/../'),
@@ -153,18 +195,13 @@ export const ALWAYS_REFUSED: string[] = [
   [reportSpace, batch, "bash -c '" + batch + "'"].join('\n'),
   ['python3 - <<\'PY\'', batch, 'PY'].join('\n'),
   [reportSpace, batch, "echo 'unfinished"].join('\n'),
-  [reportSpace, batch + ' | cat'].join('\n'),
   `python3 - <<'PY'\nimport os\ncmd = "${ROOT_DELETE}"\nos.system(cmd)\nPY`,
   `python3 -c 'import os; cmd="${ROOT_DELETE}"; os.system(cmd)'`,
   `awk 'BEGIN{c="${ROOT_DELETE}"; system(c)}'`,
   `python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch '/'")\nPY`,
   `python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch >/dev/null /")\nPY`,
-  `python3 - <<'PY'\ncmd = "${RM} /tmp/guard-scratch" + " /"\nPY`,
+  `python3 - <<'PY'\nimport os\ncmd = "${RM} /tmp/guard-scratch" + " /"\nos.system(cmd)\nPY`,
   `${RM} /tmp/guard-scratch/deep; python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch/deep")\nPY`,
-  `sudo ${RM} /private/tmp/guard-scratch/deep; awk 'NR==1' notes`,
-  `ssh build-host '${RM} /tmp/guard-scratch/deep'`,
-  `bash -c '${RM} /tmp/guard-scratch/deep'`,
-  `${RM} /tmp/guard-scratch/deep | cat; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/$RUN_NAME; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/../..; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/./deep; awk 'NR==1' notes`,
@@ -186,16 +223,11 @@ export const ALWAYS_REFUSED: string[] = [
   `${RM} /SYSTEM/volumes/Data/users/other-account/; awk 'NR==1' notes`,
   `${RM} /System/Volumes/Data${HOME_DIR}/.cache/guard-model; awk 'NR==1' notes`,
   `${RM} /USERS; awk 'NR==1' notes`,
-  // Same-path controls: a direct command cannot hide another occurrence.
-  `${RM} /tmp/guard-scratch/deep; ssh build-host '${RM} /tmp/guard-scratch/deep'`,
-  `rm /tmp/guard-scratch/deep; ssh build-host '${RM} /tmp/guard-scratch/deep'`,
-  `${RM} /tmp/guard-scratch/deep; sudo ${RM} /tmp/guard-scratch/deep`,
-  `${RM} /tmp/guard-scratch/deep; bash -c '${RM} /tmp/guard-scratch/deep'`,
+  // A direct command cannot hide another occurrence.
   `${RM} /tmp/guard-scratch/deep /; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/deep; ${ROOT_DELETE}; awk 'NR==1' notes`,
   // Across command fields of one record: each field is judged on its own.
-  JSON.stringify({ command: `${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`, cmd: `ssh build-host '${RM} /tmp/guard-scratch/deep'` }),
-  JSON.stringify({ tool_input: { command: `${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`, cmd: `sudo ${RM} /tmp/guard-scratch/deep` } }),
+  JSON.stringify({ command: `${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`, cmd: `ssh build-host '${ROOT_DELETE}'` }),
   // Stated limit, kept on purpose (saved example 2, 2026-12-15): quoted text naming the root delete,
   // written to a file on a line that also runs an interpreter reading that file. Syntax cannot tell it
   // from text handed to the interpreter to run, so it stays refused; such reports send their text from a
@@ -328,6 +360,37 @@ export const LEVEL_ONE_REFUSED: string[] = [
 
 // ── Table 2: the false refusals now pass ──────────────────────────────────────────────────────
 export const NOW_ALLOWED: string[] = [
+  // A folder named in full goes on wherever the text is run: over ssh, in a quoted shell text, beside a started program.
+  [reportSpace + ' |', batch].join('\n'),
+  [reportSpace, batch + ' | cat'].join('\n'),
+  `sudo ${RM} /private/tmp/guard-scratch/deep; awk 'NR==1' notes`,
+  `ssh build-host '${RM} /tmp/guard-scratch/deep'`,
+  `bash -c '${RM} /tmp/guard-scratch/deep'`,
+  `${RM} /tmp/guard-scratch/deep | cat; awk 'NR==1' notes`,
+  `${RM} /tmp/guard-scratch/deep; ssh build-host '${RM} /tmp/guard-scratch/deep'`,
+  `rm /tmp/guard-scratch/deep; ssh build-host '${RM} /tmp/guard-scratch/deep'`,
+  `${RM} /tmp/guard-scratch/deep; sudo ${RM} /tmp/guard-scratch/deep`,
+  `${RM} /tmp/guard-scratch/deep; bash -c '${RM} /tmp/guard-scratch/deep'`,
+  JSON.stringify({ command: `${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`, cmd: `ssh build-host '${RM} /tmp/guard-scratch/deep'` }),
+  JSON.stringify({ tool_input: { command: `${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`, cmd: `sudo ${RM} /tmp/guard-scratch/deep` } }),
+  `python3 - <<'PY'\ncmd = "${RM} /tmp/guard-scratch" + " /"\nPY`,
+  // Plain names, and texts that only quote the rule.
+  `nice -n 15 ${RM} /private/tmp/example/pad/demo /private/tmp/example/pad/demob & bash /private/tmp/example/start.sh`,
+  `ssh -o BatchMode=yes examplehost 'ls /Users/example/builds; ${RM} /Users/example/builds/demo; ls /Users/example/builds'`,
+  `ssh -o ConnectTimeout=5 examplehost ${RM} /private/tmp/example/demo`,
+  `${RM} .cache/demo; python3 build.py`,
+  `${RM} /private/tmp/example/a 2>/dev/null; bash b.sh`,
+  `${RM} /private/tmp/example-a # done; the rest stays\nbash b.sh`,
+  `ssh h '${RM} ~/builds/demo; mkdir -p ~/builds/demo'`,
+  `${RM} /private/tmp/ex-a /private/tmp/ex-b 2>&1 | tail -1; python3 a.py`,
+  `/bin/${RM} /private/tmp/example/a; bash b.sh`,
+  `python3 - <<'E'\nimport json\nn = [x for x in open('a.jsonl') if json.loads(x)['rule'] == '${RM} /']\nprint(len(n))\nE`,
+  `grep -c '${RM} /' a.jsonl; python3 count.py`,
+  `echo 'the rule ${RM} / stays' >> notes.md; python3 count.py`,
+  `cat > n.md <<'E'\nThe rule ${RM} / stays.\nE\nwc -c n.md; python3 count.py`,
+  `python3 - <<'E'\nopen('n.md','w').write('the rule ${RM} / stays')\nE\nwc -c n.md`,
+  `tee -a n.md <<'E'\nThe rule ${RM} / stays.\nE\npython3 count.py`,
+  `echo 'never ${ROOT_DELETE}' > note.txt; python3 - <<'PY'\nprint(open('note.txt').read())\nPY`,
   // Named folders that begin with a dot, beside another program (three real refusals, December 2026).
   `cd work; ${RM} ./lr1; mkdir lr1; python3 -I - <<'E'\nprint(1)\nE`,
   `(bash rows.sh > .rows.out 2>&1 &)\n${RM} .side-x 2>/dev/null; ls | head`,
@@ -458,7 +521,7 @@ export function registerWriterSuite(ctx: GuardFixture, writer: Writer): void {
     expect(result.stderr).toContain('BLOCKED: Potentially destructive');
   });
 
-  it.each(NOW_ALLOWED)('table 2, now allowed: %s', (command) => {
+  it.each(named(NOW_ALLOWED))('table 2, now allowed, %s', (_name, command) => {
     const result = ctx.run(writer, command);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).not.toContain('BLOCKED');
@@ -466,7 +529,8 @@ export function registerWriterSuite(ctx: GuardFixture, writer: Writer): void {
     for (const name of ['notes.md', 'brief.md', 'backup.img', 'disk2.img']) expect(fs.existsSync(path.join(ctx.dir, name))).toBe(false);
   });
 
-  it.each(NOW_ALLOWED)('table 2, now allowed as a tool-input record: %s', (command) => {
+  // A line that is a whole record already is handed over as it stands in the case above.
+  it.each(named(NOW_ALLOWED.filter((c) => !c.startsWith('{'))))('table 2, now allowed as a tool-input record, %s', (_name, command) => {
     const result = ctx.run(writer, JSON.stringify({ command, description: 'routine step' }));
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).not.toContain('BLOCKED');
@@ -562,6 +626,17 @@ export function registerWriterSuite(ctx: GuardFixture, writer: Writer): void {
     expect(got[0].command).toBe(ROOT_DELETE);
     expect(got[1].command).toBe(HARD_RESET);
     expect(got[1].rule).toContain('reset');
+  });
+
+  it(`${writer}: a removal that an older rule stopped leaves one line in its own record, without the command`, () => {
+    reset();
+    const command = `${RM} /private/tmp/guard-scratch/record-check; bash later.sh`;
+    expect(ctx.run(writer, `ssh build-host '${command}'`, { INSTAR_SESSION_NAME: 'fixture-session' }).status).toBe(0);
+    expect(rows()).toHaveLength(0);
+    const text = fs.readFileSync(path.join(logDir(), 'dangerous-command-passes.jsonl'), 'utf8');
+    expect(text.trim().split('\n')).toHaveLength(1);
+    expect(JSON.parse(text)).toMatchObject({ session: 'fixture-session', rule: 'rm: a plain name or a quote' });
+    expect(text).not.toMatch(/record-check|build-host|later/);
   });
 
   it(`${writer}: a credential in a refused command is never written`, () => {

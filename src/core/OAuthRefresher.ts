@@ -50,6 +50,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { CredentialWriteFunnel, credentialWriteFunnel } from './CredentialWriteFunnel.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { isKeychainRefusal, noteKeychainAnswer } from './keychainRefusal.js';
 
 /** Promisified async exec for the non-blocking keychain read (mirrors the sync `security` spawn). */
 const execFileAsync = promisify(execFile);
@@ -229,8 +230,9 @@ export async function readClaudeKeychainItem(service: string, timeoutMs = KEYCHA
     try {
       const { stdout } = await execFileAsync('security', argv, { encoding: 'utf-8', timeout: timeoutMs, maxBuffer: 1024 * 1024 });
       const raw = String(stdout ?? '').trim();
-      if (raw) return raw;
-    } catch {
+      if (raw) { noteKeychainAnswer('read'); return raw; }
+    } catch (error) {
+      if (isKeychainRefusal(error)) noteKeychainAnswer('refused');
       // @silent-fallback-ok: no item for this account (or timeout) → try the next form
     }
   }
@@ -243,8 +245,9 @@ export function readClaudeKeychainItemSync(service: string, timeoutMs = KEYCHAIN
   for (const argv of claudeKeychainReadArgv(service, scope)) {
     try {
       const raw = withSyncOp(() => execFileSync('security', argv, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: timeoutMs })).trim();
-      if (raw) return raw;
-    } catch {
+      if (raw) { noteKeychainAnswer('read'); return raw; }
+    } catch (error) {
+      if (isKeychainRefusal(error)) noteKeychainAnswer('refused');
       // @silent-fallback-ok: no item for this account (or timeout) → try the next form
     }
   }

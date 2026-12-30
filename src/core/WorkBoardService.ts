@@ -19,7 +19,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import {
   buildRecord, toFoldRecords, partitionRecords, foldCard, deriveStatus, laneFor, derivePickupCauses, foldPickups,
-  materialHashOf, cardConversationKey, sameValue, sha256Hex, isCardId, isRecordId, mintRecordKey, isRestrictingTap, foldOrder, compareHlc, workCardRecordStoreSchema,
+  materialHashOf, cardConversationKey, sameValue, sha256Hex, isCardId, isRecordId, mintRecordKey, isRestrictingTap, SHOWN_CARD_TAPS, foldOrder, compareHlc, workCardRecordStoreSchema,
   normalizeRequestText, isAgentInternalCard, agentArchiveBar, AGENT_WRITER_BINDING_MAX, boundPolicyAt, cohortDigestOf, BOUND_KEY_PREFIX, voidedConsumptions, isPlainStrictBase, BOUND_COHORT_MAX, type BoundInForce,
   MATERIAL_FIELDS, WORK_BOARD_STORE_KEY, CLOSE_AS, SCHEMA_MAX, GATE_ONLY_FIELDS, MAX_REFS, NOTE_EVENT_PREFIX,
   type UnionEntry, type FoldRecord, type CardFold, type EvidenceState, type CardStatus, type Lane, type PickupState, type TapAction,
@@ -1246,6 +1246,9 @@ export class WorkBoardService {
     const stale = (detail?: Record<string, unknown>) => refuse(409, 'stale-card', detail);
     // Two surfaces can be open at the same card with two valid proofs: the first decision counts, the second is told so.
     const decided = () => refuse(409, 'already-decided', { message: 'This card is decided already. Nothing was recorded a second time.' });
+    // From the phone these count for the card as it was shown. One touch must name it; with Face ID an app that names
+    // none keeps the earlier rules, but a hash that was sent has to be the card's.
+    if (SHOWN_CARD_TAPS.has(action) && (p.proof === 'device' || (p.proof === 'presence' && input.materialHash != null)) && input.materialHash !== card.materialHash) return stale({ materialHash: card.materialHash });
     switch (action) {
       case 'approve':
         if (input.materialHash !== card.materialHash) return stale({ materialHash: card.materialHash });

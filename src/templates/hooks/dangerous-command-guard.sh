@@ -91,6 +91,7 @@ IFS= read -r -d '' GUARD_LOG_PY <<'INSTAR_GUARD_LOG_PY' || true
 import json, os, re, stat, sys, time
 raw = sys.stdin.read()
 rule, base = sys.argv[1], sys.argv[2]
+passed = sys.argv[3:4] == ['passed']  # a command that went on although an older rule would have stopped it: form only
 def merge_form(text):
     # Labels describe words present, including quoted examples. They do not prove execution.
     text = text[:65536].encode('utf-8')[:65536].decode('utf-8', 'ignore')
@@ -127,7 +128,7 @@ def merge_form(text):
     return result or 'none'
 
 form = ''
-if rule.startswith('merge:'):
+if passed or rule.startswith('merge:'):
     original, raw = raw, ''
     try:
         form = merge_form(original)
@@ -153,9 +154,11 @@ try:
            'rule': rule, 'command': command[:500]}
     if form:
         row['form'] = form
+    if passed:
+        del row['command']
     folder = os.path.join(base, 'logs')
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    target = os.path.join(folder, 'dangerous-command-refusals.jsonl')
+    target = os.path.join(folder, 'dangerous-command-passes.jsonl' if passed else 'dangerous-command-refusals.jsonl')
     # No symlink is followed; the open never waits (O_NONBLOCK: a FIFO with no reader fails at once
     # instead of hanging the refusal); only a regular file is written; an existing file made with a
     # wider mode is narrowed to owner-only before anything is appended.
@@ -174,6 +177,12 @@ INSTAR_GUARD_LOG_PY
 
 guard_log_refusal() {
   ( printf '%s' "$INPUT" | python3 -c "$GUARD_LOG_PY" "$1" "$INSTAR_DIR" ) >/dev/null 2>&1 || true
+}
+
+# One line per command that goes on although an older rule would have stopped it: time, session, rule and form, never the
+# command. A wrong yes can be found with it.
+guard_log_pass() {
+  ( printf '%s' "$INPUT" | python3 -c "$GUARD_LOG_PY" "$1" "$INSTAR_DIR" passed ) >/dev/null 2>&1 || true
 }
 
 # Anchor check: a pattern counts only where a command would really run it. Text inside a commit
@@ -210,6 +219,7 @@ NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 
 STATE = {'bomb': False}
 EXACT_TEXT = {}  # by LEGACY entry, preserving unrelated and nested matches
+OLDER_TEXT = {}  # the same before plain removals inside a handed text were read
 LEGACY = []   # text that keeps the old match anywhere in it
 SOURCES = []  # the command texts read, for the dd redirect check
 LIVE = []     # word lists of commands that really run
@@ -557,6 +567,7 @@ def collect(source, depth, exact_spans=None):
         LEGACY.append(source)
         if exact_spans is not None: exact_spans.clear()
         return
+    if depth == 0 and groups: note_quotes(groups[-1], source, [c for g in groups[:-1] for c in g])
     for cmds in groups:
         for k, cmd in enumerate(cmds):
             sink = sink_of(cmds, k)
@@ -566,7 +577,9 @@ def collect(source, depth, exact_spans=None):
                 # A timestamp in an unquoted note runs date only. Retain every other substitution.
                 if not literal and not sink and cmd['w'] == ['cat']:
                     text = re.sub(r"\$\(date '\+[%A-Za-z0-9:./ -]+'\)", '', text)
-                if sink == 'other' or (not literal and ('$(' in text or TICK in text)): LEGACY.append(text)
+                if sink == 'other' or (not literal and ('$(' in text or TICK in text)):
+                    if text in QUOTED_ONLY: OLDER_TEXT[len(LEGACY)], EXACT_TEXT[len(LEGACY)] = text, ''
+                    LEGACY.append(text)
                 elif sink == 'shell': collect(text, depth + 1)
             words, spoken = live_words(cmd)
             if spoken and sink == 'shell': collect(' '.join(spoken), depth + 1)
@@ -613,6 +626,151 @@ def near_exact(p):
     # One literal relative path below the current folder, with no . or .. part after a leading ./
     parts = [x for x in (p[2:] if p.startswith('./') else p).split('/') if x]
     return p[:1] not in ('/', '-') and bool(parts) and '.' not in parts and '..' not in parts and target_kind(p) is None
+
+# A plain forced removal names each folder in full. Where it stands in a text that is handed on (over ssh, to a shell with
+# -c, beside a started program), its own words say what it removes, so the word search has nothing to add there.
+PLAIN_RM = re.compile(r'(?:(?<![-\w./])|(?<=[ \t;&|(]/bin/)|(?<=^/bin/))rm -rf((?:[ \t]+[-A-Za-z0-9_.+@/~*?]+)+)(?=[ \t]*(?:$|[;\n|)]|&(?!>)|&>[ \t]*/dev/null|[12]?>[ \t]*/dev/null|2>&1|[' + chr(39) + chr(34) + r'](?:$|[\s;&|)]))|[ \t]+#)', re.M)
+# Words from elsewhere can join the removal, or the text is rewritten or run by a program that is not a shell.
+ADDS_WORDS = re.compile(r'(?<![-\w])(?:xargs|parallel)(?![-\w])|[|]&?\s*(?:[$({' + TICK + r']|[.]\s|(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh|source|eval|while|until|for|read|ssh|sudo|su|doas|env|nohup|exec|command|tmux|screen|at|batch|crontab|make)(?![-\w]))')
+OTHER_TEXT = re.compile(r'(?<![-\w])(?:python[0-9.]*|perl|ruby|node|deno|bun|php|osascript|awk|expect|lua)(?![-\w])')
+FAR_UP = re.compile(r'(?<![-\w])(?:cd|pushd)[ \t]+[' + chr(39) + chr(34) + r']?(?:/[A-Za-z]*|~|[$]\w*|[.][.][/.]*)[' + chr(39) + chr(34) + r']?/?[ \t]*(?:$|[;&|\n])', re.M)
+
+def plain_name(p, near):
+    # A folder named in full: a pattern would also take what stands beside it.
+    if re.search(r'[*?]', p) or re.search(r'/[.]instar/agents/[^/]+/*$', p, re.I): return False
+    if p.startswith('~'): return p.startswith('~/') and len([x for x in p.split('/') if x]) > 2 and deep_exact('/x' + p[1:])
+    return '~' not in p and (deep_exact(p) or near and near_exact(p))
+
+def plain_spans(text):
+    if ADDS_WORDS.search(text): return []
+    spans = []
+    for m in PLAIN_RM.finditer(text):
+        before = text[:m.start()].rstrip(' \t')
+        after = text[m.end():].lstrip(' \t')
+        quoted = after[:1] in (chr(39), chr(34)) or before[-1:] in (chr(39), chr(34))
+        if quoted and OTHER_TEXT.search(text): continue
+        names = m[1].split()
+        if names[0].startswith('-'): continue
+        near = not FAR_UP.search(text)
+        if all(plain_name(p, near) for p in names): spans.append((m.start(), m.end()))
+    return spans
+
+PY_MODULES = set('__future__ ast collections csv datetime glob hashlib html itertools json math re string sys textwrap time'.split())
+PY_CALLS = set("""print len sum sorted str int float bool list dict set frozenset tuple range enumerate zip min max any all abs round repr
+isinstance map filter reversed iter next chr ord open""".split())
+PY_PARTS = set("""get items keys values append extend insert split rsplit splitlines partition rpartition strip lstrip rstrip join replace
+startswith endswith lower upper title count index find rfind format encode decode isdigit isalnum isspace ljust rjust zfill read readline
+readlines write close add update setdefault most_common sort copy union intersection difference discard elements
+group groups groupdict start end span search match fullmatch findall finditer sub escape I M S MULTILINE DOTALL IGNORECASE
+load loads dump dumps reader writer DictReader writerow writerows Counter defaultdict OrderedDict deque
+exists isfile isdir basename dirname getsize getmtime path glob iglob argv stdin stdout stderr
+datetime date timedelta timezone utc now today strftime strptime fromisoformat isoformat fromtimestamp timestamp total_seconds seconds days
+year month day hour minute time sleep sha256 sha1 md5 hexdigest dedent indent shorten wrap chain groupby floor ceil""".split())
+PY_NAMES = {'True', 'False', 'None', 'Exception', 'ValueError', 'KeyError', 'IndexError', 'TypeError', 'OSError', 'FileNotFoundError', '__name__'}
+PLAIN_FILE = re.compile(r'[A-Za-z0-9_./~ -]*[A-Za-z0-9_-][.](?:md|txt|json|jsonl|csv|tsv|html|log)')
+
+def python_inert(body):
+    # A Python text made only of operations known to read, count, print or write plain text files.
+    # Gives the files it writes, or None when one operation is not on the lists: a missing bad word proves nothing.
+    import ast
+    try: tree = ast.parse(body)
+    except (SyntaxError, ValueError, RecursionError): return None
+    nodes = list(ast.walk(tree))
+    own = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)} | {n.arg for n in nodes if isinstance(n, ast.arg)}
+    own |= {n.name for n in nodes if isinstance(n, ast.FunctionDef)} | {n.name for n in nodes if isinstance(n, ast.ExceptHandler) and n.name}
+    files = []
+    for n in nodes:
+        if isinstance(n, ast.Import):
+            if any(x.name not in PY_MODULES and x.name not in ('os', 'os.path') for x in n.names): return None
+            own |= {(x.asname or x.name).split('.')[0] for x in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            if n.level or n.module not in PY_MODULES or any(x.name not in PY_PARTS for x in n.names): return None
+            own |= {x.asname or x.name for x in n.names}
+    if own & {'open', '__builtins__'}: return None
+    for n in nodes:
+        if isinstance(n, (ast.ClassDef, ast.AsyncFunctionDef, ast.Await)) or isinstance(n, ast.FunctionDef) and n.decorator_list: return None
+        if isinstance(n, ast.Attribute) and (n.attr not in PY_PARTS or not isinstance(n.ctx, ast.Load)): return None
+        if isinstance(n, ast.Name) and n.id not in own and n.id not in PY_CALLS and n.id not in PY_NAMES: return None
+        if isinstance(n, ast.Call):
+            if not isinstance(n.func, (ast.Name, ast.Attribute)): return None
+            if isinstance(n.func, ast.Name) and n.func.id == 'open':
+                mode = n.args[1] if len(n.args) > 1 else next((k.value for k in n.keywords if k.arg == 'mode'), None)
+                if len(n.args) > 3 or any(k.arg not in ('mode', 'encoding', 'errors', 'newline') for k in n.keywords): return None
+                if mode is not None:
+                    if not isinstance(mode, ast.Constant) or not isinstance(mode.value, str): return None
+                    if set(mode.value) & set('wax+'):
+                        where = n.args[0] if n.args else None
+                        if not isinstance(where, ast.Constant) or not isinstance(where.value, str) or not PLAIN_FILE.fullmatch(where.value): return None
+                        files.append(where.value)
+    # open itself may only be called, never handed on
+    if sum(isinstance(n, ast.Name) and n.id == 'open' for n in nodes) != sum(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'open' for n in nodes): return None
+    return files
+
+READERS = {'cat', 'cut', 'grep', 'egrep', 'fgrep', 'head', 'jq', 'rg', 'sort', 'tail', 'tee', 'uniq', 'wc'}
+LOOKS = (READERS - {'tee', 'sort'}) | {'ls', 'stat', 'shasum', 'cmp', 'diff'}
+QUOTED_ONLY = []  # pieces of the text that are only read, printed or written, never run
+
+def used_later(cmds, files):
+    # Is a file that was written touched by anything but a known reader? A program or script beside it proves no reading.
+    names = {base(f) for f in files}
+    for cmd in cmds:
+        said = cmd['w'] + cmd['r']
+        if not cmd['w']: continue
+        first = base(cmd['w'][0])
+        if cmd['w'][0].startswith((UNKNOWN, './', '../')) and names: return True
+        # A script text that names the file can run what stands in it, unless it is known to read and print only.
+        if any(n in t for t, _ in cmd['d'] for n in names) and first not in ('cat', 'tee') and not (re.match(r'python[0-9.]*$', first) and all(python_inert(t) == [] for t, _ in cmd['d'])): return True
+        if first in LOOKS and not cmd['r'] and all(c['w'] and base(c['w'][0]) in LOOKS | {'sort'} for c in cmds if c['p'] == cmd['p']): continue
+        if first in ('echo', 'printf', 'cat', 'tee') and not any(base(w) in names for w in cmd['w'][1:]): continue
+        if any(base(w) in names or UNKNOWN in w or '*' in w or '?' in w or any(n in w for n in names) for w in said): return bool(names)
+    return False
+
+def note_quotes(cmds, source, inner=()):
+    del QUOTED_ONLY[:]  # each command field of a record is read for itself
+    if ADDS_WORDS.search(source) or re.search(r'<<[^\n]*[|]&?[ \t]*\n', source): return
+    for k, cmd in enumerate(cmds):
+        words = cmd['w']
+        if not words: continue
+        name = base(words[0])
+        later = [base(c['w'][0]) if c['w'] else '' for c in cmds[k + 1:] if c['p'] == cmd['p']]
+        if any(w not in READERS for w in later): continue
+        others = cmds[:k] + cmds[k + 1:] + list(inner)  # inner: the commands inside a substitution
+        line = [cmd] + [c for c in cmds[k + 1:] if c['p'] == cmd['p']]
+        files = [f for c in line for f in c['r'] + ([w for w in c['w'][1:] if not w.startswith('-')] if c['w'] and base(c['w'][0]) == 'tee' else [])]
+        files = [f for f in files if not re.match(r'(?:/dev/(?:null|stdout|stderr)|[0-9])$', f)]
+        others = [c for c in others if not (c['p'] == cmd['p'] and c['w'] and base(c['w'][0]) == 'tee')]
+        kept = all(PLAIN_FILE.fullmatch(f) for f in files) and not used_later(others, files)
+        plain = [text for text, literal in cmd['d'] if literal or not ('$(' in text or TICK in text)]
+        found = []
+        if name in ('cat', 'tee') and kept: found = plain
+        elif name in SEARCHERS and not any(w.startswith(('--pre', '--hostname-bin')) for w in words) and kept: found = words[1:]
+        elif name in ('echo', 'printf') and kept: found = words[1:]
+        elif re.match(r'python[0-9.]*$', name) and kept:
+            scripts = [words[i + 1] for i, w in enumerate(words[:-1]) if w == '-c'] or (plain if all(w in ('-', '-I', '-u', '-B') for w in words[1:]) else [])
+            for body in scripts:
+                writes = python_inert(body)
+                if writes is not None and not used_later(others, writes): found.append(body)
+        # Only the one place that was read as data: the same words standing anywhere else keep the search on both.
+        QUOTED_ONLY.extend(text for text in found if source.count(text) == 1)
+
+def quotes_out(text):
+    for piece in QUOTED_ONLY:
+        if len(piece) < 6: continue
+        for shown in (chr(39) + piece + chr(39), chr(34) + piece + chr(34), '\n' + piece + '\n'):
+            if shown in text:
+                text = text.replace(shown, ' \n ', 1)
+                break
+    return text
+
+def without(text, spans):
+    parts = []
+    pos = 0
+    for start, end in sorted(spans):
+        if start < pos: continue
+        parts.append(text[pos:start])
+        pos = end
+    parts.append(text[pos:])
+    return ' '.join(parts)
 
 def place(t, wide):
     # 'root' = the root (wide: or a top-level folder of it), 'home' = the home folder,
@@ -737,7 +895,7 @@ def dd_null_read_under_alarm(plain):
 
 def is_real(rule):
     plain = re.compile(re.escape(rule) if rule == BOMB_RULE else rule, re.I)
-    texts = (EXACT_TEXT.get(k, text) for k, text in enumerate(LEGACY)) if rule in (ROOT_RULE, HERE_RULE) else LEGACY
+    texts = (EXACT_TEXT.get(k, text) for k, text in enumerate(LEGACY)) if rule in RM_RULES else LEGACY
     if any(plain.search(text) for text in texts):
         if rule != DD_RULE or not dd_null_read_under_alarm(plain): return True
     if rule == BOMB_RULE: return STATE['bomb']
@@ -825,14 +983,10 @@ try:
         if not readable or hands_off(text):
             # Keep the raw fallback on every other span, including equal text
             # inside an interpreter argument. LIVE still judges every operand.
-            if exact_spans:
-                parts = []
-                pos = 0
-                for start, end in exact_spans:
-                    parts.append(text[pos:start])
-                    pos = end
-                parts.append(text[pos:])
-                EXACT_TEXT[len(LEGACY)] = ' '.join(parts)
+            if exact_spans: EXACT_TEXT[len(LEGACY)] = without(text, exact_spans)
+            older = EXACT_TEXT.get(len(LEGACY), text)
+            newer = quotes_out(without(text, exact_spans + plain_spans(text))) if readable else text
+            if newer != older: OLDER_TEXT[len(LEGACY)], EXACT_TEXT[len(LEGACY)] = older, newer
             LEGACY.append(text)
             if readable and hands_off(text): HANDOFF_TEXTS.append(text)
     if rules == ['code-host']:
@@ -846,6 +1000,10 @@ try:
         if is_real(rule):
             print(rule)
             sys.exit(3)
+    for rule in rules:
+        if rule in RM_RULES and any(re.search(rule, old, re.I) for old in OLDER_TEXT.values()):
+            print('passed ' + rule)  # only the plain removals and quotes set it free: the caller records that
+            break
     sys.exit(0)
 except SystemExit:
     raise
@@ -855,6 +1013,13 @@ INSTAR_GUARD_ANCHOR_PY
 
 guard_anchor_verdict() {
   printf '%s' "$INPUT" | python3 -c "$GUARD_ANCHOR_PY" "$@"
+}
+
+# The same question for the loop of risky patterns, silent, and with a line for what only its plain folder names set free.
+guard_anchor_clear() {
+  local seen
+  seen=$(guard_anchor_verdict "$1" 2>/dev/null) || return 1
+  if [ -n "$seen" ]; then guard_log_pass "rm: a plain name or a quote"; fi
 }
 
 # Quotes or list separators can hide a risky operand from the fast text check.
@@ -887,7 +1052,9 @@ guard_no_word_check() {
 # The root, home and raw-device rules in every spelling: split or reordered flags, quoted targets.
 if printf '%s' "$INPUT" | grep -qiE '(rm|dd)([^A-Za-z0-9_]|$)'; then
   GUARD_ANCHOR_HIT=$(guard_anchor_verdict "rm -rf /" "rm -rf ~" "dd if=")
-  if [ "$?" -eq 3 ]; then
+  GUARD_ANCHOR_RC=$?
+  if [ "$GUARD_ANCHOR_RC" -eq 0 ] && [ -n "$GUARD_ANCHOR_HIT" ]; then guard_log_pass "rm: a plain name or a quote"; fi
+  if [ "$GUARD_ANCHOR_RC" -eq 3 ]; then
     guard_log_refusal "$GUARD_ANCHOR_HIT"
     echo "BLOCKED: Catastrophic command detected: $GUARD_ANCHOR_HIT" >&2
     echo "This command is always refused. There is no approval for it, and no one is asked to run it. Stop and say plainly what you were trying to do." >&2
@@ -1190,7 +1357,7 @@ for pattern in "${RISKY_PATTERNS[@]}"; do
         ;;
       *)
         # Only inside text that is data (a message, a heredoc body, a search): not a command.
-        guard_anchor_verdict "$pattern" >/dev/null 2>&1
+        guard_anchor_clear "$pattern"
         if [ "$?" -eq 0 ]; then continue; fi
         ;;
     esac

@@ -61,9 +61,9 @@ describe('dangerous-command-guard: a literal credential in a command is always r
       }
     });
 
-    it(`${name}: reading a non-GitHub secret inside the command, and a short or partial shape, pass`, () => {
+    it(`${name}: reading a secret inside the command, and a short or partial shape, pass`, () => {
       for (const command of [
-        ...(name === 'template' ? ['GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts'] : []),
+        'GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts',
         'TOKEN="$(node .instar/scripts/secret-get.mjs telegram_pr2760_test_bot_token)" node probe.mjs',
         "grep -E 'gh[pousr]_[A-Za-z0-9]{36}' src/x.ts",
         'echo ghp_short',
@@ -73,17 +73,6 @@ describe('dangerous-command-guard: a literal credential in a command is always r
         expect(r.status, `${command}\n${r.stderr}`).not.toBe(2);
       }
     });
-
-    // The inline guards (migrated, and init's copy) refuse any command whose text holds gh and a $( ) substitution
-    // (guard-gh-substitution-refused, 15 Dec 2026), so a gh token read inside the command is refused there; the
-    // standalone template has no such gate. The refusal advice points to the tool's own sign-in instead.
-    if (name === 'migrated') {
-      it('migrated: a gh token read inside the command is refused by the gh-substitution rule', () => {
-        const r = run(scripts[name], 'GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts');
-        expect(r.status).toBe(2);
-        expect(r.stderr).toContain('run the substitution in its own command, without gh');
-      });
-    }
   }
 
   it('init.ts inline copy carries the same rule (with its $ escapes)', () => {

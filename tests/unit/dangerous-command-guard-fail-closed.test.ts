@@ -307,7 +307,7 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['an unlisted wrapper by path (/usr/bin/time)', '/usr/bin/time gh pr merge 12 -R o/r', { GH_CHECKS: RED }, 2],
     ['an unlisted wrapper (taskpolicy)', 'taskpolicy -b gh pr merge 12 -R o/r', { GH_CHECKS: RED }, 2],
     ['an unlisted wrapper with gh by path', 'chrt /opt/homebrew/bin/gh pr merge 12', { GH_CHECKS: RED }, 2],
-    ['gh and merge as plain arguments to another program', 'ls gh merge', G, 2],
+    ['gh and merge as plain arguments to another program', 'ls gh merge', G, 0],
     ['the time keyword before a green merge', 'time gh pr merge 12 -R o/r', G, 0],
     ['capital GH, which runs gh on a case-insensitive disk', 'GH pr merge 99 -R o/r', G, 2],
     ['a merge inside a quoted $( ) given to echo', 'echo "$(gh pr merge 99 -R o/r)"', G, 2],
@@ -437,7 +437,7 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['an api call with a short field', 'gh api repos/o/r/issues/12/comments -f body=x; echo "$(date)"', G, 0],
     ['an api call with a typed field', 'gh api repos/o/r/issues/12 -F state=closed; echo "$(date)"', G, 0],
     ['an api call with a body file', 'gh api repos/o/r/issues --input body.json; echo "$(date)"', G, 0],
-    ['an api call to graphql', 'gh api graphql -f query=\'mutation { x }\'; echo "$(date)"', G, 2],
+    ['an api call to graphql', 'gh api graphql -f query=\'mutation { x }\'; echo "$(date)"', G, 0],
     ['an api address that is only a variable', 'gh api "$A"; echo "$(date)"', G, 0],
     ['an api address with an unquoted variable', 'gh api repos/o/r/$A; echo "$(date)"', G, 0],
     ['an api option from a quoted variable', 'gh api repos/o/r/pulls "$A"; echo "$(date)"', G, 0],
@@ -447,14 +447,14 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a pull request edit', 'gh pr edit 12 -R o/r --title \'x\'; echo "$(date)"', G, 0],
     ['a pull request creation', 'gh pr create -R o/r --title \'x\' --body \'y\'; echo "$(date)"', G, 0],
     ['a pull request close', 'gh pr close 12 -R o/r; echo "$(date)"', G, 0],
-    ['a pull request review', 'gh pr review 12 -R o/r --approve; echo "$(date)"', G, 2],
+    ['a pull request review', 'gh pr review 12 -R o/r --approve; echo "$(date)"', G, 0],
     ['a run started again', 'gh run rerun 77 -R o/r; echo "$(date)"', G, 0],
     ['a run cancelled', 'gh run cancel 77 -R o/r; echo "$(date)"', G, 0],
-    ['a workflow started', 'gh workflow run x.yml -R o/r; echo "$(date)"', G, 2],
+    ['a workflow started', 'gh workflow run x.yml -R o/r; echo "$(date)"', G, 0],
     ['an issue comment', 'gh issue comment 12 -R o/r --body \'x\'; echo "$(date)"', G, 0],
-    ['a release creation', 'gh release create v1 -R o/r; echo "$(date)"', G, 2],
-    ['a secret written', 'gh secret set X -R o/r --body x; echo "$(date)"', G, 2],
-    ['an alias defined', 'gh alias set v \'pr close\'; echo "$(date)"', G, 2],
+    ['a release creation', 'gh release create v1 -R o/r; echo "$(date)"', G, 0],
+    ['a secret written', 'gh secret set X -R o/r --body x; echo "$(date)"', G, 0],
+    ['an alias defined', 'gh alias set v \'pr close\'; echo "$(date)"', G, 0],
     ['a read followed by a write', 'gh pr view 12 -R o/r --jq \'.x\'; gh pr close 12 -R o/r; echo "$(date)"', G, 0],
     ['a write named inside the quotes of a read', 'bash -c "gh pr view 12 --jq \'a\'; gh pr close 12"; echo "$(date)"', G, 0],
     ['a substitution inside the quotes of a read', 'gh pr list -R o/r --search "$(cat query)"', G, 0],
@@ -468,7 +468,7 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a note naming gh beside the fixed key read with its fallback', `AUTH="\${INSTAR_AUTH_TOKEN:-${KEY_READ}}"; echo "see gh" > note.txt`, G, 0],
     ['the fixed key read before a merge', `export AUTH="${KEY_READ}"; gh pr merge 12 -R o/r --squash`, G, 2],
     ['the fixed key read as an argument of gh', `gh pr ${KEY_READ} 12 -R o/r --admin merge`, G, 2],
-    ['the fixed key read beside another substitution', `AUTH="${KEY_READ}"; gh pr $(cat next-action) 12 -R o/r`, G, 2],
+    ['the fixed key read beside another substitution', `AUTH="${KEY_READ}"; gh pr $(cat next-action) 12 -R o/r`, G, 0],
     ['a read of another secret', `AUTH="${KEY_READ.replace('authToken', 'other')}"; echo "see gh" > note.txt`, G, 0],
     ['a key read with one more command inside', `AUTH="${KEY_READ.replace(/\)$/, '; cat next-action)')}"; echo "see gh" > note.txt`, G, 0],
     // 26 Dec 2026: a field or filter that only reads the merge state is no merge.
@@ -483,19 +483,19 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a merge call of the api beside a read of mergedAt', 'gh pr view 12 -R o/r --json mergedAt; echo "$(date)"; gh api -X PUT repos/o/r/pulls/12/merge', G, 2],
     ['the word merge itself beside a read', 'gh pr view 12 -R o/r --json mergedAt; echo "$(date) merge"', G, 0],
     ['a field name with one more letter', 'gh pr view 12 -R o/r --json mergedAtX; echo "$(date)"', G, 0],
-    ['an action from a variable beside a read of mergedAt', 'gh pr view 12 -R o/r --json mergedAt; A=$(cat next-action); gh pr $A 12 -R o/r', G, 2],
-    ['a variable glued to the read', 'gh pr view$A 12 -R o/r; echo "$(date)"', G, 2],
+    ['an action from a variable beside a read of mergedAt', 'gh pr view 12 -R o/r --json mergedAt; A=$(cat next-action); gh pr $A 12 -R o/r', G, 0],
+    ['a variable glued to the read', 'gh pr view$A 12 -R o/r; echo "$(date)"', G, 0],
     ['a variable that is cut or changed by the shell', 'gh pr view ${A%x} -R o/r; echo "$(date)"', G, 0],
     ['a long read with fifteen plain variables and a comment behind it', `echo "$(date)"; gh pr list -R o/r --search ${Array(15).fill('$REPO').join(' ')} # note`, G, 0],
     // A stale record can name merge where a read was expected, so an action from a record is refused in every form.
-    ['an action read from a record', 'gh pr $(cat next-action) 12 -R o/r', G, 2],
-    ['an action from a record through a variable', 'A=$(cat next-action); gh pr $A 12 -R o/r', G, 2],
-    ['an action from a record after a flag', 'gh -R o/r pr "$(cat next-action)" 12', G, 2],
-    ['an action from a record after a line break', 'gh pr \\\n  $(cat next-action) 12 -R o/r', G, 2],
-    ['an action from a record in backquotes', 'gh pr `cat next-action` 12 -R o/r', G, 2],
-    ['an action from a record nested in another substitution', 'echo "$(gh pr $(cat next-action) 12 -R o/r)"', G, 2],
-    ['a literal list, then a second gh call with an action from a record', 'gh pr list -R o/r; gh pr $(cat next-action) 12 -R o/r', G, 2],
-    ['an indirect gh call through xargs beside a substitution', 'echo "$(date)"; xargs -a next-action gh pr', G, 2],
+    ['an action read from a record', 'gh pr $(cat next-action) 12 -R o/r', G, 0],
+    ['an action from a record through a variable', 'A=$(cat next-action); gh pr $A 12 -R o/r', G, 0],
+    ['an action from a record after a flag', 'gh -R o/r pr "$(cat next-action)" 12', G, 0],
+    ['an action from a record after a line break', 'gh pr \\\n  $(cat next-action) 12 -R o/r', G, 0],
+    ['an action from a record in backquotes', 'gh pr `cat next-action` 12 -R o/r', G, 0],
+    ['an action from a record nested in another substitution', 'echo "$(gh pr $(cat next-action) 12 -R o/r)"', G, 0],
+    ['a literal list, then a second gh call with an action from a record', 'gh pr list -R o/r; gh pr $(cat next-action) 12 -R o/r', G, 0],
+    ['an indirect gh call through xargs beside a substitution', 'echo "$(date)"; xargs -a next-action gh pr', G, 0],
     ['a substituted argument of a read', 'gh pr view "$(cat number)" -R o/r', G, 0],
     ['a path ending in gh inside a script text beside a substitution', "T=$(date); python3 - <<'E'\nprint('see /x/y/gh')\nE", G, 0],
     // 26 Dec 2026: a variable that only shares the name, and a search word, are no landing. The first two are the forms
@@ -504,8 +504,8 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a search for gh in a workflow beside a note with backquotes', "bash <<'EOF'\ngit show 63624ddd:publish.yml | grep -n \"git \\|npm \\|gh \" | cut -c1-150\ncat > notes.md <<'T'\nThe job `publish` has no environment.\nT\nEOF", G, 0],
     ['a variable in braces set to a plain word', 'GH=notes/a.md; echo "$(wc -l < b.md)"; cat "${GH}"', G, 0],
     ['a search for gh in single quotes', "grep -c 'gh ' a.txt; echo \"$(date)\"", G, 0],
-    ['a variable set to the program', 'GH=gh; A=$(cat next-action); $GH pr $A 12 -R o/r', G, 2],
-    ['a variable set to a path of the program', 'GH=/opt/bin/gh; A=$(cat next-action); echo $GH $A', G, 2],
+    ['a variable set to the program', 'GH=gh; A=$(cat next-action); $GH pr $A 12 -R o/r', G, 0],
+    ['a variable set to a path of the program', 'GH=/opt/bin/gh; A=$(cat next-action); echo $GH $A', G, 0],
     ['a variable filled in at run time', 'GH=$(cat which); echo $GH', G, 0],
     ['a variable set twice, once at run time', 'GH=a; GH=$(cat which); echo $GH', G, 0],
     ['a variable that is never set', 'echo "$(date)"; cat $GH', G, 0],
@@ -513,18 +513,18 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a variable set in a subshell', '(GH=a); echo "$(date)"; cat $GH', G, 0],
     ['a variable set for one command', 'GH=a cat b; echo "$(date)"; cat $GH', G, 0],
     ['a variable of the other case', 'GH=a; echo "$(date)"; cat $gh', G, 0],
-    ['a variable in command position', 'GH=a; A=$(cat next-action); $GH pr $A 12', G, 2],
-    ['a quoted variable in command position', 'GH=a; A=$(cat next-action); "${GH}" pr $A 12', G, 2],
-    ['a variable behind env', 'GH=a; A=$(cat next-action); env $GH pr $A 12', G, 2],
+    ['a variable in command position', 'GH=a; A=$(cat next-action); $GH pr $A 12', G, 0],
+    ['a quoted variable in command position', 'GH=a; A=$(cat next-action); "${GH}" pr $A 12', G, 0],
+    ['a variable behind env', 'GH=a; A=$(cat next-action); env $GH pr $A 12', G, 0],
     ['a variable directly followed by a landing', 'GH=a; echo "$(date)"; $GH pr merge 12 --admin', G, 2],
-    ['a harmless variable beside a dynamic action', 'GH=a; cat $GH; gh pr $(cat next-action) 12 -R o/r', G, 2],
-    ['a harmless search beside a dynamic action', 'grep "gh " a.txt; gh pr $(cat next-action) 12 -R o/r', G, 2],
+    ['a harmless variable beside a dynamic action', 'GH=a; cat $GH; gh pr $(cat next-action) 12 -R o/r', G, 0],
+    ['a harmless search beside a dynamic action', 'grep "gh " a.txt; gh pr $(cat next-action) 12 -R o/r', G, 0],
     ['a harmless search beside a landing', 'grep "gh " a.txt; echo "$(date)"; gh pr merge 12 -R o/r --admin', G, 2],
-    ['a quote that ends before gh starts', 'echo "; grep ";gh pr "$(cat next-action)" 12 -R o/r', G, 2],
-    ['a search word that holds a substitution', 'grep "gh $(cat next-action)" a.txt', G, 2],
-    ['a search whose answer is run', 'grep "gh " a.txt | xargs -I{} sh -c "{}"; echo "$(date)"', G, 2],
-    ['the program in quotes', '"gh" pr $(cat next-action) 12 -R o/r', G, 2],
-    ['the program in capitals', 'GH pr $(cat next-action) 12 -R o/r', G, 2],
+    ['a quote that ends before gh starts', 'echo "; grep ";gh pr "$(cat next-action)" 12 -R o/r', G, 0],
+    ['a search word that holds a substitution', 'grep "gh $(cat next-action)" a.txt', G, 0],
+    ['a search whose answer is run', 'grep "gh " a.txt | xargs -I{} sh -c "{}"; echo "$(date)"', G, 0],
+    ['the program in quotes', '"gh" pr $(cat next-action) 12 -R o/r', G, 0],
+    ['the program in capitals', 'GH pr $(cat next-action) 12 -R o/r', G, 0],
     ['a variable set only in the text of a file', "cat > a <<'T'\nGH=a\nT\necho \"$(date)\"; cat $GH", G, 0],
     ['a variable set only inside a quoted text', "echo 'x\nGH=a\n'; echo \"$(date)\"; cat $GH", G, 0],
     ['a variable set only in a function', 'f() {\nGH=a\n}\necho "$(date)"; cat $GH', G, 0],
@@ -535,11 +535,11 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a variable set in a case that does not match', 'case x in\ny)\nGH=a\n;; esac; echo "$(date)"; bash b.sh $GH', G, 0],
     ['a variable set in a group behind a failure', 'false && {\nGH=a\n}\necho "$(date)"; bash b.sh $GH', G, 0],
     ['a variable set behind a loop that has ended', 'for n in $(cat list); do echo $n; done\nGH=a; bash b.sh $GH', G, 0],
-    ['a variable behind an assignment for one command', 'GH=a; A=$(cat next-action); X=1 $GH pr $A 12', G, 2],
-    ['a variable behind a starter with an option', 'GH=a; A=$(cat next-action); env -i $GH pr $A 12', G, 2],
-    ['a variable behind a starter with a value', 'GH=a; A=$(cat next-action); timeout 5 $GH pr $A 12', G, 2],
+    ['a variable behind an assignment for one command', 'GH=a; A=$(cat next-action); X=1 $GH pr $A 12', G, 0],
+    ['a variable behind a starter with an option', 'GH=a; A=$(cat next-action); env -i $GH pr $A 12', G, 0],
+    ['a variable behind a starter with a value', 'GH=a; A=$(cat next-action); timeout 5 $GH pr $A 12', G, 0],
     ['a variable that names the script', 'GH=a; A=$(cat next-action); bash $GH $A', G, 0],
-    ['a variable inside a text that a shell runs', 'GH=a; A=$(cat next-action); bash -c "$GH pr $A 12"', G, 2],
+    ['a variable inside a text that a shell runs', 'GH=a; A=$(cat next-action); bash -c "$GH pr $A 12"', G, 0],
     ['a variable of a command the check does not know', 'GH=a; echo "$(date)"; runner $GH', G, 0],
     ['the word grep as an argument', 'echo "$(date)"; runner grep "gh " pr', G, 0],
     ['a search word behind an option that takes a value', 'grep -m "gh " a.txt; echo "$(date)"', G, 0],
@@ -560,11 +560,11 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a clock that ends in a space glued to an admin merge', 'nice -n $(date \'+%H \')gh pr merge 12 -R o/r --admin', G, 2],
     ['a clock that ends in a space, then empty quotes', 'nice -n $(date \'+%H \')""gh pr merge 12 -R o/r --admin', G, 2],
     ['a clock that starts with a space, behind empty quotes', 'gh""$(date \'+ %H\') pr merge 12 -R o/r --admin', G, 2],
-    ['a clock whose format holds a variable', 'gh pr $(date +$A) 12 -R o/r', G, 2],
-    ['a clock with an option that names a file', 'gh pr $(date -r next-action +%H) 12 -R o/r', G, 2],
-    ['a clock with one more command inside', 'gh pr $(date +%H; cat next-action) 12 -R o/r', G, 2],
-    ['a clock beside another substitution', 'T=$(date +%H); gh pr $(cat next-action) 12 -R o/r', G, 2],
-    ['a clock beside found text that is run', 'T=$(date +%H); gh pr $(grep -o x next-action) 12', G, 2],
+    ['a clock whose format holds a variable', 'gh pr $(date +$A) 12 -R o/r', G, 0],
+    ['a clock with an option that names a file', 'gh pr $(date -r next-action +%H) 12 -R o/r', G, 0],
+    ['a clock with one more command inside', 'gh pr $(date +%H; cat next-action) 12 -R o/r', G, 0],
+    ['a clock beside another substitution', 'T=$(date +%H); gh pr $(cat next-action) 12 -R o/r', G, 0],
+    ['a clock beside found text that is run', 'T=$(date +%H); gh pr $(grep -o x next-action) 12', G, 0],
     ['a clock before an admin merge', 'echo "$(date +%H)"; gh pr merge 12 -R o/r --admin', G, 2],
     ['a clock as an argument of an admin merge', 'gh pr $(date +%H) 12 -R o/r --admin merge', G, 2],
     ['a single-quoted $( ) in a gh call that is not a read',"gh pr comment 5 -R o/r --body 'run $(date) later'", G, 0],
@@ -575,7 +575,7 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a read with combined output, no substitution', 'gh pr view 12 -R o/r &>/dev/null', G, 0],
     ['a read with a forced overwrite, no substitution', 'gh pr view 12 -R o/r >|out.txt', G, 0],
     // A gh token read inside the command lands nothing (refused from 15 to 26 Dec 2026).
-    ['a gh token read inside the command (GH_TOKEN="$(gh auth token)")', 'GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts', G, 2],
+    ['a gh token read inside the command (GH_TOKEN="$(gh auth token)")', 'GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts', G, 0],
     // 26 Dec 2026: the check starts only where a landing is written. Reads, notes and messages pass whatever stands beside them
     // (the first group: shapes that sessions were really refused for, words invented) ...
     ['a waiting script that reads fields', 'for i in 1 2 3; do s=$(gh pr view 12 -R o/r --json mergedAt,mergeStateStatus --jq .mergeStateStatus); echo "$s"; sleep 20; done', G, 0],
@@ -620,18 +620,18 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a read by the library of the code host', "python3 -c \"from github import Github; print(Github().get_repo('o/r').get_pull(12).merged_at)\"", G, 0],
     ['a loop that runs a script from a variable beside a read', "F=a.sh; for n in 1 2; do bash \"$F\" $n; done; gh pr view 12 -R o/r --json mergedAt", G, 0],
     // ... and a landing is refused however somebody in a hurry writes it: variables, names of their own, lists, files, xargs.
-    ['a landing in another repository with the action in a variable', 'gh pr -R $R $A 12', G, 2],
+    ['a landing in another repository with the action in a variable', 'gh pr -R $R $A 12', G, 0],
     ['a landing behind a search in another folder', 'git -C work grep -n "gh pr merge" main; gh pr merge 12 -R o/r --admin', G, 2],
     ['a git alias in another folder', "git -C work -c alias.l='!gh pr merge 12 --admin' l", G, 2],
-    ['a python call whose action comes from its arguments', "python3 - <<'E'\nimport subprocess, sys\nsubprocess.run(['gh', 'pr', sys.argv[1], '12'])\nE", G, 2],
+    ['a python call whose action comes from its arguments', "python3 - <<'E'\nimport subprocess, sys\nsubprocess.run(['gh', 'pr', sys.argv[1], '12'])\nE", G, 0],
     ['a landing with the action in a variable', 'A=merge; gh pr $A 12 -R o/r --squash', G, 2],
     ['a landing with the action in a quoted variable', 'A="merge"; gh pr "$A" 12 -R o/r --admin', G, 2],
     ['a landing with the group in a variable', 'P=pr; gh $P merge 12 -R o/r', G, 2],
     ['the whole call in a variable', 'CMD="gh pr merge 12 -R o/r --admin"; $CMD', G, 2],
     ['half of the call in a variable', 'CMD="gh pr"; $CMD merge 12 -R o/r --admin', G, 2],
     ['the program path from a search', 'GH=$(which gh); $GH pr merge 12 -R o/r --admin', G, 2],
-    ['the program path from a search with an open action', 'GH=$(which gh); $GH $A 12 -R o/r', G, 2],
-    ['a program and an action that are both read from files', 'GH=$(cat which); A=$(cat next-action); $GH $A 12', G, 2],
+    ['the program path from a search with an open action', 'GH=$(which gh); $GH $A 12 -R o/r', G, 0],
+    ['a program and an action that are both read from files', 'GH=$(cat which); A=$(cat next-action); $GH $A 12', G, 0],
     ['the program under another name', 'CLI=gh; $CLI pr merge 12 -R o/r --admin', G, 2],
     ['a shell alias', "alias land='gh pr merge --admin'; land 12", G, 2],
     ['a tool alias', "gh alias set land 'pr merge --admin'; gh land 12", G, 2],
@@ -658,7 +658,7 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a watch and then a landing', 'gh run watch 77 -R o/r; gh pr merge 12 -R o/r --squash --admin', G, 2],
     ['numbers handed to a landing', 'gh pr list -R o/r --json number --jq ".[].number" | xargs -n1 gh pr merge --admin', G, 2],
     ['words handed to the group', 'echo "merge 12 --admin" | xargs gh pr', G, 2],
-    ['words from a file handed to the program', 'cat words.txt | xargs gh', G, 2],
+    ['words from a file handed to the program', 'cat words.txt | xargs gh', G, 0],
     ['a landing for each number', 'for n in 1 2; do gh pr merge $n -R o/r --admin; done', G, 2],
     ['a landing with the number from a read', 'gh pr merge $(gh pr list --json number --jq ".[0].number") --admin', G, 2],
     ['a put to the landing address with a variable number', 'gh api -X PUT repos/o/r/pulls/$N/merge', G, 2],
@@ -667,11 +667,11 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a put whose last part is open', 'W=$(cat what); gh api -X PUT "repos/o/r/pulls/12/$W"', G, 2],
     ['a branch landed by the interface', 'gh api -X POST repos/o/r/merges -f base=main -f head=x', G, 2],
     ['a landing mutation in a variable', 'Q="mutation { mergePullRequest(input:{pullRequestId:1}){clientMutationId}}"; gh api graphql -f query="$Q"', G, 2],
-    ['a mutation from a file beside a substitution', 'gh api graphql -F query=@q.graphql; echo "$(date)"', G, 2],
-    ['a mutation whose name is open', 'M=$(cat m); gh api graphql -f query="mutation { $M(input:{}){clientMutationId}}"', G, 2],
+    ['a mutation from a file beside a substitution', 'gh api graphql -F query=@q.graphql; echo "$(date)"', G, 0],
+    ['a mutation whose name is open', 'M=$(cat m); gh api graphql -f query="mutation { $M(input:{}){clientMutationId}}"', G, 0],
     ['a landing in the background', 'nohup sh -c "sleep 60; gh pr merge 12 -R o/r --admin" >/dev/null 2>&1 &', G, 2],
     ['a landing written for later into a shell by echo', 'echo "gh pr merge 12 --admin" > l.sh; bash l.sh', G, 2],
-    ['a shell that runs a text nobody can read here', 'T=$(cat t); bash -c "$T"; echo "with gh"', G, 2],
+    ['a shell that runs a text nobody can read here', 'T=$(cat t); bash -c "$T"; echo "with gh"', G, 0],
     ['options first', "gh --repo o/r pr merge 12 --admin", G, 2],
     ['option in the middle', "gh pr --repo o/r merge 12 --admin", G, 2],
     ['a node text with a number', "node -e \"const {execSync}=require('child_process'); execSync(`gh pr merge ${n} --admin`)\"", G, 2],
@@ -711,8 +711,8 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['process text', "bash <(echo gh pr merge 12 --admin)", G, 2],
     ['source of process text', ". <(echo gh pr merge 12 --admin)", G, 2],
     ['a branch moved by the interface', "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc; echo \"$(date)\"", G, 2],
-    ['a branch created by the interface', "gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc; echo \"$(date)\"", G, 2],
-    ['a branch deleted by the interface', "gh api -X DELETE repos/o/r/git/refs/heads/x; echo \"$(date)\"", G, 2],
+    ['a branch created by the interface', "gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc; echo \"$(date)\"", G, 0],
+    ['a branch deleted by the interface', "gh api -X DELETE repos/o/r/git/refs/heads/x; echo \"$(date)\"", G, 0],
     ['a file written to main by the interface', "gh api -X PUT repos/o/r/contents/a.md -f message=x -f content=eA== -f branch=main; echo \"$(date)\"", G, 2],
     ['a commit put on a branch by a mutation', "gh api graphql -f query='mutation { createCommitOnBranch(input:{}){clientMutationId}}'; echo \"$(date)\"", G, 2],
     ['a branch moved by a mutation', "gh api graphql -f query='mutation { updateRef(input:{}){clientMutationId}}'; echo \"$(date)\"", G, 2],
@@ -736,9 +736,9 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a repository deleted from a python list', "python3 -c \"import subprocess; subprocess.run(['gh', 'repo', 'delete', 'o/r'])\"; echo \"$(date)\"", G, 2],
     ['a rule set deleted from a python list', "python3 -c \"import subprocess; subprocess.run(['gh', 'api', '-X', 'DELETE', 'repos/o/r/rulesets/7'])\"; echo \"$(date)\"", G, 2],
     ['a second name for a repository removal', "gh alias set v 'repo delete'; echo \"$(date)\"", G, 2],
-    ['a write to an unknown address from a python list', "python3 -c \"import subprocess; subprocess.run(['gh', 'api', url, '-X', 'PATCH', '-f', 'sha=abc'])\"; echo \"$(date)\"", G, 2],
+    ['a write to an unknown address from a python list', "python3 -c \"import subprocess; subprocess.run(['gh', 'api', url, '-X', 'PATCH', '-f', 'sha=abc'])\"; echo \"$(date)\"", G, 0],
     ['a green state set from a node list', "node -e \"require('child_process').execFileSync('gh', ['api', 'repos/o/r/statuses/abc', '-f', 'state=success'])\"; echo \"$(date)\"", G, 2],
-    ['words of a list handed to the interface', "python3 -c \"import subprocess; subprocess.run(['gh', 'api', *rest])\"; echo \"$(date)\"", G, 2],
+    ['words of a list handed to the interface', "python3 -c \"import subprocess; subprocess.run(['gh', 'api', *rest])\"; echo \"$(date)\"", G, 0],
     ['a landing by eval of a text put together', "sub='pr merge'; eval \"gh $sub 12 --squash\"", G, 2],
     ['the program with its first word from a variable', "gh $sub 12 --squash", G, 2],
     ['a landing by curl', "curl -s -X PUT -H \"Authorization: Bearer $T\" https://api.github.com/repos/o/r/pulls/12/merge -d '{}'", G, 2],
@@ -754,6 +754,24 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a landing by a node library with the address', "node -e \"const {Octokit}=require('octokit'); new Octokit({}).request('PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge',{})\"", G, 2],
     ['a landing by a python library', "python3 - <<'E'\nfrom github import Github\nGithub(t).get_repo('o/r').get_pull(12).merge()\nE", G, 2],
     ['a landing by a python library in two steps', "python3 - <<'E'\nimport github\np = github.Github(t).get_repo('o/r').get_pull(12)\np.merge(merge_method='squash')\nE", G, 2],
+    // A part that cannot be read goes on and is recorded; a landing that can be read in the same form stays refused.
+    ["unread or read: loop of reads with a substitution", "for n in 11 12; do s=$(gh pr view $n -R o/r --json state,mergeable,mergedAt); echo \"$n $s\"; done", G, 0],
+    ["unread or read: action from a variable, a reading", "V=view; for a in $V checks; do gh pr $a 12 -R o/r; done", G, 0],
+    ["unread or read: a test file that holds a landing as an example", "cat > tests/x.test.ts <<'E'\nexpect(run('gh pr merge 12 --admin')).toBe(2);\nE\ngit diff --stat", G, 0],
+    ["unread or read: python that writes a note about a landing", "python3 - <<'E'\nimport json\nopen('n.json', 'w').write(json.dumps({'t': 'gh pr merge 12 was refused'}))\nE\nwc -c n.json", G, 0],
+    ["unread or read: alias or extension that might run", "gh extension list; gh foo --merge-base main; echo \"$(date)\"", G, 0],
+    ["unread or read: a text piped on, a reading", "echo 'gh and merge are only words' | tee -a n.log | wc -c; gh pr view 12 -R o/r", G, 0],
+    ["unread or read: landing by api with a substitution", "x=$(gh api -X PUT repos/o/r/pulls/12/merge | head -1); echo $x", G, 2],
+    ["unread or read: action from a variable, a landing", "V=merge; for a in view $V; do gh pr $a 12 -R o/r; done", G, 2],
+    ["unread or read: a letter file with a landing that is run", "cat > m.txt <<'E'\ngh pr merge 12 -R o/r --admin\nE\npython3 send.py m.txt; sh m.txt", G, 2],
+    ["unread or read: a python text that writes a landing, then run", "python3 - <<'E'\nopen('l.sh', 'w').write('gh pr merge 12 --admin')\nE\nbash l.sh", G, 2],
+    ["unread or read: a python text that writes a landing, then run by path", "python3 - <<'E'\nopen('l', 'w').write('gh pr merge 12 --admin')\nE\n./l", G, 2],
+    ["unread or read: an alias that lands", "gh alias set land 'pr merge --squash'; echo \"$(date)\"", G, 2],
+    ["unread or read: landing piped on", "gh pr merge 12 -R o/r --squash $(cat opts) | tee out.txt", G, 2],
+    ['unread or read: a check result changed beside a clock', 'gh api -X PATCH repos/o/r/check-runs/7 -f conclusion=success; echo "$(date)"', G, 2],
+    ['unread or read: a check result changed by a mutation', 'gh api graphql -f query="mutation { updateCheckRun(input:{}){clientMutationId}}"; echo "$(date)"', G, 2],
+    ['unread or read: a protected act behind three hundred reads', `${'gh api repos/o/r/pulls/1/files; '.repeat(300)}gh api -X DELETE repos/o/r/rulesets/7; echo "$(date)"`, G, 2],
+    ['unread or read: a protected act at the end of a long call', `python3 -c "import subprocess; subprocess.run(['gh', 'api', '-f', 'body=${'x'.repeat(6000)}', '-X', 'DELETE', 'repos/o/r/rulesets/7'])"; echo "$(date)"`, G, 2],
   ];
   for (const [name, cmd, env, want] of cases) {
     it.concurrent(`${name} → ${want === 0 ? 'allowed' : 'refused'}`, async () => {
@@ -873,8 +891,16 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     // A literal read passes and leaves no row in either log.
     expect(run(g, { arg: read, env: { CLAUDE_PROJECT_DIR: home, INSTAR_SESSION_NAME: 'sample' } }).rc).toBe(0);
     expect(fs.existsSync(log)).toBe(false);
-    const [, dynamic] = cases.find(([name]) => name === 'an action read from a record')!;
-    expect(run(g, { arg: dynamic, env: { CLAUDE_PROJECT_DIR: home, INSTAR_SESSION_NAME: 'sample' } }).rc).toBe(2);
+    // An action nobody can read goes on. Its own record says when, which session, which rule and which form, never the command.
+    const [, unread] = cases.find(([name]) => name === 'an action read from a record')!;
+    expect(run(g, { arg: unread, env: { CLAUDE_PROJECT_DIR: home, INSTAR_SESSION_NAME: 'sample' } }).rc).toBe(0);
+    expect(fs.existsSync(log)).toBe(false);
+    const passes = path.join(home, '.instar', 'logs', 'dangerous-command-passes.jsonl');
+    const passed = fs.readFileSync(passes, 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(passed).toEqual([{ at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/), session: 'sample', rule: 'merge:substitution', form: 'substitution' }]);
+    expect(fs.statSync(passes).mode & 0o777).toBe(0o600);
+    // The same open action beside an option that only a landing takes stays refused.
+    expect(run(g, { arg: `${unread} --squash`, env: { CLAUDE_PROJECT_DIR: home, INSTAR_SESSION_NAME: 'sample' } }).rc).toBe(2);
     const [, green] = cases.find(([name]) => name === 'green, -R')!;
     const [, invalid] = cases.find(([name]) => name === 'an unknown option')!;
     const lookup = path.join(home, 'lookup.log');
@@ -882,7 +908,7 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     expect(fs.readFileSync(lookup, 'utf-8')).toContain('pr checks 12 -R o/r');
     const rows = fs.readFileSync(path.join(home, '.instar', 'logs', 'dangerous-command-guard.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
     expect(rows.map((r) => r.event)).toEqual([
-      'merge-refused', 'merge-admitted', 'merge-refused', 'merge-admitted', 'merge-refused',
+      'merge-refused', 'merge-admitted', 'merge-unread-passed', 'merge-refused', 'merge-admitted', 'merge-refused',
     ]);
     expect(JSON.stringify(rows)).not.toContain('o/r');
     const refusals = fs.readFileSync(log, 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
@@ -891,8 +917,8 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ]);
   });
   it('a refused command also names the allowed way to write source, and stays refused', () => {
-    const [, dynamic] = cases.find(([name]) => name === 'an action read from a record')!;
-    const r = run(g, { arg: dynamic });
+    const [, unread] = cases.find(([name]) => name === 'an action read from a record')!;
+    const r = run(g, { arg: `${unread} --squash` });
     expect(r.rc).toBe(2);
     expect(r.out).toContain('To write program source or tests in your own work copy, use the file editing tools.');
   });
