@@ -154,14 +154,6 @@ export const COHERENCE_CRITICAL_FLAGS: CoherenceCriticalFlag[] = [
     guarantee: 'cross-machine conversation-move actuation (the F4 pair)',
   },
   {
-    key: 'seamlessness.ws43JournalLease',
-    configPath: 'multiMachine.seamlessness.ws43JournalLease',
-    resolution: 'dev-gate+dryRun',
-    dryRunConfigPath: 'multiMachine.seamlessness.ws43JournalLeaseDryRun',
-    readSource: 'boot',
-    guarantee: 'journal-claim cutover intent (runtime readiness floor currently keeps the legacy bus path)',
-  },
-  {
     key: 'seamlessness.ws44PoolLinks',
     configPath: 'multiMachine.seamlessness.ws44PoolLinks',
     resolution: 'dev-gate',
@@ -243,14 +235,6 @@ export const COHERENCE_CRITICAL_FLAGS: CoherenceCriticalFlag[] = [
     guarantee: 'every peer agrees whether signing-key recovery claims may mutate the shared machine-identity trust graph',
   },
   {
-    key: 'observedEndpoints.enabled',
-    configPath: 'multiMachine.observedEndpoints.enabled',
-    resolution: 'dev-gate+dryRun',
-    dryRunConfigPath: 'multiMachine.observedEndpoints.dryRun',
-    readSource: 'boot',
-    guarantee: 'every peer applies the same evidence posture when promoting directly observed machine endpoints',
-  },
-  {
     key: 'recoveryKeyEscrow.enabled',
     configPath: 'multiMachine.recoveryKeyEscrow.enabled',
     resolution: 'dev-gate+dryRun',
@@ -325,7 +309,6 @@ export const COHERENCE_MANIFEST_EXCLUSIONS: CoherenceManifestExclusion[] = [
   { configPath: 'multiMachine.coherenceJournal.enabled', reason: 'content-free local lifecycle journal; a mixed pool degrades to no-journal on one side, not a data guarantee the guard owns' },
   { configPath: 'multiMachine.meshTransport.recoveryProbeEnabled', reason: 'per-machine transport self-heal probe; its own U4.3 episode alarm owns its skew' },
   { configPath: 'multiMachine.secretSync.enabled', reason: 'receive-only by default + per-machine sealed keys; a non-receiver simply re-enters a secret, no silent data-loss' },
-  { configPath: 'multiMachine.deferRoleRestartOnSelfLapse', reason: 'per-process restart timing after this machine\'s own fence trips; the fenced lease is the coherence authority, not this flag' },
   { configPath: 'multiMachine.seamlessness.ws3OneVoice', reason: 'per-machine speaker-election posture; the single-negotiator lease is the coherence authority, not this flag' },
   { configPath: 'multiMachine.writeAdmission.enabled', reason: 'per-machine write-admission gate (ships typed-refusal); a mixed pool degrades to the legacy standby-read-only boolean, not silent loss' },
   { configPath: 'multiMachine.seamlessness.ws41DurableAck', reason: 'durable remote-ack: a non-participant degrades to today\'s in-memory ack, surfaced by its own route' },

@@ -1,10 +1,10 @@
 /**
- * anti-replay-sender-retry §3 "Every migrated sender": the four senders that are not
+ * anti-replay-sender-retry §3 "Every migrated sender": the senders that are not
  * standalone classes.
  *
  * - Pool pullers (AgentServer.signedPoolPeerCall, spec §2.5 rows 8 and 9): behaviour, against
  *   a real local HTTP peer that answers the first request with a signed sequence refusal.
- * - CLI handoff (rows 14 and 15), the recovery-channel pull and the lease dialBack (server.ts):
+ * - CLI handoff (rows 14 and 15), and the recovery-channel pull (server.ts):
  *   inline in a command that exits the process and in the 29k-line boot path, so they are
  *   pinned by wiring: each goes through signedMachineFetch with the peer's key and a `build`
  *   closure (a fresh signature per attempt). The no-bypass scan separately forbids any direct
@@ -116,16 +116,22 @@ describe('inline senders are wired through signedMachineFetch (wiring)', () => {
     expect(src).toContain('publicKeyPem: peerKeyOrEmpty(() => mgr.getSigningPublicKeyPem(awake.machineId))');
   });
 
-  it('server.ts recovery-channel pull and lease dialBack verify the named peer and re-sign per attempt', () => {
+  it('server.ts recovery-channel pull verifies the named peer and re-signs per attempt', () => {
     const src = read('src/commands/server.ts');
     const pull = callsWith(src, '/api/identity/recovery-channel/pull');
     expect(pull).toHaveLength(1);
     expect(pull[0]).toContain('expectedPeer: { machineId: channelRoot, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(channelRoot))');
     expect(pull[0]).toMatch(/build: \(\) => \(/);
-    const dial = callsWith(src, '/api/lease/pull');
-    expect(dial).toHaveLength(1);
-    expect(dial[0]).toContain('expectedPeer: { machineId, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(machineId))');
-    expect(dial[0]).toMatch(/build: \(\) => \(/);
+  });
+
+  it('removes the inline observation dial and keeps signed peer checks in the lease transport', () => {
+    expect(callsWith(read('src/commands/server.ts'), '/api/lease/pull')).toHaveLength(0);
+    const calls = callsWith(read('src/core/HttpLeaseTransport.ts'), 'expectedPeer:');
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call).toContain('expectedPeer: { machineId: peer.machineId, publicKeyPem: peer.publicKeyPem');
+      expect(call).toContain('build: () => ({ body })');
+    }
   });
 });
 

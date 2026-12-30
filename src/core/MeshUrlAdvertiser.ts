@@ -403,14 +403,14 @@ export function advertiseSelfMeshEndpoints(
 export async function computeOwnLastingEndpoints(cfg: {
   port?: number;
   tunnel?: MeshTunnelConfig;
-  multiMachine?: { meshTransport?: { tailscaleEnabled?: boolean }; observedEndpoints?: { advertisedAddress?: string } };
+  multiMachine?: { meshTransport?: { tailscaleEnabled?: boolean; advertisedAddress?: string }; observedEndpoints?: { advertisedAddress?: string } };
 }): Promise<MeshEndpoint[]> {
   const tailscaleEnabled = cfg.multiMachine?.meshTransport?.tailscaleEnabled !== false;
   return lastingEndpoints(computeSelfMeshEndpoints({
     cloudflareUrl: resolveAdvertisedMeshUrl(cfg.tunnel),
     lanIp: pickPrimaryLanIp(networkInterfaces() as never),
     tailscaleIp: tailscaleEnabled ? await detectTailscaleIp() : null,
-    advertisedAddress: cfg.multiMachine?.observedEndpoints?.advertisedAddress,
+    advertisedAddress: cfg.multiMachine?.meshTransport?.advertisedAddress ?? cfg.multiMachine?.observedEndpoints?.advertisedAddress,
     port: cfg.port ?? 4042,
     tailscaleEnabled,
   }));

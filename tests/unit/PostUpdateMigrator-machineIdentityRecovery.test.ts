@@ -23,12 +23,12 @@ describe('PostUpdateMigrator machine identity recovery parity', () => {
   });
   afterEach(() => SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'PostUpdateMigrator-machineIdentityRecovery:cleanup' }));
 
-  it('backfills the three dry-run-first config blocks without writing an enabled override', () => {
+  it('backfills the two dry-run-first config blocks without writing an enabled override', () => {
     const configPath = path.join(stateDir, 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({ projectName: 'test', authToken: 'x', multiMachine: { meshTransport: { enabled: true } } }));
     (migrator as unknown as { migrateConfig(r: Result): void }).migrateConfig(result());
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    for (const key of ['identityReannounce', 'observedEndpoints', 'recoveryKeyEscrow']) {
+    for (const key of ['identityReannounce', 'recoveryKeyEscrow']) {
       expect(config.multiMachine[key].dryRun).toBe(true);
       expect(config.multiMachine[key]).not.toHaveProperty('enabled');
     }

@@ -1154,7 +1154,6 @@ export class AgentServer {
     identityRotationAcknowledge?: import('./routes.js').RouteContext['identityRotationAcknowledge'];
     identityChangesPoolReader?: () => Promise<unknown[]>;
     identityReannounceClaimantStatus?: () => unknown;
-    observedEndpointTracker?: import('../core/ObservedEndpointTracker.js').ObservedEndpointTracker | null;
   } | null = null;
   private machineRouteContext: MachineRouteContext | null = null;
   private deliverySentinel: DeliveryFailureSentinel | null = null;
@@ -1495,7 +1494,6 @@ export class AgentServer {
     acknowledgePeerIdentityRotation?: MachineRouteContext['acknowledgePeerIdentityRotation'];
     identityChangesPoolReader?: () => Promise<unknown[]>;
     identityReannounceClaimantStatus?: () => unknown;
-    observedEndpointTracker?: import('../core/ObservedEndpointTracker.js').ObservedEndpointTracker;
     resolveIdentityReannounceContext?: MachineRouteContext['resolveIdentityReannounceContext'];
     onMachineAuthSignatureInvalid?: (machineId: string) => void;
     onMachineAuthVerified?: (machineId: string, req: import('express').Request) => void;
@@ -1513,7 +1511,6 @@ export class AgentServer {
       this.routeContext.identityRotationAcknowledge = runtime.identityRotationAcknowledge;
       this.routeContext.identityChangesPoolReader = runtime.identityChangesPoolReader;
       this.routeContext.identityReannounceClaimantStatus = runtime.identityReannounceClaimantStatus;
-      this.routeContext.observedEndpointTracker = runtime.observedEndpointTracker ?? null;
     }
     if (this.machineRouteContext) {
       this.machineRouteContext.identityReannounce = runtime.identityReannounce;
@@ -1726,7 +1723,6 @@ export class AgentServer {
     identityReannounce?: import('../core/IdentityReannounce.js').IdentityReannounceService;
     identityRecoveryPrivateKeyAvailable?: (machineId: string) => boolean;
     identityChangesPoolReader?: () => Promise<unknown[]>;
-    observedEndpointTracker?: import('../core/ObservedEndpointTracker.js').ObservedEndpointTracker;
     resolveIdentityReannounceContext?: (
       proposed: import('../core/types.js').MachineIdentity,
       req: import('express').Request,
@@ -7831,7 +7827,6 @@ export class AgentServer {
       identityReannounce: options.identityReannounce ?? null,
       identityRecoveryPrivateKeyAvailable: options.identityRecoveryPrivateKeyAvailable,
       identityChangesPoolReader: options.identityChangesPoolReader,
-      observedEndpointTracker: options.observedEndpointTracker ?? null,
       workingSetPullCoordinator: options.workingSetPullCoordinator ?? null,
       workingSetArtifactManager: options.workingSetArtifactManager ?? null,
       orchestratorPoller: options.orchestratorPoller ?? null,
