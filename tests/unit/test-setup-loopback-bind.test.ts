@@ -7,6 +7,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import http from 'node:http';
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
+import { freePort } from '../helpers/freePort.js';
 
 const open: net.Server[] = [];
 afterEach(async () => {
@@ -56,9 +57,7 @@ describe('test servers bind loopback, not the wildcard', () => {
   });
 
   it('leaves a fixed port alone', async () => {
-    const taken = await start((s, d) => s.listen(0, d));
-    const free = taken.port;
-    await new Promise<void>((r) => open.pop()!.close(() => r()));
+    const free = await freePort();
     const a = await start((s, d) => s.listen(free, d));
     expect(a.port).toBe(free);
     expect(a.address).not.toBe('127.0.0.1');
