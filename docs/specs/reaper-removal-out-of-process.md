@@ -134,6 +134,8 @@ The pass interval becomes 1 h. When live, each pass starts at most one reclaim r
 
 **The report in live mode.** The child writes its full evaluation (every worktree's verdict and reason, plus the PR 3480 projections and counts) to the same report file the route serves. So once removal is live, the report shows the complete picture, the kept worktrees as well as the removed ones. A dry-run pass keeps using the worker.
 
+**Since December 2026: one complete live pass a day.** A pass that finds nothing cost 80 to 95 s of processor time and also ran after every server start. The timers still look hourly, but start a live pass only when the last complete one on disk is 24 h old (`MIN_LIVE_PASS_GAP_MS`). A pass that was killed, could not read the list, or stopped at the cap or for lack of time is not complete, so the next look goes on: a backlog still drains at 20 an hour.
+
 That allows up to 480 reclaims a day. The hourly dry-run pass costs about 45 s of worker CPU and one `gh` call (60 s cache, `agentWorktreeGit.ts:890`) per hour. That is off the event loop and far below GitHub's rate limit.
 
 ### 5. Closed-unmerged PRs

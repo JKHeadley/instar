@@ -3413,7 +3413,9 @@ const worktreeReclaimAttempt: SelfActionController = {
   },
 };
 
-// The hourly run start itself. While removal is live, every pass starts one
+// The run start itself. The timers look hourly, but start a live pass only when the
+// last complete one is a day old (MIN_LIVE_PASS_GAP_MS). A pass that never completes is
+// tried again at every look, so the floor below stays the hourly one. Every pass starts one
 // reclaim child (unless one is still running or its ownership is unresolved),
 // EVEN WHEN every eligible path is breaker-excluded: the child then evaluates,
 // finds nothing to act on, and exits. It never stops on its own, so it is a
