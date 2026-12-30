@@ -134,6 +134,8 @@ export interface StateRecord {
   challengeHoldHash: string | null;
   /** Nobody has this request (see `IntentReview.markWaiting`); absent in older records. */
   waits?: Waits | null;
+  /** The owner session comes from the file of holders, so it ends with its entry. */
+  held?: boolean;
 }
 
 export interface MergeRecord { t: 'merge'; fromId: string; intoId: string; at: string; reason: string }
