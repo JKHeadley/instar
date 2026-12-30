@@ -265,6 +265,11 @@ export function doctorSessionRefusal(
   return null;
 }
 
+/** How long the server must be up and undisturbed before the reader renews itself after an update. */
+const READER_RENEWAL_QUIET_MS = 5 * 60_000;
+/** Restarts onto newer code that never enter the watchdog's daily count. */
+const UNCOUNTED_RESTARTS = ['installed-version-changed', 'drift-auto-promote', 'drift-auto-promote-deadline'];
+
 export class TelegramLifeline {
   private telegramOriginBoot?: Awaited<ReturnType<typeof import('../messaging/telegram-origin/TelegramOriginBoot.js').bootTelegramOrigin>>;
   private config: LifelineConfig;
@@ -663,6 +668,7 @@ export class TelegramLifeline {
     // Spec: docs/specs/auto-updater-lifeline-coordination.md
     this.restartSignalInterval = setInterval(() => {
       this.checkLifelineRestartSignal();
+      this.renewAfterUpdate();
     }, 30_000);
     // Run once immediately so a fresh lifeline picks up a signal written
     // before it started (e.g. by PostUpdateMigrator during the previous
@@ -903,7 +909,9 @@ export class TelegramLifeline {
       exitFn: (code) => process.exit(code),
       // Only restarts that really exit count toward the watchdog daily cap.
       recordExit: (outcome) => {
-        markLatestRestartExited(this.projectConfig.stateDir);
+        // These ask the orchestrator directly and wrote no entry of their own: marking the newest one would
+        // count an older attempt that never exited, and use up a restart a real failure needs.
+        if (!UNCOUNTED_RESTARTS.includes(outcome.reason)) markLatestRestartExited(this.projectConfig.stateDir);
         recordRestartRequest(this.projectConfig.stateDir, {
           requestedBy: 'TelegramLifeline', reason: `The Telegram lifeline exited because ${outcome.reason}; the server outcome was ${outcome.serverOutcome}${outcome.overrideReason ? ` after ${outcome.overrideReason}` : ''}.`,
           requestedAt: new Date().toISOString(), pid: process.pid,
@@ -1010,8 +1018,8 @@ export class TelegramLifeline {
    * Conservative bias: when in doubt, defer rather than restart.
    */
   private isCleanRestartWindow(): boolean {
-    if (this.consecutiveForwardFailures > 0) return false;
-    if (this.queue.peek().length > 0) return false;
+    if (this.updateInHand || this.consecutiveForwardFailures > 0) return false;
+    if (this.queue.messageCount > 0) return false;
     if (this.lastForwardSuccessAt > 0) {
       const sinceLastForward = Date.now() - this.lastForwardSuccessAt;
       if (sinceLastForward < 90_000) return false;
@@ -1019,9 +1027,40 @@ export class TelegramLifeline {
     return true;
   }
 
+  /** The installed version this process does not run yet, and since when nothing else was moving. */
+  private newerInstalled: { version: string; quietSince: number } | null = null;
+  /** True from taking one Telegram update until its number is saved: ending in between would hand it over twice. */
+  private updateInHand = false;
+
   /**
-   * Write a marker file the post-restart lifeline boot will read to send a
-   * one-shot user-facing note. Atomic write via rename so the marker can't
+   * An update replaces the program on disk; a server start alone leaves this process on the old one, and a
+   * reader that hands no message on never hears that it is behind. So it compares itself with the disk on its
+   * regular tick and starts itself anew, leaving the server running: only after the server has been up and
+   * undisturbed for five minutes, and never while a message is being taken, waiting or was just handed on.
+   * Afterwards it runs the installed version, so this happens once per version. An installation that starts the
+   * reader itself leaves nothing to do here.
+   */
+  private renewAfterUpdate(now = Date.now()): void {
+    const installed = getInstarVersion();
+    if (!this.driftPromoter || installed === this.lifelineVersion || installed === '0.0.0') { this.newerInstalled = null; return; }
+    const server = this.supervisor.getStatus();
+    const asked = fs.statSync(path.join(this.projectConfig.stateDir, 'state', 'restart-requested.json'), { throwIfNoEntry: false });
+    const moving = !server.healthy || server.inMaintenanceWait || server.inWakeTransition
+      || (asked !== undefined && now - asked.mtimeMs < 60 * 60_000); // an older request is left over, not coming
+    if (this.newerInstalled?.version !== installed || moving) { this.newerInstalled = { version: installed, quietSince: now }; return; }
+    if (now - this.newerInstalled.quietSince < READER_RENEWAL_QUIET_MS || !this.isCleanRestartWindow()) return;
+    if (!this.orchestrator || !detectLaunchdSupervised()) return; // nobody would start it again
+    this.newerInstalled.quietSince = now; // a request that is put off waits its five minutes anew
+    console.log(`[Lifeline] v${installed} is installed and this reader runs v${this.lifelineVersion}: starting anew, the server stays up`);
+    void this.orchestrator.requestRestart({
+      reason: 'installed-version-changed', bucket: 'plannedUpgrade', // this bucket leaves the server running
+      context: { previousVersion: this.lifelineVersion, targetVersion: installed },
+    });
+  }
+
+  /**
+   * Write a marker file the post-restart lifeline boot will read to log why it
+   * started anew. Atomic write via rename so the marker can't
    * exist in a partial state.
    */
   private writeDriftRestartPendingMarker(info: { observedDiff: number; observedAt: string; reason: string }): void {
@@ -1043,9 +1082,9 @@ export class TelegramLifeline {
   }
 
   /**
-   * On boot, check for a drift-restart-pending marker. If present, send the
-   * post-restart user notice and delete the marker. Idempotent: a corrupt or
-   * missing file is silently treated as "no pending notice."
+   * On boot, check for a drift-restart-pending marker. If present, write one log
+   * line and delete the marker: a catch-up is nothing a person needs to hear about.
+   * A corrupt or missing file is treated as "nothing to say."
    */
   private consumeDriftRestartPendingMarker(): void {
     const filePath = path.join(this.projectConfig.stateDir, DRIFT_RESTART_PENDING_NOTICE_FILE);
@@ -1058,13 +1097,8 @@ export class TelegramLifeline {
     }
     try { SafeFsExecutor.safeUnlinkSync(filePath, { operation: 'TelegramLifeline.consumeDriftRestartPendingMarker' }); } catch { /* best-effort */ }
     if (!payload || typeof payload.observedDiff !== 'number') return;
-    const topicId = this.lifelineTopicId ?? 1;
     const prev = typeof payload.previousVersion === 'string' ? payload.previousVersion : 'an older version';
-    void this.sendFixedNotice(
-      topicId,
-      `Lifeline self-restarted: was ${payload.observedDiff} patches behind the server (was on v${prev}, now on v${this.lifelineVersion}). ` +
-      `This was an automatic catch-up — no action needed.`,
-    ).catch(() => { /* notice is best-effort; never block boot */ });
+    console.log(`[Lifeline] self-restarted: was ${payload.observedDiff} patches behind the server (was on v${prev}, now on v${this.lifelineVersion})`);
   }
 
   /**
@@ -1074,6 +1108,9 @@ export class TelegramLifeline {
    */
   private observeForwardResponseDriftHeader(response: Response): void {
     if (!this.driftPromoter) return;
+    // The header counts the distance in either direction. Already on the installed version, a new start
+    // would change nothing: the server is the older one, and every message would end this reader again.
+    if (getInstarVersion() === this.lifelineVersion) return;
     try {
       const headerVal = response.headers.get('X-Instar-Lifeline-Patch-Drift');
       if (headerVal === null) return;
@@ -1086,9 +1123,10 @@ export class TelegramLifeline {
 
   /** Extract oldest queue item's enqueue timestamp as ms, if any. */
   private oldestQueueItemEnqueuedAt(): number | undefined {
-    const peeked = this.queue.peek();
-    if (peeked.length === 0) return undefined;
-    const ts = Date.parse(peeked[0].timestamp);
+    // A waiting creation notice is no stuck message: it must never make the reader restart itself.
+    const oldest = this.queue.peek().find(m => !m.topicCreated);
+    if (!oldest) return undefined;
+    const ts = Date.parse(oldest.timestamp);
     return Number.isFinite(ts) ? ts : undefined;
   }
 
@@ -1445,11 +1483,17 @@ export class TelegramLifeline {
     try {
       const updates = await this.getUpdates();
       for (const update of updates) {
-        await this.processUpdate(update);
-        this.lastUpdateId = Math.max(this.lastUpdateId, update.update_id);
-        // Save offset after each update so a crash mid-batch doesn't re-deliver
-        // messages that were already processed.
-        this.saveOffset();
+        // Once a restart is decided this process may end at any await. A message not taken yet stays at
+        // Telegram (its number is not saved), so the next reader takes it, once.
+        if (this.orchestrator && this.orchestrator.state !== 'idle') break;
+        this.updateInHand = true;
+        try {
+          await this.processUpdate(update);
+          this.lastUpdateId = Math.max(this.lastUpdateId, update.update_id);
+          // Save offset after each update so a crash mid-batch doesn't re-deliver
+          // messages that were already processed.
+          this.saveOffset();
+        } finally { this.updateInHand = false; }
       }
       // Success — reset backoff counters
       this.conflict409StartedAt = null;
@@ -1689,6 +1733,7 @@ export class TelegramLifeline {
         fromUsername: msg.from.username,
         fromFirstName: msg.from.first_name,
         timestamp: new Date(msg.date * 1000).toISOString(),
+        ...this.queuedReplyTo(msg),
         stopOrigin,
         queueReason: 'healthy-forward-failed',
       });
@@ -1708,6 +1753,7 @@ export class TelegramLifeline {
       fromUsername: msg.from.username,
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
+      ...this.queuedReplyTo(msg),
       stopOrigin,
       queueReason: 'server-unhealthy',
     });
@@ -1715,7 +1761,7 @@ export class TelegramLifeline {
     // Notify user that message is queued (rate-limited to prevent spam during restart loops)
     if (this.shouldSendQueueAck(topicId)) {
       await this.sendFixedNotice(topicId,
-        buildQueuedNotice('message', this.queue.length, /* serverHealthy */ false)
+        buildQueuedNotice('message', this.queue.messageCount, /* serverHealthy */ false)
       );
     }
   }
@@ -1768,6 +1814,7 @@ export class TelegramLifeline {
       fromUsername: msg.from.username,
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
+      ...this.queuedReplyTo(msg),
       photoPath,
       queueReason: serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy',
     });
@@ -1775,7 +1822,7 @@ export class TelegramLifeline {
     if (this.shouldSendQueueAck(topicId)) {
       const reason = serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy';
       const delayedNotice = buildQueueAcknowledgement(reason, 'photo');
-      await this.sendFixedNotice(topicId, delayedNotice ?? buildQueuedNotice('photo', this.queue.length, false));
+      await this.sendFixedNotice(topicId, delayedNotice ?? buildQueuedNotice('photo', this.queue.messageCount, false));
     }
   }
 
@@ -1883,6 +1930,7 @@ export class TelegramLifeline {
       fromUsername: msg.from.username,
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
+      ...this.queuedReplyTo(msg),
       documentPath,
       documentName: doc.file_name,
       queueReason: serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy',
@@ -1893,7 +1941,7 @@ export class TelegramLifeline {
     } else if (this.shouldSendQueueAck(topicId)) {
       const reason = serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy';
       const delayedNotice = buildQueueAcknowledgement(reason, 'file');
-      await this.sendFixedNotice(topicId, delayedNotice ?? buildQueuedNotice('file', this.queue.length, false));
+      await this.sendFixedNotice(topicId, delayedNotice ?? buildQueuedNotice('file', this.queue.messageCount, false));
     }
   }
 
@@ -2073,18 +2121,63 @@ export class TelegramLifeline {
 
   /** Name-only forward: a topic's name from its created/renamed service message. Best effort. */
   private async forwardTopicName(topicId: number, name: string, renamed: boolean, eventAtMs?: number, eventSeq?: number, createdByUserId?: number): Promise<void> {
-    if (!this.supervisor.healthy) return; // the next message in the topic carries the name again
+    // The next message in the topic carries the name again, but not who made the topic: that notice waits in the
+    // queue, or the settings saved for new topics would never reach a topic made while the server is away.
+    const waits = createdByUserId !== undefined && !renamed && eventSeq !== undefined;
+    const outcome = this.supervisor.healthy
+      ? await this.postTopicName(topicId, name, renamed, eventAtMs, eventSeq, createdByUserId) : 'away';
+    if (!waits || outcome === 'taken' || outcome === 'refused') return;
+    this.queue.enqueue({
+      id: `tg-${eventSeq}`, topicId, text: '', fromUserId: createdByUserId, fromFirstName: '',
+      timestamp: new Date(eventAtMs ?? Date.now()).toISOString(), topicCreated: { name },
+    });
+  }
+
+  /** 'refused' = this server will never take it (an older one, or a bad request); 'away' = later may work. */
+  private async postTopicName(topicId: number, name: string, renamed: boolean, eventAtMs?: number, eventSeq?: number, createdByUserId?: number): Promise<'taken' | 'refused' | 'away'> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.projectConfig.authToken) headers['Authorization'] = `Bearer ${this.projectConfig.authToken}`;
     this.addIngressSecretHeader(headers);
     try {
-      await fetch(`http://127.0.0.1:${this.projectConfig.port}/internal/telegram-forward`, {
+      const response = await fetch(`http://127.0.0.1:${this.projectConfig.port}/internal/telegram-forward`, {
         method: 'POST', headers, signal: AbortSignal.timeout(5000),
         // topicEventAtMs / topicEventSeq: Telegram's time and message order for a rename, so a late notice never
         // beats a newer rename (topic-name-replication). createdByUserId: who made the topic; the server checks them.
         body: JSON.stringify({ topicId, text: '', topicName: name, topicRenamed: renamed, ...(renamed && eventAtMs ? { topicEventAtMs: eventAtMs } : {}), ...(renamed && typeof eventSeq === 'number' ? { topicEventSeq: eventSeq } : {}), ...(createdByUserId !== undefined ? { createdByUserId } : {}), nameOnly: true, lifelineVersion: this.lifelineVersion }),
       });
-    } catch { /* @silent-fallback-ok: a later message in the topic carries its name again */ }
+      if (response.ok) return 'taken';
+      return response.status === 400 || response.status === 404 ? 'refused' : 'away';
+    } catch { return 'away'; /* @silent-fallback-ok: a later message in the topic carries its name again; a creation notice is queued by the caller */ }
+  }
+
+  /**
+   * Hand over the waiting creation notice of this topic, if there is one. Called before every message of the
+   * topic, so its first session starts with the saved settings. A message is never held back for it.
+   */
+  private async handOverTopicNotice(topicId: number): Promise<void> {
+    const notice = this.queue?.peek().find(m => m.topicCreated && m.topicId === topicId);
+    if (!notice) return;
+    // After a day the topic has long started without it: a late start setting would only surprise.
+    const tooOld = Date.now() - Date.parse(notice.timestamp) > 24 * 60 * 60_000;
+    const outcome = tooOld ? 'refused' : await this.postTopicName(topicId, notice.topicCreated!.name, false, undefined, undefined, notice.fromUserId);
+    if (outcome !== 'away') this.queue.markDelivered(queuedMessageIdentity(notice));
+  }
+
+  /** What a queued message answers, so that a yes given while the server is away still finds its question. */
+  private queuedReplyTo(msg: NonNullable<TelegramUpdate['message']>): Pick<QueuedMessage, 'replyTo'> {
+    const messageId = msg.reply_to_message?.message_id;
+    // Telegram marks every plain message in a topic as a reply to the topic's creation: that is no answer.
+    if (typeof messageId !== 'number' || msg.reply_to_message?.forum_topic_created) return {};
+    const text = ownMessageReplyQuote(msg.reply_to_message, this.config.token);
+    return { replyTo: { messageId, ...(text ? { text } : {}) } };
+  }
+
+  /** The queued answer in the shape Telegram sent it. Only our own message's text was kept, so its sender is us. */
+  private replyToOfQueued(msg: QueuedMessage): Pick<NonNullable<TelegramUpdate['message']>, 'reply_to_message'> {
+    if (typeof msg.replyTo?.messageId !== 'number') return {};
+    const { messageId, text } = msg.replyTo;
+    return { reply_to_message: { message_id: messageId,
+      ...(text ? { from: { id: Number(this.config.token.split(':', 1)[0]), is_bot: true }, text } : {}) } };
   }
 
   private async forwardPin(topicId: number, pinnedMessageId: number, serviceMessageId: number, fromUserId: number, byName: string): Promise<void> {
@@ -2216,6 +2309,7 @@ export class TelegramLifeline {
     credentialRemovedKinds?: string[],
     queuedOrigin?: QueuedMessage['stopOrigin'] | null,
   ): Promise<ForwardOutcome> {
+    await this.handOverTopicNotice(topicId);
     // a2a spoof-defense fields (MENTOR-LIVE-READINESS-SPEC §Recipient side). The
     // server's /internal/telegram-forward handler passes these to
     // `TelegramAdapter.dispatchAgentMessageHook` so the a2a hook can distinguish
@@ -2584,7 +2678,7 @@ export class TelegramLifeline {
 
     if (cmd === '/lifeline' || cmd === '/lifeline status') {
       const status = this.supervisor.getStatus();
-      const queueSize = this.queue.length;
+      const queueSize = this.queue.messageCount;
       let serverLine = status.healthy ? '● healthy' : status.running ? '○ unhealthy' : '✗ down';
       if (status.inMaintenanceWait) {
         serverLine += ` (planned restart — ${Math.round(status.maintenanceWaitElapsedMs / 1000)}s)`;
@@ -2632,7 +2726,7 @@ export class TelegramLifeline {
     }
 
     if (cmd === '/lifeline queue') {
-      const messages = this.queue.peek();
+      const messages = this.queue.peek().filter(m => !m.topicCreated);
       if (messages.length === 0) {
         await this.sendFixedNotice(topicId, 'No queued messages.');
         return;
@@ -2718,6 +2812,10 @@ export class TelegramLifeline {
       // replaying and leave every remaining message safely on disk (the
       // 2026-05-20 b2lead-insights silent-drop failure mode).
       if (this.versionSkewActive) break;
+      if (msg.topicCreated) {
+        await this.handOverTopicNotice(msg.topicId);
+        continue;
+      }
 
       const replayAck: ForwardAck = {};
       const outcome = await this.forwardToServerClassified(msg.topicId, msg.text, {
@@ -2731,6 +2829,7 @@ export class TelegramLifeline {
         message_thread_id: msg.topicId,
         text: msg.text,
         date: Math.floor(new Date(msg.timestamp).getTime() / 1000),
+        ...this.replyToOfQueued(msg),
       }, replayAck, undefined, msg.credentialRemovedKinds, msg.stopOrigin ?? null);
 
       const decision = decideReplay(outcome, {

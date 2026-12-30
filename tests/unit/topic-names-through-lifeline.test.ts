@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { INVITE_PREFIX } from '../../src/threadline/PairingInvite.js';
 
 describe('TelegramAdapter.captureTopicName', () => {
   let dir: string; let adapter: TelegramAdapter;
@@ -185,5 +186,102 @@ describe('the lifeline passes topic names on', () => {
     const ll = await lifeline();
     await ll.processUpdate({ update_id: 2, message: { message_id: 9, from: { id: 1, first_name: 'J' }, chat: { id: -100123 }, date: 1, message_thread_id: 135187, forum_topic_edited: { name: 'Claude credits' } } });
     expect(forwards()[0]).toMatchObject({ topicName: 'Claude credits', topicRenamed: true, nameOnly: true });
+  });
+
+  // While the server restarts, what the reader takes in waits on disk (lifeline-queue.json).
+  type Reader = { processUpdate(u: unknown): Promise<void>; replayQueue(): Promise<void>; supervisor: { healthy: boolean } };
+  let up = true;
+  /** The real reader on the same home: a second call is what a restart of the reader leaves. */
+  async function reader(notices: string[] = []): Promise<Reader> {
+    const ll = await lifeline() as unknown as Reader;
+    Object.defineProperty(ll.supervisor, 'healthy', { get: () => up, configurable: true });
+    Object.assign(ll, { sendFixedNotice: async (_topic: number, text: string) => { notices.push(text); } });
+    return ll;
+  }
+  const person = { from: { id: 4242, first_name: 'Ada' }, chat: { id: -100123 }, date: Math.floor(Date.now() / 1000), message_thread_id: 700 };
+  const made = { update_id: 1, message: { ...person, message_id: 700, forum_topic_created: { name: 'Garden' } } };
+  const hello = { update_id: 2, message: { ...person, message_id: 701, text: 'hello' } };
+  const yes = { update_id: 3, message: { ...person, message_id: 702, text: 'yes', reply_to_message: { message_id: 7, from: { id: 123, is_bot: true }, text: 'Shall I water the garden?' } } };
+
+  it('a yes given while the server is away still names its question, after two restarts and only once', async () => {
+    up = false;
+    await (await reader()).processUpdate(yes);
+    await reader();
+    const again = await reader();
+    expect(forwards()).toEqual([]);
+    up = true;
+    await again.replayQueue();
+    await again.replayQueue();
+    expect(forwards()).toEqual([expect.objectContaining({ topicId: 700, text: 'yes', messageId: 702, fromUserId: 4242, replyToMessageId: 7, replyToText: 'Shall I water the garden?' })]);
+  });
+
+  it('a topic made while the server is away is announced with its maker before its first message, once', async () => {
+    const notices: string[] = [];
+    up = false;
+    const first = await reader(notices);
+    await first.processUpdate(made);
+    await first.processUpdate(hello);
+    expect(notices.join(' ')).not.toContain('2 message');
+    up = true;
+    const again = await reader();
+    await again.replayQueue();
+    await again.replayQueue();
+    expect(forwards()).toEqual([
+      expect.objectContaining({ topicId: 700, nameOnly: true, topicName: 'Garden', createdByUserId: 4242 }),
+      expect.objectContaining({ topicId: 700, text: 'hello', messageId: 701 }),
+    ]);
+  });
+
+  it('a notice the starting server could not take goes ahead of the next message of its topic; an older server is asked once', async () => {
+    up = true;
+    const ll = await reader();
+    const answer = (status: number) => async () => new Response(JSON.stringify({ ok: status === 200 }), { status, headers: { 'Content-Type': 'application/json' } });
+    fetchSpy.mockImplementation(answer(503));
+    await ll.processUpdate(made);
+    fetchSpy.mockClear();
+    fetchSpy.mockImplementation(answer(200));
+    await ll.processUpdate(hello);
+    expect(forwards().map((f) => f.createdByUserId ?? f.text)).toEqual([4242, 'hello']);
+
+    fetchSpy.mockClear();
+    fetchSpy.mockImplementation(answer(400));
+    await ll.processUpdate({ update_id: 4, message: { ...made.message, message_id: 800, message_thread_id: 800 } });
+    await ll.replayQueue();
+    expect(forwards()).toHaveLength(1);
+  });
+
+  it('an entry written before this change is delivered without a reply number', async () => {
+    fs.mkdirSync(path.join(dir, '.instar', 'state'), { recursive: true });
+    const old = JSON.stringify([{ id: 'tg-9', topicId: 700, text: 'hello', fromUserId: 4242, fromFirstName: 'Ada', timestamp: new Date().toISOString() }]);
+    for (const home of [path.join(dir, '.instar'), path.join(dir, '.instar', 'state')]) fs.writeFileSync(path.join(home, 'lifeline-queue.json'), old);
+    up = true;
+    await (await reader()).replayQueue();
+    expect(forwards()).toHaveLength(1);
+    expect(forwards()[0]).toMatchObject({ text: 'hello', messageId: 9 });
+    expect(forwards()[0].replyToMessageId).toBeUndefined();
+  });
+
+  it('a waiting notice is no stuck message: only a message counts for the reader restarting itself', async () => {
+    up = false;
+    const ll = await reader();
+    const oldest = () => (ll as unknown as { oldestQueueItemEnqueuedAt(): number | undefined }).oldestQueueItemEnqueuedAt();
+    const date = Math.floor(Date.now() / 1000) - 11 * 60;
+    await ll.processUpdate({ ...made, message: { ...made.message, date } });
+    expect(oldest()).toBeUndefined();
+    await ll.processUpdate({ ...hello, message: { ...hello.message, date } });
+    expect(oldest()).toBe(date * 1000);
+  });
+
+  it('a plain message in an issues-group topic waits without an answer number, and an invite in our quoted message never reaches the disk', async () => {
+    up = false;
+    const ll = await reader();
+    Object.assign((ll as unknown as { config: object }).config, { issuesChatId: '-100999' }); // there the topic's number is not the number of its creation
+    await ll.processUpdate({ ...hello, message: { ...hello.message, chat: { id: -100999 }, message_thread_id: 55, reply_to_message: { message_id: 55, forum_topic_created: { name: 'Garden' } } } });
+    await ll.processUpdate({ ...yes, message: { ...yes.message, reply_to_message: { ...yes.message.reply_to_message, text: `Pass this on: ${INVITE_PREFIX}invented` } } });
+    const waiting = (ll as unknown as { queue: { peek(): Array<Record<string, unknown>> } }).queue.peek();
+    expect(waiting.map((m) => m.replyTo)).toEqual([undefined, { messageId: 7 }]);
+    up = true;
+    await ll.replayQueue();
+    expect(forwards().map((f) => (f as { replyToMessageId?: number }).replyToMessageId)).toEqual([undefined, 7]);
   });
 });

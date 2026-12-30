@@ -30,6 +30,10 @@ export interface QueuedMessage {
     senderIsBot: boolean;
     senderChatId?: number;
   };
+  /** The message this one answers, with the start of its text when it was one of ours. Missing in older entries. */
+  replyTo?: { messageId: number; text?: string };
+  /** Not a message: Telegram's notice that `fromUserId` made this topic, waiting for a server that takes it. */
+  topicCreated?: { name: string };
   /** Why the initial delivery was queued. Missing means a legacy queue entry. */
   queueReason?: QueueReason;
   voiceFile?: string;
@@ -103,6 +107,10 @@ export class MessageQueue {
       if (r.outcome === 'masked' || r.outcome === 'fallback') {
         msg = { ...msg, text: r.text, credentialRemovedKinds: [...new Set([...(msg.credentialRemovedKinds ?? []), ...r.kinds])] };
       }
+    }
+    if (msg.replyTo?.text) {
+      const { messageId, text } = msg.replyTo; // our own message can carry an invite too: then only its number stays
+      msg = { ...msg, replyTo: { messageId, ...(text.includes(INVITE_PREFIX) ? {} : { text: enabled ? maskInbound(text, { enabled }).text : text }) } };
     }
     this.queue.push(msg);
     this.save();
@@ -183,6 +191,11 @@ export class MessageQueue {
 
   get length(): number {
     return this.queue.length;
+  }
+
+  /** How many messages of people wait; a topic's creation notice is none. */
+  get messageCount(): number {
+    return this.queue.filter(m => !m.topicCreated).length;
   }
 
   private load(): void {

@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-telegram-reader-restarts",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T12:01:57.660Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-reader-restarts.md",
+  "artifactSha256": "fbb8cbfe24d61d08c1d3701c698397ca3b9af0ce09dce663aebb3d950ad5237f",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/lifeline/LifelineDriftPromoter.ts",
+    "src/lifeline/MessageQueue.ts",
+    "src/lifeline/RestartOrchestrator.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/scaffold/templates.ts",
+    "tests/unit/lifeline/drift-restart-keeps-server.test.ts",
+    "tests/unit/topic-names-through-lifeline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two more fields in an existing file, and one more reason for an existing restart.",
+  "eli16Path": "upgrades/side-effects/telegram-reader-restarts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-telegram-reader-restarts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "27a704da374cf1d40c0e62a6be548e151d1aa84c69a437bf8f682451ad74b791",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T12:01:58.083Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}
