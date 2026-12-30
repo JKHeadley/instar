@@ -24401,6 +24401,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     try {
       const { A2ADeliveryTracker } = await import('../threadline/A2ADeliveryTracker.js');
       a2aDeliveryTracker = A2ADeliveryTracker.open(config.projectName, config.stateDir);
+      threadlineRouter.setReplyTracker(a2aDeliveryTracker);
       // Silence sweep (docs/specs/a2a-honest-delivery-outcomes.md §3) — the
       // production wiring lives in honestDeliveryWiring so tests run this code.
       {

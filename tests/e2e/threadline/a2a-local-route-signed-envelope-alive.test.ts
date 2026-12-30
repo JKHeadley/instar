@@ -24,6 +24,9 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
+import { ThreadlineRouter } from '../../../src/threadline/ThreadlineRouter.js';
+import { ThreadResumeMap } from '../../../src/threadline/ThreadResumeMap.js';
 import { RelayServer } from '../../../src/threadline/relay/RelayServer.js';
 import { bootstrapThreadline } from '../../../src/threadline/ThreadlineBootstrap.js';
 import { HandshakeManager } from '../../../src/threadline/HandshakeManager.js';
@@ -198,6 +201,31 @@ describe('Local-route signed envelope — production path is alive', () => {
     if (on) (recvConfig.threadline as Record<string, unknown>).localRouteSignature = { dryRun: false };
     else delete (recvConfig.threadline as Record<string, unknown>).localRouteSignature;
   };
+
+  it('connects the local reply router to the same delivery records that the server opens', async () => {
+    const boot = fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf8');
+    const threads = new ThreadResumeMap(recvProject.stateDir, recvProject.dir);
+    const router = new ThreadlineRouter(recvRouter, {} as never, threads, recvStore, {
+      localAgent: RECV, localMachine: 'test-machine',
+    });
+    const fp = sendBoot.relayClient!.fingerprint!;
+    const sent = makeLocalEnvelope(RECV, SEND);
+    const incoming = makeLocalEnvelope(SEND, RECV);
+    const thread = sent.message.threadId;
+    const tracker = A2ADeliveryTracker.open(RECV, recvProject.stateDir);
+    try {
+      expect(threads.claimOwner(thread, fp, { hasStoredMessages: false }).owner).toBe(fp);
+      tracker.recordSent({ messageId: sent.message.id, peerFp: fp, threadId: thread });
+      (router as ThreadlineRouter & { setReplyTracker?: (t: A2ADeliveryTracker) => void }).setReplyTracker?.(tracker);
+      expect(await router.threadForLocalInbound(
+        { ...incoming.message, inReplyTo: sent.message.id } as Parameters<ThreadlineRouter['threadForLocalInbound']>[0],
+        { memoryPeerFingerprint: fp, localSignerFingerprint: fp },
+      )).toBe(thread);
+    } finally {
+      tracker.close();
+    }
+    expect(/a2aDeliveryTracker = A2ADeliveryTracker\.open\(config\.projectName, config\.stateDir\);\s*threadlineRouter\.setReplyTracker\(a2aDeliveryTracker\);/.test(boot)).toBe(true);
+  });
 
   it('is alive: the mode is advertised and the block is on the authed /health (dry-run by the dev gate)', async () => {
     const th = await fetch(`${recvUrl}/threadline/health`);
