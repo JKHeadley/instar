@@ -525,6 +525,8 @@ export interface JournalFs {
   openSync: typeof fs.openSync;
   writeSync: typeof fs.writeSync;
   fdatasyncSync: typeof fs.fdatasyncSync;
+  /** Without it every flush waits for the disk itself. */
+  fdatasync?: (fd: number, done: (error: Error | null) => void) => void;
   closeSync: typeof fs.closeSync;
   existsSync: typeof fs.existsSync;
   statSync: typeof fs.statSync;
@@ -538,6 +540,16 @@ export interface JournalFs {
   readSync: typeof fs.readSync;
 }
 
+/** Lines of one kind that are in the file and that the disk has not confirmed yet. */
+interface WrittenLines {
+  kind: JournalKind;
+  lines: QueuedEntry[];
+  fd: number;
+  /** The background confirmation was asked for; its answer closes the file. */
+  asked: boolean;
+  settled: boolean;
+}
+
 /** The largest complete read that stays in memory between calls. */
 const KEPT_READ_MAX_BYTES = 32 * 1024 * 1024;
 
@@ -547,6 +559,7 @@ function realFs(): JournalFs {
     openSync: fs.openSync,
     writeSync: fs.writeSync,
     fdatasyncSync: fs.fdatasyncSync,
+    fdatasync: fs.fdatasync,
     closeSync: fs.closeSync,
     existsSync: fs.existsSync,
     statSync: fs.statSync,
@@ -941,7 +954,8 @@ export class CoherenceJournal {
       this.recoverKind(kind);
     }
     this.state = 'active';
-    this.timer = setInterval(() => this.flush(), this.flushIntervalMs);
+    // While the disk owes an answer the timer lets the next lines gather: one batch at a time.
+    this.timer = setInterval(() => { if (this.unconfirmed.length === 0) this.flush({ wait: false }); }, this.flushIntervalMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
     return true;
   }
@@ -1146,13 +1160,18 @@ export class CoherenceJournal {
         if (this.highWaterSeq[kind] >= seq) { resolve(); return true; }
         if (this.degradation.flushErrors > errorsBefore) { reject(new Error(`awaitDurableSeq: flush error while waiting for ${kind}#${seq}`)); return true; }
         if (this.state !== 'active') { reject(new Error(`awaitDurableSeq: journal left active state while waiting for ${kind}#${seq}`)); return true; }
-        if (Date.now() >= deadline) { reject(new Error(`awaitDurableSeq: timeout waiting for ${kind}#${seq} (highWater=${this.highWaterSeq[kind]})`)); return true; }
+        if (Date.now() >= deadline) {
+          this.flush(); // the disk may only be slow: wait for it here once before calling the write failed
+          if (this.highWaterSeq[kind] >= seq) { resolve(); return true; }
+          reject(new Error(`awaitDurableSeq: timeout waiting for ${kind}#${seq} (highWater=${this.highWaterSeq[kind]})`));
+          return true;
+        }
         return false;
       };
-      this.flush();
+      this.flush({ wait: false });
       if (check()) return;
       const timer = setInterval(() => {
-        if (!(this.highWaterSeq[kind] >= seq)) this.flush();
+        if (!(this.highWaterSeq[kind] >= seq)) this.flush({ wait: false });
         if (check()) clearInterval(timer);
       }, Math.max(1, pollMs));
       // Never keep the process alive for a wait nobody else needs.
@@ -1485,8 +1504,13 @@ export class CoherenceJournal {
    * Drain the queue: per kind, append data lines (single-line O_APPEND writes),
    * batch fdatasync, THEN advance meta.highWaterSeq via atomic temp rename.
    * Crash-safe ordering: data durable BEFORE meta. Never throws.
+   *
+   * On return everything queued before is confirmed by the disk. With `wait: false` it is only in
+   * the file, where readers see it, also while the disk still owes an answer for earlier lines. The disk
+   * confirms in the background, one file after the other, and only then does highWaterSeq advance. A
+   * slow disk then holds up nobody (the timer flushes so).
    */
-  flush(): void {
+  flush({ wait = true }: { wait?: boolean } = {}): void {
     // Lock mtime heartbeat (issue #925, pid-reuse defense): refresh the lock
     // file's mtime on a slow cadence so a LIVE holder is distinguishable from
     // a dead one whose pid was reused — reclaim treats an mtime-stale lock as
@@ -1499,6 +1523,7 @@ export class CoherenceJournal {
     }
     if (this.state !== 'active') return;
     if (this.flushing) return; // re-entrancy guard (the timer can overlap a slow flush)
+    if (wait) this.confirmNow();
     if (this.queue.length === 0) return;
     this.flushing = true;
     try {
@@ -1540,11 +1565,15 @@ export class CoherenceJournal {
             bytesWritten = true;
             appended.push(it);
           }
-          this.io.fdatasyncSync(fd);
+          if (!wait && this.io.fdatasync) {
+            this.unconfirmed.push({ kind, lines: appended, fd, asked: false, settled: false });
+            fd = null; // closed when the disk has answered
+            appended = [];
+          } else {
+            this.io.fdatasyncSync(fd);
+          }
         } catch (e) {
-          this.degradation.flushErrors++;
-          featureEvidence.recordAtMostEvery('multiMachine.coherenceJournal', `flush-append:${kind}`, 3_600_000, { kind: 'error', reason: 'flush-append-failed', context: { journalKind: kind, entries: items.length, partial: bytesWritten, flushErrors: this.degradation.flushErrors } });
-          this.log('flush', `[coherence-journal] append/fsync failed for ${kind}: ${(e as Error)?.message}`);
+          this.noteAppendFailure(kind, e, items.length, bytesWritten);
           if (!bytesWritten) {
             // Open failed (or threw before any write): zero bytes hit the file,
             // so re-queue ALL items — no torn line, no duplicate seq on disk.
@@ -1567,14 +1596,9 @@ export class CoherenceJournal {
           }
         }
 
-        if (appended.length > 0) {
-          // Data is durable — NOW advance meta.highWaterSeq (atomic rename).
-          const top = appended[appended.length - 1].seq;
-          this.highWaterSeq[kind] = Math.max(this.highWaterSeq[kind], top);
-          this.persistMeta();
-          this.notifyReplicatedRecordsCommitted(kind, appended);
-        }
+        this.markConfirmed(kind, appended);
       }
+      this.confirmNext();
     } catch (e) { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
       this.degradation.flushErrors++;
       featureEvidence.recordAtMostEvery('multiMachine.coherenceJournal', 'flush', 3_600_000, { kind: 'error', reason: 'flush-failed', context: { flushErrors: this.degradation.flushErrors } });
@@ -1582,6 +1606,59 @@ export class CoherenceJournal {
     } finally {
       this.flushing = false;
     }
+  }
+
+  /** The lines are durable: only now may highWaterSeq advance (atomic rename of the meta file). */
+  private markConfirmed(kind: JournalKind, lines: QueuedEntry[]): void {
+    if (lines.length === 0) return;
+    this.highWaterSeq[kind] = Math.max(this.highWaterSeq[kind], lines[lines.length - 1].seq);
+    this.persistMeta();
+    this.notifyReplicatedRecordsCommitted(kind, lines);
+  }
+
+  private noteAppendFailure(kind: JournalKind, e: unknown, entries: number, partial: boolean): void {
+    this.degradation.flushErrors++;
+    featureEvidence.recordAtMostEvery('multiMachine.coherenceJournal', `flush-append:${kind}`, 3_600_000, { kind: 'error', reason: 'flush-append-failed', context: { journalKind: kind, entries, partial, flushErrors: this.degradation.flushErrors } });
+    this.log('flush', `[coherence-journal] append/fsync failed for ${kind}: ${(e as Error)?.message}`);
+  }
+
+  private unconfirmed: WrittenLines[] = [];
+
+  /** Ask the disk for the oldest unconfirmed file, in the background; its answer asks for the next. */
+  private confirmNext(): void {
+    const w = this.unconfirmed[0];
+    if (!w || w.asked) return;
+    w.asked = true;
+    this.io.fdatasync!(w.fd, (error) => {
+      this.closeQuietly(w.fd);
+      if (w.settled) return; // a flush that waits, or close(), was quicker
+      this.unconfirmed.shift();
+      this.settle(w, error);
+      this.confirmNext();
+    });
+  }
+
+  /** Wait here for everything that is written and not confirmed. */
+  private confirmNow(): void {
+    for (const w of this.unconfirmed.splice(0)) {
+      let error: unknown = null;
+      try { this.io.fdatasyncSync(w.fd); } catch (e) { /* @silent-fallback-ok: counted and logged by settle() */ error = e; }
+      if (!w.asked) this.closeQuietly(w.fd);
+      this.settle(w, error);
+    }
+  }
+
+  /** As after a waiting flush: a failed confirmation drops the lines (counted), it never writes them twice. Never throws. */
+  private settle(w: WrittenLines, error: unknown): void {
+    w.settled = true;
+    if (error) this.noteAppendFailure(w.kind, error, w.lines.length, true);
+    else {
+      try { this.markConfirmed(w.kind, w.lines); } catch (e) { this.noteAppendFailure(w.kind, e, w.lines.length, true); }
+    }
+  }
+
+  private closeQuietly(fd: number): void {
+    try { this.io.closeSync(fd); } catch { /* @silent-fallback-ok: the lines are written; an unclosed file loses nothing */ }
   }
 
   private notifyReplicatedRecordsCommitted(kind: JournalKind, appended: QueuedEntry[]): void {
