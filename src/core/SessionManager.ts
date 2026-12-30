@@ -2644,6 +2644,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return !session.memoryScopeDir;
   }
 
+  /** See MemoryPrivacy.settingsNameSeveral. Without the wiring nobody knows, which counts as several. */
+  settingsNameSeveralPeople(): boolean {
+    return this.memoryPrivacyWiring?.privacy.settingsNameSeveral() ?? true;
+  }
+
   /** What the status route reports. No people's names beyond the owner's id. */
   memoryPrivacyStatus(): { enabled: boolean; multiPerson: boolean; ownerUserId: string | null; sandboxReady: boolean; blocker: string | null; fix: string | null; agentSessions: AgentSessionsStatus } {
     const wiring = this.memoryPrivacyWiring;
