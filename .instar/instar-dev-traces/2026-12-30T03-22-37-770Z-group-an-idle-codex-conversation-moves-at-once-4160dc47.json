@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-an-idle-codex-conversation-moves-at-once",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T03:22:37.770Z",
+  "artifactPath": "upgrades/side-effects/group-an-idle-codex-conversation-moves-at-once.md",
+  "artifactSha256": "bd651cbc38d622639ad9e34fd5aca91b7ac829212a989a0c7d9e5e9bf8cf1093",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "tests/unit/session-manager-terminate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question in one file and two callers. No route, no setting, no stored format.",
+  "eli16Path": "upgrades/side-effects/an-idle-codex-conversation-moves-at-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-an-idle-codex-conversation-moves-at-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "21644936e5afdfd66b3d48320ce21ffc1909e5d1376485163398c9e02d519781",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T03:22:38.023Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
