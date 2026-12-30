@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-check-first-and-answer-the-person",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T12:43:10.865Z",
+  "artifactPath": "upgrades/side-effects/group-check-first-and-answer-the-person.md",
+  "artifactSha256": "64be1e22762f777c7c4a7f84d0b16b7d62e664fdb110b249cd86ef7efacd903f",
+  "coveredFiles": [
+    ".claude/skills/setup-wizard/SKILL.md",
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/commands/init.ts",
+    "src/commands/server.ts",
+    "src/core/IdentityRenderer.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/appInboundDispatch.ts",
+    "src/messaging/shared/answerPeople.ts",
+    "src/messaging/shared/telegramRelayPrompt.ts",
+    "src/scaffold/messagingGuide.ts",
+    "src/scaffold/templates.ts",
+    "src/templates/hooks/compaction-recovery.sh",
+    "src/templates/hooks/slack-channel-context.sh",
+    "tests/e2e/compaction-telegram-context.test.ts",
+    "tests/integration/claude-md-reference-layout-migration.test.ts",
+    "tests/unit/PostUpdateMigrator-askLinks.test.ts",
+    "tests/unit/claude-md-reference-layout.test.ts",
+    "tests/unit/telegramRelayPrompt.test.ts",
+    "tests/unit/work-board-wiring.test.ts",
+    "tests/whole-src-scan-tests.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two sets of words in instructions every agent already has, and no new mechanism.",
+  "eli16Path": "upgrades/side-effects/check-first-and-answer-the-person.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-check-first-and-answer-the-person.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97993481924b5355048c93eadfab484f29d91c8f6b49e78edc40169aef2d7078",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T12:43:11.722Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

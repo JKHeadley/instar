@@ -86,6 +86,7 @@ import fs from 'node:fs';
 import { FEEDBACK_INBOX_TOKEN_SENTENCE, refreshFeedbackInboxTokenAwareness } from '../feedback-factory/inbox/inboxAwareness.js';
 import { JOB_DECLARED_FAILURE_AWARENESS } from '../scheduler/jobDeclaredFailure.js';
 import { conversationsAwareness, CONVERSATIONS_AWARENESS_HEADING, conversationsSuggestionsAwareness, CONVERSATIONS_SUGGESTIONS_AWARENESS_HEADING, CONVERSATIONS_AWARENESS_LEGACY_WORDING } from '../messaging/shared/conversationGraphChat.js';
+import { ANSWER_PEOPLE, ANSWER_PEOPLE_LIKE_THIS, withAnswerPeople } from '../messaging/shared/answerPeople.js';
 import { BUILTIN_SCHEDULE_EDIT_AWARENESS, JOB_THINKING_MODE_AWARENESS, JOB_THINKING_MODE_SNIFF, PREVIOUS_JOB_THINKING_MODE_AWARENESS } from '../scheduler/InstallBuiltinJobs.js';
 import { applyJobMeshGuide, jobCoverageGuide, jobTransferGuide } from './jobMeshAwareness.js';
 import { refreshHeldNoticeAwareness, messageOriginAllPlatformsAwareness, MESSAGE_ORIGIN_ALL_PLATFORMS_HEADING, telegramSystemTopicsAwareness, telegramIssuesGroupAwareness, telegramOriginAwareness, telegramOriginForwardAwareness, telegramOriginNoticeAwareness, telegramOriginCertificationAwareness, telegramOriginLeaseAwareness, telegramOriginDashboardAwareness, telegramOriginDetectorAwareness, telegramOriginRecoveryAwareness, telegramOriginTransportAwareness, telegramOriginCapacityAwareness, telegramOriginWorkerAwareness, telegramDashboardEditAwareness, telegramOriginBrowserDriftAwareness, telegramOriginHeldOutcomeAwareness, telegramOriginOwnerReadAwareness, OWNER_READ_AWARENESS_MARKER, telegramOriginTestGroupsAwareness, refreshOriginTestGroupsAwareness, refreshOriginBrowserAttentionAwareness, refreshOriginCanaryStartupAwareness, refreshOriginCanaryCleanupAwareness, refreshOriginCapacityAwareness, refreshOriginLeaseAwareness, telegramOriginHeldLateAwareness, HELD_REPLY_LATE_AWARENESS_MARKER, refreshHeldReplyAdvisoryAwareness } from '../messaging/telegram-origin/OriginAwareness.js';
@@ -1323,6 +1324,31 @@ export const PR_LINK_REVIEW_SECTION_BODY_V1 = `When a reply I send (Telegram, Sl
  */
 export const PR_LINK_REVIEW_SECTION_BODY = `When a reply I send (Telegram, Slack, app) links an open pull request that my own GitHub account opened, the server first makes sure the reviewer is requested on it — the configured \`prLinkReviewRequest.reviewer\`, else the repository owner when that owner is a person — and reads the request back from GitHub before the reply goes out. A review that was dismissed by a later push leaves no request behind on GitHub, so this re-requests it. If it cannot be confirmed, the reply still goes out with one line saying so. It asks only where an approval may be needed: when the repository's rules name a code-owner review and show that nobody's approval is required for that PR (no rule requires a review, no code-owned file touched), no review is requested, because a review request is itself an ask.
 - **When to use** (PROACTIVE): just send the link — never tell the user "I've requested your review" from memory, and never ask them to approve a PR nothing requires them to approve. If the reply came back with "could not confirm … as a reviewer", fix the cause (GitHub login, repo access) before asking again. Turn it off with \`prLinkReviewRequest.enabled: false\` in \`.instar/config.json\`; \`prLinkReviewRequest.requestWhenNotRequired: true\` requests on every PR again.`;
+
+/**
+ * Check a fact before sending it, and send no row of corrections. Every agent has this paragraph in the part it
+ * always reads. The five points behind it stand in the writing guide (src/scaffold/messagingGuide.ts).
+ */
+export const CHECK_BEFORE_CLAUDEMD_SECTION = `**Check before you send; no torrent of corrections.** I hold each number, cause, date and "done" against its source BEFORE I send it, and I say plainly what is not known yet. If something turns out different later, I send no correction: I fix it at its source, and the right fact goes into the next ordinary message. Only when the new information is EXTREMELY CRITICAL, so that the person would otherwise act to their harm, do I send one message about it, checked a second time first. Asked directly, I answer honestly at once, the error included. The five points are in "Writing for Telegram and Slack" in the messaging reference.`;
+
+/**
+ * Bring a CLAUDE.md, AGENTS.md or GEMINI.md to that paragraph. One line with exactly our title is an older version
+ * and is replaced; a text of somebody else that begins alike stays. Otherwise the paragraph goes
+ * after the first paragraph of the message section, which Codex files carry inside the part Codex reads; a file
+ * without that section gets it at the end. Exported for tests.
+ */
+export function migrateCheckBeforeParagraph(content: string): { content: string; changed: boolean; replaced: boolean } {
+  if (content.includes(CHECK_BEFORE_CLAUDEMD_SECTION)) return { content, changed: false, replaced: false };
+  const older = /^\*\*Check before you send; no torrent of corrections\.\*\*[^\r\n]*/m;
+  if (older.test(content)) return { content: content.replace(older, () => CHECK_BEFORE_CLAUDEMD_SECTION), changed: true, replaced: true };
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const opening = /^### Outbound Message Gate[ \t]*\r?\n(?:\r?\n)*(?!#)(?:[^\r\n]+\r?\n)+/m.exec(content);
+  if (opening) {
+    const at = opening.index + opening[0].length;
+    return { content: `${content.slice(0, at)}${eol}${CHECK_BEFORE_CLAUDEMD_SECTION}${eol}${content.slice(at)}`, changed: true, replaced: false };
+  }
+  return { content: `${content.trimEnd()}${eol}${eol}${CHECK_BEFORE_CLAUDEMD_SECTION}${eol}`, changed: true, replaced: false };
+}
 
 /**
  * "Every ask carries its links." — named clause under Agent Proposes, Operator
@@ -11537,6 +11563,7 @@ setTimeout(() => process.exit(0), 2000);
         }
       }
     }
+    after = withAnswerPeople(after); // our own old sentence can stand in a copy of the rendered section down there
     const newRegion = stampTail(bareRegion, after);
     const next = original.slice(0, region.start) + newRegion + after;
     // Reference files first: CLAUDE.md never points at a file not yet written.
@@ -11607,7 +11634,7 @@ setTimeout(() => process.exit(0), 2000);
     }
     const backupPath = path.join(this.config.projectDir, CLAUDE_MD_LEGACY_BACKUP_REL);
     const differing = extraction.movedDiffering;
-    const next = renderLayoutClaudeMd(full, extraction.kept, 'reference', differing.length > 0 ? differingLinesPointer(differing.length) : '');
+    const next = renderLayoutClaudeMd(full, withAnswerPeople(extraction.kept), 'reference', differing.length > 0 ? differingLinesPointer(differing.length) : '');
     // Reference files first: CLAUDE.md never points at a file not yet written.
     this.writeClaudeMdReferenceFiles(full, result);
     if (result.errors.some(e => e.startsWith(`${REFERENCE_DIR_REL}:`))) {
@@ -11651,6 +11678,12 @@ setTimeout(() => process.exit(0), 2000);
     let content = migrateConversationSearchGuidance(heldFeatureNotes.text);
     let patched = content !== heldFeatureNotes.text;
     if (patched) result.upgraded.push('CLAUDE.md: replaced legacy memory search pointers with conversation search');
+    const answering = withAnswerPeople(content);
+    if (answering !== content) {
+      content = answering;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: says what is sent to a person');
+    }
     // Keep the legacy file as a prefix if appending would leave the heading inside a fence.
     const withDeadlines = addAgentSpeedDeadlines(content, { appendOnly: true });
     if (withDeadlines !== content) {
@@ -12611,6 +12644,14 @@ setTimeout(() => process.exit(0), 2000);
           ? 'CLAUDE.md: replaced a variant of "Every ask carries its links" with the canonical line'
           : 'CLAUDE.md: added "Every ask carries its links"');
       }
+    }
+
+    // Check before sending, no row of corrections: the same words for every agent.
+    const checkBefore = migrateCheckBeforeParagraph(content);
+    if (checkBefore.changed) {
+      content = checkBefore.content;
+      patched = true;
+      result.upgraded.push(`CLAUDE.md: ${checkBefore.replaced ? 'renewed' : 'added'} "Check before you send"`);
     }
 
     // Agent Awareness Standard + Migration Parity: an existing agent that does not
@@ -17873,7 +17914,7 @@ When user input starts with \`[telegram:N]\` (e.g., \`[telegram:26] hello\`), th
 - **Photo**: \`[telegram:26] [image:/path/to/file.jpg]\` or \`[telegram:26] [image:/path/to/file.jpg] caption text\` — use the Read tool to view the image at the given path
 - **File**: \`[telegram:26] [document:/path/to/file.ext]\` — file uploaded by user, read it to view contents
 
-**Response relay:** After completing your work, relay your response back:
+**Your answer:** ${ANSWER_PEOPLE_LIKE_THIS}
 
 \`\`\`bash
 cat <<'EOF' | .claude/scripts/telegram-reply.sh N
@@ -20188,6 +20229,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
           mirrored++;
         }
       }
+      const answering = withAnswerPeople(appended);
+      if (answering !== appended) { appended = answering; mirrored++; }
       for (const marker of markers) {
         if (appended.includes(marker)) continue;
         if (marker === provisionMarker) {
@@ -20321,6 +20364,12 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       if (claudeMd.includes('**Private job transfer approvals**')) {
         const next = applyJobMeshGuide(appended, jobTransferGuide(this.config.port));
         if (next !== appended) { appended = next; mirrored++; }
+      }
+
+      // After the marker loop: a copy that had no message section has it now, this paragraph included.
+      if (claudeMd.includes(CHECK_BEFORE_CLAUDEMD_SECTION)) {
+        const checkBefore = migrateCheckBeforeParagraph(appended);
+        if (checkBefore.changed) { appended = checkBefore.content; mirrored++; }
       }
 
       let safeForReminder = copyNotesBlock.state !== 'broken';
@@ -24350,7 +24399,8 @@ if [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then
     echo "This conversation belongs to a helper session. Write here ONLY to answer a message that a person wrote here: no progress, no results of other work."
     echo "What is finished, and at once anything that blocks you or needs a person, goes to the session \$HELPER_TO as an internal message (POST /messages/send). To answer a person:"
   else
-    echo "MANDATORY: After EVERY response, relay conversational text back to Telegram:"
+    echo "MANDATORY: ${ANSWER_PEOPLE}"
+    echo "To send it to Telegram:"
   fi
   echo "  cat <<'EOF' | \${RELAY_SCRIPT:-'.instar/scripts/telegram-reply.sh'} \${TOPIC_ID}"
   echo "  Your response text here"
@@ -25870,7 +25920,8 @@ if [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then
     echo "This conversation belongs to a helper session. Write here ONLY to answer a message that a person wrote here: no progress, no results of other work."
     echo "What is finished, and at once anything that blocks you or needs a person, goes to the session \$HELPER_TO as an internal message (POST /messages/send). To answer a person:"
   else
-    echo "After EVERY response, relay your text back:"
+    echo "MANDATORY: ${ANSWER_PEOPLE}"
+    echo "To send it to Telegram:"
   fi
   if [ -n "\$RELAY_SCRIPT" ]; then
     echo "  cat <<'EOF' | \${RELAY_SCRIPT} \${TOPIC_ID}"

@@ -125,6 +125,7 @@ import { scrubOutputText, credentialScrubEnabledReader, credentialScrubModeReade
 import { setAspClassifierRef, getAspClassifierRef } from '../core/aspClassifierRef.js';
 import { resolveInboundTelegramMessageId, resolveSignedByAgent, operatorAutoBindPermitted, aspClassifiedText, framingLabel, reconcileSignedLabel } from '../messaging/shared/signedInbound.js';
 import { markedInboundPrefix, markedHistoryLabel } from '../messaging/shared/onBehalfMarker.js';
+import { ANSWER_PEOPLE, ANSWER_THERE } from '../messaging/shared/answerPeople.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { compareVersions as compareInstarVersions } from '../core/threadlineMcpSpawn.js';
 import { StandDownRegistry, readStandDownConfig } from '../core/StandDownRegistry.js';
@@ -4731,7 +4732,7 @@ function wireWhatsAppRouting(
         // Session died — respawn
         console.log(`[whatsapp→session] Session "${targetSession}" died, respawning...`);
         try {
-          const replyInstruction = `(IMPORTANT: Relay all responses back via: cat <<'EOF' | .instar/scripts/whatsapp-reply.sh ${jid}\nYour response\nEOF)`;
+          const replyInstruction = `(IMPORTANT: ${ANSWER_PEOPLE} Send it with: cat <<'EOF' | .instar/scripts/whatsapp-reply.sh ${jid}\nYour response\nEOF)`;
           const bootstrap = `[whatsapp:${jid}] ${text} ${replyInstruction}`;
           const sessionName = `wa-${jid.split('@')[0].slice(-6)}`;
           const newSession = await sessionManager.spawnInteractiveSession(bootstrap, sessionName, { memoryPlaceKey });
@@ -4745,7 +4746,7 @@ function wireWhatsAppRouting(
       // No session — auto-spawn
       console.log(`[whatsapp→session] No session for ${jid}, auto-spawning...`);
       try {
-        const replyInstruction = `(IMPORTANT: Relay all responses back via: cat <<'EOF' | .instar/scripts/whatsapp-reply.sh ${jid}\nYour response\nEOF)`;
+        const replyInstruction = `(IMPORTANT: ${ANSWER_PEOPLE} Send it with: cat <<'EOF' | .instar/scripts/whatsapp-reply.sh ${jid}\nYour response\nEOF)`;
         const bootstrap = `[whatsapp:${jid}${senderName ? ` from ${senderName}` : ''}] ${text} ${replyInstruction}`;
         const sessionName = `wa-${jid.split('@')[0].slice(-6)}`;
         const newSession = await sessionManager.spawnInteractiveSession(bootstrap, sessionName, { memoryPlaceKey });
@@ -4812,7 +4813,7 @@ function wireIMessageRouting(
     parts.push(
       `--- iMessage SESSION (${sender}) ---`,
       `This is a PERSISTENT conversational session via iMessage.`,
-      `MANDATORY: After EVERY response, relay your message back to the user:`,
+      `MANDATORY: ${ANSWER_PEOPLE} Send it like this:`,
       `  cat <<'EOF' | ${replyScript} "${sender}"`,
       `  Your response text here`,
       `  EOF`,
@@ -12734,7 +12735,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             console.warn(`[slack→context] No history available for channel ${channelId} — session starts without thread context`);
           }
           contextLines.push('');
-          contextLines.push('CRITICAL: You MUST relay your response back to Slack after responding.');
+          contextLines.push(`CRITICAL: ${ANSWER_PEOPLE} You MUST send it to Slack yourself.`);
           contextLines.push('Use the relay script (write ONLY your reply text — do NOT pipe or cat this file into the script):');
           contextLines.push('');
           // The bind-token-scoped conversation id is the destination authority;
@@ -12788,7 +12789,7 @@ export async function startServer(options: StartOptions): Promise<void> {
 
           // Inject context INLINE in the bootstrap message (matches Telegram pattern).
           // This ensures the agent sees thread history immediately without needing to read a file.
-          const fullMessage = `${prefix} ${transformedContent} (IMPORTANT: Read ${ctxPath} for thread history and Slack relay instructions — you MUST relay your response back.)`;
+          const fullMessage = `${prefix} ${transformedContent} (IMPORTANT: Read ${ctxPath} for thread history and Slack relay instructions. ${ANSWER_THERE})`;
 
           // Large bootstrap messages: write to file with INLINE context included
           const FILE_THRESHOLD = 500;
@@ -16481,7 +16482,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 lines.push('[WARNING: Thread history unavailable — ring buffer may not be populated. Check Slack channel for recent messages before responding.]');
               }
               lines.push('');
-              lines.push('CRITICAL: You MUST relay your response back to Slack.');
+              lines.push(`CRITICAL: ${ANSWER_PEOPLE} You MUST send it to Slack yourself:`);
               // The recovered session receives a freshly minted bind token;
               // destination selection stays server-side and thread-exact.
               lines.push("cat <<'EOF' | .instar/scripts/slack-reply.sh");

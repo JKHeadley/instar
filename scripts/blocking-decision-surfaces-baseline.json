@@ -101,8 +101,8 @@
     },
     {
       "path": "src/templates/hooks/compaction-recovery.sh",
-      "sha256": "c9210a00d05962ab1a10e3e39ab67108a5dce56ab262d729328fb9a36da6834d",
-      "reason": "Re-reviewed 2026-12-14 (hooks-no-secret-argv): every HTTP call goes through ir_curl, which keeps the token and body off the curl command line; outputs and exit handling are unchanged and the script makes no blocking decision"
+      "sha256": "3b76fc478edc044e49a00f60fb4c6a63e9a5010617fabcca81a9fb45b5ca86c3",
+      "reason": "Re-reviewed 2026-12-28 (answer-a-person): only the printed sentence on when to send an answer changed; the script prints context and makes no blocking decision"
     },
     {
       "path": "src/templates/hooks/model-tier-reconciler.js",
@@ -126,8 +126,8 @@
     },
     {
       "path": "src/templates/hooks/slack-channel-context.sh",
-      "sha256": "37ef4b95dac95e4b9b682913706809b30ff9e07754d2925196dc4860767896d9",
-      "reason": "Re-reviewed 2026-09-29 (hook-paths-project-dir): the change anchors the config read on CLAUDE_PROJECT_DIR and passes that path to Python as argv; the hook injects context and makes no blocking decision"
+      "sha256": "5ce29d8aa78dddbee09b29bd866bc80b2c08e517cd50b4df6f64aae0a966ce30",
+      "reason": "Re-reviewed 2026-12-28 (answer-a-person): only the printed sentence on when to send an answer changed; the script prints context and makes no blocking decision"
     },
     {
       "path": "src/templates/hooks/telegram-topic-context.sh",
