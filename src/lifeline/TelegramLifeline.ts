@@ -97,9 +97,9 @@ import { RestartOrchestrator } from './RestartOrchestrator.js';
 import { writeWakeRequestIfSlept } from './agentSleepWake.js';
 import { detectLaunchdSupervised } from './detectLaunchdSupervised.js';
 import { LifelineDriftPromoter, DRIFT_RESTART_PENDING_NOTICE_FILE } from './LifelineDriftPromoter.js';
-import { buildQueuedNotice } from './queuedNotice.js';
+import { buildQueuedNotice, delayedRestartNotice, lateRestartNotice, type QueuedItemKind } from './queuedNotice.js';
 import { INBOUND_RECEIVED_NOTICE, UNREADABLE_KIND_NOTICES, oversizedDocumentNotice, unreadableKind } from '../messaging/userNotices.js';
-import { buildQueueAcknowledgement, buildQueueDeliveryNotices } from './queueDeliveryNotice.js';
+import { buildQueueAcknowledgement, buildQueueDeliveryNotices, type QueueReason } from './queueDeliveryNotice.js';
 import {
   LifelineHealthWatchdog,
   DEFAULT_WATCHDOG_THRESHOLDS,
@@ -271,6 +271,18 @@ const READER_RENEWAL_QUIET_MS = 5 * 60_000;
 /** Restarts onto newer code that never enter the watchdog's daily count. */
 const UNCOUNTED_RESTARTS = ['installed-version-changed', 'drift-auto-promote', 'drift-auto-promote-deadline'];
 
+function queuedStopOrigin(msg: NonNullable<TelegramUpdate['message']>): NonNullable<QueuedMessage['stopOrigin']> {
+  const rawStopSource = msg as unknown as Record<string, unknown>;
+  return {
+    chatId: msg.chat.id,
+    chatType: msg.chat.type,
+    forwarded: Boolean(rawStopSource.forward_origin || rawStopSource.forward_from || rawStopSource.forward_date),
+    viaBot: Boolean(rawStopSource.via_bot),
+    senderIsBot: Boolean((msg.from as { is_bot?: boolean }).is_bot),
+    senderChatId: (rawStopSource.sender_chat as { id?: number } | undefined)?.id,
+  };
+}
+
 export class TelegramLifeline {
   private telegramOriginBoot?: Awaited<ReturnType<typeof import('../messaging/telegram-origin/TelegramOriginBoot.js').bootTelegramOrigin>>;
   private config: LifelineConfig;
@@ -405,20 +417,18 @@ export class TelegramLifeline {
       this.ingressProofsLost = 0;
       void this.proveIngressSecret();
       console.log('[Lifeline] Server is up — replaying queued messages');
-      if (this.hasNotifiedServerDown) {
-        this.hasNotifiedServerDown = false;
-        this.suppressedServerDownCount = 0;
-        this.saveRateLimitState();
-      }
+      this.clearRestartNotices();
       this.replayQueue();
     });
 
     this.supervisor.on('serverDown', (reason: string) => {
       console.log(`[Lifeline] Server went down: ${reason}`);
+      this.outageStartedAt ??= Date.now();
       this.notifyServerDown(reason);
     });
 
     this.supervisor.on('serverRestarting', (attempt: number) => {
+      this.outageStartedAt ??= Date.now();
       console.log(`[Lifeline] Server restarting (attempt ${attempt})`);
     });
 
@@ -641,13 +651,20 @@ export class TelegramLifeline {
       console.log(pc.yellow('  Server failed to start — lifeline will keep trying'));
     }
 
+    if (this.supervisor.healthy) this.clearRestartNotices();
     await this.startPollingAtBoot();
     this.pollBootComplete = true;
 
     // Start periodic queue replay (in case server comes back between health checks)
     this.replayInterval = setInterval(() => {
-      if (this.supervisor.healthy && this.queue.length > 0) {
-        this.replayQueue();
+      if (this.supervisor.healthy) {
+        // "healthy" can reflect a probe from before the restart, or of the server as it stops.
+        if (this.outageStartedAt === undefined || Date.now() - this.outageStartedAt >= 40_000) {
+          this.clearRestartNotices();
+        }
+        if (this.queue.length > 0) this.replayQueue();
+      } else if (this.polling) {
+        void this.checkRestartNotices();
       }
       void this.proveIngressSecretIfDue();
       // B1 — reconcile poll-ownership to the lease intent (no-op unless
@@ -1588,6 +1605,14 @@ export class TelegramLifeline {
 
   private notificationInbound = new Map<number, Map<string, number>>();
   private readonly anonymousReplies = new Map<number, number>();
+  private withInboundNotice(topic: number, id: string, receivedAt: number, send: () => Promise<void>): Promise<void> {
+    const inbound = this.notificationInbound.get(topic) ?? new Map<string, number>();
+    inbound.set(id, receivedAt); while (inbound.size > 20) inbound.delete(inbound.keys().next().value!);
+    this.notificationInbound.set(topic, inbound);
+    while (this.notificationInbound.size > 1000) this.notificationInbound.delete(this.notificationInbound.keys().next().value!);
+    return notificationContext.run({ origin: 'automated', category: 'message-loss-notice', sourceContext: 'lifeline-inbound', inboundMessageId: id }, send);
+  }
+
   private async processUpdate(update: TelegramUpdate): Promise<void> {
     const msg = update.message;
     const anonymous = anonymousAdminTopic(msg, this.config, this.anonymousReplies);
@@ -1599,11 +1624,7 @@ export class TelegramLifeline {
     const authorized = configured?.authorizedUserIds as number[] | undefined;
     if (msg && (anonymous !== null || (msg.from && (!authorized?.length || authorized.includes(msg.from.id))))) {
       const topic = msg.message_thread_id ?? 1;
-      const inbound = this.notificationInbound.get(topic) ?? new Map<string, number>();
-      inbound.set(String(msg.message_id), Number.isFinite(msg.date) ? Math.min(Date.now(), msg.date * 1000) : 0); while (inbound.size > 20) inbound.delete(inbound.keys().next().value!);
-      this.notificationInbound.set(topic, inbound);
-      while (this.notificationInbound.size > 1000) this.notificationInbound.delete(this.notificationInbound.keys().next().value!);
-      return notificationContext.run({ origin: 'automated', category: 'message-loss-notice', sourceContext: 'lifeline-inbound', inboundMessageId: String(msg.message_id) },
+      return this.withInboundNotice(topic, String(msg.message_id), Number.isFinite(msg.date) ? Math.min(Date.now(), msg.date * 1000) : 0,
         () => anonymous !== null ? this.sendFixedNotice(anonymous, anonymousAdminNotice) : this.processUpdateAdmitted(update));
     }
     return this.processUpdateAdmitted(update);
@@ -1714,19 +1735,11 @@ export class TelegramLifeline {
       await this.sendFixedNotice(topicId, "I couldn't pass that pairing invite to the agent just now, and I don't store invites. Forward it again in a minute.");
       return;
     }
-    const rawStopSource = msg as unknown as Record<string, unknown>;
-    const stopOrigin: NonNullable<QueuedMessage['stopOrigin']> = {
-      chatId: msg.chat.id,
-      chatType: msg.chat.type,
-      forwarded: Boolean(rawStopSource.forward_origin || rawStopSource.forward_from || rawStopSource.forward_date),
-      viaBot: Boolean(rawStopSource.via_bot),
-      senderIsBot: Boolean((msg.from as { is_bot?: boolean }).is_bot),
-      senderChatId: (rawStopSource.sender_chat as { id?: number } | undefined)?.id,
-    };
-    if (this.supervisor.healthy) {
+    const stopOrigin = queuedStopOrigin(msg);
+    if (this.supervisor.healthy && this.outageStartedAt === undefined) {
       // Server appears healthy but forward failed. Preserve the message, but do
       // not announce an outage: a slow ingress decision is not a dead server.
-      this.queue.enqueue({
+      const saved = this.queue.enqueue({
         id: `tg-${msg.message_id}`,
         topicId,
         text,
@@ -1738,15 +1751,12 @@ export class TelegramLifeline {
         stopOrigin,
         queueReason: 'healthy-forward-failed',
       });
-      if (this.shouldSendQueueAck(topicId)) {
-        const notice = buildQueueAcknowledgement('healthy-forward-failed', 'message');
-        if (notice) await this.sendFixedNotice(topicId, notice);
-      }
+      if (saved) await this.acknowledgeQueued(topicId, 'message', msg.message_id, 'healthy-forward-failed');
       return;
     }
 
     // Server is down — queue the message
-    this.queue.enqueue({
+    const saved = this.queue.enqueue({
       id: `tg-${msg.message_id}`,
       topicId,
       text,
@@ -1759,12 +1769,7 @@ export class TelegramLifeline {
       queueReason: 'server-unhealthy',
     });
 
-    // Notify user that message is queued (rate-limited to prevent spam during restart loops)
-    if (this.shouldSendQueueAck(topicId)) {
-      await this.sendFixedNotice(topicId,
-        buildQueuedNotice('message', this.queue.messageCount, /* serverHealthy */ false)
-      );
-    }
+    if (saved) await this.acknowledgeQueued(topicId, 'message', msg.message_id, 'server-unhealthy');
   }
 
   /**
@@ -1807,7 +1812,8 @@ export class TelegramLifeline {
     }
 
     // Queue the photo message (server down or forward failed)
-    this.queue.enqueue({
+    const reason = serverWasHealthy && this.outageStartedAt === undefined ? 'healthy-forward-failed' : 'server-unhealthy';
+    const saved = this.queue.enqueue({
       id: `tg-${msg.message_id}`,
       topicId,
       text: content,
@@ -1816,14 +1822,13 @@ export class TelegramLifeline {
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
       ...this.queuedReplyTo(msg),
+      stopOrigin: queuedStopOrigin(msg),
       photoPath,
-      queueReason: serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy',
+      queueReason: reason,
     });
 
-    if (this.shouldSendQueueAck(topicId)) {
-      const reason = serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy';
-      const delayedNotice = buildQueueAcknowledgement(reason, 'photo');
-      await this.sendFixedNotice(topicId, delayedNotice ?? buildQueuedNotice('photo', this.queue.messageCount, false));
+    if (saved) {
+      await this.acknowledgeQueued(topicId, 'photo', msg.message_id, reason);
     }
   }
 
@@ -1923,7 +1928,8 @@ export class TelegramLifeline {
     }
 
     // Queue the document message (server down or forward failed)
-    this.queue.enqueue({
+    const reason = serverWasHealthy && this.outageStartedAt === undefined ? 'healthy-forward-failed' : 'server-unhealthy';
+    const saved = this.queue.enqueue({
       id: `tg-${msg.message_id}`,
       topicId,
       text: content,
@@ -1932,17 +1938,16 @@ export class TelegramLifeline {
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
       ...this.queuedReplyTo(msg),
+      stopOrigin: queuedStopOrigin(msg),
       documentPath,
       documentName: doc.file_name,
-      queueReason: serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy',
+      queueReason: reason,
     });
 
     if (sizeNotice) {
       await this.sendFixedNotice(topicId, sizeNotice);
-    } else if (this.shouldSendQueueAck(topicId)) {
-      const reason = serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy';
-      const delayedNotice = buildQueueAcknowledgement(reason, 'file');
-      await this.sendFixedNotice(topicId, delayedNotice ?? buildQueuedNotice('file', this.queue.messageCount, false));
+    } else if (saved) {
+      await this.acknowledgeQueued(topicId, 'file', msg.message_id, reason);
     }
   }
 
@@ -2932,7 +2937,54 @@ export class TelegramLifeline {
   /** Minimum interval between "server down" notifications, even across separate outages (30 min). */
   private static readonly SERVER_DOWN_COOLDOWN_MS = 30 * 60_000;
 
-  /** Per-topic timestamps for rate-limiting queue acknowledgment messages. */
+  // If neither supervisor event arrived, the first saved outage message starts the clock.
+  private outageStartedAt?: number;
+  private restartTopics = new Map<number, { id: string; receivedAt: number } | null>(); // null once done
+  private static readonly RESTART_DELAY_MS = 5 * 60_000;
+
+  private clearRestartNotices(): void {
+    if (this.outageStartedAt === undefined && !this.hasNotifiedServerDown) return;
+    this.hasNotifiedServerDown = false;
+    this.suppressedServerDownCount = 0;
+    this.outageStartedAt = undefined;
+    this.restartTopics.clear();
+    this.saveRateLimitState();
+  }
+
+  private async acknowledgeQueued(topic: number, kind: QueuedItemKind, id: number, reason: QueueReason): Promise<void> {
+    if (reason === 'healthy-forward-failed') {
+      const notice = buildQueueAcknowledgement(reason, kind);
+      if (notice && this.shouldSendQueueAck(topic)) await this.sendFixedNotice(topic, notice);
+      return;
+    }
+    if (this.restartTopics.has(topic)) return;
+    this.outageStartedAt ??= Date.now();
+    const late = Date.now() - this.outageStartedAt >= TelegramLifeline.RESTART_DELAY_MS;
+    const inbound = String(id);
+    const receivedAt = this.notificationInbound.get(topic)?.get(inbound);
+    this.restartTopics.set(topic, !late && receivedAt !== undefined ? { id: inbound, receivedAt } : null);
+    this.saveRateLimitState();
+    await this.sendFixedNotice(topic, late ? lateRestartNotice : buildQueuedNotice(kind, this.queue.messageCount, false));
+  }
+
+  private async checkRestartNotices(): Promise<void> {
+    const start = this.outageStartedAt;
+    if (start === undefined || Date.now() - start < TelegramLifeline.RESTART_DELAY_MS) return;
+    for (const [topic, inbound] of this.restartTopics) {
+      // Not polling = another computer has this chat and may answer: say nothing from here.
+      if (!this.polling || this.supervisor.healthy || this.outageStartedAt !== start) return;
+      if (!inbound) continue;
+      const row = this.queue.peek().find(m => m.topicId === topic && m.id === `tg-${inbound.id}` && m.queueReason === 'server-unhealthy');
+      if (!row) continue;
+      this.restartTopics.set(topic, null);
+      this.saveRateLimitState();
+      // Restore the original inbound context after a lifeline restart, without extending its age.
+      await this.withInboundNotice(topic, inbound.id, inbound.receivedAt,
+        () => this.sendFixedNotice(topic, delayedRestartNotice));
+    }
+  }
+
+  /** Per-topic timestamps for healthy handoff failures only. */
   private lastQueueAckAt = new Map<number, number>();
   /** Minimum interval between "your message has been queued" acks per topic (2 minutes). */
   private static readonly QUEUE_ACK_RATE_LIMIT_MS = 2 * 60_000;
@@ -2952,6 +3004,10 @@ export class TelegramLifeline {
         this.hasNotifiedServerDown = data.hasNotifiedServerDown ?? false;
         this.suppressedServerDownCount = data.suppressedServerDownCount ?? 0;
         this.lastServerDownNotifyAt = data.lastServerDownNotifyAt ?? 0;
+        if (Number.isFinite(data.outageStartedAt) && Array.isArray(data.restartTopics)) {
+          this.restartTopics = new Map(data.restartTopics);
+          this.outageStartedAt = data.outageStartedAt;
+        }
       }
     } catch {
       // Start fresh if state is corrupted
@@ -2968,6 +3024,8 @@ export class TelegramLifeline {
         hasNotifiedServerDown: this.hasNotifiedServerDown,
         suppressedServerDownCount: this.suppressedServerDownCount,
         lastServerDownNotifyAt: this.lastServerDownNotifyAt,
+        outageStartedAt: this.outageStartedAt,
+        restartTopics: [...this.restartTopics],
         savedAt: new Date().toISOString(),
       }));
       fs.renameSync(tmpPath, rateLimitPath);

@@ -8,7 +8,10 @@ describe('lifeline queue reason wiring', () => {
     expect(source.match(/queueReason: 'healthy-forward-failed'/g)?.length).toBeGreaterThanOrEqual(1);
     expect(source.match(/queueReason: 'server-unhealthy'/g)?.length).toBeGreaterThanOrEqual(1);
     // Each media path uses the captured verdict for both persistence and ACK policy.
-    expect(source.match(/serverWasHealthy \? 'healthy-forward-failed' : 'server-unhealthy'/g)?.length).toBe(4);
+    expect(source.match(/const reason = serverWasHealthy && this\.outageStartedAt === undefined \? 'healthy-forward-failed' : 'server-unhealthy';/g)?.length).toBe(2);
+    expect(source.match(/queueReason: reason,/g)?.length).toBe(2);
+    expect(source).toContain("acknowledgeQueued(topicId, 'photo', msg.message_id, reason)");
+    expect(source).toContain("acknowledgeQueued(topicId, 'file', msg.message_id, reason)");
     expect(source).toContain('buildQueueDeliveryNotices(counts)');
   });
 });

@@ -1,3 +1,4 @@
+import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -63,6 +64,19 @@ describe('emergency-stop model routing', () => {
     expect(recordDecisionFlushed).toHaveBeenCalledWith(expect.objectContaining({ decision: 'yes', model: 'jev-1.13.0' }));
   });
 
+  it('does not read app history with conversation reading off and keeps exact commands local', async () => {
+    const { judge, jev } = setup(0.25, 'no');
+    const sentinel = new MessageSentinel({ judgeEmergencyStop: judge, customStopPatterns: ['anchor the skiff'] });
+    const history = vi.fn(() => []);
+    const send = (text: string, key: string) => sentinel.decideInboundDisposition(text, 7, key, true, history);
+    expect((await send('stop', 'app:room:1')).disposition).toBe('kill');
+    expect((await send('/pause', 'app:room:2')).disposition).toBe('pause');
+    expect(jev).not.toHaveBeenCalled();
+    expect((await send('anchor the skiff', 'app:room:3')).disposition).toBe('route-through');
+    expect(jev).toHaveBeenCalledOnce();
+    expect(history).not.toHaveBeenCalled();
+  });
+
   it('lets a clear no pass without a stop and without the backup', async () => {
     const { judge, evaluate } = setup(0.25, 'yes');
     expect(await judge('The bus stop is on the left')).toBe(false);
@@ -122,8 +136,21 @@ describe('the judge that reads the conversation before the message', () => {
       stateDir: '/unused-in-test', luna: { evaluate }, pickAccount: () => ACCOUNT, earlierMessages,
       provenance: () => ({ recordDecisionFlushed: record } as unknown as JudgmentProvenanceLog),
     });
-    return { judge: () => judge('cut that out', 7, '5'), jev, evaluate, record };
+    return { judge: () => judge('cut that out', 7, '5'), decide: judge, jev, evaluate, record };
   }
+
+  it('uses the app history instead of an alias collision and records a retry only once', async () => {
+    const { decide, jev, record } = reading([0.99, 0.99]);
+    const sentinel = new MessageSentinel({ judgeEmergencyStop: decide });
+    const history = () => ['old', 'one', 'two', 'three'].map(text => ({ from: 'agent' as const, text }));
+    const send = () => sentinel.decideInboundDisposition('Break that off right away.', 7, 'app:room:5', true, history);
+    const [first, retry] = await Promise.all([send(), send()]);
+    expect(first.disposition).toBe('interrupt');
+    expect(retry.reused).toBe(true);
+    expect(jev).toHaveBeenCalledOnce();
+    expect(record).toHaveBeenCalledOnce();
+    expect(JSON.parse(JSON.parse(jev.mock.calls[0][1].body).state).earlierMessages).toEqual(history().slice(1));
+  });
 
   it('gives it to Jev and the backup as data, three messages at most, and keeps it out of the record', async () => {
     const { judge, jev, evaluate, record } = reading([undefined, undefined], 'yes');
