@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { deadPort, expectFixture, makeTmp, removeTmp, runScript, sharedContractCases, startStub, type StubRequest } from './harness.js';
+import { freePort } from '../../helpers/freePort.js';
+import { expectFixture, makeTmp, removeTmp, runScript, sharedContractCases, startStub, type StubRequest } from './harness.js';
 
 const SLUG = 'feedback-factory-process';
 const RUN = 'drain-run:abc';
@@ -48,7 +49,7 @@ describe('feedback-factory-process script', () => {
   });
 
   it('a refused connection is still a failure, not a busy skip', async () => {
-    const r = await runScript(SLUG, { serverUrl: `http://127.0.0.1:${await deadPort()}` });
+    const r = await runScript(SLUG, { serverUrl: `http://127.0.0.1:${await freePort()}` });
     expect(r.resultLine).toBe('JOB_RESULT failed server-unreachable');
     expect(r.exitCode).toBe(1);
   });

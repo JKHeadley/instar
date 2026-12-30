@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-a-computer-counts-its-notes-once-and-small-corrections",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T03:19:37.897Z",
+  "artifactPath": "upgrades/side-effects/group-a-computer-counts-its-notes-once-and-small-corrections.md",
+  "artifactSha256": "70a0260221766e9b150057d4d2059dde7d8b17aa20d48b02bd03cdb4e9f098af",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffDashboardJournal.ts",
+    "src/core/ProjectMomentumUnion.ts",
+    "src/data/feature-ladders.json",
+    "tests/e2e/native-hook-events-lifecycle.test.ts",
+    "tests/e2e/queued-answer-counts-lifecycle.test.ts",
+    "tests/e2e/reply-while-server-is-down-lifecycle.test.ts",
+    "tests/helpers/freePort.ts",
+    "tests/integration/attribution-routes.test.ts",
+    "tests/integration/boot-claim-safety.test.ts",
+    "tests/integration/graph-peer-policy-blocked-planning.test.ts",
+    "tests/integration/machine-liveness-pool.test.ts",
+    "tests/integration/machine-maintenance-pool-route.test.ts",
+    "tests/unit/MomentumJudgeService.test.ts",
+    "tests/unit/job-scripts/feedback-factory-process.test.ts",
+    "tests/unit/job-scripts/harness.ts",
+    "tests/unit/maturation-registered-features.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts",
+    "tests/unit/server-rollback.test.ts",
+    "tests/unit/transportFailureClass.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One reader that leaves out records already read, one entry in a list, and test files that use an existing helper. No new authority.",
+  "eli16Path": "upgrades/side-effects/a-computer-counts-its-notes-once-and-small-corrections.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-computer-counts-its-notes-once-and-small-corrections.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "686221212d8874cf178d2bcf4e4094a8b65a070fc6feac59847f7b9165fad56c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T03:19:38.706Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; the model is asked one look later than before."
+  }
+}

@@ -74,7 +74,7 @@ describe('the review\'s unregistered features are on the ladder', () => {
     ['monitoring.principalCoherence', 'ladder'],
     ['monitoring.reportExternalProcesses', 'finished'],
     ['monitoring.staleBackstop', 'finished'],
-    ['responseReview', 'ladder'],
+    ['responseReview', 'retire'],
   ])('%s is %s', (id, disposition) => {
     expect(entry(id).disposition).toBe(disposition);
   });

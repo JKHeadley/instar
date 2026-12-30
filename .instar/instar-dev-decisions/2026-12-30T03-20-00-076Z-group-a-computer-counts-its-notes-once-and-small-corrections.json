@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-30T03:20:00.076Z",
+  "slug": "group-a-computer-counts-its-notes-once-and-small-corrections",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffDashboardJournal.ts",
+      "src/core/ProjectMomentumUnion.ts",
+      "src/data/feature-ladders.json"
+    ],
+    "addedLines": 14,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "686221212d8874cf178d2bcf4e4094a8b65a070fc6feac59847f7b9165fad56c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; the model is asked one look later than before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reader that leaves out records already read, one entry in a list, and test files that use an existing helper. No new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T03-19-37-897Z-group-a-computer-counts-its-notes-once-and-small-corrections-55bdd61c.json",
+      "hash": "b79ce6f673d02279153a005dc24bfa07db5bb66e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-computer-counts-its-notes-once-and-small-corrections.md",
+      "hash": "c0f36433f7bb53d0ab85c09173cdc199e29d6898",
+      "stagedHash": "c0f36433f7bb53d0ab85c09173cdc199e29d6898"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 106
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffDashboardJournal.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "f1a19ed618432957ca612e445de6c4e3509e8667",
+        "stagedBlob": "15fdfb60d48a8b0f0c0ecbab4656c9d3f4e43b6b"
+      },
+      {
+        "path": "src/core/ProjectMomentumUnion.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "d2df901886dccd17d4a7e46790fbe8a3d530f5af",
+        "stagedBlob": "1711c272147ad7952ab5c3e66f1a9128af96f6c0"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bda9a6a9170a0530bde7f64dbe888af1ea826066",
+        "stagedBlob": "769122cb9eda1788f6ad8ecfbfdd9cb480ff98bd"
+      }
+    ]
+  }
+}
