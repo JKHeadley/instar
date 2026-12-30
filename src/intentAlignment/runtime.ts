@@ -342,7 +342,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     return n;
   }
   /** Apply replicated revokes: every machine destroys a tombstoned source's key. */
-  const applyRevokes = () => { for (const sk of store.fold(true).tombstones) if (!keys.isRevoked(sk)) keys.revoke(sk); };
+  const applyRevokes = () => { for (const sk of store.fold(true).tombstones) if (!keys.isRevokeSaved(sk)) keys.revoke(sk); };
 
   const timers: NodeJS.Timeout[] = [];
   if (d.timers !== false) {

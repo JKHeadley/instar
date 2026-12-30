@@ -51,14 +51,36 @@ export function sourceKeyId(sourceKey: string): string {
   return crypto.createHash('sha256').update(`intent-source\u0000${sourceKey}`).digest('hex').slice(0, 40);
 }
 
+/** What tells one state of a file from the next; null when it is not there. A quick rewrite can leave size and time equal. */
+function stampOf(file: string): string | null {
+  const s = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  return s ? `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : null;
+}
+
+const WIRE_ID = /^[0-9a-f]{40}$/;
+
 /**
- * The per-source key store. One file per key (0600) in `<stateDir>/intent-alignment-keys/`, plus a revoked list.
- * The folder is excluded from backups (BackupManager never lists it) and is never written to the journal.
+ * The per-source key store. One file per key (0600) in `<stateDir>/intent-alignment-keys/`, one empty `<id>.revoked`
+ * per revoke, and a revoked list. The folder is excluded from backups (BackupManager never lists it) and is never
+ * written to the journal.
+ *
+ * A revoke must count at once in every store and program, also while the list cannot be read. So each one has a file
+ * of its own, which needs no reading before it is written; the list is kept beside it for older versions. While the
+ * list is there and cannot be read, no key is used or accepted, and it is never written over.
  */
 export class SourceKeyStore {
+  /**
+   * Keys already read, by file, with the stamp of the file each came from. Every stored quote asks for its key, and
+   * while the disk is busy hundreds of those tiny reads in a row held the whole server. The file is looked at every
+   * time, so a key replaced or removed by another program counts at once.
+   */
+  private static readonly held = new Map<string, { stamp: string; key: Buffer }>();
+  /** Revokes that could not be written yet, for every store of the process. */
+  private static readonly unsaved = new Set<string>();
   private readonly dir: string;
   private readonly revokedPath: string;
-  private revoked: Set<string> | null = null;
+  private readonly listed = new Set<string>();
+  private listStamp: string | null = null;
 
   constructor(stateDir: string) {
     this.dir = path.join(stateDir, 'intent-alignment-keys');
@@ -68,24 +90,55 @@ export class SourceKeyStore {
   static folderName(): string { return 'intent-alignment-keys'; }
 
   private file(id: string): string { return path.join(this.dir, `${id}.key`); }
+  private mark(id: string): string { return path.join(this.dir, `${id}.revoked`); }
 
-  private loadRevoked(): Set<string> {
-    if (this.revoked) return this.revoked;
-    try { this.revoked = new Set(JSON.parse(fs.readFileSync(this.revokedPath, 'utf8')) as string[]); } catch { this.revoked = new Set(); /* @silent-fallback-ok — no revoke list yet */ }
-    return this.revoked;
+  /** The list as it is now; null while it is there and cannot be read. */
+  private readList(): Set<string> | null {
+    try {
+      const stamp = stampOf(this.revokedPath);
+      if (stamp !== null && stamp !== this.listStamp) {
+        const ids: unknown = JSON.parse(fs.readFileSync(this.revokedPath, 'utf8'));
+        if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && WIRE_ID.test(id))) return null;
+        for (const id of ids as string[]) this.listed.add(id);
+        this.listStamp = stamp;
+      }
+      return this.listed;
+    } catch { return null; /* @silent-fallback-ok — every key is refused until the list can be read again */ }
   }
 
-  isRevoked(sourceKey: string): boolean { return this.loadRevoked().has(sourceKeyId(sourceKey)); }
-  isRevokedId(id: string): boolean { return this.loadRevoked().has(id); }
+  isRevoked(sourceKey: string): boolean { return this.isRevokedId(sourceKeyId(sourceKey)); }
+  /** Also true while that cannot be told: a key that may be revoked is neither used nor accepted. */
+  isRevokedId(id: string): boolean {
+    if (!WIRE_ID.test(id) || SourceKeyStore.unsaved.has(id)) return true;
+    try { if (stampOf(this.mark(id)) !== null) return true; } catch { return true; /* @silent-fallback-ok — cannot be told: refused */ }
+    return this.readList()?.has(id) ?? true;
+  }
+
+  /** Is the revoke on disk? Unlike isRevoked, a doubt is a no: the revoke is then carried out again. */
+  isRevokeSaved(sourceKey: string): boolean {
+    const id = sourceKeyId(sourceKey);
+    try { return stampOf(this.mark(id)) !== null || (this.readList()?.has(id) ?? false); } catch { return false; /* @silent-fallback-ok — cannot be told: revoked again */ }
+  }
 
   /** By wire id (the key exchange never carries a source key, only its hash). */
   getById(id: string): Buffer | null {
-    if (!/^[0-9a-f]{40}$/.test(id) || this.isRevokedId(id)) return null;
-    try { const b = fs.readFileSync(this.file(id)); return b.length === 32 ? b : null; } catch { return null; /* @silent-fallback-ok — not held here */ }
+    if (!WIRE_ID.test(id) || this.isRevokedId(id)) return null;
+    const file = this.file(id);
+    try {
+      const stamp = stampOf(file);
+      const known = SourceKeyStore.held.get(file);
+      if (known && known.stamp === stamp) return known.key;
+      SourceKeyStore.held.delete(file);
+      if (stamp === null) return null;
+      const key = fs.readFileSync(file);
+      if (key.length !== 32) return null;
+      SourceKeyStore.held.set(file, { stamp, key });
+      return key;
+    } catch { SourceKeyStore.held.delete(file); return null; /* @silent-fallback-ok — not held here; asked again the next time */ }
   }
 
   putById(id: string, key: Buffer): boolean {
-    if (!/^[0-9a-f]{40}$/.test(id) || key.length !== 32 || this.isRevokedId(id)) return false;
+    if (!WIRE_ID.test(id) || key.length !== 32 || this.isRevokedId(id)) return false;
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const f = this.file(id); const tmp = `${f}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, key, { mode: 0o600 });
@@ -99,8 +152,7 @@ export class SourceKeyStore {
     const existing = this.get(sourceKey);
     if (existing) return existing;
     const k = newSourceKey();
-    this.put(sourceKey, k);
-    return k;
+    return this.put(sourceKey, k) ? k : null;
   }
 
   get(sourceKey: string): Buffer | null { return this.getById(sourceKeyId(sourceKey)); }
@@ -108,15 +160,25 @@ export class SourceKeyStore {
   /** Store a key (created here or received from a peer). Refused for a revoked source. */
   put(sourceKey: string, key: Buffer): boolean { return this.putById(sourceKeyId(sourceKey), key); }
 
-  /** Destroy a key and remember the revoke, so the key is never served or accepted again. */
+  /**
+   * Destroy a key and remember the revoke, so the key is never served or accepted again. When it cannot be written,
+   * this process refuses the key all the same, and the runtime carries the revoke out again (isRevokeSaved).
+   */
   revoke(sourceKey: string): void {
     const id = sourceKeyId(sourceKey);
-    const set = this.loadRevoked();
-    set.add(id);
-    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const tmp = `${this.revokedPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify([...set]), { mode: 0o600 });
-    fs.renameSync(tmp, this.revokedPath);
+    SourceKeyStore.unsaved.add(id);
+    SourceKeyStore.held.delete(this.file(id));
+    try {
+      fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(this.mark(id), '', { mode: 0o600 });
+      SourceKeyStore.unsaved.delete(id);
+      const list = this.readList();
+      if (list && !list.has(id)) {
+        const tmp = `${this.revokedPath}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify([...list, id]), { mode: 0o600 });
+        fs.renameSync(tmp, this.revokedPath);
+      }
+    } catch (e) { console.warn(`[intent] a revoke is not completely written yet: ${(e as NodeJS.ErrnoException).code ?? 'error'}`); }
     try { fs.writeFileSync(this.file(id), crypto.randomBytes(32)); SafeFsExecutor.safeUnlinkSync(this.file(id), { operation: 'src/intentAlignment/SealedQuotes.ts:revoke' }); } catch { /* @silent-fallback-ok — no key file held here */ }
   }
 }
