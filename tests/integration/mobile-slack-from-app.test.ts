@@ -8,6 +8,7 @@
  * emergency stop over the rate limit, token removal, the device allowlist, and a dispatched
  * message recovered from the store after slack-messages.jsonl rotates away.
  */
+import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import { describe, it, expect, afterAll, beforeAll, afterEach, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -43,7 +44,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-slack-from-app.test.ts' });
 });
 
-async function setup(opts: { owner?: string | null; slack?: boolean; holdsLease?: boolean; peerUrls?: string[] } = {}) {
+async function setup(opts: { sentinel?: MessageSentinel; owner?: string | null; slack?: boolean; holdsLease?: boolean; peerUrls?: string[] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mslack-'));
   dirs.push(dir);
   await new MachineIdentityManager(dir).generateIdentity({ name: 'test machine' });
@@ -100,7 +101,7 @@ async function setup(opts: { owner?: string | null; slack?: boolean; holdsLease?
   const originDisplay = { enabled: true, machine: true, harness: true, model: true };
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
-  app.use(createMobileSlackRouter({ sentinel: { decideInboundDisposition: async (t: string) => ({ disposition: t.startsWith('please stop') ? 'interrupt' : 'route-through' }) }, config: config as never, pairing, service: svc, now: () => Date.now(), slack: opts.slack === false ? null : () => bridge, machineId: () => 'm1', originDisplay: () => originDisplay }));
+  app.use(createMobileSlackRouter({ sentinel: opts.sentinel ?? { decideInboundDisposition: async (t: string) => ({ disposition: t.startsWith('please stop') ? 'interrupt' : 'route-through' }) }, config: config as never, pairing, service: svc, now: () => Date.now(), slack: opts.slack === false ? null : () => bridge, machineId: () => 'm1', originDisplay: () => originDisplay }));
   app.use(createMobileConversationRouter({
     config: config as never, pairing, service: svc, machineId: () => 'm1',
     pool: { config: config as never, resolvePeerUrls: () => (opts.peerUrls ?? []).map((url, i) => ({ machineId: `m_peer${i}`, url, kind: 'lan' })) } as never,
@@ -391,6 +392,17 @@ describe('Slack from the app — send', () => {
     const before = e.dispatched.length;
     expect((await signed(e, 'POST', `/mobile/chat/slack/${e.channelId}`, { machine: 'm1', text: 'third', requestId })).body.mirror).toBe('failed');
     expect(e.dispatched.length).toBe(before);
+  });
+
+  it('uses earlier app messages from the same Slack thread for an interrupt', async () => {
+    const sentinel = new MessageSentinel({
+      judgeEmergencyStop: async (_text, _topic, _id, history) => history?.().at(-1)?.text === 'Moving the easel now.',
+    });
+    const e = await setup({ sentinel });
+    for (const text of ['Moving the easel now.', 'Break that off right away.']) {
+      await signed(e, 'POST', `/mobile/chat/slack/${e.channelId}`, { machine: 'm1', text, requestId: rid() });
+    }
+    expect([e.kills(), e.escapes, e.dispatched.length]).toEqual([0, ['sess-slack'], 2]);
   });
 
   it('a stop that a model only suspects interrupts the session, which lives and gets the message', async () => {

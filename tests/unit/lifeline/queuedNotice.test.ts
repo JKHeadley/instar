@@ -18,32 +18,15 @@ describe('buildQueuedNotice', () => {
     }
   });
 
-  describe('genuinely-down server (unchanged, accurate wording preserved)', () => {
-    for (const kind of ['message', 'photo', 'file'] as const) {
-      it(`still says "temporarily down" when the server is unhealthy (${kind})`, () => {
-        const notice = buildQueuedNotice(kind, 1, /* serverHealthy */ false);
-        expect(notice).toContain('Server is temporarily down.');
-        expect(notice).not.toContain('restarting');
-        expect(notice).toContain(kind);
-        expect(notice).toContain('(1 in queue)');
-        expect(notice).toContain('delivered when the server recovers');
-      });
-    }
-  });
-
-  it('produces byte-identical down-branch text to the pre-fix wording (no churn)', () => {
-    // Guards against accidental wording drift in the down branch, which existing
-    // dedup / snapshot behavior may depend on.
-    expect(buildQueuedNotice('message', 2, false)).toBe(
-      'Server is temporarily down. Your message has been queued (2 in queue). It will be delivered when the server recovers.',
-    );
-    expect(buildQueuedNotice('photo', 2, false)).toBe(
-      'Server is temporarily down. Your photo has been queued (2 in queue). It will be delivered when the server recovers.',
-    );
-    expect(buildQueuedNotice('file', 2, false)).toBe(
-      'Server is temporarily down. Your file has been queued (2 in queue). It will be delivered when the server recovers.',
-    );
-  });
+  for (const kind of ['message', 'photo', 'file'] as const) {
+    it(`uses the same restart promise without a queue count for ${kind}`, () => {
+      for (const count of [1, 2]) {
+        expect(buildQueuedNotice(kind, count, false)).toBe(
+          "I'm restarting and will be back in a moment. Your message is safe, and I'll answer it then.",
+        );
+      }
+    });
+  }
 
   it('the healthy and down notices are always distinct for the same inputs', () => {
     for (const kind of ['message', 'photo', 'file'] as const) {

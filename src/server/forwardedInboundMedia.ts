@@ -44,6 +44,8 @@ export interface NormalizedForward {
   text: string;
   /** The person's own text, escaped (for the history form). */
   personText: string;
+  /** Person text without even a download failure notice. */
+  caption: string;
   /** In-process: may carry a confined `localPath`. Use `toWireMedia` before it leaves the process. */
   media: InboundMediaLocal[];
   /** True when the sender was told nothing about files (no field, no tag): an older sender's plain text. */
@@ -99,6 +101,7 @@ export function normalizeForwardedInbound(input: {
   const body = composeInboundPayload(personText, toWireMedia(media));
   return {
     text: [...prefix, ...(body ? [body] : [])].join('\n'),
+    caption: personText,
     personText: [...prefix, ...(personText ? [personText] : [])].join('\n'),
     media,
     legacy: !Array.isArray(input.bodyMedia),
