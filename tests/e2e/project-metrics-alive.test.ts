@@ -153,4 +153,13 @@ describe('project metrics are alive', () => {
     const hung = readerRunner({ cwd: dir, port: 1, authToken: 'e2e-token', limitMs: 300 });
     expect(await hung(path.join(dir, reader('hang.mjs', 'setInterval(() => {}, 1000);')), [])).toEqual({ stdout: '', error: 'The reader took too long.' });
   });
+
+  it('asks a running project that has no numbers, and not the one that has them', async () => {
+    const told: string[] = [];
+    service?.stop();
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', projects: () => [{ key: CK, title: 'Garden' }, { key: 'telegram:6789', title: 'Pond' }],
+      milestones: () => [], tell: async (key) => { told.push(key); return true; } });
+    await service.tick();
+    expect(told).toEqual(['telegram:6789']);
+  });
 });

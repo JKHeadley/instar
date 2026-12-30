@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-project-numbers-start-and-are-asked-for",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-30T01:08:16.964Z",
+  "artifactPath": "upgrades/side-effects/group-project-numbers-start-and-are-asked-for.md",
+  "artifactSha256": "135ce153bec6918e42f7481ac767941d1a80e3d5c02102e91005bbc37677c018",
+  "coveredFiles": [
+    "dashboard/console/project-metrics-model.js",
+    "dashboard/console/project-metrics.js",
+    "src/commands/server.ts",
+    "src/core/ProjectMetrics.ts",
+    "src/data/awareness/project-metrics.md",
+    "src/server/ProjectMetricsService.ts",
+    "tests/e2e/project-metrics-alive.test.ts",
+    "tests/unit/ProjectMetrics.test.ts",
+    "tests/unit/ProjectMetricsService.test.ts",
+    "tests/unit/project-metrics-model.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two limits in the function that judges a number, and one question to a session of the same agent; nothing gains authority.",
+  "eli16Path": "upgrades/side-effects/project-numbers-start-and-are-asked-for.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-project-numbers-start-and-are-asked-for.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4c1e7c9a75112b3b3525d60d256beea2c5a1dbdf592bf69e18965f2158b912f2",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-30T01:08:17.604Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

@@ -43,6 +43,12 @@ export interface ProjectMetric {
   note?: string;
   /** The goal counts only when held for this many days or weeks in a row (src/core/ProjectMetricRuns.ts). */
   inARow?: RunRule;
+  /**
+   * Where the number started, from a record older than its first reading here: the first seven full days of that record
+   * (fourteen for a number that covers two weeks),
+   * whether they make today look better or worse. Without it the first reading is the start.
+   */
+  startFrom?: { value: number; from: string; to: string; source: string };
   /** Stands beside the leading number at the top of the page. */
   first?: boolean;
   /** Momentum milestone id -> the value that reaches it. */
@@ -67,6 +73,8 @@ export interface MetricVerdict {
     | 'at-target' | 'on-course';
   value: number | null;
   start: number | null;
+  /** The day of the first reading (ms) when that is the start; null when `startFrom` names its own days. */
+  startedAt: number | null;
   /** When the newest usable reading was taken; what "not measured since" names. */
   measuredAt: number | null;
   /** Share of the way from start to target, 0 to 1. Null for a level to hold or without a reading. */
@@ -79,6 +87,10 @@ const DAY = 86_400_000;
 /** Below this many days with readings a trend is a guess. */
 export const TREND_MIN_DAYS = 3;
 const TREND_DAYS = 14;
+/** Turning back is said only after a full week of readings: three days can be a weekend.
+ * These are days WITH a reading, so a number read every other day waits two weeks, and one read weekly never gets this word.
+ * Its absence is not "all well": such a number still turns red against its start. */
+const BACK_MIN_DAYS = 7;
 /** A clock may run ahead by this much; a source further in the future is unreadable. */
 const FUTURE_SLACK = 5 * 60_000;
 /** Changes smaller than this share of the whole way are noise, not a direction. */
@@ -117,8 +129,9 @@ export function judgeMetric(m: ProjectMetric, readings: ReadonlyArray<MetricRead
   const good = readings.filter((r) => usable(m, r) && r.at <= now + FUTURE_SLACK);
   const newest = readings[readings.length - 1];
   const last = good[good.length - 1] ?? null;
-  const start = good[0]?.value ?? null;
-  const base = { value: last?.value ?? null, start, measuredAt: last?.at ?? null, progress: null, estimate: null };
+  const start = good.length ? m.startFrom?.value ?? good[0].value : null;
+  const startedAt = m.startFrom ? null : good[0]?.at ?? null;
+  const base = { value: last?.value ?? null, start, startedAt, measuredAt: last?.at ?? null, progress: null, estimate: null };
   const grey = (why: MetricVerdict['why']): MetricVerdict => ({ ...base, colour: 'grey', why });
   if (!newest) return grey('never-measured');
   if (typeof newest.value !== 'number' || !Number.isFinite(newest.value) || !Number.isFinite(newest.at) || newest.at > now + FUTURE_SLACK) return grey('unreadable');
@@ -138,10 +151,13 @@ export function judgeMetric(m: ProjectMetric, readings: ReadonlyArray<MetricRead
   const estimate = reached ? null : p !== null && p > 0 ? now + (left / p) * DAY : null;
   const say = (colour: MetricColour, why: MetricVerdict['why']): MetricVerdict => ({ ...base, colour, why, progress, estimate });
   if (reached) return say('green', 'at-target');
+  // One day against one other day says nothing. Counted over all days, not the trend's two weeks: a weekly number has no trend.
+  const daysRead = dailyValues(m, good).length;
+  if (daysRead < TREND_MIN_DAYS) return say('amber', 'too-early');
   if (done < -NOISE * way) return say('red', 'worse-than-start');
   if (p === null) return say('amber', 'too-early');
   if (done <= 0) return say('red', 'no-better-than-start');
-  if (p * 7 < -NOISE * way) return say('red', 'moving-away');
+  if (p * 7 < -NOISE * way) return daysRead >= BACK_MIN_DAYS ? say('red', 'moving-away') : say('amber', 'too-early');
   if (due === null) return say('amber', 'no-date');
   if (estimate === null || estimate > due) return say('amber', 'too-slow');
   return say('green', 'on-course');
@@ -174,6 +190,9 @@ export function judgeProject(inputs: ReadonlyArray<MetricInput>, now: number): {
   return { colour: metrics[decidedBy].colour, decidedBy, metrics };
 }
 
+const dayOf = (s: unknown): number => { const t = typeof s === 'string' ? Date.parse(s) : NaN; return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s ? t : NaN; };
+const startOk = (s: ProjectMetric['startFrom'] | null): boolean => !!s && typeof s === 'object' && Number.isFinite(s.value) && [7, 14].includes((dayOf(s.to) - dayOf(s.from)) / DAY + 1) && typeof s.source === 'string' && !!s.source.trim();
+
 /** What is wrong with a project's set of numbers, in plain words. Empty: accepted. */
 export function checkDefinitions(defs: ReadonlyArray<ProjectMetric>): string[] {
   const out: string[] = [];
@@ -188,6 +207,7 @@ export function checkDefinitions(defs: ReadonlyArray<ProjectMetric>): string[] {
     if (d.caseName !== undefined && !(Array.isArray(d.caseName) && d.caseName.length === 2 && d.caseName.every((x) => typeof x === 'string' && x.trim()))) out.push(`${d.id}: caseName is one case and several, like ["walk", "walks"].`);
     if (d.note !== undefined && (typeof d.note !== 'string' || !d.note.trim() || d.note.length > 200)) out.push(`${d.id}: the note is one sentence, at most 200 characters.`);
     if (d.countedBy !== undefined && (typeof d.countedBy !== 'string' || !d.countedBy.trim())) out.push(`${d.id}: countedBy names who counted.`);
+    if (d.startFrom !== undefined && !startOk(d.startFrom)) out.push(`${d.id}: startFrom has a value, seven full days like 2026-01-01 to 2026-01-07 (fourteen for a number that covers two weeks), and its source.`);
     out.push(...checkRun(defs, d));
     if (!Number.isFinite(d.target)) out.push(`${d.id}: the target is not a number.`);
     if (!(d.freshForMinutes >= 15) || !Number.isFinite(d.freshForMinutes)) out.push(`${d.id}: a reading must count for at least 15 minutes.`);
@@ -202,7 +222,8 @@ export function checkDefinitions(defs: ReadonlyArray<ProjectMetric>): string[] {
 function provesColours(defs: ReadonlyArray<ProjectMetric>): string[] {
   const out: string[] = [];
   const now = 2_000_000_000_000;
-  for (const m of defs) {
+  for (const d of defs) {
+    const { startFrom: _own, ...m } = d; // the rules are proved from a start made here
     if (m.goalFrom !== undefined) continue; // without a goal it is always grey
     const step = Math.max(1, Math.abs(m.target));
     const bad = m.better === 'up' ? m.target - step : m.target + step;
@@ -211,7 +232,7 @@ function provesColours(defs: ReadonlyArray<ProjectMetric>): string[] {
     const is = (rs: MetricReading[]) => judgeMetric(m, rs, now, null).colour;
     const old = now - m.freshForMinutes * 60_000 - 1;
     if (is([]) !== 'grey' || is([r(m.target, old)]) !== 'grey' || is([r(Number.NaN)]) !== 'grey' || is([r(null)]) !== 'grey') out.push(`${m.id}: a missing, old or broken value is not shown grey.`);
-    if (is([r(bad, now - 1), r(worse)]) !== 'red') out.push(`${m.id}: a bad value is not shown red.`);
+    if (judgeMetric(m, [r(bad, now - 2 * DAY), r(worse, now - DAY), r(worse)], now, null).colour !== 'red') out.push(`${m.id}: a bad value is not shown red.`);
     if (is([r(bad, now - 1), r(m.target)]) !== 'green') out.push(`${m.id}: a good value is not shown green.`);
   }
   return out;

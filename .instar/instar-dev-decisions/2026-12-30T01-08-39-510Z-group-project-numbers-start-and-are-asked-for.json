@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-30T01:08:39.510Z",
+  "slug": "group-project-numbers-start-and-are-asked-for",
+  "headCommit": "b1abcebdf5afddbc8c447b1cd33d898b88829f76",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 96,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/project-metrics-model.js",
+      "dashboard/console/project-metrics.js",
+      "src/commands/server.ts",
+      "src/core/ProjectMetrics.ts",
+      "src/data/awareness/project-metrics.md",
+      "src/server/ProjectMetricsService.ts"
+    ],
+    "addedLines": 80,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4c1e7c9a75112b3b3525d60d256beea2c5a1dbdf592bf69e18965f2158b912f2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two limits in the function that judges a number, and one question to a session of the same agent; nothing gains authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T01-08-16-964Z-group-project-numbers-start-and-are-asked-for-a10267a5.json",
+      "hash": "f28f40c5210d064b1a38ece07cc808ea43cf9ae5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-project-numbers-start-and-are-asked-for.md",
+      "hash": "7f1b5613a06a3511cfc8a1b9d3704f977b1139e1",
+      "stagedHash": "7f1b5613a06a3511cfc8a1b9d3704f977b1139e1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 70
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 530
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 809
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/project-metrics-model.js",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "fad38af2ce2e89844e814a547c42275b8d06912f",
+        "stagedBlob": "f88d892d1fa35f3e8e4be94cc43e8dff152560c1"
+      },
+      {
+        "path": "dashboard/console/project-metrics.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "1260af4792b2c574f9432978e1ec8fcc800be212",
+        "stagedBlob": "0c9fc22752c089c43f13df8e3876ef81fffafc00"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 11,
+        "deleted": 8,
+        "baseBlob": "251ff534d82e43a0b6cd187a12992c99d4a1a11f",
+        "stagedBlob": "16ba4121e18177ea2e46f53d35c4cbc65acdee75"
+      },
+      {
+        "path": "src/core/ProjectMetrics.ts",
+        "added": 26,
+        "deleted": 5,
+        "baseBlob": "35f2627e26d65aa5642e304b9c8dd6335f12467e",
+        "stagedBlob": "672e2873b19b69b0d539e4f2e575868c23321c2e"
+      },
+      {
+        "path": "src/data/awareness/project-metrics.md",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2d27dfcda4e97a15740a9072b4285ac670309028",
+        "stagedBlob": "da6f0fd8cc3ce30b2f1eb6746859055962f95269"
+      },
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": "26915f75c1e6cabd7d627758a0a6e31dbce122f2",
+        "stagedBlob": "bb4387de5d33007d8e39aa81415348c89fe0ed12"
+      }
+    ]
+  }
+}
