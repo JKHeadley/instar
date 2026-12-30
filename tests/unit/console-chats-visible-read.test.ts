@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 const ID = '11111111-1111-4111-8111-111111111111';
-const ROW = 100, SCREEN = 300, LINE = 49;
+const ROW = 100, SCREEN = 300, LINE = 49, PICTURE = 240;
 let dom, page, focused, messages, marks, answer, showLine;
 const text = (n) => ({ eventId: `e${n}`, messageId: `m${n}`, kind: 'message', role: 'agent', text: `Message ${n}`, at: new Date(Date.UTC(2026, 11, 25, 10, n)).toISOString() });
 const good = { ok: true, status: 200, data: { results: [{ ok: true }] } };
@@ -26,16 +26,16 @@ async function open(count, startsFocused = true, link = '', visit = {}) {
   const screen = () => (document.querySelector('.chat-live-session')?.hidden === false ? SCREEN - LINE : SCREEN);
   // The button for earlier messages stands above the list and takes its height away while it shows.
   const above = () => (document.querySelector('button.chat-earlier')?.hidden === false ? visit.button ?? 0 : 0);
-  const height = (x) => Math.max(SCREEN, x.querySelectorAll('[data-id]').length * ROW);
+  const height = (x) => Math.max(SCREEN, x.querySelectorAll('[data-id]').length * ROW + x.querySelectorAll('.chat-img').length * PICTURE);
   Object.defineProperties(dom.window.HTMLElement.prototype, {
     getBoundingClientRect: { configurable: true, value() {
       const node = this.classList.contains('chat-unread-divider') ? this.nextElementSibling : this;
       const index = [...document.querySelectorAll('.chat-messages [data-id]')].indexOf(node);
       return { top: is(this) ? above() : index < 0 ? 0 : above() + index * ROW - top };
     } },
-    clientHeight: { configurable: true, get() { return is(this) ? screen() : 0; } },
+    clientHeight: { configurable: true, get() { return is(this) ? screen() - above() : 0; } },
     scrollHeight: { configurable: true, get() { return is(this) ? height(this) : 0; } },
-    scrollTop: { configurable: true, get() { return is(this) ? top : 0; }, set(value) { if (is(this)) top = Math.max(0, Math.min(value, height(this) - screen())); } },
+    scrollTop: { configurable: true, get() { return is(this) ? top : 0; }, set(value) { if (is(this)) top = Math.max(0, Math.min(value, height(this) - screen() + above())); } },
   });
   vi.stubGlobal('navigator', { locks: { request: async () => undefined } });
   vi.stubGlobal('BroadcastChannel', class { postMessage() {} close() {} });
@@ -43,10 +43,12 @@ async function open(count, startsFocused = true, link = '', visit = {}) {
   const sessions = new Promise((resolve) => { showLine = () => resolve({ ok: true, status: 200, json: async () => ({ sessions: [] }) }); });
   vi.stubGlobal('fetch', vi.fn(async (url) => (url === '/sessions?scope=pool' ? sessions : { ok: false, status: 404, json: async () => ({}) })));
   const device = { record: { machineId: 'm1', deviceId: 'fixture-device', status: 'active' }, clock: { skewMinutes: () => 0, now: () => Date.now() },
-    status: async () => ({ ok: true, data: { machineId: 'm1' } }), load: async () => device.record,
+    status: async () => ({ ok: true, data: { machineId: 'm1' } }), load: async () => device.record, signedFetch: async () => visit.picture,
     call: async (method, path, opts) => {
       if (path === '/mobile/conversations/read') { marks.push(opts.json.marks[0].id); return answer(); }
       if (path.startsWith('/mobile/conversations?')) return { ok: true, status: 200, data: { conversations: [{ id: ID, platform: 'app', title: 'Plans', ...(marks.length ? { unreadCount: 0 } : visit.row) }], nextCursor: null } };
+      if (visit.everyComputer && path.includes(`/${ID}/messages`) && path.includes('scope=pool')) return visit.everyComputer;
+      if (visit.ownStatus && path.includes(`/${ID}/messages`)) return { ok: false, status: visit.ownStatus, data: {} };
       if (path.includes('before=') && visit.pages) {
         const part = visit.pages.shift();
         return { ok: true, status: 200, data: { ...part, nextBefore: visit.pages.length ? 'page' + visit.pages.length : null } };
@@ -64,7 +66,7 @@ async function open(count, startsFocused = true, link = '', visit = {}) {
   vi.spyOn(module, 'createBrowserDevice').mockReturnValue(device);
   const { renderChats } = await import('../../dashboard/console/chats.js');
   page = renderChats(document.querySelector('main'), { get: async () => ({ ok: false, status: 404 }) });
-  await soon(() => expect(document.querySelector(`[data-id="${messages.at(-1).eventId}"]`)).toBeTruthy());
+  await soon(() => expect(count ? document.querySelector(`[data-id="${messages.at(-1).eventId}"]`) : document.querySelector('.chat-history-state')).toBeTruthy());
   const log = document.querySelector('.chat-messages');
   return { log, button: document.querySelector('.chat-new-messages'),
     scrollTo(value) { log.scrollTop = value; log.dispatchEvent(new dom.window.Event('scroll')); },
@@ -354,5 +356,120 @@ describe('The unread divider belongs to one visit', () => {
     await page.joinLate(page.view, { messages: [1, 2, 3, 4, 5].map(row) });
     await soon(() => expect(marks).toEqual(['e5']));
     expect(first()).toBe('e2');
+  });
+});
+
+describe('A chat opened for the first time shows its own computer\'s messages while the others are still asked', () => {
+  const later = () => { let give; const everyComputer = new Promise((resolve) => { give = (rows, ok = true, nextBefore = null) => resolve(ok ? { ok, status: 200, data: { messages: rows, nextBefore } } : { ok, status: 503, data: {} }); }); return { everyComputer, give }; };
+  const ids = () => [...document.querySelectorAll('.chat-messages [data-id]')].map((x) => x.dataset.id);
+
+  it('joins the other computers\' messages in their order, and counts nothing as read before that', async () => {
+    const { everyComputer, give } = later();
+    const own = [text(1), { ...text(3), eventId: 'e2', messageId: 'm2' }, { ...text(5), eventId: 'e3', messageId: 'm3' }];
+    const chat = await open(3, true, '', { rows: own, everyComputer });
+    expect(ids()).toEqual(['e1', 'e2', 'e3']);
+    chat.focus();
+    expect(marks).toEqual([]);
+    const reading = document.querySelector('.chat-history-state');
+    expect(reading.hidden).toBe(false);
+    expect(reading.textContent).toContain('Loading messages');
+    give([...own.slice(0, 2), { ...text(4), eventId: 'other', messageId: 'other' }, own[2]]);
+    await soon(() => expect(ids()).toEqual(['e1', 'e2', 'other', 'e3']));
+    await soon(() => expect(marks).toEqual(['e3']));
+    expect(reading.hidden).toBe(true);
+  });
+
+  it('puts a newer message of another computer at the end and stays there', async () => {
+    const { everyComputer, give } = later();
+    const chat = await open(12, true, '', { everyComputer });
+    give([...messages, { ...text(13), eventId: 'newer', messageId: 'newer' }]);
+    await soon(() => expect(marks).toEqual(['newer']));
+    expect(ids().at(-1)).toBe('newer');
+    expect(chat.log.scrollTop).toBe(1000);
+  });
+
+  it('keeps a reader at the end when the button for earlier messages takes height from the list', async () => {
+    const { everyComputer, give } = later();
+    const chat = await open(12, true, '', { everyComputer, button: 40 });
+    give([...messages, { ...text(13), eventId: 'newer', messageId: 'newer' }], true, 'prev');
+    await soon(() => expect(marks).toEqual(['newer']));
+    expect(document.querySelector('button.chat-earlier').hidden).toBe(false);
+    expect(chat.log.scrollTop).toBe(1040);
+    expect(chat.button.hidden).toBe(true);
+  });
+
+  it('waits for the whole answer when its own computer refuses or fails', async () => {
+    const { everyComputer, give } = later();
+    await open(0, true, '', { everyComputer, ownStatus: 403 });
+    await soon(() => expect(document.querySelector('.chat-history-state').textContent).toContain('Loading messages'));
+    expect(ids()).toEqual([]);
+    give([text(1)]);
+    await soon(() => expect(ids()).toEqual(['e1']));
+  });
+
+  it('keeps loading when its own computer has none, and keeps the messages when the others fail', async () => {
+    const empty = later();
+    await open(0, true, '', { everyComputer: empty.everyComputer });
+    await soon(() => expect(document.querySelector('.chat-history-state').textContent).toContain('Loading messages'));
+    empty.give([text(1)]);
+    await soon(() => expect(ids()).toEqual(['e1']));
+    page.dispose(); dom.window.close();
+    const failing = later();
+    await open(2, true, '', { everyComputer: failing.everyComputer });
+    failing.give([], false);
+    await soon(() => expect(document.querySelector('.chat-history-state').textContent).toContain('Messages already loaded are still shown'));
+    expect(ids()).toEqual(['e1', 'e2']);
+  });
+
+  it('counts a message that joins below a reader who scrolled up, and reports it only at the end', async () => {
+    const { everyComputer, give } = later();
+    const chat = await open(12, true, '', { everyComputer });
+    chat.scrollTo(100);
+    give([...messages, { ...text(13), eventId: 'below', messageId: 'below' }]);
+    await soon(() => expect(chat.button.hidden).toBe(false));
+    expect(chat.button.textContent).toBe('New messages (1)');
+    expect(chat.log.scrollTop).toBe(100);
+    expect(marks).toEqual([]);
+    chat.scrollTo(1000);
+    await soon(() => expect(marks).toEqual(['below']));
+  });
+
+  it('opens at the first unread message once every computer has answered', async () => {
+    const { everyComputer, give } = later();
+    const own = [1, 2, 4, 5, 6, 7, 8].map((n) => text(n));
+    const chat = await open(7, true, '', { rows: own, everyComputer, button: 40, row: { unreadCount: 6, readUpTo: { atMs: Date.parse(text(2).at), id: 'e2' } } });
+    expect(document.querySelector('.chat-unread-divider')).toBeNull();
+    give([1, 2, 3, 4, 5, 6, 7, 8].map((n) => text(n)), true, 'prev');
+    await soon(() => expect(document.querySelector('.chat-unread-divider')?.nextElementSibling?.dataset.id).toBe('e3'));
+    await soon(() => expect(chat.log.scrollTop).toBe(200));
+    expect(chat.button.textContent).toBe('New messages (6)');
+    expect(marks).toEqual([]);
+  });
+});
+
+describe('A picture that loads later', () => {
+  const opened = async () => {
+    let load; const picture = new Promise((resolve) => { load = () => resolve({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(1) }); });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:http://localhost/harbour');
+    const rows = Array.from({ length: 12 }, (_, i) => text(i + 1));
+    rows[11] = { ...rows[11], attachments: [{ sha256: 'b'.repeat(64), filename: 'harbour.png', size: 9000, mediaType: 'image/png', kind: 'photo' }] };
+    const chat = await open(12, true, '', { rows, picture });
+    expect(chat.log.scrollTop).toBe(900);
+    return { chat, load };
+  };
+
+  it('keeps the newest message in view for a reader at the end', async () => {
+    const { chat, load } = await opened();
+    load();
+    await soon(() => expect(document.querySelector('.chat-img')).toBeTruthy());
+    await soon(() => expect(chat.log.scrollTop).toBe(900 + PICTURE));
+  });
+
+  it('leaves a reader who scrolled up where they are', async () => {
+    const { chat, load } = await opened();
+    chat.scrollTo(100);
+    load();
+    await soon(() => expect(document.querySelector('.chat-img')).toBeTruthy());
+    expect(chat.log.scrollTop).toBe(100);
   });
 });
