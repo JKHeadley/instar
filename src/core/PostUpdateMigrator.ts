@@ -28828,6 +28828,8 @@ main().catch(function () {
     'b65db0692ab2cb7e87943f02f6f2d97ee2330ef92bc46960532df7661a4a4d1c',
     // Shipped before a session could ask what became of a reply by its delivery id (--outcome).
     '6f3643a887307f815c55659403941569f62b18b61a231c964cb7be5b2ccf0c35',
+    // Shipped before its help said that one named answer gets a clear no beside it.
+    '30e087b6cbe1d9802cb1695aa9c2c88c70f5ed99a34af41df9e29150d031dc56',
   ]);
 
   /**

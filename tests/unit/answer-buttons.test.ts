@@ -3,7 +3,7 @@
  * button in a trial on real messages), and an owner's message that closes a question it does not answer.
  */
 import { describe, it, expect } from 'vitest';
-import { delayedTapNotice, answerMarkup, answeredQuestions, answersFromSection, answersOnButtons, answersTaken, hasAskSection, namedAnswers, tappedAnswer, tapWithWords, typedSince, type AnswerHistoryRow } from '../../src/messaging/answerButtons.js';
+import { delayedTapNotice, answerMarkup, answeredQuestions, answersFromSection, answersOnButtons, answersTaken, hasAskSection, namedAnswers, tappedAnswer, tapWithWords, typedSince, withClearNo, type AnswerHistoryRow } from '../../src/messaging/answerButtons.js';
 import { isExactProfileApproval } from '../../src/core/ProfileProposalRequests.js';
 import { isBareContinuation } from '../../src/monitoring/CommitmentSentinel.js';
 
@@ -71,7 +71,13 @@ it('answers a sender names: 1 to 4, different, short, no command and no stop wor
   }
 });
 
+it.each([
+  [['Paid'], ['Paid', 'Not now']], [['Yes, do it'], ['Yes, do it', 'no']], [['Not now'], ['Not now']], [['No'], ['No']],
+  [['Done', 'Not now'], ['Done', 'Not now']], [['yes', 'later'], ['yes', 'later']], [['a', 'b', 'c', 'd'], ['a', 'b', 'c', 'd']],
+])('a clear no beside one answer named alone: %j', (named, sent) => { expect(withClearNo(named)).toEqual(sent); });
+
 it('answers that travel to another machine are read back from what was sent, never guessed', () => {
+  expect(answersOnButtons(answerMarkup(['Done']))).toEqual(['Done']);
   expect(answersOnButtons(answerMarkup(['yes', 'no']))).toEqual(['yes', 'no']);
   expect(answersOnButtons({ inline_keyboard: [[{ text: 'Approve', callback_data: 'wb:1' }]] })).toBeUndefined();
   expect(answersOnButtons(undefined)).toBeUndefined();

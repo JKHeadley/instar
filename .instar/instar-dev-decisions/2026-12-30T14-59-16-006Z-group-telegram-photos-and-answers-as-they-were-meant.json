@@ -1,0 +1,177 @@
+{
+  "ts": "2026-12-30T14:59:16.006Z",
+  "slug": "group-telegram-photos-and-answers-as-they-were-meant",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 98,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ConversationUnreadService.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/leaderTail.ts",
+      "src/core/photoAlbums.ts",
+      "src/lifeline/MessageQueue.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/answerButtons.ts",
+      "src/messaging/shared/MessageLogger.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts",
+      "src/templates/scripts/telegram-reply.sh"
+    ],
+    "addedLines": 72,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "abe02bd723d3b5d7a4d94239027b1f28ece9e829c4ae9275f351a710aaeb3c88",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added by any of the three."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small changes of Telegram conversations. The first keeps one more field on the row of a photo or file and joins rows by it, only for showing. The second takes a leading word away where the picture can be opened. The third puts a no beside a single named answer. No setting, no permission and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T14-58-52-248Z-group-telegram-photos-and-answers-as-they-were-meant-ff8fe8b4.json",
+      "hash": "fe26b080abcd1b89499b33b6ddbf7e6d345d1aa1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-telegram-photos-and-answers-as-they-were-meant.md",
+      "hash": "26386721614585f41771c86b2dc253781824b95f",
+      "stagedHash": "26386721614585f41771c86b2dc253781824b95f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 151
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ConversationUnreadService.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c6fb04c9fdcb8bf6be99196776d3b7b8ea96f85d",
+        "stagedBlob": "2d3a7a1e769b05f0d33be2b47e9572679400fb24"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7256d299dc294dcef1fd9c16131c1e3d1a639101",
+        "stagedBlob": "10b28b00e3a5b0a6f856346a2c7d60981f06bc6d"
+      },
+      {
+        "path": "src/core/leaderTail.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "e624d50639faad9446d37956282acda46f42bce5",
+        "stagedBlob": "dba02ad6292044005c9499c5499d54d34c4e514f"
+      },
+      {
+        "path": "src/core/photoAlbums.ts",
+        "added": 23,
+        "deleted": 10,
+        "baseBlob": "a226e2fb71eda1671ee84976f446d1eead4ba9ff",
+        "stagedBlob": "9ca2415066a175d0d111b60594c408cd7b8cdc38"
+      },
+      {
+        "path": "src/lifeline/MessageQueue.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "622c95a62bafd471a19e0480b9430af1b23c62cb",
+        "stagedBlob": "613b6cfc547dd0830fa1dfecc6b751447fb9e62c"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "12091ff7271f65167e3a9ac998dfe95655946864",
+        "stagedBlob": "abad9490b750e0edfc20bcd68176cc37e86296bc"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "9fbd0f4513bbcded4bc82af3cd20f4d66582727e",
+        "stagedBlob": "cf5d7b6266af73353f1cd983804f404be05089ec"
+      },
+      {
+        "path": "src/messaging/answerButtons.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "c74bf99f91afdd7b5dda82958a407ba7d590d41a",
+        "stagedBlob": "eaba80f872f29ce9084ed9228c3b40bff8c3d755"
+      },
+      {
+        "path": "src/messaging/shared/MessageLogger.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "4401354a146b3af778d7118b39f2db1c0ece5db6",
+        "stagedBlob": "1b36199936b9bbc6e43aa65c66808384b424e256"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 9,
+        "deleted": 5,
+        "baseBlob": "47f2801225e6589d7a85792fe13a4a58305f728a",
+        "stagedBlob": "ffa2806b8b4a6a743a2687bd2e3eb88a399c1d6c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "b44b854cad789f0358a927501d2f92de6e71eb77",
+        "stagedBlob": "fea66bd0832b40a32c5a7d8c493635e8fdb3fa5b"
+      },
+      {
+        "path": "src/templates/scripts/telegram-reply.sh",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "a88d4b629b7155041a9d02a0d14ec4b81db6d30a",
+        "stagedBlob": "aac6efc2df4f2561a1b43d208ee0b1c68cfff48d"
+      }
+    ]
+  }
+}
