@@ -1,0 +1,1 @@
+{"rows": [{"label": "stallproof1LG", "head": "27e723f42bee4c23067b6fd7c1a018ce10e07eab", "base": "bb5a5a2f3cc88ac936226f5eaa37b01a75773a39", "files": ["tests/unit/grok-budget-concurrency.test.ts", "tests/unit/grok-budget-reservation.test.ts", "tests/unit/grok-build-adapter-policy.test.ts"]}]}
