@@ -8,7 +8,7 @@
  * - errorHandler with non-Error thrown values
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, onTestFinished } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { corsMiddleware, rateLimiter, requestTimeout, errorHandler } from '../../src/server/middleware.js';
@@ -119,9 +119,10 @@ describe('rateLimiter behavioral', () => {
   });
 
   it('resets after window expires', async () => {
-    // Keep the window comfortably above the suite-wide 50ms Supertest start
-    // interval so transport backpressure cannot change the middleware state
-    // this test is exercising.
+    // The clock stands still between the requests: neither a slow start of a
+    // request nor a stop of the computer can end the window early.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
     const windowMs = 250;
     const app = express();
     app.use(rateLimiter(windowMs, 1));
@@ -134,8 +135,8 @@ describe('rateLimiter behavioral', () => {
     const res2 = await request(app).get('/test');
     expect(res2.status).toBe(429);
 
-    // Wait for window to expire
-    await new Promise(resolve => setTimeout(resolve, windowMs + 100));
+    // The window expires
+    vi.setSystemTime(Date.now() + windowMs + 100);
 
     // Third request after window should succeed
     const res3 = await request(app).get('/test');

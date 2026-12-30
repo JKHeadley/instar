@@ -22,6 +22,7 @@ import type { Server } from 'node:http';
 import { agentRegistryDir } from '../../src/core/AgentRegistryPaths.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { freePort } from '../helpers/freePort.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import {
@@ -167,9 +168,8 @@ async function startTarget(name: string, fp: string): Promise<Target> {
     if ('post' in m && m.post === 'reset') { req.socket.destroy(); return; }
     res.json({ ok: true, accepted: true, delivered: false, threadline: { accepted: true, delivered: false, async: true } });
   });
-  await new Promise<void>((resolve) => {
-    t.server = app.listen(0, '127.0.0.1', () => { t.port = (t.server.address() as { port: number }).port; resolve(); });
-  });
+  t.port = await freePort(); // restartOnSamePort takes it again
+  await new Promise<void>((resolve) => { t.server = app.listen(t.port, '127.0.0.1', () => resolve()); });
   fs.mkdirSync(tokenDir, { recursive: true });
   t.tokenPath = path.join(tokenDir, `${name}.token`);
   fs.writeFileSync(t.tokenPath, randomBytes(32).toString('hex'));

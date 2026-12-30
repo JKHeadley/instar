@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -318,6 +318,9 @@ describe('CompletionClaimVerifier', () => {
   });
 
   it('counts known general verdicts and refuted/unverifiable criticality cross-tabs', async () => {
+    // The snapshot below counts as fresh for a short time only: hold the clock.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claim-general-stats-'));
     try {
       const claim = (overrides: Partial<ExtractedClaim>): ExtractedClaim => ({

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { withinLimit } from '../helpers/elapsedBound.js';
 import crypto from 'node:crypto';
 import { DirectDesktopAccess } from '../../src/core/DirectDesktopAccess.js';
 import type { DesktopHost } from '../../src/core/DesktopHost.js';
@@ -81,7 +82,7 @@ describe('DirectDesktopAccess admission wakes a display that is only asleep', ()
     const f = fixture({ flagClearsAfterWake: false });
     const started = Date.now();
     await expect(f.begin()).rejects.toThrow('desktop host is not ready');
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(Date.now() - started).toBeLessThan(withinLimit(3_000)); // the number of rereads is counted below
     expect(f.wakes()).toBe(1);
     expect(f.probes()).toBeLessThanOrEqual(1 + 6);
     expect(f.events.map(e => e.reason)).toEqual(['woke-not-ready']);

@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import type { Response as ExpressResponse } from 'express';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { MOBILE_MEDIA_TIMEOUT_MS, buildRequestTimeoutOverrides, resolveRequestTimeout } from '../../src/server/middleware.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import { HOLDER_MEDIA_BUSY_RETRY_MS, HOLDER_MEDIA_DEADLINE_MS, HOLDER_MEDIA_HEADER, buildMediaHolderStream, holderBearerOk } from '../../src/server/mobileMediaHolderProxy.js';
 
 class FakeRes extends EventEmitter {
@@ -119,11 +120,10 @@ describe('buildMediaHolderStream', () => {
       init.signal.addEventListener('abort', () => { clearInterval(timer); ctl?.error(init.signal.reason); }); // a real fetch body errors on abort
       return Promise.resolve(body(s));
     }) as unknown as typeof fetch;
-    const t0 = Date.now();
-    const r = await Promise.race([run(f, () => true, 'a'.repeat(64), { idleMs: 60, recheckMs: 60_000 }), new Promise<null>((ok) => setTimeout(() => ok(null), 2_000))]);
+    // Only the idle limit can end this stream: the empty chunks never stop, and the next other limit is a minute away.
+    const r = await Promise.race([run(f, () => true, 'a'.repeat(64), { idleMs: 60, recheckMs: 60_000 }), new Promise<null>((ok) => setTimeout(() => ok(null), waitDeadlineMs(5_000)))]);
     clearInterval(timer);
     expect(r).not.toBeNull();
-    expect(Date.now() - t0).toBeLessThan(1_500);
     expect(r!.ended).toBe(false);
     expect(r!.statusCode).toBe(504);
   });

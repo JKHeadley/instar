@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { workedMs } from '../helpers/elapsedBound.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -200,9 +201,9 @@ describe('route-start record: a stalled state file can never stall the server (I
     expect(ctl.writes).toBe(1);
     expect(ctl.held).toHaveLength(1);
     ctl.held.shift()!(); // the pre-fill completes; the early line and one more go out
-    const t0 = performance.now();
-    for (let i = 0; i < 10_000; i++) { const id = rec.start('GET', '/sessions'); rec.finish(id, 200, 1); clock += 1; }
-    const elapsed = performance.now() - t0;
+    const elapsed = workedMs(() => {
+      for (let i = 0; i < 10_000; i++) { const id = rec.start('GET', '/sessions'); rec.finish(id, 200, 1); clock += 1; }
+    });
     // The main thread did no file I/O: after the pre-fill only two lines were ever issued.
     expect(ctl.writes).toBe(3);
     expect(ctl.maxOutstanding).toBeLessThanOrEqual(2);

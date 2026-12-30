@@ -20,7 +20,7 @@
  *    WITHOUT spawning — fail CLOSED toward KEEP.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -169,6 +169,8 @@ describe('SessionManager tmux async wrapper — tri-state (§A)', () => {
   });
 
   it('shares one facts read for forty sessions and one screen per pane between observers', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] }); // a stop of the computer must not age the shared answer
+    onTestFinished(() => { vi.useRealTimers(); });
     script.handler = async ({ args }) => args[0] === 'list-panes' ? facts(names) : screens(args);
     expect(manager.watchPanes).toBeTypeOf('function');
     const [a, b] = await Promise.all([manager.watchPanes(names, 8), manager.watchPanes([...names].reverse(), 200)]);
@@ -181,6 +183,8 @@ describe('SessionManager tmux async wrapper — tri-state (§A)', () => {
   });
 
   it('requires a direct read after a rename, a new session, a dead pane or an ambiguous window', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] }); // a stop of the computer must not age the shared answer
+    onTestFinished(() => { vi.useRealTimers(); });
     script.handler = async ({ args }) => args[0] === 'list-panes'
       ? facts(names.slice(0, 3)).replace('||110||', '||111||').replace('||101||1||', '||101||2||')
       : screens(args);
@@ -223,6 +227,8 @@ describe('SessionManager tmux async wrapper — tri-state (§A)', () => {
   });
 
   it('fits twenty full multibyte panes and keeps eighty history rows for the monitor', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] }); // a stop of the computer must not age the shared answer
+    onTestFinished(() => { vi.useRealTimers(); });
     expect(manager.watchPanes).toBeTypeOf('function');
     const group = names.slice(0, 20);
     const frame = ('─'.repeat(200) + '\n').repeat(250);

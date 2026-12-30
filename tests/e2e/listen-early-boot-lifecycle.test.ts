@@ -24,6 +24,7 @@ import { ServerSupervisor } from '../../src/lifeline/ServerSupervisor.js';
 import { BootHealthBeacon } from '../../src/server/BootHealthBeacon.js';
 import { bootReadiness, resetBootReadinessForTests, BOOT_STATE_HEADER } from '../../src/server/BootReadiness.js';
 import { recordRestartRequest } from '../../src/core/restartRequestAttribution.js';
+import { freePort } from '../helpers/freePort.js';
 
 const TOKEN = 'listen-early-e2e-token';
 
@@ -47,12 +48,12 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
     // 2-minute restart rate limit (the last case asks for a restart).
     recordRestartRequest(stateDir, { requestedAt: '2026-11-16T19:42:12Z', plannedRestart: true, reason: 'load operatorGhLogin' }, 'foreground-watcher', new Date(Date.now() - 3 * 60_000));
 
-    // Production order (commands/server.ts startServer). The beacon binds port 0 and the test
-    // reads the port it was given: reserving a port, closing it and binding it later let another
-    // process take it. The beacon-to-server handoff on that same port is what this test proves.
+    // Production order (commands/server.ts startServer). The beacon-to-server handoff on the same
+    // port is what this test proves, so it takes a port the system does not give to anybody else:
+    // one from port 0 can go to another test between the beacon's stop and the server's start.
     bootReadiness().init(stateDir);
     bootReadiness().mark('config');
-    beacon = new BootHealthBeacon(0, '127.0.0.1');
+    beacon = new BootHealthBeacon(await freePort(), '127.0.0.1');
     await beacon.start();
     port = beacon.boundPort!;
     expect(port).toBeGreaterThan(0);

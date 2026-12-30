@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { withinLimit } from '../../helpers/elapsedBound.js';
 import { realSeams, readRegularBounded } from '../../../src/localVerify/orchestratorSeams.js';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -403,7 +404,7 @@ describe('bounded regular-file reader (real filesystem)', () => {
       execFileSync('mkfifo', [fifo]);
       const t0 = Date.now();
       expect(readRegularBounded(fifo, 1024)).toEqual({ skipped: 'not-regular' });
-      expect(Date.now() - t0).toBeLessThan(2000);
+      expect(Date.now() - t0).toBeLessThan(withinLimit(2000)); // a read of the pipe would never end
       expect(readRegularBounded(dir, 1024)).toEqual({ skipped: 'not-regular' });
       const target = path.join(dir, 'real.json');
       fs.writeFileSync(target, '{}');

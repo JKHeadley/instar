@@ -20,6 +20,7 @@ import {
   transcribeAudioFileDetailed, transcriptionFailureReason, TranscriptionFailedError, TranscriptionUnavailableError,
 } from '../../src/core/VoiceTranscription.js';
 import { writeStandInScript } from '../helpers/standInScript.js';
+import { withinLimit } from '../helpers/elapsedBound.js';
 
 const FIXTURES = path.resolve(__dirname, '../fixtures/voice');
 const REAL_SPEECH_STDOUT = path.join(FIXTURES, 'whisper-cli-1.9.5-speech.stdout');
@@ -377,7 +378,7 @@ describe('order of preference (VoiceTranscription)', () => {
     // minus the hold-back. A fixed 5 s total failed on a loaded verifier (main f6a54e75, 2026-11-28:
     // 5167 ms with 14 test processes on the Studio) while the hold-back worked exactly as designed.
     expect(abortedAt, 'the paid service was never abandoned').toBeGreaterThan(0);
-    expect(abortedAt - started, 'paid service abandoned too late to leave local its 20 s').toBeLessThan(21_500 - 20_000 + 2_000);
+    expect(abortedAt - started, 'paid service abandoned too late to leave local its 20 s').toBeLessThan(withinLimit(21_500 - 20_000));
     expect(Date.now() - started, 'local did not get its turn inside the budget minus the hold-back').toBeLessThan(20_000);
   });
 
