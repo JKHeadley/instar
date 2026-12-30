@@ -504,7 +504,8 @@ describe('rule 1b at boot — the window lease on disk', () => {
     expect(boot.lc.currentEpoch()).toBe(99);
     expect(fs.existsSync(boot.continuity.filePath)).toBe(false);
     expect(boot.store.readPendingEpisodeId()).toBeNull();
-    expect(boot.continuity.bootSamplesMs()).toHaveLength(1);
+    expect(boot.continuity.readBudget().map((s) => s.outcome)).toEqual(['superseded']);
+    expect(boot.continuity.bootSamplesMs()).toEqual([]);
     expect(boot.logs.some((l) => l.includes('was superseded by epoch 99'))).toBe(true);
   });
   /** Laptop holds the same number; Mini only repeats this machine's old lease, which hides the Laptop's. */
