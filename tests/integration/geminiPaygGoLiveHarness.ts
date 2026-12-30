@@ -56,12 +56,16 @@ export async function startFakeGoogle(): Promise<{ origin: string; generateCalls
   };
 }
 
-/** The shipped price manifest's gemini-api door, with its two points marked verified (or not). */
-export function seedManifest(projectDir: string, verified: boolean): void {
+/**
+ * The shipped price manifest's gemini-api door, with its two points marked verified (or not). The points date
+ * from the day before the test's clock: a price that is too old, or not valid yet, is refused.
+ */
+export function seedManifest(projectDir: string, verified: boolean, nowMs = Date.now()): void {
+  const effectiveAt = `${new Date(nowMs - 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`;
   const real = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'scripts', 'routing-prices.manifest.json'), 'utf-8')) as { doors: Record<string, unknown>; points: Array<Record<string, unknown>> };
   const points = real.points
     .filter((p) => p.door === 'gemini-api' && (p.modelId === 'gemini-4-neon' || p.modelId === 'gemini-4-hydrogen'))
-    .map((p) => ({ ...p, verified, maxInputTokens: 1_000_000, effectiveAt: '2026-11-15T00:00:00Z' }));
+    .map((p) => ({ ...p, verified, maxInputTokens: 1_000_000, effectiveAt }));
   fs.mkdirSync(path.join(projectDir, 'scripts'), { recursive: true });
   fs.writeFileSync(path.join(projectDir, 'scripts', 'routing-prices.manifest.json'), JSON.stringify({ schemaVersion: 1, version: 1, doors: { 'gemini-api': real.doors['gemini-api'] }, points }));
 }
