@@ -17,6 +17,8 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { markNewAgent, readDeliveredFirstResult } from '../../src/recommended/offerPrerequisites.js';
+import { OnlineBackupWatch } from '../../src/monitoring/OnlineBackupWatch.js';
+import { NO_BACKUP_TEXT } from '../../src/monitoring/NoOnlineBackupReminder.js';
 import { wireReadMarkerStore } from '../../src/core/ConversationReadMarkersWiring.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -216,7 +218,7 @@ describe('pairing and push without Telegram — production wiring', () => {
     expect(shown.body.results[0].ok).toBe(true);
     expect(readDeliveredFirstResult(stateDir)).toMatchObject({ carrier: 'app', conversationKey: key, messageId: reply.body.messageId });
     const destinationModule = '../../src/server/appServiceOffers.js';
-    const { appOfferDestination } = await import(destinationModule);
+    const { appOfferDestination, sendAppOwnerNotice } = await import(destinationModule);
     const svc = server.appConversations!;
     const destination = () => appOfferDestination(svc, mp);
     const target = destination()!;
@@ -227,7 +229,40 @@ describe('pairing and push without Telegram — production wiring', () => {
     const grants = vi.spyOn(mp.grants, 'all').mockReturnValue({ guest: { ownerConversations: true } } as never);
     expect(destination()).toBeNull();
     expect(target.send('Another list', 'more')).toBeNull();
+    expect(sendAppOwnerNotice(svc, mp, 'garden', 'The garden has no spare key.')).toBeNull(); // never into a shared chat
     grants.mockRestore();
+    // The same owner hears that the agent has no online backup: once, in the newest chat they wrote in, with a push.
+    const empty = await send('POST', '/mobile/conversations', { title: 'Nobody wrote here', requestId: `${Date.now()}-${crypto.randomUUID()}` });
+    expect(empty.status).toBe(200);
+    const day = 86_400_000; let now = Date.now();
+    const watch = new OnlineBackupWatch({ projectDir: dir, stateDir, gitBackup: undefined, speaks: () => true, now: () => now,
+      send: async (words, episode) => { const appMessageId = sendAppOwnerNotice(svc, mp, episode, words); if (!appMessageId) throw new Error('nowhere'); return { appMessageId }; } });
+    const toPhones = vi.spyOn(mp.push, 'onAppReply');
+    await watch.tick();
+    now += 4 * day; await watch.tick();
+    now += day; await watch.tick();
+    const reminders = (k: string) => svc.store.browseMessages(k, null, 50).messages.filter(x => x.text === NO_BACKUP_TEXT);
+    expect(reminders(key)).toHaveLength(1);
+    expect(reminders(empty.body.conversationKey)).toHaveLength(0);
+    expect(toPhones.mock.calls).toEqual([[key, reminders(key)[0]!.messageId]]); // like any answer; one right behind another is folded there
+    toPhones.mockRestore();
+    // The next week the owner has written in the other chat last: it goes there, and a repeat of the same notice adds nothing.
+    const other = empty.body.conversationKey as string;
+    svc.store.append({ kind: 'message', role: 'operator', conversationKey: other, messageId: 'garden-question', eventId: 'garden-question', text: 'And the beans?', at: new Date(Date.now() + 1_000).toISOString(), machineId: svc.deps.machineId() });
+    now += 7 * day; await watch.tick();
+    expect(reminders(other)).toHaveLength(1);
+    expect(reminders(key)).toHaveLength(1);
+    const announced = vi.spyOn(svc, 'onAgentReplyAppended');
+    const twice = [1, 2].map(() => sendAppOwnerNotice(svc, mp, 'garden', 'The garden has no spare key.'));
+    expect(twice[0]).toBe(twice[1]);
+    expect(svc.store.browseMessages(other, null, 50).messages.filter(x => x.messageId === twice[0])).toHaveLength(1);
+    expect(announced.mock.calls).toEqual([[other, twice[0]]]); // one push asked for
+    // While another machine takes over, this one still serves the chat but no longer speaks in it.
+    const lease = vi.spyOn(svc.deps, 'holdsLease').mockReturnValue(false);
+    const served = vi.spyOn(svc, 'serves').mockReturnValue(true);
+    expect(sendAppOwnerNotice(svc, mp, 'garden-later', 'The garden still has no spare key.')).toBeNull();
+    expect(announced).toHaveBeenCalledTimes(1);
+    served.mockRestore(); lease.mockRestore(); announced.mockRestore();
 
     // 8. The owner said no to a service, then meets the problem it fixes: after the next start the
     // question stands once in the private conversation, through the server's own wiring, and the no stands.

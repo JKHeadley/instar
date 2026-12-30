@@ -452,7 +452,7 @@ describe('signed conversation reads between machines with different tokens', () 
     expect(asker.svc.store.getConversation(deleted)?.tombstoned).toBe(true);
     expect(asker.svc.store.getConversation(remote)).toBeNull();
     member = (await withMember(asker)).mia;
-    shared = await appConversation(asker, member, 'Notes', 'weather forecast');
+    shared = await appConversation(asker, member, 'Notes', 'weather forecast for tomorrow');
     await asker.feed();
   });
 
@@ -522,6 +522,20 @@ describe('signed conversation reads between machines with different tokens', () 
     }
     expect(paths).toEqual([]);
     expect(requests).toEqual([]);
+  });
+
+  it.each(['keyword', 'meaning'])('tells a team member who searches by %s that only this machine was searched, and nothing about the others', async mode => {
+    const search = (q: string) => `/mobile/conversations/search?scope=pool&mode=${mode}&q=${q}`;
+    const own = await send(asker, member, 'GET', search('weather'));
+    expect(own.body).toMatchObject({ scope: 'machine', failedMachines: [] });
+    expect(own.body.results).toContainEqual(expect.objectContaining({ ref: `app:${shared}` }));
+    // The other machine holds these words; the answer neither shows nor counts them.
+    const elsewhere = await send(asker, member, 'GET', search('shuttle'));
+    expect(elsewhere.body).toMatchObject({ scope: 'machine', partial: false, failedMachines: [] });
+    expect(JSON.stringify(elsewhere.body)).not.toContain('m2');
+    expect(paths).toEqual([]);
+    // The owner's search asks every machine and carries no such note.
+    expect((await bearer(asker, search('weather'))).body).not.toHaveProperty('scope');
   });
 
   it('keeps a team member reading their own conversation on this machine', async () => {

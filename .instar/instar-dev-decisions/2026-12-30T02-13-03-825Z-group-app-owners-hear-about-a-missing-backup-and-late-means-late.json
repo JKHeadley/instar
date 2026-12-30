@@ -1,0 +1,205 @@
+{
+  "ts": "2026-12-30T02:13:03.825Z",
+  "slug": "group-app-owners-hear-about-a-missing-backup-and-late-means-late",
+  "headCommit": "b1abcebdf5afddbc8c447b1cd33d898b88829f76",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 16,
+  "loc": 221,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chat-search.js",
+      "src/commands/server.ts",
+      "src/core/CommitmentMutation.ts",
+      "src/data/awareness/commitment-reopen-own-close.md",
+      "src/data/awareness/online-backup-watch.md",
+      "src/data/awareness/overdue-promise-follow-through.md",
+      "src/data/awareness/web-chat-search.md",
+      "src/monitoring/CheckInReminderReconciler.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/NoOnlineBackupReminder.ts",
+      "src/monitoring/OnlineBackupWatch.ts",
+      "src/monitoring/checkInReminderCore.ts",
+      "src/monitoring/lateNoticeCore.ts",
+      "src/server/appServiceOffers.ts",
+      "src/server/mobileConversationSearchRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 185,
+    "deletedLines": 36
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a702e04aa7a6645a0630dd6fc9f31614523e7597b4b0ee981877a9765c581510",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One message that takes a second way when the first is missing, one sentence under a search, and one comparison of a stored moment with a stored time. No new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T02-12-37-437Z-group-app-owners-hear-about-a-missing-backup-and-late-means-late-fe648fea.json",
+      "hash": "901a3e3e5f0a43d014d74e2df812a8b1d625a37f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-app-owners-hear-about-a-missing-backup-and-late-means-late.md",
+      "hash": "86ccfce2ecf6359e2e8c6d33a7649d15e4b88680",
+      "stagedHash": "86ccfce2ecf6359e2e8c6d33a7649d15e4b88680"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 110
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 594
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 887
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chat-search.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "f511e4c6f296296c5d277daf69d8773df6153ae9",
+        "stagedBlob": "ec6c5cfd78525d62c14c269feff09dbadb788456"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "251ff534d82e43a0b6cd187a12992c99d4a1a11f",
+        "stagedBlob": "8482d550715cbffe3a1aef0283b73549ee14a850"
+      },
+      {
+        "path": "src/core/CommitmentMutation.ts",
+        "added": 35,
+        "deleted": 1,
+        "baseBlob": "d7fd159f793e5393e6452a90125023a92ed26382",
+        "stagedBlob": "08615b49abf28bdca3062737ed197cb4fb78bde9"
+      },
+      {
+        "path": "src/data/awareness/commitment-reopen-own-close.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9d06befa6e1646c8bf6de7fc3b72bfd0cb0c4296",
+        "stagedBlob": "a5c640d21a5d11e44c6456f5dd108158490711b6"
+      },
+      {
+        "path": "src/data/awareness/online-backup-watch.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "22429948d1f83a09a540687371cce871d5211ce8",
+        "stagedBlob": "4f14587de4e05e0260f69f7c19a00ba59228199d"
+      },
+      {
+        "path": "src/data/awareness/overdue-promise-follow-through.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cc558e38298279f0ddc025d4cc802d7b13484819",
+        "stagedBlob": "d7803e1b90e077b39e88ad82eb423933fb066e10"
+      },
+      {
+        "path": "src/data/awareness/web-chat-search.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "2759111c9f3d709b419b11ab0716d5eb079f18bb",
+        "stagedBlob": "ede35e63fdb4e9a7f63d7f751d9a7f0dbb100208"
+      },
+      {
+        "path": "src/monitoring/CheckInReminderReconciler.ts",
+        "added": 34,
+        "deleted": 0,
+        "baseBlob": "b94608d7f13bdd2f74012f328addb8b893dbcd00",
+        "stagedBlob": "8ff50de2f45797c42c90f56f3ef4ce40d6cb4e38"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "e90d581c413c227dfc96d704bc24887616350881",
+        "stagedBlob": "698a85320f9a495cfc8f7c1a947a8a1bd7022580"
+      },
+      {
+        "path": "src/monitoring/NoOnlineBackupReminder.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "58c250186a2234f67c17be2fc0b9062a88b3baad",
+        "stagedBlob": "f21c26d6522d8d6c12562363dda14bd04a957827"
+      },
+      {
+        "path": "src/monitoring/OnlineBackupWatch.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "5b2c0af51342290ab0ee889a137cfdc149610407",
+        "stagedBlob": "48a131118274f8b27e5b6ce4c20d0586d8679254"
+      },
+      {
+        "path": "src/monitoring/checkInReminderCore.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "f1073fc9f7c41e406fee6af3953c7374e9361aa7",
+        "stagedBlob": "e18e04de776b2aa53863c3ff46bf87cb75e3771f"
+      },
+      {
+        "path": "src/monitoring/lateNoticeCore.ts",
+        "added": 14,
+        "deleted": 3,
+        "baseBlob": "5664b6f618cea5f93d9cc81ded65dd404d7ad2bf",
+        "stagedBlob": "ec04d6a41d16c70459968c4699fa9f052293d067"
+      },
+      {
+        "path": "src/server/appServiceOffers.ts",
+        "added": 37,
+        "deleted": 6,
+        "baseBlob": "342b61dbaf8f73456fad48257f0de7cceee043b0",
+        "stagedBlob": "c0a23283837734f725689f979b17ba153d5478df"
+      },
+      {
+        "path": "src/server/mobileConversationSearchRoutes.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "74ecba231f40c0ae8c7d099bb9ba67dad0e7b70b",
+        "stagedBlob": "a85ee324486c9291d2756e1ec58c9649aba278c0"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 12,
+        "deleted": 11,
+        "baseBlob": "86648e7527d3162c863561145dc803e29f3fe748",
+        "stagedBlob": "45da038a518f74e61139b8716897debc932e443b"
+      }
+    ]
+  }
+}

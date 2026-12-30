@@ -55,6 +55,7 @@ export type LateRow = Pick<
   | 'lateAttempts'
   | 'lateNoticeFailedAt'
   | 'dueSoonNudgeFor'
+  | 'reopenedAt'
 >;
 
 export type LateNotDueReason =
@@ -63,6 +64,7 @@ export type LateNotDueReason =
   | 'not-yet-due'
   | 'before-window'
   | 'already-noticed'
+  | 'reopened-after-time'
   | 'late-notice-limit'
   | 'attempts-exhausted'
   | 'not-open'
@@ -126,6 +128,9 @@ export function isLateNoticeDue(input: LateDueInput): LateVerdict {
   if (c.lateAttemptsFor === t.iso && ((c.lateAttempts ?? 0) >= LATE_NOTICE_MAX_ATTEMPTS || !!c.lateNoticeFailedAt)) {
     return { due: false, reason: 'attempts-exhausted' };
   }
+  // It was answered, and reopened after this time: the person was not left waiting. Kept last, so
+  // this reason means "due but for the reopen" and the session is handed the promise instead.
+  if (Date.parse(c.reopenedAt ?? '') > t.ms) return { due: false, reason: 'reopened-after-time' };
   return { due: true, promisedTime: t.iso, promisedMs: t.ms };
 }
 
@@ -215,7 +220,7 @@ function defang(text: string): string {
   return text.replace(/```/g, "'''");
 }
 
-export type HandoffKind = 'late' | 'due-soon';
+export type HandoffKind = 'late' | 'due-soon' | 'reopened';
 
 /**
  * The session handoff. The promise is fenced as UNTRUSTED DATA and defanged;
@@ -227,6 +232,8 @@ export function buildPromiseHandoffText(opts: {
   id: string;
   origin?: string | null;
   promisedTime: string;
+  /** 'reopened' only: the times the promise still carries, so the session sets the same kind anew. */
+  carried?: ReadonlyArray<'softDeadlineAt' | 'checkInAt'>;
   agentResponse?: string;
   timeZone?: string | null;
 }): string {
@@ -234,10 +241,14 @@ export function buildPromiseHandoffText(opts: {
   const q = opts.origin ? `?origin=${encodeURIComponent(opts.origin)}` : '';
   const rec = `/commitments/${opts.id}`;
   const quote = defang(clampQuote(opts.agentResponse || '(no text recorded)'));
-  const head = opts.kind === 'late'
+  const head = opts.kind === 'reopened'
+    ? `[promise reopened: ${opts.id}, was due ${when}] A promise you recorded in this topic was reopened after this time had passed. The user has NOT been told that it is late.`
+    : opts.kind === 'late'
     ? `[promise overdue: ${opts.id}, due ${when}] A promise you recorded in this topic has passed its time with no delivery recorded, and the user has been told it is late.`
     : `[promise due soon: ${opts.id}, due ${when}] A promise you recorded in this topic is due in about 30 minutes.`;
-  const steps = opts.kind === 'late'
+  const steps = opts.kind === 'reopened'
+    ? `If it is done, send the result and close it (POST ${rec}/deliver${q}). If something is left, do it and record by when (PATCH ${rec}${q} {${(opts.carried ?? ['softDeadlineAt']).map((k) => `"${k}": "<ISO>"`).join(', ')}}).`
+    : opts.kind === 'late'
     ? `Then, in this order: (1) if it is done, send the result and close it (POST ${rec}/deliver${q}); (2) if not, send the user one plain message saying what is done, why it is late, and the new time, and record it (PATCH ${rec}${q} {"softDeadlineAt": "<ISO>"}); (3) withdraw it only if the user's own words in this topic say it is no longer wanted. Then do the work.`
     : `Deliver it before then (and close it: POST ${rec}/deliver${q}), or tell the user now what is done and the new time, and record it (PATCH ${rec}${q} {"softDeadlineAt": "<ISO>"}).`;
   return [

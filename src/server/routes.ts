@@ -3,6 +3,7 @@ import { isPlacementBatch, parsePlacementRows, PLACEMENT_ROWS_MAX } from '../cor
 import { poolList, ListFailure } from './poolListRead.js';
 import { hostname } from 'node:os';
 import { isOwnReminder, isReminderCreate, noteReminder, reminderToPause } from '../core/trustJourney/ownReminders.js';
+import { promiseTimeChange } from '../core/CommitmentMutation.js';
 import { digestOf, parseTaskStepRequest, publishSignedOnce, signerOf } from '../core/trustJourney/taskStep.js';
 import { tappedCard } from '../messaging/settledCard.js';
 import { dropAnswerHead } from '../core/JudgmentProvenanceLog.js';
@@ -45202,11 +45203,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
       return;
     }
-    // A reopen keeps the old times; one already past makes the row overdue at once (and the
-    // person can be told it is late again). Name them so the caller re-dates in the same step.
-    const nowMs = Date.now();
-    const deadlinePassed = (['nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt'] as const)
-      .filter((k) => { const t = Date.parse(String(out.commitment[k] ?? '')); return Number.isFinite(t) && t <= nowMs; });
+    // The reopen dropped the times that had passed. Name them, so the caller sets the new day.
+    const deadlinePassed = Object.keys(out.commitment.priorClosures?.at(-1)?.passedTimes ?? {});
     res.json({
       reopened: true, id: out.commitment.id, commitment: out.commitment,
       ...(deadlinePassed.length ? { deadlinePassed, redate: `PATCH /commitments/${out.commitment.id} with new ${deadlinePassed.join(', ')} now` } : {}),
@@ -46596,10 +46594,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (typeof pRoute === 'object') {
         // A Refusal Stays a Refusal: an older owner silently drops `priority` and
         // answers idempotent-noop — report that as not applied, never as success.
-        const onlyPriority = Object.keys(req.body ?? {}).length > 0
-          && Object.keys(req.body ?? {}).every((k) => k === 'priority' || k === 'priorityReason');
+        const keys = Object.keys(req.body ?? {});
+        const onlyPriority = keys.length > 0 && keys.every((k) => k === 'priority' || k === 'priorityReason');
         await forwardMutation(res, pRoute.forward.owner, mutatePayload(req, pRoute.forward.owner, 'patch-beacon', req.body ?? {}),
-          onlyPriority ? 'owner-does-not-support-priority' : undefined);
+          onlyPriority ? 'owner-does-not-support-priority' : keys.join() === 'checkInAt' ? 'owner-did-not-change-check-in' : undefined);
         return;
       }
     }
@@ -46616,7 +46614,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const { nextUpdateDueAt, softDeadlineAt, hardDeadlineAt, cadenceMs, beaconEnabled, priority, priorityReason } = req.body ?? {};
 
     // Reject unknown keys to surface typos early.
-    const allowed = new Set(['nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt', 'cadenceMs', 'beaconEnabled', 'autoExpiryHold', 'priority', 'priorityReason']);
+    const allowed = new Set(['nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt', 'checkInAt', 'cadenceMs', 'beaconEnabled', 'autoExpiryHold', 'priority', 'priorityReason']);
     const unknown = Object.keys(req.body ?? {}).filter(k => !allowed.has(k));
     if (unknown.length > 0) {
       res.status(400).json({ error: `Unknown field(s): ${unknown.join(', ')}. Allowed: ${[...allowed].join(', ')}` });
@@ -46628,6 +46626,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!iso(nextUpdateDueAt)) { res.status(400).json({ error: 'nextUpdateDueAt must be ISO 8601' }); return; }
     if (!iso(softDeadlineAt)) { res.status(400).json({ error: 'softDeadlineAt must be ISO 8601' }); return; }
     if (!iso(hardDeadlineAt)) { res.status(400).json({ error: 'hardDeadlineAt must be ISO 8601' }); return; }
+    const times = promiseTimeChange(existing, req.body ?? {});
+    if ('refusal' in times) { res.status(times.invalid ? 400 : 409).json({ error: times.refusal }); return; }
     if (cadenceMs !== undefined && cadenceMs !== null && (typeof cadenceMs !== 'number' || cadenceMs <= 0)) {
       res.status(400).json({ error: 'cadenceMs must be a positive number' });
       return;
@@ -46657,7 +46657,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const effBeaconEnabled = beaconEnabled ?? existing.beaconEnabled;
     // A hold touches no beacon field, so it must not fail on a row's beacon shape.
     // Likewise a priority change (promise-review-and-priority §2.1).
-    const NON_BEACON_KEYS = new Set(['autoExpiryHold', 'priority', 'priorityReason']);
+    const NON_BEACON_KEYS = new Set(['autoExpiryHold', 'priority', 'priorityReason', 'checkInAt']);
     const holdOnly = Object.keys(req.body ?? {}).length > 0 && Object.keys(req.body ?? {}).every((k) => NON_BEACON_KEYS.has(k));
     if (effBeaconEnabled && !holdOnly) {
       if (!existing.topicId) {
@@ -46687,6 +46687,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // A promised time IS follow-through: the opt-out no longer describes the row.
         ...(softDeadlineAt ? { followThroughOptOutReason: undefined } : {}),
         ...(hardDeadlineAt !== undefined ? { hardDeadlineAt } : {}),
+        ...times.patch,
         ...(cadenceMs !== undefined ? { cadenceMs } : {}),
         ...(beaconEnabled !== undefined ? { beaconEnabled } : {}),
         ...(parsedHold ? { autoExpiryHold: parsedHold.hold } : {}),
@@ -46794,7 +46795,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.json({ delivered: payload.op === 'deliver' ? true : undefined, op: payload.op, id: payload.id, owner, verdict: v.verdict, status: v.status, ...(v.staleObservation ? { staleObservation: true } : {}) });
       return;
     }
-    res.status(v.verdict === 'not-found' ? 404 : 409).json({ error: `owner verdict: ${v.verdict}`, owner, status: v.status });
+    res.status(v.verdict === 'not-found' ? 404 : 409).json({ error: v.reason ?? `owner verdict: ${v.verdict}`, owner, status: v.status });
   }
 
   function mutatePayload(

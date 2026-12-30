@@ -41386,13 +41386,18 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // One plain message to the owner when the online backup stopped arriving, one when it works again.
     const { OnlineBackupWatch, onlineBackupEnvelope, ONLINE_BACKUP_CHECK_MS } = await import('../monitoring/OnlineBackupWatch.js');
+    const { sendAppOwnerNotice } = await import('../server/appServiceOffers.js');
     const onlineBackupWatch = new OnlineBackupWatch({
       projectDir: config.projectDir, stateDir: config.stateDir, gitBackup: config.gitBackup,
       speaks: () => coordinator.isAwake, // awake-boot-ingress: live-role-check
       send: async (text, episode) => {
         // Lifeline last: a notice in a conversation nobody has ever written in is sent and not seen.
         const topic = _cosTopicId() ?? telegram?.newestOwnerTopicId() ?? telegram?.getLifelineTopicId();
-        if (!telegram || !topic) throw new Error('no conversation to report to');
+        if (!telegram || !topic) {
+          const appMessageId = sendAppOwnerNotice(_appConversationService, server.mobilePairing, `online-backup:${episode}`, text);
+          if (!appMessageId) throw new Error('no conversation to report to');
+          return { appMessageId };
+        }
         return withNotificationEnvelope(onlineBackupEnvelope(episode), async () => telegram.sendToTopic(topic, text));
       },
       log: (line) => console.warn(line),
