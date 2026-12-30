@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
-import { PeerHeldDebtStore, StandbyHeldDebtLedger, chainRoot, sanitizeHoldNotice, sanitizeOutcomes } from '../../../src/messaging/telegram-origin/TokenlessHeldDebt.js';
+import { HELD_ELSEWHERE_AFTER_MS, PeerHeldDebtStore, StandbyHeldDebtLedger, chainRoot, heldElsewhere, heldElsewhereItem, sanitizeHoldNotice, sanitizeOutcomes } from '../../../src/messaging/telegram-origin/TokenlessHeldDebt.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tokenless-held-debt:test-cleanup' }); });
@@ -55,6 +55,34 @@ describe('StandbyHeldDebtLedger', () => {
     expect(ledger.peersOwed()).toEqual(['mini']);
     ledger.acked('mini', ['op-a']);
     expect(ledger.peersOwed()).toEqual([]);
+  });
+});
+
+describe('answers that wait on a machine that does not respond', () => {
+  const Q = HELD_ELSEWHERE_AFTER_MS;
+  it('one line per machine and outage: not while it is online, not before 15 minutes of silence, not for an unlisted one, and it closes by itself', () => {
+    let now = 100 * Q;
+    const store = new PeerHeldDebtStore(tmp(), () => now), said = new Set<string>();
+    store.add('garden', { rootOperationId: 'op-a', topicId: '7', authoredAt: now });
+    store.add('garden', { rootOperationId: 'op-b', topicId: '9', authoredAt: now });
+    store.add('stranger', { rootOperationId: 'op-c', topicId: '7', authoredAt: now });
+    const look = (online: boolean, heardAgo: number | null, since = 0, leads = true) => heldElsewhere(store.overdue(Q),
+      [{ machineId: 'garden', online, routerReceivedAt: heardAgo === null ? undefined : new Date(now - heardAgo).toISOString() }], said, now, since, leads);
+    now += Q;
+    expect(look(true, 0)).toEqual({ say: [], close: ['garden'] });
+    expect(look(false, Q - 1).say).toEqual([]);
+    expect(look(false, null, now - 60_000)).toEqual({ say: [], close: [] }); // just started: nobody was heard yet
+    expect(look(false, Q, 0, false)).toEqual({ say: [], close: [] }); // another machine leads, and the line stays as it is
+    const { say } = look(false, Q);
+    expect(say).toHaveLength(1);
+    const item = heldElsewhereItem(say[0], 'Garden Mac', id => `topic ${id}`);
+    expect(item.title).toBe('Garden Mac does not respond, and answers for you wait there');
+    expect(item.summary).toContain('in topic 7, topic 9');
+    expect(look(false, 2 * Q)).toEqual({ say: [], close: [] });
+    expect(look(true, 0).close).toEqual(['garden']);
+    expect(look(false, Q).say).toHaveLength(1); // the next outage is a line of its own
+    store.close('garden', [{ rootOperationId: 'op-a', outcome: 'delivered' }, { rootOperationId: 'op-b', outcome: 'expired' }]);
+    expect(look(false, 3 * Q)).toEqual({ say: [], close: ['garden'] });
   });
 });
 
