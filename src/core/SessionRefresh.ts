@@ -35,6 +35,7 @@ import type { CodexResumeMap } from './CodexResumeMap.js';
 import { placeCodexMove, settleCodexMove } from './codexResumeRollout.js';
 import fs from 'node:fs';
 import { placeResumeTranscript, type PlacementOutcome } from './claudeResumeTranscript.js';
+import { copyFileCloningLarge } from './cloneLargeFile.js';
 import path from 'node:path';
 import os from 'node:os';
 import { ensureBypassPromptSkipped, ensureInteractiveReady } from './ensureInteractiveReady.js';
@@ -110,7 +111,8 @@ export function ensureResumeTranscriptInConfigHome(uuid: string, targetConfigHom
       if (rel) {
         const dst = path.join(targetProjects, rel);
         fs.mkdirSync(path.dirname(dst), { recursive: true });
-        fs.copyFileSync(path.join(ch, 'projects', rel), dst);
+        copyFileCloningLarge(path.join(ch, 'projects', rel), dst);
+        fs.utimesSync(dst, new Date(), new Date()); // a clone keeps the time of its source
         return true;
       }
     }
