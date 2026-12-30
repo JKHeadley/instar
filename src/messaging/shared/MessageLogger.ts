@@ -28,6 +28,7 @@ export interface LogEntry {
   platform?: string;
   /** Platform-authenticated forwarding provenance. Undefined means unknown. */
   forwarded?: boolean;
+  albumId?: string;
   /** The message this one was sent as a reply to. A hint for reading only, never a permission. */
   replyToMessageId?: number;
   /** Set on a message typed in the native app (mobile-operator-chat). */
@@ -56,6 +57,7 @@ export interface TelegramLogEntry {
   senderUsername?: string;
   telegramUserId?: number;
   forwarded?: boolean;
+  albumId?: string;
   /** Set on a message typed in the native app (mobile-operator-chat). */
   via?: 'mobile-device';
   deviceId?: string;

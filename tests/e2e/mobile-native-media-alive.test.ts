@@ -359,8 +359,9 @@ describe('media in app conversations — production wiring', () => {
     (telegram as unknown as { downloadFile: (id: string, dest: string) => Promise<void> }).downloadFile = async (_id, dest) => { fs.writeFileSync(dest, photo); };
     await (telegram as unknown as { handlePhotoMessage: (m: unknown, t: number) => Promise<void> }).handlePhotoMessage({
       message_id: 9001, date: Math.floor(Date.now() / 1000), from: { id: 5, first_name: 'J', is_bot: false }, chat: { id: -100123, type: 'supergroup' },
-      message_thread_id: 42, caption: 'the view', photo: [{ file_id: 'p', file_unique_id: 'u', width: 800, height: 600 }],
+      message_thread_id: 42, media_group_id: '0042', caption: 'the view', photo: [{ file_id: 'p', file_unique_id: 'u', width: 800, height: 600 }],
     }, 42);
+    expect(telegram!.getTopicHistory(42).find(row => row.messageId === 9001)).toMatchObject({ albumId: '0042', text: '[photo] the view' });
     let pm = null;
     for (let i = 0; i < 50 && !pm; i++) { pm = server.appConversations!.store.getPlatformMedia('telegram:42', '9001'); if (!pm) await new Promise((r) => setTimeout(r, 20)); }
     expect(pm?.attachments[0]).toMatchObject({ sha256: sha(photo), kind: 'photo' });
@@ -391,7 +392,7 @@ describe('media in app conversations — production wiring', () => {
     const hist = await send('GET', '/telegram/topics/42/messages');
     expect(hist.status).toBe(200);
     const row = (hist.body.messages as Array<Record<string, any>>).find((x) => x.messageId === 9001)!;
-    expect(row.text).toBe('[photo] the view');
+    expect(row.text).toBe('the view');
     expect(row.attachments[0]).toMatchObject({ sha256: sha(photo), bytes: 'verified' });
     // Two photos sent together: Telegram gives them as two messages of the same second, the phone gets one.
     const sentAt = Math.floor(Date.now() / 1000) + 5;

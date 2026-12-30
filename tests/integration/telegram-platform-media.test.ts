@@ -128,9 +128,9 @@ describe('Telegram media in a device history read', () => {
     const msgs = res.body.messages as Array<Record<string, any>>;
     expect(JSON.stringify(msgs)).not.toContain(e.dir);
     const byId = new Map(msgs.map((m) => [m.messageId, m]));
-    expect(byId.get(101)!.text).toBe('[photo] look at this');
+    expect(byId.get(101)!.text).toBe('look at this');
     expect(byId.get(101)!.attachments[0]).toMatchObject({ kind: 'photo', sha256: sha(photo), size: photo.length, mediaType: 'image/jpeg', bytes: 'verified' });
-    expect(byId.get(102)!.text).toBe('[file: Q3 report.pdf]');
+    expect(byId.get(102)!.text).toBe('');
     expect(byId.get(102)!.attachments[0]).toMatchObject({ kind: 'file', mediaType: 'application/pdf', filename: 'Q3 report.pdf' });
     expect(byId.get(103)!.text).toBe('[photo]');
     expect(byId.get(103)!.attachments).toBeUndefined();
@@ -139,6 +139,28 @@ describe('Telegram media in a device history read', () => {
     expect(bearer.status).toBe(200);
     expect((bearer.body.messages as Array<Record<string, unknown>>).find((m) => m.messageId === 101)!.text).toBe(`[image:${p}] look at this`);
     expect((bearer.body.messages as Array<Record<string, unknown>>).find((m) => m.messageId === 101)!.attachments).toBeUndefined();
+  });
+
+  it('only the word for a file that can be opened goes: brackets the person typed stay', async () => {
+    const e = await setup();
+    await telegramPhoto(e, 111, jpeg(), '[draft] the porch');
+    await telegramPhoto(e, 112, jpeg(), '[photo] of the shed');
+    const { messages } = (await signed(e, 'GET', `/telegram/topics/${TOPIC}/messages`)).body as { messages: Array<Record<string, any>> };
+    expect(messages.map((m) => m.text)).toEqual(['[draft] the porch', '[photo] of the shed']);
+  });
+
+  it('a recorded photo whose copy is not here keeps its word, and a voice note keeps its text', async () => {
+    const e = await setup();
+    const gone = jpeg();
+    await telegramPhoto(e, 121, gone, 'the well');
+    SafeFsExecutor.safeRmSync(e.svc.media.locateBlob(sha(gone))!, { force: true, operation: 'tests/integration/telegram-platform-media.test.ts' });
+    const voice = path.join(e.dir, 'note.ogg');
+    fs.writeFileSync(voice, Buffer.concat([Buffer.from('OggS'), crypto.randomBytes(200)]));
+    await recordPlatformMedia(e.svc, { conversationKey: `telegram:${TOPIC}`, platformMessageId: '122', filePath: voice, declaredKind: 'voice', filename: 'note.ogg', declaredType: 'audio/ogg', at: new Date().toISOString() });
+    e.rows.push({ messageId: 122, topicId: TOPIC, text: `[voice:${voice}]  two  spaces `, fromUser: true, timestamp: new Date().toISOString() });
+    const { messages } = (await signed(e, 'GET', `/telegram/topics/${TOPIC}/messages`)).body as { messages: Array<Record<string, any>> };
+    expect(messages[0]).toMatchObject({ text: '[photo] the well', attachments: [{ bytes: 'not-here' }] });
+    expect(messages[1]).toMatchObject({ text: '[voice note]  two  spaces ', attachments: [{ declaredKind: 'voice', bytes: 'verified' }] });
   });
 
   it('downloads with ref=telegram:<topic>; a hash not referenced in that topic is 404', async () => {
@@ -199,12 +221,23 @@ describe('photos sent together in Telegram, as a device reads them', () => {
       expect(messages.map((m) => m.messageId)).toEqual([101, 900, 103]);
       expect(messages[0]).toMatchObject({ text: 'both beds', timestamp: T(1), joinedMessageIds: [102] });
       expect(messages[0]!.attachments.map((x: { index: number; sha256: string }) => [x.index, x.sha256])).toEqual([[0, sha(a)], [1, sha(b)]]);
-      // A photo sent alone stays as it was.
-      expect(messages[2]).toMatchObject({ text: '[photo]' });
+      // A photo sent alone stays a message of its own, without a word for it.
+      expect(messages[2]).toMatchObject({ text: '' });
       expect(messages[2]!.joinedMessageIds).toBeUndefined();
     }
     const bearer = await request(e.app).get(`/telegram/topics/${TOPIC}/messages`).set('Authorization', 'Bearer tok-1');
     expect((bearer.body.messages as unknown[]).length).toBe(4);
+  });
+
+  it('keep the word only for the one whose copy is not here, and the brackets a person typed', async () => {
+    const e = await setup();
+    const gone = jpeg();
+    await photo(e, 131, gone, '', TOPIC, T(1));
+    await photo(e, 132, jpeg(), '[draft] both beds', TOPIC, T(1));
+    SafeFsExecutor.safeRmSync(e.svc.media.locateBlob(sha(gone))!, { force: true, operation: 'tests/integration/telegram-platform-media.test.ts' });
+    const { messages } = await read(e);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ text: '[photo]\n[draft] both beds', joinedMessageIds: [132], attachments: [{ bytes: 'not-here' }, { bytes: 'verified' }] });
   });
 
   it('are one message in older rows, which hold a path, and for files, whose names differ', async () => {
@@ -237,6 +270,16 @@ describe('photos sent together in Telegram, as a device reads them', () => {
     expect(messages.map((m) => m.messageId)).toEqual([101, 102, 103, 104, 106, 107, 109]);
     expect(messages.at(-1)).toMatchObject({ text: '[photo]', joinedMessageIds: [110] });
     expect(messages.at(-1)!.attachments).toHaveLength(1);
+  });
+
+  it('with the mark of one album keep every caption on its own line', async () => {
+    const e = await setup();
+    await photo(e, 101, jpeg(), 'the left bed', TOPIC, T(1));
+    await photo(e, 102, jpeg(), 'the right bed', TOPIC, T(2));
+    for (const row of e.rows) (row as { albumId?: string }).albumId = '77';
+    const { messages } = await read(e);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ text: 'the left bed\nthe right bed', joinedMessageIds: [102] });
   });
 
   it('at the edge of a page are whole on one side and absent on the other, and the page is not short', async () => {
