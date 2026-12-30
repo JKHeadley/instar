@@ -45,6 +45,18 @@ describe('plain groups', () => {
 });
 
 describe('the answer is plain words', () => {
+  it('separates features ready to move up from features needing attention', () => {
+    const ready = feature('ready', 'live', { owners: [{ source: 'ladder', facts: { state: 'ready-to-advance' } }] });
+    const stuck = feature('stuck', 'stalled');
+    expect(subline(board([ready, stuck]))).toContain('1 ready to move up. The feature that needs attention has no fix planned.');
+    expect(subline(board([stuck]))).toContain('The feature that needs attention has no fix planned.');
+    const planned = withReview(stuck, { plan: 'Review the failed check' });
+    expect(subline(board([ready, planned, stuck]))).toContain('Of the 2 features that need attention, 1 has no fix planned, and 1 has a fix planned that hasn’t started.');
+    expect(subline(board([fs[2]]))).toContain('The feature that needs attention has a fix in progress.');
+    expect(subline(board([fs[2], { ...fs[2], id: 'second' }]))).toContain('All 2 features that need attention have a fix in progress.');
+    expect(subline(board([ready]))).not.toContain('attention');
+  });
+
   const fs = [feature('a', 'live'), feature('b', 'stalled'), feature('c', 'blind', { followUp: { state: 'linked', items: [{ ref: 'CMT-1', kind: 'commitment', status: 'pending', label: 'pending', due: null, nextCheckIn: null }] } })];
 
   it('says how many are working and how many need attention, without review jargon', () => {
@@ -52,7 +64,7 @@ describe('the answer is plain words', () => {
     expect(h).toBe('3 features: 1 working, 2 need attention.');
     for (const word of ['blind', 'stalled', 'regressed', 'verdict', 'CMT']) expect(h.toLowerCase()).not.toContain(word.toLowerCase());
     expect(attention(fs)).toEqual({ need: 2, nobody: 1, plannedOnly: 0 });
-    expect(subline(board(fs))).toContain('Of those, 1 have no fix planned.');
+    expect(subline(board(fs))).toContain('Of the 2 features that need attention, 1 has no fix planned.');
   });
 
   it('says how many of those needing attention had their date moved later three times or more', () => {
