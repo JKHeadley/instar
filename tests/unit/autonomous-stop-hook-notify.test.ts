@@ -120,6 +120,15 @@ describe('Layer A — notify_terminal_stop wiring in the bundled hook', () => {
     }
   });
 
+  it('a permitted exit with deferred work says ended instead of finished', () => {
+    const src = readHook();
+    expect(src).toContain('judged_ending()');
+    const line = execFileSync('bash', ['-c', extractNotifyFns(src) + '\njudged_ending'], {
+      env: { ...process.env, RUN_GOAL: 'Prepare the notes', EVAL_RESP: '{"met":true,"putOffByPerson":true}' }, encoding: 'utf8',
+    });
+    expect(line).toBe('My long task "Prepare the notes" has ended. You had asked to leave the rest for later.');
+  });
+
   it('what the person is asked for keeps its link whole, also with a small limit for the other fields', () => {
     const src = readHook();
     const ask = (text: string) => execFileSync('bash', ['-c', `${src.slice(src.indexOf('hb_sanitize() {'), src.indexOf('# Inline credential leak scan'))}\nCD_MARKER_MAX_CHARS=500\nhb_needed "$ASK"`], { encoding: 'utf8', env: { ...process.env, ASK: text } });

@@ -22,7 +22,6 @@ import path from 'node:path';
 import {
   ScopeAccretionRatifier,
   judgeClearYes,
-  parseDeferTrigger,
   parseRatificationConfirmation,
   parseReceivePathMessage,
   type YesJudge,
@@ -74,16 +73,8 @@ describe('parseReceivePathMessage — captured REAL Telegram message objects', (
   });
 });
 
-describe('parseDeferTrigger — captured REAL trigger payload', () => {
-  it('matches defer-intent vocabulary in the REAL captured trigger message', () => {
-    const rawTrigger = loadCapturedFixture('scope-accretion-telegram-receive', 'defer-trigger');
-    // The parser consumes the message TEXT; feeding the raw captured bytes is a
-    // conservative superset (the vocabulary lives in the text field).
-    expect(parseDeferTrigger(rawTrigger)).toBe('defer');
-    const msg = parseReceivePathMessage(rawTrigger)!;
-    expect(parseDeferTrigger(msg.text)).toBe('defer');
-    expect(parseDeferTrigger('all done, shipping the PR now')).toBeNull();
-  });
+it('keeps the captured message as data for the receive path', () => {
+  expect(parseReceivePathMessage(loadCapturedFixture('scope-accretion-telegram-receive', 'defer-trigger'))?.text).toBeTruthy();
 });
 
 describe('parseRatificationConfirmation (R38 — strict; the one path toward exit)', () => {
@@ -146,115 +137,100 @@ describe('judgeClearYes — an answer read by its meaning', () => {
 
 // ── The ratifier against a REAL store ───────────────────────────────────────
 
-interface Sent { topicId: number; text: string }
-
-function makeRatifier(opts: { operatorUid?: string | null; sends?: Sent[]; judgeYes?: YesJudge } = {}) {
-  const sends: Sent[] = opts.sends ?? [];
-  let nextMessageId = 500;
-  const ratifier = new ScopeAccretionRatifier({
-    store,
-    getOperatorUid: () => (opts.operatorUid === undefined ? '777' : opts.operatorUid),
-    sendToTopic: async (topicId, text) => {
-      sends.push({ topicId, text });
-      return { messageId: ++nextMessageId };
-    },
-    dashboardLink: () => 'http://localhost:4040/dashboard',
-    judgeYes: opts.judgeYes,
+function fixture(judgeYes?: YesJudge) {
+  const runId = registerRun();
+  const paths = Array.from({ length: 132 }, (_, index) => 'notes/proposal-' + index + '.md');
+  const firstSeenAt = new Date(Date.now() - 5000).toISOString();
+  store.update('9984', runId, r => {
+    r.lastUnbuilt = paths.map(path => ({ path, cls: 'deliverable', deleted: false, firstSeenAt }));
+    Object.assign(r.breaker, { firstSeenAt, consecutiveHolds: 1, accretedSetHash: hashPathSet(paths) });
   });
-  return { ratifier, sends };
+  const calls: string[] = [];
+  const deps = {
+    store, getOperatorUid: () => '777',
+    sendToTopic: async () => { throw new Error('unexpected separate message'); },
+    judgeYes: judgeYes && (async (q: string, a: string) => { calls.push(q); return judgeYes(q, a); }),
+  };
+  const ratifier = new ScopeAccretionRatifier(deps);
+  const event = { topicId: 9984, text: 'The rest can wait for another day.', senderUid: '777', messageId: 12, at: Date.now() };
+  return { runId, calls, paths, event, observe: ratifier.observeInbound.bind(ratifier), read: () => store.getRecord('9984')! };
 }
 
-describe('ScopeAccretionRatifier.observeInbound (server-owned records, R45)', () => {
-  it('trigger from the VERIFIED operator → server-authored enumeration recorded with its message id', async () => {
-    const runId = registerRun();
-    store.update('9984', runId, (r) => {
-      r.lastUnbuilt = [{ path: 'docs/specs/a.md', cls: 'deliverable', deleted: false, firstSeenAt: new Date().toISOString() }];
+describe('putting off a held run', () => {
+  it.each([false, true])('binds one full instruction to the hold and preserves its receipt (app=%s)', async app => {
+    const f = fixture(async () => true);
+    const evt = { ...f.event, fromOwnerApp: app, senderUid: app ? 'own-device' : '777' };
+    await Promise.all([f.observe(evt), f.observe(evt)]);
+    expect(f.calls).toHaveLength(1);
+    expect(f.read().ratifiedArtifacts).toEqual(f.paths);
+    expect(f.read().ratifications).toHaveLength(1);
+    expect(f.read().ratifications[0]).toMatchObject({ via: 'conversation', confirmationMessageId: 12 });
+    expect(f.read().ratifications[0].verifiedOperatorUidHash).toMatch(/^[0-9a-f]{64}$/);
+    store.update('9984', f.runId, r => { r.lastUnbuilt = []; });
+    const ended = store.markTerminal('9984', f.runId, 'met')!;
+    expect(ended.status).toBe('ended');
+    await store.reviewEnd(ended, 'Prepare proposals');
+    const next = await store.reviewForStart('9984', async () => undefined);
+    expect(next.text).toContain('Put off by the person');
+    expect(next.text).toContain('proposal-19.md');
+    expect(next.text).not.toContain('proposal-20.md');
+    expect(next.text).not.toContain('Finish small items');
+    expect(next.text).toContain('Record it as open work');
+  });
+
+  it('spends no judgment outside the hold or on another person, forwarded words or another topic', async () => {
+    const f = fixture(async () => true);
+    await f.observe({ ...f.event, senderUid: '889' });
+    await f.observe({ ...f.event, forwarded: true });
+    await f.observe({ ...f.event, topicId: 9999 });
+    store.update('9984', f.runId, r => { r.breaker.consecutiveHolds = 0; });
+    await f.observe(f.event);
+    expect(f.calls).toHaveLength(0);
+    expect(f.read().ratifications).toHaveLength(0);
+  });
+
+  it('keeps later work visible alongside a full page of deferred files', async () => {
+    const f = fixture(async () => {
+      store.update('9984', f.runId, r => { r.lastUnbuilt.push({ ...r.lastUnbuilt[0], path: 'later.md' }); });
+      return true;
     });
-    const { ratifier, sends } = makeRatifier();
-    await ratifier.observeInbound({ topicId: 9984, text: 'defer those specs to a later session', senderUid: '777', messageId: 100, at: Date.now() });
-    expect(sends).toHaveLength(1);
-    expect(sends[0].text).toContain('Ratify deferring these 1 artifact');
-    expect(sends[0].text).toContain('docs/specs/a.md');
-    const rec = store.getRecord('9984')!;
-    expect(rec.enumerations).toHaveLength(1);
-    expect(rec.enumerations[0].messageId).toBe(501);
-    expect(rec.triggers).toHaveLength(1);
+    await f.observe(f.event);
+    expect(f.calls).toHaveLength(1);
+    expect(f.read().ratifiedArtifacts).toEqual(f.paths);
+    const ended = store.markTerminal('9984', f.runId, 'met')!;
+    await store.reviewEnd(ended, 'Prepare proposals');
+    const next = await store.reviewForStart('9984', async () => undefined);
+    expect(next.text).toContain('later.md');
+    expect(next.text).toContain('proposal-19.md');
+    expect(next.text).toContain('Finish small items');
   });
 
-  it('a NON-operator sender is refused (Know Your Principal) — no trigger, no enumeration', async () => {
-    const runId = registerRun();
-    store.update('9984', runId, (r) => {
-      r.lastUnbuilt = [{ path: 'docs/specs/a.md', cls: 'deliverable', deleted: false, firstSeenAt: new Date().toISOString() }];
+  it('keeps a decision if the breaker trips during judgment, excluding work since completed', async () => {
+    const f = fixture(async () => {
+      store.update('9984', f.runId, r => {
+        r.breaker.tripped = true;
+        r.lastUnbuilt.shift();
+      });
+      return true;
     });
-    const { ratifier, sends } = makeRatifier({ operatorUid: '777' });
-    await ratifier.observeInbound({ topicId: 9984, text: 'defer those specs', senderUid: '666', messageId: 100, at: Date.now() });
-    expect(sends).toHaveLength(0);
-    expect(store.getRecord('9984')!.enumerations).toHaveLength(0);
+    await f.observe(f.event);
+    expect(f.read().ratifiedArtifacts).toEqual(f.paths.slice(1));
+    expect(store.markTerminal('9984', f.runId, 'met')!.status).toBe('ended');
   });
 
-  it('a pre-accretion blanket "defer those" (empty unbuilt set) enumerates NOTHING', async () => {
-    registerRun();
-    const { ratifier, sends } = makeRatifier();
-    await ratifier.observeInbound({ topicId: 9984, text: 'defer those specs', senderUid: '777', messageId: 100, at: Date.now() });
-    expect(sends).toHaveLength(0);
+  it('leaves work open without a clear verdict', async () => {
+    const f = fixture(async () => false);
+    for (const [i, text] of ['Only the drawings can wait.', 'Wait if it takes over an hour.', 'Why does this keep getting delayed?',
+      'The train is later today.', 'The example says “put that aside”.', 'Do not postpone the work.'].entries()) {
+      await f.observe({ ...f.event, text, messageId: 50 + i });
+    }
+    expect(f.calls).toHaveLength(6);
+    expect(f.read().ratifications).toHaveLength(0);
   });
 
-  it('an unchanged unbuilt set re-uses the recorded enumeration (set-hash dedupe, never re-sends)', async () => {
-    const runId = registerRun();
-    store.update('9984', runId, (r) => {
-      r.lastUnbuilt = [{ path: 'docs/specs/a.md', cls: 'deliverable', deleted: false, firstSeenAt: new Date().toISOString() }];
-    });
-    const { ratifier, sends } = makeRatifier();
-    await ratifier.observeInbound({ topicId: 9984, text: 'defer those specs', senderUid: '777', messageId: 100, at: Date.now() });
-    await ratifier.observeInbound({ topicId: 9984, text: 'please defer them', senderUid: '777', messageId: 101, at: Date.now() });
-    expect(sends).toHaveLength(1);
-  });
-
-  it('reply-anchored operator confirmation ratifies EXACTLY the enumerated set (persisted, uid hashed)', async () => {
-    const runId = registerRun();
-    const artifacts = ['docs/specs/a.md', 'docs/specs/b.md'];
-    store.update('9984', runId, (r) => {
-      r.enumerations.push({ setHash: hashPathSet(artifacts), messageId: 501, at: new Date().toISOString(), artifacts });
-    });
-    const asked: Array<[string, string]> = [];
-    const { ratifier } = makeRatifier({ judgeYes: async (question, answer) => { asked.push([question, answer]); return true; } });
-    await ratifier.observeInbound({ topicId: 9984, text: 'yes — approve', senderUid: '777', messageId: 600, replyToMessageId: 501, at: Date.now() });
-    const rec = store.getRecord('9984')!;
-    expect(rec.ratifiedArtifacts.sort()).toEqual(artifacts);
-    expect(asked).toEqual([[expect.stringContaining(artifacts.join('\n')), 'yes — approve']]);
-    expect(rec.ratifications).toHaveLength(1);
-    expect(rec.ratifications[0]).toMatchObject({ via: 'conversation', enumerationMessageId: 501, confirmationMessageId: 600 });
-    // Audit discipline (§4): the uid is HASHED, never stored raw.
-    expect(rec.ratifications[0].verifiedOperatorUidHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(JSON.stringify(rec.ratifications[0])).not.toContain('"777"');
-  });
-
-  it.each([
-    "I don't approve.", 'not approved', "no, don't confirm this", 'ok but wait till Friday, then yes', 'yes, but not yet', "don't ratify", 'she said "yes", I say no',
-  ])('a refusal, a condition or a delay ratifies nothing, although a yes word stands in it: %s', async (text) => {
-    const runId = registerRun();
-    store.update('9984', runId, (r) => {
-      r.enumerations.push({ setHash: 'H', messageId: 501, at: new Date().toISOString(), artifacts: ['docs/specs/a.md'] });
-    });
-    const { ratifier, sends } = makeRatifier();
-    await ratifier.observeInbound({ topicId: 9984, text, senderUid: '777', messageId: 600, replyToMessageId: 501, at: Date.now() });
-    expect(store.getRecord('9984')!.ratifiedArtifacts).toEqual([]);
-    expect(sends).toEqual([]);
-  });
-
-  it('a bare "yes" NOT reply-anchored ratifies NOTHING even with an enumeration outstanding (R38)', async () => {
-    const runId = registerRun();
-    store.update('9984', runId, (r) => {
-      r.enumerations.push({ setHash: 'H', messageId: 501, at: new Date().toISOString(), artifacts: ['docs/specs/a.md'] });
-    });
-    const { ratifier } = makeRatifier();
-    await ratifier.observeInbound({ topicId: 9984, text: 'yes', senderUid: '777', messageId: 600, at: Date.now() });
-    expect(store.getRecord('9984')!.ratifiedArtifacts).toHaveLength(0);
-  });
-
-  it('no active run → observer is a no-op (never throws into the receive path)', async () => {
-    const { ratifier, sends } = makeRatifier();
-    await ratifier.observeInbound({ topicId: 555, text: 'defer everything', senderUid: '777', messageId: 1, at: Date.now() });
-    expect(sends).toHaveLength(0);
+  it('a missing judge never accepts even an apparent instruction', async () => {
+    const f = fixture();
+    await f.observe(f.event);
+    expect(f.read().ratifications).toHaveLength(0);
   });
 });
