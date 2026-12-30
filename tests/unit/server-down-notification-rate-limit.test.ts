@@ -14,7 +14,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
  *    (down→up→down) during overnight Power Nap don't spam the user
  *
  * Drives the real TelegramLifeline through its supervisor's serverDown/serverUp events;
- * only the Telegram send and the two server calls made on serverUp are replaced.
+ * Telegram sends, downloads and server calls are replaced.
  */
 
 const START = Date.parse('2026-03-30T01:00:00Z');
@@ -55,13 +55,35 @@ describe('server-down notification rate limiting', () => {
     const { _resetFrameworkBinaryCache } = await import('../../src/core/Config.js');
     _resetFrameworkBinaryCache();
     const { TelegramLifeline } = await import('../../src/lifeline/TelegramLifeline.js');
-    const lifeline = new TelegramLifeline(dir) as unknown as { supervisor: EventEmitter };
+    const lifeline = new TelegramLifeline(dir) as unknown as {
+      supervisor: EventEmitter;
+      processUpdate(update: unknown): Promise<void>;
+      checkRestartNotices(): Promise<void>;
+      queue: { queuePath: string; length: number };
+    };
     Object.assign(lifeline, {
+      polling: true,
       sendToTopic: async (_topicId: number, text: string) => { sent.push(text); },
+      forwardToServer: async () => false,
+      downloadPhoto: async () => 'sample.jpg',
+      downloadDocument: async () => 'sample.pdf',
       proveIngressSecret: async () => {},
       replayQueue: async () => {},
     });
     return {
+      queue: lifeline.queue,
+      healthy: (value: boolean) => Object.defineProperty(lifeline.supervisor, 'healthy', { configurable: true, value }),
+      polling: (value: boolean) => Object.assign(lifeline, { polling: value }),
+      restarting: () => lifeline.supervisor.emit('serverRestarting', 0),
+      write: (id: number, topic = 42, payload: object = { text: 'A sample question' }) =>
+        lifeline.processUpdate({ update_id: id, message: {
+          message_id: id, message_thread_id: topic, date: Math.floor(Date.now() / 1000),
+          chat: { id: -100123 }, from: { id: 7, first_name: 'Test' }, ...payload,
+        } }),
+      check: async (minutes: number) => {
+        vi.setSystemTime(START + minutes * MINUTE);
+        await lifeline.checkRestartNotices();
+      },
       down: (minutes: number) => {
         vi.setSystemTime(START + minutes * MINUTE);
         lifeline.supervisor.emit('serverDown', 'Health check failed');
@@ -69,6 +91,105 @@ describe('server-down notification rate limiting', () => {
       up: () => { lifeline.supervisor.emit('serverUp'); },
     };
   }
+
+  const first = "I'm restarting and will be back in a moment. Your message is safe, and I'll answer it then.";
+  const later = "This is taking longer than usual. Your message is still safe, and I'll answer as soon as I'm back.";
+
+  it('acknowledges two failed handoffs once during a restart while health still looks good', async () => {
+    const life = await startLifeline();
+    life.healthy(true);
+    life.restarting();
+    await life.write(1);
+    vi.setSystemTime(START + 20_000);
+    await life.write(2);
+    expect(life.queue.length).toBe(2);
+    expect(sent).toEqual([first]);
+    life.healthy(false);
+    await life.check(5);
+    expect(sent).toEqual([first, later]);
+  });
+
+  it('keeps the healthy handoff notice when no restart was announced', async () => {
+    const life = await startLifeline();
+    life.healthy(true);
+    await life.write(1);
+    expect(sent).toEqual([
+      'I’m having trouble handing this message to the active session. It is safely queued and will retry automatically.',
+    ]);
+  });
+
+  it('acknowledges each topic once across media and a lifeline restart', async () => {
+    const life = await startLifeline();
+    await life.write(1, 42, { photo: [{ file_id: 'photo' }] });
+    await life.write(2, 43, { document: { file_id: 'file', file_name: 'sample.pdf' } });
+    await life.write(3);
+    vi.setSystemTime(START + 3 * MINUTE);
+    const restored = await startLifeline();
+    await restored.write(4);
+    await restored.write(5, 43);
+    expect(restored.queue.length).toBe(5);
+    expect(sent).toHaveLength(2);
+    expect(sent).toEqual([first, first]);
+  });
+
+  it('allows a fresh notice immediately after recovery', async () => {
+    const life = await startLifeline();
+    await life.write(1);
+    life.up();
+    await life.write(2);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('makes no promise when the queue cannot be written but retains the message for replay', async () => {
+    const life = await startLifeline();
+    fs.mkdirSync(life.queue.queuePath);
+    await life.write(1);
+    expect(life.queue.length).toBe(1);
+    expect(sent).toEqual([]);
+  });
+
+  it('sends one follow-up after five minutes even without more input', async () => {
+    const life = await startLifeline();
+    life.down(0);
+    sent.length = 0;
+    vi.setSystemTime(START + MINUTE);
+    await life.write(1);
+    expect(sent).toEqual([first]);
+    const restored = await startLifeline();
+    await restored.check(4);
+    expect(sent).toEqual([first]);
+    await restored.check(5);
+    expect(sent).toEqual([first, later]);
+    const again = await startLifeline();
+    await again.check(10);
+    await again.write(2);
+    expect(sent).toEqual([first, later]);
+    await again.write(3, 43);
+    await again.write(4, 43);
+    expect(sent).toEqual([first, later, "This restart is taking longer than usual. Your message is safe, and I'll answer as soon as I'm back."]);
+  });
+
+  it('says nothing more once another computer has taken over the chat', async () => {
+    const life = await startLifeline();
+    await life.write(1);
+    await life.write(2, 43);
+    expect(sent).toEqual([first, first]);
+    life.polling(false);
+    await life.check(5);
+    await life.check(20);
+    expect(sent).toEqual([first, first]);
+    expect(life.queue.length).toBe(2);
+  });
+
+  it('cancels the follow-up when the server returns after three minutes', async () => {
+    const life = await startLifeline();
+    await life.write(1);
+    vi.setSystemTime(START + 3 * MINUTE);
+    life.up();
+    expect(sent).toEqual([first]);
+    await (await startLifeline()).check(6);
+    expect(sent).toEqual([first]);
+  });
 
   it('sends the first notification and suppresses a duplicate within the same outage', async () => {
     const lifeline = await startLifeline();
