@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-iphone-replies-lie-in-one-pile-per-chat",
+  "sessionId": "9cb8b18c-b465-4429-8f25-41849b9f77f5",
+  "timestamp": "2026-12-29T21:16:12.818Z",
+  "artifactPath": "upgrades/side-effects/group-iphone-replies-lie-in-one-pile-per-chat.md",
+  "artifactSha256": "9a485618ff95b28a67c14dec3dcfd4510ddbd13932cf1b405367cce141f516c9",
+  "coveredFiles": [
+    "src/core/MobilePush.ts",
+    "tests/unit/mobile-push-fcm.test.ts",
+    "tests/unit/mobile-push.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A few lines in one file, one value of a message that is sent today, no stored format, no setting and no new sending.",
+  "eli16Path": "upgrades/side-effects/iphone-replies-lie-in-one-pile-per-chat.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-iphone-replies-lie-in-one-pile-per-chat.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2056ffc0a12b360ff0bcaface78399ad0bae9b668c359f49c99e2759ec6373c7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T21:16:13.328Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
