@@ -33,7 +33,7 @@
 
 import type { SubscriptionAccount, SubscriptionFramework } from './SubscriptionPool.js';
 import { isLocallyExecutable } from './SubscriptionPool.js';
-import { CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
+import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { accountAtPressure, bindingUtilization, measuredUnderLine, selectAccount, type SwapResult } from './QuotaAwareScheduler.js';
 import {
   decideWindowAwarePlacement,
@@ -412,7 +412,8 @@ export class UsageWallRescue {
    * Never throws.
    */
   async onUsageWall(sessionName: string): Promise<WallRescueOutcome> {
-    return this.finish(sessionName, await this.attempt(sessionName, 'usage-wall'), 'usage-wall');
+    const codex = this.deps.getSession(sessionName)?.framework === CODEX_CLI_FRAMEWORK;
+    return this.finish(sessionName, await this.attempt(sessionName, 'usage-wall'), 'usage-wall', codex);
   }
 
   /**
@@ -432,7 +433,7 @@ export class UsageWallRescue {
     return this.finish(sessionName, await this.attempt(sessionName, 'throttle'), 'throttle');
   }
 
-  private finish(sessionName: string, outcome: WallRescueOutcome, trigger: 'usage-wall' | 'throttle'): WallRescueOutcome {
+  private finish(sessionName: string, outcome: WallRescueOutcome, trigger: 'usage-wall' | 'throttle', codex = false): WallRescueOutcome {
     const nowMs = this.now();
     // Only a real check of a WALL feeds the wall wording (a throttle outcome or
     // a time-gate refusal says nothing about this wall).
@@ -452,10 +453,11 @@ export class UsageWallRescue {
       if (wait >= 30 * 60_000 && Number.isFinite(new Date(nowMs + wait).getTime())) {
         this.deps.logger?.log(`[UsageWallRescue] The move for ${sessionName} failed. Automatic retry waits until ${new Date(nowMs + wait).toISOString()}.`);
       }
-      if (n === limits.breakerThreshold) {
+      // Both notices promise that it carries on by itself when the limit resets. Codex does not.
+      if (n === limits.breakerThreshold && !codex) {
         this.tell(sessionName, WALL_NOTICE_GAVE_UP, nowMs, true);
       }
-    } else if (outcome === 'no-room') {
+    } else if (outcome === 'no-room' && !codex) {
       this.tell(sessionName, WALL_NOTICE_NO_ROOM, nowMs, false);
     }
     this.prune(nowMs);
@@ -535,6 +537,9 @@ export class UsageWallRescue {
       ? cfg?.autoSwapOnRateLimit === true && usableAccounts(accounts, framework).length >= 2
       : wallRescueEffective(cfg, accounts, framework);
     if (!enabled) return 'disabled';
+    // With no room anywhere the swap engine tells the owner the same untrue thing about a Codex session: leave it.
+    if (framework === CODEX_CLI_FRAMEWORK && trigger === 'usage-wall'
+      && !selectAccount(accounts, { softThresholdPct: this.soft(cfg), nowMs: this.now(), framework, model: session.model ?? null, ...this.windowAwareSelection() }, session.subscriptionAccountId ?? undefined)) return 'disabled';
     if (this.inFlight.has(sessionName)) return 'in-flight';
     const nowMs = this.now();
     const gated = this.gate(sessionName, nowMs);
