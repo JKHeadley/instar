@@ -457,6 +457,96 @@ describe('the page', () => {
     expect(chat.querySelector('.wc-chat-reply').getAttribute('href')).toContain('a58fc369-178e-4974-9676-c24b0df685b8');
   });
 
+  const projectReads = {
+    '/work/projects': ok({ viewer: { role: 'owner' }, projects: [
+      { key: 'telegram:8', conversationKey: 'telegram:8', title: 'Orchard', cards: [] },
+      { key: 'telegram:7', conversationKey: 'telegram:7', title: 'Seed library', cards: [], moreCards: 3 },
+    ] }),
+    '/telegram/topics/7/messages?limit=1': ok({ topicId: 7, messages: [] }),
+  };
+
+  it('opens the untracked project with only the selected card question and preserves typed text', async () => {
+    const { takePromiseQuestion } = await import(path.join(CONSOLE, 'promises.js'));
+    Object.defineProperty(window, 'innerWidth', { value: 390 });
+    for (const [title, typed] of [['Sort bulbs', ''], ['Label pots', ''], ['Check soil', 'Keep my notes']]) {
+      location.hash = '#/work/board';
+      const { main } = await render(card({ title, serverOwned: false, conversationAvailable: false, projectKey: 'telegram:7' }), null, projectReads);
+      main.querySelector('.work-open').click();
+      await tick();
+      const ask = document.querySelector('.wc-project-question');
+      expect(ask).toBeTruthy();
+      expect(document.querySelector('.wc-chat')).toBeNull();
+      fetch.mockClear();
+      ask.click();
+      expect(location.hash).toBe('#/work/chats?c=telegram%3A7');
+      const insert = takePromiseQuestion();
+      expect(takePromiseQuestion()).toBeNull();
+      const textInput = document.createElement('textarea');
+      document.body.append(textInput);
+      textInput.value = typed;
+      insert({ ref: { kind: 'telegram', id: '7' }, textInput, files: [], live: true, refreshQuestion: vi.fn() }, []);
+      expect(textInput.value).toBe(typed || `What’s the latest on the card “${title}”?`);
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  });
+
+  it('a wait card never offers a project chat that the reader cannot open', async () => {
+    for (const [projectKey, extra] of [
+      ['telegram:7', { '/work/projects': ok({ viewer: { role: 'member' }, projects: [] }) }],
+      ['telegram:7', { '/telegram/topics/7/messages?limit=1': { ok: false, status: 404 } }],
+      ['telegram:7', { '/telegram/topics/7/messages?limit=1': ok({ topicId: 8, messages: [] }) }],
+      ['telegram:9', {}], [null, {}],
+    ]) {
+      const { main } = await render(confirmation({ conversationAvailable: false, projectKey }), null, { ...projectReads, ...extra });
+      main.querySelector('.work-open').click();
+      await tick();
+      if (extra['/work/projects'] || projectKey !== 'telegram:7') expect(document.querySelector('.sheet .work-project')).toBeNull();
+      expect(document.querySelector('.sheet a[href^="#/work/chats"], .wc-project-question')).toBeNull();
+    }
+  });
+
+  it('keeps the own chat and drafts in the current app project only when the own chat is absent', async () => {
+    const id = 'bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb';
+    const reads = {
+      '/work/projects': ok({ viewer: { role: 'owner' }, projects: [
+        { key: 'app:' + id, conversationKey: 'app:' + id, title: 'Nursery', earlier: [{ key: 'telegram:7', title: 'Old nursery' }] },
+      ] }),
+      [`/mobile/chat/app/${id}/messages?limit=1&scope=pool`]: ok({ conversationKey: id, messages: [] }),
+    };
+    const own = card({ projectKey: 'telegram:7', conversationAvailable: true });
+    const first = await render(own, ok({ conversationKey: own.conversationKey, messages: [] }), reads);
+    first.main.querySelector('.work-open').click();
+    await tick();
+    expect(document.querySelector('.wc-chat-open').hash).toBe('#/work/chats?c=app%3A' + own.conversationKey);
+    expect(document.querySelector('.wc-project-question')).toBeNull();
+    const second = await render(confirmation({ projectKey: 'telegram:7', conversationKey: null, conversationAvailable: false }), null, reads);
+    second.main.querySelector('.work-open').click();
+    await tick();
+    const ask = document.querySelector('.wc-project-question');
+    expect(ask).toBeTruthy();
+    expect(document.querySelector('.wc-decide a[href^="#/work/chats"]')).toBeNull();
+    ask.click();
+    expect(location.hash).toBe('#/work/chats?c=app%3A' + id);
+    const { takePromiseQuestion } = await import(path.join(CONSOLE, 'promises.js'));
+    expect(takePromiseQuestion()).toBeTypeOf('function');
+  });
+
+  it('offers a Slack project only when its conversation appears on a readable page', async () => {
+    const key = 'slack:42';
+    const reads = {
+      '/work/projects': ok({ viewer: { role: 'owner' }, projects: [{ key, conversationKey: key, title: 'Compost' }] }),
+      '/mobile/conversations?scope=pool&limit=100': ok({ conversations: [], nextCursor: 'next' }),
+    };
+    for (const visible of [false, true]) {
+      const { main } = await render(card({ conversationAvailable: false, projectKey: key }), null, {
+        ...reads, '/mobile/conversations?scope=pool&limit=100&cursor=next': ok({ conversations: visible ? [{ platform: 'slack', id: '42' }] : [] }),
+      });
+      main.querySelector('.work-open').click();
+      await tick();
+      expect(!!document.querySelector('.wc-project-question')).toBe(visible);
+    }
+  });
+
   it('an empty chat is available but a refused read reveals no conversation', async () => {
     const { main } = await render(card(), ok({ conversationKey: card().conversationKey, messages: [] }));
     main.querySelector('.work-open').click();

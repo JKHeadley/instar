@@ -11,7 +11,8 @@
 import { el, setKids, pageHead, sheet, closeSheet, note, cantTell, firstPaint, markNeed, askPin, toast, keepDraft, draftFor, dropDraft, sheetIsOpen } from './ui.js';
 import { sendAsOwner } from './owner-send.js';
 import { cardAppLinkControl, cardCopyLinkControl } from './work-app-link.js';
-import { hashFor } from './chats-model.js';
+import { hashFor, listMeta, listRows, refFromQuery, refString } from './chats-model.js';
+import { prepareQuestion } from './promises.js';
 import { projectsSection } from './projects.js';
 import { conversationHref } from './projects-model.js';
 import { workDiscoveryPanel } from './work-discovery.js';
@@ -572,9 +573,68 @@ function block(title, ...kids) { return el('section', { class: 'sheet-block' }, 
 const when = (iso) => (iso ? whenWords(iso) : 'an unknown time');
 
 /** The question whose Yes closes the project leads to the project's checklist, where the item stands. */
-function askNode(card, ask) {
+function askNode(card, ask, verified = false) {
+  if (!verified && needsProjectChat(card)) return document.createTextNode(ask);
   const project = closesProject(card) ? cardProjectLink(card) : null;
   return project ? el('a', { href: project.href, text: ask, title: 'View this item in the project checklist', onclick: () => closeSheet() }) : document.createTextNode(ask);
+}
+
+// A card can retain its reserved app key even when there is no conversation behind it.
+function needsProjectChat(card) {
+  return card.conversationAvailable === false || (!card.conversationKey && !card.conversationAvailable);
+}
+
+async function readableProjectChat(get, ref, slot) {
+  if (ref.kind === 'slack') {
+    // Slack history requires a machine. Use the reader's actual chat list instead of guessing one.
+    let cursor = null;
+    const seen = new Set();
+    do {
+      seen.add(cursor);
+      const page = await get('/mobile/conversations?scope=pool&limit=100' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+      if (!page?.ok || !slot.isConnected) return false;
+      if (listRows(page.data).some(row => row.key === refString(ref))) return true;
+      cursor = listMeta(page.data).nextCursor;
+    } while (cursor && !seen.has(cursor));
+    return false;
+  }
+  const app = ref.kind === 'app';
+  const path = app ? `/mobile/chat/app/${ref.id}/messages?limit=1&scope=pool` : `/telegram/topics/${ref.id}/messages?limit=1`;
+  const reply = await get(path);
+  return reply?.ok && Array.isArray(reply.data?.messages) &&
+    (app ? reply.data.conversationKey === ref.id : String(reply.data.topicId) === ref.id);
+}
+
+function projectQuestion(card, get, detailSlot, hero) {
+  if (!get || !cardProjectLink(card)) return null;
+  const slot = el('div', { hidden: true });
+  async function show() {
+    // Include projects without checks and cards outside the project's short list.
+    const result = await get('/work/projects');
+    if (!slot.isConnected || !result?.ok || result.data?.viewer?.role !== 'owner') return;
+    const rows = result.data.projects;
+    if (!Array.isArray(rows)) return;
+    const matches = rows.filter(p => p?.key === card.projectKey || p?.earlier?.some(e => e.key === card.projectKey));
+    if (matches.length !== 1 || typeof matches[0].key !== 'string' || !matches[0].key) return;
+    const current = { ...card, projectKey: matches[0].key, projectTitle: matches[0].title };
+    detailSlot.replaceWith(projectDetail(cardProjectLink(current)));
+    const ask = hero.querySelector('.wc-ask');
+    if (ask && closesProject(card)) setKids(ask, askNode(current, ask.textContent, true));
+    const href = conversationHref(matches[0].conversationKey);
+    const ref = href && refFromQuery(href.split('?')[1]);
+    if (!ref || !card.title?.trim() || !await readableProjectChat(get, ref, slot) || !slot.isConnected) return;
+    slot.replaceWith(el('p', {}, el('button', {
+      type: 'button', class: 'btn-quiet btn-inline wc-project-question', text: 'Ask in project chat',
+      onclick: () => prepareQuestion(ref, `What’s the latest on the card “${card.title.trim()}”?`),
+    })));
+  }
+  void show().catch(() => { /* @silent-fallback-ok: an unverified destination offers no chat action */ });
+  return slot;
+}
+
+function projectDetail(project) {
+  return el('p', { class: 'card-line work-project' },
+    el('span', { text: 'Project: ' }), el('a', { href: project.href, text: project.label, onclick: () => closeSheet() }));
 }
 
 function openCard(card, refresh) {
@@ -586,6 +646,8 @@ function openCard(card, refresh) {
     return;
   }
   const brief = cardBrief(card);
+  const fallback = needsProjectChat(card);
+  const detailSlot = fallback ? el('div', { hidden: true }) : null;
   const warn = [];
   if (card.mayHaveBeenHandedOver) warn.push(note('This may already have been handed over. Read its conversation before asking the agent to carry on.'));
   if (card.mayHaveChangedOn) warn.push(note(`This card may have changed on ${machineWords(card.mayHaveChangedOnName, card.mayHaveChangedOn)}, and this machine has not caught up yet.`));
@@ -617,6 +679,7 @@ function openCard(card, refresh) {
     card.recommendation && !neutral && !plain ? el('h3', { class: 'wc-label', text: 'Recommended' }) : null,
     card.recommendation && !plain ? el('p', { class: neutral ? 'need-sub' : 'wc-reco', text: String(card.recommendation) }) : null,
     // The sentence sends the owner to the project's conversation: the way there stands right under it.
+    fallback ? projectQuestion(card, readFn, detailSlot, hero) :
     chiefOfStaffCard(card) && card.projectKey && card.status === 'waiting-on-person'
       ? el('p', {}, el('a', { class: 'link-btn', href: conversationHref(card.projectKey), text: 'Open the project conversation', onclick: () => closeSheet() })) : null,
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
@@ -668,8 +731,7 @@ function openCard(card, refresh) {
   if (brief.chiefSaid) detail.push(el('div', { class: 'wc-detail-block' }, el('h4', { class: 'wc-label', text: 'The Chief of Staff said' }), el('blockquote', { class: 'wc-quote', text: brief.chiefSaid })));
   for (const p of brief.intro) detail.push(el('p', { class: 'wc-body', text: p }));
   const project = cardProjectLink(card);
-  if (project) detail.push(el('p', { class: 'card-line work-project' },
-    el('span', { text: 'Project: ' }), el('a', { href: project.href, text: project.label, onclick: () => closeSheet() })));
+  if (project) detail.push(detailSlot || projectDetail(project));
   const source = cardSourceLink(card);
   if (source) detail.push(el('p', { class: 'card-line work-source' },
     el('span', { text: 'From: ' }), source.href
