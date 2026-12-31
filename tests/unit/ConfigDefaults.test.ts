@@ -32,6 +32,42 @@ describe('ConfigDefaults', () => {
   });
 
   describe('getInitDefaults', () => {
+    it('enables the names-only boot context for new and updated ordinary agents', () => {
+      for (const kind of ['managed-project', 'standalone'] as const) {
+        expect((getInitDefaults(kind).selfKnowledge as any).sessionContext.enabled).toBe(true);
+        expect((getMigrationDefaults(kind).selfKnowledge as any).sessionContext.enabled).toBe(true);
+      }
+    });
+
+    it('preserves an explicit boot-context off setting and facts across two real updates', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boot-default-update-'));
+      try {
+        const stateDir = path.join(dir, '.instar');
+        fs.mkdirSync(stateDir);
+        const file = path.join(stateDir, 'config.json');
+        fs.writeFileSync(file, JSON.stringify({ projectName: 'fixture', selfKnowledge: {
+          sessionContext: { enabled: false, maxInjectedBytes: 321 }, operationalFacts: ['fixture fact'],
+        } }));
+        const migrator = new PostUpdateMigrator({ projectDir: dir, stateDir, port: 4042, hasTelegram: false, projectName: 'fixture' });
+        (migrator as any).migrateConfig({ upgraded: [], skipped: [], errors: [] });
+        const first = fs.readFileSync(file, 'utf8');
+        expect(JSON.parse(first).selfKnowledge).toEqual({ sessionContext: { enabled: false, maxInjectedBytes: 321 }, operationalFacts: ['fixture fact'] });
+        (migrator as any).migrateConfig({ upgraded: [], skipped: [], errors: [] });
+        expect(fs.readFileSync(file, 'utf8')).toBe(first);
+      } finally {
+        SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'boot-default-update-test' });
+      }
+    });
+
+    it('backfills an unset boot-context flag once without replacing the existing size limit', () => {
+      const existing: any = { selfKnowledge: { sessionContext: { maxInjectedBytes: 321 }, operationalFacts: ['fixture fact'] } };
+      applyDefaults(existing, getMigrationDefaults('standalone'));
+      expect(existing.selfKnowledge.sessionContext).toEqual({ enabled: true, maxInjectedBytes: 321 });
+      const first = JSON.stringify(existing);
+      expect(applyDefaults(existing, getMigrationDefaults('standalone')).patched).toBe(false);
+      expect(JSON.stringify(existing)).toBe(first);
+    });
+
     it('returns defaults for managed-project', () => {
       const defaults = getInitDefaults('managed-project');
       expect(defaults.monitoring).toBeDefined();

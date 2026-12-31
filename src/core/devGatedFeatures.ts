@@ -354,12 +354,6 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Captures build context on restart; read-only observability, no destructive action, no spend.',
   },
   {
-    name: 'selfKnowledgeSessionContext',
-    configPath: 'selfKnowledge.sessionContext.enabled',
-    description: 'Session-boot self-knowledge context injection.',
-    justification: 'Injects vault secret NAMES (never values) + facts at boot; read-only, no egress, no destructive action.',
-  },
-  {
     name: 'cartographer',
     configPath: 'cartographer.enabled',
     description: 'Cartographer doc-tree + navigation read surfaces (zero egress).',

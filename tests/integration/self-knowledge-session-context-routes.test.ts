@@ -10,8 +10,8 @@
  *
  * Covers:
  *   - 401 without a bearer token
- *   - 503 when dark (flag unset + developmentAgent false) and when explicitly disabled
- *   - 200 via the developmentAgent gate (flag unset + developmentAgent true)
+ *   - 200 by default on ordinary agents; 503 when explicitly disabled
+ *   - 200 with an unset flag on development agents too
  *   - 200 shape with a real vault; raw-body value-leak negative assertion
  *   - decrypt-failure → 200 with the warning block, NOT 500 (curl -sf would
  *     swallow a 5xx and hide the exact warning the honesty rule delivers)
@@ -93,11 +93,50 @@ describe('Session Boot Self-Knowledge routes (integration, real createRoutes + a
     expect(res.status).toBe(401);
   });
 
-  it('503 when dark (flag unset, developmentAgent false)', async () => {
+  it('serves names by default on an ordinary agent without exposing values', async () => {
+    seedVault({ fixture_key: 'fixture-private-value' });
     const res = await request(appWith(projectDir, { developmentAgent: false }))
       .get('/self-knowledge/session-context').set(auth());
-    expect(res.status).toBe(503);
-    expect(res.body.error).toContain('disabled');
+    expect(res.status).toBe(200);
+    expect(res.body.present).toBe(true);
+    expect(res.body.names).toEqual(['fixture_key']);
+    expect(JSON.stringify(res.body)).not.toContain('fixture-private-value');
+  });
+
+  it('suppresses inventory on broken or missing settings and resumes after a valid unset restore', async () => {
+    seedVault({ fixture_key: 'fixture-private-value' });
+    const app = appWith(projectDir);
+    const read = () => request(app).get('/self-knowledge/session-context').set(auth());
+    fs.writeFileSync(configPath, JSON.stringify({ selfKnowledge: { sessionContext: { enabled: false } } }));
+    expect((await read()).status).toBe(503);
+    fs.writeFileSync(configPath, '{');
+    const broken = await read();
+    expect(broken.status).toBe(503);
+    expect(JSON.stringify(broken.body)).not.toContain('fixture_key');
+    expect(JSON.stringify(broken.body)).not.toContain(configPath);
+    fs.renameSync(configPath, configPath + '.held');
+    expect((await read()).status).toBe(503);
+    fs.writeFileSync(configPath, '{}');
+    const restored = await read();
+    expect(restored.status).toBe(200);
+    expect(restored.body.names).toContain('fixture_key');
+    expect(JSON.stringify(restored.body)).not.toContain('fixture-private-value');
+  });
+
+  it('uses the same valid-unset and failed-read inventory decision for the mobile owner read', async () => {
+    seedVault({ fixture_key: 'fixture-private-value' });
+    const app = appWith(projectDir);
+    const read = () => request(app).get('/mobile/secrets?scope=local').set(auth());
+    const on = await read();
+    expect(on.status).toBe(200);
+    expect(on.body.keys.names).toContain('fixture_key');
+    expect(JSON.stringify(on.body)).not.toContain('fixture-private-value');
+    fs.writeFileSync(configPath, '{');
+    const failed = await read();
+    expect(failed.status).toBe(200);
+    expect(failed.body.keys.names ?? []).not.toContain('fixture_key');
+    fs.writeFileSync(configPath, '{}');
+    expect((await read()).body.keys.names).toContain('fixture_key');
   });
 
   it('503 when explicitly disabled even on a developmentAgent', async () => {
@@ -107,7 +146,7 @@ describe('Session Boot Self-Knowledge routes (integration, real createRoutes + a
     expect(res.status).toBe(503);
   });
 
-  it('200 via the developmentAgent gate (flag unset) with real vault names and NO values in the raw body', async () => {
+  it('200 with an unset flag on a development agent, real vault names and NO values in the raw body', async () => {
     seedVault({ github_token: 'ghp_INTEGRATIONSECRET', portal: { instarReadToken: 'tok_NEVERLEAK' } });
     const res = await request(appWith(projectDir, { developmentAgent: true }))
       .get('/self-knowledge/session-context').set(auth());

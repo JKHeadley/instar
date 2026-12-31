@@ -62,14 +62,14 @@ describe('PostUpdateMigrator — Session Boot Self-Knowledge migration parity', 
     });
   });
 
-  it('migrateConfig backfills selfKnowledge defaults idempotently, leaving `enabled` UNSET (dark-ship)', () => {
+  it('migrateConfig enables selfKnowledge defaults idempotently for ordinary agents', () => {
     fs.writeFileSync(configPath, JSON.stringify({ projectName: 'x', port: 4042 }, null, 2) + '\n');
     const r1 = callPrivate(newMigrator(projectDir), 'migrateConfig');
     expect(r1.errors).toEqual([]);
     const cfg1 = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     expect(cfg1.selfKnowledge).toBeTruthy();
     expect(cfg1.selfKnowledge.sessionContext.maxInjectedBytes).toBe(2000);
-    expect(cfg1.selfKnowledge.sessionContext.enabled).toBeUndefined(); // the developmentAgent gate resolves it
+    expect(cfg1.selfKnowledge.sessionContext.enabled).toBe(true); // explicit off values are preserved by add-missing defaults
     expect(cfg1.selfKnowledge.operationalFacts).toEqual([]);
 
     // Idempotent: a second run changes nothing.

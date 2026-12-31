@@ -14950,13 +14950,21 @@ Rule: I do not state that work landed inside another agent's state unless I have
       }
     }
 
+    // Update only the former shipped availability sentence; keep custom text.
+    const oldBootAvailability = '(Rides the developmentAgent gate until the fleet flip.)';
+    if (content.includes('**Session Boot Self-Knowledge**') && content.includes(oldBootAvailability)) {
+      content = content.replace(oldBootAvailability, 'Available by default on every agent; an explicit off setting is preserved on update.');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: updated Session Boot Self-Knowledge default availability');
+    }
+
     // Session Boot Self-Knowledge (spec: session-boot-self-knowledge.md).
     // Existing agents need the rule ("a secret named in your boot block is in
     // the vault — retrieve, don't re-ask") + the facts writer + the retrieval
     // script. Content-sniffed on the same heading the template emits.
     if (!content.includes('**Session Boot Self-Knowledge**')) {
       const bootSelfKnowledgeSection = `
-**Session Boot Self-Knowledge** — Your session-start context includes an auto-injected \`<session-self-knowledge>\` block: the NAMES of secrets in your encrypted vault (never values) + self-asserted operational facts about this agent/machine. (Rides the developmentAgent gate until the fleet flip.)
+**Session Boot Self-Knowledge** — Your session-start context includes an auto-injected \`<session-self-knowledge>\` block: the NAMES of secrets in your encrypted vault (never values) + self-asserted operational facts about this agent/machine. Available by default on every agent; an explicit off setting is preserved on update.
 - **The rule**: a secret named in your boot block is ALREADY in your vault — retrieve it with \`node .instar/scripts/secret-get.mjs <name> --run -- <command>\` (for example \`... github_token --run -- gh auth login --with-token\` — NEVER echo the value into chat/transcripts) instead of asking the user to re-send it. Only re-ask if you have evidence it is invalid (expired/revoked/decrypt-failed).
 - Discover vault key names anytime: \`node .instar/scripts/secret-get.mjs --names\` (names+lengths to stderr) or \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/self-knowledge/session-context?full=1"\`.
 - **Record a durable operational fact** (a channel path, a logged-in seat, a machine-specific truth worth knowing at every boot): \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/self-knowledge/facts -H 'Content-Type: application/json' -d '{"fact":"..."}'\` (auto-stamped with date+machine). Remove: \`curl -X DELETE -H "Authorization: Bearer $AUTH" http://localhost:${port}/self-knowledge/facts -H 'Content-Type: application/json' -d '{"match":"substring"}'\`. Facts are per-machine and appear at the next session start.

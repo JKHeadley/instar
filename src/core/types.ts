@@ -4173,7 +4173,7 @@ export interface InstarConfig {
    */
   selfKnowledge?: {
     sessionContext?: {
-      /** Resolved as `enabled ?? !!developmentAgent` (graduated rollout — dark fleet / live dev-agent). */
+      /** Available by default on every agent; explicit false disables boot injection. */
       enabled?: boolean;
       /** Byte bound for the injected block (default 2000). */
       maxInjectedBytes?: number;

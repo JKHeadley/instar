@@ -30,6 +30,10 @@ Two fair worries, answered structurally. **Long sessions:** context gets compres
 
 ## Who gets it, and when
 
+With this update, ordinary agents receive the setup summary at session start by default. If you turned it off, the update keeps it off. To disable it, set `selfKnowledge.sessionContext.enabled` to `false` and check the next session.
+
+## Original rollout discussion
+
 Every instar agent gets the machinery automatically on its next update (the boot hook is one of the files updates always refresh). The real question the review surfaced is whether the feature starts ON everywhere or dark-on-the-fleet:
 
 - **Ship live fleet-wide (recommended):** this is a *fix to something you experience* — every agent of yours re-asks for credentials it already holds. Your own in-flight standard ("User-Facing Fixes Ship Live", PR #800 — earned from you catching exactly this mistake on the update-noise fix) says a UX fix shipped dark is invisible on precisely the agents whose behavior was reported. Worst case of this feature failing is the old behavior (the hook injects nothing); there's a per-agent off switch; and every serve is logged.
@@ -37,7 +41,7 @@ Every instar agent gets the machinery automatically on its next update (the boot
 
 The review rounds also hardened the details: names and facts are sanitized so a malicious key name can't smuggle instructions into the boot context; a flooded vault can't push important names out of view without leaving a "here's how to see the full list" marker; the "never re-ask" rule got an honest exception (re-ask if the stored secret is actually invalid); facts are labeled as unverified hints that safety rules always outrank; facts are added/removed with one API call instead of hand-editing a config file; and a decrypt-failure says "vault exists but won't unlock — don't touch it, tell the operator" instead of pretending the vault is empty.
 
-## What you're deciding
+## Decisions in the original proposal
 
 1. Approve building the vault-names + operational-facts boot block as described.
 2. Pick the rollout: **live fleet-wide (recommended)** or dark-fleet/live-Echo. One config line either way — the spec ships whichever you choose.

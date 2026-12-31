@@ -28,12 +28,13 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-secrets-alive.test.ts' });
 });
 
-async function boot(developmentAgent = true) {
+async function boot(developmentAgent = true, sessionContextEnabled?: boolean) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'secrets-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
   for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
-  fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(sessionContextEnabled === undefined
+    ? {} : { selfKnowledge: { sessionContext: { enabled: sessionContextEnabled } } }));
   await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
   const config = {
     projectName: 'secrets-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent,
@@ -111,12 +112,23 @@ describe('native passwords and keys screen — production wiring', () => {
     expect((await auth(request(app).get('/mobile/secrets'))).status).toBe(200);
   });
 
-  it('off the dev-agent gate with no Secret Sync, the key list says off and the route still answers', async () => {
-    const { server } = await boot(false);
+  it('explicitly disabled with no Secret Sync, the key list says off and the route still answers', async () => {
+    const { server } = await boot(false, false);
     const app = server.getApp();
     const r = await request(app).get('/mobile/secrets').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'secrets-e2e');
     expect(r.status).toBe(200);
     expect(r.body.keys.state).toBe('off');
     expect(r.body.headline).toContain('off on this agent');
+  });
+
+  it('an ordinary agent with valid unset settings exposes the same available inventory on mobile and boot', async () => {
+    const { server } = await boot(false);
+    const app = server.getApp();
+    const auth = (q: request.Test) => q.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'secrets-e2e');
+    const mobile = await auth(request(app).get('/mobile/secrets'));
+    const bootContext = await auth(request(app).get('/self-knowledge/session-context?full=1'));
+    expect(mobile.status).toBe(200);
+    expect(bootContext.status).toBe(200);
+    expect(mobile.body.keys.state).toBe(bootContext.body.vaultState === 'decrypt-failed' ? 'decrypt-failed' : 'ok');
   });
 });

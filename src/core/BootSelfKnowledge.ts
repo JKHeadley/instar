@@ -88,16 +88,26 @@ export function clearBootSelfKnowledgeCache(): void {
   namesCache.clear();
 }
 
-/** Fresh-read the selfKnowledge.sessionContext flags from config.json (never ctx.config — see configPath doc). */
-export function readSelfKnowledgeFlags(configPath: string): { enabled?: boolean; maxInjectedBytes?: number } {
+/** Fresh-read the shared inventory setting. A failed read suppresses inventory, never startup. */
+export function readSelfKnowledgeFlags(configPath: string): { enabled: boolean; maxInjectedBytes?: number } {
   try {
-    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
-      selfKnowledge?: { sessionContext?: { enabled?: boolean; maxInjectedBytes?: number } };
+    const raw: unknown = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const isObject = (value: unknown): value is Record<string, unknown> =>
+      value !== null && typeof value === 'object' && !Array.isArray(value);
+    if (!isObject(raw)) return { enabled: false };
+    const knowledge = raw.selfKnowledge;
+    if (knowledge !== undefined && !isObject(knowledge)) return { enabled: false };
+    const context = isObject(knowledge) ? knowledge.sessionContext : undefined;
+    if (context !== undefined && !isObject(context)) return { enabled: false };
+    const flags = isObject(context) ? context : {};
+    if (flags.enabled !== undefined && typeof flags.enabled !== 'boolean') return { enabled: false };
+    return {
+      enabled: flags.enabled === undefined ? true : flags.enabled,
+      ...(typeof flags.maxInjectedBytes === 'number' ? { maxInjectedBytes: flags.maxInjectedBytes } : {}),
     };
-    return raw.selfKnowledge?.sessionContext ?? {};
   } catch {
-    // @silent-fallback-ok — unreadable/absent config means no flags set; the route then resolves the developmentAgent gate default
-    return {};
+    // @silent-fallback-ok: missing, unreadable or malformed config must not turn an explicit off into on; startup skips this inventory.
+    return { enabled: false };
   }
 }
 
