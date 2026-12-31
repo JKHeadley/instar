@@ -122,6 +122,10 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     });
     // One confirmed binding, written through the real emitter.
     emitter.emit(CHIEF_OF_STAFF_STORE_KEY, `binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Ship the thing', doneDefinition: [{ id: 'd1', kind: 'judgment', text: 'owner says done' }], checkCadenceHours: 24, linked: { repos: [], branches: [], domains: [] }, confirmedBy: 'owner', confirmedAt: new Date().toISOString() } as never));
+    emitter.emit(CHIEF_OF_STAFF_STORE_KEY, `project-inspection:${CK}:held`, buildCheckEvent({
+      conversationKey: CK, verdict: 'moving', waitFacet: 'all-held', evidenceHash: 'c'.repeat(64),
+      evidenceIds: [], progressSeen: false, machine: 'm1', at: new Date().toISOString(),
+    }, true));
     journal.flush();
     config.developmentAgent = true;
     config.dashboardPin = '424242';
@@ -133,7 +137,8 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(r.status).toBe(200); expect(r.body.error).toBeUndefined();
       expect(loop.actionGate(CK).nextActionAllowedAt).toBeNull();
       expect(r.body.projects[0]).toMatchObject({ timing: 'not-known', nextActionAllowedAt: null, nextCheckAt: null });
-      expect(loadUnion()).toHaveLength(1);
+      expect(r.body).toMatchObject({ projects: [{ lastVerdict: 'moving', activity: 'waiting', stateWords: 'All steps waiting', progressWords: 'No progress has been verified.' }] });
+      expect(loadUnion()).toHaveLength(2);
     } finally { await server.stop(); journal.close(); }
   });
   it('with a real loop over a real journal the routes are alive (200) with the real shape', async () => {

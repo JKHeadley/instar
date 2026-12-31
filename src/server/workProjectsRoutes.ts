@@ -28,33 +28,8 @@ export const PROJECTS_MAX_CARDS_PER_PROJECT = 50;
 export const LAST_WORK_MAX_AGE_MS = 3 * 60 * 60_000;
 export const LAST_WORK_MAX_CHARS = 200;
 
-export type ProjectState = 'paused' | 'done' | 'claims-done' | 'waiting-on-you' | 'moving' | 'stalled' | 'drifting' | 'stopped-retrying' | 'quiet' | 'unknown';
-
-/** The words a person sees for each state. The server owns them so every surface says the same thing. */
-export const PROJECT_STATE_WORDS: Record<ProjectState, string> = {
-  paused: 'Paused by you',
-  done: 'Done',
-  'claims-done': "Says it's done, not confirmed yet",
-  'waiting-on-you': 'Waiting on you',
-  moving: 'Moving',
-  stalled: 'Stalled',
-  drifting: 'Drifting',
-  'stopped-retrying': 'I stopped retrying: needs a look',
-  quiet: 'Quiet',
-  unknown: 'Not known yet',
-};
-
-/**
- * Project Momentum's wait facet as a person reads it (docs/specs/project-momentum-s12-states.md §1). A check that
- * recorded a facet says `moving`, but the row never calls it progress: these words replace "Moving".
- */
-export type ProjectWaitFacet = 'all-held' | 'owner' | 'fix-in-progress';
-export const WAIT_FACET_WORDS: Record<ProjectWaitFacet, string> = {
-  'all-held': 'All steps waiting',
-  'fix-in-progress': 'Held: fix in progress',
-  owner: 'Waiting on you',
-};
-const isWaitFacet = (v: unknown): v is ProjectWaitFacet => v === 'all-held' || v === 'owner' || v === 'fix-in-progress';
+import { dayWords, isWaitFacet, projectState, projectWaitWords, PROJECT_STATE_WORDS, type ProjectState, type ProjectWaitFacet } from '../core/projectStateWords.js';
+export { dayWords, projectState, PROJECT_STATE_WORDS, WAIT_FACET_WORDS, type ProjectState, type ProjectWaitFacet } from '../core/projectStateWords.js';
 
 /** Pinned order: what needs the person first, finished last. */
 const STATE_ORDER: ProjectState[] = ['waiting-on-you', 'stopped-retrying', 'stalled', 'drifting', 'claims-done', 'moving', 'quiet', 'unknown', 'paused', 'done'];
@@ -169,21 +144,6 @@ export interface ProjectsAnswer {
   complete: boolean; couldNotCheck: string[];
 }
 
-/** A Chief of Staff verdict (and the loop's own parked flag) as one plain state. Parked is the loop giving up, never an owner pause. */
-export function projectState(row: Pick<CosProjectRow, 'lastVerdict' | 'parked' | 'pausedBy'>): ProjectState {
-  if (row.lastVerdict === 'done-verified') return 'done';
-  if (row.pausedBy) return 'paused';
-  if (row.parked) return 'stopped-retrying';
-  switch (row.lastVerdict) {
-    case 'claims-done': return 'claims-done';
-    case 'waiting-on-user': return 'waiting-on-you';
-    case 'moving': case 'moving-under-existing-owner': return 'moving';
-    case 'stalled': return 'stalled';
-    case 'drifting': return 'drifting';
-    default: return 'unknown';
-  }
-}
-
 export const PROJECT_WHY_MAX = 160;
 /** A check note cut to one short line at a word boundary. */
 export function shortNote(note: string): string {
@@ -240,20 +200,6 @@ function withRestart(words: string, state: ProjectState, key: string, ctx: Proje
   return Number.isFinite(day) ? `${words} · Restarted by you, ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(day)}` : words;
 }
 
-/** A time as a person says it, in the owner's zone: "9:14 AM" today, "yesterday", else "Nov 13". */
-export function dayWords(iso: string, now: number, timeZone?: string): string {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return 'an unknown time';
-  const fmt = (o: Intl.DateTimeFormatOptions, ms: number) => {
-    try { return new Intl.DateTimeFormat('en-US', { ...o, ...(timeZone ? { timeZone } : {}) }).format(new Date(ms)); }
-    catch { return new Intl.DateTimeFormat('en-US', o).format(new Date(ms)); } // @silent-fallback-ok: an invalid zone reads in this machine's zone
-  };
-  const day = (ms: number) => fmt({ year: 'numeric', month: '2-digit', day: '2-digit' }, ms);
-  if (day(t) === day(now)) return fmt({ hour: 'numeric', minute: '2-digit' }, t);
-  if (day(t) === day(now - 86_400_000)) return 'yesterday';
-  return fmt({ month: 'short', day: 'numeric' }, t);
-}
-
 /**
  * The state a person sees (pure). A verdict the judge could not call ("unknown") is settled from what the checks
  * did read: "Moving" when something happened within the last day, "Quiet since …" when nothing did, "Stalled since …" when nothing has happened for
@@ -262,14 +208,14 @@ export function dayWords(iso: string, now: number, timeZone?: string): string {
  * check found nothing new, it is settled the same way. The words name the day of the last message in the project's
  * conversation where that is known. Display only: no verdict changes.
  */
-export function settleState(r: CosProjectRow, base: ProjectState, items: ProjectDoneItem[], ctx: ProjectsContext): { state: ProjectState; stateWords: string; stateSince: string | null; active?: true } {
+export function settleState(r: CosProjectRow, base: ProjectState, items: ProjectDoneItem[], ctx: ProjectsContext): { state: ProjectState; stateWords: string; stateSince: string | null; active?: true; waiting?: true } {
   const newest = (...xs: Array<string | null | undefined>) => xs.filter((x): x is string => typeof x === 'string' && x.length > 0).sort().pop() ?? null;
   const seen = newest(r.lastEvidenceChangeAt, r.lastProgressAt);
   const since = r.lastMessageAt ?? seen;
   const happened = newest(seen, r.lastMessageAt);
-  if (base === 'moving' && r.agentWait) return { state: base, stateWords: agentWaitWords(r.agentWait, ctx), stateSince: null };
-  // s12 §1: a `moving` check that recorded a wait facet is rendered as the facet, never as progress.
-  if (base === 'moving' && isWaitFacet(r.lastWaitFacet)) return { state: base, stateWords: WAIT_FACET_WORDS[r.lastWaitFacet], stateSince: null };
+  const wait = base === 'moving' ? projectWaitWords(r.agentWait, r.lastWaitFacet, r.measured,
+    items.every((i) => !stillOpen(i) || !!i.measured?.moved), ctx.now, ctx.timeZone) : null;
+  if (wait) return { state: base, stateWords: wait.words, stateSince: null, ...(wait.ours ? { waiting: true as const } : {}) };
   // cos-measured-done-items §2.5 rule 4: every judged item met by measurement, every automatic check passing.
   const judged = items.filter((i) => i.kind !== 'check');
   if (base === 'moving' && judged.length > 0 && judged.every((i) => measuredMet(i)) && items.every((i) => i.kind !== 'check' || i.state === 'pass')) return { state: base, stateWords: 'Complete by measurement · Open', stateSince: null };
@@ -293,9 +239,6 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   if (open && ctx.now - Date.parse(happened) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}`, stateSince: since };
   return movingOrQuiet(since, r.conversationKey, ctx);
 }
-
-/** "Waiting on us until Jan 5: the laptop has not been read yet", in the owner's zone. */
-const agentWaitWords = (w: { until: string; reason: string }, ctx: ProjectsContext): string => `Waiting on us until ${dayWords(w.until, ctx.now, ctx.timeZone)}: ${w.reason}`;
 
 const APP_REF = 'instar-app:';
 
@@ -460,11 +403,13 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
   }));
   // A pause in the project's own record is a pause, also when the check only sees that nothing happens or could not read anything.
   const pausedRecords = new Map(registry.topics.flatMap((t) => (t.paused ? [[t.conversationKey, t.paused.at] as const] : [])));
+  const waiting = new Set<string>();
   const trackedRows: ProjectRow[] = rows.map((r) => {
     const base = projectState(r);
     // The extras (actions, waiting-on-you, stopped) key off the verdict's state; a settled quiet/stalled changes only the words.
     const { items, ...extras } = rowExtras(r, base, ctx);
     const settled = settleState(r, base, items, ctx);
+    if (settled.waiting) waiting.add(r.conversationKey);
     // A message alone cannot lift a recorded pause. Recent evidence or progress can.
     const pausedAt = pausedRecords.get(r.conversationKey);
     const recentWork = pausedAt !== undefined && [r.lastEvidenceChangeAt, r.lastProgressAt].some(at => {
@@ -484,7 +429,7 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     const canFold = state === 'moving' && !extras.waitingOnYou && r.lastWaitFacet !== 'owner'
       && !byKey.get(r.conversationKey)?.some((c) => c.lane !== 'done') && !onlyYoursLeft;
     const chatActivity: ProjectRow['chatActivity'] = !canFold ? null
-      : r.agentWait || r.lastWaitFacet === 'all-held' || r.lastWaitFacet === 'fix-in-progress' ? 'waiting'
+      : settled.waiting || r.agentWait || r.lastWaitFacet === 'all-held' || r.lastWaitFacet === 'fix-in-progress' ? 'waiting'
       : active ? 'working' : null;
     return {
       key: r.conversationKey, title: r.title, goal: r.goal, state, stateWords: state === 'paused' && r.pausedBy ? `Paused by you since ${dayWords(r.pausedBy.at, ctx.now, ctx.timeZone)}` : withRestart(stateWords, state, r.conversationKey, ctx), stateSince, lastCheckAt: r.lastCheckAt,
@@ -516,7 +461,8 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     if (home.chatActivity && byKey.get(from)?.some((c) => c.lane !== 'done')) home.chatActivity = null; // an open card keeps the chat in sight
     home.moreCards += row.moreCards + Math.max(0, cards.length - PROJECTS_MAX_CARDS_PER_PROJECT);
   }
-  const projects = all.filter((p) => !folded.has(p.key)).sort((x, y) => STATE_ORDER.indexOf(x.state) - STATE_ORDER.indexOf(y.state) || x.title.localeCompare(y.title));
+  const projects = all.filter((p) => !folded.has(p.key)).sort((x, y) => STATE_ORDER.indexOf(x.state) - STATE_ORDER.indexOf(y.state)
+    || Number(waiting.has(x.key)) - Number(waiting.has(y.key)) || x.title.localeCompare(y.title));
   // Work elsewhere never changes a verdict, moves cards or combines rows.
   // Only owners reach this read. Check the destination's own audience as well.
   if (registry.workLinks?.size && !registry.couldNotCheck.length && cos !== 'failed') {

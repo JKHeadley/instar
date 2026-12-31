@@ -34324,6 +34324,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const fromTopic = t ? telegram?.getTopicName(Number(t[1])) ?? null : null;
                   return typeof fromTopic === 'string' && fromTopic.trim() ? fromTopic : null;
                 },
+                timeZone: (config as { timezone?: string }).timezone || undefined,
                 localHour: (ms) => { try { return Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: false, timeZone: (config as { timezone?: string }).timezone || undefined }).format(new Date(ms))) % 24; } catch { /* @silent-fallback-ok: an invalid timezone falls back to the machine's local hour */ return new Date(ms).getHours(); } },
                 sign: (c) => idMod.sign(c, localSigningKeyPem),
                 ownerResolvable: () => telegram?.getVerifiedOwner() !== undefined,
