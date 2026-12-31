@@ -141,6 +141,9 @@ export class ReplicatedPeerStreamReader {
   private readonly logger?: (msg: string) => void;
   private witnessIndexTrusted = false;
   private readonly foldCache = new Map<string, { signature: string; fold: Map<string, Map<string, OriginRecord>> }>();
+  private readonly momentumFiles = new Map<string, {
+    stamp: string; records: OriginRecord[]; bytes: number;
+  }>();
   private readonly witnessIndex = new Map<string, WitnessIndexEntry>();
   private loggedWitnessParityMismatch = false;
   private witnessGeneration = 0;
@@ -435,20 +438,84 @@ export class ReplicatedPeerStreamReader {
       const result = validateReplicatedEnvelope(data as Record<string, unknown>, schema, NOOP_COUNTERS);
       if (!result.ok) continue;
       const origin = result.envelope.origin;
-      const recordKey = result.envelope.recordKey;
       const rec: OriginRecord = { origin, envelope: result.envelope, data: result.storeFields };
-      let byOrigin = out.get(recordKey);
-      if (!byOrigin) {
-        byOrigin = new Map<string, OriginRecord>();
-        out.set(recordKey, byOrigin);
+      this.keepLatest(out, rec);
+    }
+  }
+
+  private keepLatest(out: Map<string, Map<string, OriginRecord>>, rec: OriginRecord): void {
+    const key = rec.envelope.recordKey;
+    let group = out.get(key);
+    if (!group) { group = new Map(); out.set(key, group); }
+    const prior = group.get(rec.origin);
+    // Strict comparison preserves the first record on a tie, including tombstones.
+    if (!prior || HybridLogicalClock.compare(rec.envelope.hlc, prior.envelope.hlc) > 0) group.set(rec.origin, rec);
+  }
+
+  /** Reuse successful project reads only while every file attribute still matches.
+   * An append changes the current file stamp. Replay each file in directory order so an equal
+   * clock still keeps the first record, exactly as in the original one-pass fold. */
+  readMomentumPeers(): { records: Map<string, OriginRecord[]>; complete: boolean } {
+    const kind = 'project-momentum-record';
+    const reg = this.registry.getByKind(kind);
+    const records = new Map<string, OriginRecord[]>();
+    if (!reg) return { records, complete: false };
+    const list = (): string[] | null => {
+      try {
+        return this.peerStreamFiles(kind, this.io.readdirSync(this.peersDir()) as string[]);
+      } catch (err) { /* @silent-fallback-ok: only an absent peers directory is empty */
+        return (err as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
       }
-      const prior = byOrigin.get(origin);
-      // Keep the LATEST record per (origin, recordKey) by HLC-max (a delete is a
-      // tombstone — kept, so the union resolves delete↔put deterministically).
-      if (!prior || HybridLogicalClock.compare(rec.envelope.hlc, prior.envelope.hlc) > 0) {
-        byOrigin.set(origin, rec);
+    };
+    const files = list();
+    if (!files) return { records, complete: false };
+    const present = new Set(files);
+    for (const file of this.momentumFiles.keys()) {
+      if (!present.has(file)) this.momentumFiles.delete(file);
+    }
+    const folded = new Map<string, Map<string, OriginRecord>>();
+    let complete = true;
+    let remaining = FOLD_CACHE_MAX_BYTES;
+    const stamps = new Map<string, string>();
+    for (const file of files) {
+      const archive = /\.project-momentum-record\.\d+\.jsonl$/.test(file);
+      const before = this.streamStamp([file], true);
+      if (!before) { complete = false; continue; }
+      stamps.set(file, before.signature);
+      let saved = this.momentumFiles.get(file);
+      if (saved?.stamp !== before.signature) {
+        this.momentumFiles.delete(file);
+        const read = readTailTolerant(this.io, file, Number.MAX_SAFE_INTEGER, READ_BYTE_CEILING, { allowMissing: false });
+        const valid = !read.ioFailed && !read.truncated && !read.skippedCorrupt
+          && (read.entries.length > 0 || (!archive && before.bytes === 0));
+        if (!valid) {
+          complete = false;
+          this.foldEntries(folded, read.entries, kind, reg.schema);
+          continue;
+        }
+        const part = new Map<string, Map<string, OriginRecord>>();
+        this.foldEntries(part, read.entries, kind, reg.schema);
+        const rows = [...part.values()].flatMap(group => [...group.values()]);
+        // Charge retained records, not the superseded history on disk.
+        const bytes = rows.reduce((n, row) => n + Buffer.byteLength(JSON.stringify(row)), 0);
+        saved = { stamp: before.signature, records: rows, bytes };
+      }
+      for (const row of saved.records) this.keepLatest(folded, row);
+      if (saved.bytes <= remaining) {
+        remaining -= saved.bytes;
+        this.momentumFiles.set(file, saved);
+      } else this.momentumFiles.delete(file);
+    }
+    const after = list();
+    if (!after || after.length !== files.length || after.some(file => !present.has(file))) complete = false;
+    for (const [file, stamp] of stamps) {
+      if (this.streamStamp([file], true)?.signature !== stamp) {
+        this.momentumFiles.delete(file);
+        complete = false;
       }
     }
+    for (const [key, group] of folded) records.set(key, structuredClone([...group.values()]));
+    return { records, complete };
   }
 
   /** Read the bytes used by the fold once and carry their observed coverage to the caller. */
@@ -510,14 +577,14 @@ export class ReplicatedPeerStreamReader {
   }
 
   /** What changes when any stream file does: its path, size, mtime and inode. Null = unknown, do not cache. */
-  private streamStamp(files: string[]): { signature: string; bytes: number } | null {
+  private streamStamp(files: string[], includeChangeTime = false): { signature: string; bytes: number } | null {
     let bytes = 0;
     const parts: string[] = [];
     try {
       for (const file of [...files].sort()) {
         const st = this.io.statSync(file);
         bytes += st.size;
-        parts.push(`${file}:${st.size}:${st.mtimeMs}:${st.ino}`);
+        parts.push(`${file}:${st.size}:${st.mtimeMs}:${st.ino}${includeChangeTime ? ':' + st.ctimeMs : ''}`);
       }
     } catch { /* @silent-fallback-ok: a file that vanished mid-read just means this fold is not cached; the read itself still runs. */
       return null;
@@ -734,11 +801,11 @@ export class ReplicatedPeerStreamReader {
   }
 
   /** Every peer replica current + archive stream file for `kind` (quarantine excluded). */
-  private peerStreamFiles(kind: JournalKind): string[] {
+  private peerStreamFiles(kind: JournalKind, listed?: string[]): string[] {
     const dir = this.peersDir();
     let names: string[];
     try {
-      names = this.io.readdirSync(dir) as string[];
+      names = listed ?? this.io.readdirSync(dir) as string[];
     } catch { /* @silent-fallback-ok: peers dir absent = no peers yet (single-machine / fresh) — an empty union, never an error. */
       return [];
     }
