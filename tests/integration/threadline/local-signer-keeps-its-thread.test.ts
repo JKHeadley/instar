@@ -28,6 +28,7 @@ import { ConversationStore } from '../../../src/threadline/ConversationStore.js'
 import { ThreadLog } from '../../../src/threadline/ThreadLog.js';
 import { ThreadMessageRecorder } from '../../../src/threadline/recordThreadMessage.js';
 import { ListenerSessionManager } from '../../../src/threadline/ListenerSessionManager.js';
+import { RESENT_COPY_NOTICE } from '../../../src/threadline/InboundIdLedger.js';
 import { createTempProject, createMockSessionManager } from '../../helpers/setup.js';
 import type { TempProject } from '../../helpers/setup.js';
 import type { InstarConfig } from '../../../src/core/types.js';
@@ -164,7 +165,8 @@ describe('two signed messages on one thread — the real local route', () => {
   const reply = (to: LocalSender, threadId: string, inReplyTo: string) => request(app).post('/threadline/relay-send')
     .set('Authorization', `Bearer ${AUTH}`).send({ targetAgent: to.name, message: 'an answer', threadId, inReplyTo });
 
-  it.each(['enforced', 'watched'] as const)('delivers a signed reply on a moved number once to the asking session and its history (%s)', async (mode) => {
+  /** A question of ours on `thread`, and a signed reply to it that arrives on another number. `post` sends that same reply. */
+  const signedReply = (mode: 'enforced' | 'watched') => {
     signatures(mode);
     linked.mockClear();
     const thread = crypto.randomUUID();
@@ -184,21 +186,47 @@ describe('two signed messages on one thread — the real local route', () => {
       const signed = signEnvelope({ ...plain, transport, message: { ...plain.message, inReplyTo: sent } }, alice);
       return request(app).post('/messages/relay-agent').set('Authorization', `Bearer ${token}`).send(signed);
     };
+    return { thread, moved, plain, post };
+  };
+
+  it.each(['enforced', 'watched'] as const)('delivers a signed reply on a moved number once when it is repeated during the first delivery (%s)', async (mode) => {
+    const { thread, moved, plain, post } = signedReply(mode);
+    // The first delivery stays open until the repeat has its answer, however fast or slow the computer is.
+    let repeatAnswered = (): void => {};
+    const held = new Promise<void>((resolve) => { repeatAnswered = resolve; });
+    linked.mockImplementationOnce(async () => { await held; return { kind: 'routed', deliveryMode: 'live-inject' }; });
     expect((await post()).body.signature).toMatchObject({ mode: mode === 'enforced' ? 'enforcing' : 'dry-run', verified: true });
-    expect([200, 409]).toContain((await post()).status);
+    await vi.waitFor(() => expect(linked).toHaveBeenCalledTimes(1), { timeout: 15_000 });
+    const repeat = await post().then((answer) => answer).finally(repeatAnswered);
+    expect(repeat.status).toBe(409);
+    expect(repeat.body).toMatchObject({ deduped: true, disposition: 'admitted' });
     const port = (server as unknown as { server: { address(): { port: number } } }).server.address().port;
     // The history endpoint stamps a backfill marker for an empty thread. Check absence without creating it.
     expect(threads.place(moved)).toBeNull();
     expect(new ThreadLog(project.stateDir).read(moved).entries).toEqual([]);
     const history = await getThreadHistoryViaHttp(thread, 10, port, AUTH);
     expect(history.messages).toMatchObject([{ id: plain.message.id, threadId: thread, body: plain.message.body }]);
-    await vi.waitFor(() => expect(linked).toHaveBeenCalledTimes(1));
+    expect(linked).toHaveBeenCalledTimes(1);
     expect(linked).toHaveBeenCalledWith(expect.objectContaining({
       threadEntry: expect.objectContaining({ originTopicId: 31, originSessionName: 'asking' }),
       envelope: expect.objectContaining({ message: expect.objectContaining({ threadId: thread, id: plain.message.id }) }),
     }));
     expect(starts).toHaveLength(0);
     expect((await arrives(alice, moved)).named).toBe(moved);
+  });
+
+  it.each(['enforced', 'watched'] as const)('hands on the same signed reply again, marked as a resent copy, once the first delivery has ended (%s)', async (mode) => {
+    const { thread, plain, post } = signedReply(mode);
+    expect((await post()).status).toBe(200);
+    await vi.waitFor(() => expect(linked).toHaveBeenCalledTimes(1), { timeout: 15_000 });
+    // While the first delivery still ends, the repeat is refused and hands nothing on.
+    await vi.waitFor(async () => expect((await post()).status).toBe(200), { timeout: 15_000 });
+    await vi.waitFor(() => expect(linked).toHaveBeenCalledTimes(2), { timeout: 15_000 });
+    const bodies = linked.mock.calls.map((call) => (call as unknown as [{ envelope: { message: { threadId: string; body: string } } }])[0].envelope.message);
+    expect(bodies.map((message) => message.threadId)).toEqual([thread, thread]);
+    expect(bodies[0].body).toBe(plain.message.body);
+    expect(bodies[1].body).toContain(RESENT_COPY_NOTICE);
+    expect(bodies[1].body).toContain(plain.message.body);
   });
 
   it('the second message of the same signer stays on its thread', async () => {
