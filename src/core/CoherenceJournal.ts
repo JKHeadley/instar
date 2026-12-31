@@ -1979,27 +1979,46 @@ export class CoherenceJournal {
     const archives = this.io.existsSync(this.dirPath()) ? listed() : [];
     if (archives === null) return { entries: [], complete: false };
     const files = [...archives.map((a) => ({ file: path.join(this.dirPath(), a), current: false })), { file: this.currentFilePath(kind), current: true }];
+    const project = kind === 'project-momentum-record';
+    const fileStamp = (file: string, st: fs.Stats) =>
+      `${file}:${st.size}:${st.mtimeMs}:${st.ino}${project ? ':' + st.ctimeMs : ''}`;
     const stamp = (): string | null => {
       try {
         return files.map((f) => {
           if (f.current && !this.io.existsSync(f.file)) return `${f.file}:none`;
-          const st = this.io.statSync(f.file); return `${f.file}:${st.size}:${st.mtimeMs}:${st.ino}`;
+          return fileStamp(f.file, this.io.statSync(f.file));
         }).join('|');
       } catch { /* @silent-fallback-ok: no stamp only means that this read is not kept */ return null; }
     };
     const before = stamp(), kept = this.completeReads.get(kind);
     if (kept && kept.stamp === before && kept.bytes <= maxTotalBytes) return { entries: kept.entries.slice(), complete: true };
     this.completeReads.delete(kind);
+    // The project reader still owes every row in source order. Reuse only the
+    // immutable parts, within the same total read ceiling, even after an append.
+    const next = new Map<string, { stamp: string; entries: JournalEntry[] }>();
     const entries: JournalEntry[] = [];
     let complete = true, total = 0;
     for (const f of files) {
       if (!this.io.existsSync(f.file)) { if (!f.current) complete = false; continue; }
       let text: string;
       try {
-        total += this.io.statSync(f.file).size;
+        const st = this.io.statSync(f.file);
+        total += st.size;
         if (total > maxTotalBytes) return { entries, complete: false };
+        if (project && !f.current) {
+          const key = fileStamp(f.file, st);
+          const saved = this.projectArchives.get(f.file);
+          if (saved?.stamp === key) {
+            for (const entry of saved.entries) entries.push(entry);
+            next.set(f.file, saved);
+            continue;
+          }
+          if (!st.size) complete = false;
+          if (total <= 64 * 1024 * 1024) next.set(f.file, { stamp: key, entries: [] });
+        }
         text = this.io.readFileSync(f.file, 'utf-8') as string;
       } catch { /* @silent-fallback-ok: reported to the caller as complete:false, which refuses */ return { entries, complete: false }; }
+      const start = entries.length;
       const lines = text.split('\n');
       for (let i = 0; i < lines.length; i++) {
         const ln = lines[i];
@@ -2012,12 +2031,20 @@ export class CoherenceJournal {
         const tornTail = f.current && i === lines.length - 1;
         if (!tornTail) complete = false;
       }
+      const part = next.get(f.file);
+      if (part) {
+        part.entries = entries.slice(start);
+        if (!part.entries.length) complete = false;
+      }
     }
     // A rotation between listing and reading would leave a whole archive unread: list again and compare.
     const after = this.io.existsSync(this.dirPath()) ? listed() : [];
     if (after === null || after.join('|') !== archives.join('|')) complete = false;
     // A write during the read: today's answer stands, but it is not kept.
-    if (complete && before !== null && total <= KEPT_READ_MAX_BYTES && stamp() === before) this.completeReads.set(kind, { stamp: before, bytes: total, entries: entries.slice() });
+    if (project) {
+      if (before === null || stamp() !== before) complete = false;
+      if (complete) this.projectArchives = next;
+    } else if (complete && before !== null && total <= KEPT_READ_MAX_BYTES && stamp() === before) this.completeReads.set(kind, { stamp: before, bytes: total, entries: entries.slice() });
     return { entries, complete };
   }
 
@@ -2031,6 +2058,7 @@ export class CoherenceJournal {
     return readTailTolerant(this.io, filePath, limit, byteCeiling, checkIo ? { allowMissing: true } : undefined);
   }
 
+  private projectArchives = new Map<string, { stamp: string; entries: JournalEntry[] }>();
   private readonly completeReads = new Map<JournalKind, { stamp: string; bytes: number; entries: JournalEntry[] }>();
 
   // ---- single-process lock ------------------------------------------------
