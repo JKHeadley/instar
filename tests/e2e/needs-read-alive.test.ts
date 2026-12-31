@@ -23,6 +23,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
+import { buildInboxCatchUp } from '../../src/monitoring/contextLayers/inboxCatchUp.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 
 const HOST = 'echo-needs-e2e.example.dev';
@@ -40,6 +41,8 @@ async function boot(
   ownerNeedsCandidate?: ConstructorParameters<typeof AgentServer>[0]['ownerNeedsCandidate'],
   ownerNeedsWithdrawalJournalFor?: ConstructorParameters<typeof AgentServer>[0]['ownerNeedsWithdrawalJournalFor'],
   over: Record<string, unknown> = {},
+  catchUpSetting: () => unknown = () => false,
+  summarize: () => string = () => '',
 ) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'needs-e2e-'));
   dirs.push(dir);
@@ -60,7 +63,11 @@ async function boot(
   // Capacity is full, but this ordinary wait requires no person to intervene.
   sessionManager.getCachedRunningSessions = () => ({count:1,sessions:[]});
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), tunnel, ownerNeedsCandidate, ownerNeedsWithdrawalJournalFor });
+  const inboxCatchUp = buildInboxCatchUp({
+    config: config as never, setting: catchUpSetting, enqueue: (_lane, fn) => fn(new AbortController().signal),
+    intelligence: { singleSubscription: true, evaluate: async () => summarize() },
+  });
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), tunnel, ownerNeedsCandidate, ownerNeedsWithdrawalJournalFor, inboxCatchUp });
   servers.push(server);
   return { server, config };
 }
@@ -90,7 +97,9 @@ describe('Needs-you read — production wiring', () => {
   });
 
   it('is alive for the console and an owner phone, honest about what it could not check', async () => {
-    const { server, config } = await boot();
+    let catchUpOn = true;
+    let summaries = 0;
+    const { server, config } = await boot(undefined, undefined, {}, () => catchUpOn, () => { summaries++; return 'The boots arrived.'; });
     const app = server.getApp();
     const auth = (q: request.Test) => q.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'needs-e2e');
     expect((await request(app).get('/needs')).status).toBe(401);
@@ -214,6 +223,26 @@ describe('Needs-you read — production wiring', () => {
       expect.objectContaining({ origin: 'needs', outcome: 'finished', status: 503 }),
       expect.objectContaining({ origin: 'mobile-needs', outcome: 'finished', status: 503 }),
     ]));
+    // The owner's phone puts a question off and takes that back; the browser's list follows at once. The agent's key may not.
+    const { reminder, title } = (await send('GET', '/mobile/needs?inbox=active')).body.items.find((i: { reminder?: unknown }) => i.reminder);
+    const later = async () => (await auth(request(app).get('/needs?inbox=later'))).body;
+    const putOff = { ref: reminder.ref, changedMs: reminder.changedMs, until: Date.now() + 3600000 };
+    expect((await auth(request(app).post('/mobile/needs/reminder')).send(putOff)).status).toBe(403);
+    const saved = await send('POST', '/mobile/needs/reminder', putOff);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await later()).items).toMatchObject([{ title }]);
+    expect((await send('POST', '/mobile/needs/reminder', putOff)).status).toBe(409);
+    expect((await send('POST', '/mobile/needs/reminder', { ...saved.body.reminder, until: null })).status).toBe(200);
+    expect((await later()).inbox.later).toBe(0);
+    // "Catch me up" from the phone, and its honest answer where the owner switched it off.
+    const unread = { ref: 'app:trail', viewer: 'reader', start: { atMs: 1, id: 'out:1' }, end: 2, count: 1, rows: [{ atMs: 2, id: 'out:2', text: 'Your boots are here.' }] };
+    const byKey = await auth(request(app).post('/mobile/inbox/summary')).send(unread);
+    expect([byKey.status, byKey.body.error, summaries]).toEqual([403, 'owner-device-required', 0]);
+    expect((await auth(request(app).post('/inbox/summary')).send(unread)).body).toEqual({ summary: 'The boots arrived.' });
+    expect((await send('POST', '/mobile/inbox/summary', { ...unread, viewer: 'phone' })).body).toEqual({ summary: 'The boots arrived.' });
+    expect(summaries).toBe(2);
+    catchUpOn = false;
+    expect((await send('POST', '/mobile/inbox/summary', unread)).status).toBe(503);
     // A closed item changes the current list before the owner's first-page cache expires.
     expect(attention.setStatus('desktop-1', 'DONE')).toBeDefined();
     const stale = await send('GET', '/mobile/needs?cursor=' + encodeURIComponent(phone.body.continuation.nextCursor));
