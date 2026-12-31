@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-a-lost-connection-is-told-once-in-its-own-conversation",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T01:12:13.040Z",
+  "artifactPath": "upgrades/side-effects/group-a-lost-connection-is-told-once-in-its-own-conversation.md",
+  "artifactSha256": "56bc32aad625c51ac83cf14976d1627dc5ec71286821718240755b793e44b25f",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/monitoring/SocketDisconnectSentinel.ts",
+    "src/monitoring/sentinelWiring.ts",
+    "tests/integration/silently-stopped-trio-wiring.test.ts",
+    "tests/unit/PostUpdateMigrator-reaperPressureSentence.test.ts",
+    "tests/unit/monitoring/SocketDisconnectSentinel.test.ts",
+    "tests/unit/monitoring/sentinelWiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About a hundred lines in four source files around one existing function, a message into the own conversation. No stored format, no route, no setting. If a line comes wrongly, a revert ends it and nothing is lost. The automatic signal reads tier 2, because the updater is touched: there one sentence of the guide that every agent reads is replaced, once. After a revert that sentence would stay until the next change of the guide; it changes no behaviour. No setting is added; the word it saw stands in that sentence.",
+  "eli16Path": "upgrades/side-effects/a-lost-connection-is-told-once-in-its-own-conversation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-lost-connection-is-told-once-in-its-own-conversation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a83bd6822cc979875ddbfecbb790a7e50694095a425825678d505e88a458f93a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T01:12:13.843Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "at most two messages per case to the person. The tries to reconnect stay as they were; one is left out when the session is already back"
+  }
+}

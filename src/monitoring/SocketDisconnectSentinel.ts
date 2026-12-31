@@ -37,14 +37,28 @@ export interface SocketDisconnectState {
   status: SocketDisconnectStatus;
 }
 
+/** `topic`: the conversation that has the line; null: claimed, delivery not proven. */
+interface LostConnection { topic: number | null }
+
+/** What the record of an earlier start holds, by session. */
+export interface LostConnectionsBefore {
+  /** Given up and not over: neither told nor tried a second time. */
+  lost: Map<string, number | null>;
+  /** Over, and the conversation that has the line does not know it yet. A new loss is a new case. */
+  back: Map<string, number>;
+}
+
 export interface SocketDisconnectSentinelDeps {
   /**
-   * Inject a recovery nudge into the session: typically Ctrl+C then Enter.
-   * Returns whether the injection was accepted.
+   * Inject a recovery nudge into the session. Returns whether the injection was accepted.
    */
   resumeFn: (sessionName: string) => Promise<boolean>;
-  /** Route a user-facing message; server.ts owns topic routing. */
-  notifyFn: (sessionName: string, text: string) => Promise<void>;
+  /** Write into the session's own conversation, or into `topic`. The conversation that has the message, or null. */
+  notifyFn: (sessionName: string, text: string, topic?: number) => Promise<number | null>;
+  /** False at night: the person is told in the morning, if it is still true then. */
+  mayTell?: (now: number) => boolean;
+  /** Puts on record that a case, or its end, is being told, before it is. False: not recorded, so nothing is said. */
+  claim?: (sessionName: string, what: 'telling' | 'telling-end') => boolean;
   /** Peek at the session's most recent tmux output. Returns a string that
    * may be empty if the session has no recent output. */
   getRecentOutput: (sessionName: string) => string;
@@ -57,6 +71,8 @@ export interface SocketDisconnectSentinelDeps {
    */
   observePass?: (names: string[]) => Promise<(name: string) => string | undefined>;
   listSessionNames?: () => string[];
+  /** Told or claimed cases from before this start, each with the conversation that has the line, or null. */
+  openBefore?: LostConnectionsBefore;
   /** Override Date.now (tests). */
   now?: () => number;
   /** Override timer setters (tests). */
@@ -111,6 +127,10 @@ export class SocketDisconnectSentinel extends EventEmitter {
   private readonly cfg: Required<SocketDisconnectSentinelConfig>;
   private readonly states = new Map<string, SocketDisconnectState>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Claimed cases; one case until the error is gone from the screen. */
+  private readonly cases = new Map<string, LostConnection>();
+  /** Told cases that are over, until the person has heard that too. */
+  private readonly back = new Map<string, LostConnection>();
   private tickHandle: ReturnType<typeof setInterval> | null = null;
   /** Liveness of the tick loop (GUARD-POSTURE-ENDPOINT-SPEC §2.2): 0 = never ticked. */
   private lastTickAt = 0;
@@ -118,6 +138,8 @@ export class SocketDisconnectSentinel extends EventEmitter {
   constructor(private readonly deps: SocketDisconnectSentinelDeps, cfg: SocketDisconnectSentinelConfig = {}) {
     super();
     this.cfg = mergeDefaults(DEFAULT_CONFIG, cfg);
+    for (const [name, topic] of deps.openBefore?.lost ?? []) this.cases.set(name, { topic });
+    for (const [name, topic] of deps.openBefore?.back ?? []) this.back.set(name, { topic });
   }
 
   /**
@@ -156,14 +178,14 @@ export class SocketDisconnectSentinel extends EventEmitter {
     this.pass = pass;
     void (async () => {
       const sample = this.deps.observePass
-        ? await this.deps.observePass(names.filter(name => !this.states.has(name)))
+        ? await this.deps.observePass(names.filter(name => !this.isRecoveryActive(name)))
         : undefined;
       for (const name of names) {
         if (this.pass !== pass) return;
-        if (this.states.has(name)) continue; // already handling
+        if (this.isRecoveryActive(name)) continue; // already handling
         const output = sample?.(name) ?? await read(name).catch(() => null); // @silent-fallback-ok: an unreadable pane is read again at the next tick
         if (this.pass !== pass) return; // stopped while reading
-        if (output !== null && detectSocketDisconnect(output)) this.report(name);
+        if (output !== null) this.judge(name, output);
       }
     })().catch(() => { // @silent-fallback-ok: warn below and retry the screen read on the next tick
       console.warn('[SocketDisconnectSentinel] Could not read the session screens this round.');
@@ -176,10 +198,30 @@ export class SocketDisconnectSentinel extends EventEmitter {
   /** Called by the tick loop (or by an event trigger) for each tracked session. */
   scanSession(sessionName: string): void {
     if (!this.cfg.enabled) return;
-    if (this.states.has(sessionName)) return; // already handling
-    const output = this.deps.getRecentOutput(sessionName);
-    if (!detectSocketDisconnect(output)) return;
-    this.report(sessionName);
+    if (this.isRecoveryActive(sessionName)) return; // already handling
+    this.judge(sessionName, this.deps.getRecentOutput(sessionName));
+  }
+
+  /** The error on the screen starts a recovery, or is told once that was given up; its absence ends the case. */
+  private judge(sessionName: string, output: string): void {
+    const state = this.states.get(sessionName);
+    if (detectSocketDisconnect(output)) {
+      if (state?.status === 'escalated') void this.tell(sessionName, state.detectedAt);
+      else this.report(sessionName);
+    } else if (output) { // an empty reading proves nothing
+      if (state || this.cases.has(sessionName)) this.reconnected(sessionName);
+      const lost = this.back.get(sessionName);
+      if (lost && this.byDay()) void this.tellBack(sessionName, lost);
+    }
+  }
+
+  private reconnected(sessionName: string): void {
+    this.emit('notice-log', sessionName, `${friendlyName(sessionName)} is reconnected and back to work.`);
+    this.emit('recovered', sessionName);
+    this.clear(sessionName);
+    const lost = this.cases.get(sessionName);
+    this.cases.delete(sessionName);
+    if (lost && lost.topic !== null) this.back.set(sessionName, lost);
   }
 
   /**
@@ -198,6 +240,7 @@ export class SocketDisconnectSentinel extends EventEmitter {
       status: 'detected',
     };
     this.states.set(sessionName, state);
+    if (this.cases.has(sessionName)) { state.status = 'escalated'; return; } // given up before this start
 
     // Routine connection status belongs in the log. Escalation remains the user-facing path.
     this.emit('notice-log', sessionName, `${friendlyName(sessionName)} lost its connection to Claude Code. Trying to recover; will let you know if it can't.`);
@@ -249,6 +292,8 @@ export class SocketDisconnectSentinel extends EventEmitter {
   private async runAttempt(sessionName: string): Promise<void> {
     const state = this.states.get(sessionName);
     if (!state) return;
+    const output = this.deps.getRecentOutput(sessionName);
+    if (output && !detectSocketDisconnect(output)) { this.reconnected(sessionName); return; } // back during the wait
     const now = (this.deps.now ?? Date.now)();
     state.attempts += 1;
     state.lastInjectAt = now;
@@ -279,36 +324,50 @@ export class SocketDisconnectSentinel extends EventEmitter {
     const output = this.deps.getRecentOutput(sessionName);
     // Heuristic: if the disconnect pattern no longer appears in the recent
     // output, the session has progressed past the freeze.
-    if (!detectSocketDisconnect(output)) {
-      state.status = 'recovered';
-      this.emit('notice-log', sessionName, `${friendlyName(sessionName)} is reconnected and back to work.`);
-      this.emit('recovered', sessionName);
-      this.clear(sessionName);
+    if (output && !detectSocketDisconnect(output)) {
+      this.reconnected(sessionName);
       return;
     }
     // Still stuck → next attempt.
     this.scheduleNextAttempt(sessionName);
   }
 
+  /** Given up. The state stays until the error is gone from the screen; the look at the screens tells the person (`judge`). */
   private escalate(sessionName: string): void {
     const state = this.states.get(sessionName);
     if (!state) return;
     state.status = 'escalated';
-    const minutes = Math.max(1, Math.round(((this.deps.now ?? Date.now)() - state.detectedAt) / 60_000));
-    void this.notify(
-      sessionName,
-      `${friendlyName(sessionName)} lost its connection about ${minutes} minutes ago, and I have not been able to reconnect it. It may not be working right now.`,
-    );
     this.emit('escalated', sessionName);
-    // Keep state so a subsequent scanSession doesn't re-report the same outage.
   }
 
-  private async notify(sessionName: string, text: string): Promise<void> {
-    try {
-      await this.deps.notifyFn(sessionName, text);
-    } catch (err) {
-      this.emit('notify-error', { sessionName, err });
-    }
+  private byDay(): boolean {
+    return this.deps.mayTell?.((this.deps.now ?? Date.now)()) ?? true;
+  }
+
+  /** Once per case: the claim is on record before the line goes out, so a restart in between repeats nothing. */
+  private async tell(sessionName: string, detectedAt: number): Promise<void> {
+    if (this.cases.has(sessionName) || !this.byDay()) return;
+    const lost: LostConnection = { topic: null };
+    this.cases.set(sessionName, lost);
+    const minutes = Math.max(1, Math.round(((this.deps.now ?? Date.now)() - detectedAt) / 60_000));
+    lost.topic = (this.deps.claim?.(sessionName, 'telling') ?? true) ? await this.notify(
+      sessionName,
+      `I lost my connection about ${minutes === 1 ? 'a minute' : `${minutes} minutes`} ago and couldn't get it back. Until that's repaired, answers here may be late or missing.`,
+    ) : null;
+    if (lost.topic === null) { this.emit('not-told', sessionName); return; }
+    this.emit('told', sessionName, lost.topic);
+    if (this.cases.get(sessionName) !== lost) this.back.set(sessionName, lost); // it came back while the line was on its way
+  }
+
+  private async tellBack(sessionName: string, lost: LostConnection): Promise<void> {
+    this.back.delete(sessionName);
+    const topic = (this.deps.claim?.(sessionName, 'telling-end') ?? true) ? await this.notify(sessionName, "I'm back.", lost.topic ?? undefined) : null;
+    if (topic === null) this.emit('not-told', sessionName);
+  }
+
+  private async notify(sessionName: string, text: string, topic?: number): Promise<number | null> {
+    // @silent-fallback-ok: null leads to 'not-told', which the server records.
+    return this.deps.notifyFn(sessionName, text, topic).catch(() => null);
   }
 
   private setTimer(fn: () => void, ms: number): ReturnType<typeof setTimeout> {

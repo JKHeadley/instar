@@ -1,0 +1,140 @@
+{
+  "ts": "2026-12-31T01:12:37.604Z",
+  "slug": "group-a-lost-connection-is-told-once-in-its-own-conversation",
+  "headCommit": "103160839edf89b91e515ba9a710706696e73447",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 186,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/SocketDisconnectSentinel.ts",
+      "src/monitoring/sentinelWiring.ts"
+    ],
+    "addedLines": 150,
+    "deletedLines": 36
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a83bd6822cc979875ddbfecbb790a7e50694095a425825678d505e88a458f93a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "at most two messages per case to the person. The tries to reconnect stay as they were; one is left out when the session is already back"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About a hundred lines in four source files around one existing function, a message into the own conversation. No stored format, no route, no setting. If a line comes wrongly, a revert ends it and nothing is lost. The automatic signal reads tier 2, because the updater is touched: there one sentence of the guide that every agent reads is replaced, once. After a revert that sentence would stay until the next change of the guide; it changes no behaviour. No setting is added; the word it saw stands in that sentence.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T01-12-13-040Z-group-a-lost-connection-is-told-once-in-its-own-conversation-3fffc8d0.json",
+      "hash": "0685aef8bc7d78b6d6c0fbb745749de8fa7877a0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-lost-connection-is-told-once-in-its-own-conversation.md",
+      "hash": "e07ea7217c13f46c62e5ac206fcc26df815fbac6",
+      "stagedHash": "e07ea7217c13f46c62e5ac206fcc26df815fbac6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 31
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 70
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 82
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 149
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 73
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 201
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 82
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 200
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 148
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 118
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 100
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 898
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "00f71c626aba68501261439471eeee08fbff7dd9",
+        "stagedBlob": "477dd1d909ef8e13d0943d0a15378f52ae401ca2"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "7256d299dc294dcef1fd9c16131c1e3d1a639101",
+        "stagedBlob": "08c0a98c1a14ec397ba94fe3e043bfb231460f79"
+      },
+      {
+        "path": "src/monitoring/SocketDisconnectSentinel.ts",
+        "added": 87,
+        "deleted": 28,
+        "baseBlob": "b726d1be7ce95d3826fa0fed11f188134ef16b2d",
+        "stagedBlob": "c7d6c6822594db1b14c5773d9a550deca03a5d32"
+      },
+      {
+        "path": "src/monitoring/sentinelWiring.ts",
+        "added": 36,
+        "deleted": 5,
+        "baseBlob": "e5ed4eef5c193b4f43c10196808f1067d8754955",
+        "stagedBlob": "a952377b74e4501d077522ba1ab06d290cbaec7f"
+      }
+    ]
+  }
+}
