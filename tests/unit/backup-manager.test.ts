@@ -24,6 +24,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -744,19 +745,150 @@ describe('BackupManager', () => {
     });
 
     it('counts the active jobs whose program the snapshot does not hold', () => {
-      fs.mkdirSync(path.join(home, 'tools'));
-      fs.writeFileSync(path.join(home, 'tools', 'count-boats.py'), 'print(3)\n');
-      job('count-boats', { type: 'script', value: 'python3 tools/count-boats.py' });
-      job('count-boats-off', { type: 'script', value: 'python3 tools/count-boats.py' }, { enabled: false });
+      // Beside the agent's folder, so it belongs to somebody else and is never taken along.
+      const elsewhere = createTempDir();
+      onTestFinished(() => cleanup(elsewhere));
+      const boats = path.join(elsewhere, 'count-boats.py');
+      fs.writeFileSync(boats, 'print(3)\n');
+      job('count-boats', { type: 'script', value: `python3 ${boats}` });
+      job('count-boats-off', { type: 'script', value: `python3 ${boats}` }, { enabled: false });
       put('scripts/feed-ducks.sh', 'echo fed\n');
       put('jobs.json', JSON.stringify([
         { slug: 'feed-ducks', enabled: true, execute: { type: 'script', value: '.instar/scripts/feed-ducks.sh' } },
-        { slug: 'old-boats', enabled: true, execute: { type: 'prompt', value: 'Run tools/count-boats.py, then rest.' } },
+        { slug: 'old-boats', enabled: true, execute: { type: 'prompt', value: `Run ${boats} then rest.` } },
       ]));
       const manager = new BackupManager(stateDir);
       manager.createSnapshot('manual');
 
       expect(manager.listSnapshots()[0].jobFiles).toEqual({ saved: 3, leftOut: {}, jobsWithFileNotSaved: 2 });
+      expect(manager.listSnapshots()[0].besideFiles).toBeUndefined();
+    });
+
+    describe('a program outside the saved folders, and a new folder', () => {
+      const beside = (relative: string, content: string, mode = 0o644): string => {
+        const file = path.join(home, relative);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, content);
+        fs.chmodSync(file, mode);
+        return file;
+      };
+      /** An empty home with nothing but the snapshot. */
+      const emptyHome = (id: string): string => {
+        const next = createTempDir();
+        onTestFinished(() => cleanup(next));
+        fs.mkdirSync(path.join(next, '.instar', 'backups'), { recursive: true });
+        fs.cpSync(path.join(stateDir, 'backups', id), path.join(next, '.instar', 'backups', id), { recursive: true });
+        return next;
+      };
+      const manifestOf = (next: string, id: string): string => path.join(next, '.instar', 'backups', id, 'manifest.json');
+      const warned = (): string => vi.mocked(console.warn).mock.calls.flat().join(' ');
+
+      it('a job whose program lies in .claude/scripts and names its own folder runs in the new home', () => {
+        const program = beside('.claude/scripts/fill-pond.sh', `#!/bin/sh\necho filled > "${home}/pond.txt"\n`, 0o755);
+        job('fill-pond', { type: 'script', value: program });
+        const snapshot = new BackupManager(stateDir).createSnapshot('manual');
+        expect(snapshot.jobFiles?.jobsWithFileNotSaved).toBe(0);
+        expect(snapshot.besideFiles).toEqual(['.claude/scripts/fill-pond.sh']);
+        expect(snapshot.files.filter((file) => file.includes('fill-pond.sh'))).toEqual([]); // an older version would put it into the state folder
+
+        const next = emptyHome(snapshot.id);
+        new BackupManager(path.join(next, '.instar')).restoreSnapshot(snapshot.id);
+        const back = JSON.parse(fs.readFileSync(path.join(next, '.instar/jobs/schedule/fill-pond.json'), 'utf-8')) as { execute: { value: string } };
+        expect(back.execute.value).toBe(path.join(next, '.claude/scripts/fill-pond.sh'));
+        execFileSync(back.execute.value);
+        expect(fs.readFileSync(path.join(next, 'pond.txt'), 'utf-8')).toBe('filled\n');
+        expect(fs.existsSync(path.join(home, 'pond.txt'))).toBe(false);
+      });
+
+      it('an impossible name in the words of a job costs nothing but itself', () => {
+        beside('notes.txt', 'made up\n');
+        beside('tools/rake.sh', 'echo raked\n');
+        put('jobs/user/rake.md', `Run tools/rake.sh, not notes.txt/y.py and not ${'r'.repeat(300)}.js\n`);
+        job('rake', { type: 'agentmd' });
+        const snapshot = new BackupManager(stateDir).createSnapshot('manual');
+        expect(snapshot.besideFiles).toEqual(['tools/rake.sh']);
+        expect(Object.keys(snapshot.jobFiles?.leftOut ?? {})).toEqual(['unreadable']);
+      });
+
+      it('a read-only program gets the new folder and stays read-only', () => {
+        put('scripts/calm.sh', `echo ${home}\n`, 0o555);
+        job('calm', { type: 'script', value: beside('tools/calm.sh', `echo ${home}\n`, 0o555) });
+        const { id } = new BackupManager(stateDir).createSnapshot('manual');
+        const next = emptyHome(id);
+        new BackupManager(path.join(next, '.instar')).restoreSnapshot(id);
+        for (const relative of ['.instar/scripts/calm.sh', 'tools/calm.sh']) {
+          expect(fs.readFileSync(path.join(next, relative), 'utf-8'), relative).toBe(`echo ${next}\n`);
+          expect(fs.statSync(path.join(next, relative)).mode & 0o777, relative).toBe(0o555);
+        }
+      });
+
+      it('turns the old folder only as a whole name, and leaves other files and bytes alone', () => {
+        put('scripts/look.sh', `A=${home}\nB=${home}/x\nC=${home}-old/x\nD=${home}2\nE=/mnt${home}/x\nF="${home}".\n`);
+        put('scripts/odd.bin', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(home)]));
+        put('MEMORY.md', `I lived in ${home}.\n`);
+        const snapshot = new BackupManager(stateDir).createSnapshot('manual');
+        const next = emptyHome(snapshot.id);
+        new BackupManager(path.join(next, '.instar')).restoreSnapshot(snapshot.id);
+        const read = (relative: string): Buffer => fs.readFileSync(path.join(next, '.instar', relative));
+        expect(read('scripts/look.sh').toString()).toBe(`A=${next}\nB=${next}/x\nC=${home}-old/x\nD=${home}2\nE=/mnt${home}/x\nF="${next}".\n`);
+        expect(read('scripts/odd.bin').equals(fs.readFileSync(path.join(stateDir, 'scripts/odd.bin')))).toBe(true);
+        expect(read('MEMORY.md').toString()).toBe(`I lived in ${home}.\n`);
+      });
+
+      it('in the same folder every byte comes back, and a program that lies there is not written over', () => {
+        const program = beside('tools/weigh.py', `print("${home}")\n`);
+        job('weigh', { type: 'script', value: `python3 ${program}` });
+        const manager = new BackupManager(stateDir);
+        const { id } = manager.createSnapshot('manual');
+        const before = fs.readFileSync(path.join(stateDir, 'jobs/schedule/weigh.json'));
+        fs.writeFileSync(program, 'print("newer")\n');
+        manager.restoreSnapshot(id);
+        expect(fs.readFileSync(path.join(stateDir, 'jobs/schedule/weigh.json')).equals(before)).toBe(true);
+        expect(fs.readFileSync(program, 'utf-8')).toBe('print("newer")\n');
+        expect(warned()).toContain('Kept the job program that lies here already: tools/weigh.py');
+      });
+
+      it('an older snapshot without the folder comes back as before, and one line says what that means', () => {
+        put('scripts/look.sh', `A=${home}\n`);
+        const { id } = new BackupManager(stateDir).createSnapshot('manual');
+        const next = emptyHome(id);
+        const manifest = JSON.parse(fs.readFileSync(manifestOf(next, id), 'utf-8')) as Record<string, unknown>;
+        delete manifest.agentHome;
+        fs.writeFileSync(manifestOf(next, id), JSON.stringify(manifest));
+        new BackupManager(path.join(next, '.instar')).restoreSnapshot(id);
+        expect(fs.readFileSync(path.join(next, '.instar/scripts/look.sh'), 'utf-8')).toBe(`A=${home}\n`);
+        expect(warned()).toContain('does not say which folder it was made in');
+      });
+
+      it('saves nothing through a link, no key and nothing blocked', () => {
+        const elsewhere = createTempDir();
+        onTestFinished(() => cleanup(elsewhere));
+        fs.writeFileSync(path.join(elsewhere, 'far.sh'), 'echo far\n');
+        fs.symlinkSync(elsewhere, path.join(home, 'linked'));
+        beside('tools/post.sh', `KEY=${['AKIA', 'MADEUPMADEUP2345'].join('')}\n`);
+        beside('.instar/secrets/open.sh', 'echo closed\n');
+        ['linked/far.sh', 'tools/post.sh', '.instar/secrets/open.sh'].forEach((value, n) => job(`job-${n}`, { type: 'script', value }));
+        const snapshot = new BackupManager(stateDir).createSnapshot('manual');
+        expect(snapshot.besideFiles).toBeUndefined();
+        expect(snapshot.jobFiles).toEqual({ saved: 3, leftOut: { link: 1, 'credential-inside': 1, blocked: 1 }, jobsWithFileNotSaved: 3 });
+      });
+
+      it('writes nothing outside the folder: neither by the name in the list nor through a link', () => {
+        job('stack', { type: 'script', value: beside('tools/stack.sh', 'echo stack\n') });
+        const { id } = new BackupManager(stateDir).createSnapshot('manual');
+        const next = emptyHome(id);
+        const outside = createTempDir();
+        onTestFinished(() => cleanup(outside));
+        fs.symlinkSync(outside, path.join(next, 'tools'));
+        const manifest = JSON.parse(fs.readFileSync(manifestOf(next, id), 'utf-8')) as { besideFiles: string[] };
+        manifest.besideFiles.push('../stray.sh');
+        fs.writeFileSync(manifestOf(next, id), JSON.stringify(manifest));
+        fs.writeFileSync(path.join(next, '.instar/backups', id, 'stray.sh'), 'echo stray\n');
+        new BackupManager(path.join(next, '.instar')).restoreSnapshot(id);
+        expect(fs.readdirSync(outside)).toEqual([]);
+        expect(fs.existsSync(path.join(path.dirname(next), 'stray.sh'))).toBe(false);
+        expect(warned()).toContain('not in the agent\'s folder: tools/stack.sh');
+      });
     });
 
     it('leaves out and counts key files, credentials, copies and large files, but never judges a name', () => {

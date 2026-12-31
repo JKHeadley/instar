@@ -9079,6 +9079,10 @@ export interface BackupSnapshot {
   integrityHash?: string;
   /** Absent in snapshots made before the two job folders were saved */
   jobFiles?: BackupJobFiles;
+  /** Programs of active jobs that lie outside the saved folders, relative to the agent's folder; their copies are in `beside/` */
+  besideFiles?: string[];
+  /** The agent's folder this snapshot was made in; a restore into another folder turns it into the new one */
+  agentHome?: string;
 }
 
 export interface BackupConfig {

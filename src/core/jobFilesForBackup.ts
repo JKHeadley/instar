@@ -7,6 +7,10 @@
  * file with a credential in its CONTENT. A name is never a reason: `secret-get.mjs` is an ordinary
  * program that jobs need. Both folders together over 20 MB: both stay out, and the snapshot says so.
  * Hooks take only the room that the job programs leave; one that no longer fits stays out alone.
+ *
+ * A program that an active job names and that lies elsewhere in the agent's folder (`beside`) is saved by the same
+ * rules, never through a link. A restore puts it back only where nothing lies yet, and turns the path of the
+ * folder the snapshot was made in into the new one (`withNewHome`).
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -23,6 +27,8 @@ const PROGRAM = /[^\s"'`()<>|;&=,]{1,300}\.(?:sh|py|mjs|cjs|js|ts|rb|pl|ps1|swif
 
 export interface JobFilePlan {
   files: Array<{ relative: string; absolute: string; size: number }>;
+  /** Programs of active jobs elsewhere in the agent's folder; `relative` starts at that folder. */
+  beside: Array<{ relative: string; absolute: string; size: number }>;
   leftOut: Record<string, number>;
 }
 
@@ -69,6 +75,11 @@ export function planJobFiles(stateDir: string, denied: (relative: string) => boo
     programs = [];
     room = MAX_TOTAL_BYTES;
   }
+  const beside = besidePrograms(stateDir, denied, leave).filter((file) => {
+    if (file.size > room) { leave('program-over-20-mb'); return false; }
+    room -= file.size;
+    return true;
+  });
   const files = [...programs, ...found.filter(isHook)].filter((file) => {
     const text = readText(file.absolute);
     if (text === null) { leave('unreadable'); return false; }
@@ -82,13 +93,59 @@ export function planJobFiles(stateDir: string, denied: (relative: string) => boo
     console.warn(`[BackupManager] Left out, a credential seems to be inside: ${file.relative}`);
     return false;
   });
-  return { files, leftOut };
+  return { files, beside, leftOut };
+}
+
+/** What active jobs name inside the agent's folder but outside the two job folders. */
+function besidePrograms(stateDir: string, denied: (relative: string) => boolean, leave: (reason: string) => void): JobFilePlan['beside'] {
+  if (!fs.existsSync(stateDir)) return [];
+  const root = fs.realpathSync(stateDir);
+  const home = path.dirname(root);
+  const found = new Map<string, JobFilePlan['beside'][number]>();
+  for (const name of new Set(activeJobs(stateDir).flatMap((job) => namedPrograms(root, job)))) {
+    // The folder can be written in two ways when it is itself reached through a link (/tmp on a Mac).
+    const relative = [home, path.dirname(path.resolve(stateDir))].map((from) => path.relative(from, name)).find(staysInside);
+    if (relative === undefined) continue; // outside the agent's folder: counted by describeJobFiles
+    const absolute = path.join(home, relative);
+    const inState = path.relative(root, absolute);
+    if (staysInside(inState) && inJobFolder(inState)) continue; // planJobFiles has judged it
+    // The names come out of prose, so one can be impossible (`x.txt/y.py`, too long): it never costs the whole snapshot.
+    try {
+      const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
+      if (!stat) continue;
+      const parts = relative.split(path.sep);
+      if (stat.isSymbolicLink() || fs.realpathSync(absolute) !== absolute) leave('link');
+      else if (denied(staysInside(inState) ? inState : relative)) leave('blocked');
+      else if (parts.some((part) => NOT_NEEDED.test(part))) leave('cache-copy-or-log');
+      else if (parts.some((part) => KEY_FILE.test(part))) leave('key-file');
+      else if (!stat.isFile()) leave('not-a-plain-file');
+      else if (stat.size > MAX_FILE_BYTES) leave('over-1-mb');
+      else {
+        const text = readText(absolute);
+        if (text === null) leave('unreadable');
+        else if (detectOutboundCredential(text).detected) {
+          leave('credential-inside');
+          console.warn(`[BackupManager] Left out, a credential seems to be inside: ${relative}`);
+        } else found.set(relative, { relative, absolute, size: stat.size });
+      }
+    } catch { leave('unreadable'); } // @silent-fallback-ok: counted here, and describeJobFiles counts the job
+  }
+  return [...found.values()];
+}
+
+export const staysInside = (relative: string): boolean =>
+  relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+
+/** `text` with the old folder replaced where it stands as a whole folder name: `/home/a` never hits `/home/ab`. */
+export function withNewHome(text: string, oldHome: string, newHome: string): string {
+  const escaped = oldHome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}_.-])${escaped}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_])`, 'gu'), () => newHome);
 }
 
 /** The part of the manifest that keeps a snapshot from looking more complete than it is. */
-export function describeJobFiles(stateDir: string, plan: JobFilePlan, savedFiles: string[]): BackupJobFiles {
+export function describeJobFiles(stateDir: string, plan: JobFilePlan, savedFiles: string[], besideFiles: string[] = []): BackupJobFiles {
   const root = fs.realpathSync(stateDir);
-  const saved = new Set(savedFiles.map((file) => path.join(root, file)));
+  const saved = new Set([...savedFiles.map((file) => path.join(root, file)), ...besideFiles.map((file) => path.join(path.dirname(root), file))]);
   let jobsWithFileNotSaved = 0;
   for (const job of activeJobs(stateDir)) if (programsOf(root, job).some((file) => !saved.has(file))) jobsWithFileNotSaved++;
   if (jobsWithFileNotSaved > 0) console.warn(`[BackupManager] ${jobsWithFileNotSaved} active job(s) use a program file that is not in this snapshot`);
@@ -117,15 +174,17 @@ function activeJobs(stateDir: string): Job[] {
 }
 
 /** Program files a job names in its command, gate, needed paths or instructions, as far as they exist here. */
-function programsOf(root: string, job: Job): string[] {
+const programsOf = (root: string, job: Job): string[] => namedPrograms(root, job).flatMap(existing);
+
+function namedPrograms(root: string, job: Job): string[] {
   const { type, value, args } = job.execute ?? {};
-  if (type === 'script' && job.origin === 'instar') return existing(path.join(root, 'jobs', 'instar', 'scripts', String(value)));
+  if (type === 'script' && job.origin === 'instar') return [path.join(root, 'jobs', 'instar', 'scripts', String(value))];
   const words = [value, args, job.gate, ...(Array.isArray(job.requiredPaths) ? job.requiredPaths : [])];
   if (type === 'agentmd') {
     words.push(readText(path.join(root, 'jobs', job.origin === 'instar' ? 'instar' : 'user', `${job.slug}.md`)));
   }
   const names = new Set(words.filter((word) => typeof word === 'string').join('\n').match(PROGRAM) ?? []);
-  return [...names].flatMap((name) => existing(path.resolve(path.dirname(root), name.replace(/^~(?=\/)/, os.homedir()).replace(/^\$\{?\w+\}?\//, ''))));
+  return [...names].map((name) => path.resolve(path.dirname(root), name.replace(/^~(?=\/)/, os.homedir()).replace(/^\$\{?\w+\}?\//, '')));
 }
 
 function existing(file: string): string[] {
