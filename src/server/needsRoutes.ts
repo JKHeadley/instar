@@ -450,6 +450,14 @@ function restoreRepairs(memory: RepairMemory, stateDir: string, now: number): vo
   } catch { /* @silent-fallback-ok: missing or unreadable evidence cannot hide a sign-in. */ }
 }
 
+const REPAIR_TARGET = /^subscription-relogin:([^:]+):(.+)$/;
+/** What each folded notice stands for: the account it names on its own machine, else the machine. A name that does not fit is unknown. */
+const repairOrigins = (items: Rec[]): unknown[] => items.flatMap(i =>
+  [i.machineId, ...(Array.isArray(i.coalescedFrom) ? i.coalescedFrom : [])].map(id => {
+    const target = REPAIR_TARGET.exec(String(i.conditionKey ?? ''));
+    return !target ? id : target[2] === id ? i.conditionKey : null;
+  }));
+
 function repairAnswers(memory: RepairMemory, seq: number, startedAt: number, now: number,
   notices: Rec[], accounts: Rec[], reads: Record<string, Rec>, self: string | null) {
   const pool = reads.pool?.ok ? reads.pool.data as Rec : null;
@@ -485,12 +493,18 @@ function repairAnswers(memory: RepairMemory, seq: number, startedAt: number, now
   const current = seq > memory.applied;
   const ages = new Map<string, number>();
   for (const id of new Set([...memory.automatic.keys(), ...named])) {
-    if (incomplete) missing.add(id);
-    const rows = accounts.filter(a => (a.relogin as Rec)?.machineId === id);
-    const contrary = off || Array.isArray(coverage?.configs) && coverage.configs.some(c => c?.machineId === id && c.mode !== 'unattended');
+    const target = REPAIR_TARGET.exec(id);
+    const machine = target?.[2] ?? id;
+    if (incomplete) missing.add(machine);
+    const rows = accounts.filter(a => (a.relogin as Rec)?.machineId === machine && (!target || (a.relogin as Rec).accountId === target[1]));
+    const configs: Rec[] = Array.isArray(coverage?.configs) ? coverage.configs.filter((c: Rec) => c?.machineId === machine) : [];
+    const contrary = off || configs.some(c => c.mode !== 'unattended');
     const prior = memory.automatic.get(id);
-    const gap = missing.has(id) || unverified.has(id);
-    const confirmed = !gap && rows.length > 0 && rows.every(a => flaggedAgentWork('accounts', a));
+    const gap = missing.has(machine) || unverified.has(machine);
+    // The named account is read as working again: its notice outlived the repair. Absent, unknown or waiting proves nothing.
+    const held: Rec[] = target && Array.isArray(pool?.accounts) ? pool.accounts.filter((a: Rec) => a?.id === target[1] && a.machineId === machine) : [];
+    const works = configs.length > 0 && held.length === 1 && held[0].status === 'active' && held[0].identityDrifted !== true;
+    const confirmed = !gap && (works || rows.length > 0 && rows.every(a => flaggedAgentWork('accounts', a)));
     // An already named machine can confirm its own policy even if attention is temporarily unreadable.
     const at = contrary ? undefined : gap ? prior : confirmed ? startedAt : undefined;
     if (at === undefined || now < at || now - at > REPAIR_GRACE_MS) {
@@ -823,7 +837,9 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const names = pool.ok ? H.machineNames(pool) : {};
     const pd = pool.ok ? (pool.data as Rec) : null;
     const peers = pd && Array.isArray(pd.machines) ? (pd.machines as Rec[]).filter((m) => m && !m.isSelf && m.machineId !== pd.selfMachineId).length : null;
-    const queue = H.buildNeeds(attention, t, names, N.repairNotice);
+    const queue = H.buildNeeds(attention, t, names, (top: Rec, items: Rec[]) => ({
+      ...N.repairNotice(top, items), ...(top.category === 'subscription-relogin' ? { repairOrigins: repairOrigins(items) } : {}),
+    }));
     const promised = H.buildPromised(commitments, t, peers);
     // Legacy clients with the filter off retain the console's original duplicate rule. With it on,
     // an unrelated visible account cannot stand in for a repair on a different machine.
@@ -1056,7 +1072,7 @@ export async function composeOwnerAdmissionReplay(deps: ComposerDeps & { replayC
     }
     for (const v of vs) {
       const verdict = source === 'attention' && v.result === undefined && Array.isArray(v.row.repairOrigins)
-        ? 'hidden: every named machine repairs this sign-in automatically' +
+        ? 'hidden: every named sign-in works again or its machine repairs it automatically' +
           (Number(v.row.repairMinutes) >= 0 ? ', last read ' + v.row.repairMinutes + ' min ago' : '')
         : v.floor ? 'hidden: the source flagged it agent work (ownerAction false)'
         : v.result === 'provider-failed' ? 'kept: the provider could not answer'

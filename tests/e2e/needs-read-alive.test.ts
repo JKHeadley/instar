@@ -370,6 +370,12 @@ describe('Needs-you on an ordinary agent — production wiring, no setting writt
     expect(JSON.parse(before)).toEqual({ m1: expect.any(Number) });
     expect(fs.readFileSync(file, 'utf8')).toBe(before);
     const pool = '/subscription-pool?scope=pool';
+    const [notice] = (answers['/attention?scope=pool&status=OPEN'].body as { items: Array<Record<string, unknown>> }).items;
+    notice.conditionKey = 'subscription-relogin:a1:m1';
+    answers[pool] = { status: 200, body: { enabled: true, accounts: [{ id: 'a1', nickname: 'Example', framework: 'claude-code',
+      status: 'active', loginCheck: 'ok', machineId: 'm1', machineNickname: 'Sample' }] } };
+    expect(await afterRestart()).toBe(false);
+    delete notice.conditionKey;
     answers[pool] = { status: 200, body: { enabled: true, accounts: [] } };
     expect(await afterRestart()).toBe(true);
     answers[pool] = { status: 500, body: {} };
