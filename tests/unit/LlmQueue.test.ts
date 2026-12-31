@@ -101,6 +101,32 @@ describe('LlmQueue', () => {
     await expect(q.enqueue('interactive', async () => 'ok', 1)).resolves.toBe('ok');
   });
 
+  it('lets a call with its own brake through at the shared limit, and still stops one without', async () => {
+    const q = new LlmQueue({ maxConcurrent: 3, interactiveReservePct: 0.4, maxDailyCents: 10 });
+    const own = { ownBrake: true };
+    for (let i = 0; i < 31; i++) await expect(q.enqueue('background', async () => 'note', 0.2, undefined, own)).resolves.toBe('note');
+    expect(q.getDailySpendCents()).toBe(0); // 31 notes at 0.2 would have passed the 6 cents of the background lane
+
+    await q.enqueue('background', async () => 'other', 6);
+    await expect(q.enqueue('background', async () => 'other', 0.2)).rejects.toMatchObject({ code: 'lane-reserve' });
+    await expect(q.enqueue('background', async () => 'other', 0.2, undefined, { ownBrake: false })).rejects.toMatchObject({ code: 'lane-reserve' });
+    expect(await q.enqueue('background', async () => 'note', 0.2, undefined, own)).toBe('note');
+
+    // A person's requests keep their whole share, and an interactive call is always counted.
+    await q.enqueue('interactive', async () => 'answer', 4, undefined, own);
+    expect(q.getDailySpendCents()).toBe(10);
+    await expect(q.enqueue('interactive', async () => 'answer', 1, undefined, own)).rejects.toMatchObject({ code: 'daily-spend-cap' });
+    expect(await q.enqueue('background', async () => 'note', 0.2, undefined, own)).toBe('note');
+  });
+
+  it('a call with its own brake still yields its slot to an interactive call', async () => {
+    const q = new LlmQueue({ maxConcurrent: 1 });
+    const note = q.enqueue('background', () => new Promise<string>(() => {}), 0.2, undefined, { ownBrake: true });
+    const yielded = expect(note).rejects.toBeInstanceOf(LlmAbortedError);
+    expect(await q.enqueue('interactive', async () => 'answer', 1)).toBe('answer');
+    await yielded;
+  });
+
   it('blocks further enqueue when the daily cap is already exhausted', async () => {
     const q = new LlmQueue({ maxConcurrent: 1, interactiveReservePct: 0.4, maxDailyCents: 5 });
     await q.enqueue('interactive', async () => 'a', 5);

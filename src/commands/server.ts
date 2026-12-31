@@ -21041,8 +21041,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         // Spec: docs/specs/topic-intent-capture-loop.md.
         // ── Context budget chunks (§6.5, §9.5; Phase 1 S8): the chunk / range
         // builder, fed by the PostCompact path. Its model calls go through the
-        // same queued shared intelligence as the capture loop (background lane,
-        // daily cap) and are admitted by the layers' LayerUpdate budget. No
+        // same queued shared intelligence as the capture loop (background lane)
+        // and are admitted by the layers' LayerUpdate budget: that is their daily
+        // brake, so the queue's shared cents neither count nor stop them. No
         // shared intelligence ⇒ spans are still archived and every chunk stays
         // `pending`, visibly ("unsummarized gap"), until a model is available.
         if (_contextLayers) {
@@ -21052,7 +21053,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             const layersRef = _contextLayers;
             _chunkBuilder = new ChunkBuilder({
               store: layersRef.store, archive: layersRef.archive, budget: layersRef.budget,
-              intelligence: sharedIntelligence ? queuedForChunks(sharedIntelligence, (lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents)) : null,
+              intelligence: sharedIntelligence ? queuedForChunks(sharedIntelligence, (lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents, undefined, { ownBrake: true })) : null,
               machine: _meshSelfId ?? 'local',
               messagesBetween: (topicId, fromIso, toIso) => topicMemory
                 ? topicMemory.getMessagesSince(topicId, fromIso, 2_000).messages.filter((m) => m.timestamp <= toIso).map((m) => ({ messageId: m.messageId, text: m.text, fromUser: m.fromUser, timestamp: m.timestamp }))
@@ -21081,7 +21082,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             const chunksRef = _chunkBuilder;
             _h3Builder = new H3Builder({
               store: layersRef.store, budget: layersRef.budget,
-              intelligence: sharedIntelligence ? queuedForChunks(sharedIntelligence, (lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents)) : null,
+              intelligence: sharedIntelligence ? queuedForChunks(sharedIntelligence, (lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents, undefined, { ownBrake: true })) : null,
               table: topicMemory ? new TopicSummaryTable(topicMemory, () => _contextLayers !== null) : null,
               readSummary: (topicId) => topicMemory?.getTopicSummary(topicId) ?? null,
               countMessagesAfter: (topicId, messageId) => topicMemory?.countMessagesAfter(topicId, messageId) ?? null,
@@ -21124,12 +21125,14 @@ export async function startServer(options: StartOptions): Promise<void> {
             const { TopicIntentExtractor, createLlmExtractFn } = await import('../core/TopicIntentExtractor.js');
             const { createCaptureLoop, createQueuedIntelligence } = await import('../core/TopicIntentCapture.js');
             // Transport: route every extraction through sharedLlmQueue (background
-            // lane → yields to interactive work, respects the daily cap), with the
+            // lane → yields to interactive work, respects the daily cap; with the
+            // layers on, their own token budget is the daily brake instead; the owner's
+            // own messages never ask it, only the rate ceiling below bounds them), with the
             // call itself delegating to sharedIntelligence (subscription/REPL-pool,
             // never raw API — acceptance #6).
             const queuedIntelligence = createQueuedIntelligence(
               sharedIntelligence,
-              (lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents),
+              (lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents, undefined, { ownBrake: _contextLayers !== null }),
             );
             // Context budget §11: the layer wiring (built below) observes each
             // extraction's provider-reported usage, per trigger. Late-bound.
