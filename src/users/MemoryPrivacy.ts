@@ -241,6 +241,14 @@ export class MemoryPrivacy {
     return true;
   }
 
+  /** Do the settings alone name several people? Counts also while memory privacy is off, and records nothing. In doubt: yes. */
+  settingsNameSeveral(): boolean {
+    try {
+      const reachable = this.deps.reachable();
+      return baselineFromConfig({ users: this.deps.users(), ...reachable, slackBotUnknown: !reachable.slackBotUserId }).clearlySeveral;
+    } catch { return true; } // @silent-fallback-ok: a list that cannot be read counts as several people
+  }
+
   /** Who can send to the agent. A sticky flip: once more than one, it stays so. */
   isMultiPerson(): boolean {
     if (!this.enabled) return false;
