@@ -14,7 +14,7 @@ function world(over: Partial<SuggestionDeps> = {}, answer: string | null = '{"su
     write: (r: SuggestionRecord) => { entries.push({ origin: 'm1', data: { recordType: r.type, writerRole: r.writerRole, conversationKey: r.conversationKey, recordKey: r.keyParts.join('/'), op: 'put', hlc: { physical: ++t, logical: 0, node: 'm1' }, body: r.body } }); return { outcome: 'emitted' }; },
     register: () => ({ available: true, priorities: new Map(), projects: [{ conversationKey: 'telegram:1', title: 'Easy Setup' }, { conversationKey: 'telegram:2', title: 'Android' }] }),
     purposeReview: () => null,
-    evidence: () => ['target passed'],
+    reasons: keys => new Map(keys.map(key => [key, { why: 'Both projects need the same subscription.', source: 'shared', at: 800 }])),
     ask: async (p) => { asks.push(p); return answer === null ? { kind: 'refused', why: 'component-budget' } : { kind: 'answer', text: answer }; },
     reviewConfigured: () => false,
     lookWithoutReview: () => true,
@@ -29,6 +29,66 @@ function world(over: Partial<SuggestionDeps> = {}, answer: string | null = '{"su
 const of = (entries: MomentumUnionEntry[], type: string) => entries.filter((e) => e.data.recordType === type).map((e) => e.data.body as Record<string, unknown>);
 
 describe('MomentumPrioritySuggestionService', () => {
+  it('does not ask or save proposals without a verified reason', async () => {
+    const w = world({ reasons: () => new Map() });
+    expect(await w.svc.tick()).toMatchObject({ assessed: true, suggested: 0 });
+    expect(w.asks).toHaveLength(0);
+    expect(w.cards.size).toBe(0);
+    expect(of(w.entries, 'priority-suggestion')).toHaveLength(0);
+  });
+
+  it('at nine local uses the verified reason even if the model mentions only a stall', async () => {
+    let hour = 8;
+    const w = world({ localHour: () => hour });
+    expect(await w.svc.tick()).toMatchObject({ assessed: false });
+    hour = 9;
+    await w.svc.tick();
+    expect(w.cards.get(cardIdFor(DATE))?.need).toContain('same subscription');
+    expect(of(w.entries, 'priority-suggestion')[0]).toMatchObject({ evidenceAt: 800, why: 'Both projects need the same subscription.' });
+  });
+
+  it('rechecks a saved suggestion when the competing wait has ended', async () => {
+    const first = world({ openCard: () => ({ ok: false }) });
+    await first.svc.tick();
+    expect(of(first.entries, 'priority-suggestion')).toHaveLength(1);
+    const retry = world({ reasons: () => new Map() });
+    retry.entries.push(...first.entries);
+    await retry.svc.tick();
+    expect(retry.asks).toHaveLength(0);
+    expect(retry.cards.size).toBe(0);
+  });
+
+  it('withholds the card when the wait ends during the write', async () => {
+    let reads = 0;
+    const w = world({ reasons: () => ++reads < 3 ? new Map([['telegram:1', { why: 'Two waits', source: 'pair', at: 20 }]]) : new Map() });
+    await w.svc.tick();
+    expect(of(w.entries, 'priority-suggestion')).toHaveLength(1);
+    expect(w.cards.size).toBe(0);
+  });
+
+  it('keeps a refusal after refiling the waits and adding another project first', async () => {
+    const { priorityReasons } = await import('../../src/core/MomentumPrioritySuggestions.js');
+    type View = import('../../src/core/ProjectMomentumFold.js').ProjectMomentumView;
+    const project = (conversationKey: string, waitId: string, at: number) => ({
+      conversationKey, nodes: [{ nodeId: 'garden', parentId: null, status: 'active' }],
+      waits: [{ waitId, reason: 'quota-throttle', reviewDeadline: new Date(5000).toISOString(),
+        evidence: [{ type: 'quota-reading', ref: 'sample' }], hlc: { physical: at },
+        standing: { ended: false, unjudged: false, blockedNodes: ['garden'] } }],
+    } as unknown as View);
+    let views = [project('telegram:1', 'a', 1), project('telegram:2', 'b', 2)];
+    const reasons = () => priorityReasons(views, 3000);
+    const first = world({ reasons });
+    await first.svc.tick();
+    first.cards.get(cardIdFor(DATE))!.answers.push('none');
+    expect(await first.svc.tick()).toMatchObject({ verdicts: 1 });
+    views = [project('telegram:3', 'c', 2000), project('telegram:1', 'd', 2001), project('telegram:2', 'e', 2002)];
+    const next = world({ reasons, localDate: () => '2026-11-30', now: () => 3000 });
+    next.entries.push(...first.entries);
+    await next.svc.tick();
+    expect(next.cards.size).toBe(0);
+    expect(of(next.entries, 'priority-suggestion')).toHaveLength(1);
+  });
+
   it('one assessment a day: suggestions recorded, ONE card, a marker; a second tick asks nothing', async () => {
     const w = world();
     expect(await w.svc.tick()).toMatchObject({ assessed: true, suggested: 1 });
@@ -81,7 +141,7 @@ describe('MomentumPrioritySuggestionService', () => {
   });
 
   it('waits for today’s review to be written and quiet; the fallback hour applies only with no review configured', async () => {
-    const early = world({ localHour: () => 20 });
+    const early = world({ localHour: () => 8 });
     expect(await early.svc.tick()).toMatchObject({ assessed: false });
     const writing = world({ localHour: () => 21, reviewConfigured: () => true, now: () => 1_000_000, purposeReview: () => ({ folder: 'alignment-20261129', reviewedAt: 1_000_000 - 10 * 60_000, results: new Map() }) });
     expect(await writing.svc.tick()).toMatchObject({ assessed: false }); // still being written
@@ -92,9 +152,9 @@ describe('MomentumPrioritySuggestionService', () => {
   });
 
   it('yesterday’s review that ran past midnight still counts once it is quiet, but never feeds a second assessment', async () => {
-    const w = world({ localHour: () => 1, reviewConfigured: () => true, now: () => 10_000_000, purposeReview: () => ({ folder: 'alignment-20261128', reviewedAt: 1, results: new Map() }) });
+    const w = world({ localHour: () => 9, reviewConfigured: () => true, now: () => 10_000_000, purposeReview: () => ({ folder: 'alignment-20261128', reviewedAt: 1, results: new Map() }) });
     expect(await w.svc.tick()).toMatchObject({ assessed: true });
-    const used = world({ localHour: () => 0, reviewConfigured: () => true, now: () => 10_000_000, purposeReview: () => ({ folder: 'alignment-20261128', reviewedAt: 1, results: new Map() }) });
+    const used = world({ localHour: () => 9, reviewConfigured: () => true, now: () => 10_000_000, purposeReview: () => ({ folder: 'alignment-20261128', reviewedAt: 1, results: new Map() }) });
     used.entries.push({ origin: 'm1', data: { recordType: 'momentum-state', writerRole: 'server', conversationKey: 'momentum:agent', recordKey: 'a', op: 'put', hlc: { physical: 0, logical: 0, node: 'm1' }, body: { kind: 'priority-assessment', date: '2026-11-28', at: 'x', suggested: 1, couldNotCheck: false, reviewFolder: 'alignment-20261128' } } });
     expect(await used.svc.tick()).toMatchObject({ assessed: false });
   });
@@ -123,7 +183,7 @@ describe('MomentumPrioritySuggestionService', () => {
   });
 
   it('the same review concern on a later day is the same evidence: a refusal holds', async () => {
-    const mk = (folder: string) => world({ localHour: () => 22, reviewConfigured: () => true, now: () => 10_000_000, evidence: () => [],
+    const mk = (folder: string) => world({ localHour: () => 22, reviewConfigured: () => true, now: () => 10_000_000,
       purposeReview: () => ({ folder, reviewedAt: 1, results: new Map([['telegram:1', { conversationKey: 'telegram:1', id: 'e', rating: 'drifting', verdict: null, nextDeliverable: null, source: `${folder}/e.json`, reviewedAt: 1 }]]) }) });
     const first = mk('alignment-20261129');
     await first.svc.tick();
@@ -188,11 +248,11 @@ describe('MomentumPrioritySuggestionService', () => {
       w.entries.push({ origin: 'm1', data: { recordType: 'priority-suggestion-verdict', writerRole: 'server', conversationKey: 'telegram:1', recordKey: 'v', op: 'put', hlc: { physical: 0, logical: 0, node: 'm1' }, body: { suggestionId: 'old', conversationKey: 'telegram:1', to: 'high', verdict: 'no', at: 500 } } });
     };
     const same = world();
-    refusedOn(same, concernKey(['target passed']));
+    refusedOn(same, concernKey(['shared']));
     await same.svc.tick();
     expect(of(same.entries, 'priority-suggestion').filter((s) => s.date === DATE)).toHaveLength(0);
-    const changed = world({ evidence: () => ['target passed', '2 open wait(s)'] });
-    refusedOn(changed, concernKey(['target passed']));
+    const changed = world({ reasons: () => new Map([['telegram:1', { why: 'The goal was confirmed.', at: 900, source: 'confirmed-root' }]]) });
+    refusedOn(changed, concernKey(['shared']));
     await changed.svc.tick();
     expect(of(changed.entries, 'priority-suggestion').filter((s) => s.date === DATE)).toHaveLength(1);
   });

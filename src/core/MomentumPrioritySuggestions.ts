@@ -62,3 +62,43 @@ export function cardText(suggestions: ReadonlyArray<Suggestion>, titleOf: (key: 
     question: 'Which do you agree with? Reply with the numbers (for example 1, 3), all, or none.',
   };
 }
+
+/** The source is kept on the existing suggestion as its explanation, evidence time and concern fingerprint. */
+export interface PriorityReason { why: string; at: number; source: string }
+
+export function priorityReasons(views: readonly import('./ProjectMomentumFold.js').ProjectMomentumView[], now: number): Map<string, PriorityReason> {
+  const result = new Map<string, PriorityReason>();
+  const quotas = new Map<string, Map<string, number>>();
+  for (const view of views) {
+    const key = view.conversationKey;
+    const roots = view.nodes.filter(n => n.parentId === null);
+    if (roots.length && roots.every(n => n.status === 'done' && !n.doneProvisional && n.completedAt &&
+        Date.parse(n.completedAt) <= now)) {
+      const at = Math.max(...roots.map(n => Date.parse(n.completedAt!)));
+      result.set(key, { at, source: JSON.stringify(roots.map(n => [n.nodeId, n.acceptanceHash]).sort()),
+        why: `The project reached its goal. Its last required milestone was confirmed on ${new Date(at).toISOString().slice(0, 10)}.` });
+      continue;
+    }
+    for (const w of view.waits) {
+      if (w.synthetic || w.reason !== 'quota-throttle' || w.standing.ended || w.standing.unjudged ||
+          !(Date.parse(w.reviewDeadline) > now) || (w.standing.recheckAt && !(Date.parse(w.standing.recheckAt) > now)) ||
+          !w.standing.blockedNodes.some(id => view.nodes.some(n => n.nodeId === id && n.status === 'active'))) continue;
+      const refs = w.evidence.filter(e => e.type === 'quota-reading');
+      if (refs.length !== 1 || !refs[0].ref.trim()) continue;
+      const group = quotas.get(refs[0].ref) ?? new Map<string, number>();
+      group.set(key, Math.max(group.get(key) ?? 0, w.hlc.physical));
+      quotas.set(refs[0].ref, group);
+    }
+  }
+  for (const group of quotas.values()) {
+    if (group.size < 2) continue;
+    const at = Math.max(...group.values());
+    for (const key of group.keys()) {
+      if (!result.has(key)) result.set(key, {
+        at, source: JSON.stringify([key, 'same-subscription']),
+        why: 'This project and another project both need the same subscription. Both projects have confirmed waits for available capacity.',
+      });
+    }
+  }
+  return result;
+}
