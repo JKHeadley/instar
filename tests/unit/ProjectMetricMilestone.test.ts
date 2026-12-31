@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { metricCheckGateOpen, PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY as CAP } from '../../src/core/ProjectMomentumRecords.js';
-import { definitionHash, readMilestone, type MilestoneMetric } from '../../src/core/ProjectMetricMilestone.js';
+import { checkDefinitions } from '../../src/core/ProjectMetrics.js';
+import { definitionHash, milestoneRule, readMilestone, type MilestoneMetric } from '../../src/core/ProjectMetricMilestone.js';
 
 const NOW = Date.UTC(2026, 0, 5, 12); const MIN = 60_000;
 const gate = { id: 'gate', name: 'Gate opening', role: 'result', kind: 'climb', unit: 'ms', better: 'down', target: 300, freshForMinutes: 120, minCases: 8, steps: { half: 1500, fast: 300 }, reader: { program: 'read.py', args: ['gate'] } } as MilestoneMetric['metric'];
@@ -29,6 +30,16 @@ describe('a milestone a measured number reaches', () => {
     for (const g of [{ steps: { half: 2000, fast: 300 } }, { reader: { program: 'other.py', args: ['gate'] } }, { freshForMinutes: 999 }, { minCases: 1 }, { better: 'up' }]) expect(read([at(900)], [at(0)], { gate: g })).toBe('metric-definition-changed');
     expect(read([at(900)], [at(0)], { missed: { target: 50 } })).toBe('metric-definition-changed');
     expect(read([at(900)], [at(0)], { gate: { name: 'Garden gate' } })).toBe('reached');
+  });
+  it('what a case must have reaches the judge, belongs to the hash, and changes nothing where it is absent', () => {
+    const own = { ...gate, counts: 'the gate opened, and it stayed open for an hour.' }; const spec = `gate#${definitionHash([own, missed], 'gate')}`;
+    expect(milestoneRule([own, missed], 'half', spec)).toContain('no older than 120 minutes, counted only when: the gate opened, and it stayed open for an hour. Also Missed plants');
+    expect(milestoneRule([gate, missed], 'half', `gate#${hash}`)).not.toContain('counted only when'); expect(hash).toBe('66ab9d1d6aa31308');
+    expect(read([at(900)], [at(0)], { gate: own })).toBe('metric-definition-changed'); expect(read([at(900)], [at(0)], { gate: own, spec })).toBe('reached');
+    expect(read([at(900)], [at(0)], { missed: { counts: 'no water for two days' } })).toBe('metric-definition-changed');
+    const refused = (a: unknown, b?: unknown) => checkDefinitions([{ ...gate, counts: a }, { ...missed, counts: b }] as MilestoneMetric['metric'][]).filter((x) => /counts/.test(x)).length;
+    expect(['', ' ', 7].map((x) => refused(x))).toEqual([1, 1, 1]);
+    expect(refused('x'.repeat(700), 'x'.repeat(500))).toBe(0); expect(refused('x'.repeat(700), 'x'.repeat(501))).toBe(1);
   });
   it('a number without a goal yet reaches nothing', () => {
     const later = { ...gate, goalFrom: '2026-01-31' };

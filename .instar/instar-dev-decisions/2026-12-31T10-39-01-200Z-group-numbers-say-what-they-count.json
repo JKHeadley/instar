@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-31T10:39:01.200Z",
+  "slug": "group-numbers-say-what-they-count",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 248,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/project-metrics-model.js",
+      "src/core/ProjectMetricMilestone.ts",
+      "src/core/ProjectMetrics.ts",
+      "src/data/awareness/project-metrics.md",
+      "src/monitoring/foldGrade.ts",
+      "src/monitoring/foldProbe.ts",
+      "src/monitoring/foldShadowLog.ts",
+      "src/monitoring/foldShadowRunner.ts",
+      "src/server/ProjectMetricsService.ts"
+    ],
+    "addedLines": 196,
+    "deletedLines": 52
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "56dbf9c915c56b2bd337bb9f878cfd6abc25699e7c8b11d6ee9c503524de9968",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The judge, the page and the practice runs keep the rhythm they have."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small corrections of numbers. One optional sentence tells the judge of a milestone what a case must have. A few optional words let the page say that a complete count found nothing. A project that adds neither sees no difference. The practice quiz about a shortened conversation drops questions whose original words do not give the expected answer; the real shortening stays switched off. No setting and no permission changes, and a revert is enough for each.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T10-38-36-144Z-group-numbers-say-what-they-count-1474a21b.json",
+      "hash": "1aa7ed607ac23f40b36bb7d5063817f24e4caf24",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-numbers-say-what-they-count.md",
+      "hash": "d69a1bbf1cdee2d3bf17d4092ec761e88437414b",
+      "stagedHash": "d69a1bbf1cdee2d3bf17d4092ec761e88437414b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 167
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 483
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 737
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/project-metrics-model.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "f88d892d1fa35f3e8e4be94cc43e8dff152560c1",
+        "stagedBlob": "0ea00c4ee7026b20645c3228fbbab982bc2bf19c"
+      },
+      {
+        "path": "src/core/ProjectMetricMilestone.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "ae1f37f300441509d4804474e7589dee2164dcf4",
+        "stagedBlob": "7563f9c16efeab99a4184e2c8144f2ac1d6f31d0"
+      },
+      {
+        "path": "src/core/ProjectMetrics.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "672e2873b19b69b0d539e4f2e575868c23321c2e",
+        "stagedBlob": "23d0f06c0b979f01db32fa2ea20439b77b7290c2"
+      },
+      {
+        "path": "src/data/awareness/project-metrics.md",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "da6f0fd8cc3ce30b2f1eb6746859055962f95269",
+        "stagedBlob": "db5e5288b95d952f18c4da95d1eacb40800d0270"
+      },
+      {
+        "path": "src/monitoring/foldGrade.ts",
+        "added": 81,
+        "deleted": 4,
+        "baseBlob": "9f105fa496a7d08ccb97f928a523c6fea4c12103",
+        "stagedBlob": "b0a7708974852b3ea6805cc7a0d6bc56be6ab1a7"
+      },
+      {
+        "path": "src/monitoring/foldProbe.ts",
+        "added": 44,
+        "deleted": 19,
+        "baseBlob": "45fdf09c09a22ab21e541353737aaab91b949c1f",
+        "stagedBlob": "8d5d5a5fd56f5b8b8ac5cca33f740eb7b450cf54"
+      },
+      {
+        "path": "src/monitoring/foldShadowLog.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "40fefec7d2000225ea210ad5ec1de6ca5489b2ad",
+        "stagedBlob": "e5fa326b21e2b9630b3c38f2ce198e4a3f2b656c"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunner.ts",
+        "added": 41,
+        "deleted": 18,
+        "baseBlob": "0f1e3f039f42d7b46ff0a8e27168147c0caf1312",
+        "stagedBlob": "fcc16c69e1cd1305c7d2f2a5a5528add53083cb7"
+      },
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "bb4387de5d33007d8e39aa81415348c89fe0ed12",
+        "stagedBlob": "713621c8a789ed4074e1d44ec8a210ebfbf9aa03"
+      }
+    ]
+  }
+}

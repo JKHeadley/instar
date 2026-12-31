@@ -23,6 +23,9 @@ describe('what the metrics page says', () => {
     expect([verdictWords(f, new Date(2026, 11, 30, 23).getTime()), verdictWords(f, new Date(2026, 11, 31, 1).getTime())]).toEqual(['Goal will be set Dec 30', 'Goal was due Dec 30']);
     expect(verdictWords(m({ goalFrom: '2026-12-30', verdict: { colour: 'grey', why: 'stale' } }), NOW)).toBe('Not measured since Dec 28');
   });
+  it('says in the project\'s words that a complete count found none', () => {
+    expect(verdictWords(m({ goalFrom: '2027-01-31', noneText: 'None seen yet', verdict: { colour: 'grey', why: 'none-yet', value: null } }), NOW)).toBe('None seen yet');
+  });
   it('says under the picture how many cases there were, and who counted by hand', () => {
     expect(underText).toBeTypeOf('function');
     expect(underText(m({ cases: 1, countedBy: 'Ada', confirmed: 'no', caseName: ['walk', 'walks'] }))).toBe('Ada counted this by hand on Dec 28 · 1 walk');
@@ -109,11 +112,13 @@ describe('what the metrics page says', () => {
       const garden = { title: 'Garden', state: 'ok', colour: 'grey', decidedBy: 'a', picture: 'band', metrics: [
         m({ id: 'a', name: 'Beds watered', measurable: true, cases: 9, minCases: 10, firstOn: '2027-01-02', verdict: { value: null, measuredAt: null, colour: 'grey', why: 'too-few-cases' } }),
         m({ id: 'b', name: 'Gate opening', measurable: true, freshForMinutes: 60 }),
+        m({ id: 'c', name: 'Ripe pears', role: 'cause', measurable: true, freshForMinutes: 60, goalFrom: '2027-01-31', noneText: 'None seen yet', cases: 12, verdict: { value: null, colour: 'grey', why: 'none-yet' } }),
       ] };
       const page = projectPage(garden) as Element;
       expect([...page.querySelectorAll('.pm-soon')].map((x) => x.textContent)).toContain('First number on Jan 2');
       const behind = [...page.querySelectorAll('details')].find((x) => x.querySelector('summary')?.textContent === 'How this is measured');
       expect(behind?.textContent).toContain('Beds watered. Too few cases for a number yet: 9 of 10.');
+      expect([...page.querySelectorAll('.pm-state')].map((x) => x.textContent)).toContain('None seen yet');
     } finally {
       if (before) Object.defineProperty(globalThis, 'document', before); else delete (globalThis as any).document;
     }

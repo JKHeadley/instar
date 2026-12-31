@@ -116,12 +116,14 @@ export function parseReaderOutput(stdout: string, now: number): { at: number; va
   const finished = parsePeriods(d.periods); const more = finished ? { periods: finished } : {};
   if (Number.isFinite(at) && at > now + FUTURE_SLACK) return { at: now, value: null, cases: 0, why: 'a source time in the future', ...more };
   if (!Number.isFinite(at)) return { at: now, value: null, cases: 0, why: 'no time of the source', ...more };
+  const value = typeof d.value === 'number' && Number.isFinite(d.value) ? d.value : null;
   return {
-    ...more, at, value: typeof d.value === 'number' && Number.isFinite(d.value) ? d.value : null,
+    ...more, at, value,
     cases: typeof d.cases === 'number' && Number.isFinite(d.cases) ? d.cases : 0,
     ...(typeof d.worst === 'number' && Number.isFinite(d.worst) ? { worst: d.worst } : {}),
     ...(typeof d.leftOut === 'number' && d.leftOut > 0 && Number.isFinite(d.leftOut) ? { leftOut: d.leftOut } : {}),
-    ...(typeof d.why === 'string' ? { why: d.why.slice(0, 200) } : {}),
+    // Only a program that says null has found nothing; a missing or wrong value is a failed reading.
+    ...(typeof d.why === 'string' ? { why: d.why.slice(0, 200) } : value === null && d.value !== null ? { why: 'neither a number nor null' } : {}),
   };
 }
 

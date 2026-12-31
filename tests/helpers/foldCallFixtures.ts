@@ -12,7 +12,7 @@ const entry = (id: string, text: string, o: Partial<SpanEntry> = {}): SpanEntry 
 
 export function foldSpans(n = 60): FoldedSpan[] {
   const a: SpanEntry[] = []; const b: SpanEntry[] = [];
-  for (let i = 0; i < n; i++) (i < n / 2 ? a : b).push(entry(`e${i}`, `entry ${i} ${'x'.repeat(200)}`, i === 3 ? { kind: 'user-message', messageIds: [3], text: 'Never cut an operator quote.' } : i % 4 === 0 ? { kind: 'tool-use' } : {}));
+  for (let i = 0; i < n; i++) (i < n / 2 ? a : b).push(entry(`e${i}`, `entry ${i} ${'x'.repeat(240)}`, i === 3 ? { kind: 'user-message', messageIds: [3], text: 'Never cut an operator quote.' } : i % 4 === 0 ? { kind: 'tool-use' } : {}));
   return [{ index: 0, outcome: 'Built the store.', entries: a }, { index: 1, outcome: 'Wired the hook.', entries: b }];
 }
 
@@ -45,6 +45,13 @@ export function foldGradeInput(): GradeInput {
     itemBytes: null,
     protectedClass: false,
   };
+}
+
+/** The reply to the check before a quiz (foldGrade buildSettlePrompt): every question settled by the start of its own words, except those `not` names. */
+export function settleReply(prompt: string, not: (question: string) => boolean = () => false): string {
+  const questions = [...prompt.matchAll(/^Question (\S+)\n<question>\n([^]*?)\n<\/question>\n<expected>\n[^]*?\n<\/expected>\n<original-words>\n([^]*?)\n<\/original-words>/gm)]
+    .map(([, id, question, words]) => (not(question) ? { id, settled: false, quotes: [] } : { id, settled: true, quotes: [words.slice(0, 60)] }));
+  return JSON.stringify({ questions });
 }
 
 /** A probe answer the validator accepts for `foldItems` + `foldMaterial()` (one per floor item and span). */

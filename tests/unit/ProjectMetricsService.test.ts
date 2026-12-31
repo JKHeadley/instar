@@ -296,7 +296,8 @@ describe('readings', () => {
     expect(parseReaderOutput('noise\n{"value":1,"at":"2026-12-27T00:00:00Z","cases":9}\n', now)).toEqual({ at: Date.parse('2026-12-27T00:00:00Z'), value: 1, cases: 9 });
     expect(parseReaderOutput('{"value":1,"cases":9}', now)).toMatchObject({ value: null, why: 'no time of the source' });
     expect(parseReaderOutput('{"value":1,"at":"2099-01-01T00:00:00Z","cases":9}', now)).toEqual({ at: now, value: null, cases: 0, why: 'a source time in the future' });
-    expect(parseReaderOutput('{"value":"1","at":"2026-12-27T00:00:00Z","cases":9}', now)).toMatchObject({ value: null });
+    expect(parseReaderOutput('{"value":"1","at":"2026-12-27T00:00:00Z","cases":9}', now)).toMatchObject({ value: null, why: 'neither a number nor null' });
+    expect(parseReaderOutput('{"value":null,"at":"2026-12-27T00:00:00Z","cases":9}', now)).toEqual({ at: Date.parse('2026-12-27T00:00:00Z'), value: null, cases: 9 });
   });
 });
 

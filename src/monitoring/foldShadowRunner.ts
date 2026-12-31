@@ -39,9 +39,9 @@ import type { SpanEntry } from './contextLayers/spanSampler.js';
 import type { TopicIntentFile } from '../core/TopicIntent.js';
 import { parseHandoff, verifyHandoff, buildHandoffRequest, type ContextMessage, type IndexMessage, type Handoff } from './foldHandoff.js';
 import { buildFoldPacket, verifyFoldPacket, stageFoldPacket, type TailItem } from './foldPacket.js';
-import { selectProbeMaterial, generateProbeQuestions, type ProbeItems, type ProbeQuestion } from './foldProbe.js';
+import { selectProbeMaterial, generateProbeQuestions, uncoveredItems, type ProbeItems, type ProbeQuestion } from './foldProbe.js';
 import { passagesByStretch, type LivePassages } from './foldPassages.js';
-import { gradeAnswer, gradeBasis, joinReferences, rollUp, GRADER_VERSION, type GradeResult } from './foldGrade.js';
+import { gradeAnswer, gradeBasis, joinReferences, questionEvidence, settleQuestions, rollUp, GRADER_VERSION, MIN_SETTLED_QUESTIONS, type GradeResult } from './foldGrade.js';
 import { runShadowAnswerer, type AnswererDeps } from './foldShadowAnswerer.js';
 import { auditHandoff, checkSignals, nextAuditStep, droppedDecisions, AUDIT_KIND_QUESTIONS, type AuditKind, type ArtifactSignal, type LedgerDecision } from './foldAudit.js';
 import { cleanStop, brakeOnStop, recordAsk, recordBackoff, type CleanStopEvidence, type Tri } from './foldCleanStop.js';
@@ -134,6 +134,7 @@ export function sendBackQuestions(deficiencyCodes: readonly string[], droppedDec
   return out;
 }
 
+const independentOf = (qs: readonly ProbeQuestion[]) => qs.filter((q) => q.sample === 'independent').length;
 /** How many required items have no question, by kind (counts only: a gap names an entry). */
 const missedByKind = (gaps: readonly string[]) => {
   const n = (prefix: string) => gaps.filter((g) => g.startsWith(prefix)).length;
@@ -310,7 +311,9 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     const ledgerIds = v.decisions.flatMap((x) => (x.boundMessageId === null ? [] : [x.boundMessageId]));
     const keptOperator = v.items.flatMap((x) => (x.origin === 'user' && x.messageId !== undefined ? [x.messageId] : []));
     const keptTool = v.items.flatMap((x) => (x.origin === 'tool' && x.entryId ? [x.entryId] : []));
-    const material = selectProbeMaterial({ foldId, spans, rest, floorMessageIds: [...ledgerIds, ...keptOperator], floorEntryIds: keptTool });
+    const material = selectProbeMaterial({ foldId, spans, rest, floorMessageIds: [...ledgerIds, ...keptOperator], floorEntryIds: keptTool, packetText: packet.text });
+    // Questions made only from what the notes name cannot show what the notes forgot.
+    if (material.independent.length === 0) return end('aborted', 'probe-no-independent', { packet: packetRow, handoff: handoffRow });
     const items: ProbeItems = { ledger: inputs.ledgerItems, stillNeeded: v.items.map((x) => x.text), openThreads: handoff!.openThreads, nextStep: handoff!.nextStep, finished: spans.map((x) => ({ index: x.index, outcome: x.outcome })) };
     const passages = { stretches: spans.length, stretchesGone: stretches.length - spans.length, rest: rest.length, leftOut: live.leftOut };
     const gen = await generateProbeQuestions({ intelligence: d.intelligence }, material, items, { foldId });
@@ -318,17 +321,13 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     if (gen.status === 'too-many-points') return end('aborted', 'too-many-points', { packet: packetRow, handoff: handoffRow });
     if (gen.status === 'no-judge') return end('aborted', gen.reason ? `no-judge: ${gen.reason}` : 'no-judge', { packet: packetRow, handoff: handoffRow });
     if (gen.status === 'error' || gen.status === 'unparseable') return end('aborted', `probe-${gen.status}`, { packet: packetRow, handoff: handoffRow });
-    const qs: ProbeQuestion[] = gen.questions;
-    const byType: Record<string, number> = {};
-    for (const q of qs) byType[q.type] = (byType[q.type] ?? 0) + 1;
-    const probeRow = { questions: qs.length, byType, independent: gen.validation.independentQuestions, coverage: material.coverage, passages, missed: missedByKind(gen.validation.floorGaps), dropped: gen.validation.dropped.length };
+    const probeOf = (asked: readonly ProbeQuestion[], gaps: readonly string[]) => {
+      const byType: Record<string, number> = {};
+      for (const q of asked) byType[q.type] = (byType[q.type] ?? 0) + 1;
+      return { questions: asked.length, byType, independent: independentOf(asked), coverage: material.coverage, passages, missed: missedByKind(gaps), dropped: gen.validation.dropped.length };
+    };
     // A quiz that could not cover every required item must not count as a graded fold toward the exit.
-    if (gen.status === 'floor-unmet') return end('aborted', 'probe-floor-unmet', { packet: packetRow, handoff: handoffRow, probe: probeRow });
-
-    calls.answerer++;
-    const ans = await runShadowAnswerer(d.answerer, { topicKey: s.topicKey, foldId, packetText: packet.text, questions: qs, model: s.model });
-    durations.probe = d.now() - t2;
-    if (ans.status !== 'answered') return end('aborted', `answerer-${ans.status}`, { packet: packetRow, handoff: handoffRow, probe: probeRow });
+    if (gen.status === 'floor-unmet') return end('aborted', 'probe-floor-unmet', { packet: packetRow, handoff: handoffRow, probe: probeOf(gen.questions, gen.validation.floorGaps) });
 
     const refTexts = (q: ProbeQuestion) => q.referenceEntryIds.map((id) => [...material.named.entries, ...material.independent].find((e) => e.entryId === id)?.text ?? '');
     /** The item a question was made from, in its own words (the expected answer is a paraphrase). */
@@ -344,6 +343,31 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       }
     };
     const protectedSource = (q: ProbeQuestion) => q.source === 'ledger' || (q.source === 'still-needed' && v.items[Number(q.sourceRef)]?.origin === 'user');
+    /** What stands in the private evidence file for a question, before anybody answered it. */
+    const answerRow = (q: ProbeQuestion): FoldAnswerInput => {
+      const item = itemText(q);
+      const basis = gradeBasis({ reference: joinReferences(refTexts(q)), item, operatorItem: protectedSource(q) });
+      return { at: d.now(), topicKey: s.topicKey, foldId, questionId: q.id, type: q.type, source: q.source, sample: q.sample, basis, question: q.question, item, references: refTexts(q), expected: q.expected, answer: '', lookups: [], modelGrade: 'not-asked', rules: [], grade: 'not-asked', expectedMore: false, reason: 'the original words do not give the expected answer' };
+    };
+    // The evidence a person needs to check a grade. Without it the run still counts, but the gap is reported.
+    const keepAnswers = (kept: FoldAnswerInput[]) => guard('answers', () => { appendFoldAnswers(d.stateDir, kept, (t) => inputs.store.scrubSummaryText(t)); });
+
+    // Before anything is answered: a question its own original words do not settle would be graded by a paraphrase.
+    const check = await settleQuestions({ intelligence: d.intelligence }, gen.questions.map((q) => ({ question: q, evidence: questionEvidence({ reference: joinReferences(refTexts(q)), item: itemText(q), operatorItem: protectedSource(q) }) })));
+    calls.FoldProbe += check.calls;
+    if (check.status === 'no-judge') return end('aborted', check.reason ? `no-judge: ${check.reason}` : 'no-judge', { packet: packetRow, handoff: handoffRow, probe: probeOf(gen.questions, gen.validation.floorGaps) });
+    if (check.status !== 'ok') return end('aborted', `probe-${check.status}`, { packet: packetRow, handoff: handoffRow, probe: probeOf(gen.questions, gen.validation.floorGaps) });
+    keepAnswers([...check.unsettled, ...check.wordless].map(answerRow));
+    const qs = check.settled;
+    const probeRow = { ...probeOf(qs, uncoveredItems(qs, material, items)), unsettled: { named: check.unsettled.length - independentOf(check.unsettled), independent: independentOf(check.unsettled) }, wordless: check.wordless.length };
+    if (qs.length < MIN_SETTLED_QUESTIONS) return end('aborted', 'probe-too-few-settled', { packet: packetRow, handoff: handoffRow, probe: probeRow });
+    if (probeRow.independent === 0) return end('aborted', 'probe-no-independent', { packet: packetRow, handoff: handoffRow, probe: probeRow });
+
+    calls.answerer++;
+    const ans = await runShadowAnswerer(d.answerer, { topicKey: s.topicKey, foldId, packetText: packet.text, questions: qs, model: s.model });
+    durations.probe = d.now() - t2;
+    if (ans.status !== 'answered') return end('aborted', `answerer-${ans.status}`, { packet: packetRow, handoff: handoffRow, probe: probeRow });
+
     const grades: GradeResult[] = [];
     const questionRows: NonNullable<Row['questions']> = [];
     const answerRows: FoldAnswerInput[] = [];
@@ -361,13 +385,12 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       // A timeout or an unreadable reply never ends here: hard questions could cause those.
       if (g.modelGrade === 'no-judge') return end('aborted', 'no-judge', { packet: packetRow, handoff: handoffRow, probe: probeRow, questions: questionRows });
       grades.push(g);
-      const basis = gradeBasis({ reference, item, operatorItem: protectedSource(q) });
-      questionRows.push({ type: q.type, sample: q.sample, grade: g.final, basis, lookup: a.lookups.length > 0 });
-      answerRows.push({ at: d.now(), topicKey: s.topicKey, foldId, questionId: q.id, type: q.type, source: q.source, sample: q.sample, basis, question: q.question, item, references: refTexts(q), expected: q.expected, answer: a.answer, lookups: a.lookups, modelGrade: g.modelGrade, rules: g.rules, grade: g.final, expectedMore: g.expectedMore === true, reason: g.reason });
+      const row = answerRow(q);
+      questionRows.push({ type: q.type, sample: q.sample, grade: g.final, basis: row.basis, lookup: a.lookups.length > 0 });
+      answerRows.push({ ...row, answer: a.answer, lookups: a.lookups, modelGrade: g.modelGrade, rules: g.rules, grade: g.final, expectedMore: g.expectedMore === true, reason: g.reason });
     }
     durations.grade = d.now() - t3;
-    // The evidence a person needs to check a grade. Without it the run still counts, but the gap is reported.
-    guard('answers', () => { appendFoldAnswers(d.stateDir, answerRows, (t) => inputs.store.scrubSummaryText(t)); });
+    keepAnswers(answerRows);
     const verdict = rollUp(grades);
     return end('graded', 'shadow-graded', {
       packet: packetRow, handoff: handoffRow, probe: probeRow, audits, questions: questionRows,

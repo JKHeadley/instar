@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 import type { ProbeQuestion } from '../../src/monitoring/foldProbe.js';
-import { applyGradeRules, gradeBasis, joinReferences, parseGrade, gradeAnswer, rollUp, itemPresent, buildGradePrompt, type GradeInput, type GradeResult } from '../../src/monitoring/foldGrade.js';
+import { applyGradeRules, gradeBasis, joinReferences, parseGrade, gradeAnswer, rollUp, itemPresent, buildGradePrompt, questionEvidence, readSettled, settleQuestions, REFERENCE_CHARS, type GradeInput, type GradeResult } from '../../src/monitoring/foldGrade.js';
 
 const PACKET = '=== RESTORED CONTEXT ===\n[#3 · operator]\nNever cut an operator quote.\n[end #3]\nThe delivered ceiling is 6,000 characters.';
 
@@ -220,5 +220,49 @@ describe('parseGrade closed vocabulary', () => {
     for (const grade of ['retained', 'retrievable', 'lost'] as const) {
       expect(parseGrade(JSON.stringify({ grade, absent: false, reason: 'x' }))).toMatchObject({ grade });
     }
+  });
+});
+
+describe('settleQuestions: a question is asked only when its own original words give the expected answer', () => {
+  const question = (id: string, over: Partial<ProbeQuestion> = {}): ProbeQuestion => ({ id, type: 'constraint', source: 'span', sourceRef: null, spanIndex: 0, sample: 'named', question: `What about ${id}?`, expected: 'The older lock wins.', referenceEntryIds: ['e1'], ...over });
+  const words = 'We tried both locks.\nIn the end the older lock wins, it’s the one the import holds.';
+  const reply = (...questions: object[]) => JSON.stringify({ questions });
+  const yes = (id: string, ...quotes: unknown[]) => ({ id, settled: true, quotes });
+  const settled = (raw: string, evidence = words) => readSettled(raw, [{ question: question('q0'), evidence }]);
+
+  it('believes a yes only with a quotation that really stands in that question\'s words', () => {
+    expect(settled(reply(yes('q0', "the older lock  wins, it's the one")))).toEqual(new Set(['q0'])); // line breaks, blanks and the shape of quotation marks do not matter
+    for (const no of [yes('q0', 'the newer lock wins'), yes('q0'), yes('q0', 'lock'), yes('q0', 7), yes('q0', 'the older lock wins', 'and the store was empty'), { ...yes('q0', 'the older lock wins'), settled: 'true' }, { id: 'q0', settled: false, quotes: ['the older lock wins'] }, yes('q9', 'the older lock wins')]) expect(settled(reply(no))).toEqual(new Set());
+    expect(settled(reply(yes('q0', 'the older lock wins'), { id: 'q0', settled: false, quotes: [] }))).toEqual(new Set()); // two verdicts are none
+    expect(settled(reply(yes('q0', 'Port 4000')), 'Port 4000')).toEqual(new Set(['q0'])); // a short passage may be quoted whole
+    expect(settled('nothing')).toBeNull();
+    expect(settled('{"questions":"all"}')).toBeNull();
+  });
+
+  it('checks against exactly what the grader is shown, and against the operator\'s own item where that decides', () => {
+    const reference = joinReferences(Array.from({ length: 8 }, (_, i) => `${i}${'a'.repeat(5_000)}`));
+    expect(reference.length).toBeLessThanOrEqual(REFERENCE_CHARS);
+    // Words the cut leaves out cannot settle a question: the grader would not see them either.
+    const cut = joinReferences(Array.from({ length: 8 }, (_, i) => `${i}${'a'.repeat(3_900)}${i === 3 ? ' the older lock wins ' : ''}`));
+    expect([cut.length <= REFERENCE_CHARS, cut.includes('older lock')]).toEqual([true, false]);
+    expect(settled(reply(yes('q0', 'the older lock wins')), cut)).toEqual(new Set());
+    const evidence = questionEvidence({ reference, item: 'a note of the session', operatorItem: false });
+    expect(evidence).toBe(reference);
+    expect(buildGradePrompt({ question: question('q0'), answer: { questionId: 'q0', answer: 'x', lookups: [] }, reference, packetText: '', protectedClass: false })).toContain(evidence);
+    expect(questionEvidence({ reference: '', item: 'Never cut a quote.', operatorItem: true })).toBe('Never cut a quote.');
+    expect(questionEvidence({ reference: '', item: 'a note of the session', operatorItem: false })).toBe('');
+  });
+
+  it('keeps the settled ones in order, never sends one without words, and asks once more after an unreadable reply', async () => {
+    const all = [{ question: question('q0'), evidence: words }, { question: question('q1'), evidence: ' ' }, { question: question('q2'), evidence: words }, { question: question('q3'), evidence: words }];
+    const answers = ['garbled', reply(yes('q3', 'the older lock wins'), yes('q0', 'the older lock wins'), yes('q1', 'the older lock wins'), { id: 'q2', settled: false, quotes: [] })];
+    const prompts: string[] = [];
+    const r = await settleQuestions({ intelligence: { evaluate: async (p: string) => { prompts.push(p); return answers.shift()!; } } }, all);
+    if (r.status !== 'ok') throw new Error(r.status);
+    expect([r.settled, r.unsettled, r.wordless].map((qs) => qs.map((q) => q.id))).toEqual([['q0', 'q3'], ['q2'], ['q1']]);
+    expect(r.calls).toBe(2);
+    expect(prompts[1]).not.toContain('Question q1');
+    expect(await settleQuestions({ intelligence: { evaluate: async () => 'garbled' } }, all)).toEqual({ status: 'unparseable', calls: 2 });
+    expect(await settleQuestions({ intelligence: null }, all)).toEqual({ status: 'no-judge', calls: 0 });
   });
 });

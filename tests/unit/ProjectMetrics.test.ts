@@ -24,6 +24,17 @@ describe('one number', () => {
     const v = judgeMetric(speed, [r(200, 0.01), r(null)], NOW, null);
     expect(v).toMatchObject({ colour: 'grey', why: 'unreadable', value: 200, measuredAt: NOW - 0.01 * DAY });
   });
+  it('a complete count that found none is said in its own words, and only then', () => {
+    const none = { ...missing, role: 'cause' as const, noneText: 'None seen yet', goalFrom: '2027-01-31' };
+    expect(judgeMetric(none, [r(4, 1), r(null)], NOW, null)).toMatchObject({ colour: 'grey', why: 'none-yet', value: null, measuredAt: NOW });
+    expect(says([r(null, 0, 7)], null, none)).toBe('grey unreadable'); // too few cases to say so
+    expect(says([r(null, 1)], null, none)).toBe('grey unreadable'); // old
+    expect(says([{ ...r(null), why: 'the program stopped' }], null, none)).toBe('grey unreadable'); // counted its cases, then failed
+    expect(says([r(null)], null, { ...none, noneText: undefined })).toBe('grey unreadable');
+    expect(says([r(4)], null, none)).toBe('grey goal-follows');
+    expect(checkDefinitions([speed, missing, { ...none, id: 'taps' }])).toEqual([]);
+    expect(checkDefinitions([speed, { ...missing, noneText: 'None seen yet' }])).toEqual([expect.stringContaining('noneText')]);
+  });
   it('the reading written last decides: a wrong future time blocks nothing, a failed run with an older time hides nothing', () => {
     expect(says([{ ...r(250), at: NOW + 400 * DAY }, r(250)])).toBe('green at-target');
     expect(says([r(250), r(null, 0.01)])).toBe('grey unreadable');

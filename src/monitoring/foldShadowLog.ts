@@ -20,7 +20,7 @@ import { contextLayersRoot } from './clearSeedPointer.js';
 import { boundedEnds } from '../core/boundedInput.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { PROBE_TYPES } from './foldProbe.js';
-import { FINAL_GRADES, GRADE_BASES, GRADER_VERSION, REFERENCE_CHARS, joinReferences } from './foldGrade.js';
+import { FINAL_GRADES, GRADE_BASES, GRADER_VERSION, joinReferences } from './foldGrade.js';
 
 export const FOLD_SHADOW_LOG_MAX_BYTES = 2 * 1024 * 1024;
 /** §16 Phase 2 exit: the shadow-fold count the rung review needs. */
@@ -47,7 +47,11 @@ export interface ShadowFoldRow {
     /** Where the passages stood: finished stretches in the live context, those already gone from it or without a known time, entries in no stretch, entries the filter withheld. */
     passages?: { stretches: number; stretchesGone: number; rest: number; leftOut: number };
     /** Required items without a question, by kind, and how many written questions were unusable. */
-    missed?: { stretches: number; openThreads: number; passages: number }; dropped?: number } | null;
+    missed?: { stretches: number; openThreads: number; passages: number }; dropped?: number;
+    /** Questions not asked because their original words do not give the expected answer (foldGrade settleQuestions). */
+    unsettled?: { named: number; independent: number };
+    /** Questions not asked because no original word of their point is left in the live context: only an earlier summary knows it. */
+    wordless?: number } | null;
   grades?: { retained: number; retrievable: number; lost: number; ungraded: number; lostRate: number | null; wouldBe: string; protectedLost: boolean } | null;
   /** Each audit of the note, in order: its verdict and the kinds of defect it named. */
   audits?: Array<{ verdict: 'accept' | 'send-back'; kinds: string[] }>;
@@ -118,7 +122,7 @@ export function appendShadowFold(stateDir: string, row: Omit<ShadowFoldRow, 't'>
   appendOwnerOnly(stateDir, logFile(stateDir), rotatedFile(stateDir), `${JSON.stringify({ t: 'shadow-fold', ...codesOnly(row) })}\n`, maxBytes);
 }
 
-/** One graded answer with what it was judged by. Private conversation text. */
+/** One graded answer with what it was judged by, or a question that was not asked (grade `not-asked`). Private conversation text. */
 export interface FoldAnswerRow {
   at: number; topicKey: string; foldId: string; questionId: string;
   type: string; source: string; sample: string; basis: string;
@@ -146,7 +150,7 @@ export function appendFoldAnswers(stateDir: string, rows: readonly FoldAnswerInp
     try { return cut(); } catch { return '[left out: the filter failed]'; } // @silent-fallback-ok — said in the row itself
   };
   const keep = (t: string) => orLeftOut(() => boundedEnds(scrub(t), ANSWER_FIELD_CHARS));
-  const lines = rows.map(({ references, ...r }) => `${JSON.stringify({ ...r, question: keep(r.question), item: keep(r.item), reference: orLeftOut(() => boundedEnds(joinReferences(references.map(scrub)), REFERENCE_CHARS)), expected: keep(r.expected), answer: keep(r.answer), lookups: r.lookups.map(keep), reason: keep(r.reason) })}\n`).join('');
+  const lines = rows.map(({ references, ...r }) => `${JSON.stringify({ ...r, question: keep(r.question), item: keep(r.item), reference: orLeftOut(() => joinReferences(references.map(scrub))), expected: keep(r.expected), answer: keep(r.answer), lookups: r.lookups.map(keep), reason: keep(r.reason) })}\n`).join('');
   const file = foldAnswersFile(stateDir);
   appendOwnerOnly(stateDir, file, `${file}.1`, lines, maxBytes);
 }

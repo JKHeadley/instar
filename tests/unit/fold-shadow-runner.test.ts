@@ -24,6 +24,7 @@ import { HANDOFF_SCHEMA } from '../../src/monitoring/foldHandoff.js';
 import { NoEligibleLoginError } from '../../src/core/internalCallLogin.js';
 import { finalAssistantText } from '../../src/scheduler/jobTranscriptEvidence.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
+import { settleReply } from '../helpers/foldCallFixtures.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const OP = 'tests/unit/fold-shadow-runner.test.ts';
@@ -38,6 +39,11 @@ const SESSION: LiveTopicSession = { topicKey: T, tmuxSession: 'echo-141133', ins
 
 /** An entry of the live context, as the transcript reader returns it. */
 const passage = (entryId: string, text: string, timestamp: string | null) => ({ entryId, kind: 'agent-prose' as const, text, messageIds: [], isError: false, hasFilePath: false, timestamp, toolName: null });
+
+/** What somebody said that no note holds: long enough to be asked about by itself. */
+const SAID = `The second import failed because the lock file was older than the store: ${'details '.repeat(25)}`;
+/** With the harness's two and the one on a single passage: a quiz of eleven questions. */
+const extraQuestions = Array.from({ length: 8 }, (_, i) => ({ type: 'constraint', source: 'span', sourceRef: null, spanIndex: 0, sample: 'named', question: `What must never be cut, in case ${i}?`, expected: 'An operator quote must never be cut.', referenceEntryIds: ['e1'] }));
 
 function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: boolean; estimateOk?: boolean } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-')); dirs.push(root);
@@ -62,7 +68,9 @@ function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: b
       const c = (opts as { attribution?: { component?: string } })?.attribution?.component;
       events.push(`model ${c}`);
       if (c === 'FoldAudit') return '{"verdict":"accept","questions":[],"protectedDefect":false}';
-      if (prompt.includes('You write held-out probe questions')) return JSON.stringify({ questions: [{ type: 'constraint', source: 'span', sourceRef: null, spanIndex: 0, sample: 'named', question: 'What must never be cut?', expected: 'An operator quote must never be cut.', referenceEntryIds: ['e1'] }, { type: 'open-thread', source: 'open-thread', sourceRef: '0', spanIndex: null, sample: 'named', question: 'What is open?', expected: 'Wiring the probe.', referenceEntryIds: [] }] });
+      if (prompt.includes('You write held-out probe questions')) return JSON.stringify({ questions: [{ type: 'constraint', source: 'span', sourceRef: null, spanIndex: 0, sample: 'named', question: 'What must never be cut?', expected: 'An operator quote must never be cut.', referenceEntryIds: ['e1'] }, { type: 'open-thread', source: 'open-thread', sourceRef: '0', spanIndex: null, sample: 'named', question: 'What is open?', expected: 'Wiring the probe.', referenceEntryIds: ['e1'] }, ...extraQuestions] });
+      if (prompt.includes('You write quiz questions about single passages')) return JSON.stringify({ questions: [{ type: 'detail', question: 'Why did the second import fail?', expected: 'The lock file was older than the store.', referenceEntryIds: ['e2'] }] });
+      if (prompt.includes('You check quiz questions')) return settleReply(prompt);
       return '{"grade":"retained","absent":false,"reason":"ok"}';
     },
   };
@@ -85,7 +93,7 @@ function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: b
     archivedEntryIds: () => new Set(['e1']),
     // The runner asked the archive before; kept so that these cases also run against it.
     ...({ foldedSpans: () => [{ index: 0, outcome: 'Built the store.', entries: [passage('e1', 'Never cut an operator quote.', null)] }] } as object),
-    livePassages: async () => ({ entries: [passage('e1', 'Never cut an operator quote.', ts(3))], leftOut: 0 }),
+    livePassages: async () => ({ entries: [passage('e1', 'Never cut an operator quote.', ts(3)), passage('e2', SAID, ts(6))], leftOut: 0 }),
     artifactSignals: () => ({ signals: [], mergedNotMentioned: [] }),
     packetInputs: () => ({ store, rows: { getRow: (_t, id) => { const r = rows.get(id); return r ? { text: r.text, timestamp: ts(id) } : null; }, countMessagesAfter: () => ({ total: 0, fromUser: 0 }), lastAgentMessage: () => ({ messageId: 6, timestamp: ts(6) }) }, intent: null, anchorText: 'Build the context budget.', ledgerText: '', ledgerItems: [], ledgerDecisions: [] }),
     intelligence: o.noJudge ? null : model,
@@ -276,21 +284,97 @@ describe('runShadowFoldOnStop', () => {
   it('asks about passages the handoff did not name, apart from the rest, and a stretch that already left the context needs no question', async () => {
     const h = harness();
     const real = h.d.intelligence!;
-    const outside = `The second import failed because the lock file was older than the store: ${'details '.repeat(10)}`;
     const prompts: string[] = [];
     const intelligence: IntelligenceProvider = { evaluate: async (prompt, opts) => {
-      if (prompt.includes('You write quiz questions about single passages')) { prompts.push(prompt); return JSON.stringify({ questions: [{ type: 'detail', question: 'Why did the second import fail?', expected: 'The lock file was older than the store.', referenceEntryIds: ['e2'] }] }); }
+      if (prompt.includes('You write quiz questions about single passages')) prompts.push(prompt);
       return real.evaluate(prompt, opts);
     } };
-    const row = await runSampled({ ...h.d, intelligence, livePassages: async () => ({ entries: [passage('e1', 'Never cut an operator quote.', ts(3)), passage('e2', outside, ts(6))], leftOut: 1 }) });
-    expect(row).toMatchObject({ outcome: 'graded', probe: { questions: 3, independent: 1, coverage: { entries: 2, represented: 2 }, passages: { stretches: 1, stretchesGone: 0, rest: 1, leftOut: 1 } } });
-    expect(row.questions!.map((q) => [q.sample, q.basis])).toEqual([['named', 'raw'], ['named', 'note'], ['independent', 'raw']]);
+    const row = await runSampled({ ...h.d, intelligence });
+    expect(row).toMatchObject({ outcome: 'graded', probe: { questions: 11, independent: 1, coverage: { entries: 2, represented: 2 }, passages: { stretches: 1, stretchesGone: 0, rest: 1, leftOut: 0 }, unsettled: { named: 0, independent: 0 } } });
+    expect(row.questions!.map((q) => q.sample)).toEqual([...Array(10).fill('named'), 'independent']);
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain(outside);
+    expect(prompts[0]).toContain(SAID.trim());
     expect(prompts[0]).not.toContain('wire the probe'); // the writer of these never sees the notes
     const gone = harness();
-    const only = { ...gone.d, livePassages: async () => ({ entries: [passage('e2', outside, ts(6))], leftOut: 0 }), intelligence: { evaluate: async (prompt: string, opts: never) => (prompt.includes('You write held-out') ? JSON.stringify({ questions: [{ type: 'open-thread', source: 'open-thread', sourceRef: '0', spanIndex: null, question: 'What is open?', expected: 'The probe.', referenceEntryIds: [] }] }) : intelligence.evaluate(prompt, opts)) } };
-    expect(await runSampled(only as never)).toMatchObject({ outcome: 'graded', probe: { passages: { stretches: 0, stretchesGone: 1, rest: 1 } } });
+    // The writer of the named questions sees no passage here: only the operator's own sentence can settle one.
+    const operators = Array.from({ length: 9 }, (_, i) => ({ type: 'constraint', source: 'still-needed', sourceRef: '0', question: `What must never be cut, in case ${i}?`, expected: 'An operator quote.' }));
+    const questions = [{ type: 'open-thread', source: 'open-thread', sourceRef: '0', question: 'What is open?', expected: 'The probe.' }, ...operators].map((q) => ({ ...q, spanIndex: null, referenceEntryIds: [] }));
+    const only = { ...gone.d, livePassages: async () => ({ entries: [passage('e2', SAID, ts(6))], leftOut: 0 }), intelligence: { evaluate: async (prompt: string, opts: never) => (prompt.includes('You write held-out') ? JSON.stringify({ questions }) : intelligence.evaluate(prompt, opts)) } };
+    expect(await runSampled(only as never)).toMatchObject({ outcome: 'graded', probe: { questions: 10, independent: 1, wordless: 1, passages: { stretches: 0, stretchesGone: 1, rest: 1 } } });
+  });
+
+  /** The harness with some questions whose original words do not give the expected answer. */
+  const unsettledBy = (h: ReturnType<typeof harness>, not: (question: string) => boolean) => {
+    const real = h.d.intelligence!;
+    const prompts: string[] = [];
+    const intelligence: IntelligenceProvider = { evaluate: async (prompt, opts) => {
+      if (!prompt.includes('You check quiz questions')) return real.evaluate(prompt, opts);
+      h.events.push('check');
+      prompts.push(prompt);
+      return settleReply(prompt, not);
+    } };
+    return { d: { ...h.d, intelligence }, prompts };
+  };
+  const keptRows = (stateDir: string) => fs.readFileSync(foldAnswersFile(stateDir), 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+
+  it('a question its original words do not settle is dropped before anybody answers, counted, and kept for a reader', async () => {
+    const h = harness();
+    const { d, prompts } = unsettledBy(h, (q) => q === 'What is open?');
+    const row = await runSampled(d);
+    // The open thread was covered by a question: losing it to the check does not end the run, it is reported.
+    expect(row).toMatchObject({ outcome: 'graded', probe: { questions: 10, independent: 1, unsettled: { named: 1, independent: 0 }, missed: { openThreads: 1 } } });
+    expect(row.questions).toHaveLength(10);
+    expect(h.events.indexOf('check')).toBeLessThan(h.events.findIndex((e) => e.startsWith('answerer-spawn')));
+    // The check sees the question and its original words, not the session's note.
+    expect(prompts[0]).toContain('Never cut an operator quote.');
+    expect(prompts[0]).not.toContain('wire the probe');
+    const kept = keptRows(h.stateDir);
+    expect(kept).toHaveLength(11);
+    expect(kept[0]).toMatchObject({ question: 'What is open?', grade: 'not-asked', modelGrade: 'not-asked', answer: '', reference: 'Never cut an operator quote.' });
+    expect(kept.slice(1).map((k) => k.grade)).not.toContain('not-asked');
+  });
+
+  it('a point of which no original word is left is counted apart from an unfair question', async () => {
+    const h = harness();
+    const real = h.d.intelligence!;
+    const intelligence: IntelligenceProvider = { evaluate: async (prompt, opts) => {
+      const raw = await real.evaluate(prompt, opts);
+      if (!prompt.includes('You write held-out')) return raw;
+      const { questions } = JSON.parse(raw) as { questions: Array<{ source: string; referenceEntryIds: string[] }> };
+      return JSON.stringify({ questions: questions.map((q) => (q.source === 'open-thread' ? { ...q, referenceEntryIds: [] } : q)) });
+    } };
+    expect(await runSampled({ ...h.d, intelligence })).toMatchObject({ outcome: 'graded', probe: { questions: 10, unsettled: { named: 0, independent: 0 }, wordless: 1 } });
+    expect(keptRows(h.stateDir)[0]).toMatchObject({ question: 'What is open?', grade: 'not-asked', reference: '' });
+  });
+
+  it('too few settled questions, or none on a single passage, is a run that does not count and asks nobody', async () => {
+    for (const [not, reason, unsettled] of [
+      [(q: string) => /case [01]\?/.test(q), 'probe-too-few-settled', { named: 2, independent: 0 }],
+      [(q: string) => q.startsWith('Why did'), 'probe-no-independent', { named: 0, independent: 1 }],
+    ] as const) {
+      const h = harness();
+      const row = await runSampled(unsettledBy(h, not).d);
+      expect(row).toMatchObject({ outcome: 'aborted', reason, probe: { unsettled } });
+      expect(row.grades).toBeUndefined();
+      expect(h.events.some((e) => e.startsWith('answerer-spawn'))).toBe(false);
+      expect(keptRows(h.stateDir).every((k) => k.grade === 'not-asked')).toBe(true);
+    }
+    // Nothing was said that the packet does not carry whole: no questions are written at all.
+    const h = harness();
+    const livePassages = async () => ({ entries: [passage('e1', 'Never cut an operator quote.', ts(3)), { ...passage('out', SAID, ts(6)), kind: 'tool-result' as const }], leftOut: 0 });
+    expect(await runSampled({ ...h.d, livePassages })).toMatchObject({ outcome: 'aborted', reason: 'probe-no-independent' });
+    expect(h.events).not.toContain('model FoldProbe');
+  });
+
+  it('a check that cannot be made ends the run by its own reason, never as an unfair quiz', async () => {
+    for (const [reply, reason] of [
+      [() => { throw new NoEligibleLoginError('all-cooling-down'); }, 'no-judge: all-cooling-down'], [() => { throw new Error('timed out'); }, 'probe-error'], [() => 'no json', 'probe-unparseable'],
+    ] as Array<[() => string, string]>) {
+      const h = harness();
+      const real = h.d.intelligence!;
+      const intelligence: IntelligenceProvider = { evaluate: async (prompt, opts) => (prompt.includes('You check quiz questions') ? reply() : real.evaluate(prompt, opts)) };
+      expect(await runSampled({ ...h.d, intelligence })).toMatchObject({ outcome: 'aborted', reason });
+    }
   });
 
   it('a send-back never carries the audit\'s free text into the live session', async () => {
@@ -352,9 +436,10 @@ describe('runShadowFoldOnStop', () => {
     const h = harness();
     await runSampled(h.d);
     const rows = readShadowFolds(h.stateDir);
-    // The open thread has no original words behind it: only the session's own note.
-    expect(rows[0].questions).toEqual([{ type: 'constraint', sample: 'named', grade: 'retained', basis: 'raw', lookup: false }, { type: 'open-thread', sample: 'named', grade: 'retained', basis: 'note', lookup: false }]);
-    expect(rows[0]).toMatchObject({ grader: 3, gradedBy: 'unknown' });
+    // Every question asked has original words behind it, the open thread too.
+    expect(rows[0].questions!.slice(0, 2)).toEqual([{ type: 'constraint', sample: 'named', grade: 'retained', basis: 'raw', lookup: false }, { type: 'open-thread', sample: 'named', grade: 'retained', basis: 'raw', lookup: false }]);
+    expect(rows[0].questions!.every((q) => q.basis === 'raw')).toBe(true);
+    expect(rows[0]).toMatchObject({ grader: 4, gradedBy: 'unknown' });
     expect(rows[0].durations).toHaveProperty('grade');
     expect(JSON.stringify(rows)).not.toContain('operator quote');
   });
@@ -368,7 +453,7 @@ describe('runShadowFoldOnStop', () => {
       return real.evaluate(prompt, opts);
     } };
     expect(await runSampled({ ...h.d, intelligence })).toMatchObject({ gradedBy: 'claude-opus-5-6' });
-    expect(prompts).toHaveLength(2);
+    expect(prompts).toHaveLength(11);
     expect(prompts[1]).toContain('<item>\nwire the probe\n</item>');
   });
 
@@ -383,7 +468,7 @@ describe('runShadowFoldOnStop', () => {
     expect(await run(new NoEligibleLoginError('all-cooling-down'))).toMatchObject({ outcome: 'aborted', reason: 'no-judge', questions: [] });
     // What was graded before the outage stays countable beside the rate.
     expect(await run(new NoEligibleLoginError('all-cooling-down'), 1)).toMatchObject({ outcome: 'aborted', reason: 'no-judge', questions: [{ grade: 'retained' }] });
-    expect(await run(new Error('timed out'))).toMatchObject({ outcome: 'graded', grades: { ungraded: 2 } });
+    expect(await run(new Error('timed out'))).toMatchObject({ outcome: 'graded', grades: { ungraded: 11 } });
   });
 
   it('keeps the evidence of every grade beside the log: owner-only, scrubbed before it is cut, left out when the filter fails', async () => {
@@ -391,7 +476,7 @@ describe('runShadowFoldOnStop', () => {
     await runSampled(h.d);
     const file = foldAnswersFile(h.stateDir);
     const kept = fs.readFileSync(file, 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
-    expect(kept).toHaveLength(2);
+    expect(kept).toHaveLength(11);
     expect(kept[0]).toMatchObject({ question: 'What must never be cut?', reference: 'Never cut an operator quote.', expected: 'An operator quote must never be cut.', answer: 'An operator quote must never be cut.', grade: 'retained', modelGrade: 'retained', reason: 'ok', expectedMore: false });
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
 
@@ -406,8 +491,8 @@ describe('runShadowFoldOnStop', () => {
     expect(raw).not.toMatch(/violet|anchor-99/);
     const rows = raw.trim().split('\n').map((l) => JSON.parse(l));
     // A person checking the grade sees every passage the grader saw, each cut by itself.
-    expect(rows[2].reference).toMatch(/^a+[^]*b+[^]*c{3000} the second passage$/);
-    expect(rows[2].references).toBeUndefined();
+    expect(rows[11].reference).toMatch(/^a+[^]*b+[^]*c{3000} the second passage$/);
+    expect(rows[11].references).toBeUndefined();
     const last = rows.at(-1);
     expect(last).toMatchObject({ grade: 'lost', answer: '[left out: the filter failed]', reference: '[left out: the filter failed]', lookups: ['[left out: the filter failed]'] });
   });
