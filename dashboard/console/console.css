@@ -2205,3 +2205,19 @@ a.needs-row:hover { background: var(--surface-raised); }
 @media (max-width: 520px) {
   .chat-appstrip:has(.chat-appstrip-open + .chat-appstrip-open) .chat-appstrip-title { white-space: normal; overflow-wrap: anywhere; }
 }
+/* Projects keep the chat link and disclosure separately reachable. */
+.chat-project-line { display: flex; align-items: center; }
+.chat-project-line > :first-child { flex: 1; min-width: 0; }
+.chat-project-line .chat-row.chat-project-chat { padding-inline-start: var(--s-2); }
+.chat-project-line .chat-row-top { flex-wrap: wrap; }
+.chat-project-line .chat-row-title { white-space: normal; overflow-wrap: anywhere; }
+.chat-project-toggle {
+  min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; color: var(--text-muted); font: inherit; cursor: pointer;
+}
+.chat-project-toggle[aria-expanded="true"] .chat-effort-chev { transform: rotate(90deg); }
+.chat-project-missing { text-align: start; padding: var(--s-2); }
+.chat-project-count, .chat-project-parent { font-size: 13px; color: var(--text-muted); }
+.chat-project-children { border-inline-start: 1px solid var(--hairline-strong); margin-inline-start: var(--s-3); }
+.chat-project-children .chat-kind { display: none; }
+.chat-project-row .chat-question-link { display: inline-flex; align-items: center; min-height: 44px; }

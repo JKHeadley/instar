@@ -184,6 +184,25 @@ describe('one poller per browser', () => {
     expect(u).not.toContain('telegram:1');
   });
 
+  it('spends one scheduled list repeat, never while hidden or beyond budget', () => {
+    const s = m.createScheduler({ budget: 2 });
+    s.setConversations([], 0);
+    expect(s.repeatList(0, 0)).toBe(false);
+    expect(s.repeatList(0, 1000)).toBe(true);
+    expect(s.repeatList(0, 1000)).toBe(false);
+    expect(s.next(999).task).toBeUndefined();
+    expect(s.next(1000, { visible: false }).task).toBeUndefined();
+    const first = s.next(1000).task;
+    s.start(first, 1000);
+    s.finish(first, 1000, { status: 200, listDelay: 1000 });
+    expect(s.next(2000).task).toBeUndefined();
+    const normal = s.next(31000).task;
+    s.start(normal, 31000);
+    s.finish(normal, 31000, { status: 200, listDelay: 1000 });
+    expect(s.next(32000).task).toBeUndefined();
+    expect(s.next(61000).task?.mode).toBe('list');
+  });
+
   it('never more than the budget a minute, never two at once, nothing while hidden', () => {
     const s = m.createScheduler({ budget: 60 });
     let t = 0;
@@ -742,6 +761,33 @@ it('does not let an older history response overwrite a newer reaction revision',
 });
 
 describe('agent work in the conversation list', () => {
+  it('ignores saved unread counts and old proof from a waiting machine', () => {
+    const rowsAt = '2026-12-01T12:01:00.000Z';
+    const old = { platform: 'telegram', id: 7, machine: 'slow', unreadCount: 3, hasUnread: true,
+      readUpTo: { id: 'early', atMs: 123 }, importKind: 'test', agentWorkOnly: true };
+    const body = { conversations: [old, { ...old, id: 8, machine: 'fast' }],
+      pool: { waiting: [{ machineId: 'slow', state: 'answering', rowsAt }] } };
+    const [saved, live] = m.listRows(body);
+    expect(saved).toMatchObject({ remembered: true, rowsAt: Date.parse(rowsAt), unread: null });
+    expect(saved.wasUnread).toBe(true);
+    expect(saved.readUpTo).toBeUndefined();
+    expect(saved.importKind).toBeUndefined();
+    expect(saved.agentWorkOnly).toBeUndefined();
+    // The server checks the quiet flag afresh, even on a saved row. Unread always wins.
+    const quiet = { platform: 'telegram', id: 9, machine: 'slow', quietAgentChat: true, unreadCount: 0 };
+    const [idle, unread] = m.listRows({ ...body, conversations: [quiet, { ...quiet, id: 10, hasUnread: true }] });
+    expect(idle).toMatchObject({ remembered: true, quietAgentChat: true });
+    expect(idle.wasUnread).toBeUndefined();
+    expect(unread.wasUnread).toBe(true);
+    expect(unread.remembered).toBe(true);
+    expect(unread.quietAgentChat).toBeUndefined();
+    expect(live.unread).toBe(3);
+    expect(live.remembered).toBeUndefined();
+    expect(m.listPinnedRows({ ...body, pinnedRows: [old] })?.[0].remembered).toBe(true);
+    expect(m.listRows({ ...body, pool: { waiting: [{ machineId: 'slow', rowsAt: 'not a time' }] } })[0].rowsAt).toBeNull();
+    expect(m.listRows({ conversations: [old] })[0].unread).toBe(3);
+  });
+
   it('requires the exact delegated leaf and a complete agent history, never a title or a child role alone', () => {
     const app = { kind: 'conversation', platform: 'app', conversationKey: UUID };
     const node = { ref: app, kind: 'conversation', title: 'Trail', role: 'worker', placedBy: 'delegation',
