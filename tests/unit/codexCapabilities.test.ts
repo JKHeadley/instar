@@ -154,8 +154,68 @@ describe('older-CLI fallback for the GPT-6.x ids (live boundary 2026-11-17: 0.16
     writeStandInScript(bin, "#!/bin/sh\ntrap '' TERM\ncat > /dev/null\nsleep 30\n");
     const started = Date.now();
     expect(await codexModelForCliAsync('gpt-6.2-astra', bin, 'fallback')).toBe('gpt-6-astra');
-    expect(Date.now() - started).toBeLessThan(withinLimit(2000)); // waiting for the program itself takes 30 seconds
-  }, 10_000);
+    // A launch asks twice, 2.25 seconds each; waiting for the program itself takes 30 seconds.
+    expect(Date.now() - started).toBeLessThan(withinLimit(4500));
+  }, 15_000);
+
+  // A program whose answers follow a list: it runs line N of `answers` at its Nth start.
+  function answering(...answers: string[]): { bin: string; starts: () => number } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-'));
+    made.push(dir);
+    const log = path.join(dir, 'starts');
+    const cases = answers.map((a, i) => `${i + 1}) ${a} ;;`).join('\n');
+    const bin = writeStandInScript(path.join(dir, 'codex'),
+      `#!/bin/sh\necho x >> '${log}'\nn=0\nwhile read -r _; do n=$((n+1)); done < '${log}'\ncase $n in\n${cases}\n*) exit 1 ;;\nesac\n`);
+    return { bin, starts: () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').length - 1 : 0 };
+  }
+
+  it('reads an answer that arrived while the server stood still past the deadline', async () => {
+    vi.stubEnv('INSTAR_CODEX_VERSION_PROBE_SCALE', '1');
+    const { bin } = answering("echo 'codex-cli 0.180.0'; : > \"$0.done\"");
+    const nap = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    // From setImmediate the timers run next, before anything the program wrote is read.
+    const probe = await new Promise<{ version: Promise<unknown> }>((resolve) => setImmediate(() => {
+      const version = refreshCodexCliVersion(bin);
+      const from = Date.now();
+      while (Date.now() - from < 60_000 && !fs.existsSync(`${bin}.done`)) nap(50);
+      nap(Math.max(500, 2_100 - (Date.now() - from)));
+      resolve({ version });
+    }));
+    expect(await probe.version).toEqual({ major: 0, minor: 180, patch: 0 });
+  }, 90_000);
+
+  it('a session launch asks once more after a failed look, a one-shot call does not', async () => {
+    const launch = answering('exit 1', "echo 'codex-cli 0.180.0'");
+    expect(await codexModelForCliAsync('gpt-6.3-astra', launch.bin, 'fallback')).toBe('gpt-6.3-astra');
+    expect(launch.starts()).toBe(2);
+    const oneShot = answering('exit 1', "echo 'codex-cli 0.180.0'");
+    expect(await codexModelForCliAsync('gpt-6.3-astra', oneShot.bin, 'keep')).toBe('gpt-6.3-astra');
+    expect(oneShot.starts()).toBe(1);
+    const older = answering('exit 1', "echo 'codex-cli 0.172.0'");
+    expect(await codexModelForCliAsync('gpt-6.3-astra', older.bin, 'fallback')).toBe('gpt-6.2-astra');
+  });
+
+  it('keeps the last good answer of the same program after a failed look, and asks again after 60 s', async () => {
+    const { bin } = answering("echo 'codex-cli 0.180.0'", 'exit 1', "echo 'codex-cli 0.181.0'");
+    await refreshCodexCliVersion(bin);
+    const realNow = Date.now;
+    try {
+      Date.now = () => realNow() + 601_000;
+      expect(await codexModelForCliAsync('gpt-6.3-astra', bin, 'fallback')).toBe('gpt-6.3-astra');
+      expect(codexCliVersionCached(bin)).toEqual({ major: 0, minor: 180, patch: 0 });
+      Date.now = () => realNow() + 662_000;
+      expect(codexCliVersionCached(bin)).toBeUndefined();
+      expect(await refreshCodexCliVersion(bin)).toEqual({ major: 0, minor: 181, patch: 0 });
+    } finally { Date.now = realNow; }
+  });
+
+  it('a replaced program file does not inherit the answer of the one before it', async () => {
+    const { bin } = answering("echo 'codex-cli 0.180.0'");
+    expect(await refreshCodexCliVersion(bin)).toEqual({ major: 0, minor: 180, patch: 0 });
+    writeStandInScript(bin, '#!/bin/bash\nexit 1\n'); // another first line = another program file
+    expect(await refreshCodexCliVersion(bin)).toBeNull();
+    expect(await codexModelForCliAsync('gpt-6.3-astra', bin, 'fallback')).toBe('gpt-6-astra');
+  });
 
   it('a spawn that throws synchronously settles to unknown, never rejects, and does not poison later probes', async () => {
     const bad = 'codex\u0000bad'; // a NUL byte makes spawn throw ERR_INVALID_ARG_VALUE synchronously
