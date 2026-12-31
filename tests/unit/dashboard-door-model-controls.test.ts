@@ -16,6 +16,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { visibleCodexModels } from '../../src/core/codexCapabilities.js';
 import { writeStandInScript } from '../helpers/standInScript.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -107,6 +108,16 @@ describe('buildTopicProfileOptions (§3.1)', () => {
       ...extra,
     });
 
+  // The product gives the program 2.5 seconds. These cases are about the answer, so a busy computer gets longer.
+  const listed = () => visibleCodexModels(path.join(tmpDir, 'codex'), waitDeadlineMs(20_000));
+
+  it('gives a Codex program that never answers 2.5 seconds, then goes on without its list', async () => {
+    writeStandInScript(path.join(tmpDir, 'codex'), '#!/bin/sh\nexec sleep 600\n');
+    const since = performance.now();
+    expect(await visibleCodexModels(path.join(tmpDir, 'codex'))).toBeNull();
+    expect(performance.now() - since).toBeGreaterThanOrEqual(2_400);
+  });
+
   it('uses only visible and allowed Codex models and drops a hidden default', async () => {
     const r = makeResolver(makeStore(), {});
     writeStandInScript(path.join(tmpDir, 'codex'), '#!/bin/sh\n[ "$1 $2" = "debug models" ] || exit 1\ncat "$(dirname "$0")/models.json"\n');
@@ -115,12 +126,12 @@ describe('buildTopicProfileOptions (§3.1)', () => {
       { slug: 'gpt-6-astra', visibility: 'list' }, { slug: 'gpt-5.6-sol', visibility: 'hide' },
       { slug: 'unverified-new-model', visibility: 'list' },
     ] }));
-    const door = opts(r, { codexModels: (await visibleCodexModels(path.join(tmpDir, 'codex'))), frameworkDefaultModels: () => ({ 'codex-cli': 'gpt-5.6-sol' }) }).doors.find(d => d.framework === 'codex-cli')!;
+    const door = opts(r, { codexModels: (await listed()), frameworkDefaultModels: () => ({ 'codex-cli': 'gpt-5.6-sol' }) }).doors.find(d => d.framework === 'codex-cli')!;
     expect(door.models).toEqual(['gpt-6-astra']);
     expect(door.defaultModel).toBeNull();
     expect(door.selectable).toBe(true);
     fs.writeFileSync(file, JSON.stringify({ models: [{ slug: 'gpt-6-astra', visibility: 'hide' }] }));
-    expect((await visibleCodexModels(path.join(tmpDir, 'codex')))?.size).toBe(0);
+    expect((await listed())?.size).toBe(0);
   });
 
   it('keeps the built-in choices when the Codex list cannot be read', async () => {
@@ -129,7 +140,7 @@ describe('buildTopicProfileOptions (§3.1)', () => {
     const file = path.join(tmpDir, 'models.json');
     for (const content of [null, '{', '{}', '{"models":[]}', '{"models":[{}]}']) {
       if (content !== null) fs.writeFileSync(file, content);
-      const fallback = opts(r, { codexModels: await visibleCodexModels(path.join(tmpDir, 'codex')) });
+      const fallback = opts(r, { codexModels: await listed() });
       const door = fallback.doors.find(d => d.framework === 'codex-cli')!;
       expect(door.label).toContain('built-in list');
       expect(door.models).toEqual(opts(r).doors.find(d => d.framework === 'codex-cli')!.models);
