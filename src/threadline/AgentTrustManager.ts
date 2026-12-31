@@ -150,6 +150,8 @@ export interface AgentTrustProfile {
   /** When the current pairing was recorded on THIS machine (ISO-8601). Receipts older
    *  than this (minus clock skew) are stale (FD4 v2: the SAS no longer changes per handshake). */
   pairingRecordedAt?: string;
+  /** Local invitation epoch already claimed for an agent-only reminder. */
+  inviteReminderFor?: string;
   /** When the pairingState is `identity-verified` (§3.8), the machine id whose operator
    *  SAS-compared (carried by the replicated record). Audit/observability only. */
   inheritedFromMachine?: string;
@@ -1679,6 +1681,48 @@ export class AgentTrustManager implements InviteTrust {
     return true;
   }
 
+  /** Accepted invites are local. Only verified results travel to another machine. */
+  async remindUnfinishedInvites(
+    ledger: Pick<import('../core/SharedStateLedger.js').SharedStateLedger, 'append'>,
+    leads: () => boolean,
+    now = Date.now(),
+  ): Promise<number> {
+    if (!leads()) return 0;
+    let count = 0;
+    for (const profile of this.listProfiles()) {
+      const at = profile.pairingRecordedAt;
+      if (profile.pairingState !== 'invite-accepted' || profile.invitePausedReason !== undefined
+        || profile.invitePausedAt !== undefined || !at || !profile.fingerprint || profile.inviteReminderFor === at) continue;
+      const recorded = Date.parse(at);
+      if (!Number.isFinite(recorded) || now - recorded < 72 * 60 * 60_000 || !leads()) continue;
+
+      // Claim before yielding so another sweep or restart cannot repeat the note.
+      profile.inviteReminderFor = at;
+      if (!this.save()) {
+        delete profile.inviteReminderFor;
+        continue;
+      }
+      let written = false;
+      try {
+        written = !!await ledger.append({
+          kind: 'note', provenance: 'subsystem-asserted',
+          emittedBy: { subsystem: 'threadline', instance: 'AgentTrustManager' },
+          counterparty: { type: 'system', name: 'threadline', trustTier: 'trusted' },
+          subject: 'Unfinished Threadline pairing',
+          summary: `An invitation accepted on ${new Date(recorded).toISOString()} expired before pairing finished. After handling any waiting messages, check the pairing record. If pairing is still wanted, first check that no new invitation is already open, then start one. Keep this reminder internal.`,
+          dedupKey: `invite-reminder:${profile.fingerprint}:${at}`,
+        });
+        if (written) count++;
+      } finally {
+        if (!written && profile.inviteReminderFor === at) {
+          delete profile.inviteReminderFor;
+          this.save();
+        }
+      }
+    }
+    return count;
+  }
+
   // ── Profile Listing ─────────────────────────────────────────────
 
   /**
@@ -1902,9 +1946,9 @@ export class AgentTrustManager implements InviteTrust {
     return data.profiles;
   }
 
-  private save(): void {
+  private save(): boolean {
     // A previously scheduled flush must never replace the damaged input.
-    if (this.profilesError) return;
+    if (this.profilesError) return false;
     this.assertBackingUnchanged();
     try {
       const data: ProfilesFile = {
@@ -1915,8 +1959,10 @@ export class AgentTrustManager implements InviteTrust {
       atomicWrite(this.profilesPath, text);
       this.profilesBaseline = Buffer.from(text, 'utf8');
       this.storeEstablished = true;
+      return true;
     } catch {
       // Save failure should never break trust evaluation
+      return false;
     }
   }
 
