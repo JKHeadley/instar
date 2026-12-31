@@ -30,6 +30,7 @@ import { projectNativeHookEvent } from '../../src/monitoring/NativeHookEvents.js
 import { HANDOFF_SCHEMA } from '../../src/monitoring/foldHandoff.js';
 import { finalAssistantText } from '../../src/scheduler/jobTranscriptEvidence.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
+import { settleReply } from '../helpers/foldCallFixtures.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -47,6 +48,11 @@ const SESSION: LiveTopicSession = { topicKey: T, tmuxSession: 'echo-141133', ins
 
 /** An entry of the live context, as the transcript reader returns it. */
 const passage = (entryId: string, text: string, timestamp: string | null) => ({ entryId, kind: 'agent-prose' as const, text, messageIds: [], isError: false, hasFilePath: false, timestamp, toolName: null });
+
+/** What somebody said that no note holds: long enough to be asked about by itself. */
+const SAID = `The second import failed because the lock file was older than the store: ${'details '.repeat(25)}`;
+/** With the harness's two and the one on a single passage: a quiz of eleven questions. */
+const extraQuestions = Array.from({ length: 8 }, (_, i) => ({ type: 'constraint', source: 'span', sourceRef: null, spanIndex: 0, sample: 'named', question: `What must never be cut, in case ${i}?`, expected: 'An operator quote must never be cut.', referenceEntryIds: ['e1'] }));
 
 function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: boolean; estimateOk?: boolean } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-')); dirs.push(root);
@@ -71,7 +77,9 @@ function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: b
       const c = (opts as { attribution?: { component?: string } })?.attribution?.component;
       events.push(`model ${c}`);
       if (c === 'FoldAudit') return '{"verdict":"accept","questions":[],"protectedDefect":false}';
-      if (prompt.includes('You write held-out probe questions')) return JSON.stringify({ questions: [{ type: 'constraint', source: 'span', sourceRef: null, spanIndex: 0, sample: 'named', question: 'What must never be cut?', expected: 'An operator quote must never be cut.', referenceEntryIds: ['e1'] }, { type: 'open-thread', source: 'open-thread', sourceRef: '0', spanIndex: null, sample: 'named', question: 'What is open?', expected: 'Wiring the probe.', referenceEntryIds: [] }] });
+      if (prompt.includes('You write held-out probe questions')) return JSON.stringify({ questions: [{ type: 'constraint', source: 'span', sourceRef: null, spanIndex: 0, sample: 'named', question: 'What must never be cut?', expected: 'An operator quote must never be cut.', referenceEntryIds: ['e1'] }, { type: 'open-thread', source: 'open-thread', sourceRef: '0', spanIndex: null, sample: 'named', question: 'What is open?', expected: 'Wiring the probe.', referenceEntryIds: ['e1'] }, ...extraQuestions] });
+      if (prompt.includes('You write quiz questions about single passages')) return JSON.stringify({ questions: [{ type: 'detail', question: 'Why did the second import fail?', expected: 'The lock file was older than the store.', referenceEntryIds: ['e2'] }] });
+      if (prompt.includes('You check quiz questions')) return settleReply(prompt);
       return '{"grade":"retained","absent":false,"reason":"ok"}';
     },
   };
@@ -92,7 +100,7 @@ function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: b
     estimate: () => (o.estimateOk === false ? { status: 'unknown', reason: 'the live context size is behind the ledger poller' } : { status: 'ok', cost: 100, savingPerTurn: 50, breakEvenTurns: 2, expectedRemainingTurns: 20, margin: 1.5, worthAsking: true, belowFloor: false, terms: { handoff: 1, sendBacks: 0, packetWrite: 1, fixed: 1 } }),
     messages: () => [...rows].map(([messageId, r]) => ({ messageId, fromUser: r.fromUser, text: r.text, at: ts(messageId) })),
     archivedEntryIds: () => new Set(['e1']),
-    livePassages: async () => ({ entries: [passage('e1', 'Never cut an operator quote.', ts(3))], leftOut: 0 }),
+    livePassages: async () => ({ entries: [passage('e1', 'Never cut an operator quote.', ts(3)), passage('e2', SAID, ts(6))], leftOut: 0 }),
     artifactSignals: () => ({ signals: [], mergedNotMentioned: [] }),
     packetInputs: () => ({ store, rows: { getRow: (_t, id) => { const r = rows.get(id); return r ? { text: r.text, timestamp: ts(id) } : null; }, countMessagesAfter: () => ({ total: 0, fromUser: 0 }), lastAgentMessage: () => ({ messageId: 6, timestamp: ts(6) }) }, intent: null, anchorText: 'Build the context budget.', ledgerText: '', ledgerItems: [], ledgerDecisions: [] }),
     intelligence: o.noJudge ? null : model,
@@ -122,7 +130,7 @@ describe('the shadow fold runner on the production trigger path', () => {
     const d = h.d as ShadowRunnerDeps;
     const transcript = path.join(h.stateDir, 'live-transcript.jsonl');
     // A large conversation with a steady pace, as its transcript tells it, while the token ledger is behind.
-    for (let i = 0; i < 20; i++) fs.appendFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: i === 19 ? 'e-last' : i === 18 ? 'e1' : `e-${i}`, requestId: `r-${i}`, timestamp: i === 18 ? ts(3) : new Date(Date.now() - (20 - i) * 60_000).toISOString(), message: { content: i === 18 ? [{ type: 'text', text: 'Never cut an operator quote.' }] : [], usage: { input_tokens: 5, cache_read_input_tokens: 399_000, cache_creation_input_tokens: 995 } } })}\n`);
+    for (let i = 0; i < 20; i++) fs.appendFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: i === 19 ? 'e-last' : i === 18 ? 'e1' : i === 17 ? 'e2' : `e-${i}`, requestId: `r-${i}`, timestamp: i === 18 ? ts(3) : i === 17 ? ts(6) : new Date(Date.now() - (20 - i) * 60_000).toISOString(), message: { content: i === 18 ? [{ type: 'text', text: 'Never cut an operator quote.' }] : i === 17 ? [{ type: 'text', text: SAID }] : [], usage: { input_tokens: 5, cache_read_input_tokens: 399_000, cache_creation_input_tokens: 995 } } })}\n`);
     const runner = startShadowFoldRunner({
       stateDir: h.stateDir, enabled: () => true, sessions: () => [raw], transcriptPath: () => transcript, restMs: 0,
       onStop: (cb) => { hooks.on('Stop', cb); return () => { hooks.off('Stop', cb); }; },
@@ -149,9 +157,9 @@ describe('the shadow fold runner on the production trigger path', () => {
     runner.stop();
     const rows = readShadowFolds(h.stateDir);
     expect(rows.map((r) => [r.outcome, r.reason])).toEqual([['graded', null]]);
-    expect(summarizeShadowFolds(rows)).toMatchObject({ graded: 1, lostRate: 0, lostRateRaw: 0, counted: { grader: 3, folds: 1, ungraded: 0 } });
+    expect(summarizeShadowFolds(rows)).toMatchObject({ graded: 1, lostRate: 0, lostRateRaw: 0, counted: { grader: 4, folds: 1, ungraded: 0 } });
     // The quiz drew on the conversation's own transcript.
-    expect(rows[0].probe).toMatchObject({ coverage: { entries: 1 } });
+    expect(rows[0].probe).toMatchObject({ coverage: { entries: 2 }, independent: 1, unsettled: { named: 0, independent: 0 } });
     expect(rows[0].questions!.map((q) => q.basis)).toContain('raw');
     // What a person needs to check a grade is kept beside the log, one line for each question.
     expect(fs.readFileSync(foldAnswersFile(h.stateDir), 'utf-8').trim().split('\n')).toHaveLength(rows[0].questions!.length);
