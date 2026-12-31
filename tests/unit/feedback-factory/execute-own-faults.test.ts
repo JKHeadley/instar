@@ -369,11 +369,11 @@ describe('a fault of our own code as work for the fixer', () => {
     expect(h.exec.actionItems()).toEqual([]);
   });
 
-  it('starts nothing from reports while nobody asks for their senders\' permission, and says so', async () => {
+  it('starts nothing from a report without its owner\'s yes, and says so', async () => {
     h.cleanup();
     h = await createExecHarness({ reportsChecked: false });
     await h.workItem('c1');
-    expect(await h.exec.tick()).toMatchObject({ reason: 'reports-without-permission-check' });
+    expect(await h.exec.tick()).toMatchObject({ reason: 'no-agreed-report' });
     expect([builds(), h.execStore.all()]).toEqual([[], []]);
   });
 });

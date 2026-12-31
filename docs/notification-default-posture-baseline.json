@@ -64,7 +64,7 @@
     "src/messaging/TelegramAdapter.ts": "sendOfferList owner-decision envelope and command responses to the person's own command (2 literals). The third site answers a group admin who writes under the group's name: a fixed text, only as the reply to that person's own message, in the same topic and at most once a minute there. Without it their message would get no answer at all (1 literal). The fourth site is the fleet watchdog's word that another agent's server is down and could not be repaired, or that it is back: fixed texts, one of each per outage, because that agent cannot speak for itself; an owner who chose quiet for these notices does not get them (one envelope, 2 literals: its category and its class). The sixth literal ties a delayed failure or uncertainty notice to the owner’s verified answer tap in this conversation because the pop-up has already closed.",
     "src/messaging/telegram-origin/TelegramOriginService.ts": "The promoted release announcement through the origin service (2 literals).",
     "src/monitoring/SessionMonitor.ts": "The parameter type of the lost-message and standby notice to a person whose session died; the send itself passes { category } through a variable (1 literal, a type annotation).",
-    "src/server/routes.ts": "Route composition: update announcements, command responses, standby and pairing-outcome replies (7 literals). The additional site delivers agent pairing progress and results only when tied to the verified owner’s original invitation message in that topic.",
+    "src/server/routes.ts": "Route composition: update announcements, command responses, standby and pairing-outcome replies (6 literals). The additional site delivers agent pairing progress and results only when tied to the verified owner’s original invitation message in that topic.",
     "src/monitoring/OnlineBackupWatch.ts": "The one message that the online backup stopped arriving for a day, and the one that it works again; kept quiet, the owner would learn of a lost backup only when it is needed (2 literals).",
     "interrupted-work": "Work stopped before it was finished that does not start again by itself; ReapNotifier decides, or the watch over autonomous runs says once that a run stopped; the owner can quiet it.",
     "src/monitoring/ReapNoticeDrain.ts": "Delivers the durable notice about interrupted work.",
@@ -75,7 +75,7 @@
     "producer:autonomous-heartbeat": "The one message that an autonomous run has stopped; it sends nothing else."
   },
   "literalSites": {
-    "src/server/routes.ts": 7,
+    "src/server/routes.ts": 6,
     "src/lifeline/TelegramLifeline.ts": 3,
     "src/commands/server.ts": 4,
     "src/monitoring/SessionMonitor.ts": 1,

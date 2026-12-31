@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-agreed-reports-and-work-put-off",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T08:20:44.299Z",
+  "artifactPath": "upgrades/side-effects/group-agreed-reports-and-work-put-off.md",
+  "artifactSha256": "20d14bf916cabf12549436bb487dfb5e9aae558db4224531c332ce48f431cfa7",
+  "coveredFiles": [
+    ".claude/skills/autonomous/hooks/autonomous-stop-hook.sh",
+    "scripts/lint-scrape-fixture-realness.js",
+    "src/core/AutonomousRunStore.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/ScopeAccretionRatifier.ts",
+    "src/core/claudeResumeTranscript.ts",
+    "src/feedback-factory/execute/FeedbackExecutorService.ts",
+    "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+    "src/feedback-factory/execute/executorPorts.ts",
+    "src/feedback-factory/execute/reportWords.ts",
+    "src/server/routes.ts",
+    "tests/e2e/scope-accretion-lifecycle.test.ts",
+    "tests/fixtures/feedbackExecuteHarness.ts",
+    "tests/integration/scope-accretion-routes.test.ts",
+    "tests/unit/PostUpdateMigrator-autonomousStopHook.test.ts",
+    "tests/unit/autonomous-stop-hook-notify.test.ts",
+    "tests/unit/feedback-factory/agreed-fixes.test.ts",
+    "tests/unit/feedback-factory/execute-own-faults.test.ts",
+    "tests/unit/feedback-factory/execute-service.test.ts",
+    "tests/unit/feedback-factory/report-words.test.ts",
+    "tests/unit/scope-accretion-ratifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections. A repair may start from a report only when its owner agreed, and the public change is compared with the report first; these repairs stay off until their own step. When the owner of a long task says to leave the rest for later, it is noted as open work and the task is not called finished. Who may say yes does not change, no setting is added, and a revert is enough for each.",
+  "eli16Path": "upgrades/side-effects/agreed-reports-and-work-put-off.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-agreed-reports-and-work-put-off.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e90b863304c3e449ddcc0dfcceb424cf59d34da85d5cfecdf99995c1c3727722",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T08:20:45.252Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act on something a person said or agreed to."
+  }
+}

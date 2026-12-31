@@ -32,7 +32,7 @@ import path from 'node:path';
 import { createRoutes } from '../../src/server/routes.js';
 import { resolveStandardsRegistryFromPath } from '../../src/core/standardsRegistryPath.js';
 import { createSpecReviewRoutes } from '../../src/server/specReviewRoutes.js';
-import { AutonomousRunStore } from '../../src/core/AutonomousRunStore.js';
+import { AutonomousRunStore, hashPathSet } from '../../src/core/AutonomousRunStore.js';
 import { CompletionEvaluator } from '../../src/core/CompletionEvaluator.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
@@ -101,7 +101,7 @@ beforeAll(async () => {
   heardFromOperator = (e) => (telegram.onScopeAccretionInbound as (evt: object) => void)(e);
   const ctx = {
     // Stands in for the model that reads an answer by its meaning.
-    intelligence: { evaluate: async (prompt: string) => { answersJudged.push(prompt); return JSON.stringify({ permission: prompt.includes('"answer":"ok, go ahead"') ? 'yes' : 'no' }); } },
+    intelligence: { evaluate: async (prompt: string) => { answersJudged.push(prompt); return JSON.stringify({ permission: prompt.includes('"answer":"Put the remaining work off for now."') ? 'yes' : 'no' }); } },
     completionEvaluator: new CompletionEvaluator({ intelligence: stubJudge }),
     telegram,
     topicOperatorStore: { getOperator: () => ({ uid: '501' }) },
@@ -326,17 +326,24 @@ describe('E2E: the answer to the list of unbuilt work', () => {
     expect(reg.status).toBe(200);
     const store = new AutonomousRunStore(stateDir);
     store.update('9990', String(reg.body.runId), (r) => {
-      r.enumerations.push({ setHash: 'H', messageId: 501, at: new Date().toISOString(), artifacts: ['docs/specs/a.md'] });
-      r.enumerations.push({ setHash: 'I', messageId: 502, at: new Date().toISOString(), artifacts: ['docs/specs/b.md'] });
+      const firstSeenAt = new Date(Date.now() - 1000).toISOString();
+      r.lastUnbuilt = [{ path: 'docs/specs/b.md', cls: 'deliverable', firstSeenAt, deleted: false }];
+      Object.assign(r.breaker, { consecutiveHolds: 1, firstSeenAt, accretedSetHash: hashPathSet(['docs/specs/b.md']) });
     });
     const ratified = () => new AutonomousRunStore(stateDir).getRecord('9990')!.ratifiedArtifacts;
     const answer = { topicId: 9990, senderUid: '501', replyToMessageId: 501, at: Date.now() };
     heardFromOperator({ ...answer, text: "I don't approve.", messageId: 601 });
-    // The later yes to the second list is through: the earlier no was read before it, and it settled nothing.
-    heardFromOperator({ ...answer, replyToMessageId: 502, text: 'ok, go ahead', messageId: 602 });
+    await expect.poll(() => answersJudged.length).toBe(1);
+    expect(ratified()).toEqual([]);
+    heardFromOperator({ ...answer, text: 'Put the remaining work off for now.', messageId: 602 });
     await expect.poll(ratified).toEqual(['docs/specs/b.md']);
     expect(answersJudged).toHaveLength(2);
-    heardFromOperator({ ...answer, text: 'ok, go ahead', messageId: 603 });
-    await expect.poll(ratified).toEqual(['docs/specs/b.md', 'docs/specs/a.md']);
+    expect(answersJudged[1]).toContain('No question was asked.');
+    expect(answersJudged[1]).not.toContain('An agent asked its owner for permission.');
+    store.update('9990', String(reg.body.runId), r => {
+      r.lastUnbuilt.push({ ...r.lastUnbuilt[0], path: 'new.md' });
+    });
+    expect(ratified()).not.toContain('new.md');
+    expect(sends).toEqual([]);
   });
 });

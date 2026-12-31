@@ -66,6 +66,8 @@ export interface AttemptGit {
   fileAgainstRelease?(sourceRepoPath: string, baseSha: string, file: string, version: string): Promise<{ text: string; unchanged: boolean } | null>;
   /** The commit on main after `sinceSha` that gave ALL these files exactly this content, or null when there is none. Throws when git cannot say. */
   commitThatBrought?(sourceRepoPath: string, sinceSha: string, baseSha: string, files: readonly DraftFile[]): Promise<string | null>;
+  /** Whether one of `words` stands nowhere in the tree of `baseSha`, upper and lower case alike. Throws when git cannot say. */
+  anyWordAbsent(sourceRepoPath: string, baseSha: string, words: readonly string[], scratchDir: string): Promise<boolean>;
 }
 
 export interface GitHubGateway {
@@ -274,6 +276,24 @@ export class SafeAttemptGit implements AttemptGit {
       const committedAt = Date.parse(read(['log', '-1', '--format=%cI', full], 'feedback-execute already-fixed date').trim());
       return Number.isFinite(committedAt) ? { sha: full, committedAt } : null;
     } catch { return null; } // @silent-fallback-ok: unknown or not an ancestor → the claim is not trusted and the attempt counts as plain not-reproducible
+  }
+
+  async anyWordAbsent(sourceRepoPath: string, baseSha: string, words: readonly string[], scratchDir: string): Promise<boolean> {
+    if (!/^[0-9a-f]{40}$/.test(baseSha)) throw new Error('anyWordAbsent: no base');
+    // The word goes through a private file: an argument would show it in the list of running programs.
+    fs.mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
+    const file = path.join(scratchDir, 'one-word');
+    for (const word of words) {
+      fs.writeFileSync(file, `${word}\n`, { mode: 0o600 });
+      try {
+        await readGitWithoutBlocking(['grep', '-q', '-i', '-w', '-F', '-f', file, baseSha], { cwd: sourceRepoPath, operation: 'feedback-execute word in base', sourceTreeReadOk: true, timeout: 60_000 });
+      } catch (error) {
+        // Exit 1 is git's "not found"; anything else is no answer.
+        if (error instanceof Error && error.message.endsWith('(exit 1)')) return true;
+        throw new Error('anyWordAbsent: git could not say');
+      }
+    }
+    return false;
   }
 
   async firstReleaseContaining(sourceRepoPath: string, commit: string): Promise<{ tag: string; taggedAt: number } | 'none' | null> {

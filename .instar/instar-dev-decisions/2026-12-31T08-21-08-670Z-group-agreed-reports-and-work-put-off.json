@@ -1,0 +1,160 @@
+{
+  "ts": "2026-12-31T08:21:08.670Z",
+  "slug": "group-agreed-reports-and-work-put-off",
+  "headCommit": "103160839edf89b91e515ba9a710706696e73447",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 543,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-scrape-fixture-realness.js",
+      "src/core/AutonomousRunStore.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ScopeAccretionRatifier.ts",
+      "src/core/claudeResumeTranscript.ts",
+      "src/feedback-factory/execute/FeedbackExecutorService.ts",
+      "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+      "src/feedback-factory/execute/executorPorts.ts",
+      "src/feedback-factory/execute/reportWords.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 315,
+    "deletedLines": 228
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e90b863304c3e449ddcc0dfcceb424cf59d34da85d5cfecdf99995c1c3727722",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act on something a person said or agreed to."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections. A repair may start from a report only when its owner agreed, and the public change is compared with the report first; these repairs stay off until their own step. When the owner of a long task says to leave the rest for later, it is noted as open work and the task is not called finished. Who may say yes does not change, no setting is added, and a revert is enough for each.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T08-20-44-299Z-group-agreed-reports-and-work-put-off-eeb0ed84.json",
+      "hash": "18827387e95ffb970a3427e88dbef2d163b8648b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-agreed-reports-and-work-put-off.md",
+      "hash": "c8cb644e95e104334328005f4814187ad82f1d00",
+      "stagedHash": "c8cb644e95e104334328005f4814187ad82f1d00"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 77
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-scrape-fixture-realness.js",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "b08db1f0b72236c586b151de252d165465114abd",
+        "stagedBlob": "b118989a4087226d933b1295ab145906f63fde9d"
+      },
+      {
+        "path": "src/core/AutonomousRunStore.ts",
+        "added": 11,
+        "deleted": 6,
+        "baseBlob": "0807af86795e5a96fa334f6b5a4cc132a9fb05c6",
+        "stagedBlob": "baa6a91e2b3cce108ddba8eb35d6a3eab7649cc5"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7256d299dc294dcef1fd9c16131c1e3d1a639101",
+        "stagedBlob": "9cc574441c6675f6543e82c4ebb32801ae00b509"
+      },
+      {
+        "path": "src/core/ScopeAccretionRatifier.ts",
+        "added": 53,
+        "deleted": 143,
+        "baseBlob": "afb646ad9bc155c78369d1e757757205800d0f87",
+        "stagedBlob": "29144573ca40d8e56c0007fb896217d68a27bbf8"
+      },
+      {
+        "path": "src/core/claudeResumeTranscript.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "83e2b7389121260d900d474a7f24b4645069da63",
+        "stagedBlob": "11c4d3a0d67295a53c37027b8ff9ecedb740a7a9"
+      },
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 171,
+        "deleted": 52,
+        "baseBlob": "31cd13b1748cae27c0c8bd7ad11f316bad79b40b",
+        "stagedBlob": "111866e08506348a154b574cb25a335edc78163a"
+      },
+      {
+        "path": "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "ee5aab05799379b4ef5c8f271cabc7f17617462f",
+        "stagedBlob": "eb35dd88b7e8824112876ac4de9c09a580f271fb"
+      },
+      {
+        "path": "src/feedback-factory/execute/executorPorts.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "37c804a0c52f3554eedbbc3d8254958ee16123bd",
+        "stagedBlob": "c3dd6cb9201f1edb07505a98f69b89d4e0179385"
+      },
+      {
+        "path": "src/feedback-factory/execute/reportWords.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8ec82f746436cde56a938f766199b798474e445b"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 18,
+        "baseBlob": "72572abc10a874aaa968b993d2165256f1615aec",
+        "stagedBlob": "708c1824f3018270ddadf4d96a7cb58cbc57e7cf"
+      }
+    ]
+  }
+}

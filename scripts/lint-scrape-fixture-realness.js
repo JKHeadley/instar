@@ -130,12 +130,6 @@ export const SCRAPE_PARSERS = [
     testName: 'binds a REAL reply-anchored confirmation to the enumerated set (message-id chain)',
   },
   {
-    parserSymbol: 'parseDeferTrigger',
-    fixtureSlug: 'scope-accretion-telegram-receive',
-    testFile: 'tests/unit/scope-accretion-ratifier.test.ts',
-    testName: 'matches defer-intent vocabulary in the REAL captured trigger message',
-  },
-  {
     parserSymbol: 'parseDeclaredDeliverables',
     fixtureSlug: 'scope-accretion-condition-texts',
     testFile: 'tests/unit/scope-accretion-sweep.test.ts',

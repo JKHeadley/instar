@@ -301,6 +301,7 @@ describe('PIN routes (R14 + ratify path 1) — auth, contract, persistence', () 
       topicId: '9984',
       runId: reg.body.runId,
     });
+    expect(after.body.putOffByPerson).toBe(true);
     expect(after.body.met).toBe(true); // ratification persisted → gate clear → judge MET
   });
 

@@ -403,7 +403,10 @@ describe('PostUpdateMigrator — autonomous stop hook topic-keying', () => {
 
     // The hook is replaced only where it is the shipped file, byte for byte.
     const hook = fs.readFileSync(path.join(root, HOOK_REL), 'utf8');
-    const shipped = hook.replace(/^# hook-capability: PLAIN_PROGRESS_REPORT.*\n/m, '')
+    // Recreate the actual pre-reporting release, before deferred endings existed.
+    const prior = hook.replace(/^# hook-capability: DEFERRED_END\n[\s\S]*?^}\n/m, '')
+      .replaceAll('notify_terminal_stop "$(judged_ending)"', 'notify_terminal_stop "$(task_label) is finished."');
+    const shipped = prior.replace(/^# hook-capability: PLAIN_PROGRESS_REPORT.*\n/m, '')
       .replace('REPORT_INTERVAL_SECS=5400  # default 90 minutes', 'REPORT_INTERVAL_SECS=1800  # default 30 minutes')
       .replace(/PROGRESS REPORT DUE: .*"$/m, () => 'PROGRESS REPORT DUE: Send an update to the user NOW via messaging before continuing work (topic: ${REPORT_TOPIC:-auto})"');
     for (const [before, after] of [[shipped, hook], [shipped + own, shipped + own]]) {

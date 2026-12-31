@@ -2444,7 +2444,7 @@ describe('focused review round regressions', () => {
     h.sessions.behavior.fn = () => { h.store.fenced(2, () => undefined); };
     await h.exec.tick();
     const row = h.execStore.latestFor(id)!;
-    expect(row.sessionName).toBe(planned);                // recorded before the spawn
+    expect(row.sessionName).toBe(`tmux-${planned}`);              // recorded before the spawn
     expect(row.state).toBe('claimed');                    // the post-spawn write was refused (stale epoch)
     expect(h.sessions.stopped).toContain(`tmux-${planned}`); // the unrecorded session was stopped
     expect(h.sessions.alive.has(`tmux-${planned}`)).toBe(false);
