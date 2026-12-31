@@ -5,7 +5,7 @@ import { OriginConfigReader } from '../../../src/messaging/telegram-origin/Origi
 import { migrateSecrets } from '../../../src/core/SecretMigrator.js';
 import { compileOriginConfigWorker, temporaryState } from '../../helpers/telegramOriginStore.js';
 
-const control = vi.hoisted(() => ({ path: '', release: null as (() => void) | null, blocked: null as (() => void) | null, started: 0, reads: 0, workers: 0, ended: 0 }));
+const control = vi.hoisted(() => ({ path: '', release: null as (() => void) | null, blocked: null as (() => void) | null, started: 0, reads: 0, threads: { started: 0, ended: 0 } }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual, readFile: vi.fn(async (...args: Parameters<typeof readFile>) => {
@@ -22,7 +22,8 @@ vi.mock('node:fs/promises', async importOriginal => {
 vi.mock('node:worker_threads', async importOriginal => {
   const actual = await importOriginal<typeof import('node:worker_threads')>();
   return { ...actual, Worker: class extends actual.Worker {
-    constructor(...args: ConstructorParameters<typeof actual.Worker>) { control.workers++; super(...args); this.once('exit', () => { control.ended++; }); }
+    // A thread counts for the case that started it: one closed after a case may end only during the next.
+    constructor(...args: ConstructorParameters<typeof actual.Worker>) { const mine = control.threads; mine.started++; super(...args); this.once('exit', () => { mine.ended++; }); }
   } };
 });
 let worker: URL;
@@ -63,21 +64,21 @@ describe('config reader owns actual source work beyond caller timeout', () => {
     await writeFile(filename, JSON.stringify({ messaging: [{ type: 'telegram', enabled: true,
       config: { token: '123:fixture', chatId: '-100123' } }] }));
     migrateSecrets(filename, stateDir);
-    control.path = filename; control.started = 0; control.reads = 0; control.workers = 0;
+    control.path = filename; control.started = 0; control.reads = 0; control.threads = { started: 0, ended: 0 };
     const reader = new OriginConfigReader(stateDir, worker, BUDGET_MS); readers.push(reader);
     const { pending: first } = await timesOut(() => reader.read());
     const retryWhileBlocked = reader.read(); expect(retryWhileBlocked).toBe(first);
     await expect(retryWhileBlocked).rejects.toThrow('origin-config-reader-timeout');
-    expect(control.started).toBe(1); expect(control.workers).toBe(0);
+    expect(control.started).toBe(1); expect(control.threads.started).toBe(0);
     control.release!();
     await settled(reader);
-    expect(control.workers).toBe(0);
+    expect(control.threads.started).toBe(0);
     const next = await reader.read();
     expect(next.config.messaging[0].config.chatId).toBe('-100123');
     // The source poller also stats config.json on its own cadence, so stat
     // counts vary with host scheduling. A single byte read proves one fresh
     // source attempt made it past the cancelled stat.
-    expect(control.reads).toBe(1); expect(control.workers).toBe(1);
+    expect(control.reads).toBe(1); expect(control.threads.started).toBe(1);
   }, 40_000);
   it('gives a read 25 seconds by default, so a saturated host is not read as a config failure', () => {
     const reader = new OriginConfigReader(temporaryState(), worker); readers.push(reader);
@@ -117,20 +118,20 @@ describe('the thread that resolves the secrets', () => {
     const stateDir = temporaryState(); await mkdir(path.join(stateDir, 'secrets'), { recursive: true });
     const filename = path.join(stateDir, 'config.json');
     await writeFile(filename, JSON.stringify({ name: 'first' })); await writeFile(path.join(stateDir, 'secrets/config.secrets.enc'), 'stand-in');
-    control.workers = 0; control.ended = 0;
+    control.threads = { started: 0, ended: 0 };
     const reader = new OriginConfigReader(stateDir, counting, BUDGET_MS); readers.push(reader);
     const read = async () => { await settled(reader); return (await reader.read()).config; };
     expect((await read()).answered).toBe(1);
     return { reader, read, filename };
   };
-  const ended = () => vi.waitFor(() => expect(control.ended).toBe(1), { timeout: 10_000, interval: 5 });
+  const ended = () => vi.waitFor(() => expect(control.threads.ended).toBe(1), { timeout: 10_000, interval: 5 });
   it('is kept between reads, while the settings are read afresh each time', async () => {
     const holding = () => process.getActiveResourcesInfo().filter(name => name === 'MessagePort').length;
     const before = holding();
     const { reader, read } = await open();
     expect((await read()).answered).toBe(2);
     expect((await read()).answered).toBe(3);
-    expect(control.workers).toBe(1);
+    expect(control.threads.started).toBe(1);
     await settled(reader); expect(holding()).toBe(before); // the idle thread keeps no program from ending
   }, 40_000);
   it('ends when a watched file changes, and the next read sees the new content', async () => {
