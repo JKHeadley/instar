@@ -167,4 +167,19 @@ describe('the hourly resolver reads verified health, both sides', () => {
   it('failed + verified healthy → cleared', () => {
     expect(resolveSubscriptionReloginAttention({ id: 'x', conditionKey: 'subscription-relogin:acct-1:machine-1' }, deps(true))).toBe('cleared');
   });
+
+  it('checks only the local enrollment account even for rows without a condition key', () => {
+    const row = { id: 'agent:account-follow-me-email:sample:machine-1', sourceContext: 'account-follow-me-email-gate' };
+    const check = vi.fn((id: string) => id === 'sample');
+    const local = { ...deps(true), localCellHealthy: check };
+    expect(resolveSubscriptionReloginAttention({ ...row, id: row.id + '0' }, local)).toBe('unknown');
+    expect(resolveSubscriptionReloginAttention({ ...row, sourceContext: 'other' }, local)).toBe('unknown');
+    expect(resolveSubscriptionReloginAttention({ ...row, conditionKey: 'unrelated' }, local)).toBe('unknown');
+    expect(resolveSubscriptionReloginAttention(row, { ...local, localMachineId: null })).toBe('unknown');
+    expect(check).not.toHaveBeenCalled();
+    expect(resolveSubscriptionReloginAttention(row, local)).toBe('cleared');
+    expect(check).toHaveBeenCalledWith('sample');
+    expect(resolveSubscriptionReloginAttention(row, deps(false))).toBe('active');
+    expect(resolveSubscriptionReloginAttention(row, { ...local, localCellHealthy: () => { throw new Error('unreadable'); } })).toBe('unknown');
+  });
 });

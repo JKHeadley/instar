@@ -42,9 +42,23 @@ function verdictOf(episode: SubscriptionReloginEpisode): 'cleared' | 'active' {
 }
 
 export function resolveSubscriptionReloginAttention(
-  item: { id: string; conditionKey?: string },
+  item: { id: string; conditionKey?: string; sourceContext?: string },
   deps: SubscriptionReloginAttentionDeps,
 ): 'cleared' | 'active' | 'unknown' {
+  // EnrollmentWizard uses "this machine" for a local completion. Other nicknames
+  // cannot establish locality unless they identify this pool machine directly.
+  if (item.sourceContext === 'account-follow-me-email-gate') {
+    const match = /^agent:account-follow-me-email:([^:\s]+):([^:\s]+)$/.exec(item.id);
+    if (!match || !deps.localMachineId || (item.conditionKey != null && item.conditionKey !== item.id)) return 'unknown';
+    const [, accountId, machine] = match;
+    if (machine !== 'this-machine' && machine !== deps.localMachineId) return 'unknown';
+    // A completed repair episode alone says nothing about this enrollment.
+    try {
+      return deps.localCellHealthy(accountId) ? 'cleared' : 'active';
+    } catch {
+      return 'unknown';
+    }
+  }
   const key = item.conditionKey?.trim();
   if (key && key.startsWith(SUBSCRIPTION_RELOGIN_CONDITION_PREFIX)) {
     const rest = key.slice(SUBSCRIPTION_RELOGIN_CONDITION_PREFIX.length);
