@@ -1,4 +1,4 @@
-import { MESSAGING_GUIDE } from './messagingGuide.js';
+import { MESSAGING_GUIDE, UPDATE_OPENING } from './messagingGuide.js';
 import { AGENT_SPEED_DEADLINES_SECTION } from './agentSpeedDeadlines.js';
 import { CONVERSATION_SEARCH_CAPABILITY_ROW, CONVERSATION_SEARCH_LOOKUP, CONVERSATION_SEARCH_PROACTIVE, CONVERSATION_SEARCH_REGISTRY_ROW, SEMANTIC_LEARNINGS_REGISTRY_ROW, conversationSearchGuide } from './conversationSearchGuidance.js';
 import { recoveryAwareness } from '../recovery/RecoveryAwareness.js';
@@ -400,7 +400,7 @@ export const LOCAL_VERIFY_TRAIN_LINE = '- **Verification trains.** This option i
 // Shared instruction clauses (docs/specs/job-mode-instructions.md, Change 1): rendered verbatim
 // into both CLAUDE.md and the job-mode launch text, so a mandatory rule is never worded twice.
 export const SHARED_CLAUSE_NO_COMMANDS_TO_USER = `- **NEVER** tell users to run CLI commands, edit config files, or paste JSON`;
-export const SHARED_CLAUSE_PLAIN_COMPLETE_MESSAGES = `- **Every message is plain and complete**: what happened, what it means for them, and what they need to do (if anything) — said once, in plain words. Too vague ("The session has stopped.") is useless; too technical (reason codes, timeouts, ids, "drain bound (30000ms)") is useless too. Internal detail stays in logs.`;
+export const SHARED_CLAUSE_PLAIN_COMPLETE_MESSAGES = `- **Every message is plain and complete**: ${UPDATE_OPENING} Too vague ("The session has stopped.") is useless; too technical (reason codes, timeouts, ids, "drain bound (30000ms)") is useless too. Internal detail stays in logs.`;
 export const SHARED_CLAUSE_NO_INTERACTIVE_COMMANDS = `**"Interactive CLI Commands"** — Claude Code's Bash tool CANNOT handle stdin prompts. Any command that waits for input HANGS FOREVER. IMPORTANT: the \`--raw\` flag does NOT prevent prompts — it only changes output format. \`bw unlock --raw\` STILL HANGS because it still prompts for a password. The password must be a POSITIONAL ARGUMENT: \`bw unlock "PASSWORD" --raw\`. Same for all CLI tools: collect input from the user via conversation FIRST, then pass it as arguments to the command. Never run a command hoping it will prompt the user.`;
 export const SHARED_CLAUSE_CITE_WITH_SOURCE = `**"Cite Without Source"** — Every URL, status code, or specific data point in an outgoing message must come from actual tool output in THIS session. If you can't point to the exact tool result containing a claim, don't include it. Common confabulation: constructing plausible URLs from project names (e.g., "deepsignal.xyz" from project "deep-signal"). A reply that names an address this session was never given comes back with a hint, but verify before that.`;
 

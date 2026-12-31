@@ -46,6 +46,8 @@ describe('fresh init writes the small CLAUDE.md + reference files', () => {
       expect(fs.existsSync(file)).toBe(true);
       const guide = fs.readFileSync(file, 'utf8');
       expect(guide).toContain('## Writing for Telegram and Slack');
+      expect(guide).toContain('what changed for the reader and naming any decision or action');
+      expect(guide).toContain('keep the exact question and answer choices at the end so the buttons work');
       expect(guide).toContain('Keep follow-ups in the original thread.');
       const paragraph = "On either service, put a short heading such as `**Preview ready**` on its own line when Markdown is enabled. Leave a blank line below it. Start each independent choice with `- ` and number steps only when their order matters. To verify the result, check a heading, two choices and a labelled link in the receiving app.";
       expect(guide.split(paragraph)).toHaveLength(2);

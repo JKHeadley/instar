@@ -540,8 +540,11 @@ it('updates the previous phone guide once without replacing personal notes', () 
     const after = '\nKeep this reminder too.\n\n## More\n\nOther notes.\n';
     const previous = "## Writing for Telegram and Slack\n\nLead with what changed and what the person needs to do. Keep the answer readable on a phone. Use a blank line before the next step and short bullets for choices. Put supporting detail behind a descriptive link. Replace wide tables with one short line per item.\n\n**Telegram** — Reply in the same topic. Keep the result and next step together in one message. When Markdown formatting is enabled, use `**bold**` for one key fact and `[label](https://example.org)` for a link. Let Instar handle the HTML.\n\n**Slack** — Keep follow-ups in the original thread. In ordinary Instar replies use the same Markdown. Instar turns `**bold**` into Slack emphasis and converts labelled links. A single pair of stars means italics on this path. Avoid raw Slack tags and unnecessary mentions.\n\nIf formatting is off or uncertain, use plain sentences and put the full link on its own line. After a restart, resume quietly. Check what already arrived and send only a useful answer, a material change, a decision the person needs to make or a promised update.\n";
     // The guide as it was before the points on corrections, and the one before that.
-    const beforeCorrections = MESSAGING_GUIDE.split('\n**Corrections:**')[0];
-    for (const [older, newline] of [previous, beforeCorrections].flatMap(guide => ['\n', '\r\n'].map(end => [guide, end]))) {
+    const opening = 'Start each update with one plain sentence explaining what changed for the reader and naming any decision or action they need to take. If nothing is needed, the result can stand alone. When using “What I need from you”, keep the exact question and answer choices at the end so the buttons work. Check that the opening and the rest agree.';
+    expect(MESSAGING_GUIDE).toContain(opening);
+    const beforeOpening = MESSAGING_GUIDE.replace(opening, 'Lead with what changed and what the person needs to do.');
+    const beforeCorrections = beforeOpening.split('\n**Corrections:**')[0];
+    for (const [older, newline] of [previous, beforeCorrections, beforeOpening].flatMap(guide => ['\n', '\r\n'].map(end => [guide, end]))) {
       const lines = (value: string) => value.replace(/\n/g, newline);
       fs.writeFileSync(file, before + lines(older) + after);
       installMessagingGuide(state);

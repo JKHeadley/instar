@@ -266,6 +266,8 @@ it('refreshes just the messaging guide for a full Claude file and keeps the surr
     const text = fs.readFileSync(file, 'utf8');
     expect(text).toContain('Keep follow-ups in the original thread.');
     expect(text).not.toContain('Old guide.');
+    expect(text).toContain('what changed for the reader and naming any decision or action');
+    expect(text).toContain('keep the exact question and answer choices at the end so the buttons work');
     expect(text.split('Start each independent choice with `- `')).toHaveLength(2);
     expect(text.startsWith(head) && text.endsWith(tail)).toBe(true);
     expect(text.split('## Writing for Telegram and Slack')).toHaveLength(2);
