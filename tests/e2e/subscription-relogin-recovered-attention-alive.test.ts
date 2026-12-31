@@ -126,5 +126,18 @@ describe('failed sign-in repair attention — production composition alive', () 
     const row = await request(app).get(`/attention/subscription-relogin-${ep.id}-terminal-1`).set(auth);
     expect(row.status).toBe(200);
     expect(row.body).toMatchObject({ status: 'DONE', closedBy: 'cause-cleared' });
+
+    // The repair succeeded elsewhere. Enrollment still requires live local proof.
+    const id = 'agent:account-follow-me-email:acct-1:this-machine';
+    await adapter.createAttentionItem({ id, conditionKey: id, title: 'Check account setup',
+      summary: 'Enrollment pending', category: 'account-follow-me', priority: 'HIGH',
+      sourceContext: 'account-follow-me-email-gate' }, { recordOnly: true });
+    loginCheck = 'signed-out';
+    expect(adapter.runAttentionLifecyclePass().causeCleared).toBe(0);
+    loginCheck = 'ok';
+    account = { ...account, identityDrifted: true };
+    expect(adapter.runAttentionLifecyclePass().causeCleared).toBe(0);
+    account = { ...account, identityDrifted: false };
+    expect(adapter.runAttentionLifecyclePass().causeCleared).toBe(1);
   });
 });
