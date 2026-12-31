@@ -13,13 +13,13 @@ A card is for a decision, an answer or a sign-off on a piece of work. Other need
 
 ## What the code enforces
 
-- **Only a person approves.** A tap (approve, answer, confirm done, hold, release, try again, withdraw approval, reopen, archive, restore, remove) needs the dashboard PIN on the console or Face ID on the owner's phone. The agent's token on the tap route is refused `person-required`.
+- **Only a person approves.** A tap (approve, answer, confirm done, hold, release, try again, withdraw approval, reopen, archive, restore, remove) needs a person's proof: the dashboard PIN or a signed-in page, Face ID or (for everyday answers) one touch on the owner's phone, or the owner's tap on a Telegram button. The agent's token on the tap route is refused `person-required`.
 - **An approval covers exactly what was shown.** It binds to a hash of the card's material fields (title, need, done items, carrier, the outward flag, links). Any later change to those cancels it, and it never comes back, even if the field is edited back.
 - **Status is derived, never typed.** No route accepts a status. The lane a card sits in follows from its records.
 - **A card finishes only with evidence** for every done item. Items marked for the owner need the owner's confirm; a reopened card always does.
 - **Taps that stop work are never refused.** Hold, withdraw approval, reopen, archive and remove are accepted whatever the card's state.
 - **Secrets are refused at the door.** Card text passes the same credential check as outbound messages.
-- **New kinds of proof are read before anything writes them.** A tap record copied from another machine may say it was proved by `device` (a checked tap from a paired phone) or `telegram`, and machines accept such records, but nothing writes them yet: every tap this machine records is still PIN or Face ID. A phone's Level 1 endorsement (the Face ID–signed record that lets that phone answer everyday questions with one checked tap) is stored in the replicated `Level1EndorsementReplicatedStore`, and a verifying reader checks its signature, its key and the phone's current pairing before trusting it. See `docs/specs/level1-everyday-answers.md`.
+- **New kinds of proof are read before anything writes them.** A tap record copied from another machine may say it was proved by `device` (a checked tap from a paired phone) or `telegram`, and machines accept such records, and both are now written: Telegram buttons record `telegram`, and a one-touch everyday answer records `device`. A phone's Level 1 endorsement (the Face ID–signed record that lets that phone answer everyday questions with one checked tap) is stored in the replicated `Level1EndorsementReplicatedStore`, and a verifying reader checks its signature, its key and the phone's current pairing before trusting it. See `docs/specs/level1-everyday-answers.md`.
 
 In phase 1 a card is carried by the agent or by the team owner, and every tap is the team owner's. Team members and guests see and discuss any card whose conversation the owner shared with them.
 
@@ -39,7 +39,7 @@ In phase 1 a card is carried by the agent or by the team owner, and every tap is
 | `GET /work-board/cards/:id` | agent, console, a scoped session on its own card | One card. |
 | `POST /work-board/cards` | agent; the owner with the PIN | Create a card. |
 | `POST /work-board/cards/:id/records` | agent; the owner with the PIN for an edit | `edited`, `waiting-on`, `evidence`, `claimed-done`. |
-| `POST /work-board/cards/:id/tap` | the owner, with the PIN | Every tap. |
+| `POST /work-board/cards/:id/tap` | the owner: signed-in page for everyday taps, PIN otherwise | Every tap. |
 | `POST /work-board/settings` | the owner, with the PIN | Limits and the approval policy. |
 | `POST /work-board/cards/:id/notes` | agent; a scoped session bound to the card's conversation or to the conversation that recorded the request | A progress note, written into the card's conversation first (the replicated-journal emit is reserved before the append; `503 rate-limited` means nothing was written) and pointed at by a paced `note` record on the lease holder. A note counts as agent activity and is never evidence. |
 | `POST /work-board/not-started/approve` | the owner, with the PIN | One signed approve per shown `not-started` card (an inward agent-work card the owner has not let start), each bound to the card's hashes; a changed card answers `stale-card`. |

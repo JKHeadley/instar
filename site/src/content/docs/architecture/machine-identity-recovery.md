@@ -5,14 +5,15 @@ description: How paired machines recover a lost signing identity without trustin
 
 A machine signing key can disappear while the machine itself remains legitimate. The
 recovery path separates ordinary mesh authentication from long-lived identity continuity:
-pairing pins a recovery root whose private key lives in a genuine operating-system
-keychain, outside the machine identity directory.
+pairing pins a recovery root whose private key is stored encrypted in `.instar/secrets/`,
+outside the machine identity directory, under a master key held in a genuine
+operating-system keychain.
 
 The feature ships disabled on the fleet and dry-run-first on development agents.
 
 ## Authority and storage
 
-`MachineRecoveryKey` creates and uses the keychain-only recovery root.
+`MachineRecoveryKey` creates and uses the recovery root, and only when the secret store is keychain-backed.
 `IdentityStore` is the single authority for signing and recovery epochs, tombstones,
 revocation, quarantine, and first-hand versus replicated provenance.
 `MachineOperatorDelegation` signs exact recipient, action, subject, epoch, content, and

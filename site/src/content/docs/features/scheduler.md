@@ -3,7 +3,7 @@ title: Job Scheduler
 description: Cron-based task execution with priority levels and model tiering.
 ---
 
-Define tasks as JSON with cron schedules. Instar spawns Claude Code sessions to execute them.
+Define tasks as JSON with cron schedules. Instar runs them: most in an agent session, script jobs as plain shell commands.
 
 ## Job Definition
 
@@ -11,6 +11,7 @@ Define tasks as JSON with cron schedules. Instar spawns Claude Code sessions to 
 {
   "slug": "check-emails",
   "name": "Email Check",
+  "description": "Check email and summarize anything urgent",
   "schedule": "0 */2 * * *",
   "priority": "high",
   "enabled": true,
@@ -28,24 +29,30 @@ Define tasks as JSON with cron schedules. Instar spawns Claude Code sessions to 
 | `prompt` | Spawns a Claude Code (or Codex) session with the given prompt |
 | `script` | Runs a shell command |
 | `skill` | Executes a slash command |
-| `agentmd` | Resolves to `.instar/jobs/<origin>/<slug>.md` whose markdown body is the job spec. Lets job definitions live as full markdown files with YAML frontmatter instead of inline JSON. The fourteen built-in default jobs ship as `agentmd` files. |
+| `agentmd` | Resolves to `.instar/jobs/<origin>/<slug>.md` whose markdown body is the job spec. Lets job definitions live as full markdown files with YAML frontmatter instead of inline JSON. The built-in default jobs ship as markdown files. |
 
 ## Priority Levels
 
-Jobs have `low`, `medium`, or `high` priority. Higher priority jobs are executed first when multiple jobs are due simultaneously.
+Jobs have `low`, `medium`, `high`, or `critical` priority. Higher priority jobs are executed first when multiple jobs are due simultaneously.
 
 ## Model Tiering
 
 Each job can specify a model:
 
 - **opus** -- Complex reasoning, analysis, long-form work
-- **sonnet** -- General tasks, moderate reasoning (default)
+- **sonnet** -- General tasks, moderate reasoning
 - **haiku** -- Quick checks, simple tasks, high-frequency jobs
+
+A job with no `model` uses your agent's default model. `instar job add` writes `opus` unless you pass `--model`.
 
 ```json
 {
   "slug": "health-check",
+  "name": "Health Check",
+  "description": "Run health diagnostics",
   "schedule": "*/5 * * * *",
+  "priority": "critical",
+  "enabled": true,
   "model": "haiku",
   "execute": {
     "type": "prompt",
@@ -56,7 +63,7 @@ Each job can specify a model:
 
 ## Supervision tiers
 
-Jobs declare a `supervision` field that controls how each step is validated:
+Jobs can declare a `supervision` field that records how each step is meant to be validated. The field is a label: the scheduler does not add a validator because of it.
 
 - **`tier0`** — Raw programmatic. No LLM validation. Fast, cheap, silent failures.
 - **`tier1`** — LLM-supervised. A lightweight model (Haiku) validates each step. Observed failures.
@@ -66,34 +73,34 @@ The supervision tier is independent of the execution model — `tier1` may use H
 
 ## Quota-aware backpressure
 
-The scheduler reads from a shared `QuotaTracker` and shedds load tier-aware as quota tightens. Configure via `scheduler.quotaThresholds`:
+With quota tracking on (`monitoring.quotaTracking`, on by default for standalone agents), the scheduler checks a shared `QuotaTracker` before starting a job and drops lower priorities as quota tightens. The weekly usage percentages are set in `scheduler.quotaThresholds`:
 
-| Bucket | Action |
+| Weekly usage at or above | Jobs that still start |
 |------|------|
-| normal | Full scheduling |
-| elevated | Defer Opus-tier jobs |
-| critical | Defer Sonnet-tier jobs as well |
-| shutdown | Pause everything except `health-check` |
+| `normal` (default 75) | `medium`, `high`, `critical` |
+| `elevated` (default 85) | `high`, `critical` |
+| `critical` (default 92) | `critical` |
+| `shutdown` (default 95) | none |
 
-This lets you keep critical safety jobs alive even when you're hammering against the daily cap. See the [observability page](/features/observability#quota-tracking) for how the underlying quota tracker works.
+The 5-hour limit is checked too: at 80% only `critical` jobs start, and at 95% none do. Script jobs use no model quota, so these limits do not stop them. See the [observability page](/features/observability#quota-tracking) for how the underlying quota tracker works.
 
 ## Wake-time job reaper
 
-When the host wakes from sleep, the scheduler reaps any pending runs older than `wakeReaper.thresholdMultiplier × expectedDurationMinutes`. This prevents a stampede of overdue jobs from firing all at once after a long suspend.
+When the host wakes from a sleep of at least a minute, the scheduler ends job runs that have been active for more than twice their `expectedDurationMinutes`, not counting time asleep. A run whose process is still doing work is kept.
 
 ## Gate retries
 
-Job gates (preconditions evaluated before the job body runs) can fail transiently. The scheduler retries gates up to `gateRetries` times (default 3) with `gateRetryDelayMs` between attempts (default 5 s). Persistent gate failures surface as a degradation rather than a stuck job.
+Job gates (preconditions evaluated before the job body runs) can fail transiently. The scheduler tries a gate up to 3 times, 5 seconds apart. If it still does not pass, the run is skipped and the skip is recorded with the gate's exit code.
 
 ## Default jobs
 
-Instar ships fourteen built-in jobs that install on `instar init` and refresh on every update. See the [default jobs reference](/reference/default-jobs) for the complete list with schedules and supervision tiers.
+Instar ships built-in jobs that install on `instar init` and refresh on every update. See the [default jobs reference](/reference/default-jobs) for the complete list with schedules and supervision tiers.
 
 When enabled, `guardian-activity-report-script` writes a plain-text report to `.instar/reports/guardian/`. The report shows whether each guardian job is enabled and separates unavailable run counts from zero runs. The script runs without a model and leaves interpretation of the findings to the guardian review.
 
 ## Legacy quota helper
 
-Older agents may have enabled quota tracking via `instar add quota`. The new path is automatic — quota awareness is built into the scheduler and consults the `QuotaTracker` directly, no opt-in required.
+`instar add quota` turns quota tracking on for an agent that has it off. Standalone agents have it on already.
 
 ## Managing Jobs
 
@@ -103,7 +110,8 @@ instar job add --slug daily-summary --name "Daily Summary" \
   --schedule "0 9 * * *" --priority medium
 
 # List jobs
-curl localhost:4040/jobs
+curl localhost:4040/jobs \
+  -H 'Authorization: Bearer YOUR_AUTH_TOKEN'
 
 # Trigger a job manually
 curl -X POST localhost:4040/jobs/daily-summary/trigger \
@@ -160,7 +168,7 @@ takes over. This is off until you set `multiMachine.jobDefinitionSync.enabled` t
 only shows what would be copied.
 
 1. **Mark the job.** It needs `portable: true` and a list `requiredPaths` of the files it uses. The list
-   may be empty. Files whose names look like secrets, such as `.env`, are refused.
+   may be empty. Paths that look like secrets or settings, such as `.env`, `credentials` or `config.json`, are refused.
 2. **Approve sending** on the machine that has the job, with your dashboard PIN.
 3. **Approve receiving** on the other machine, also with your PIN.
 
@@ -173,7 +181,7 @@ You can take one copied job back, or take all copied jobs out of service at once
 
 ## Telegram Topics
 
-Each job gets its own topic in your Telegram group. Job output is posted to its topic automatically, creating a living dashboard of agent activity.
+Jobs are quiet by default: a job reports only when a run fails or flags something that needs your attention. Set `telegramNotify` to `true` to hear from a job every time; it then gets its own topic in your Telegram group. Set it to `false` to hear nothing.
 
 ## For developers
 

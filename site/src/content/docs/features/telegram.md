@@ -3,7 +3,7 @@ title: Telegram Integration
 description: Two-way messaging via Telegram forum topics.
 ---
 
-Telegram is the primary communication channel between you and your agent. Every conversation, every job, every alert flows through Telegram topics.
+Telegram is the primary communication channel between you and your agent. Conversations, job reports and alerts arrive in Telegram topics.
 
 ## Setup
 
@@ -24,7 +24,7 @@ instar add telegram --token BOT_TOKEN --chat-id CHAT_ID
 
 - **Send a message in a topic** -- arrives in the corresponding Claude session
 - **Agent responds** -- reply appears in Telegram
-- **`/new`** -- creates a fresh topic with its own session
+- **`/new`** -- creates a fresh topic; its session starts when you send the first message
 - Sessions auto-respawn with conversation history when they expire
 
 ## Topics as Dashboard
@@ -34,7 +34,7 @@ Your Telegram group becomes a living dashboard:
 | Topic Type | Purpose |
 |-----------|---------|
 | Interactive topics | Your conversations with the agent |
-| Job topics | Each scheduled job gets its own topic |
+| Job topics | A scheduled job set to report every run gets its own topic |
 | Lifeline topic | Agent health status (green icon) |
 
 ## Session Continuity
@@ -66,11 +66,11 @@ Five format modes are available, selected via the `telegramFormatMode` config ke
 | `code` | Wrap entire message in a single code block. Useful for raw output. |
 | `legacy-passthrough` | Byte-for-byte rollback to pre-v1.1.0 behavior. The adapter sends exactly what the caller produces. Use this if you have callers that already format for Telegram and you want to verify nothing else has changed. |
 
-Individual callers can override the global mode by passing `_formatMode: 'html'` in the message payload — useful for cases where you've already produced Telegram HTML and want to skip the conversion.
+Code inside Instar that already produces Telegram HTML overrides the global mode for that one send. The HTTP reply route has no per-message override.
 
 The formatter also enforces a 32 KB input cap (`MAX_INPUT_LENGTH`). Messages above the cap silently downgrade to plain mode so the send still succeeds.
 
-If you set `telegramAdapter.lintStrict: true` in config, formatting issues that the formatter would normally swallow (broken markdown, escaped-character mismatches) instead block the send and surface as a structured error.
+The formatter counts the formatting issues it notices; they do not block a send.
 
 ## Voice transcription
 
@@ -82,7 +82,8 @@ Sessions reply through `POST /telegram/reply/:topicId`:
 
 ```bash
 # List topic-session mappings
-curl localhost:4040/telegram/topics
+curl localhost:4040/telegram/topics \
+  -H 'Authorization: Bearer TOKEN'
 
 # Create a new forum topic (used by /new conversational flows)
 curl -X POST localhost:4040/telegram/topics \
@@ -95,18 +96,21 @@ curl -X POST localhost:4040/telegram/reply/TOPIC_ID \
   -d '{"text": "Hello from the API"}'
 
 # Topic message history
-curl localhost:4040/telegram/topics/TOPIC_ID/messages?limit=20
+curl localhost:4040/telegram/topics/TOPIC_ID/messages?limit=20 \
+  -H 'Authorization: Bearer TOKEN'
 
-# Broadcast a status update across topics
+# Post a status update to the Agent Updates topic
 curl -X POST localhost:4040/telegram/post-update \
   -H 'Authorization: Bearer TOKEN' \
-  -d '{"text": "Deploy complete", "topicFilter": "deploy-*"}'
+  -d '{"text": "Deploy complete"}'
 
 # Full-text search across topic history
-curl 'localhost:4040/telegram/search?q=deploy&limit=20'
+curl 'localhost:4040/telegram/search?q=deploy&limit=20' \
+  -H 'Authorization: Bearer TOKEN'
 
 # Outbound message audit log statistics
-curl localhost:4040/telegram/log-stats
+curl localhost:4040/telegram/log-stats \
+  -H 'Authorization: Bearer TOKEN'
 ```
 
 ## Linking back to a message

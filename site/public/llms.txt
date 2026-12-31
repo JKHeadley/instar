@@ -1,12 +1,12 @@
 # Instar
 
-> Claude Code, with a mind of its own. Every molt, more autonomous.
+> Your own AI agent. A colleague you can trust.
 
-Instar turns Claude Code from a powerful CLI tool into a coherent, autonomous partner. Persistent identity, shared values, memory that survives every restart, and the infrastructure to evolve -- not just execute.
+Instar helps an AI agent work with you over time on Claude Code or Codex. It can reload saved context after a restart so the agent can pick up earlier work.
 
 ## What It Is
 
-Instar is an npm package that wraps the Claude Code CLI with infrastructure for agent coherence. Every session is a real Claude Code process with extended thinking, native tools, sub-agents, hooks, skills, and MCP servers. Not an API wrapper -- the full development environment.
+Instar is available as a Mac app and an npm package. Sessions run in Claude Code or Codex. Features such as extended thinking, tools, subagents, hooks, skills and MCP servers depend on the framework and its settings.
 
 Named after the developmental stages between molts in arthropods, where each instar is more developed than the last.
 
@@ -112,9 +112,8 @@ Instar runs Claude Code with --dangerously-skip-permissions. Security lives in b
 
 ## Requirements
 
-- Node.js 20+
-- Claude Code CLI
-- API key or Claude subscription (Max or Pro)
+- Node.js 22.13+
+- Claude Code or Codex, signed in to your subscription
 
 ## Links
 

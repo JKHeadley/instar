@@ -1,9 +1,9 @@
 ---
 title: Swap Continuity & Anti-Thrash
-description: Brakes on account swapping — stay put when every account is hot, dwell after a move, and never kill in-flight work for an optimization.
+description: Brakes on account swapping — stay put when every account is hot, dwell after a move, and keep in-flight work safe short of the wall.
 ---
 
-When an agent holds several subscription accounts, the proactive pre-limit swap moves a session off an account before it hits the wall. Unbraked, that optimization can turn pathological: on a day when *every* account is hot, the monitor ping-pongs sessions between equally-exhausted accounts — observed live as 72 account swaps in one day, each one a session kill + respawn that interrupts whatever the session was doing. Swap continuity + anti-thrash is the braking layer that makes the swap engine calm: swaps only happen when they genuinely improve things, and in-flight work is never killed for an optimization.
+An agent with several subscription accounts can move a session before it reaches a usage limit. Moving between equally busy accounts can interrupt work without gaining capacity. The monitor normally defers a proactive move while work is in progress. At the deferral limit, it can still move a busy session if account usage has reached 95% or more.
 
 ## The brake pipeline (`SwapAntiThrashEngine`)
 
@@ -20,7 +20,7 @@ Every decision — executed, refused, deferred, proceeded-with-mitigations — i
 
 The second piece protects the work inside the session being swapped. `SwapWorkGate` is a stateless busy predicate consulted at the `SessionRefresh` funnel — the chokepoint every session-killing mutation flows through. It composes two legs: is a turn in flight (a tri-state probe via `SessionManager.checkSessionWorkState`), and are live Agent-tool subagents running? Uncertainty fails toward *not killing work*: a session is idle only when every leg affirmatively says idle.
 
-Caller class decides what a busy verdict means: a **proactive swap** defers (bounded by a deferral ceiling) until the work lands; a **reactive swap** (the continuity guarantee at a real rate-limit wall) gets a short grace window and then proceeds *with mitigations* — the respawned session's first prompt enumerates the interrupted subagents and re-injects the last unanswered inbound message; an **interactive refresh** gets a structured `session-busy` refusal (counts and ages only, `force:true` to override); sentinel **recovery** respawns are exempt. `ProactiveSwapMonitor` owns the deferral lifecycle, and `ModelSwapService` exposes an optional subagent-idle leg behind its own micro-flag.
+Caller class decides what a busy verdict means: a **proactive swap** defers until the work lands (at the deferral ceiling it is dropped or, if the account is at 95% or more, proceeds like a reactive swap); a **reactive swap** (the continuity guarantee at a real rate-limit wall) gets a short grace window and then proceeds *with mitigations* — the respawned session's first prompt enumerates the interrupted subagents and re-injects the last unanswered inbound message; an **interactive refresh** gets a structured `session-busy` refusal (counts and ages only, `force:true` to override); sentinel **recovery** respawns are exempt. `ProactiveSwapMonitor` owns the deferral lifecycle, and `ModelSwapService` exposes an optional subagent-idle leg behind its own micro-flag.
 
 ## Rollout posture
 

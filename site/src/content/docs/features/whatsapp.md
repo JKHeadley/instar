@@ -26,7 +26,7 @@ npx instar
 
 ## How It Works
 
-WhatsApp messages are routed to Claude Code sessions the same way Telegram messages are. The agent responds naturally, and replies appear in WhatsApp.
+WhatsApp messages are routed to your agent's sessions (Claude Code or Codex) the same way Telegram messages are. The agent responds naturally, and replies appear in WhatsApp.
 
 The key difference from Telegram: WhatsApp doesn't have forum topics, so conversations are threaded per-contact internally rather than per-topic. Each authorized sender gets their own session with full conversation history. Group conversations get a separate session per group, configurable for the activation policy.
 
