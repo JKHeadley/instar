@@ -14,6 +14,11 @@ export function deviceClientOf(d: { client?: unknown } | null | undefined): Devi
   return d != null && d.client === 'browser' ? 'browser' : 'phone';
 }
 
+/** A person's own words, posted by the agent's bot for them (`mirrorPrefix`). Slack may hand the icon back as `:name:`. */
+export function isMirrorLine(text: string): boolean {
+  return /^\s*(?:📱|💻|:[a-z0-9_+-]+:)\s.*? \(from the (?:app|dashboard)\)/u.test(text);
+}
+
 /** "📱 <name> (from the app)" | "💻 <name> (from the dashboard)" — the mirror line prefix. */
 export function mirrorPrefix(client: DeviceClient, name: string): string {
   return client === 'browser' ? `💻 ${name} (from the dashboard)` : `📱 ${name} (from the app)`;
