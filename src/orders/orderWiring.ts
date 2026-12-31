@@ -201,6 +201,8 @@ export interface OrderRuntime {
   ledger: SentLedger;
   pass: FollowThroughPass;
   ticker: FollowThroughTicker;
+  /** The live `followThrough.enabled` switch. */
+  enabled: () => boolean;
 }
 
 export function buildOrderRuntime(d: OrderRuntimeDeps): OrderRuntime {
@@ -253,5 +255,5 @@ export function buildOrderRuntime(d: OrderRuntimeDeps): OrderRuntime {
     now,
     onFailureStreak: d.onFailureStreak,
   });
-  return { store, service, ledger, pass, ticker };
+  return { store, service, ledger, pass, ticker, enabled: d.enabled };
 }
