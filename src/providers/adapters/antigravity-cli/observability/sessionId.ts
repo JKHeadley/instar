@@ -200,6 +200,41 @@ export function agyLogQuotaWallRecord(logText: string): { message: string; pid: 
   return hit;
 }
 
+/** When a log record was written: its prefix carries local time without a year. Null when unreadable. */
+function agyRecordAtMs(line: string, nowMs: number): number | null {
+  const m = /^[IWEF](\d{2})(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(line);
+  if (!m) return null;
+  const at = (year: number): number => new Date(year, Number(m[1]) - 1, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])).getTime();
+  const year = new Date(nowMs).getFullYear();
+  return at(year) > nowMs + 86_400_000 ? at(year - 1) : at(year);
+}
+
+/** A turn that really ran or was given. An idle session writes only its periodic polls. */
+const LOG_TURN_RE = /^(?:Forwarding user message to conversation\b|URL: \S+:streamGenerateContent\b)/;
+
+/** Did a turn really run in this part of a log? A refused one writes no request. */
+export function agyLogRanTurn(logText: string): boolean {
+  return agyOwnLogRecords(logText).some((r) => /^URL: \S+:streamGenerateContent\b/.test(r.message));
+}
+
+/**
+ * What the last quota wall in a session's own run log says: the record itself (its identity),
+ * when it was written, and whether the session has stood still since (no turn after it).
+ * Null when the log shows no wall.
+ */
+export function agyLogLastWall(logText: string, nowMs: number): { record: string; atMs: number | null; stoodStill: boolean } | null {
+  let last: { record: string; atMs: number | null; stoodStill: boolean } | null = null;
+  for (const line of (logText ?? '').split(/\r?\n/)) {
+    const m = AGY_LOG_RECORD_RE.exec(line);
+    if (!m) continue;
+    const message = line.slice(m[0].length);
+    if (AGY_CONTENT_RECORD_RE.test(message)) continue;
+    if (LOG_WALL_RE.test(message)) last = { record: line, atMs: agyRecordAtMs(line, nowMs), stoodStill: true };
+    else if (last && LOG_TURN_RE.test(message)) last.stoodStill = false;
+  }
+  return last;
+}
+
 /** D91: the run's pid = the pid of the log's FIRST own record (agy writes it at start), or null. */
 export function agyLogRunPid(logHead: string): number | null {
   for (const r of agyOwnLogRecords(logHead)) if (Number.isInteger(r.pid) && r.pid > 0) return r.pid;
