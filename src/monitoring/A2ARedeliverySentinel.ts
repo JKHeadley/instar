@@ -40,6 +40,14 @@
  */
 
 /* @self-action-controller: a2a-peer-dark-raise */
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { getAgentToken } from '../messaging/AgentTokenManager.js';
+import { checkFingerprintHealth, isExactFingerprintTarget, selectFingerprintTarget, type KnownAgentEntry } from '../threadline/backupRoutes.js';
+import { IdentityManager } from '../threadline/client/IdentityManager.js';
+import { createAgentLocalEnvelopeSigner } from '../threadline/localEnvelopeSignature.js';
+import { LOCAL_HANDOFF_RECEIPT_VERSION } from '../threadline/localHandoffReceipt.js';
 import type { A2ADeliveryTracker, A2ADeliveryEntry, PeerHealth } from '../threadline/A2ADeliveryTracker.js';
 import type { ThreadReplyReading } from '../threadline/ThreadReplyReconciler.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
@@ -64,34 +72,118 @@ import { isEncryptToPinnedSendError } from '../threadline/encryptToPinned.js';
  *  awaiting-ack for the next sweep. */
 export type A2ARedeliverFn = (entry: A2ADeliveryEntry) => Promise<boolean> | boolean;
 
-/**
- * The server's redeliver: recover the body from the canonical outbox by messageId and re-emit it
- * with `sendAuto`. Body missing → false (never a fabricated send). A send that encrypt-to-pinned
- * refused (EncryptToPinnedSendError: the peer is pinned and the encrypted send could not be made,
- * spec threadline-standalone-pairing D9, enforce fails closed) → false: NOT redelivered, nothing
- * went on the wire, and the entry stays awaiting-ack. Any other error propagates (the sweep logs it).
- */
+interface LocalRetry {
+  stateDir: string;
+  projectName: string;
+  port: number;
+  tracker: A2ADeliveryTracker;
+}
+
+interface OutboxLetter {
+  text: string;
+  to?: string;
+  threadId?: string;
+  inReplyTo?: string;
+  inReplyToIds?: string[];
+}
+
+/** Only an original local send has a named neighbour and can take a local receipt.
+ * A missing neighbour can use the relay. A refusal or uncertain POST consumes this
+ * attempt alone. The receiver still decides trust and reports live delivery separately. */
+async function retryNeighbour(
+  self: LocalRetry, entry: A2ADeliveryEntry, letter: OutboxLetter, relay: () => boolean,
+): Promise<boolean> {
+  const { peerFp, messageId, threadId } = entry;
+  if (!threadId || !isExactFingerprintTarget(peerFp)) return relay();
+  if (letter.threadId !== threadId || !letter.to) return relay();
+  if (letter.to === self.projectName) return false;
+  const outstanding = () => {
+    const current = self.tracker.get(messageId);
+    return current && !current.handedOffAt && !current.readAt && current.attempts === entry.attempts
+      && current.state === entry.state && current.peerFp === peerFp && current.threadId === threadId;
+  };
+  let target: KnownAgentEntry | undefined;
+  try {
+    const known = JSON.parse(fs.readFileSync(path.join(self.stateDir, 'threadline', 'known-agents.json'), 'utf8'));
+    const found = selectFingerprintTarget<KnownAgentEntry>(known.agents ?? [], peerFp);
+    if (found.kind === 'one') target = found.entry;
+  } catch {
+    // @silent-fallback-ok: no local destination. Retain the original pinned relay path.
+    return relay();
+  }
+  if (!target?.port) return relay();
+  if (target.name !== letter.to || !Number.isInteger(target.port)) return false;
+  const url = `http://localhost:${target.port}`;
+  let health: Response;
+  try {
+    health = await fetch(`${url}/threadline/health`, { redirect: 'error', signal: AbortSignal.timeout(3000) });
+  } catch {
+    // @silent-fallback-ok: only the probe failed. No message was posted.
+    return !!outstanding() && relay();
+  }
+  let live: unknown = null;
+  try { live = await health.json(); } catch { /* @silent-fallback-ok: no usable identity, so use the pinned relay. */ }
+  if (!checkFingerprintHealth(health.ok, live, peerFp).ok) return !!outstanding() && relay();
+  if ((live as { agent?: string }).agent !== target.name) return false;
+  try {
+    const token = getAgentToken(target.name);
+    const fingerprint = new IdentityManager(self.stateDir).get()?.fingerprint;
+    if (!token || !fingerprint || fingerprint === peerFp) return false;
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const envelope = {
+      schemaVersion: 1,
+      message: {
+        id, threadId, createdAt: now, resend: true, localHandoffReceiptVersion: LOCAL_HANDOFF_RECEIPT_VERSION,
+        from: { agent: self.projectName, session: 'threadline', machine: 'local', fingerprint },
+        to: { agent: target.name, session: 'best', machine: 'local' },
+        type: 'request', priority: 'medium', subject: 'Relay message', body: letter.text,
+        inReplyTo: letter.inReplyTo, inReplyToIds: letter.inReplyToIds,
+      },
+      transport: { relayChain: ['local'], originServer: `http://localhost:${self.port}`, nonce: `${randomUUID()}:${now}`, timestamp: now },
+      delivery: { phase: 'received', transitions: [], attempts: 1 },
+    };
+    const signature = createAgentLocalEnvelopeSigner(self.projectName, self.stateDir)(envelope);
+    // An instant receipt can beat the HTTP response. Commit the association before the POST.
+    if (!signature || !outstanding() || !self.tracker.recordRedeliveryCopy(messageId, id, peerFp, threadId)) return false;
+    const response = await fetch(`${url}/messages/relay-agent`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ...envelope, signature }),
+    });
+    return response.ok && (await response.json() as { accepted?: boolean }).accepted === true;
+  } catch {
+    // @silent-fallback-ok: no second send on uncertain admission. Keep the ordinary retry clock.
+    return false;
+  }
+}
+
+/** Recover the canonical body. Only the existing sendAuto path handles relay encryption. */
 export function createOutboxRedeliver(deps: {
-  readOutboxEntry: (messageId: string) => { text: string; threadId?: string; inReplyTo?: string; inReplyToIds?: string[] } | null | undefined;
+  local?: LocalRetry;
+  readOutboxEntry: (messageId: string) => OutboxLetter | null | undefined;
   sendAuto: (peerFp: string, text: string, threadId?: string, messageId?: string, resend?: boolean, inReplyTo?: string, inReplyToIds?: string[]) => unknown;
   recordRedelivery: (entry: A2ADeliveryEntry, copyId: string) => void;
 }): A2ARedeliverFn {
   return (entry) => {
     const stored = deps.readOutboxEntry(entry.messageId);
     if (!stored) return false;
-    try {
-      // The relay rejects recently used IDs. Mark the copy while letting the client mint a fresh ID.
-      const copyId = stored.inReplyTo !== undefined && stored.inReplyToIds !== undefined
-        ? deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true, stored.inReplyTo, stored.inReplyToIds)
-        : stored.inReplyTo !== undefined
-        ? deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true, stored.inReplyTo)
-        : deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true);
-      if (typeof copyId === 'string') deps.recordRedelivery(entry, copyId);
-    } catch (err) {
-      if (isEncryptToPinnedSendError(err)) return false;
-      throw err;
-    }
-    return true;
+    const relay = () => {
+      try {
+        // The relay rejects recently used IDs. Mark the copy while letting the client mint a fresh ID.
+        const copyId = stored.inReplyTo !== undefined && stored.inReplyToIds !== undefined
+          ? deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true, stored.inReplyTo, stored.inReplyToIds)
+          : stored.inReplyTo !== undefined
+          ? deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true, stored.inReplyTo)
+          : deps.sendAuto(entry.peerFp, stored.text, entry.threadId ?? stored.threadId, undefined, true);
+        if (typeof copyId === 'string') deps.recordRedelivery(entry, copyId);
+      } catch (err) {
+        if (isEncryptToPinnedSendError(err)) return false;
+        throw err;
+      }
+      return true;
+    };
+    return deps.local && entry.transport === 'local' ? retryNeighbour(deps.local, entry, stored, relay) : relay();
   };
 }
 

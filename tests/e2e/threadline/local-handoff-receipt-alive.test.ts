@@ -5,14 +5,14 @@
  * "Accepted" is answered before a session has the message, so the sender used to send it
  * again although it had arrived. Now the receiving server reports the handoff once.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, onTestFinished, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AgentServer } from '../../../src/server/AgentServer.js';
 import { A2ADeliveryTracker } from '../../../src/threadline/A2ADeliveryTracker.js';
-import { A2ARedeliverySentinel } from '../../../src/monitoring/A2ARedeliverySentinel.js';
+import { A2ARedeliverySentinel, createOutboxRedeliver } from '../../../src/monitoring/A2ARedeliverySentinel.js';
 import { MessageStore } from '../../../src/messaging/MessageStore.js';
 import { MessageFormatter } from '../../../src/messaging/MessageFormatter.js';
 import { MessageDelivery } from '../../../src/messaging/MessageDelivery.js';
@@ -246,6 +246,119 @@ describe('handoff receipt between two agents on one machine', () => {
     await confirmed(asks, next.messageId);
     expect(works.handle).toHaveBeenCalledTimes(2);
     expect(asks.tracker.get(old.message.id)?.handedOffAt).toBeNull();
+  });
+
+  function retryCase(transport = 'local', state = 'connected') {
+    checks('enforced');
+    // Keep the servers' real identities and ports. Only the relay connection is simulated.
+    const realFetch = globalThis.fetch;
+    const posts = vi.fn();
+    const probe = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/messages/relay-agent') && init?.method === 'POST') posts();
+      const response = await realFetch(input, init);
+      if (!String(input).endsWith('/threadline/health') || !response.ok) return response;
+      return Response.json({ ...(await response.json() as object), relay: { state } });
+    });
+    onTestFinished(() => { probe.mockRestore(); });
+    const messageId = crypto.randomUUID();
+    const threadId = crypto.randomUUID();
+    const peerFp = works.identity.fingerprint;
+    const letter = { to: works.name, threadId, text: crypto.randomUUID() };
+    const tracker = asks.tracker;
+    tracker.recordSent({ messageId, peerFp, peerName: works.name, threadId, transport });
+    const relay = vi.fn((_peer: string) => crypto.randomUUID());
+    let now = Date.now();
+    const sentinel = new A2ARedeliverySentinel({
+      tracker, now: () => now,
+      reconcileReply: e => e.messageId === messageId ? { kind: 'pending', reason: 'complete-history' } : { kind: 'unknown', reason: 'history-unavailable' },
+      redeliver: createOutboxRedeliver({
+        local: { projectName: asks.name, stateDir: asks.project.stateDir, port: asks.port, tracker },
+        readOutboxEntry: id => id === messageId ? letter : null,
+        sendAuto: relay,
+        recordRedelivery: (e, copy) => { tracker.recordRedeliveryCopy(e.messageId, copy, e.peerFp, e.threadId); },
+      }),
+    }, { enabled: true, ttlMs: 60_000, maxAttempts: 3 });
+    const sweep = () => { now += 3_600_000; return sentinel.tick(); };
+    return { messageId, relay, posts, sweep, row: () => tracker.get(messageId) };
+  }
+
+  it('a signed retry reaches one session and stops further copies without answering', async () => {
+    const { messageId, relay, sweep, row } = retryCase();
+    const clocks = () => { const h = asks.tracker.peerHealth(works.identity.fingerprint); return [h.lastAckedAt, h.lastInboundAt]; };
+    const before = clocks();
+    await Promise.all([sweep(), sweep()]);
+    expect(relay).not.toHaveBeenCalled();
+    await confirmed(asks, messageId);
+    await sweep();
+    expect(works.handle).toHaveBeenCalledTimes(1);
+    expect(row()).toMatchObject({ attempts: 2, state: 'awaiting-ack', ackedAt: null });
+    expect(clocks()).toEqual(before);
+    expect(relay).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('a queued local retry stays eligible without an immediate relay copy', async () => {
+    works.handle.mockResolvedValueOnce(HELD);
+    const { relay, sweep, row } = retryCase();
+    expect((await sweep()).redelivered).toBe(1);
+    expect(relay).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(works.handle).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    expect(row()).toMatchObject({ attempts: 2, handedOffAt: null });
+    const retry = vi.spyOn(asks.tracker, 'recordRedeliveryCopy');
+    try {
+      await sweep();
+      expect(retry).toHaveBeenCalledTimes(1);
+    } finally { retry.mockRestore(); }
+    expect(row()).toMatchObject({ attempts: 3, handedOffAt: null });
+    await sweep();
+    expect(row()).toMatchObject({ attempts: 3, state: 'escalated' });
+    expect(relay).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('a lost retry receipt leaves the original retry limit in force', async () => {
+    const { relay, sweep, row } = retryCase();
+    const lost = vi.spyOn(asks.tracker, 'recordHandoffReceipt').mockReturnValue(false);
+    try {
+      await sweep();
+      expect(relay).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+      await sweep();
+      await sweep();
+      expect(row()).toMatchObject({ attempts: 3, state: 'escalated', handedOffAt: null });
+      expect(relay).not.toHaveBeenCalled();
+    } finally { lost.mockRestore(); }
+  }, 30_000);
+
+  it('a matching neighbour on standby gets no local post and the relay gets one retry', async () => {
+    const { relay, posts, sweep, row } = retryCase('local', 'not-configured');
+    expect((await sweep()).redelivered).toBe(1);
+    expect(posts).not.toHaveBeenCalled();
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(relay.mock.calls[0][0]).toBe(works.identity.fingerprint);
+    expect(works.handle).not.toHaveBeenCalled();
+    expect(row()).toMatchObject({ attempts: 2, handedOffAt: null });
+  });
+
+  it('a changed local identity gets no local post and the relay retries the original fingerprint once', async () => {
+    const { relay, posts, sweep, row } = retryCase();
+    registerKnownAgent(asks.project.stateDir, works.identity, { port: asks.port });
+    try {
+      expect((await sweep()).redelivered).toBe(1);
+      expect(posts).not.toHaveBeenCalled();
+      expect(relay).toHaveBeenCalledTimes(1);
+      expect(relay.mock.calls[0][0]).toBe(works.identity.fingerprint);
+      expect(asks.handle).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({ attempts: 2, handedOffAt: null });
+    } finally {
+      registerKnownAgent(asks.project.stateDir, works.identity, { port: works.port });
+    }
+  });
+
+  it('a relay original stays on the relay even with a matching neighbour', async () => {
+    const { relay, sweep, row } = retryCase('relay');
+    await sweep();
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(works.handle).not.toHaveBeenCalled();
+    expect(row()).toMatchObject({ attempts: 2, handedOffAt: null });
   });
 
   it('three taken messages stay awaiting an answer without delivery recovery', async () => {

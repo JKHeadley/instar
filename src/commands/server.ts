@@ -26258,11 +26258,12 @@ export async function startServer(options: StartOptions): Promise<void> {
               warn: (line) => console.warn(line),
             }),
             // Re-send: recover the body from the canonical outbox by messageId,
-            // then re-emit via the relay. Body missing → return false (the
+            // then retry local letters locally first. Body missing → return false (the
             // sentinel leaves it awaiting-ack and escalates at the cap, never
             // fabricating a send). Only under the legacy gate.
             redeliver: (a2aDelivCfg.enabled && threadlineRelayClient && listenerManager)
               ? createOutboxRedeliver({
+                  local: { stateDir: config.stateDir, projectName: config.projectName, port: config.port ?? 4042, tracker: a2aDeliveryTracker },
                   readOutboxEntry: (id) => listenerManager!.readCanonicalOutboxEntry(id),
                   sendAuto: (...args) => threadlineRelayClient!.sendAuto(...args),
                   recordRedelivery: (entry, copyId) => {
