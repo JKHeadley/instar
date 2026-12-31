@@ -800,7 +800,7 @@ export interface SessionManagerOptions {
    *  immediate emit, unchanged. */
   idleThrottleSettleGate?: boolean;
   /** Idle-zombie veto-backoff ledger (session-respawn-thrash Fix A). Resolved
-   *  server-side via resolveDevAgentGate(monitoring.idleKillVetoBackoff.enabled).
+   *  at server boot, on unless monitoring.idleKillVetoBackoff.enabled is false.
    *  DISABLED CONTRACT (C1): when `enabled !== true` the `idleKillBackoff` ledger
    *  is never constructed and never consulted — the idle-zombie branch falls
    *  through to its exact prior per-tick behavior. `cooldownMs: 0` is
