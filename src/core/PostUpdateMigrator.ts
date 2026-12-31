@@ -20878,7 +20878,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         // identifies our copies without touching custom forks.
         shippedMarker: '# imessage-reply.sh',
         label: 'scripts/imessage-reply.sh',
-        currentMarker: 'imessage-reply-feature: vault-fallback',
+        currentMarker: 'imessage-reply-feature: sender-label',
       },
       {
         relPath: path.join(this.config.stateDir, 'scripts', 'serendipity-capture.sh'),

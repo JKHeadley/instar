@@ -12,6 +12,7 @@
  */
 
 import path from 'node:path';
+import fs from 'node:fs';
 import type { MessagingAdapter, Message, OutgoingMessage } from '../core/types.js';
 import { MessageLogger } from './shared/MessageLogger.js';
 import { SessionChannelRegistry } from './shared/SessionChannelRegistry.js';
@@ -115,7 +116,7 @@ export interface WhatsAppConfig {
   /** Prepend agent name to outbound messages for identity clarity. Default: true */
   prefixEnabled?: boolean;
 
-  /** Custom prefix format. Supports WhatsApp markdown. Default: "*[{agentName}]* " */
+  /** Custom prefix format. Supports WhatsApp markdown. Kept whole on each part alongside the agent label. */
   messagePrefix?: string;
 
   /** Agent display name, used in message prefix and group mentions. Default: 'Agent' */
@@ -198,7 +199,7 @@ export interface WhatsAppStatus {
  * number receives them like a message of the owner. Nobody waits for an answer to one: counting it
  * would make the other agent send its own notice, and so on.
  */
-const STALL_NOTICE = /^(?:No response after \d+ minutes\. Session "[^"\n]*" is (?:running but not responding|no longer running)\.\n\nUse \/new to start a fresh session\.|The agent promised to follow up but hasn't responded in \d+ minutes\.\n\nSession "[^"\n]*" may need a reset\. Use \/new if needed\.)$/;
+const STALL_NOTICE = /^(?:\*?\[Agent(?: [^\]\n]+)?\]\*? )?(?:No response after \d+ minutes\. Session "[^"\n]*" is (?:running but not responding|no longer running)\.\n\nUse \/new to start a fresh session\.|The agent promised to follow up but hasn't responded in \d+ minutes\.\n\nSession "[^"\n]*" may need a reset\. Use \/new if needed\.)$/;
 
 export class WhatsAppAdapter implements MessagingAdapter {
   readonly platform = 'whatsapp';
@@ -242,9 +243,16 @@ export class WhatsAppAdapter implements MessagingAdapter {
 
   // Backend capabilities — injected by BaileysBackend or BusinessApiBackend
   private capabilities: BackendCapabilities | null = null;
-  // Backward compat alias
+  private readonly senderPrefix: string;
+  private readonly senderLabel: string;
+
+  // Fixed replies (including consent and commands) bypass send and its queue.
   private get sendFunction(): ((jid: string, text: string) => Promise<void>) | null {
-    return this.capabilities?.sendText ?? null;
+    const send = this.capabilities?.sendText;
+    if (!send) return null;
+    return async (jid, text) => {
+      for (const part of this.deliveryParts(text)) await send(jid, part);
+    };
   }
 
   // QR code state (for dashboard display)
@@ -253,6 +261,19 @@ export class WhatsAppAdapter implements MessagingAdapter {
   constructor(config: Record<string, unknown>, stateDir: string) {
     this.config = config as unknown as WhatsAppConfig;
     this.stateDir = stateDir;
+    let name = this.config.agentName?.trim();
+    if (!name && this.config.prefixEnabled !== false) {
+      try {
+        const project = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8')).projectName;
+        if (typeof project === 'string') name = project.trim();
+      } catch { /* @silent-fallback-ok: an unnamed sender still carries the Agent label */ }
+    }
+    const sender = !name ? 'Agent' : /^Agent(?:\s|$)/i.test(name) ? name : 'Agent ' + name;
+    this.senderLabel = '[' + sender + ']';
+    const custom = this.config.messagePrefix ?? '';
+    const plain = custom.replace(/[*_~\x60]/g, '').trimStart();
+    const identified = plain.startsWith(this.senderLabel) || plain === sender || plain.startsWith(sender + ':');
+    this.senderPrefix = this.config.prefixEnabled === false ? '' : (identified ? '' : this.senderLabel + ' ') + custom;
 
     const whatsappStateDir = path.join(stateDir, 'whatsapp');
 
@@ -414,6 +435,40 @@ export class WhatsAppAdapter implements MessagingAdapter {
     this.eventBus.off();
   }
 
+  private deliveryParts(text: string): string[] {
+    const limit = this.config.maxMessageLength ?? 4000;
+    const prefix = this.senderPrefix;
+    if (!prefix) return smartChunk(text, Math.max(1, limit));
+    for (const mark of [prefix, this.senderLabel, '*' + this.senderLabel + '*']) {
+      if (text.startsWith(mark)) {
+        text = text.slice(mark.length);
+        if (!mark.endsWith(' ')) text = text.replace(/^ /, '');
+        break;
+      }
+    }
+    // Keep the whole label even if the configured limit cannot hold it.
+    const room = Math.max(1, limit - prefix.length);
+    const parts: string[] = [];
+    let carry = '';
+    for (const piece of smartChunk(text, room)) {
+      // SmartChunker can extend a fenced block past the requested boundary.
+      let chunk = carry + piece;
+      carry = '';
+      if (/[\uD800-\uDBFF]$/.test(chunk)) {
+        carry = chunk.slice(-1);
+        chunk = chunk.slice(0, -1);
+      }
+      while (chunk.length > room) {
+        let end = room;
+        if (/[\uD800-\uDBFF]/.test(chunk[end - 1])) end = end === 1 ? 2 : end - 1;
+        parts.push(prefix + chunk.slice(0, end));
+        chunk = chunk.slice(end);
+      }
+      if (chunk) parts.push(prefix + chunk);
+    }
+    return parts.length ? parts : [prefix];
+  }
+
   async send(message: OutgoingMessage): Promise<void> {
     const channelId = message.channel?.identifier;
     if (!channelId) {
@@ -423,25 +478,16 @@ export class WhatsAppAdapter implements MessagingAdapter {
 
     const jid = channelId.includes('@') ? channelId : phoneToJid(channelId);
 
-    // Agent identity prefix — prepend agent name to outbound messages
-    let content = message.content;
-    if (this.config.prefixEnabled !== false) {
-      const name = this.config.agentName ?? 'Agent';
-      const prefix = this.config.messagePrefix ?? `*[${name}]* `;
-      content = prefix + content;
-    }
-
-    const maxLen = this.config.maxMessageLength ?? 4000;
-    const chunks = smartChunk(content, maxLen);
+    const chunks = this.deliveryParts(message.content);
 
     for (const chunk of chunks) {
-      if (this.connectionState !== 'connected' || !this.sendFunction) {
+      if (this.connectionState !== 'connected' || !this.capabilities?.sendText) {
         this.outboundQueue.push({ channelId: jid, text: chunk });
         continue;
       }
 
       try {
-        await this.sendFunction(jid, chunk);
+        await this.capabilities.sendText(jid, chunk);
       } catch (err) {
         console.error(`[whatsapp] Send failed to ${channelId}: ${err}`);
         this.outboundQueue.push({ channelId: jid, text: chunk });
@@ -1033,14 +1079,14 @@ export class WhatsAppAdapter implements MessagingAdapter {
   // ── Outbound queue ──────────────────────────────────────
 
   private async flushOutboundQueue(): Promise<void> {
-    if (!this.sendFunction || this.outboundQueue.length === 0) return;
+    if (!this.capabilities?.sendText || this.outboundQueue.length === 0) return;
 
     const queue = [...this.outboundQueue];
     this.outboundQueue = [];
 
     for (const { channelId, text } of queue) {
       try {
-        await this.sendFunction(channelId, text);
+        await this.capabilities.sendText(channelId, text);
       } catch (err) {
         console.error(`[whatsapp] Failed to flush queued message: ${err}`);
       }

@@ -20,6 +20,7 @@
 # If validation fails, the message is NOT sent. This is the reverse of the
 # original flow which sent first and notified second.
 
+# imessage-reply-feature: sender-label
 # imessage-reply-feature: tone-reaction
 # imessage-reply-feature: vault-fallback  (stale/missing session token resolved from the vault in process)
 # Answering a 422 tone-gate-advisory. Flags go BEFORE everything else:
@@ -276,6 +277,42 @@ if [ -z "$SEND_TOKEN" ]; then
 fi
 
 # ── Step 2: Send via imsg CLI (only after validation passes) ──────────
+
+# Only a unique direct address on the owner's own profile can omit the label.
+# Read this installation's records, never a project in the caller's directory.
+LABEL=$(python3 - "$0" "$RECIPIENT" <<'PYLABEL'
+import json, pathlib, re, sys
+root = pathlib.Path(sys.argv[1]).resolve().parents[2] / ".instar"
+recipient = sys.argv[2]
+label = "[Agent]"
+try:
+    config = json.loads((root / "config.json").read_text())
+    channel = next((m.get("config", {}) for m in config.get("messaging", [])
+                    if m.get("type") == "imessage" and m.get("enabled")), {})
+    name = (channel.get("agentName") or config.get("projectName") or "").strip()
+    if name:
+        label = "[" + (name if re.match(r"^Agent(?:\s|$)", name, re.I) else "Agent " + name) + "]"
+    if re.fullmatch(r"\+[0-9]{7,15}|[\w.+-]+@[\w.-]+", recipient):
+        file = root / "users.json"
+        users = json.loads(file.read_text()) if file.exists() else config.get("users", [])
+        owner = config.get("memoryPrivacy", {}).get("ownerUserId")
+        owners = [u for u in users if (u.get("id") == owner if owner else u.get("orgRole") == "owner")]
+        matches = [u for u in users if any(c.get("type") == "imessage" and c.get("identifier") == recipient
+                                          for c in u.get("channels", []))]
+        if len(matches) == len(owners) == 1 and matches[0] is owners[0] and owners[0].get("id"):
+            label = ""
+except (OSError, ValueError, AttributeError, TypeError):
+    pass  # Unproved recipients keep the label.
+print(label)
+PYLABEL
+) || LABEL='[Agent]'
+if [ -n "$LABEL" ]; then
+  case "$MSG" in
+    "$LABEL"*) ;;
+    *) MSG="$LABEL $MSG"
+       JSON_MSG=$(printf '%s' "$MSG" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))') ;;
+  esac
+fi
 
 IMSG="${IMSG_PATH:-imsg}"
 if ! command -v "$IMSG" &>/dev/null; then
