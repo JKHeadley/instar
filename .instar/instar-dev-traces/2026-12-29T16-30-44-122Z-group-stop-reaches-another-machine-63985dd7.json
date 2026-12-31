@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-stop-reaches-another-machine",
+  "sessionId": "50461891-5d0f-41c3-b907-6590c6c8492c",
+  "timestamp": "2026-12-29T16:30:44.122Z",
+  "artifactPath": "upgrades/side-effects/group-stop-reaches-another-machine.md",
+  "artifactSha256": "e293fc800ee3325e65d7f1e5349ab1d6d65b121049a53fad633b9827f3a02d81",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ConversationStopElsewhere.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/maybeStop.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/messaging/EmergencyStopOutcomeStore.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/notificationStampers.ts",
+    "src/messaging/telegram-origin/OriginContentDedup.ts",
+    "src/server/conversationStopWiring.ts",
+    "src/server/routes.ts",
+    "tests/e2e/telegram-maybe-stop.test.ts",
+    "tests/integration/telegram-forward-sentinel-intercept.test.ts",
+    "tests/unit/emergency-stop-user-message.test.ts",
+    "tests/unit/telegram-origin/content-dedup.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It adds one signed command between machines and reuses the existing claim, checks and ending of a local stop; no new switch.",
+  "eli16Path": "upgrades/side-effects/stop-reaches-another-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stop-reaches-another-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a2e05900750a4a3094bc4c1d8cca9fa07bca042c297681544173d29c694eb4e0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-29T16:30:44.990Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

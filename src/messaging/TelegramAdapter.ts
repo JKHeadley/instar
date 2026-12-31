@@ -53,6 +53,7 @@ import type { ContentValidationConfig } from './TopicContentValidator.js';
 import { validateTopicContent, getTopicPurpose, classifyContent } from './TopicContentValidator.js';
 import { SHARED_INFRA_FLAGS } from './shared/FeatureFlags.js';
 import type { StoppedCommands } from '../core/stoppedCommands.js';
+import type { ConversationStopElsewhere } from '../core/ConversationStopElsewhere.js';
 import { EmergencyStopOutcomeStore, EmergencyStopClaim, isFreshTelegramStop, stopAuthorityUnavailable, telegramStopKey, telegramStopTargetsSession, unverifiedStopReceipt } from './EmergencyStopOutcomeStore.js';
 import { isExactStopMessage, resolveTelegramStopCommand } from '../core/MessageSentinel.js';
 import { MessageLogger, type LogEntry as SharedLogEntry } from './shared/MessageLogger.js';
@@ -1174,6 +1175,9 @@ export class TelegramAdapter implements MessagingAdapter {
   public onSentinelStopRecord: ((topicId: number) => void) | null = null;
   /** After a person's stop: whether the commands of that session have ended too (a few seconds at most). */
   public onSentinelCommandsAfterStop: ((sessionId: string) => Promise<StoppedCommands | null>) | null = null;
+
+  /** A stop for a conversation that another machine runs. Null without a pool of machines. */
+  public stopElsewhere: ConversationStopElsewhere | null = null;
 
   public onSentinelPauseSession: ((sessionName: string) => void) | null = null;
 
@@ -8080,6 +8084,8 @@ export class TelegramAdapter implements MessagingAdapter {
                 else await acknowledgeClaim();
                 return;
               }
+              // Another machine runs this conversation: its word decides, this machine only clears its own part.
+              const elsewhere = this.stopElsewhere?.ownerElsewhere(numericTopicId) ?? null;
               const sameSession = sessionName === this.topicToSession.get(numericTopicId)
                 && (!sessionName || !this.onSentinelSessionIdentity || (sessionId !== null && this.onSentinelSessionIdentity(sessionName) === sessionId));
               let killed = false;
@@ -8138,6 +8144,13 @@ export class TelegramAdapter implements MessagingAdapter {
               const outcome = !sameSession ? 'unknown'
                 : killed ? (custodyKnown ? 'stopped' : 'stopped-custody-unknown')
                   : sessionName ? 'not-stopped' : 'no-session';
+              if (elsewhere) {
+                const commands = await (killed && sessionId ? this.onSentinelCommandsAfterStop?.(sessionId) : null);
+                this.stopElsewhere!.handOver(stopClaim, key, { machineId: elsewhere, chatId: msg.chat.id, fromUserId: msg.from.id, sentAt }, {
+                  outcome: !killed && !sessionId ? 'no-session' : outcome, hadSession: !!sessionId,
+                  ...(queueCancelUnconfirmed ? { queueCustodyUnconfirmed: true } : {}), ...(commands ? { commands } : {}) });
+                return;
+              }
               stopClaim.finish(reservation, outcome, queueCancelUnconfirmed);
               store?.finish(key, outcome, Date.now());
               const commands = await stopClaim.settleCommands(killed && sessionId ? this.onSentinelCommandsAfterStop?.(sessionId) : null);
@@ -8216,7 +8229,7 @@ export class TelegramAdapter implements MessagingAdapter {
         // The poll offset advances only after processUpdate returns. Await the
         // routing acknowledgment so restart redrive cannot race an unsettled
         // single-agent cross-machine forward.
-        if (possibleStop) deliverMaybeStop(message);
+        if (possibleStop) deliverMaybeStop(message, { chatId: msg.chat.id, messageId: msg.message_id, fromUserId: msg.from.id, sentAt: msg.date * 1000 });
         if (tap) return await this.onTopicMessage(message, true);
         await this.onTopicMessage(message);
       } catch (err) {

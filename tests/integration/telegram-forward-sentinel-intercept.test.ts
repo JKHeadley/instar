@@ -31,6 +31,10 @@ import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
+import { ConversationStopElsewhere, stopConversationHere, type ConversationStopAnswer, type ConversationStopCommand } from '../../src/core/ConversationStopElsewhere.js';
+import { conversationStopHandler } from '../../src/server/conversationStopWiring.js';
+import { MeshRpcDispatcher, type MeshEnvelope } from '../../src/core/MeshRpc.js';
+import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
 
 const AUTH_TOKEN = 'test-auth-token-deadbeef';
 const TOPIC = 11838;
@@ -708,6 +712,246 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
  * handler classifies via the sentinel before routing — i.e. the source still
  * calls ctx.sentinel.classify on the /internal/telegram-forward path.
  */
+describe('a stop for a conversation that runs on another machine', () => {
+  let root: string;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-elsewhere-'));
+    for (const machine of ['holder', 'owner']) fs.mkdirSync(path.join(root, machine, '.instar'), { recursive: true });
+    ProcessIntegrity.reset();
+    ProcessIntegrity.initialize('1.2.36', null);
+  });
+  afterEach(() => {
+    ProcessIntegrity.reset();
+    SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'stop-elsewhere:cleanup' });
+  });
+
+  /** Two machines: the holder's own route, and the owner's handler behind real signed envelopes. */
+  function pool(set: { startedAt?: number; leaseHolder?: string; verifiedOwner?: number; ownerOf?: () => string } = {}) {
+    const holderDir = path.join(root, 'holder', '.instar');
+    const ownerDir = path.join(root, 'owner', '.instar');
+    const spies: Spies = { killed: [], paused: [], routed: [], sent: [], logged: [] };
+    const world = { clock: Date.now(), road: 'open' as 'open' | 'closed' | 'answer-lost' | 'old-version' | 'busy' | 'hangs', wrote: false, mute: false, tick: 0, looks: 0, session: 'id-there', onLook: () => {}, ended: [] as string[], keys: [] as string[], commands: [] as ConversationStopCommand[] };
+    const holds = { running: true };
+    const dispatcher = new MeshRpcDispatcher({
+      verify: { selfMachineId: 'owner', verify: (c, sig, from) => sig === `${from}|${c}`, isRegisteredPeer: (id) => id === 'holder', seenNonce: () => false, now: () => Date.now() },
+      rbac: { routerHolder: () => 'holder', ownerOf: () => 'owner', placementTargetOf: () => null },
+      recordNonce: () => {},
+      handlers: { 'conversation-stop': (cmd, sender) => stopConversationHere(cmd as ConversationStopCommand, sender, {
+        stateDir: ownerDir, self: () => 'owner', leaseHolder: () => set.leaseHolder ?? 'holder', verifiedOwner: () => set.verifiedOwner ?? 1,
+        ownChat: (chat, topic) => chat === -1001 && topic === TOPIC, ownerOf: set.ownerOf ?? (() => 'owner'), now: () => world.clock + world.tick * world.looks++,
+        sessionFor: () => (holds.running ? { name: 'there', id: world.session, startedAt: set.startedAt ?? world.clock - 3_600_000 } : null),
+        endSession: (name) => { world.ended.push(name); holds.running = false; return true; },
+        clearWork: () => true, wasKilled: () => !holds.running, commandsAfterStop: async () => ({ state: 'running', names: ['preview'] }),
+        isWorking: async () => { world.onLook(); return true; }, pressEscape: (name) => { world.keys.push(name); },
+      }) },
+    });
+    let nonce = 0;
+    const client = new MeshRpcClient({ selfMachineId: 'holder', sign: (c) => `holder|${c}`, nonce: () => `n${++nonce}`,
+      fetchFn: async (_url, init) => {
+        const envelope = JSON.parse(init.body) as MeshEnvelope;
+        world.commands.push(envelope.command as ConversationStopCommand);
+        if (world.road === 'closed') throw new Error('no route');
+        if (world.road === 'hangs') return new Promise<never>(() => {});
+        if (world.road === 'busy') return { status: 200, json: async () => ({ ok: true, result: { state: 'pending' } }) };
+        const r = world.road === 'old-version' ? { ok: false as const, reason: 'claim-unauthorized', status: 400 } : await dispatcher.dispatch(envelope);
+        if (world.road === 'answer-lost') throw new Error('answer lost');
+        return { status: r.ok ? 200 : r.status, json: async () => r };
+      } });
+    const waits: Array<() => void> = [];
+    const gate = new NotificationSelectivityGate(holderDir, 'holder', () => ({ enabled: true, dryRun: false }));
+    const newHolder = () => new ConversationStopElsewhere({
+      stateDir: holderDir, self: () => 'holder', ownerOf: () => 'owner', machineName: () => 'Garden Mac', now: () => world.clock,
+      send: async (machineId, cmd, timeoutMs) => {
+        try {
+          const r = await client.send({ machineId, url: 'http://owner' }, cmd, 0, { timeoutMs });
+          return r.ok ? { answer: r.result as ConversationStopAnswer } : { answer: null, left: false, final: r.reason === 'claim-unauthorized' };
+        } catch { return { answer: null, left: true }; }
+      },
+      reply: async (topicId, messageId, text) => {
+        // The real quiet-notification rule decides whether the person ever sees it.
+        const seen = gate.decide(topicId, { origin: 'automated', category: 'owner-decision', sourceContext: 'conversation-stop', inboundMessageId: messageId });
+        if (world.mute) throw new Error('Telegram message held: duplicate-content');
+        if (seen.decision === 'deliver') spies.sent.push(text);
+        return { messageId: 5, topicId };
+      },
+      wroteSince: () => world.wrote,
+      sleep: () => new Promise<void>((go) => { waits.push(go); }),
+    });
+    const ctx = buildContext(holderDir, async () => ({ disposition: 'route-through', category: 'normal' }), spies, { withSession: false });
+    ctx.telegram!.stopElsewhere = newHolder();
+    /** Lets the holder's next attempt run, `ms` later by the clock. */
+    const later = async (ms: number) => { await vi.waitFor(() => expect(waits.length).toBeGreaterThan(0)); world.clock += ms; waits.shift()!(); };
+    return { world, spies, app: makeApp(ctx), later, newHolder, waits };
+  }
+
+  it('ends that session there, and the reply is the other machine\'s word', async () => {
+    const { world, spies, app } = pool();
+    const res = await forward(app, '/stop');
+    expect(res.body).toMatchObject({ sentinel: 'emergency-stop', elsewhere: true });
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(world.ended).toEqual(['there']);
+    expect(spies.sent[0]).toMatch(/^The session has ended, but something it started is still running: preview\./);
+    expect(world.commands[0]).not.toHaveProperty('text');
+    // The same message again: no second stop, no second reply.
+    await forward(app, '/stop');
+    expect([world.ended.length, spies.sent.length, spies.routed]).toEqual([1, 1, []]);
+  });
+
+  it.each([
+    ['another machine than the lease holder', { leaseHolder: 'third' }],
+    ['a person who is not its owner', { verifiedOwner: 2 }],
+    ['a conversation it does not run', { ownerOf: () => 'third' }],
+  ])('refuses %s, and says that nothing was stopped', async (_name, set) => {
+    const { world, spies, app } = pool(set);
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(world.ended).toEqual([]);
+    expect(spies.sent[0]).toMatch(/^I could not stop this conversation\. It runs on Garden Mac/);
+  });
+
+  it('leaves a session alone that began after the message', async () => {
+    const { world, spies, app } = pool({ startedAt: Date.now() + 60_000 });
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(world.ended).toEqual([]);
+    expect(spies.sent[0]).toMatch(/^I could not verify that this stop request targeted the current session/);
+  });
+
+  it('an older version there: says it could not be stopped, once, and does not ask again', async () => {
+    const { world, spies, app, waits } = pool();
+    world.road = 'old-version';
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(spies.sent[0]).toMatch(/^I could not stop this conversation/);
+    expect([world.commands.length, waits.length]).toEqual([1, 0]);
+  });
+
+  it('no answer: never "stopped"; tried again within two minutes, also by a restarted holder', async () => {
+    const { world, spies, app, newHolder } = pool();
+    world.road = 'closed';
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect(spies.sent[0]).toMatch(/^I could not confirm the stop\./);
+    world.road = 'open';
+    newHolder().resume();
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(2));
+    expect([world.ended.length, spies.sent[1].startsWith('The session has ended')]).toEqual([1, true]);
+  });
+
+  it('a sentence that is held back does not end the stop: it is still carried out, and the result is told', async () => {
+    const { world, spies, app, later } = pool();
+    world.road = 'closed';
+    world.mute = true;
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(world.commands).toHaveLength(1));
+    world.road = 'open';
+    world.mute = false;
+    await later(5_000);
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect([world.ended, spies.sent[0].startsWith('The session has ended')]).toEqual([['there'], true]);
+  });
+
+  it('a first delivery after two minutes ends nothing', async () => {
+    const { world, spies, app, later } = pool();
+    world.road = 'closed';
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    world.road = 'open';
+    await later(121_000);
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(2));
+    expect([world.ended, world.commands.at(-1)!.ask]).toEqual([[], true]);
+    expect(spies.sent[1]).toMatch(/^This stop request arrived too late/);
+  });
+
+  it('a stop done in time whose answer was lost is only asked for, and ends nothing more', async () => {
+    const { world, spies, app, later } = pool();
+    world.road = 'answer-lost';
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect([world.ended.length, spies.sent[0].startsWith('I could not confirm the stop.')]).toEqual([1, true]);
+    world.road = 'open';
+    await later(600_000);
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(2));
+    expect([world.ended.length, spies.sent[1].startsWith('The session has ended')]).toEqual([1, true]);
+  });
+
+  it('is not tried again once the person has written something new', async () => {
+    const { world, spies, app, later, waits } = pool();
+    world.road = 'closed';
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    Object.assign(world, { road: 'open', wrote: true });
+    await later(10_000);
+    await vi.waitFor(() => expect(waits.length).toBe(1));
+    expect([world.ended, world.commands.at(-1)!.ask, spies.sent.length]).toEqual([[], true, 1]);
+  });
+
+  it('still at work there, then a new message: only the result is asked for', async () => {
+    const { world, app, later, waits } = pool();
+    world.road = 'busy';
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(waits.length).toBe(1));
+    Object.assign(world, { road: 'open', wrote: true });
+    await later(10_000);
+    await vi.waitFor(() => expect(waits.length).toBe(1));
+    expect([world.ended, world.commands.at(-1)!.ask]).toEqual([[], true]);
+  });
+
+  it('restarted before the person was told, and they have written since: only the result is asked for', async () => {
+    const { world, app, newHolder, waits } = pool();
+    world.road = 'hangs';
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(world.commands).toHaveLength(1));
+    Object.assign(world, { road: 'open', wrote: true });
+    newHolder().resume();
+    await vi.waitFor(() => expect(waits.length).toBe(1));
+    expect([world.ended, world.commands.at(-1)!.ask]).toEqual([[], true]);
+  });
+
+  it('ends nothing when the two minutes run out while the claim is written', async () => {
+    const { world, spies, app } = pool();
+    world.tick = 121_000;
+    await forward(app, '/stop');
+    await vi.waitFor(() => expect(spies.sent).toHaveLength(1));
+    expect([world.ended, spies.sent[0].startsWith('This stop request arrived too late')]).toEqual([[], true]);
+  });
+
+  it.each([
+    ['another session took its place', (w: { session: string; clock: number }) => { w.session = 'id-new'; }],
+    ['the two minutes ran out', (w: { session: string; clock: number }) => { w.clock += 121_000; }],
+  ])('presses no key when, during the look at the session, %s', async (_name, change) => {
+    const { world, newHolder } = pool();
+    world.onLook = () => change(world);
+    await newHolder().interrupt({ topicId: TOPIC, chatId: -1001, messageId: 96, fromUserId: 1, sentAt: world.clock });
+    expect([world.commands.length, world.keys]).toEqual([1, []]);
+  });
+
+  it('never touches a session that belongs to another conversation, though its name is still bound here', async () => {
+    const touched: string[] = [];
+    const handle = conversationStopHandler({
+      stateDir: path.join(root, 'owner', '.instar'), self: () => 'owner', leaseHolder: () => 'holder', ownerOf: () => 'owner',
+      telegram: () => ({ getVerifiedOwner: () => 1, matchesStopSource: () => true, getSessionForTopic: () => 'there',
+        onSentinelKillSession: (name: string) => { touched.push(name); return true; }, onSentinelStopCustody: () => true }) as never,
+      sessions: { listRunningSessions: () => [{ id: 'x', tmuxSession: 'there', telegramTopicId: TOPIC + 1, startedAt: '2026-01-01T00:00:00.000Z' }],
+        checkSessionWorkState: async () => 'working', sendKey: (name: string) => { touched.push(name); return true; }, commandsAfterStop: async () => null } as never,
+      recordStop: () => {}, stopAutonomous: () => {}, wasKilled: () => false,
+    });
+    const stop = { type: 'conversation-stop' as const, topicId: TOPIC, chatId: -1001, messageId: 95, fromUserId: 1, sentAt: Date.now() };
+    expect(await handle({ ...stop, mode: 'end' }, 'holder')).toEqual({ state: 'done', part: { outcome: 'no-session', hadSession: false } });
+    await handle({ ...stop, mode: 'interrupt' }, 'holder');
+    expect(touched).toEqual([]);
+  });
+
+  it('presses Escape there once for a message that may mean a stop, and ends nothing', async () => {
+    const { world, newHolder } = pool();
+    const stop = { topicId: TOPIC, chatId: -1001, messageId: 98, fromUserId: 1, sentAt: world.clock };
+    await newHolder().interrupt(stop);
+    await newHolder().interrupt(stop);
+    await newHolder().interrupt({ ...stop, messageId: 97, sentAt: world.clock - 121_000 });
+    expect([world.keys, world.ended]).toEqual([['there'], []]);
+  });
+});
+
 describe('/internal/telegram-forward — wiring integrity', () => {
   it('the forward route source decides via ctx.sentinel.decideInboundDisposition before routing', () => {
     const src = fs.readFileSync(

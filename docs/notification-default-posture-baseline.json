@@ -18,6 +18,7 @@
   },
   "loudEmitters": {
     "src/monitoring/DiskStewardPoster.ts": "disk-steward",
+    "src/server/conversationStopWiring.ts": "owner-decision",
     "src/server/routes.ts#promise-notice": "promise-notice",
     "src/server/routes.ts#profile-confirmation": "owner-decision",
     "src/server/routes.ts#reports-stopped": "owner-decision",
@@ -48,6 +49,7 @@
     "promise-notice": "The agent's own promise to the person, budgeted per topic.",
     "memory-limited-start": "The person must know when a Telegram privacy recheck has limited the session's access.",
     "src/monitoring/DiskStewardPoster.ts": "The disk floor warning; must reach a person (D13), the owner can quiet it.",
+    "src/server/conversationStopWiring.ts": "The answer to a person's own stop, carried out by another machine: at most two messages for one stop, in the conversation where they wrote it.",
     "src/server/routes.ts#promise-notice": "The commitment check-in or late-promise line in the person's own conversation, capped per topic.",
     "src/server/routes.ts#profile-confirmation": "Confirming an engine change the owner asked for; needs the owner's answer.",
     "src/server/routes.ts#reports-stopped": "Said once to the owner: reports that used to leave without a question no longer do. It is their own matter and must not stay in the quiet list.",

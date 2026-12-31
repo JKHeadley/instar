@@ -4,6 +4,8 @@ import type { TelegramOriginRecord } from './types.js';
 
 /** A pairing question: its sentence is the same for every invitation, only its buttons tell two apart. */
 export const PAIRING_QUESTION_SOURCE = 'agent-pairing-question';
+/** The answer to a stop that another machine carries out. */
+export const STOP_ANSWER_SOURCE = 'src/server/conversationStopWiring.ts';
 
 /** Shares the reply route's configured authority. Its configured forum keeps
  * the existing numeric topic keys; other browser destinations are namespaced. */
@@ -17,8 +19,13 @@ export function originContentDedup(dedup: OutboundContentDedup, configuredChatId
     return JSON.stringify(['telegram-origin', d.accountId, d.chatId, d.topicId, d.messageId]);
   };
   // The record's digest covers the sealed message with its buttons.
-  const compared = (record: TelegramOriginRecord, text: string): string =>
-    record.notification?.sourceContext === PAIRING_QUESTION_SOURCE ? `${text}\n${record.contentDigest}` : text;
+  const compared = (record: TelegramOriginRecord, text: string): string => {
+    const from = record.notification;
+    if (from?.sourceContext === PAIRING_QUESTION_SOURCE) return `${text}\n${record.contentDigest}`;
+    // Such an answer repeats itself only for the same message: a second stop gets its own answer.
+    return from?.category === 'owner-decision' && from.sourceContext === STOP_ANSWER_SOURCE && from.inboundMessageId
+      ? `${text}\n${from.inboundMessageId}` : text;
+  };
   return {
     reserveContent: async (record, input, deadlineAt, ownerToken) => {
       // Editing an existing message is a distinct user action, not a duplicate
