@@ -31,6 +31,7 @@
 #   --answer <TEXT>   One possible answer to the question this message asks; give it 1 to 4
 #                     times. Each becomes a button under the message, and a tap arrives here
 #                     as that typed answer. For a step at a device: --answer Done --answer "Not now".
+#                     One alone gets a clear no beside it: "no" after a yes, else "Not now".
 #                     Not needed when "What I need from you" says: Reply "yes, ..." or "no".
 #   --outcome <ID>    Ask what became of an earlier reply of this session, by the delivery id
 #                     this script printed when the connection ended without an answer.

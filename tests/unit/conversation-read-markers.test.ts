@@ -309,6 +309,16 @@ describe('the service (§3.4–§3.5)', () => {
     expect(svc.rowFields(reader, { platform: 'telegram', id: 7, lastActivity: t(4000) })!.hasUnread).toBe(false);
     svc.stop();
   });
+  it('Telegram: an album that crosses seconds is read only with its last photo', async () => {
+    const photo = (messageId: number, ms: number) => ({ messageId, timestamp: t(ms), fromUser: true, telegramUserId: 99, text: '[photo]', albumId: '77' });
+    const { svc, store } = service({ telegram: [photo(109, 4000), { messageId: 110, timestamp: t(4500), fromUser: false }, photo(111, 5000)] });
+    store.setBaseline('owner', 2000);
+    const [between] = await svc.report(reader, [{ ref: 'telegram:7', id: 'out:110', atMs: 4500 }], { forwarded: false });
+    expect(between).toMatchObject({ ok: true, unreadCount: 1 });
+    const [all] = await svc.report(reader, [{ ref: 'telegram:7', id: 'in:109', atMs: 4000 }], { forwarded: false });
+    expect(all).toMatchObject({ ok: true, unreadCount: 0, readUpTo: { atMs: 5000, id: 'in:111' } });
+    svc.stop();
+  });
   it('read reports: a held message stores its own position; an unheld one is limited to the newest held; forward-only; the same answer for unknown and forbidden', async () => {
     const { svc, store } = service({ rows: { [UUID]: [ag('a1', 100), ag('a2', 200)] }, telegram: [{ messageId: 1, timestamp: t(100), fromUser: false }] });
     store.setBaseline('owner', 0);

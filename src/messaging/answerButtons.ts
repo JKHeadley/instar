@@ -73,8 +73,16 @@ const REPLY_AS_THING = /\b(?:the|your|my|a|one|this|that|no|any)\s+reply\b/gi;
 /** Beside one named word: signs of a side case, a choice, a second request or a refusal. */
 const MORE_THAN_ONE_WAY = /\?|\b(?:if(?! you can\b)|unless|or|otherwise|when it(?:['’]s| is)|in case|should it|which|pick|choose|select|prefer|tell|call|send me|let me know|also|too|as well|both|(?:two|three) steps|never|(?:do|must) not|don['’]t|nothing|example|for instance|plus)\b/i;
 const WAITING = /\b(?:wait|later|hold|not yet|not now|yes|no)\b/i;
+const isYes = (a: string): boolean => /^yes\b/i.test(a);
 const clean = (a: string): string => a.replace(/[.,;]+$/, '').trim();
 const count = (s: string, re: RegExp): number => (s.match(re) ?? []).length;
+
+/** One answer alone gets a clear no beside it, unless it waits or refuses itself. Only for a message about to be sent, never for buttons read back. */
+export function withClearNo(answers: string[]): string[] {
+  if (answers.length !== 1) return answers;
+  if (isYes(answers[0])) return [answers[0], 'no'];
+  return WAITING.test(answers[0]) ? answers : [answers[0], 'Not now'];
+}
 
 /** Whether the agent's own message has a "What I need from you" section at all. */
 export function hasAskSection(text: string): boolean {
@@ -103,17 +111,14 @@ export function answersFromSection(text: string): string[] | null {
     if (/^\s*(?:to|under|on)\b.*\b(?:messages?|requests?|questions?|below|above)\b/i.test(rest)) return null;
   }
   const sets = clauses.map((c) => (c[1] ? [c[1], c[2]] : [c[3], ...[...c[4].matchAll(/"([^"\n]+)"/g)].map((m) => m[1])]).map(clean));
-  const isYes = (a: string): boolean => /^yes\b/i.test(a);
   const isNo = (a: string): boolean => /^no\b/i.test(a);
   let answers = sets.flat();
   if (sets.length > 1 && !(sets.length === 2 && answers.length === 2 && answers.some(isYes) && answers.some(isNo))) return null;
   // Another short yes or no in quotes is an answer this reading did not understand.
   const known = new Set(answers.map((a) => a.toLowerCase()));
   if ([...s.matchAll(/"([^"\n]{1,40})"/g)].map((m) => clean(m[1])).some((q) => (isYes(q) || isNo(q)) && !known.has(q.toLowerCase()))) return null;
-  // Only a yes was named: the owner still gets a clear no.
-  if (answers.length === 1 && isYes(answers[0]) && !/\botherwise\b/i.test(s)) answers = [answers[0], 'no'];
-  // Only the word for one step was named: the owner may also put it off.
-  else if (answers.length === 1 && !WAITING.test(answers[0]) && !MORE_THAN_ONE_WAY.test(asked) && count(s, /^\s*(?:[-•]|\d+[.)])\s/gm) < 2) answers = [answers[0], 'Not now'];
+  // Only a yes, or only the word for one step, was named: the owner still gets a clear no.
+  if (answers.length === 1 && (isYes(answers[0]) ? !/\botherwise\b/i.test(s) : !MORE_THAN_ONE_WAY.test(asked) && count(s, /^\s*(?:[-•]|\d+[.)])\s/gm) < 2)) answers = withClearNo(answers);
   const checked = namedAnswers(answers);
   return Array.isArray(checked) && checked.length > 1 ? checked : null;
 }

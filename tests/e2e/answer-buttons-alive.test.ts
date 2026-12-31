@@ -364,6 +364,14 @@ describe('answers as buttons', () => {
     expect(tapped).toEqual(written); expect(tapped[0]).toBe(word);
   });
 
+  it.each<[string, string[]]>([['Paid', ['Paid', 'Not now']], ['yes, do it', ['yes, do it', 'no']], ['Not now', ['Not now']]])('the sender names only "%s": the owner has a clear no to tap', async (word, answers) => {
+    const q = await ask('The invoice is open.', { answers: [word] });
+    expect(q.rows?.flat().map((b) => b.text)).toEqual(answers);
+    expect(q.r.body.answers).toEqual(answers);
+    expect((await tap(q, answers.at(-1)!)).body.answerTap).toBe('delivered');
+    expect(heard.map((m) => m.content)).toEqual([answers.at(-1)]);
+  });
+
   it('a second tap changes nothing, also after a restart', async () => {
     const q = await ask(LAMP);
     await tap(q, 'no'); await tap(q, 'yes, buy it');
@@ -522,6 +530,16 @@ describe('answers as buttons', () => {
     expect(took).toEqual(['yes, buy it', 'no']);
     expect(q.r.body).toMatchObject({ messageId: 801, answers: told, ...(puts ? {} : { answersNote: expect.stringContaining('put no answer buttons on it') }) });
     expect(tg.getTopicHistory(TOPIC, 5).at(-1)?.answers).toEqual(puts ? told : undefined);
+  });
+
+  it('one named answer leaves for another machine with its clear no, and that machine adds nothing', async () => {
+    let took: string[] | undefined;
+    tg.holderForwardPolicy = { decide: () => 'forward' };
+    tg.outboundRelay = async (topicId, _text, o) => { took = o?.kindMetadata?.answers as string[]; return { messageId: 801, topicId, answers: took }; };
+    await ask('The invoice is open.', { answers: ['Paid'] });
+    expect(took).toEqual(['Paid', 'Not now']);
+    boot();
+    expect((await ask('The invoice is open.', { answers: took })).rows?.flat().map((b) => b.text)).toEqual(['Paid', 'Not now']);
   });
 
   it('answers that do not fit on buttons never hold the message', async () => {

@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-telegram-photos-and-answers-as-they-were-meant",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T14:58:52.248Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-photos-and-answers-as-they-were-meant.md",
+  "artifactSha256": "f9cfb1c42429ff1c81c6a9badb3d0d0aff493c52b41623d9789c8cd6caba44ff",
+  "coveredFiles": [
+    "src/core/ConversationUnreadService.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/leaderTail.ts",
+    "src/core/photoAlbums.ts",
+    "src/lifeline/MessageQueue.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/answerButtons.ts",
+    "src/messaging/shared/MessageLogger.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/routes.ts",
+    "src/templates/scripts/telegram-reply.sh",
+    "tests/e2e/answer-buttons-alive.test.ts",
+    "tests/e2e/mobile-native-media-alive.test.ts",
+    "tests/integration/telegram-forward-refused-inbound.test.ts",
+    "tests/integration/telegram-platform-media.test.ts",
+    "tests/unit/answer-buttons.test.ts",
+    "tests/unit/conversation-read-markers.test.ts",
+    "tests/unit/inbound-media-carriers.test.ts",
+    "tests/unit/telegram-album-mark.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small changes of Telegram conversations. The first keeps one more field on the row of a photo or file and joins rows by it, only for showing. The second takes a leading word away where the picture can be opened. The third puts a no beside a single named answer. No setting, no permission and no new authority.",
+  "eli16Path": "upgrades/side-effects/telegram-photos-and-answers-as-they-were-meant.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-telegram-photos-and-answers-as-they-were-meant.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "abe02bd723d3b5d7a4d94239027b1f28ece9e829c4ae9275f351a710aaeb3c88",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T14:58:53.219Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added by any of the three."
+  }
+}

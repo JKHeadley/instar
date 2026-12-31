@@ -771,7 +771,7 @@ async function postVerifyEvidence(
 import { ReflectionMetrics } from '../monitoring/ReflectionMetrics.js';
 import { HomeostasisMonitor } from '../monitoring/HomeostasisMonitor.js';
 import { readReaperAuditPage } from '../monitoring/SessionReaper.js';
-import { answeredMessage, REPLY_QUOTE_MAX_CHARS, type TelegramAdapter } from '../messaging/TelegramAdapter.js';
+import { telegramAlbum, answeredMessage, REPLY_QUOTE_MAX_CHARS, type TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import { FLEET_WATCHDOG_SOURCE, isFixedHealthAlert } from '../messaging/fixedHealthAlerts.js';
 import { coerceMessageProvenance, type MessageProvenance } from '../messaging/shared/MessageProvenance.js';
 import { historySenderLabel, resolveSignedByAgent, aspClassifiedText, labelFromEnvelope, signedInboundSnapshot } from '../messaging/shared/signedInbound.js';
@@ -1016,7 +1016,7 @@ import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
 import { withNoticeConversation, telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
-import { acceptedTap, ANSWER_HINT, ANSWER_TAP_PREFIX, answersFromSection, hasAskSection, namedAnswers, type AnswerTapOutcome } from '../messaging/answerButtons.js';
+import { acceptedTap, ANSWER_HINT, ANSWER_TAP_PREFIX, answersFromSection, hasAskSection, namedAnswers, withClearNo, type AnswerTapOutcome } from '../messaging/answerButtons.js';
 import { answerWorkCardTap, namedTasksOffer, workCardButtonLine, workCardButtons, WORK_CARD_TAP_PREFIX } from './workCardTelegramTap.js';
 import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
 import { callerHasDocumentHome, detectOldViewLink } from '../documents/readablePages.js';
@@ -25739,7 +25739,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     // The answers the sender named for its question (`--answer`). Ones that do not fit on buttons never hold the message: it goes out as text.
     const named = namedAnswers(metadata?.answers);
-    const senderAnswers = named && (Array.isArray(named) ? named : []);
+    const senderAnswers = named && (Array.isArray(named) ? withClearNo(named) : []);
 
     // ── X-Instar-DeliveryId server-side dedup (Layer 3 spec §3d step 4) ──
     // 24h LRU keyed on the header value. A duplicate POST with the same
@@ -36344,6 +36344,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // approval reader can prove non-forwarded provenance.
         // An app message is recorded with forwarded UNKNOWN, so no durable-evidence
         // reader (standing authorization, verified-operator approvals) counts it.
+        ...(!trust && telegramAlbum(req.body.albumId)),
         forwarded: trust ? undefined : req.body.forwarded === true, ...answeredMessage(req.body.replyToMessageId, forwardedTopicName !== null, topicId),
         ...(trust ? { via: 'mobile-device' as const, deviceId: trust.deviceId, eventId: trust.eventId } : {}),
         ...(trust?.sender ? { senderRole: trust.sender.role, ...(trust.sender.person ? { senderPerson: trust.sender.person } : {}) } : {}),
