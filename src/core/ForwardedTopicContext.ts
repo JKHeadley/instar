@@ -15,6 +15,7 @@
  */
 
 import { formatLocalTimestamp } from '../utils/localTime.js';
+import { topicMessagePrecedes } from './topicMessageOrder.js';
 import { rowIsFromMachine } from './rebalanceProof.js';
 import { historySenderLabel } from '../messaging/shared/signedInbound.js';
 
@@ -77,8 +78,8 @@ export function replyEvidenceForInbound(
 }
 
 /**
- * Did a session on `owner` answer after the person's last message? Counted by Telegram's own message number, so two clocks do not
- * matter. Only an answer whose recorded author is a session on that machine counts; a mere receipt or a notice does not. Whatever
+ * Did a session on `owner` answer after the person's last message? An answer must follow every question,
+ * including app messages whose numbers have no time order. Only an answer whose recorded author is a session on that machine counts; a mere receipt or a notice does not. Whatever
  * is not known is no answer.
  */
 export function ownerAnsweredLastMessage(
@@ -86,9 +87,11 @@ export function ownerAnsweredLastMessage(
   owner: { machineId: string; name: string | null },
   isReceipt: (text: string | undefined) => boolean,
 ): boolean {
-  const asked = Math.max(...messages.filter(m => m.fromUser).map(m => m.messageId ?? NaN));
-  if (!owner.name || !Number.isFinite(asked)) return false;
-  return messages.some(m => !m.fromUser && m.provenance === 'agent' && (m.messageId ?? 0) > asked && !isReceipt(m.text)
+  if (!owner.name || !messages.some(m => m.fromUser)) return false;
+  const at = (m: ForwardedHistoryMessage) => typeof m.timestamp === 'number' ? m.timestamp : Date.parse(m.timestamp ?? '');
+  return messages.some((m, i) => !m.fromUser && m.provenance === 'agent' && !isReceipt(m.text)
+    && messages.every((q, j) => !q.fromUser || (Number.isFinite(q.messageId) && Number.isFinite(m.messageId)
+      && topicMessagePrecedes(q.messageId!, m.messageId!, at(q), at(m), () => j < i)))
     && m.origin?.recorded === true && m.origin.kind === 'session' && m.origin.machine?.status === 'observed'
     && rowIsFromMachine(m, owner.machineId, owner.name));
 }

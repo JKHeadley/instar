@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sampleSpan, spanEntriesFromArchive, archiveEntriesFromTranscriptLine, DEFAULT_SAMPLER_MAX_CHARS, type SpanEntry } from '../../src/monitoring/contextLayers/spanSampler.js';
+import { selectH3Inputs } from '../../src/monitoring/contextLayers/h3Builder.js';
 import { ChunkBuilder, readTranscriptSpan, validateChunkJson, validateC2Json, MAX_ATTEMPTS } from '../../src/monitoring/contextLayers/chunkBuilder.js';
 import type { LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { listChunks, newestClosedChunk, readChunk } from '../../src/monitoring/contextLayers/chunkLookup.js';
@@ -381,6 +382,35 @@ describe('ChunkBuilder', () => {
     await b.idle();
     expect(r.llm.calls[0]).toContain('OPERATOR msg:77');
     expect(r.llm.calls[0]).toContain('decide: the gate warns, never blocks');
+  });
+
+  it('H3 ends at the Telegram message after an app message in the same chunk and range', async () => {
+    const r = rig({ replies: [GOOD, JSON.stringify({ summary: 'The sample was checked.', artifacts: [] })] });
+    const topicKey = '42';
+    const app = 2 ** 52;
+    const b = new ChunkBuilder({
+      store: r.store, archive: r.archive, budget: r.budget, intelligence: r.llm, machine: 'm',
+      c2: { chunks: 1, tokens: 8000 },
+      messagesBetween: () => [
+        { messageId: app, text: 'Check the sample', fromUser: true, timestamp: ts(1) },
+        { messageId: 17, text: 'Use the blue tray', fromUser: true, timestamp: ts(2) },
+      ],
+    });
+    fs.writeFileSync(r.transcript, [
+      user('u1', 1, '[app:42] Check the sample'),
+      user('u2', 2, '[telegram:42] Use the blue tray'),
+      boundary(),
+    ].join('\n') + '\n');
+    b.enqueue({ ...req(r.transcript), topicKey });
+    await b.idle();
+    expect(selectH3Inputs(r.store, topicKey).lastMessageId).toBe(17);
+    expect(selectH3Inputs(r.store, topicKey, { c2Only: true }).lastMessageId).toBe(17);
+    const span = b.chunks(topicKey).find((c) => c.data.kind === 'span')!;
+    const range = r.store.list(topicKey, 'c2')[0];
+    for (const record of [span, range]) {
+      expect(record.data.messageIds).toEqual([app, 17]);
+      expect(record.asOf.lastMessageId).toBe(17);
+    }
   });
 
   it('binds a message id only to the operator turn whose words match, never "ok" to an unrelated turn', async () => {

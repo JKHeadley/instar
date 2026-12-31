@@ -130,7 +130,7 @@ export interface H3Selection {
   floorOverBudget: boolean;
   /** Closed span chunks plus C2 ranges available: zero ⇒ nothing to build from. */
   substantive: number;
-  /** The highest TopicMemory message id any selected record covers. */
+  /** The last covered TopicMemory message in story order. */
   lastMessageId: number | null;
   /** The one-line in-band disclosure. */
   disclosure: string;
@@ -209,7 +209,10 @@ export function selectH3Inputs(store: LayerStore, topicKey: string, o: SelectOpt
     return s(a) - s(b);
   });
   const boundary = o.phaseBoundaryMessageId ?? null;
-  const inPhase = (r: StoredRecord) => boundary !== null && idsOf(r).some((id) => id >= boundary);
+  const boundaryChunk = boundary === null ? undefined : chunks.find((r) => idsOf(r).includes(boundary));
+  const inPhase = (r: StoredRecord) => boundaryChunk
+    ? seqOf(r) >= seqOf(boundaryChunk)
+    : boundary !== null && idsOf(r).some((id) => id >= boundary);
   const floorRecs = chunks.filter((r) => !r.data.rangeId || inPhase(r));
   const floorKeys = new Set(floorRecs.map((r) => r.entryKey));
   const floor = floorRecs.map(chunkBlock);
@@ -265,7 +268,7 @@ export function selectH3Inputs(store: LayerStore, topicKey: string, o: SelectOpt
   return {
     floor, rangesDirect, rangesThroughC2, rangesOmitted: omitted, blocks, tokens, floorTokens, budgetTokens: budget,
     floorOverBudget: floorTokens > budget, substantive,
-    lastMessageId: ids.length ? ids.reduce((m, x) => (x > m ? x : m), ids[0]) : null,
+    lastMessageId: ids.at(-1) ?? null,
     disclosure: parts.join('; '),
   };
 }

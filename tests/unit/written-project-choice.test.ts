@@ -36,6 +36,21 @@ describe('written project choice', () => {
     expect(await f.read()).toEqual({ chosenAt: at(2), choice: '1, 2', correction: f.text[4], goal: 'I want a fence.', mappedTo: 'Garden', proposedChecks: lead.proposedChecks });
     expect(await f.read({ ...lead, linkedLine: '[Shed](https://t.me/c/222/88)' }, 'telegram:88')).toBeNull();
   });
+  it('takes a choice typed in the app between two Telegram messages of the agent, and none that came after the answer', async () => {
+    const app = 4_600_000_000_000_000; // the app gives far higher numbers than Telegram
+    const f = fixture();
+    const { resolve, since } = f.sources;
+    f.sources.resolve = async ref => {
+      if (Number(ref.message) !== app) return resolve(ref);
+      const found = await resolve({ ...ref, message: '2' });
+      return { ...found, row: { ...found.row!, messageId: app } };
+    };
+    f.sources.since = async (...args: Parameters<typeof since>) => (await since(...args)).map(m => m.id === 'telegram:11/2' ? { ...m, id: 'telegram:11/' + app } : m);
+    const typed = { ...lead, selection: mark(app) };
+    expect(await f.read(typed)).toMatchObject({ choice: '1, 2', mappedTo: 'Garden' });
+    f.edits[2] = { timestamp: at(9) };
+    expect(await f.read(typed)).toBeNull();
+  });
   it('shows only verified goals and keeps a choice when the goal is unavailable', async () => {
     const f = fixture();
     f.edits[5] = { telegramUserId: 9 };
