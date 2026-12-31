@@ -56,12 +56,15 @@ export function sendWithSteadyTag<B extends { pool: { waiting?: WaitingMachine[]
 /** A machine with a last page is waited for this long, if it answered last time. Without one this holds only for a
  *  reader that asks again by itself (`asksAgain`). */
 export const PAGE_WAIT_MS = 500;
-/** A machine without a last page is waited for this long once it was silent twice in a row. */
+/** Wait briefly while the machine is still silent and has no saved page. */
 export const SILENT_WAIT_MS = 400;
+/** A machine that answered again may still need up to two seconds to return its rows. */
+const RECOVERED_WAIT_MS = 2000;
 /** The limit of the request itself, which goes on after the answer is sent. */
 export const BACKGROUND_LIMIT_MS = 10_000;
 /** The longest pause before a silent machine is asked again. */
 export const MAX_PAUSE_MS = 30_000;
+const RECENT_SILENCE_MS = 10 * 60_000;
 const MAX_AGE_MS = 24 * 60 * 60_000;
 
 /** `stale`: the machine's pages were dropped while this request was running, so its page is not kept. */
@@ -70,6 +73,7 @@ interface Machine<T> {
   running: Map<string, Run<T>>;
   /** Silences in a row, one for each full normal wait; the running request counts too (see `silences`). */
   missed: number;
+  lastSilenceAt?: number;
   /** Requests in a row that ended without an answer. */
   fails: number;
   /** Why the last request failed; null after an answer. */
@@ -132,7 +136,12 @@ export class ConversationPeerPages<T> {
     const missed = this.silences(m);
     const pageWaitMs = this.limits.pageWaitMs ?? PAGE_WAIT_MS;
     if (hasPage) return missed > 0 ? 0 : Math.max(0, pageWaitMs - (this.now() - run.startedAt));
-    if (missed >= 2) return SILENT_WAIT_MS;
+    // A quick answer clears the backoff but does not erase a recent silence on another read.
+    const age = m.lastSilenceAt === undefined ? Infinity : this.now() - m.lastSilenceAt;
+    if (missed > 0 || (age >= 0 && age < RECENT_SILENCE_MS)) {
+      const limit = missed > 0 ? SILENT_WAIT_MS : RECOVERED_WAIT_MS;
+      return Math.min(limit, this.waitMs, short ? pageWaitMs : Infinity);
+    }
     // Only this wait is shorter. What counts as a silence stays the normal wait, so a machine that needs 1.1 s is not silent.
     return short ? Math.min(pageWaitMs, this.waitMs) : this.waitMs;
   }
@@ -166,6 +175,9 @@ export class ConversationPeerPages<T> {
 
   private settle(m: Machine<T>, machineId: string, path: string, startedAt: number, answer: PeerAnswer<T>, stale: boolean): void {
     const now = this.now();
+    if (now - startedAt >= this.waitMs || (answer.kind === 'failed' && answer.silent)) {
+      m.lastSilenceAt = now;
+    }
     if (answer.kind === 'failed' && answer.silent) {
       if (startedAt < m.settledAt) return;
       m.missed += Math.max(1, Math.floor((now - startedAt) / this.waitMs));
