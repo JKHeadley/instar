@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-settled-sign-in-notice-stays-away",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T18:17:44.107Z",
+  "artifactPath": "upgrades/side-effects/group-settled-sign-in-notice-stays-away.md",
+  "artifactSha256": "b472b3277f029c445be6a05f325ff3efcd96ffab63e040f9cc66df00cbeeea0b",
+  "coveredFiles": [
+    "src/server/needsRoutes.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/integration/needs-owner-admission-replay-fidelity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition that leaves out a line. Nothing is written elsewhere, sent or decided.",
+  "eli16Path": "upgrades/side-effects/settled-sign-in-notice-stays-away.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-settled-sign-in-notice-stays-away.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "060f27e487e2386528c88305e0f76e0d0849d02ff390951904a4be2c02b2d616",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T18:17:44.352Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
