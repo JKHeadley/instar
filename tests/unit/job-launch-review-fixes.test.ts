@@ -36,6 +36,17 @@ describe('review fix 1: built-in thinkingMode survives reinstall', () => {
 
   const manifestPath = () => path.join(stateDir, 'jobs', 'schedule', 'fix1-builtin.json');
 
+  it('keeps where the job runs and what a missed time becomes, and ignores values that are neither', () => {
+    const install = () => { expect(installBuiltinJobs({ agentStateDir: stateDir, packageRoot, port: 4042 }).errors).toEqual([]);
+      return JSON.parse(fs.readFileSync(manifestPath(), 'utf-8')); };
+    const m = install();
+    fs.writeFileSync(manifestPath(), JSON.stringify({ ...m, catchUpPolicy: 'run-once', machines: ['this-machine'] }));
+    expect(install()).toMatchObject({ catchUpPolicy: 'run-once', machines: ['this-machine'] });
+    fs.writeFileSync(manifestPath(), JSON.stringify({ ...m, catchUpPolicy: 'sometimes', machines: [] }));
+    const plain = install();
+    expect([plain.catchUpPolicy, plain.machines]).toEqual([undefined, undefined]);
+  });
+
   it('keeps an operator-set value and ignores an out-of-enum one', () => {
     expect(installBuiltinJobs({ agentStateDir: stateDir, packageRoot, port: 4042 }).errors).toEqual([]);
     const m = JSON.parse(fs.readFileSync(manifestPath(), 'utf-8'));

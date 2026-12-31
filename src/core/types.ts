@@ -675,7 +675,7 @@ export interface JobDefinition {
   /** Per-job Code Mode (docs/specs/job-code-mode.md): `on` launches a Claude Code job on the
    *  interactive job lane with Code Mode switched on; elsewhere it is recorded as not applied. */
   codeMode?: LaunchCodeMode;
-  /** Explicit missed-work handling after a verified lease promotion. Absent means ask. */
+  /** What a time missed over a lease takeover becomes. Absent: caught up once, unless the job comes again within the hour. */
   catchUpPolicy?: 'skip' | 'run-once' | 'ask';
   /** Explicit project-relative prerequisites. Never interpreted as commands. */
   requiredPaths?: string[];
