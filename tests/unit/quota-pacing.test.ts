@@ -467,6 +467,53 @@ function summary(over: Partial<LoginSummary> & { accountId: string; machineId: s
 }
 
 describe('merge per login', () => {
+  it('keeps a usable weekly forecast when a new machine reads last', () => {
+    const end = NOW - 10 * 60_000;
+    const long = summary({ accountId: 'sample', machineId: 'archive' },
+      series(end - 30 * HOUR_MS, end, HOUR_MS / 4, t => 45 + (t - end) / HOUR_MS));
+    const recent = summary({ accountId: 'sample', machineId: 'recent' },
+      series(NOW - 9 * HOUR_MS / 4, NOW, HOUR_MS / 4, () => 45));
+    expect(recent.sevenDay?.reason).toBe('not-enough-readings');
+    expect(long.sevenDay?.pace).toBeGreaterThan(0);
+    for (const pair of [[long, recent], [recent, long]]) {
+      const [login] = mergeLogins(pair, NOW).logins;
+      expect(login.chosen.sevenDay?.pace).toBe(long.sevenDay?.pace);
+      expect(login.calibrationFrom).toBe(recent);
+    }
+    const pick = (...inputs: LoginSummary[]) => mergeLogins(inputs, NOW).logins[0].chosen;
+    expect(pick(long)).toBe(long);
+    expect(pick(recent, { ...long, newestMeasuredAt: iso(NOW - HOUR_MS) })).toBe(recent);
+    expect(pick(recent, { ...long, sourceKind: 'file' })).toBe(recent);
+    expect(pick({ ...recent, machineId: 'other', newestMeasuredAt: iso(end) }, recent)).toBe(recent);
+  });
+
+  it('keeps the newest week after an early reset, however long the old one was read', () => {
+    const reading = (machineId: string, minutes: number, pct: number, end: number, spanH: number) => {
+      const s = summary({ accountId: 'sample', machineId, newestMeasuredAt: iso(NOW - minutes * 60_000) });
+      s.sevenDay!.pct = pct;
+      s.sevenDay!.resetsAt = iso(end);
+      s.sevenDay!.slopes.segment = { spanH, rows: 20, pctPerHour: 1 };
+      return s;
+    };
+    const fresh = reading('reset-seen', 1, 0, NOW + 168 * HOUR_MS, 0);
+    const old = reading('not-read-since', 20, 75, NOW + 60 * HOUR_MS, 100);
+    for (const order of [[fresh, old], [old, fresh]]) expect(mergeLogins(order, NOW).logins[0].chosen).toBe(fresh);
+  });
+
+  it('uses a strict one-hour gap from the maximum in every input order', () => {
+    const sample = (machineId: string, minutes: number, spanH: number) => {
+      const s = summary({ accountId: 'sample', machineId, newestMeasuredAt: iso(NOW - minutes * 60_000) });
+      s.sevenDay!.slopes.segment = { spanH, rows: 20, pctPerHour: 1 };
+      return s;
+    };
+    const a = sample('short', 1, 8), b = sample('middle', 2, 8.75), c = sample('long', 3, 9.5);
+    for (const order of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) {
+      expect(mergeLogins(order, NOW).logins[0].chosen).toBe(b);
+    }
+    const exact = sample('exact', 4, 9);
+    expect(mergeLogins([a, exact], NOW).logins[0].chosen).toBe(exact);
+  });
+
   it('counts one login once across machines and picks the newest measuredAt', () => {
     const a = summary({ accountId: 'codex-a', machineId: 'm_1', newestMeasuredAt: iso(NOW - 10 * 60_000) });
     const b = summary({ accountId: 'codex-a-alias', machineId: 'm_2', newestMeasuredAt: iso(NOW - 60_000) });
