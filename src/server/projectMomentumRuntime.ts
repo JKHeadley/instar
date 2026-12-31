@@ -409,6 +409,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   // S11 §1: the purpose review's slots are entries in this same lease-holder pass (filled once its runtime is built).
   const _pmPassEntries: Array<{ name: string; run: () => Promise<unknown> }> = [];
   const cap = buildCaptureRuntime({
+    assessmentLetters: d.emitter && (d.config.multiMachine?.stateSync as { projectMomentum?: { enabled?: boolean } } | undefined)?.projectMomentum?.enabled !== false ? d.s12b?.assessmentLetters : undefined,
     passEntries: () => _pmPassEntries,
     stateDir: d.config.stateDir,
     enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
