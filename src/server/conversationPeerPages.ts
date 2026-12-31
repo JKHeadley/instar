@@ -36,18 +36,33 @@ export function waitingFields(parts: ReadonlyArray<PeerPart<unknown>>): { waitin
   return waiting.length === 0 ? {} : { waiting, ...(waiting.some((w) => w.state === 'answering') ? { readAgainMs: READ_AGAIN_MS } : {}) };
 }
 
+/** The parts of an answer that can hold a clock time which moves although nothing is new. */
+interface WithClockTimes {
+  pool?: { waiting?: WaitingMachine[]; asleepOrUnreachable?: Array<Record<string, unknown>> };
+  projects?: ReadonlyArray<{ apps?: unknown[] }>;
+}
+type AppWithTime = { summary: { asOf: unknown } };
+const hasTime = (app: unknown): app is AppWithTime => (app as Partial<AppWithTime> | null)?.summary?.asOf !== undefined;
+
 /**
- * Sends an answer over all machines. While a machine is missing, its ETag leaves out the two clock times that move although
- * nothing is new: when the kept rows were read (that there are such rows still counts) and when the machine was last seen.
- * A reader that sends the ETag back then gets 304 instead of the same rows; the older times it keeps never look too fresh.
+ * Sends an answer whose ETag leaves out the clock times that move although nothing is new: for a machine that is missing,
+ * when its kept rows were read (that there are such rows still counts) and when it was last seen; for a project's app, when
+ * its summary was made, except for the hour: a page calls a summary older than a day "last updated" on a date, so the time a
+ * reader keeps must not fall that far behind while the summary is still made anew.
+ * A reader that sends the ETag back then gets 304 instead of the same rows; the times it keeps can be older, never too fresh.
  * Made from this reader's own answer, and weak, so the answer is still packed.
  */
-export function sendWithSteadyTag<B extends { pool: { waiting?: WaitingMachine[]; asleepOrUnreachable?: Array<Record<string, unknown>> } }>(res: Response, body: B): void {
-  const { waiting, asleepOrUnreachable } = body.pool;
-  if (waiting?.length || asleepOrUnreachable?.length) {
-    const steady = JSON.stringify({ ...body, pool: { ...body.pool,
-      waiting: waiting?.map((w) => ({ ...w, rowsAt: w.rowsAt !== null })),
-      asleepOrUnreachable: asleepOrUnreachable?.map((m) => ({ ...m, lastSeen: undefined })) } });
+export function sendWithSteadyTag<B extends WithClockTimes>(res: Response, body: B): void {
+  const { pool, projects }: WithClockTimes = body;
+  const missing = !!(pool?.waiting?.length || pool?.asleepOrUnreachable?.length);
+  const timedApps = !!projects?.some((p) => p.apps?.some(hasTime));
+  if (missing || timedApps) {
+    const steady = JSON.stringify({ ...body,
+      ...(missing ? { pool: { ...pool,
+        waiting: pool?.waiting?.map((w) => ({ ...w, rowsAt: w.rowsAt !== null })),
+        asleepOrUnreachable: pool?.asleepOrUnreachable?.map((m) => ({ ...m, lastSeen: undefined })) } } : {}),
+      ...(timedApps ? { projects: projects?.map((p) => ({ ...p,
+        apps: p.apps?.map((a) => hasTime(a) ? { ...a, summary: { ...a.summary, asOf: String(a.summary.asOf).slice(0, 13) } } : a) })) } : {}) });
     res.setHeader('ETag', `W/"${createHash('sha256').update(steady).digest('base64url')}"`);
   }
   res.json(body);
