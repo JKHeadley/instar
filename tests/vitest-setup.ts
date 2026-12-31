@@ -473,3 +473,52 @@ process.env.GIT_AUTHOR_NAME ||= 'Test';
 process.env.GIT_AUTHOR_EMAIL ||= 'test@instar.local';
 process.env.GIT_COMMITTER_NAME ||= 'Test';
 process.env.GIT_COMMITTER_EMAIL ||= 'test@instar.local';
+
+// Probe, never for main: what of a dashboard page still reads the page's names after a case has ended.
+{
+  const wait = globalThis.setTimeout; const names = ['window', 'document', 'location'];
+  const soft: any = new Proxy(function () {}, { get: (_t, k) => k === Symbol.toPrimitive ? () => '' : k === Symbol.iterator ? function* () {} : k === 'then' ? undefined : soft, apply: () => soft, construct: () => soft, set: () => true });
+  const look = async (ms: number, where: string) => {
+    const reads = new Set<string>(); const laid: string[] = [];
+    for (const name of names) {
+      if (name in globalThis) continue;
+      laid.push(name);
+      Object.defineProperty(globalThis, name, { configurable: true, get() {
+        const at = String(new Error().stack).split('\n').filter((l) => /dashboard|tests\//.test(l) && !l.includes('vitest-setup')).slice(0, 3).map((l) => l.trim().replace(/\(?(file:\/\/)?\/\S*?\/(dashboard|tests)\//, '$2/').slice(0, 110));
+        if (at.length) reads.add(`${name}: ${at.join(' < ')}`);
+        return soft;
+      }, set(value) { Object.defineProperty(globalThis, name, { configurable: true, writable: true, enumerable: true, value }); } });
+    }
+    await new Promise((resolve) => wait(resolve, ms));
+    for (const name of laid) { const d = Object.getOwnPropertyDescriptor(globalThis, name); if (d?.get) Reflect.deleteProperty(globalThis, name); }
+    if (reads.size) throw new Error(`LATE ${where} (${laid.join(',')} gone): ${[...reads].slice(0, 6).join(' || ')}`);
+  };
+  afterEach(() => look(40, 'after the case'));
+  afterAll(() => look(900, 'after the file'));
+}
+
+// A browser ends a page's timers with the page; Node runs them on. A test that draws a dashboard page puts `document`
+// in place and takes it away at the end of the case. A timer the page had started then fires without a page: "document
+// is not defined" in no case at all, and a whole run is red although every case is green (24 and 30 Dec 2026). So the
+// timers started while a page is in place end when the page is gone. A page that stays for the next case keeps them,
+// and a timer started without a page is left alone. An answer on its way is not a timer: tests/helpers/endPage.ts.
+// Guard: tests/unit/test-setup-page-timers.test.ts.
+{
+  const page = () => Reflect.get(globalThis, 'document');
+  const end = globalThis.clearTimeout;
+  const started = new Set<NodeJS.Timeout>();
+  for (const name of ['setTimeout', 'setInterval'] as const) {
+    const start = globalThis[name] as (...args: unknown[]) => NodeJS.Timeout;
+    const noted = (...args: unknown[]) => {
+      const timer = start(...args);
+      if (page()) started.add(timer);
+      return timer;
+    };
+    Reflect.set(globalThis, name, Object.defineProperties(noted, Object.getOwnPropertyDescriptors(start)));
+  }
+  afterEach(() => {
+    if (page()) return;
+    for (const timer of started) end(timer);
+    started.clear();
+  });
+}
