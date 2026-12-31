@@ -229,6 +229,8 @@ import { withUnknownProducerOrigin } from '../messaging/telegram-origin/OriginDe
  */
 
 import { Router } from 'express';
+import { deriveRole } from '../permissions/SlackPrincipalResolver.js';
+import { identifiersMatch } from '../messaging/imessage/normalize-phone.js';
 import { FOLD_PROBE_PLACE_PREFIX } from '../users/MemoryPrivacy.js';
 import { readShadowFolds, summarizeShadowFolds } from '../monitoring/foldShadowLog.js';
 import { jobMatchesCategory, rejectedJob, type RejectedJob } from '../scheduler/JobLoader.js';
@@ -33435,10 +33437,32 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
+    const channelName = ctx.config.messaging?.find(m => m.type === 'imessage' && m.enabled)?.config?.agentName;
+    const name = (typeof channelName === 'string' && channelName.trim()) || ctx.config.projectName?.trim();
+    const senderLabel = !name ? '[Agent]' : /^Agent(?:\s|$)/i.test(name) ? '[' + name + ']' : '[Agent ' + name + ']';
+    let ownerOnly = false;
+    // A group identifier must never become a phone number through normalization.
+    if (/^(?:\+[0-9]{7,15}|[\w.+-]+@[\w.-]+)$/.test(recipient)) {
+      try {
+        const { UserManager } = await import('../users/UserManager.js');
+        const { profiles, skipped } = UserManager.readProfilesFromDisk(ctx.config.stateDir);
+        // As in UserManager, persisted profiles win over initial users with the same id.
+        const users = profiles.concat((ctx.config.users ?? []).filter(u => !profiles.some(p => p.id === u.id)));
+        const explicit = ctx.config.memoryPrivacy?.ownerUserId;
+        const owners = users.filter(u => explicit != null ? u.id === explicit : deriveRole(u.permissions, u.orgRole) === 'owner');
+        const matches = users.filter(u => u.channels.some(c =>
+          c.type === 'imessage' && identifiersMatch(c.identifier, recipient)));
+        ownerOnly = !skipped && owners.length === 1 && !!owners[0].id && matches.length === 1 && matches[0] === owners[0]
+          && owners[0].channels.some(c => c.type === 'imessage' && c.identifier === recipient);
+      } catch { /* @silent-fallback-ok: unreadable profiles keep the sender label on an authorized send */ }
+    }
+
     res.json({
       allowed: true,
       token: result.token,
       sendMode: result.sendMode,
+      ownerOnly,
+      senderLabel,
     });
   });
 

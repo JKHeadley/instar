@@ -103,6 +103,18 @@ describe('secret-externalization survivability migration', () => {
     expect(final).toBe(custom);
   });
 
+  it('refreshes only shipped iMessage replies in the Claude scripts directory', () => {
+    const file = path.join(projectDir, '.claude', 'scripts', 'imessage-reply.sh');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '# imessage-reply.sh\n# imessage-reply-feature: vault-fallback\n# INSTAR_AUTH_TOKEN\n');
+    runMigrate(makeMigrator());
+    expect(fs.readFileSync(file, 'utf8')).toContain('# imessage-reply-feature: sender-label');
+    const custom = '#!/bin/bash\n# private helper\n';
+    fs.writeFileSync(file, custom);
+    runMigrate(makeMigrator());
+    expect(fs.readFileSync(file, 'utf8')).toBe(custom);
+  }, 30_000);
+
   it('idempotent: when the file is already current it is left alone', () => {
     // Already-fixed shape (has INSTAR_AUTH_TOKEN env-first).
     const current = [
@@ -110,6 +122,7 @@ describe('secret-externalization survivability migration', () => {
       '# imessage-reply.sh — current version',
       '# imessage-reply-feature: tone-reaction',
       '# imessage-reply-feature: vault-fallback',
+      '# imessage-reply-feature: sender-label',
       'AUTH_TOKEN="${INSTAR_AUTH_TOKEN:-}"',
       'if [ -z "$AUTH_TOKEN" ] && [ -f ".instar/config.json" ]; then',
       '  AUTH_TOKEN=$(python3 -c "import json; v=json.load(open(\'.instar/config.json\')).get(\'authToken\',\'\'); print(v if isinstance(v, str) else \'\')" 2>/dev/null)',

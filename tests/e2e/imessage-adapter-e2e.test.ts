@@ -64,12 +64,8 @@ describe('iMessage Adapter — E2E lifecycle', () => {
   // ══════════════════════════════════════════════════════════
 
   describe('Phase 1: Feature is alive', () => {
-    it('returns 200 for /imessage/status — not 503 (dead on arrival check)', async () => {
-      const project = createTempProject();
-      const mockSM = createMockSessionManager();
-      const adapter = createTestAdapter();
-
-      const config: InstarConfig = {
+    function statusConfig(project: TempProject): InstarConfig {
+      return {
         projectName: 'imsg-alive-test',
         projectDir: project.dir,
         stateDir: project.stateDir,
@@ -88,6 +84,54 @@ describe('iMessage Adapter — E2E lifecycle', () => {
         monitoring: { quotaTracking: false, memoryMonitoring: false, healthCheckIntervalMs: 30000 },
         scheduler: { enabled: false, timezone: 'UTC' },
       };
+    }
+
+    it('labels ambiguous and shared iMessage recipients and honors only a resolved explicit owner', async () => {
+      const project = createTempProject();
+      try {
+        const address = 'skipper@example.invalid';
+        const group = 'chat-boat';
+        const adapter = createTestAdapter({
+          dbPath: path.join(tmpDir, 'fixture.db'),
+          authorizedContacts: [address, group], sendEnabled: true, proactiveSendEnabled: true,
+        });
+        const config = statusConfig(project);
+        config.projectName = 'Maya';
+        config.memoryPrivacy = {};
+        const server = new AgentServer({
+          config, sessionManager: createMockSessionManager() as any, state: project.state, imessage: adapter,
+        });
+        const channels = [address, group].map(identifier => ({ type: 'imessage', identifier }));
+        const skipper = { id: 'skipper', channels, permissions: [], orgRole: 'owner' };
+        const mate = { id: 'mate', channels: [], permissions: ['owner'] };
+        const guest = { id: 'guest', channels: [{ type: 'imessage', identifier: address.toUpperCase() }], permissions: [] };
+        async function check(users: unknown[], ownerOnly: boolean, ownerUserId?: string, to = address) {
+          fs.writeFileSync(path.join(project.stateDir, 'users.json'), JSON.stringify(users));
+          config.memoryPrivacy = { ownerUserId };
+          const res = await request(server.getApp())
+            .post('/imessage/validate-send/' + encodeURIComponent(to))
+            .set('Authorization', 'Bearer test-token')
+            .send({});
+          expect(res.status).toBe(200);
+          expect(res.body).toMatchObject({ allowed: true, senderLabel: '[Agent Maya]', ownerOnly });
+        }
+        await check([skipper, mate], false);
+        await check([skipper, guest], false);
+        await check([skipper, mate], true, skipper.id);
+        await check([skipper], false, 'absent');
+        await check([skipper], true);
+        await check([skipper], false, skipper.id, group);
+      } finally {
+        project.cleanup();
+      }
+    }, 30_000);
+
+    it('returns 200 for /imessage/status — not 503 (dead on arrival check)', async () => {
+      const project = createTempProject();
+      const mockSM = createMockSessionManager();
+      const adapter = createTestAdapter();
+
+      const config = statusConfig(project);
 
       const server = new AgentServer({
         config,
