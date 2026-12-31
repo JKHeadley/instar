@@ -1306,6 +1306,10 @@ export interface IntelligenceProvider {
   readonly singleSubscription?: boolean;
   /** Optional concrete implementation identity for callers that require an exact route. */
   frameworkId?: string;
+  /** Can this engine answer a single subscription call? For a provider that chooses between engines. */
+  subscriptionOn?(framework: IntelligenceFramework): boolean;
+  /** The engine the agent itself runs on, for a provider that chooses between engines. */
+  readonly defaultFramework?: IntelligenceFramework;
   /**
    * Ask the LLM to evaluate a judgment call.
    * Returns a structured response that the caller parses.
@@ -5329,6 +5333,8 @@ export interface InstarConfig {
     waitingAskLinks?: { enabled?: boolean };
     /** Try a subscription-only balanced review first. Unset follows development-agent status. */
     strongCheck?: { enabled?: boolean };
+    /** Before a reply goes out, one short question on the Claude or Codex subscription: does it only correct an earlier message? Unset = on for every agent; where strongCheck runs, only when its model gives no answer in time. `false` turns it off. */
+    correctionCheck?: { enabled?: boolean };
     /** sibling-machine-reach (CMT-2073): the outbound check sees what the agent's OTHER machines hold. Unset = live on development agents, dark on the fleet. */
     siblingReach?: { enabled?: boolean };
   };

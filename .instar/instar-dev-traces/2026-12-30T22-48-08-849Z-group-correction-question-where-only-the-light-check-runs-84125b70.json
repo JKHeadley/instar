@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-correction-question-where-only-the-light-check-runs",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-30T22:48:08.849Z",
+  "artifactPath": "upgrades/side-effects/group-correction-question-where-only-the-light-check-runs.md",
+  "artifactSha256": "50a1c424c475a04f0bd12f580575187a3d7da324d0e443fa78409fdad50f2a00",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/IntelligenceRouter.ts",
+    "src/core/MessagingToneGate.ts",
+    "src/core/types.ts",
+    "src/data/awareness/correction-question.md",
+    "src/data/feature-ladders.json",
+    "tests/integration/app-conversations-pool.test.ts",
+    "tests/unit/history-scope-advisory.test.ts",
+    "tests/unit/intelligence-router.test.ts",
+    "tests/unit/tone-gate-no-route-floor.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It can hand a reply to a person back to its writer once, on every agent with a Claude or Codex subscription; no fault can hold a message.",
+  "eli16Path": "upgrades/side-effects/correction-question-where-only-the-light-check-runs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-correction-question-where-only-the-light-check-runs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dfabd66e75c7ab7bd02b6313af13dfa30301551456aa6fe5f1dcdf761263d2e3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T22:48:09.706Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

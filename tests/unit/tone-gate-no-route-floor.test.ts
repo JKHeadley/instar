@@ -48,6 +48,8 @@ describe('D95: tone gate with no intelligence route', () => {
     expect(mod).toMatch(/feature: 'MessagingToneGate'/);
     expect(src).toContain('const toneGateProvider = sharedIntelligence ?? await agyWiring.toneGateStandInProvider(config);');
     expect(src).toContain('new MessagingToneGate(toneGateProvider,');
+    // Without this line the correction question would ignore the agent's quota, and nothing would show it.
+    expect(src).toContain("messagingToneGate.setCorrectionBrake(() => quotaTracker?.shouldSpawnSession('low').allowed !== false);");
     expect(src).not.toContain("Messaging tone gate: inactive (no IntelligenceProvider available)");
     expect(src).toContain('return sharedIntelligence ? resolved : { ...resolved, advisoryMigration: true, noProvider: true };');
   });

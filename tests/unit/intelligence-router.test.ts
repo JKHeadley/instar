@@ -87,6 +87,18 @@ describe('one subscription summary', () => {
     expect(defaultProvider.calls).toHaveLength(0);
   });
 
+  it('keeps a single subscription call on the named engine, also where the component normally uses another one', async () => {
+    const codex = Object.assign(fakeProvider('codex'), { singleSubscription: true, frameworkId: 'codex-cli' });
+    const { router, defaultProvider } = makeRouter({ config: { categories: { gate: 'codex-cli' } }, built: { 'codex-cli': codex } });
+    const call = () => router.evaluate('Trail map', { singleSubscription: true, pinnedFramework: 'claude-code', attribution: { component: 'MessagingToneGate' } });
+    await expect(call()).rejects.toThrow('No eligible subscription'); // never handed to the other engine
+    expect(router.subscriptionOn('claude-code')).toBe(false);
+    Object.assign(defaultProvider, { singleSubscription: true, frameworkId: 'claude-code' });
+    expect(router.subscriptionOn('claude-code')).toBe(true);
+    expect(await call()).toBe('claude');
+    expect(codex.calls).toHaveLength(0);
+  });
+
   it('does not retry a failed subscription summary on another account', async () => {
     const next = Object.assign(fakeProvider('other'), { singleSubscription: true });
     const { router, defaultProvider } = makeRouter({ config: { failureSwap: ['codex-cli'] }, built: { 'codex-cli': next } });
