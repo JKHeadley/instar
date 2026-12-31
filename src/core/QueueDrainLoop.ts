@@ -32,12 +32,25 @@ import type {
   SenderEnvelope,
   EnqueueOutcome,
 } from './PendingInboundStore.js';
-import { sanitizeError } from './PendingInboundStore.js';
+import { sanitizeError, waitStartMs } from './PendingInboundStore.js';
+import { CANCELLED, settledByTap, stillWaitingNotice, WAITED_LINE, withWaitedLine, type WaitingMessage } from './stillWaitingNotice.js';
+import { removeAuthorityTokensAndKeys } from './appConversationText.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { InboundQueueConfig, HoldForStabilityConfig } from './inboundQueueConfig.js';
 
 /** The enqueue reason the Telegram cold-spawn path records when work admission refuses a session start. */
 export const WORK_ADMISSION_REFUSAL_REASON = 'work-admission-refusal';
+
+export { WAITED_LINE };
+
+/** Is the machine that should answer this conversation away: its owner, or without one the machine it is tied to? */
+export function conversationMachineAway(where: { owner: string | null; tiedTo?: string | null; self: string; online: (machineId: string) => boolean }): boolean {
+  const machine = where.owner ?? where.tiedTo ?? null;
+  return machine !== null && machine !== where.self && !where.online(machine);
+}
+
+/** How long "this message arrived" is remembered (ids only): longer than a computer is plausibly away. */
+export const RECEIPT_KEEP_MS = 30 * 24 * 60 * 60_000;
 
 // ── Dispatch seam contract (§3.1/§3.4) ────────────────────────────────
 
@@ -121,6 +134,15 @@ export interface QueueDrainLoopDeps {
    *  nothing has delivered the message yet, so the drain runs ONE local
    *  dispatch under the held claim (a failure there is terminal). */
   forceReplace(msg: DrainMessage): Promise<boolean | 'rejected' | 'local'>;
+  /** The machine that owns the conversation is away. A message then waits for it, or for the
+   *  machine that takes the conversation over, at no cost to its time or tries. Absent: today's limits. */
+  ownerAway?(sessionKey: string): boolean;
+  /** Tells the person, in that chat, that their messages still wait. `messageId`: the first of them. */
+  tellStillWaiting?(sessionKey: string, messageId: string, text: string): void;
+  /** The person no longer needs these waiting messages: nobody owes them an answer. */
+  onNoLongerNeeded?(sessionKey: string, messageIds: string[]): void;
+  /** The owner's time zone, for the hours in which nobody is written to. */
+  timeZone?: string;
   /** §4 hold verdict — required; the server injects always-'failover' when the
    *  policy is off (§4.2). Pure in-memory (breaker + capacity registry). */
   holdVerdict(sessionKey: string): HoldVerdict;
@@ -511,6 +533,7 @@ export class QueueDrainLoop {
       const nowIso = new Date(nowMs).toISOString();
       // TTL expiry (frozen rows excluded by the store query).
       this.expireWithClamps(nowMs);
+      this.tellWhoStillWaits(nowMs);
       // Terminal-row + receipt pruning (report-then-prune for unflipped).
       const cutoff = new Date(nowMs - this.d.qcfg.deliveredRetentionMs).toISOString();
       this.d.store.pruneTerminal(cutoff);
@@ -521,7 +544,7 @@ export class QueueDrainLoop {
         );
         for (const r of prunable.needsReport) this.d.store.markReceiptReported(r.session_key, r.message_id, r.class);
       }
-      this.d.store.confirmPruneReceipts(cutoff);
+      this.d.store.confirmPruneReceipts(new Date(nowMs - Math.max(RECEIPT_KEEP_MS, this.d.qcfg.deliveredRetentionMs)).toISOString());
       // Mirror reconciliation every 4th tick (§2.3 pinned).
       if (this.tickCount % 4 === 0) this.reconcileMirror();
       // Hold recheck (its own cadence inside the tick).
@@ -572,8 +595,68 @@ export class QueueDrainLoop {
     }
   }
 
+  /**
+   * Notes which waiting messages have an absent machine, and which have theirs back. Runs before
+   * every limit is applied: a message that outlived an absence must not be dropped as the machine returns.
+   * App conversations keep their own rules: the phone holds those messages itself.
+   */
+  private noteAbsence(): void {
+    if (!this.d.ownerAway) return;
+    const nowIso = new Date(this.d.now()).toISOString();
+    for (const row of this.d.store.listNonTerminal()) {
+      if (row.state !== 'queued' || row.session_key.startsWith('app:')) continue;
+      if (this.ownerIsAway(row.session_key)) this.d.store.markAway(row.enqueue_seq, nowIso);
+      else if (row.away_since) this.d.store.markBack(row.enqueue_seq, nowIso);
+    }
+    this.noteNoLongerNeeded();
+  }
+
+  /** The waiting Telegram messages of each conversation, oldest first. */
+  private waitingByConversation(): Map<string, Array<{ row: PendingInboundRow; message: WaitingMessage }>> {
+    const bySession = new Map<string, Array<{ row: PendingInboundRow; message: WaitingMessage }>>();
+    for (const row of this.d.store.listNonTerminal()) {
+      if (row.state !== 'queued' || !/^tg-\d+$/.test(row.message_id)) continue;
+      const message = { writtenAt: Date.parse(row.enqueued_at), text: removeAuthorityTokensAndKeys(row.payload ?? '', true).text, told: row.away_told ?? 0, toldAt: row.away_told_at ? Date.parse(row.away_told_at) : null };
+      bySession.set(row.session_key, [...(bySession.get(row.session_key) ?? []), { row, message }]);
+    }
+    return bySession;
+  }
+
+  /** "No longer needed" waits here behind what it is about, so it is read before anything is given in. */
+  private noteNoLongerNeeded(): void {
+    for (const [sessionKey, waiting] of this.waitingByConversation()) {
+      const settled = settledByTap(waiting.map((w) => w.message), true);
+      const rows = waiting.filter((w, i) => settled[i] && w.message.told !== CANCELLED).map((w) => w.row);
+      if (rows.length === 0) continue;
+      this.d.store.markStillWaitingTold(rows.map((r) => r.enqueue_seq), CANCELLED, null);
+      this.d.onNoLongerNeeded?.(sessionKey, rows.map((r) => r.message_id));
+    }
+  }
+
+  /** One sentence per conversation when its messages wait very long (stillWaitingNotice). Telegram only. */
+  private tellWhoStillWaits(nowMs: number): void {
+    if (!this.d.tellStillWaiting || !this.d.holdsLease()) return;
+    for (const [sessionKey, all] of this.waitingByConversation()) {
+      const settled = settledByTap(all.map((w) => w.message));
+      const open = all.filter((w, i) => w.row.away_since && !settled[i]);
+      const rows = open.map((w) => w.row);
+      const waiting = open.map((w) => w.message);
+      const text = stillWaitingNotice(waiting, nowMs, this.d.timeZone);
+      if (!text) continue;
+      // Noted first: a send that fails is not repeated every few seconds.
+      this.d.store.markStillWaitingTold(rows.map((r) => r.enqueue_seq), Math.max(...waiting.map((m) => m.told)) + 1, new Date(nowMs).toISOString());
+      this.d.tellStillWaiting(sessionKey, rows[0].message_id, text);
+    }
+  }
+
+  private ownerIsAway(sessionKey: string): boolean {
+    try { return this.d.ownerAway?.(sessionKey) === true; }
+    catch { return false; } // @silent-fallback-ok — an unreadable owner keeps today's limits, which end in a loss report
+  }
+
   /** TTL + stale-custody/nap clamps (§3.5/§6). */
   private expireWithClamps(nowMs: number): void {
+    this.noteAbsence();
     const nowIso = new Date(nowMs).toISOString();
     const q = this.d.qcfg;
     const expired: LossItem[] = [];
@@ -581,7 +664,7 @@ export class QueueDrainLoop {
       if (this.d.store.transition(row.enqueue_seq, 'queued', 'expired', { nowIso, terminalReason: 'ttl-expired' })) {
         this.mirrorRemove(row.session_key);
         this.heldSeqs.delete(row.enqueue_seq);
-        expired.push(this.lossItem(row, 'ttl-expired'));
+        if (row.away_told !== CANCELLED) expired.push(this.lossItem(row, 'ttl-expired'));
       }
     }
     if (expired.length > 0) {
@@ -683,6 +766,7 @@ export class QueueDrainLoop {
       skippedHeld: 0, skippedStopped: 0, staleCustodyExpired: 0, deadlineHit: false,
     };
     try {
+      this.noteAbsence();
       const passStartMono = this.d.mono();
       // Batches until no eligible rows or the pass deadline.
       for (;;) {
@@ -788,7 +872,7 @@ export class QueueDrainLoop {
     // phone showed as saved and waiting after a 3-second holder restart.
     const appAcrossOwnReboot = crossBoot && !crossTenure && row.session_key.startsWith('app:');
     if ((crossTenure || crossBoot) && !appAcrossOwnReboot) {
-      const age = nowMs - Date.parse(row.enqueued_at) - row.total_frozen_ms - (row.fold_frozen_ms ?? 0); // fold-held time never ages a row (§9.3)
+      const age = nowMs - waitStartMs(row) - row.total_frozen_ms - (row.fold_frozen_ms ?? 0); // fold-held time never ages a row (§9.3)
       if (age > q.staleCustodyTtlMs) {
         if (this.d.store.transition(row.enqueue_seq, 'queued', 'expired', { nowIso, terminalReason: crossTenure ? 'stale-custody-tenure' : 'stale-custody-reboot' })) {
           this.mirrorRemove(row.session_key);
@@ -816,6 +900,12 @@ export class QueueDrainLoop {
       return;
     }
 
+    // A cancelled command is not given in: it can carry no line that says so.
+    if (row.away_told === CANCELLED && (row.payload as string).startsWith('/')) {
+      if (this.d.store.transition(row.enqueue_seq, 'queued', 'expired', { nowIso, terminalReason: 'no-longer-needed' })) this.mirrorRemove(row.session_key);
+      return;
+    }
+
     // maxAttempts → ONE final forced re-place (§3.3), bypassing verdicts.
     if (row.attempts >= q.maxAttempts) {
       const claimed = this.d.store.claim(row.enqueue_seq, nowIso);
@@ -829,7 +919,7 @@ export class QueueDrainLoop {
         // Counting this `delivered` would drop the message: the router's
         // local verdict is only a decision (2026-11-01 second-pass finding).
         summary.dispatched += 1;
-        await this.dispatchClaimed(row, claimed, senderEnvelope, topicMetadata, summary, true);
+        await this.dispatchClaimed(row, claimed, senderEnvelope, topicMetadata, summary, !row.away_since);
       } else if (res === true) {
         this.d.store.transition(row.enqueue_seq, 'claimed', 'delivered', { nowIso: new Date(this.d.now()).toISOString() });
         this.mirrorRemove(row.session_key);
@@ -842,7 +932,11 @@ export class QueueDrainLoop {
         this.mirrorRemove(row.session_key);
         this.d.reportLoss([this.lossItem(row, 'sender-deauthorized')], 'sender-deauthorized');
       } else {
-        this.expireAttemptsExhausted(row, new Date(this.d.now()).toISOString());
+        const settleIso = new Date(this.d.now()).toISOString();
+        // Nobody can take it while its machine is away: it goes on waiting, tried again at the slowest pace.
+        // Also when that machine came back during this try: the next pass notes it and gives new tries.
+        if (row.away_since) this.releaseWithBackoff(row, q.maxAttempts, 'waiting for the machine of this conversation', settleIso);
+        else this.expireAttemptsExhausted(row, settleIso);
       }
       return;
     }
@@ -980,7 +1074,7 @@ export class QueueDrainLoop {
     return {
       sessionKey: row.session_key,
       messageId: row.message_id,
-      payload: row.payload as string,
+      payload: row.away_until || row.away_told === CANCELLED ? withWaitedLine(row.payload as string, row.away_told === CANCELLED) : row.payload as string,
       senderEnvelope,
       topicMetadata,
       enqueueSeq: row.enqueue_seq,
@@ -1014,6 +1108,7 @@ export class QueueDrainLoop {
   private expireAttemptsExhausted(row: PendingInboundRow, nowIso: string): void {
     this.d.store.transition(row.enqueue_seq, 'claimed', 'expired', { nowIso, terminalReason: 'attempts-exhausted' });
     this.mirrorRemove(row.session_key);
+    if (row.away_told === CANCELLED) return; // nobody lost what they no longer needed
     this.d.reportLoss([this.lossItem(row, 'attempts-exhausted')], 'attempts-exhausted');
     featureEvidence.record('multiMachine.sessionPool.inboundQueue', { kind: 'error', reason: 'queued message dropped: attempts exhausted', context: { terminalReason: 'attempts-exhausted', seq: row.enqueue_seq, attempts: row.attempts } });
   }
@@ -1114,10 +1209,11 @@ export class QueueDrainLoop {
     const nowMs = this.d.now();
     const nowIso = new Date(nowMs).toISOString();
     const q = this.d.qcfg;
+    this.noteAbsence();
     const stale: LossItem[] = [];
     for (const row of this.d.store.listNonTerminal()) {
       if (row.frozen_since) continue; // pause governs frozen rows
-      const age = nowMs - Date.parse(row.enqueued_at) - row.total_frozen_ms - (row.fold_frozen_ms ?? 0); // fold-held time never ages a row (§9.3)
+      const age = nowMs - waitStartMs(row) - row.total_frozen_ms - (row.fold_frozen_ms ?? 0); // fold-held time never ages a row (§9.3)
       if (age > q.maxNapDeliveryAgeMs && row.state === 'queued') {
         if (this.d.store.transition(row.enqueue_seq, 'queued', 'expired', { nowIso, terminalReason: 'nap-stale' })) {
           this.mirrorRemove(row.session_key);

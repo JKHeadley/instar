@@ -91,6 +91,7 @@ import { composeInboundPayload, escapeTypedPathTags, historyTextFor, toWireMedia
 import { displayName as mediaDisplayName } from '../core/appMediaTypes.js';
 import { approveTapResult, declineTapResult } from './ownerChatTap.js';
 import { isOwnersOwnWords, learningOwnerId } from '../core/ownerWords.js';
+import { withoutWaitedLine } from '../core/stillWaitingNotice.js';
 import {
   attentionConditionKeyOf, classifyAttentionLifecycle, decideAttentionExpiry, isOpenAttentionStatus, mayReopenInPlace,
   planAttentionSupersessions, resolveAttentionLifecycleConfig,
@@ -4464,7 +4465,9 @@ export class TelegramAdapter implements MessagingAdapter {
    * Track that a message was injected into a session.
    * Used by stall detection to alert if no response comes back.
    */
-  trackMessageInjection(topicId: number, sessionName: string, messageText: string): void {
+  trackMessageInjection(topicId: number, sessionName: string, injected: string): void {
+    const messageText = withoutWaitedLine(injected); // the stall notice quotes the person's words
+    if (messageText === null) return;
     // Phase 1c: Delegate to shared StallDetector when flag is enabled
     if (this.sharedStallDetector) {
       this.sharedStallDetector.trackMessageInjection(topicId.toString(), sessionName, messageText);

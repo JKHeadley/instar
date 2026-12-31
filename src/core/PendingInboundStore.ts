@@ -83,6 +83,12 @@ export interface PendingInboundRow {
   attempts: number;
   next_attempt_at: string | null;
   last_error: string | null;
+  /** Set while the machine that owns the conversation is away. */
+  away_since?: string | null;
+  /** The last moment that machine was seen away; the time limits count from here. */
+  away_until?: string | null;
+  away_told?: number;
+  away_told_at?: string | null;
   delivered_unconfirmed: 0 | 1;
   status_history: string;
   /**
@@ -317,6 +323,12 @@ export class PendingInboundStore {
     // native-conversation-base §3c: a message's files by attachment id. Nullable: a row from before
     // this column (or written by older code after a downgrade) still has the sentence in `payload`.
     addColumn('media', 'TEXT');
+    // The machine that owns the conversation is away: since when, and the last moment it still was.
+    addColumn('away_since', 'TEXT');
+    addColumn('away_until', 'TEXT');
+    // How often the person was told that their message still waits, and when last.
+    addColumn('away_told', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('away_told_at', 'TEXT');
     // The session-level hold (a fold usually begins with nothing queued, so a
     // row-level mark alone would miss the next arrival).
     db.exec(`CREATE TABLE IF NOT EXISTS fold_holds (session_key TEXT PRIMARY KEY, fold_id TEXT NOT NULL, since TEXT NOT NULL)`);
@@ -676,6 +688,26 @@ export class PendingInboundStore {
     return tx() as boolean;
   }
 
+  /** The conversation's machine is away: the wait costs the message none of its time. */
+  markAway(seq: number, nowIso: string): void {
+    this.#db
+      .prepare(`UPDATE entries SET away_since = COALESCE(away_since, ?), away_until = ? WHERE enqueue_seq = ? AND state = 'queued'`)
+      .run(nowIso, nowIso, seq);
+  }
+
+  /** The person was told once more that these messages still wait, or (CANCELLED, no time) no longer needs them. */
+  markStillWaitingTold(seqs: readonly number[], times: number, nowIso: string | null): void {
+    const set = this.#db.prepare(`UPDATE entries SET away_told = ?, away_told_at = COALESCE(?, away_told_at) WHERE enqueue_seq = ?`);
+    this.#db.transaction(() => { for (const seq of seqs) set.run(times, nowIso, seq); })();
+  }
+
+  /** That machine is back: every try is available again, the first one now. */
+  markBack(seq: number, nowIso: string): void {
+    this.#db
+      .prepare(`UPDATE entries SET away_since = NULL, away_until = ?, attempts = 0, next_attempt_at = NULL WHERE enqueue_seq = ? AND state = 'queued'`)
+      .run(nowIso, seq);
+  }
+
   /** Mark a queued head held (first_held_at set once; §4.3 cumulative clock). */
   markHeld(seq: number, nowIso: string): void {
     this.#db
@@ -978,7 +1010,7 @@ export class PendingInboundStore {
       .all({ cutoff }) as PendingInboundRow[];
     // Time a fold held the row is credited back to its TTL (§9.3: the clock is
     // frozen while the fold record is non-terminal).
-    return rows.filter((r) => Date.parse(r.enqueued_at) + (r.fold_frozen_ms ?? 0) < nowMs - entryTtlMs);
+    return rows.filter((r) => waitStartMs(r) + (r.fold_frozen_ms ?? 0) < nowMs - entryTtlMs);
   }
 
   // ── Fold hold (context-budget-layered-summaries §9.3 "Held inbound") ──
@@ -1135,6 +1167,11 @@ export class PendingInboundStore {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────
+
+/** From when a row's time limits count: its arrival, or the end of its wait for an absent machine. */
+export function waitStartMs(row: Pick<PendingInboundRow, 'enqueued_at' | 'away_until'>): number {
+  return Math.max(Date.parse(row.enqueued_at), row.away_until ? Date.parse(row.away_until) : 0);
+}
 
 /** Sanitized last_error (spec §1): error class + length-capped message; the
  *  caller must never pass payload-bearing text — this cap is the backstop. */
