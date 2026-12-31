@@ -84,6 +84,8 @@ export interface CaptureDeps {
    * end recorded, so any machine can assess any turn from the replicated freshness records.
    */
   readFingerprints: (sourceIds: string[]) => Promise<Map<string, string | null>>;
+  /** The project's own numbers that count for one of its steps. Absent or unreadable: none, the other sources decide alone. */
+  stepMarks?: (conversationKey: string) => StepMark[];
   /**
    * The GitHub logins that are this agent's own (§6: progress is output the project's session authored or pushed).
    * A push to a PR opened by anyone else is churn, not progress; a PR's state change (merged, closed) still counts.
@@ -184,12 +186,16 @@ export function openEpisode(entries: ReadonlyArray<MomentumUnionEntry>, key: str
   return best ? (best.value as unknown as StopEpisode) : null;
 }
 
-/** The linked source ids for a node: its own named check target, and the evidence of waits holding it. */
-export function linkedSources(node: { nodeId: string; check: { type: string; spec: string } }, waits: ReadonlyArray<{ holds: string[]; evidence: Array<{ type: string; ref: string }> }>): string[] {
+/** One of the project's own numbers, linked to the step it counts for (ProjectMetricsService.stepMarks). */
+export interface StepMark { nodeId: string; sourceId: string }
+
+/** The linked source ids for a node: its own named check target, its measured numbers, and the evidence of waits holding it. */
+export function linkedSources(node: { nodeId: string; check: { type: string; spec: string } }, waits: ReadonlyArray<{ holds: string[]; evidence: Array<{ type: string; ref: string }> }>, marks: ReadonlyArray<StepMark> = []): string[] {
   const ids: string[] = [];
   if (node.check.type === 'pr-merged' && /^\d{1,7}$/.test(node.check.spec)) ids.push(`pr:${node.check.spec}`);
   if (node.check.type === 'ci-green' && /^\d{1,20}$/.test(node.check.spec)) ids.push(`ci-run:${node.check.spec}`);
   for (const w of waits) if (w.holds.includes(node.nodeId)) for (const ev of w.evidence) if (ev.type !== 'message-ref') ids.push(`${ev.type}:${ev.ref}`);
+  for (const m of marks) if (m.nodeId === node.nodeId) ids.push(m.sourceId);
   return [...new Set(ids)];
 }
 
@@ -400,7 +406,9 @@ export class MomentumCaptureService {
     // Each snapshot belongs to one binding and restart attempt. A retry starts a fresh observation.
     const fpOf = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, string>;
     const retryingTurn = !!turn && (latest?.eventId === turn.eventId || this.failures.has(turn.eventId));
-    const rawLinked = new Map(view.nodes.map((n) => [n.nodeId, linkedSources(n, view.waits)]));
+    let marks: StepMark[] = [];
+    try { marks = this.d.stepMarks?.(key) ?? []; } catch { marks = []; } // @silent-fallback-ok: without the numbers a step is judged by its other sources, as before
+    const rawLinked = new Map(view.nodes.map((n) => [n.nodeId, linkedSources(n, view.waits, marks)]));
     const rawIds = [...new Set([...rawLinked.values()].flat())];
     const readAttempt = () => {
       if (!this.d.linkedProgressAttempt) return { key: 'unbound', attemptKey: null };
@@ -447,8 +455,10 @@ export class MomentumCaptureService {
         return { nodeId: n.nodeId, runnable: (n.status === 'planned' || n.status === 'active') && !n.inCycle, coveredByWait: false, linkedOutputsAt: [], progressed: moved, unknown: !moved };
       }
       if (nids.length === 0) return { nodeId: n.nodeId, runnable: n.runnable, coveredByWait: n.heldByWait, linkedOutputsAt: [] };
-      const failed = nids.some((id) => !cur.get(id));
-      const noBaseline = nids.some((id) => prevFp[id] === undefined);
+      // A number only ever adds progress: without a reading or a start value yet, the step reads as it did before.
+      const others = nids.filter((id) => !id.startsWith('metric:'));
+      const failed = others.some((id) => !cur.get(id));
+      const noBaseline = others.some((id) => prevFp[id] === undefined);
       const changedIds = nids.filter((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]);
       const changes = changedIds.map((id) => sourceProgressed(id, prevFp[id], cur.get(id)!, own));
       const moved = changes.includes(true);
@@ -673,7 +683,8 @@ export class MomentumCaptureService {
 /**
  * Does a changed fingerprint count as the project's progress? For a PR (`STATE:HEAD:AUTHOR`, the author being the
  * head commit's): a state change always does; a new head when its commit is by one of the agent's own logins, and
- * `unknown` while that can't be told (login not known yet, or no author on the commit). Every other source: any change.
+ * `unknown` while that can't be told (login not known yet, or no author on the commit). A measured number (`up:VALUE` or
+ * `down:VALUE`, its best so far): only a better value. Every other source: any change.
  * Known limit: every session of one agent shares its GitHub login, so another session of the same agent pushing to
  * a PR this node names counts too; per-session push attribution is not recorded by any source today.
  */
@@ -683,6 +694,10 @@ export function authorToken(author: string): string {
 }
 
 export function sourceProgressed(id: string, before: string, after: string, ownLogins: ReadonlySet<string> | null): boolean | 'unknown' {
+  if (id.startsWith('metric:')) {
+    const [way, was] = before.split(':'), [now, is] = after.split(':');
+    return way === now && (way === 'up' ? Number(is) > Number(was) : way === 'down' && Number(is) < Number(was));
+  }
   if (!id.startsWith('pr:')) return true;
   const [s0, h0 = ''] = before.split(':');
   const [s1, h1 = '', author = ''] = after.split(':');
