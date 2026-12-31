@@ -130,6 +130,8 @@ export interface MobileOwnNamesDeps {
   pingPath: string;
   /** Whether phone pairing is on right now (read live); probing pauses while it is off. */
   active?: () => boolean;
+  /** A trial may inspect the machine's Serve configuration but must leave it unchanged. */
+  throwaway?: boolean;
   exec?: TailscaleExec | null;
   isWsl?: boolean;
   fetchFn?: typeof fetch;
@@ -229,8 +231,7 @@ export class MobileOwnNames {
       problems.push({ kind: 'tailscale', reason: 'tailscale-serve-status-failed' });
       return { candidates, problems };
     }
-    const st = serveStateFor(serveJson, self.host, this.deps.port, !!this.deps.isWsl);
-    this.serve = { state: st, detail: st === 'other' ? `HTTPS 443 on ${self.host} serves something other than this agent's port ${this.deps.port}; left unchanged.` : null };
+    const st = this.recordServeState(serveJson, self.host);
     if (st !== 'ours') { problems.push({ kind: 'tailscale', reason: st === 'none' ? 'tailscale-serve-not-configured' : st === 'other' ? 'tailscale-serve-other-target' : 'tailscale-serve-status-unparseable' }); return { candidates, problems }; }
     candidates.push({ kind: 'tailscale', host: self.host, source: `tailscale:${self.host}:${this.deps.port}` });
     return { candidates, problems };
@@ -369,6 +370,15 @@ export class MobileOwnNames {
     if (c) await this.probe(c.kind, c.host);
   }
 
+  private recordServeState(serveJson: string, host: string): ServeState {
+    const state = serveStateFor(serveJson, host, this.deps.port, !!this.deps.isWsl);
+    let detail: string | null = null;
+    if (state === 'other') detail = `HTTPS 443 on ${host} serves something other than this agent's port ${this.deps.port}; left unchanged.`;
+    if (state === 'none' && this.deps.throwaway) detail = 'This throwaway agent leaves HTTPS port 443 free for the regular server.';
+    this.serve = { state, detail };
+    return state;
+  }
+
   /**
    * Boot step (spec 4.1): configure HTTPS 443 → this agent's port only when 443 has no serve
    * config; a different existing config is reported, never overwritten. Idempotent.
@@ -382,11 +392,8 @@ export class MobileOwnNames {
     if ('reason' in self) return 'unknown';
     let serveJson: string;
     try { serveJson = await exec(['serve', 'status', '--json']); } catch { return 'unknown'; } // @silent-fallback-ok — reported by the candidate read in /health
-    const st = serveStateFor(serveJson, self.host, this.deps.port, !!this.deps.isWsl);
-    if (st !== 'none') {
-      this.serve = { state: st, detail: st === 'other' ? `HTTPS 443 on ${self.host} serves something other than this agent's port ${this.deps.port}; left unchanged.` : null };
-      return st;
-    }
+    const st = this.recordServeState(serveJson, self.host);
+    if (st !== 'none' || this.deps.throwaway) return st;
     try {
       await exec(['serve', '--bg', '--https=443', `http://${this.deps.isWsl ? 'localhost' : '127.0.0.1'}:${this.deps.port}`]);
     } catch (err) {
