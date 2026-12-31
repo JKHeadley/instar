@@ -38,6 +38,8 @@ export interface SingleMachineFailoverGapDetectorDeps {
   /** Only the leading machine asks; the others are what it asks about. */
   leads: () => boolean;
   selfName: () => string;
+  /** False: this machine itself is known to have no AI account it can use. */
+  selfAnswers: () => boolean;
   /** Every OTHER machine of this agent. */
   readOthers: () => TakeoverReading[];
   itemState: (id: string) => FailoverGapItemState;
@@ -201,7 +203,7 @@ export class SingleMachineFailoverGapDetector {
   }
 
   private say(gap: FailoverGapMode): boolean {
-    const item = buildAttention(gap, this.deps.selfName(), this.machines);
+    const item = buildAttention(gap, this.deps.selfName(), this.machines, this.deps.selfAnswers());
     if (this.deps.dryRun()) {
       if (!this.wouldHaveRaised) { this.counters.wouldRaise += 1; this.audit('would-raise', { mode: gap }); }
       this.wouldHaveRaised = true;
@@ -260,7 +262,7 @@ const REASON_WORDS: Record<TakeoverReason, string> = {
 const UNSURE_WORDS = 'could not check everything it needs to take over.';
 
 /** The line to the owner: which machine, why, and what they have to do, which is mostly nothing. */
-export function buildAttention(gap: FailoverGapMode, selfName: string, others: readonly TakeoverReading[]): FailoverGapAttention {
+export function buildAttention(gap: FailoverGapMode, selfName: string, others: readonly TakeoverReading[], selfAnswers: boolean): FailoverGapAttention {
   const base = { priority: 'high' as const, source: 'single-machine-failover-gap' as const };
   if (gap === 'one-machine') {
     return {
@@ -270,6 +272,9 @@ export function buildAttention(gap: FailoverGapMode, selfName: string, others: r
       body: `If ${selfName} stops, I cannot answer you until it is back. If you want a second computer to take over, tell me in our chat and I set it up with you. If one is enough, there is nothing to do. I say this only once.`,
     };
   }
+  const now = selfAnswers
+    ? `${selfName} answers you as usual. If it stops, ${gap === 'nobody' ? 'no other computer could answer you' : 'I am not sure that another computer could answer you'}.`
+    : `${selfName} cannot use an AI account right now, and ${gap === 'nobody' ? 'no other computer can answer you' : 'I am not sure that another computer can answer you'}.`;
   const lines = others.map((o) => {
     const words = o.ready === 'unknown' && !o.reasons.some((r) => r === 'no-report' || r === 'old-report')
       ? UNSURE_WORDS : o.reasons.map((r) => REASON_WORDS[r]).join(' It ');
@@ -279,6 +284,6 @@ export function buildAttention(gap: FailoverGapMode, selfName: string, others: r
     ...base,
     dedupKey: NO_SECOND_MACHINE_ID,
     title: gap === 'nobody' ? 'No other computer could take over right now' : 'I cannot tell whether another computer could take over',
-    body: `${selfName} answers you as usual. If it stops, ${gap === 'nobody' ? 'no other computer could answer you' : 'I am not sure that another computer could answer you'}.\n${lines.join('\n')}\nThis note closes by itself as soon as one is ready.`,
+    body: `${now}\n${lines.join('\n')}\nThis note closes by itself as soon as one is ready.`,
   };
 }

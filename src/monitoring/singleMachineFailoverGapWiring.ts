@@ -62,6 +62,7 @@ export function makeSingleMachineFailoverGapDetector(
     dryRun: deps.dryRun,
     leads: deps.leads,
     selfName: () => deps.getCapacities().find((c) => c.machineId === deps.selfMachineId())?.nickname?.trim() || 'this computer',
+    selfAnswers: () => !deps.ownReadiness().lacks.includes('model'),
     readOthers: () => {
       const self = deps.selfMachineId();
       const { lacks } = deps.ownReadiness();

@@ -72,6 +72,7 @@ const NEEDS_USER_SOURCES: ReadonlyArray<{ source: string; idPrefix?: string; min
 const OUTAGE_LINES: readonly RegExp[] = [
   /^takeover:(no-second-machine|one-machine-only)$/,
   /^telegram-origin-held-elsewhere:[\w-]{1,128}$/, // answers wait on a machine that does not respond: one line per machine
+  /^claude-logins-unreadable$/, // the saved sign-ins of the only computer that could answer are locked
   /^messages-wait:old-reader$/, // the owner's messages lie on disk and their reader does not come back on the right version
 ];
 
