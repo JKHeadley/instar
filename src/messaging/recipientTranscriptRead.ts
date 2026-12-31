@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveFrameworkTranscriptPath } from '../core/FrameworkSessionStore.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { rolloutPartitionHint } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 
 const CHUNK_BYTES = 1024 * 1024;
 /** Past this much tail without reaching the delivery time, the answer is unknown. */
@@ -125,8 +126,9 @@ function namesInDayFolder(dir: string): string[] {
 /**
  * The live copy of a Codex session's rollout. Instar runs Codex under per-account
  * homes (`~/.codex-<name>`) as well as `~/.codex`, and files them under the LOCAL
- * start day, so only the start day and the days either side are listed in each
- * home (a sessions tree holds thousands of files; it is never walked). A session
+ * day the CONVERSATION began, so only the days around the session's start and around
+ * the date in the thread id are listed in each home (a sessions tree holds thousands
+ * of files; it is never walked). A resumed session starts days after its conversation. A session
  * moved between accounts can leave a stale copy behind, so the most recently
  * written match wins. null when the id is malformed, the start time is unknown,
  * or no copy is found.
@@ -141,10 +143,11 @@ export function findLiveCodexRollout(threadId: string, startedAt: string | undef
       if (ent.isDirectory() && /^\.codex-[A-Za-z0-9._-]+$/.test(ent.name)) homes.push(path.join(homeDir, ent.name));
     }
   } catch { /* @silent-fallback-ok: an unreadable home leaves the default candidate */ }
-  const days = [-1, 0, 1].map((k) => {
+  const startDays = [-1, 0, 1].map((k) => {
     const d = new Date(startMs + k * 86_400_000);
     return path.join(String(d.getFullYear()), pad2(d.getMonth() + 1), pad2(d.getDate()));
   });
+  const days = new Set([...startDays, ...(rolloutPartitionHint(threadId) ?? []).map((day) => path.normalize(day))]);
   const suffix = `-${threadId}.jsonl`;
   let best: string | null = null;
   let bestMs = -Infinity;
