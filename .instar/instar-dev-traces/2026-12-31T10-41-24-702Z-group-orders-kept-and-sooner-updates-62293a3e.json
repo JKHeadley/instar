@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-orders-kept-and-sooner-updates",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T10:41:24.702Z",
+  "artifactPath": "upgrades/side-effects/group-orders-kept-and-sooner-updates.md",
+  "artifactSha256": "810162e8ab37a8869811559ee8905cad821c66c5080f262ce364b5209a9c2d20",
+  "coveredFiles": [
+    "src/core/verifierAdvertShape.ts",
+    "src/localVerify/lineSteward/PeerSteward.ts",
+    "src/localVerify/lineSteward/verifierAdvert.ts",
+    "src/localVerify/lineSteward/wiring.ts",
+    "src/monitoring/FeatureMetricsLedger.ts",
+    "src/monitoring/contextLayers/codexSeed.ts",
+    "src/orders/orderWiring.ts",
+    "src/server/routes.ts",
+    "tests/e2e/context-budget-codex-seed-alive.test.ts",
+    "tests/unit/codex-seed.test.ts",
+    "tests/unit/feature-metrics-spend-rollup.test.ts",
+    "tests/unit/line-steward-peer.test.ts",
+    "tests/unit/line-steward-verifier-advert.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One small addition and two small corrections. The text a Codex session gets after a shortening ends with the open orders of its conversation, read from orders that exist; nothing is stored, and two existing switches turn it off. The daily totals are checked day by day after a start instead of in one piece. A computer that follows is told the commit of the new version, only as a hint where to find the signed package, and the package is checked as before. No new route, no new setting and no new authority.",
+  "eli16Path": "upgrades/side-effects/orders-kept-and-sooner-updates.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-orders-kept-and-sooner-updates.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e6d2e3ac748c755ffc35acf22f2b520829aabf759341834f0fcdce0f2d50caa9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T10:41:25.317Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The timer gives requests a turn between two days. It belongs to one open database, ends after the last day, and closing the database ends it."
+  }
+}

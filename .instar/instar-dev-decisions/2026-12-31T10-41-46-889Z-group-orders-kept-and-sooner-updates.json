@@ -1,0 +1,143 @@
+{
+  "ts": "2026-12-31T10:41:46.889Z",
+  "slug": "group-orders-kept-and-sooner-updates",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 353,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/verifierAdvertShape.ts",
+      "src/localVerify/lineSteward/PeerSteward.ts",
+      "src/localVerify/lineSteward/verifierAdvert.ts",
+      "src/localVerify/lineSteward/wiring.ts",
+      "src/monitoring/FeatureMetricsLedger.ts",
+      "src/monitoring/contextLayers/codexSeed.ts",
+      "src/orders/orderWiring.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 268,
+    "deletedLines": 85
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e6d2e3ac748c755ffc35acf22f2b520829aabf759341834f0fcdce0f2d50caa9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The timer gives requests a turn between two days. It belongs to one open database, ends after the last day, and closing the database ends it."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One small addition and two small corrections. The text a Codex session gets after a shortening ends with the open orders of its conversation, read from orders that exist; nothing is stored, and two existing switches turn it off. The daily totals are checked day by day after a start instead of in one piece. A computer that follows is told the commit of the new version, only as a hint where to find the signed package, and the package is checked as before. No new route, no new setting and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T10-41-24-702Z-group-orders-kept-and-sooner-updates-62293a3e.json",
+      "hash": "d536838fc9c131b2f725d11bdab4ed0fdd05ce50",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-orders-kept-and-sooner-updates.md",
+      "hash": "e3ef191d93a2336f08520c36a289a90104cff202",
+      "stagedHash": "e3ef191d93a2336f08520c36a289a90104cff202"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 117
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/verifierAdvertShape.ts",
+        "added": 14,
+        "deleted": 3,
+        "baseBlob": "2d4602fb61890560f19dd65fdb505c46bd5c5703",
+        "stagedBlob": "f223fc34970dbd1ed98ae038f48b7576bdabe7c3"
+      },
+      {
+        "path": "src/localVerify/lineSteward/PeerSteward.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "50501c7e1c3a0ad4f07c926f5ad125693d398299",
+        "stagedBlob": "6fb39e66d4ba80ca3288b951a1ad587270ac4f4a"
+      },
+      {
+        "path": "src/localVerify/lineSteward/verifierAdvert.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "701ebc8cf3528822ba7ef06c980bf61afe9414e6",
+        "stagedBlob": "db253440757d2f36ddf91c9eb6f8b258d5fbd720"
+      },
+      {
+        "path": "src/localVerify/lineSteward/wiring.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "3261b85b33f6b27c18177f41b2841fb5f4d23e75",
+        "stagedBlob": "80de4e81bc8a9532da9196675678fda5ae917353"
+      },
+      {
+        "path": "src/monitoring/FeatureMetricsLedger.ts",
+        "added": 157,
+        "deleted": 71,
+        "baseBlob": "0cfcf883e30a887204543ba00e114228a9dc10c5",
+        "stagedBlob": "89626c36a00199ac7a34079a7275b87c83765b3a"
+      },
+      {
+        "path": "src/monitoring/contextLayers/codexSeed.ts",
+        "added": 47,
+        "deleted": 0,
+        "baseBlob": "c1387624fb33cad1fcf9d227a5e0d66fbbb64226",
+        "stagedBlob": "a60c831501591d68736d872629307267f9a71d73"
+      },
+      {
+        "path": "src/orders/orderWiring.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "b24977640d78656362a6708f2d813a247f003ca4",
+        "stagedBlob": "e8ac89bb791bc349d788420065680ebeaef5b680"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 26,
+        "deleted": 3,
+        "baseBlob": "a23178744eb914174ddaa0a934d2228e98daf23d",
+        "stagedBlob": "546e65825d4c600f6fb21a2a3bc2fa8e2df4dd33"
+      }
+    ]
+  }
+}

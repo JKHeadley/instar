@@ -13,10 +13,11 @@
  * agreement) live with the peer half (PR 2) and read the fields exposed here.
  */
 
+import fs from 'node:fs';
 import type { MachineKeyLookup, MachineSigner } from '../../core/AppRecordSignatures.js';
 import { verifyMachineSignature } from '../../core/AppRecordSignatures.js';
 import {
-  COMPONENT_VALUE_RE, VERIFIER_ADVERT_SIGNED_FIELDS, VERIFIER_COMPONENT_KEYS, VERIFIER_KEY_HASH_RE, VERIFIER_SIG_HEX_RE,
+  COMPONENT_VALUE_RE, SOURCE_SHA_RE, VERIFIER_ADVERT_SIGNED_FIELDS, VERIFIER_COMPONENT_KEYS, VERIFIER_KEY_HASH_RE, VERIFIER_SIG_HEX_RE,
   verifierAdvertPayload, type VerifierAdvertBlock, type VerifierComponents,
 } from '../../core/verifierAdvertShape.js';
 
@@ -24,6 +25,15 @@ export {
   VERIFIER_ADVERT_SIG_DOMAIN, VERIFIER_ADVERT_SIGNED_FIELDS, VERIFIER_ADVERT_BYTES_MAX, clampVerifierAdvert, verifierAdvertPayload,
   type ClampVerifierAdvertResult, type VerifierAdvertBlock,
 } from '../../core/verifierAdvertShape.js';
+
+/** This install's package.json, read at every beat: an update replaces the file before the server restarts. */
+export function readOwnPackage(): { version?: unknown; gitHead?: unknown } | null {
+  try {
+    return JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { version?: unknown; gitHead?: unknown };
+  } catch {
+    return null; // @silent-fallback-ok — without the commit the peer installs from the registry
+  }
+}
 
 export interface BuildVerifierAdvertInput {
   components: VerifierComponents;
@@ -33,6 +43,8 @@ export interface BuildVerifierAdvertInput {
   beatSeq: number;
   issuedAt: string;
   signer: MachineSigner;
+  /** This install's own package.json: its commit is sent only while it still describes the RUNNING version. */
+  ownPackage?: { version?: unknown; gitHead?: unknown } | null;
 }
 
 /**
@@ -58,7 +70,9 @@ export function buildVerifierAdvert(input: BuildVerifierAdvertInput): VerifierAd
   const signed = input.signer.sign(verifierAdvertPayload(unsigned));
   const sigHex = Buffer.from(signed.sig, 'base64').toString('hex');
   if (!VERIFIER_SIG_HEX_RE.test(sigHex)) return null;
-  return { ...unsigned, sig: sigHex };
+  const own = input.ownPackage;
+  const sourceSha = own?.version === input.components.instarVersion && typeof own.gitHead === 'string' && SOURCE_SHA_RE.test(own.gitHead) ? own.gitHead : null;
+  return { ...unsigned, sig: sigHex, ...(sourceSha ? { sourceSha } : {}) };
 }
 
 /**
