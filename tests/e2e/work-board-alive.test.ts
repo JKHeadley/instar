@@ -349,6 +349,11 @@ describe('Work Board E2E (feature is alive)', () => {
       const otherSource = await request(app).get('/work-board?sourceConversationKey=telegram%3A4').set(auth());
       expect(otherSource.status).toBe(200); expect(otherSource.body.cards).toEqual([]);
 
+      const assigned = await request(app).post(`/work-board/cards/${id}/records`).set(auth()).send({ kind: 'owner', previous: null, to: 'owner', pin: PIN });
+      expect(assigned.status).toBe(200);
+      const owned = await request(app).get(`/work-board/cards/${id}`).set(auth());
+      expect(owned.body.card).toMatchObject({ ownerRevision: assigned.body.recordId, cardOwner: { personKey: expect.any(String) }, approved: false });
+
       // It is in the owner's first lane, and nothing was handed over.
       const board = await request(app).get('/work-board').set(auth());
       expect(board.status).toBe(200);

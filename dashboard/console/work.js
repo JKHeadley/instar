@@ -602,6 +602,7 @@ function openCard(card, refresh) {
       chiefOfStaffCard(card) ? el('span', { class: 'wc-chip wc-chip-source', text: CHIEF_OF_STAFF_WORDS }) : null,
       el('span', { class: `wc-chip wc-chip-${chip.kind}`, text: (!card.done && card.status !== 'done' && since) || chip.words })),
     el('h2', { class: 'wc-title', text: outcome || String(card.title || 'Card') }),
+    card.cardOwner && card.cardOwner !== 'none' ? el('p', { class: 'need-sub', text: `Card owner · ${principalWords(card.cardOwner)}` }) : null,
     !outcome && brief.ask && brief.ask !== card.title ? el('p', { class: 'wc-ask' }, askNode(card, brief.ask)) : null,
     card.whyYou && !outcome ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Why you · ' }), document.createTextNode(String(card.whyYou))) : null);
 
