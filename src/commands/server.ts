@@ -163,7 +163,6 @@ import { resolveWriteAdmissionGate } from '../core/writeAdmissionGate.js';
 import { chiefOfStaffInboundVerdict, chiefOfStaffRefusalLine, chiefOfStaffRefusesInbound, makeChiefOfStaffGate, chiefOfStaffRestartList, CHIEF_OF_STAFF_NO_OWNER_NOTICE } from '../core/chiefOfStaffOwner.js';
 import { chiefOfStaffStoreEnabled } from '../core/ChiefOfStaffStore.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
-import { JOB_LEASE_POOL_AUTHORITY_READY } from '../scheduler/JobLeaseClaimStore.js';
 import { resolveRelayUnknownSenderTrustMode } from '../threadline/relayUnknownSenderTrust.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { OwnershipNudgeReceiver, parseOwnershipNudge, sendOwnershipNudges } from '../core/OwnershipNudge.js';
@@ -416,9 +415,8 @@ import { classifyLoginExpired } from '../core/LoginExpiredSignature.js';
 import * as ownerRecordWiring from '../core/ownerRecordWiring.js';
 import { unreportedRegistryDegradations } from '../awareness/registry.js';
 import { gitLeaseHasNoRemote, reportLeaseMediumSelection, selectLeaseMedium } from '../core/leaseMediumSelection.js';
-import { clampDeferredGraceMs, decideRoleRestart, ownRoleRestartPending, readLastRoleRestart, requestRoleRestart, RoleRestartDeferral, withdrawRoleRestart } from '../core/roleFollowRestart.js';
+import { decideRoleRestart, readLastRoleRestart, requestRoleRestart, withdrawRoleRestart } from '../core/roleFollowRestart.js';
 import { LeaseLapseRecorder } from '../core/LeaseLapseRecorder.js';
-import { evaluateAwakeBootIngress } from '../core/awakeBootIngress.js';
 import { resolvePollFollowsLeaseLive } from '../core/pollFollowsLeaseLive.js';
 import { HumanAsDetectorLog, observeInboundMessage } from '../monitoring/HumanAsDetectorLog.js';
 import { skillLearningSlackLink, skillLearningTelegramLink } from '../monitoring/skillLearning/SeamFilter.js';
@@ -576,7 +574,7 @@ function ownIpv4Cidrs(): string[] {
 async function advertiseSelfMeshEndpointsNow(
   identityManager: MachineIdentityManager,
   machineId: string,
-  cfg: { multiMachine?: { enabled?: boolean; meshTransport?: { enabled?: boolean; tailscaleEnabled?: boolean }; observedEndpoints?: { advertisedAddress?: string } }; tunnel?: unknown; port?: number },
+  cfg: { multiMachine?: { enabled?: boolean; meshTransport?: { enabled?: boolean; tailscaleEnabled?: boolean; advertisedAddress?: string }; observedEndpoints?: { advertisedAddress?: string } }; tunnel?: unknown; port?: number },
   cloudflareUrl: string | null,
 ): Promise<void> {
   try {
@@ -592,7 +590,7 @@ async function advertiseSelfMeshEndpointsNow(
       cloudflareUrl,
       lanIp,
       tailscaleIp,
-      advertisedAddress: cfg.multiMachine?.observedEndpoints?.advertisedAddress,
+      advertisedAddress: cfg.multiMachine?.meshTransport?.advertisedAddress ?? cfg.multiMachine?.observedEndpoints?.advertisedAddress,
       port: cfg.port ?? 4042,
       tailscaleEnabled,
     });
@@ -10105,19 +10103,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Losing authority stops jobs NOW, whatever a restart is waiting on: a throttled restart
     // must never mean jobs running in two places.
     const bootAwake = coordinator.isAwake; // awake-boot-ingress: deferral-wiring
-    // lease-lapse-deferred-role-restart: after a pure self-lapse with no other holder, the demote keeps
-    // its safety effects (standby, read-only, scheduler paused) but the role restart is deferred within
-    // a bounded paused-time budget. Late-bound facts (Telegram topology, event-loop reader) are set
-    // further down in boot; until set, the ingress gate fails toward today's restart.
     let deferralTelegramTopology: { resolved: boolean; configured: boolean; mode: 'server-polling' | 'send-only' | null; lifelineOwnsPolling: boolean } = { resolved: false, configured: false, mode: null, lifelineOwnsPolling: false };
     let deferralEventLoopReader: ((sinceMs: number) => import('../core/LeaseLapseRecorder.js').EventLoopWindow) | null = null;
-    const deferralIngressGate = () => evaluateAwakeBootIngress({
-      topologyResolved: deferralTelegramTopology.resolved,
-      telegramConfigured: deferralTelegramTopology.configured,
-      telegramMode: deferralTelegramTopology.mode,
-      lifelineOwnsPolling: deferralTelegramTopology.lifelineOwnsPolling,
-      pollFollowsLeaseLive: resolvePollFollowsLeaseLive(config),
-    });
     const leaseLapseRecorder = coordinator.enabled ? new LeaseLapseRecorder({
       filePath: path.join(config.stateDir, 'logs', 'lease-lapse.jsonl'),
       machineId: () => coordinator.identity?.machineId,
@@ -10133,29 +10120,11 @@ export async function startServer(options: StartOptions): Promise<void> {
       coordinator.attachHoldingEdgeObserver((holds) => leaseLapseRecorder.onHoldingEdge(holds));
       coordinator.attachAcquireAttemptObserver((acquired) => leaseLapseRecorder.onAcquireAttempt(acquired));
     }
-    const roleRestartDeferral = new RoleRestartDeferral({
-      bootAwake, // awake-boot-ingress: deferral-wiring
-      isAwake: () => coordinator.isAwake, // awake-boot-ingress: deferral-wiring
-      // Read at every decision and re-check, so turning the switch off ends a running deferral.
-      enabled: () => config.scheduler.enabled && resolveDevAgentGate(liveConfig.get<boolean | undefined>('multiMachine.deferRoleRestartOnSelfLapse', undefined), config),
-      graceMs: clampDeferredGraceMs(config.multiMachine?.deferredRoleRestartGraceMs),
-      readState: () => coordinator.leaseLapseState(),
-      lastTransitionReason: () => coordinator.lastTransitionReason(),
-      ingressGate: deferralIngressGate,
-      reconcileRoleNow: () => coordinator.reconcileRoleNow(),
-      restartRequestPending: () => roleRestartInFlight || ownRoleRestartPending(config.stateDir),
-      onEvent: (ev) => leaseLapseRecorder?.onDeferral(ev),
-      log: (m) => console.log(pc.yellow(`  ${m}`)),
-    });
-    coordinator.attachDeferredRoleRestartProvider(() => roleRestartDeferral.status());
     // planned-restart-keeps-lead: the request waits (bounded) for the lease renewal; single-flight.
     let roleRestartInFlight = false;
     const reconcileRole = (): void => {
       if (roleRestartInFlight) return;
       try {
-        // lease-lapse-deferred-role-restart: while a deferral is active this never falls through to the
-        // request path; 'proceed' means today's path runs unchanged (including after a deferral ends).
-        if (roleRestartDeferral.step() === 'hold') return;
         const nowAwake = coordinator.isAwake; // awake-boot-ingress: deferral-wiring
         if (nowAwake === bootAwake) { // awake-boot-ingress: deferral-wiring
           // The role is back to what boot built for: a restart still waiting for it has no purpose.
@@ -29753,54 +29722,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           console.log(pc.yellow(`  [load-report] sampler unavailable: ${err instanceof Error ? err.message : String(err)}`));
         }
 
-        // WS4.3 journal-lease cutover (MULTI-MACHINE-SEAMLESSNESS-SPEC §WS4.3,
-        // "Cutover discipline"). Wired HERE (not at setRoleGuard) because the
-        // gate needs the machinePoolRegistry — declared after the scheduler is
-        // built. The gate-input is read LIVE at each claim boundary: the flag +
-        // dry-run from config, this machine's lease epoch from the coordinator,
-        // and the pool peers' advertised ws43JournalLease capability from their
-        // last heartbeat (absent = older peer = non-participant → the whole pool
-        // stays on the bus). Single-machine (no peers) is a strict no-op inside
-        // the gate. The cutover guarantees the journal-lease and the legacy bus
-        // broadcast are NEVER both live for a job set (the named migration hazard).
-        if (poolSelfId && scheduler) {
-          const leaseMod = await import('../scheduler/JobLeaseClaimStore.js');
-          const leaseStore = new leaseMod.JobLeaseClaimStore({
-            machineId: poolSelfId,
-            stateDir: config.stateDir,
-          });
-          const registryForCutover = machinePoolRegistry!;
-          scheduler.setJournalLeaseCutover(
-            leaseStore,
-            () => ({
-              // DEV-AGENT DARK GATE (operator directive 2026-06-13, topic 13481):
-              // read ws43JournalLease through resolveDevAgentGate → LIVE on a dev
-              // agent / DARK on the fleet (config OMITS both flags). The extra
-              // code-owned readiness floor stays FALSE until remote claim receive
-              // and a pool authority prevent simultaneous local acquisitions.
-              // Config cannot bypass that floor. Dry-run still resolves from the
-              // dev/fleet gate, but cannot enable an unsafe journal claim.
-              enabled: JOB_LEASE_POOL_AUTHORITY_READY
-                && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config),
-              dryRun: config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config),
-              epoch: coordinator.getLeaseEpoch(),
-              peers: registryForCutover
-                .getCapacities()
-                .filter((c) => c.machineId !== poolSelfId)
-                .map((c) => ({
-                  machineId: c.machineId,
-                  online: c.online,
-                  ws43JournalLease: c.seamlessnessFlags?.ws43JournalLease === true,
-                })),
-            }),
-            (slug, decision) => {
-              if (decision.reason === 'peers-incoherent' && decision.incoherentPeers.length > 0) {
-                console.log(pc.dim(`  [scheduler] WS4.3 cutover withheld for "${slug}" — pool not flag-coherent (peers without ws43JournalLease: ${decision.incoherentPeers.join(', ')}); staying on the legacy bus path.`));
-              }
-            },
-          );
-          console.log(pc.dim('  [scheduler] WS4.3 journal-lease cutover wired (pool-authority readiness required).'));
-        }
         if (poolSelfId) {
           try {
             // §5a (machine-coherence-guard): stamp the RUNNING version into
@@ -29958,7 +29879,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // WS1.1 capability advertisement (spec invariant 5): a bounded
                 // fixed-size summary, never an inventory. Reported live each
                 // heartbeat so a queue going dark withdraws the capability.
-                seamlessnessFlags: { takeover: selfTakeover(), ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), pinBudgetPoolWide: _pinShare?.state().enabled ?? false, pinShare: _pinShare ? _pinShare.state().share : null, documentsDecisionRows: true, agentArchiveReader: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true, chatPlacements: true, signedHelperPlacement: signedPlacementReceiveAdvertised(config as never) },
+                seamlessnessFlags: { takeover: selfTakeover(), ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, stateSyncReceive: selfStateSyncReceive(), pinBudgetPoolWide: _pinShare?.state().enabled ?? false, pinShare: _pinShare ? _pinShare.state().share : null, documentsDecisionRows: true, agentArchiveReader: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true, chatPlacements: true, signedHelperPlacement: signedPlacementReceiveAdvertised(config as never) },
                 // Machine-coherence advert (machine-coherence-guard §3.2).
                 // Emission is UNCONDITIONAL (M3, normative): it ships live with
                 // the code, regardless of the sentinel's dev-gate/enabled/dryRun

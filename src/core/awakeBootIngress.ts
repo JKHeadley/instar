@@ -1,17 +1,15 @@
 /**
  * Awake-boot actors and their live gates (docs/specs/lease-lapse-deferred-role-restart.md §2.1 rule 3).
  *
- * Some components are built only when the server boots as the lease holder. A role-restart deferral
- * keeps that awake-built process alive in standby, so it is allowed only when every such component
- * that keeps acting after boot has a LIVE role gate. Anything ungated blocks the deferral and the
- * demote restarts exactly as today.
+ * Components created while awake may still exist after losing the lease. The inventory
+ * tracks which ones stop acting in standby, even when a restart is throttled.
  *
  * Every construction site in src/commands/server.ts gated on `coordinator.isAwake`, the derived
  * `bootAwake`, or `coordinatorAwake` carries an `// awake-boot-ingress: <id>` marker naming an entry
  * below (or a NON_ACTOR id with its reason). tests/unit/awake-boot-ingress-scan.test.ts fails on an
  * unmarked site, so a new awake-boot actor cannot ship without a decision here.
  */
-import type { IngressGateSnapshot } from './roleFollowRestart.js';
+export interface IngressGateSnapshot { ok: boolean; entries: Array<{ id: string; gated: boolean; gate: string }> }
 
 /** Awake-boot actors that keep acting after boot, each with the live gate that stops it in standby. */
 export const AWAKE_BOOT_INGRESS_GATED = [
@@ -27,7 +25,7 @@ export const AWAKE_BOOT_NON_ACTORS = [
   { id: 'live-role-check', reason: 'a closure that reads coordinator.isAwake at each call, so it follows the live role' },
   { id: 'deferral-wiring', reason: 'the role-restart bookkeeping itself (bootAwake, reconcileRole)' },
   { id: 'lease-boot-role', reason: 'records the boot role for the lease medium; no actor' },
-  { id: 'standby-branch', reason: 'builds standby-only behaviour, which a deferral (standby) correctly has' },
+  { id: 'standby-branch', reason: 'builds standby-only behaviour' },
   { id: 'dashboard-topic', reason: 'one-time Dashboard topic ensure and URL pin at boot on the lead only; later pins read the live role (live-role-check)' },
 ] as const;
 
@@ -44,7 +42,7 @@ export interface AwakeBootIngressContext {
 }
 
 /**
- * Evaluate every gated entry. Fails toward `ok:false` (restart as today) whenever the facts are not
+ * Evaluate every gated entry. Returns `ok:false` whenever the facts are not
  * known yet or a component has no live gate.
  */
 export function evaluateAwakeBootIngress(ctx: AwakeBootIngressContext): IngressGateSnapshot {

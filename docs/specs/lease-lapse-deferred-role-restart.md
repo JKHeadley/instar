@@ -24,9 +24,19 @@ single-run-completable: true
 frontloaded-decisions: 7
 cheap-to-change-tags: 0
 contested-then-cleared: 11
+amendment-2026-12-29: "The implementation update retires the extra wait and preserves lease diagnostics. The November review and approval cover only the original proposal. The December amendment has a separate review in the side-effects record."
+related-work-review-sha256: 1aac3fba15f6a089cb2e208cf2e64ab632fe7c75ad6081cd6ba3b0d79ca0156d
 ---
 
 # Deferred role restart after a self-lapse, plus lease-lapse attribution
+
+## Implementation update for December 29, 2026
+
+This revision retires the extra wait after a machine loses its own lease. The scheduler pauses on loss of authority. The ordinary role check can request a restart, subject to the existing fifteen-minute limit. That limit controls frequency. It does not cap the total number of restarts during a prolonged outage. A return to the original role cancels a waiting request.
+
+The local lease log remains useful for diagnosis. Its size limit means that the available history varies with activity. The server logs a warning if it cannot append an entry. Losing a record never grants authority to run jobs or write data.
+
+**Historical proposal.** The numbered sections below describe the November design. Its waiting periods, activation switch, health field, rollout criteria and retention estimates are historical. For current behavior, see the [overview](lease-lapse-deferred-role-restart.eli16.md).
 
 ## 1. Problem
 
@@ -203,7 +213,7 @@ Before the build, the Studio's active awake-boot ingress is listed with its gate
 - **dev-agent-live:** Echo's Studio, with developmentAgent confirmed true, for at least 7 days and until the sample minimum is met.
 - **fleet:** the omitted-switch default flips to on in a later release, only after graduation.
 - **graduation criterion:** the unit is the episode (lapses merged inside one episode are counted by its `edgeCount` and timed by its durable `edge` lines; interrupted episodes are counted and reported separately). On the Studio, at least 5 deferred episodes, each resolved with zero role-change restarts when it re-acquired within the grace; every grace-restart episode's `acquireAttempts` show only failed attempts in its window; the takeover arm proven by the drill, and any natural takeover with its restart requested within 60 s of visibility (request publication and consumption times reported separately, since the throttle and a Local Verify hold can delay them); every episode has an open and a resolved line, or is reported interrupted; and every deferred episode's `ingressGate` snapshot shows all awake-boot ingress gated.
-- **ladder:** multiMachine.deferRoleRestartOnSelfLapse
+- **ladder:** not applicable: the switch and the extra wait it controlled were removed in the December 2026 amendment, so nothing is left to graduate
 
 ## 6. Applicability, alternatives and sunset
 
@@ -221,3 +231,97 @@ Before the build, the Studio's active awake-boot ingress is listed with its gate
 
 - Pipeline Strategy (echo-pipeline-strategy) owns lease-holds.py and its reports. Handoff on merge: join lease-lapse.jsonl episodes to its takeover table by time and epoch. Completion item: its first weekly table after release carries a resolution for each lapse. Post-Mortem tracks it under topic 145840 until that table exists.
 - Post-Mortem compares the week after release against a baseline taken after 18:11 PT on 2026-11-28 and before release, so the Mini observe-only change is not credited to this one.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-30T02:12:58Z",
+  "paths": [
+    "src/core/roleFollowRestart.ts",
+    "src/core/LeaseLapseRecorder.ts",
+    "docs/specs/lease-lapse-deferred-role-restart.md"
+  ],
+  "keywords": [
+    "self-lapse",
+    "lease-lapse",
+    "role restart"
+  ],
+  "mergedLookbackHours": 168,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "locator": "evidence:work-projects-20261230",
+      "evidence": "Searched the project list for the lease and restart work.",
+      "matches": [
+        {
+          "ref": "machine stewardship",
+          "decision": "reuse",
+          "reason": "Use the lease exercise and preserve lapse measurements."
+        },
+        {
+          "ref": "simplification",
+          "decision": "extend",
+          "reason": "Retire only the inactive wait in the existing role handler."
+        }
+      ],
+      "matchCount": 2,
+      "limit": "Project titles and descriptions cannot establish every private work item."
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "locator": "evidence:roster-20261230",
+      "evidence": "Checked the roster for overlapping work.",
+      "matches": [
+        {
+          "ref": "simplification",
+          "decision": "reuse",
+          "reason": "Keep one owner for this retirement."
+        }
+      ],
+      "matchCount": 1,
+      "limit": "The roster identifies projects, not changes inside each branch."
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "locator": "repo:docs/specs",
+      "evidence": "The claim check returned this design and two related designs.",
+      "matches": [
+        {
+          "ref": "lease-lapse-deferred-role-restart",
+          "decision": "extend",
+          "reason": "Retire the wait while keeping the recorder."
+        },
+        {
+          "ref": "lease-git-off-event-loop",
+          "decision": "reuse",
+          "reason": "Keep the lease diagnostics this design reads."
+        },
+        {
+          "ref": "role-restart-withdrawn",
+          "decision": "reuse",
+          "reason": "Withdraw a waiting restart when the original role returns."
+        }
+      ],
+      "matchCount": 3,
+      "limit": "Keyword search of local design files."
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "locator": "evidence:claim-check-20261230",
+      "evidence": "The repository claim check returned no matching pull request for the three paths.",
+      "matches": [],
+      "matchCount": 0,
+      "limit": "The check covers indexed paths and the returned pull requests. Other work can touch the shared server file."
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "locator": "evidence:claim-check-20261230",
+      "evidence": "The repository claim check returned no matching pull request for the three paths.",
+      "matches": [],
+      "matchCount": 0,
+      "limit": "The check covers indexed paths and the returned pull requests. Other work can touch the shared server file."
+    }
+  }
+}
+```
