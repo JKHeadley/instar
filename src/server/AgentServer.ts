@@ -1103,8 +1103,6 @@ export class AgentServer {
   private poolLink?: import('./routes.js').RouteContext['poolLink'];
   private poolPollCache?: import('./PoolPollCache.js').PoolPollCache | null;
   private meshSelfId?: string;
-  /** sibling-machine-reach: stops the holdings cache's refresh timers on shutdown. */
-  private siblingHoldingsStop: (() => void) | null = null;
   /** The pool registry, for the document-decisions peer gate (document-decisions §6). */
   private docPoolRegistry: import('../core/MachinePoolRegistry.js').MachinePoolRegistry | null = null;
   /** work-front-doors §3.1: brings Chief of Staff tree placements into the conversation graph (import tier). Null without a Chief of Staff or a graph. */
@@ -8233,8 +8231,6 @@ export class AgentServer {
     const routes = createRoutes(routeCtx);
     this.attachWorkBoardRequestGate(options);
     this.attachIntentAlignment(options);
-    // sibling-machine-reach: the background holdings cache's timers stop with the server.
-    this.siblingHoldingsStop = () => (routes as unknown as { siblingHoldings?: { stop(): void } }).siblingHoldings?.stop();
     this.attribution?.start();
     // Runs the LLM-free check-in reminder pass with no session. The first tick
     // waits one interval: Telegram may not be up yet at this point in boot.
@@ -11663,7 +11659,6 @@ export class AgentServer {
     (await import('../intentAlignment/runtime.js')).getIntentAlignmentRuntime()?.stop();
     await this.historyAcquisitionWorker?.close();
     await this.stopGraphSourceInventory();
-    this.siblingHoldingsStop?.();
     if (this.teamPullTimer) clearInterval(this.teamPullTimer);
     if (this.dashboardSessionPruneTimer) { clearInterval(this.dashboardSessionPruneTimer); this.dashboardSessionPruneTimer = null; }
     if (this.documentPullTimer) clearInterval(this.documentPullTimer);

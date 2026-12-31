@@ -22,6 +22,8 @@ contested-then-cleared: 1
 
 # Sibling-machine reach
 
+> Removed. This document describes the former peer list and second review. The local review remains, and agents still check available access across machines before asking for help.
+
 ## 1. The problem (the case study)
 
 After the Mac Studio rebuild on 2026-11-20, four subscription accounts were missing on the
@@ -433,7 +435,7 @@ the under-fire bias, and the kill switch.
   a pass.
 - **dark-window:** at most 30 days from merge to the fleet decision; if the criterion is unmet, the
   reason and a new date are recorded on CMT-2073's follow-through, never left dark silently.
-- **ladder:** toneGate.siblingReach
+- **ladder:** not applicable: The cross-machine review and its switch have been removed.
 
 ## Open questions
 

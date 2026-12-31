@@ -35,6 +35,14 @@ describe('local tone replay boundaries', () => {
           signals: [{ kind: 'file-path', detected: true, source: 'jev', normalizedValue: 'sample-path', modelProbability: 0.93 }],
         }),
       });
+      // Older inputs can still carry peer data. Only local reach belongs in a new capture.
+      const legacyReach = {
+        browserAccounts: [], omittedAccounts: 0, keyReads: ['sample-local'],
+        otherMachines: [{ machineId: 'pine', nickname: 'SamplePeer', browser: {
+          ageMinutes: 3, omitted: 0, accounts: [{ service: 'sample-service', identity: 'sample-account',
+            owner: 'agent', lastVerifiedAt: new Date(now - 420000).toISOString() }],
+        } }],
+      };
       await gate.review('> quoted draft ' + BODY_MARKER, {
         channel: 'telegram', messageKind: 'reply', liveArtefactSignals: true,
         turnOutsideContent: 'present',
@@ -43,13 +51,7 @@ describe('local tone replay boundaries', () => {
         targetStyle: 'sample-style',
         signals: { surfaceReferral: { hasLink: true, hasOnScreenWords: true, renderConfirmed: false, phrase: 'sample-screen' } },
         agentState: { sessionElapsedMs: 12345, sessionRemainingMs: null, isTimeBoxed: false },
-        agentReach: {
-          browserAccounts: [], omittedAccounts: 0, keyReads: ['sample-local'],
-          otherMachines: [{ machineId: 'pine', nickname: 'SamplePeer', browser: {
-            ageMinutes: 3, omitted: 0, accounts: [{ service: 'sample-service', identity: 'sample-account',
-              owner: 'agent', lastVerifiedAt: new Date(now - 420000).toISOString() }],
-          } }],
-        },
+        agentReach: legacyReach,
         specConstitutionChecks: [{ slug: 'sample-spec', checkedAt: new Date(now).toISOString(),
           standardsChecked: 1, degraded: false, findingsCount: 0, atRisk: [] }],
         waitingAsk: {
@@ -58,8 +60,7 @@ describe('local tone replay boundaries', () => {
         },
       });
       for (const marker of [BODY_MARKER, TURN_MARKER, 'Channel: telegram', 'sample-style', 'sample-screen',
-        'B22_SURFACE_REFERRAL', '12345', 'sample-local', 'SamplePeer',
-        'last verified 7 min ago', 'sample-spec', 'sample-linked', 'sample-card', 'sample-path', 'source=jev',
+        'B22_SURFACE_REFERRAL', '12345', 'sample-local', 'sample-spec', 'sample-linked', 'sample-card', 'sample-path', 'source=jev',
         'HISTORICAL EVIDENCE SCOPE']) expect(seen.prompt).toContain(marker);
       await log.recordDecisionFlushed({
         component: 'MessagingToneGate', decisionPoint: 'messaging-tone-gate', context: seen.context!,
@@ -73,6 +74,9 @@ describe('local tone replay boundaries', () => {
       const parts = row.contextFull[CONTENT_FULL_KEY].replayParts;
       const rebuilt = renderToneGatePrompt(parts);
       expect(rebuilt).toBe(seen.prompt);
+      for (const marker of ['SamplePeer', 'sample-account', 'last verified 7 min ago']) {
+        expect(rebuilt).not.toContain(marker);
+      }
       expect(buildStructuredSha256Identity(rebuilt)).toBe(row.contextFull.replayPromptSha256);
     } finally {
       clock.mockRestore();

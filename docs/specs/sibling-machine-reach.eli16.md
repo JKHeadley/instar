@@ -1,5 +1,7 @@
 # Sibling-machine reach — plain-English overview
 
+> Removed. This document describes the former peer list and second review. The local review remains, and agents still check available access across machines before asking for help.
+
 ## What this is
 
 An instar agent often runs on several computers at once (for Justin: a Mac Studio, a Mac Mini,

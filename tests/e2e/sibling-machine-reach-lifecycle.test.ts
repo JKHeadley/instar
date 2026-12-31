@@ -1,17 +1,5 @@
 // safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
 
-/**
- * Tier-3 E2E "feature is alive" test for sibling-machine-reach
- * (docs/specs/sibling-machine-reach.md §6, CMT-2073).
- *
- * Boots the REAL AgentServer (the production createRoutes wiring) with a live stub
- * PEER machine, then proves through HTTP only:
- *  1. the holdings cache is armed at boot and the peer shows UNKNOWN (never-read),
- *     not absent;
- *  2. a nudged send on the outbound path kicks a targeted refresh, after which the
- *     pool view reports the peer as read;
- *  3. the next nudged send carries the route hint naming the peer machine.
- */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import http from 'node:http';
@@ -29,11 +17,10 @@ import { installDecisionQualityRecorder } from '../../src/core/DecisionQualityRe
 const AUTH = 'test-e2e-sibling-reach';
 const MINI = 'm-mini';
 const SELF = 'm-studio';
-const FOUR = ['gearfinity@example.com', 'justin@example.com', 'appyhapi@example.com', 'dawn@example.com'];
-const ASK_1120 =
-  'Four accounts are missing on the Studio after the rebuild. To fix it: open the dashboard, enter your PIN, then sign in gearfinity, justin, appyhapi and dawn on the Studio (Accounts → Set up → follow the browser prompts).';
+const FOUR = ['fern@example.org', 'oak@example.org', 'pear@example.org', 'elm@example.org'];
 
-describe('sibling-machine-reach E2E lifecycle (feature is alive)', () => {
+describe('Local outbound review on a paired server', () => {
+  const prompts: string[] = [];
   let tmpDir: string;
   let server: AgentServer;
   let app: express.Express;
@@ -64,7 +51,6 @@ describe('sibling-machine-reach E2E lifecycle (feature is alive)', () => {
     const config = {
       projectName: 'e2e', projectDir: tmpDir, stateDir, port: 0, authToken: AUTH,
       requestTimeoutMs: 10000, version: '0.0.0',
-      // Ships dev-gated: live on a development agent, dark on the fleet.
       developmentAgent: true,
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 },
@@ -79,11 +65,11 @@ describe('sibling-machine-reach E2E lifecycle (feature is alive)', () => {
       meshSelfId: SELF,
       resolvePeerUrls: () => [{ machineId: MINI, url: peerUrl, kind: 'lan' as never }],
       listPoolMachines: () => [{ machineId: SELF }, { machineId: MINI, nickname: 'Mac Mini' }],
-      // The judge: a per-machine B21 that cites the first sibling profile when one is listed.
       messagingToneGate: new MessagingToneGate({
-        evaluate: async (p: string) => JSON.stringify(p.includes('[S1]')
-          ? { pass: false, rule: 'B21_USER_TASK_SUBSTITUTION', issue: 'a per-machine procedure', suggestion: 'use the other machine', siblingProfileRef: 'S1' }
-          : { pass: false, rule: 'B21_USER_TASK_SUBSTITUTION', issue: 'a procedure', suggestion: 'do it yourself' }),
+        evaluate: async (prompt: string) => {
+          prompts.push(prompt);
+          return JSON.stringify({ pass: false, rule: 'B21_USER_TASK_SUBSTITUTION', issue: 'a procedure', suggestion: 'use the available account' });
+        },
       } as never),
     } as any);
     await server.start();
@@ -97,33 +83,17 @@ describe('sibling-machine-reach E2E lifecycle (feature is alive)', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/sibling-machine-reach-lifecycle.test.ts' });
   });
 
-  const poolView = async () => (await request(app).get('/subscription-pool?scope=pool').set('Authorization', `Bearer ${AUTH}`)).body as {
-    siblingReach?: { armed: boolean; machines: Array<{ machineId: string; poolAgeMinutes: number | null }>; unknown: Array<{ machineId: string; reason: string }> };
-  };
-  const send = () => request(app).post('/telegram/reply/146512').set('Authorization', `Bearer ${AUTH}`).send({ text: ASK_1120 });
-
-  it('is armed at boot and shows the peer as UNKNOWN (never read), not absent', async () => {
-    const v = await poolView();
-    expect(v.siblingReach?.armed).toBe(true);
-    expect(v.siblingReach?.unknown.find((u) => u.machineId === MINI)?.reason).toBe('never-read');
-  });
-
-  it('a nudged send kicks a targeted refresh; the peer is then read; the next nudge names it', async () => {
-    const first = await send();
-    expect(first.status).toBe(422);
-    expect(first.body.otherMachine).toBeUndefined();
-    let v = await poolView();
-    for (let i = 0; i < 50 && !v.siblingReach?.machines.some((m) => m.machineId === MINI); i++) {
-      await new Promise((r) => setTimeout(r, 100));
-      v = await poolView();
-    }
-    expect(v.siblingReach?.machines.find((m) => m.machineId === MINI)?.poolAgeMinutes).toBe(0);
-    expect(peerHits).toContain('/playwright-profiles?view=accounts');
-
-    const second = await send();
-    expect(second.status).toBe(422);
-    expect(second.body.otherMachine).toMatchObject({ machineId: MINI, machine: 'Mac Mini', address: peerUrl });
-    expect(String(second.body.suggestion)).toContain('Mac Mini');
-    for (const e of FOUR) expect(JSON.stringify(second.body)).not.toContain(e);
+  it('keeps explicit account lookup available and evaluates the reply locally', async () => {
+    const pool = await request(app).get('/subscription-pool?scope=pool').set('Authorization', `Bearer ${AUTH}`);
+    expect(pool.status).toBe(200);
+    expect(pool.body.scope).toBe('pool');
+    const reply = await request(app).post('/telegram/reply/812').set('Authorization', `Bearer ${AUTH}`)
+      .send({ text: 'Please sign in to the garden portal to renew the membership.' });
+    expect(reply.status).toBe(422);
+    expect(reply.body.error).toBe('tone-gate-advisory');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain('=== OTHER MACHINES');
+    expect(peerHits).not.toContain('/playwright-profiles?view=accounts');
+    expect(pool.body).not.toHaveProperty('siblingReach');
   });
 });
