@@ -1,13 +1,17 @@
 import {afterEach,describe,it,expect,vi} from 'vitest';
 import {JSDOM} from 'jsdom';
+import {endPage} from '../helpers/endPage.js';
 let dom:JSDOM;
+let pages:JSDOM[]=[]; // every page a case opened: one left open goes on looking at its address
 const effort={kind:'effort',id:'012fdaec-70de-4324-9ef3-22b616fc83ce'},queue='queued:owner-change:'+ 'b'.repeat(64);
 const settle=async()=>{for(let n=0;n<10;n++)await new Promise(resolve=>setTimeout(resolve,0));};
-afterEach(()=>{dom?.window.dispatchEvent(new dom.window.Event('instar-owner-locked'));dom?.window.close();vi.restoreAllMocks();vi.unstubAllGlobals();});
+afterEach(async()=>{for(const page of pages)page.window.dispatchEvent(new page.window.Event('instar-owner-locked'));vi.restoreAllMocks();const last=pages;await endPage(...pages);pages=[];const late:string[]=[];
+ Object.defineProperty(globalThis,'location',{configurable:true,get(){late.push(`read after the end [pages attached ${last.map(page=>page.window.document?.querySelector('main')?.isConnected)}]`);return{hash:'#/work/conversations',origin:'http://localhost',pathname:'/',search:''};}});
+ await new Promise(resolve=>setTimeout(resolve,600));Reflect.deleteProperty(globalThis,'location');expect(late).toEqual([]);});
 const pending=(n=1)=>({wireVersion:2,operationKey:n===1?queue:'queued:owner-change:'+n.toString(16).padStart(64,'0'),requestId:'recorded-request-'+n,state:'recorded-local',cancelEligible:true,details:'available',custody:{kind:'recorded-here',machine:{name:'Studio'}},localIntent:{v:1,change:{kind:'set-effort-title',effort,baseVersion:0,title:'PENDING-PRIVATE-NAME-'+n}}});
 const node=()=>({partial:false,node:{ref:effort,title:'Canonical effort'},children:{items:[],nextCursor:null},correction:{moveEligible:true,replacesPlacementEventIds:[],replacesFrontDoorEventIds:[],headerVersion:0}});
 async function boot(handler:(path:string,body?:any)=>any){
- vi.resetModules();dom=new JSDOM('<html><body><main></main></body></html>',{url:'http://localhost/dashboard/console/#/work/conversations'});
+ vi.resetModules();dom=new JSDOM('<html><body><main></main></body></html>',{url:'http://localhost/dashboard/console/#/work/conversations'});pages.push(dom);
  for(const k of ['window','document','location','localStorage','sessionStorage'])vi.stubGlobal(k,(dom.window as any)[k]);vi.stubGlobal('requestAnimationFrame',(f:any)=>setTimeout(f,0));dom.window.scrollTo=vi.fn();
  const calls:any[]=[];vi.stubGlobal('fetch',async(path:string,opts:any={})=>{const body=opts.body?JSON.parse(opts.body):undefined;calls.push({path,body});const response=await handler(path,body);return{status:response?.status||200,ok:(response?.status||200)<400,json:async()=>response?.data||{}};});
  const ui=await import('../../dashboard/console/ui.js');ui.rememberOperatorSession({operatorSessionToken:'actual-owner-canary',operatorSessionExpiresAt:new Date(Date.now()+600000).toISOString()});
