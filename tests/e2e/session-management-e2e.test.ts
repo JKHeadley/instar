@@ -14,7 +14,6 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -37,7 +36,6 @@ import { sessionBuildContextKeyFor } from '../../src/core/WriteDomainRegistry.js
 const TMUX_PREFIX = `instar-sm-e2e-${process.pid}-`;
 const tmuxPath = detectTmuxPath();
 const describeMaybe = tmuxPath ? describe : describe.skip;
-const maintenanceTicks = new WeakMap<SessionManager, () => Promise<void>>();
 
 // ── Mock Claude Scripts ─────────────────────────────────────────────
 
@@ -76,26 +74,6 @@ echo "Received: $INPUT"
 while true; do sleep 30; done
 `);
   return scriptPath;
-}
-
-function createMockClaudeInteractiveInCwd(dir: string, cwd: string): string {
-  const scriptPath = path.join(dir, `mock-claude-cwd-${randomSuffix()}.sh`);
-  writeStandInScript(scriptPath, `#!/bin/bash
-cd "${cwd}"
-echo "────────────────────────────────────────"
-echo "❯ "
-echo "────────────────────────────────────────"
-echo "  ⏵⏵ bypass permissions on (shift+tab to cycle)                    ◐ medium · /effort"
-read -r INPUT
-echo "Received: $INPUT"
-# Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
-while true; do sleep 30; done
-`);
-  return scriptPath;
-}
-
-function randomSuffix(): string {
-  return Math.random().toString(36).slice(2, 8);
 }
 
 /**
@@ -200,8 +178,7 @@ function createTestProject(): TestProject {
 }
 
 function createManager(project: TestProject, claudePath: string, overrides?: Partial<SessionManagerConfig>): SessionManager {
-  let maintenanceTick!: () => Promise<void>;
-  const manager = new SessionManager(
+  return new SessionManager(
     {
       tmuxPath: tmuxPath!,
       claudePath,
@@ -212,30 +189,7 @@ function createManager(project: TestProject, claudePath: string, overrides?: Par
       ...overrides,
     },
     project.state,
-    { bindMaintenanceTickForTesting: (tick) => { maintenanceTick = tick; } },
   );
-  maintenanceTicks.set(manager, maintenanceTick);
-  return manager;
-}
-
-/**
- * Run the manager's maintenance pass until it has recorded where this session's pane is.
- *
- * The pass reads the pane's directory with a 2-second tmux call and treats a miss as "nothing to
- * record this time" (it is best-effort by design, and the live monitor simply reads again on its
- * next pass a few seconds later). One pass was all the test ran, so on a loaded host a single slow
- * tmux answer left nothing recorded and the case then waited 20 s for a restore note that could
- * not come. Repeating the pass is what the product does; the wait is for the record itself.
- */
-async function recordPaneCwd(project: TestProject, manager: SessionManager, tmuxSession: string): Promise<string> {
-  let recorded: string | undefined;
-  await waitFor(async () => {
-    await maintenanceTicks.get(manager)!();
-    const all = project.state.get<Record<string, { currentCwd?: string }>>(sessionBuildContextKeyFor(null));
-    recorded = all?.[tmuxSession]?.currentCwd;
-    return typeof recorded === 'string';
-  }, 30_000, 250);
-  return recorded!;
 }
 
 // ── BDD Tests ───────────────────────────────────────────────────────
@@ -786,87 +740,28 @@ describeMaybe('Session Management E2E', () => {
       }, 15_000);
     });
 
-    it('restores a worktree build context on respawn while keeping home-only respawn a no-op', async () => {
+    it('resumes without injecting a saved folder from an older installation', async () => {
       const worktree = path.join(project.dir, '.worktrees', 'respawn-build');
       fs.mkdirSync(worktree, { recursive: true });
+      const legacy = { maxSessions: 5, respawnBuildContext: { enabled: true } };
+      const sm = createManager(project, createMockClaudeInteractive(project.dir), legacy);
+      managers.push(sm);
+      const name = `${TMUX_PREFIX}build-ctx`;
+      const expected = sm.plannedTmuxSessionName(name, { topicId: 1052 });
+      const saved = { [expected]: { spawnCwd: project.dir, currentCwd: worktree, updatedAt: Date.now() } };
+      const key = sessionBuildContextKeyFor(null);
+      project.state.set(key, saved);
 
-      const buildClaudePath = createMockClaudeInteractiveInCwd(project.dir, worktree);
-      const buildSm = createManager(project, buildClaudePath, {
-        respawnBuildContext: { enabled: true, maxAgeMs: 60_000 },
-      });
-      managers.push(buildSm);
-
-      const buildName = `${TMUX_PREFIX}build-ctx`;
-      const buildTmux = await buildSm.spawnInteractiveSession(undefined, buildName);
-      // Wait for the mock's PROMPT OUTPUT, not just tmux-session existence:
-      // the mock cd's into the worktree before printing, and monitorTick's
-      // recordBuildContext below must observe the post-cd pane cwd. Gating on
-      // isSessionAlive alone races bash startup — on a loaded machine the
-      // tick records the spawn dir and the restore note never fires.
-      await waitFor(() => (buildSm.captureOutput(buildTmux, 30) ?? '').includes('bypass permissions on'), 10_000);
-      const buildSession = project.state.listSessions({ status: 'running' }).find(s => s.tmuxSession === buildTmux)!;
-      buildSession.startedAt = new Date(Date.now() - 20_000).toISOString();
-      project.state.saveSession(buildSession);
-
-      // The pass must have recorded the worktree before the session is killed: that record is the
-      // only thing the respawn can restore from.
-      expect(await recordPaneCwd(project, buildSm, buildTmux)).toBe(fs.realpathSync(worktree));
-      execFileSync(tmuxPath!, ['kill-session', '-t', `=${buildTmux}`], { stdio: 'ignore' });
-
-      // The respawn returns once the manager has injected the message (awaitInitialInjection), so
-      // the case waits for the injection itself. It used to poll the pane for 20 s; a resumed
-      // session is injected no sooner than 8 s after the spawn on an idle host (3 s before the
-      // first look, 5 s for the resumed screen to settle) and the manager allows it 120 s to
-      // become ready, so on a loaded host the test gave up first ("waitFor timed out after
-      // 20000ms" at this wait).
-      await buildSm.spawnInteractiveSession('CONTINUATION — resume build', buildName, {
+      const tmux = await sm.spawnInteractiveSession('CONTINUATION — resume build', name, {
         telegramTopicId: 1052,
         resumeSessionId: '550e8400-e29b-41d4-a716-446655440000',
         awaitInitialInjection: true,
       });
-
-      // What is left to wait for is tmux drawing the text that was just typed.
-      await waitFor(() => {
-        const out = buildSm.captureOutput(buildTmux, 80) ?? '';
-        return out.includes('[BUILD-CONTEXT RESTORE]') && out.includes(worktree);
-      }, 10_000);
-
-      const homeClaudePath = createMockClaudeInteractiveInCwd(project.dir, project.dir);
-      const homeSm = createManager(project, homeClaudePath, {
-        respawnBuildContext: { enabled: true, maxAgeMs: 60_000 },
-      });
-      managers.push(homeSm);
-
-      const homeName = `${TMUX_PREFIX}home-ctx`;
-      const homeTmux = await homeSm.spawnInteractiveSession(undefined, homeName);
-      // As above, session existence is weaker than prompt readiness. The
-      // maintenance tick must observe the mock after it has changed cwd.
-      await waitFor(
-        () => (homeSm.captureOutput(homeTmux, 30) ?? '').includes('bypass permissions on'),
-        10_000,
-      );
-      const homeSession = project.state.listSessions({ status: 'running' }).find(s => s.tmuxSession === homeTmux)!;
-      homeSession.startedAt = new Date(Date.now() - 20_000).toISOString();
-      project.state.saveSession(homeSession);
-
-      // The home directory was recorded too, so "no restore note" below is the manager deciding
-      // a home-only session has nothing to restore, not the absence of any record.
-      expect(await recordPaneCwd(project, homeSm, homeTmux)).toBe(fs.realpathSync(project.dir));
-      execFileSync(tmuxPath!, ['kill-session', '-t', `=${homeTmux}`], { stdio: 'ignore' });
-
-      await homeSm.spawnInteractiveSession('CONTINUATION — home only', homeName, {
-        telegramTopicId: 1053,
-        resumeSessionId: '650e8400-e29b-41d4-a716-446655440000',
-        awaitInitialInjection: true,
-      });
-
-      await waitFor(() => {
-        const out = homeSm.captureOutput(homeTmux, 80) ?? '';
-        return out.includes('CONTINUATION — home only');
-      }, 10_000);
-      expect(homeSm.captureOutput(homeTmux, 80)).not.toContain('[BUILD-CONTEXT RESTORE]');
-      // Two resumed spawns, each waited to the manager's own verdict (120 s to become ready).
-    }, 300_000);
+      expect(tmux).toBe(expected);
+      await waitFor(() => (sm.captureOutput(tmux, 80) ?? '').includes('resume build'), 20_000);
+      expect(sm.captureOutput(tmux, 80)).not.toContain('[BUILD-CONTEXT RESTORE]');
+      expect(project.state.get(key)).toEqual(saved);
+    }, 160_000);
   });
 
   // ── Feature: Session State Persistence ────────────────────────────

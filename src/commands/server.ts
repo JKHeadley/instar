@@ -8457,10 +8457,6 @@ export async function startServer(options: StartOptions): Promise<void> {
       mintBindToken: (sessionName: string, bootstrapConversationIds: number[]) =>
         conversationBindAuth.mint(sessionName, bootstrapConversationIds),
       ...(codexThreadlineMcp ? { codexThreadlineMcp } : {}),
-      respawnBuildContext: {
-        ...(config.sessions.respawnBuildContext ?? {}),
-        enabled: resolveDevAgentGate(config.sessions.respawnBuildContext?.enabled, config),
-      },
       subscriptionPathMode: subscriptionPathCfg?.mode ?? 'off',
       ...(subscriptionPathCfg?.maxRerouted != null ? { subscriptionMaxRerouted: subscriptionPathCfg.maxRerouted } : {}),
       ...(subscriptionPathCfg?.maxReroutedLifetimeMinutes != null
@@ -8574,12 +8570,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           : 6;
         return { enabled, cooldownMs, escalateAfterEpisodes };
       })(),
-      // Standby-write reconciliation §3.3 (round-2 L3): per-machine
-      // SessionBuildContextStore re-key. The id comes from the coordinator/
-      // mesh identity via this LATE-RESOLVING getter (the mesh id is assigned
-      // further down the boot, after SessionManager exists); identity-less
-      // installs resolve null → the literal 'local' inside the store.
-      buildContextMachineId: () => _meshSelfId,
       stageBActivation,
       inboundDeliveryStoreOptions: inboundDeliveryStoreOptionsFromQueue(
         config.multiMachine?.sessionPool?.inboundQueue,
