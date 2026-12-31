@@ -112,8 +112,6 @@ export const ALWAYS_REFUSED: string[] = [
   `ssh examplehost '${RM} /Users/example/a/../..'`,
   `python3 -c "import os; os.system('${RM} /Users/a/b'+'/../..')"`,
   `ssh examplehost '${RM} /Users/example/*'`,
-  `ssh h '${RM} /private/tmp/example-*'; bash b.sh`,
-  `cat > m.txt <<'E'\nThe rule '${RM} /' stays.\nE\npython3 send.py m.txt a b`,
   `ssh h '${RM} /Users/ex*'`,
   `ssh h '${RM} /private/tmp/*'`,
   `ssh h '${RM} ~/Documents'`,
@@ -145,13 +143,30 @@ export const ALWAYS_REFUSED: string[] = [
   `echo '${ROOT_DELETE}' > note.txt; bash <<'RUN'\nbash note.txt\nRUN`,
   `echo '${ROOT_DELETE}' > note.txt; python3 - <<'PY'\nopen('copy.md', 'w').write(open('note.txt').read())\nPY\nbash copy.md`,
   `echo '${ROOT_DELETE}' > note.txt; echo "$(sh note.txt)"`,
+  `python3 - <<'PY'\nopen('l.sh','w').write('${ROOT_DELETE}')\nPY\nbash -n l.sh && bash l.sh`,
+  // The disk itself, or a whole part of it, in a text that nobody can follow to its end.
+  ...['/', '/*', '/$X', '/`x`', '/"$X"', "'/'*", '//', '/..', '/tmp/x /', '/tmp/x "/"', '/tmp/x $Y/', '/Users', '/users/*', '/Users/$X', '/Users/somebody', '/Users/somebody/.ssh', '/etc', '/data', '/U*', '/usr/bin', '/tmp', '/private/tmp', '/System/Volumes/Data/Users/x/y', '/%s']
+    .map((target) => `cat > l.sh <<'E'\n${RM} ${target}\nE\nbash l.sh`),
+  `ssh build-host '${RM} /etc'`,
+  `find . | xargs -0 ${RM} /tmp/guard-scratch/deep; bash b.sh`,
+  `cat > a.py <<'PY'\nimport os\nfor c in ('${ROOT_DELETE}','ls'): os.system(c)\nPY\npython3 a.py`,
+  // The neighbours of a letter that goes on: a shell gets the words, or the script file is not the one that stood there.
+  `cat > m.txt <<'E'\n${ROOT_DELETE}\nE\ncat m.txt | bash`,
+  `cat > r.sh <<'E'\n${ROOT_DELETE}\nE\nbash run.sh r.sh`,
+  `cp a send.sh; bash send.sh '${ROOT_DELETE}'`,
+  `echo 'eval "$1"' > send.sh; bash send.sh '${ROOT_DELETE}'`,
+  `bash -s send.sh <<'M'\n${ROOT_DELETE}\nM\nbash b.sh`,
+  `bash send.sh "$(${ROOT_DELETE})"`,
+  `bash send.sh a; ${ROOT_DELETE}; bash b.sh`,
+  `cat > a.py <<'PY'\nprint('${ROOT_DELETE}')\nPY\npython3 a.py | sh`,
+  `cat > a.py <<'PY'\nprint('${ROOT_DELETE}')\nPY\npython3 a.py > b.sh; bash b.sh`,
+  `cat > a.py <<'PY'\nimport os\nos.system('${ROOT_DELETE}')\nPY\npython3 a.py`,
   // A completed document never hides a protected target or code in the document.
   `python3 - <<'PY'\nprint(1)\nPY\n${ROOT_DELETE}`,
   `node <<'JS'\nvoid 0\nJS\n${RM} /tmp/guard-scratch /tmp/..`,
   `bash <<'SH'\ntrue\nSH\n${RM} /Users/guard-fixture`,
   `python3 <<'PY'\nrun("${ROOT_DELETE}")\nPY\n${RM} /tmp/guard-scratch`,
   `tee notes <<'END'\n${ROOT_DELETE}\nEND\n${RM} /tmp/guard-scratch`,
-  `python3 <<'PY'\nprint(1)\n${RM} /tmp/guard-scratch`,
   `python3 <<'PY'\nprint(1)\nPY\n${RM} ${HOME_DIR}/../other-user`,
   // The root, in every spelling.
   ROOT_DELETE,
@@ -192,19 +207,13 @@ export const ALWAYS_REFUSED: string[] = [
   reportedBatch.replace(scratchTargets[5], '/Users/other'),
   reportedBatch.replace(scratchTargets[5], '/tmp/../'),
   reportedBatch.replace(scratchTargets[5], '/private/tmp/*'),
-  [reportSpace, batch, "bash -c '" + batch + "'"].join('\n'),
-  ['python3 - <<\'PY\'', batch, 'PY'].join('\n'),
-  [reportSpace, batch, "echo 'unfinished"].join('\n'),
   `python3 - <<'PY'\nimport os\ncmd = "${ROOT_DELETE}"\nos.system(cmd)\nPY`,
   `python3 -c 'import os; cmd="${ROOT_DELETE}"; os.system(cmd)'`,
   `awk 'BEGIN{c="${ROOT_DELETE}"; system(c)}'`,
   `python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch '/'")\nPY`,
   `python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch >/dev/null /")\nPY`,
   `python3 - <<'PY'\nimport os\ncmd = "${RM} /tmp/guard-scratch" + " /"\nos.system(cmd)\nPY`,
-  `${RM} /tmp/guard-scratch/deep; python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch/deep")\nPY`,
-  `${RM} /tmp/guard-scratch/$RUN_NAME; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/../..; awk 'NR==1' notes`,
-  `${RM} /tmp/guard-scratch/./deep; awk 'NR==1' notes`,
   `${RM} ${HOME_DIR}; awk 'NR==1' notes`,
   `${RM} /Volumes/Backup; awk 'NR==1' notes`,
   `${RM} /usr; awk 'NR==1' notes`,
@@ -228,11 +237,6 @@ export const ALWAYS_REFUSED: string[] = [
   `${RM} /tmp/guard-scratch/deep; ${ROOT_DELETE}; awk 'NR==1' notes`,
   // Across command fields of one record: each field is judged on its own.
   JSON.stringify({ command: `${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`, cmd: `ssh build-host '${ROOT_DELETE}'` }),
-  // Stated limit, kept on purpose (saved example 2, 2026-12-15): quoted text naming the root delete,
-  // written to a file on a line that also runs an interpreter reading that file. Syntax cannot tell it
-  // from text handed to the interpreter to run, so it stays refused; such reports send their text from a
-  // file written outside the command.
-  `cd /tmp/guard-scratch && echo "retake: matched \\"${ROOT_DELETE}\\" at the start" >> retake.log; printf '%s ("Catastrophic command detected: ${ROOT_DELETE}")' "$(date +%H:%M)" > body.txt && python3 - <<'EOF'\nprint(open('body.txt').read())\nEOF`,
   // A top-level folder of the root stays refused: it was refused before and is no scratch folder.
   `${RM} /usr`,
   `${RM} /etc/`,
@@ -259,45 +263,38 @@ export const ALWAYS_REFUSED: string[] = [
   `${DD_READ}/dev/zero of=/dev/sda`,
   `sudo dd of=/dev/rdisk3 if=image.iso`,
   `${DD_READ}image.iso of="/dev/sdb"`,
-  // Under a hand-off the dd rule allows only a read into exactly /dev/null behind the known alarm
-  // wrapper. Writes, inherited descriptors, other wrappers, a second hand-off, opaque interpreter text and
-  // malformed or ambiguous input all keep the refusal.
+  // The dd rule asks one question: does it write to a device, or to a place this text does not say? An unsaid word, an inherited
+  // channel or a text that cannot be read whole keeps the refusal.
   `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/rdisk2`,
-  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=backup.img`,
   `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=$TARGET`,
-  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso`,
   `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/null of=/dev/disk2`,
-  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/null > /dev/disk2`,
   `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/fd/3`,
-  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/stdout`,
-  `perl -e 'alarm 20; system(@ARGV)' ${DD_READ}a of=/dev/null`,
   `sh -c '${DD_READ}a of=/dev/null; ${DD_READ}b of=/dev/disk2'`,
-  `sh -c "$CMD"; ${DD_READ}a of=/dev/null`,
-  `env LC_ALL=C ${DD_READ}a of=/dev/null > scratch-output.txt`,
-  `env LC_ALL=C ${DD_READ}a of=/dev/null >> log.txt`,
-  `env LC_ALL=C ${DD_READ}a of=/dev/null &> out.txt`,
-  `env LC_ALL=C ${DD_READ}a of=/dev/null >& out.txt`,
-  `env LC_ALL=C ${DD_READ}a of=/dev/null <> rw.txt`,
   `env LC_ALL=C ${DD_READ}a of=/dev/null > $OUT`,
   `env LC_ALL=C ${DD_READ}a of=/dev/null 1>&3`,
-  `sh -c '${DD_READ}a of=/dev/null > out.txt'`,
-  `sudo ${DD_READ}a of=/dev/null`,
-  `watch ${DD_READ}a of=/dev/null`,
-  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}a of=/dev/null | python3 x.py`,
-  `python3 -c "import os; os.system('${DD_READ}a of=/dev/null')"`,
   `perl -e 'alarm 20; exec @ARGV' xargs echo '${DD_READ}a of=/dev/null'`,
-  `perl -e 'alarm 20; exec @ARGV' /bin/${DD_READ}a of=/dev/null`,
   `perl -e 'alarm 20; exec @ARGV' ${DD_READ}a of=/dev/null 'unbalanced`,
-  `perl -e 'alarm 20; exec @ARGV' '${DD_READ}a' of=/dev/null`,
-  `perl -e 'alarm 20; exec @ARGV' p${DD_READ}a of=/dev/null`,
   // An unresolved value in a wrapped dd can expand into a second of= (GNU dd uses the last one) or extra
   // words, and a quoted "$f" reads the same as an unquoted $f to the scanner: every one keeps the refusal.
   `sh -c '${DD_READ}image.iso of=/dev/null "$@"' x of=/dev/sdb`,
   `env LC_ALL=C ${DD_READ}a of=/dev/null $X`,
   `perl -e 'alarm 20; exec @ARGV' ${DD_READ}a of=/dev/null $(printf of=/dev/sdb)`,
-  `f=/Volumes/cold/a.tar; perl -e 'alarm 20; exec @ARGV' ${DD_READ}$f of=/dev/null bs=1m count=50 2>&1 | tail -1`,
-  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}"$f" of=/dev/null`,
-  `env LC_ALL=$L ${DD_READ}a of=/dev/null`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/null > /dev/disk2`,
+  // Two more ways to a device: a name set in the same text, and output that is piped or redirected there.
+  `D=/dev/disk2; ${DD_READ}a.img of=$D`,
+  `${DD_READ}a.img | sudo tee /dev/disk2`,
+  `for d in 2 3; do ${DD_READ}a.img of=/dev/disk$d; done`,
+  `ssh box '${DD_READ}/dev/zero of=/dev/sdb'`,
+  // An unknown name with only a slash or a pattern behind it may be empty, and then this is the whole disk.
+  `${RM} $A/`,
+  `${RM} "$A"/*`,
+  `A=/; ${RM} $A/*`,
+  `A=/tmp/x; A=; ${RM} $A/*`,
+  `false && A=/tmp/x/y; ${RM} $A/*`,
+  `if x; then A=/tmp/x/y; fi; ${RM} $A/*`,
+  `A=/tmp/x/y; bash -c '${RM} $A/*'`,
+  `(A=/tmp/x/y); ${RM} $A/*`,
+  `A=/tmp/x/y ${RM} $A/*`,
   'cat image.iso > /dev/sda',
   BOMB,
   // Database schema destruction and agent deletion.
@@ -478,6 +475,58 @@ export const NOW_ALLOWED: string[] = [
   `rg '${ROOT_DELETE}' src`,
   `git grep -n "${CLEAN}" -- docs`,
   `curl -s -X POST http://localhost:9/notes -H 'Content-Type: application/json' -d '{"text":"${CLEAN} was refused"}'`,
+  // dd that writes a file, the bin or plain output: no device is written (29 December 2026).
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=backup.img`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/stdout`,
+  `perl -e 'alarm 20; system(@ARGV)' ${DD_READ}a of=/dev/null`,
+  `sh -c "$CMD"; ${DD_READ}a of=/dev/null`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null > scratch-output.txt`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null >> log.txt`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null &> out.txt`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null >& out.txt`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null <> rw.txt`,
+  `sh -c '${DD_READ}a of=/dev/null > out.txt'`,
+  `sudo ${DD_READ}a of=/dev/null`,
+  `watch ${DD_READ}a of=/dev/null`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}a of=/dev/null | python3 x.py`,
+  `python3 -c "import os; os.system('${DD_READ}a of=/dev/null')"`,
+  `perl -e 'alarm 20; exec @ARGV' /bin/${DD_READ}a of=/dev/null`,
+  `perl -e 'alarm 20; exec @ARGV' '${DD_READ}a' of=/dev/null`,
+  `perl -e 'alarm 20; exec @ARGV' p${DD_READ}a of=/dev/null`,
+  `f=/Volumes/cold/a.tar; perl -e 'alarm 20; exec @ARGV' ${DD_READ}$f of=/dev/null bs=1m count=50 2>&1 | tail -1`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}"$f" of=/dev/null`,
+  `env LC_ALL=$L ${DD_READ}a of=/dev/null`,
+  `${DD_READ}/dev/zero of=/tmp/guard-scratch/file bs=1m count=4 2>&1 | tail -1`,
+  `P=/private/tmp/guard-scratch; ${DD_READ}/dev/urandom of=$P/seed bs=1 count=9 2>/dev/null; bash $P/run.sh`,
+  // A pattern with a plain start below the scratch folder, and a name whose value stands in the same text.
+  `ssh h '${RM} /private/tmp/example-*'; bash b.sh`,
+  `A=/private/tmp/guard-scratch/one; ${RM} $A/out; bash $A/x.sh`,
+  `A=/private/tmp/guard-scratch/one; ${RM} "$A/"; bash x.sh`,
+  `${RM} "\${A:?}"/*`,
+  // A folder of its own is not the disk, whoever reads the text.
+  ...['/tmp/tp-1', '/private/tmp/em-2/x', '/nonexistent-placeholder', '/nonexistent-placeholder/*', '"/tmp/out-copy"', '/tmp/$X', '/tmp/a "$Y"', '/Users/somebody/work/node_modules']
+    .map((target) => `cat > l.sh <<'E'\n${RM} ${target}\nE\nbash l.sh`),
+  `ssh build-host '${RM} /tmp/tp-1'`,
+  `cat > a.py <<'PY'\nimport os\nfor c in ('${RM} /tmp/a-1','cd /private/tmp && ls'): os.system(c)\nPY\npython3 a.py`,
+  `python3 <<'PY'\nprint(1)\n${RM} /tmp/guard-scratch`,
+  [reportSpace, batch, "bash -c '" + batch + "'"].join('\n'),
+  ['python3 - <<\'PY\'', batch, 'PY'].join('\n'),
+  [reportSpace, batch, "echo 'unfinished"].join('\n'),
+  `${RM} /tmp/guard-scratch/deep; python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch/deep")\nPY`,
+  `${RM} /tmp/guard-scratch/$RUN_NAME; awk 'NR==1' notes`,
+  `${RM} /tmp/guard-scratch/./deep; awk 'NR==1' notes`,
+  // A letter: quoted words, an attachment or a note file that a script file gets as its data.
+  `cat > m.txt <<'E'\nThe rule '${ROOT_DELETE}' stays.\nE\npython3 send.py m.txt a b`,
+  `bash tools/send.sh echo-x "the row says '${ROOT_DELETE}' at $T"; bash b.sh`,
+  `./send.sh a 'subject' <<'M'\nnever ${ROOT_DELETE}\nM\nbash b.sh`,
+  // A script that is only checked for its form.
+  `python3 - <<'PY'\nopen('l.sh','w').write('${ROOT_DELETE}')\nPY\nbash -n l.sh`,
+  // A Python file that starts nothing, written and then run.
+  `cat > a.py <<'PY'\nprint('never ${ROOT_DELETE}')\nPY\npython3 -I a.py | tail -3; bash b.sh`,
+  `python3 - <<'PY'\nprint('never ${FORCE_PUSH}')\nPY\nbash b.sh`,
+  // A report whose text a Python text only reads and prints. It was kept refused on purpose until this could be told from a text that runs it.
+  `cd /tmp/guard-scratch && echo "retake: matched \\"${ROOT_DELETE}\\" at the start" >> retake.log; printf '%s ("Catastrophic command detected: ${ROOT_DELETE}")' "$(date +%H:%M)" > body.txt && python3 - <<'EOF'\nprint(open('body.txt').read())\nEOF`,
 ];
 
 export function registerUpdateParity(ctx: GuardFixture): void {
@@ -503,7 +552,8 @@ export function registerUpdateParity(ctx: GuardFixture): void {
 /** Every per-writer case, for one writer. Titles match the single file's, writer by writer. */
 export function registerWriterSuite(ctx: GuardFixture, writer: Writer): void {
   describe(`${writer} guard: patterns anchored to the command and its target`, () => {
-  it.each(ALWAYS_REFUSED)('table 1, always refused: %s', (command) => {
+  // A command of several lines gets a title of one line, so a report of failed cases can be read by name.
+  it.each(ALWAYS_REFUSED.map((c): [string, string] => [c.replace(/\s*\n\s*/g, ' // '), c]))('table 1, always refused: %s', (_name, command) => {
     const result = ctx.run(writer, command);
     expect(result.status, result.stderr).toBe(2);
     expect(result.stderr).toContain('BLOCKED: Catastrophic');

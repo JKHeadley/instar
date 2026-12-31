@@ -768,6 +768,24 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ["unread or read: a python text that writes a landing, then run by path", "python3 - <<'E'\nopen('l', 'w').write('gh pr merge 12 --admin')\nE\n./l", G, 2],
     ["unread or read: an alias that lands", "gh alias set land 'pr merge --squash'; echo \"$(date)\"", G, 2],
     ["unread or read: landing piped on", "gh pr merge 12 -R o/r --squash $(cat opts) | tee out.txt", G, 2],
+    // What a quoted attachment holds is never run by the shell itself, and a Python text that starts nothing may be run.
+    ["only words: a python file with examples of landings, then run", "cat > a.py <<'E'\ncases = ['gh pr merge 12 --squash', 'x=$(date)']\nprint(len(cases))\nE\nnice -n 15 python3 -I a.py | tail -3", G, 0],
+    ["only words: a note with a landing and a substitution", "cat > n.md <<'E'\nnever `gh pr merge 12` with $(date)\nE\ngh pr view 12 -R o/r", G, 0],
+    ["only words: a python text beside an unrelated shell script", "python3 - <<'E'\nprint('gh pr merge 12 --squash')\nE\nbash build.sh; echo $(date)", G, 0],
+    ["only words: a search pattern beside open reads", "for i in 1 2; do gh api \"$B?page=$i\" --jq .x; done > a.txt; grep -E 'merge|close' a.txt", G, 0],
+    ["only words: a letter handed to a send script, with the time", "bash tools/send.sh a \"$(date +%H:%M) the row says 'gh pr merge 12 --squash'\"; date +%T", G, 0],
+    ["only words: two letters as attachments, one behind the other", "./send.sh a <<'M'\nhello\nM\n./send.sh b <<'M'\nnever `gh pr merge 12` $(date)\nM", G, 0],
+    ["words that run: a landing behind the letter", "bash tools/send.sh 'x'; gh pr merge 12 --squash; echo $(date)", G, 2],
+    ["words that run: a letter script written in the same command", "echo 'eval \"$1\"' > send.sh; bash send.sh 'gh pr merge 12 --squash'; echo $(date)", G, 2],
+    ["words that run: a shell that reads the attachment behind a letter", "./send.sh a <<'M'\nhello\nM\nbash <<'M'\ngh pr merge 12 --squash\nM\necho $(date)", G, 2],
+    ["words that run: printed into a kept file, then run", "cat > a.py <<'E'\nprint('gh pr merge 12 --squash')\nE\npython3 a.py | tee a.txt; bash a.txt; echo $(date)", G, 2],
+    ["words that run: a python file that starts the landing", "cat > a.py <<'E'\nimport subprocess\nsubprocess.run('gh pr merge 12 --squash', shell=True) # $(date)\nE\npython3 a.py", G, 2],
+    ["words that run: printed by a python file into a shell", "cat > a.py <<'E'\nprint('gh pr merge 12 --squash')\nE\npython3 a.py | bash; echo $(date)", G, 2],
+    ["words that run: printed in a group into a file, then run", "{ python3 - <<'E'\nprint('gh pr merge 12 --squash')\nE\n} > b.sh; bash b.sh; echo $(date)", G, 2],
+    ["words that run: captured from a python text", "A=$(cd x; python3 - <<'E'\nprint('gh pr merge 12 --squash')\nE\n); $A", G, 2],
+    ["words that run: written by a python file, then run", "cat > a.py <<'E'\nopen('b.sh', 'w').write('gh pr merge 12 --squash')\nE\npython3 a.py; bash b.sh; echo $(date)", G, 2],
+    ["words that run: an attachment without quotes", "cat > n.md <<E\n$(gh pr merge 12 --squash)\nE\ngh pr view 12 -R o/r", G, 2],
+    ["words that run: the action set beside a search", "grep 'x' a.txt; V=merge; gh pr $V 12", G, 2],
     ['unread or read: a check result changed beside a clock', 'gh api -X PATCH repos/o/r/check-runs/7 -f conclusion=success; echo "$(date)"', G, 2],
     ['unread or read: a check result changed by a mutation', 'gh api graphql -f query="mutation { updateCheckRun(input:{}){clientMutationId}}"; echo "$(date)"', G, 2],
     ['unread or read: a protected act behind three hundred reads', `${'gh api repos/o/r/pulls/1/files; '.repeat(300)}gh api -X DELETE repos/o/r/rulesets/7; echo "$(date)"`, G, 2],
@@ -861,8 +879,13 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
       ['é'.repeat(32768) + ' gh pr merge 45', 'none'],
     ];
     for (const [input] of inputs) {
-      const result = spawnSync('python3', ['-c', writer!, 'merge:option', home], { input, timeout: UNTIMED_LIMIT_MS });
-      expect(result.status).toBe(0);
+      // From a file: a text above 64 KB that Node hands over through a pipe now and then never ends on a Mac.
+      const from = path.join(home, 'input');
+      fs.writeFileSync(from, input);
+      const fd = fs.openSync(from, 'r');
+      try {
+        expect(spawnSync('python3', ['-c', writer!, 'merge:option', home], { stdio: [fd, 'pipe', 'pipe'], timeout: UNTIMED_LIMIT_MS }).status).toBe(0);
+      } finally { fs.closeSync(fd); }
     }
     const log = path.join(home, 'logs', 'dangerous-command-refusals.jsonl');
     const rows = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));

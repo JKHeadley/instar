@@ -67,27 +67,35 @@ describe.each(['init', 'updated', 'template'])('%s SQL command context', (writer
     `rg --pre="sqlite3 fixture.db '${SQL}'" src`,
     `rg pattern <(sqlite3 fixture.db '${SQL}')`,
     `python3 -c 'from pathlib import Path; import sqlite3; Path = sqlite3.connect("fixture.db"); Path.execute("${SQL}")'`,
+    `rg "${SQL}`,
+    `rg '${SQL}' src # note\nsqlite3 fixture.db '${SQL}'`,
+    `rg '${SQL}' src |& sqlite3 fixture.db '${SQL}'`,
+    `cat <<'EOF'${String.fromCharCode(11)}\nliteral\nEOF${String.fromCharCode(11)}\nsqlite3 fixture.db '${SQL}'\nEOF`,
+    `cat <<'EOF'foo\nliteral\nEOFfoo\nsqlite3 fixture.db '${SQL}'\nEOF`,
+  ])('retains SQL protection where a database gets the words: %s', (command) => {
+    const result = run(writer, command);
+    expect(result.status, result.stderr).toBe(2);
+    expect(result.stderr).toContain('BLOCKED');
+    expect(fs.existsSync(path.join(dir, 'fixture.db'))).toBe(false);
+  });
+
+  // No database program and no database call gets the words here: a search looks for them, a Python text writes them into a file.
+  it.each([
     `python3 -c 'from pathlib import Path; Path = other; Path("source.ts").write_text("${SQL}")'`,
     `python3 -c 'from somewhere import Path; Path("source.ts").write_text("${SQL}")'`,
-    `rg "${SQL}`,
     `RIPGREP_CONFIG_PATH=config rg '${SQL}' src`,
     `rg $FLAGS '${SQL}' src`,
     `rg "$FLAGS" '${SQL}' src`,
     `rg --pre$EMPTY '${SQL}' src`,
     `rg * '${SQL}' src`,
-    `rg '${SQL}' src # note\nsqlite3 fixture.db '${SQL}'`,
-    `rg '${SQL}' src |& sqlite3 fixture.db '${SQL}'`,
-    `cat <<'EOF'${String.fromCharCode(11)}\nliteral\nEOF${String.fromCharCode(11)}\nsqlite3 fixture.db '${SQL}'\nEOF`,
-    `cat <<'EOF'foo\nliteral\nEOFfoo\nsqlite3 fixture.db '${SQL}'\nEOF`,
     `'rg'evil '${SQL}' src`,
     `"|" rg '${SQL}' src`,
     `printf -v RIPGREP_CONFIG_PATH '%s' config; rg '${SQL}' src`,
     `zsh -c "rg '${SQL}' src"`,
-  ])('retains SQL protection for execution or unknown programs: %s', (command) => {
+  ])('lets the words go on where nothing hands them to a database: %s', (command) => {
     const result = run(writer, command);
-    expect(result.status, result.stderr).toBe(2);
-    expect(result.stderr).toContain('BLOCKED');
-    expect(fs.existsSync(path.join(dir, 'fixture.db'))).toBe(false);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).not.toContain('BLOCKED');
   });
 
   it('uses executable fields in positional JSON rather than description text', () => {
@@ -98,12 +106,10 @@ describe.each(['init', 'updated', 'template'])('%s SQL command context', (writer
     expect(run(writer, JSON.stringify({ command: `rg '${SQL}' src`, tool_input: { cmd: `sqlite3 fixture.db '${SQL}'` } })).status).toBe(2);
   });
 
-  it('retains the original SQL protection when the context classifier fails', () => {
+  it('retains the original SQL protection when neither reader of the command answers', () => {
     const shimDir = path.join(dir, `failed-python-${writer}`);
     fs.mkdirSync(shimDir);
-    const python = spawnSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim();
-    expect(python).not.toBe('');
-    fs.writeFileSync(path.join(shimDir, 'python3'), `#!/bin/sh\nif [ "$1" = "-" ]; then exit 7; fi\nexec '${python.replaceAll("'", "'\\''")}' "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(shimDir, 'python3'), '#!/bin/sh\nexit 7\n', { mode: 0o755 });
     expect(run(writer, `rg '${SQL}' src`, { PATH: `${shimDir}${path.delimiter}${process.env.PATH}` }).status).toBe(2);
   });
 
@@ -111,11 +117,12 @@ describe.each(['init', 'updated', 'template'])('%s SQL command context', (writer
     expect(fs.readFileSync(scripts[writer], 'utf8')).toContain(SQL_COMMAND_CONTEXT_CHECK);
   });
 
-  it('retains matching when tool or shell startup configuration is inherited', () => {
-    expect(run(writer, `rg '${SQL}' src`, { RIPGREP_CONFIG_PATH: 'fixture-config' }).status).toBe(2);
+  it('an inherited tool or shell setting does not turn a search into a database call', () => {
+    expect(run(writer, `rg '${SQL}' src`, { RIPGREP_CONFIG_PATH: 'fixture-config' }).status).toBe(0);
     const startup = path.join(dir, `startup-${writer}.sh`);
     fs.writeFileSync(startup, '# safe fixture startup\n');
-    expect(run(writer, `sh -c "rg '${SQL}' src"`, { BASH_ENV: startup }).status).toBe(2);
+    expect(run(writer, `sh -c "rg '${SQL}' src"`, { BASH_ENV: startup }).status).toBe(0);
+    expect(run(writer, `sh -c "sqlite3 fixture.db '${SQL}'"`, { BASH_ENV: startup }).status).toBe(2);
   });
 
   it('preserves level-two self-verification for executable SQL', () => {

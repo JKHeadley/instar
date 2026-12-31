@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-guard-asks-for-the-harm-and-steady-guard-test",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T14:57:31.838Z",
+  "artifactPath": "upgrades/side-effects/group-guard-asks-for-the-harm-and-steady-guard-test.md",
+  "artifactSha256": "f337d25d63b2810402f7b31d937a7030f1cc0cad76caaad424d3691c1c5918c1",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/dangerousCommandAnchor.ts",
+    "src/core/prMergeGuard.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/unit/dangerous-command-guard-command-context.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-own-work.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small changes of one guard. The first lets four rules ask for the harm itself instead of words, and stops one harm that was missed. The second changes only how one test hands over its long text. The rules for a push by force and for formatting a disk stay as they are, no setting is added, and nothing is deleted.",
+  "eli16Path": "upgrades/side-effects/guard-asks-for-the-harm-and-steady-guard-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-guard-asks-for-the-harm-and-steady-guard-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "06c28a5ef7c1da89041f22f4a0013fea06b2f1be0af9ab2e4bd23c7b3efd9e29",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T14:57:32.317Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added by either of the two."
+  }
+}
