@@ -540,7 +540,7 @@ export interface AppOwnerReceiverDeps {
   storedEpoch(recordKey: string): number | null;
   /** Sentinel, as the send route uses it. Absent or throwing fails open. */
   /** `messageKey` identifies the message, so a re-sent forward reuses its first verdict. */
-  classify?(text: string, alias: number, messageKey?: string): Promise<'kill' | 'interrupt' | 'pause' | 'deliver'>;
+  classify?(text: string, alias: number, messageKey: string, history: import('./emergencyStopJudge.js').StopHistory): Promise<'kill' | 'interrupt' | 'pause' | 'deliver'>;
   /** The durable receipt's `injected` marker. */
   markInjected(session: string, messageId: string): void;
   report?(what: string, detail: string): void;
@@ -643,7 +643,11 @@ async function deliverForwarded(s: AppConversationService, key: string, f: AppFo
   if (!s.deps.registry.isAppBound(alias)) s.deps.registry.bindApp(alias);
   if (d.classify && f.event.text) {
     let verdict: 'kill' | 'interrupt' | 'pause' | 'deliver' = 'deliver';
-    try { verdict = await d.classify(f.event.text, alias, `app:${key}:${f.event.messageId}`); } catch { /* @silent-fallback-ok — FAIL-OPEN: a classifier error routes the message normally, as on the Telegram path */ }
+    try {
+      // A forward has no local phone grant. Never assume a member can read a stamped row.
+      verdict = await d.classify(f.event.text, alias, `app:${key}:${f.event.messageId}`,
+        () => s.store.messagesBefore(f.event, row => f.ownerConfirmed === true || !row.accessStamp));
+    } catch { /* @silent-fallback-ok — FAIL-OPEN: a classifier error routes the message normally, as on the Telegram path */ }
     if (verdict === 'interrupt') s.pause(key); // the running step only; the message is delivered below
     else if (verdict !== 'deliver') { actOnUrgent(s, key, { ...f, urgent: verdict === 'kill' ? 'stop' : 'pause' }, f.event.messageId); return; }
   }

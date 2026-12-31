@@ -161,6 +161,8 @@ export interface PinEvent extends AppEventBase {
   source: 'app' | 'telegram';
 }
 export type PinnedByRole = 'owner' | 'msp' | 'team' | 'telegram';
+type RecentMessage = Pick<MessageEvent, 'conversationKey' | 'eventId' | 'at' | 'role' | 'text' | 'accessStamp' | 'senderPerson'>;
+
 export type AppEvent = CreatedEvent | LabelEvent | TombstoneEvent | MessageEvent | DeliveryEvent | MediaMessageEvent | PurgeEvent | PlatformMediaEvent | TranscriptEvent | PinEvent;
 
 /** The id of a pinned message: an app message id, a Telegram message id, or a Slack ts. */
@@ -569,7 +571,24 @@ export class AppConversationStore {
     return () => { this.appendListeners.delete(fn); };
   }
 
+  // A bounded window of committed local and replicated messages. Never open a history file for a stop.
+  private readonly recentMessages: RecentMessage[] = [];
+
+  messagesBefore(event: RecentMessage, visible: (row: RecentMessage) => boolean) {
+    const rows = this.recentMessages.filter(row => row.conversationKey === event.conversationKey);
+    const at = rows.findIndex(row => row.eventId === event.eventId);
+    if (at < 0) return [];
+    return rows.slice(0, at).filter(row => row.at <= event.at && visible(row))
+      .sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0).slice(-3)
+      .map(row => ({ from: row.role === 'operator' ? 'person' as const : 'agent' as const, text: row.text }));
+  }
+
   private notifyAppended(event: AppEvent, replicated: boolean): void {
+    if (event.kind === 'message' || event.kind === 'media-message') {
+      const { conversationKey, eventId, at, role, text, accessStamp, senderPerson } = event;
+      this.recentMessages.push({ conversationKey, eventId, at, role, text, accessStamp, senderPerson });
+      if (this.recentMessages.length > 128) this.recentMessages.shift();
+    }
     for (const fn of this.appendListeners) {
       try { fn(event, { replicated }); } catch (err) {
         this.reportOnce('append-listener', `an observer of new conversation events failed (${err instanceof Error ? err.message : String(err)}); the event itself was stored`);

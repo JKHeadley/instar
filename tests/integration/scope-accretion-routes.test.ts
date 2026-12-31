@@ -24,6 +24,8 @@ import path from 'node:path';
 import { AutonomousRunStore } from '../../src/core/AutonomousRunStore.js';
 import { stopAutonomousTopic } from '../../src/core/AutonomousSessions.js';
 import { createRoutes } from '../../src/server/routes.js';
+import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
+import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
 import { CompletionEvaluator } from '../../src/core/CompletionEvaluator.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
@@ -619,6 +621,21 @@ describe('POST /autonomous/:topic/condition: the goal of a running run changes o
     s.hears({ messageId: 74, at: Date.now() - 3_600_000 });
     for (const id of [71, 72, 73, 74]) expect((await s.change(id)).body.error).toBe('message-not-found');
     expect(await s.judgedGoal()).not.toContain(NEW);
+  });
+
+  it('checks message origin before accepting a goal change through Telegram', async () => {
+    ProcessIntegrity.reset();
+    ProcessIntegrity.initialize('1.2.36', null); // the route answers only when the server knows its version
+    const s = await setup();
+    Object.assign(s.telegram, { logInboundMessage: () => {}, onTopicMessage: () => {} });
+    const arrive = (messageId: number, extra = {}) => request(s.app).post('/internal/telegram-forward').set('Authorization', 'Bearer test')
+      .set(LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret(tmp))
+      .send({ topicId: 9984, text: 'Leave the feature, write me the report instead.', fromUserId: 501, messageId, timestamp: new Date().toISOString(), ...extra }).expect(200);
+    await arrive(76, { viaBot: true });
+    expect((await s.change(76)).body.error).toBe('message-not-found');
+    await arrive(77);
+    expect((await s.change(77)).status).toBe(200);
+    ProcessIntegrity.reset();
   });
 
   it('takes one message for one change, also when it is delivered a second time', async () => {

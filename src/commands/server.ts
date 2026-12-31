@@ -32335,8 +32335,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         const appOwnerReceiver = createAppOwnerReceiver({
           service: () => _appConversationService,
           storedEpoch: (rk) => ownReg.read(rk)?.ownershipEpoch ?? null,
-          classify: sentinel ? async (text, alias, messageKey) => {
-            const d = await sentinel.decideInboundDisposition(text, alias, messageKey);
+          classify: sentinel ? async (text, alias, messageKey, history) => {
+            const d = await sentinel.decideInboundDisposition(text, alias, messageKey, true, history);
             return d.disposition === 'route-through' ? 'deliver' : d.disposition;
           } : undefined,
           markInjected: (session, messageId) => _inboundQueue?.markRemoteInjected(session, messageId),
