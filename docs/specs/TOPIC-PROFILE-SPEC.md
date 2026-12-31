@@ -1057,38 +1057,33 @@ or a request body. Wired per surface:
   platform-authenticated surfaces**; §10.3's self-DoS-closure claim is scoped accordingly (the HTTP
   surface is token-trust by construction — anything holding the shared token is already
   operator-equivalent for this server's API, and the audit now says so instead of laundering it).
-  - **One exception: the owner's standing instruction to leave Codex** (`topicProfiles.standingEngineRule`,
-    absent by default, `src/core/standingEngineRule.ts`). A conversation in which only the agent writes never
-    gets a bound operator, so the refusal above also stopped a move the owner had ordered in advance for
-    every case. The setting names where the instruction stands and which conversations are workers; it
-    cannot say what the instruction is, because the code holds the fingerprint of its whole text. At each
-    write the server proves all of: the instruction is the owner's own message in the owner's own
-    conversation, with exactly that text; the target is named, is listed in `sessions.standingSessions`
-    and has a live session here; it has no binding of any kind and is no team conversation; the message
-    log on this machine holds only the agent's messages there, and something older than the conversation
-    stands before its first row (which shows that its beginning was not trimmed, and no more); its engine is
-    Codex and was set when the conversation was created, not chosen later; there are usable Codex accounts
-    and a current reading shows every one of them at its limit (accounts that are off, excluded or read too
-    long ago prove nothing); the Claude account the server would choose has room by a current reading. The
-    write may carry only
-    `framework: claude-code` and a model. Anything missing or unreadable leaves the refusal as it is, and
-    the audit names the reason. All of it except the log is checked once more under the conversation's write
-    lock, so a choice or an operator that arrives meanwhile stays. Of the log, the message counters of both
-    conversations are compared there: a message logged since before the read stops this attempt, and the next
-    one reads anew. An accepted write is recorded as `standing-rule:<topic>:<message>`; while
-    it is the current change (compared under the same lock), one undo takes it back, and the rule does not
-    move that conversation again.
-  - **On the same list: model, thinking mode and effort of a worker conversation.** Nobody writes there, so nobody
-    could ever be bound, and the refusal also stopped the settings an agent gives its own workers. A write that
-    carries only these fields, each with a value, needs no instruction and no quota reading. It needs the rest: the
+  - **One exception: engine and model of a conversation without an operator** (`src/core/standingEngineRule.ts`, no setting).
+    A conversation in which only the agent writes never gets a bound operator, so the refusal above left no way to
+    change its engine: a person had to write there first. An agent's write may carry `framework` (Claude Code or
+    Codex, in either direction), a model for the engine it has, or both, when all of this holds: nobody but the owner ever wrote
+    there, told by the owner's number in the log row, and something older than the conversation stands before its
+    first row (its beginning was not trimmed); the agent itself wrote after the owner's last message, because the new
+    engine does not get the whole conversation; no binding to anybody but the owner, and no team conversation; the
+    engine was never set, or this rule set it, or it carries the mark of the creation and the conversation is on the
+    list of workers (`topicProfiles.standingEngineRule.workerTopics`; the mark alone proves nobody); nothing is parked
+    or waiting; the account the server would choose on that engine has room for that model by a current reading. Another
+    person, an unknown writer, the general token, anything missing or unreadable leaves the refusal as it is. The
+    audit names the reason and the names of the fields asked for, never their values. Without room, while a message
+    waits, and on the engine it already has the caller is told that, not to have a person write there. All of it except the log is checked once more under the conversation's write lock, with the message counter and
+    the whole profile: what arrived meanwhile stays, and the next attempt reads anew. An accepted write is recorded as
+    `standing-rule:worker`; one undo takes it back, and the rule does not move that conversation again. It is no order
+    to move anything, and a message of the owner is not read as one.
+  - **On the list of workers: model, thinking mode and effort.** Nobody writes there, so nobody could ever be bound,
+    and the refusal also stopped the settings an agent gives its own workers. A write that
+    carries only these fields, each with a value, needs no quota reading. It needs the rest: the
     conversation is named, is standing with a live session, has no binding, is no team conversation, and the log
     reaches back and holds no person's message; a worker that never posted a line passes when the log begins before
     the conversation. The engine stays and is Claude Code or Codex. The current settings come from the creation or
     from this rule: a choice by anyone else stays, and so does one written with the general token, because the
     owner's dashboard uses it too. A parked pin or a change that waits stops it. The list, the binding, the session,
     the message counter and the whole profile are compared again under the lock. The record says
-    `standing-rule:worker`; the move off Codex above still accepts such a conversation, because its engine was not
-    touched. Naming a conversation opens both, so none is added for its settings alone if its engine must not move.
+    `standing-rule:worker`. Naming a conversation also lets its engine be changed when its mark is that of the creation,
+    so none is added for its settings alone if its engine must not move.
   - **Two exact changes of model that the owner ordered for every conversation** (`topicProfiles.orderedModels`, absent
     by default). The code holds a table: from which model, on which engine, to which one, and the fingerprint of the
     whole text that ordered it. The setting names only where each order stands. The conversation need not be on the
@@ -1104,7 +1099,7 @@ or a request body. Wired per surface:
     afterwards. One undo takes it back. Removing the setting ends it.
   - **Its limit, stated plainly:** the log is this machine's. A person's message that only another,
     unavailable machine saw can be missed. A log row that cannot be parsed stops the check only when it
-    contains the conversation's number; one without it goes unnoticed. The named list of workers stands against that; no question goes
+    contains the conversation's number; one without it goes unnoticed. For the settings the named list of workers stands against that; no question goes
     to other machines, and a machine that does not answer is never read as a "no".
 - **First message on a fresh topic** (round-2 adversarial, clamped round-3): operator auto-bind from
   the authenticated sender completes **BEFORE** the profile-write authorization check on that same
