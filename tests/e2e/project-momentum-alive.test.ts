@@ -27,7 +27,7 @@ const servers: AgentServer[] = [];
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
 
-function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string[], setup?: (tracker: InitiativeTracker, stateDir: string) => void, waitCheck?: import('../../src/core/MomentumWaitCheckService.js').MomentumWaitCheckService) {
+function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string[], setup?: (tracker: InitiativeTracker, stateDir: string) => void, waitCheck?: import('../../src/core/MomentumWaitCheckService.js').MomentumWaitCheckService, capture: Partial<import('../../src/server/projectMomentumCaptureRuntime.js').CaptureRuntimeDeps> = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'momentum-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -60,7 +60,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
     subscribeStop: null, runningSessions: sessionManager.listRunningSessions, readers: {}, scrub: (t) => ({ text: t }), checkpointRef: () => null,
     linkedProgressAttempt: () => localOwner ? { key: 'owner-local', attemptKey: null } : null,
     unread: { union, ownerOf: () => null, readable: (keys) => new Set(localOwner ? keys : []) },
-    cosClaim: null, isOwnerPaused: () => false, isParked: () => false, intervalMs: 180_000,
+    cosClaim: null, isOwnerPaused: () => false, isParked: () => false, intervalMs: 180_000, ...capture,
   });
   stops.push(rt.stop);
   // The bound session's write path: the real bind-token auth, the Chief of Staff's binding answer, and the replicated
@@ -92,7 +92,7 @@ function boot(enabled: boolean, localOwner = true, s12b = false, routed?: string
     chiefOfStaffLoop: { closedProjectTimes: () => new Map(), bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
     replicatedRecordEmitter: emitter as never } as never);
   servers.push(server);
-  return { ownerFix, leasePass: rt.leasePass, app: server.getApp() as express.Express, config: config as { dashboardPin?: string }, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
+  return { ownerFix, turnEnd: rt.capture, leasePass: rt.leasePass, app: server.getApp() as express.Express, config: config as { dashboardPin?: string }, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
 }
 
 afterAll(async () => {
@@ -361,6 +361,25 @@ it('the running server retains an acknowledged delivery alarm when another repai
   expect(routed.filter(text => text.includes('delivery-stuck'))).toHaveLength(1);
   expect(entries.some(e => e.data.recordType === 'cos-request' &&
     (e.data.body as Record<string, unknown>).alarmId === 'alarm1' && (e.data.body as Record<string, unknown>).step === 'respawn')).toBe(true);
+});
+
+it('a project number that moves toward its goal is progress for a step whose pull request cannot be read, and finishes nothing', async () => {
+  const { stepMarkSources } = await import('../../src/server/projectMomentumMetricCheck.js');
+  const { latestFreshness } = await import('../../src/core/MomentumCaptureService.js');
+  let best = 3;
+  const numbers = stepMarkSources(() => ({ stepMarks: () => [{ nodeId: 'n1', sourceId: 'metric:tastings/n1#start', best, better: 'up', at: Date.now(), fresh: true }] }) as never);
+  const { app, entries, turnEnd } = boot(true, true, false, undefined, undefined, undefined, { stepMarks: numbers.stepMarks, readers: { metric: numbers.read } as never });
+  const look = async (id: string) => {
+    await turnEnd.handle({ id, conversationKey: KEY, tmuxSession: 'echo-project-momentum', framework: 'claude-code', at: Date.now() } as never);
+    return latestFreshness(entries, KEY)?.verdict;
+  };
+  expect(await look('one')).toBe('couldnt-check');
+  best = 4;
+  expect(await look('two')).toBe('progress');
+  expect(await look('three')).toBe('couldnt-check');
+  const view = await request(app).get(`/work/projects/${KEY}/momentum`).set(auth);
+  expect(view.status).toBe(200);
+  expect(view.body.momentum.nodes).toMatchObject([{ nodeId: 'n1', status: 'active' }]);
 });
 
 it('carries the judge allowance through the running server to the wait status', async () => {
