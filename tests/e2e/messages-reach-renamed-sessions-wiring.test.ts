@@ -26,6 +26,8 @@ describe('messages-reach-renamed-sessions wiring', () => {
 
   it('a message for a closed conversation reaches the real start path, limits and stop record', () => {
     expect(routerBlock).toMatch(/waker: messageWaker,/);
+    // A letter that waits here goes on to the computer that owns its conversation and is up.
+    expect(routerBlock).toMatch(/conversationOn: \(target\) => conversationElsewhere\(\{\s*topicForListedName, operatorWroteAt, lastStop: \(topicId\) => operatorStopTimes\.lastStop\(topicId\),\s*ownerUp: [\s\S]{0,200}isOwnerReachableShared\(held\.ownerMachineId\)/);
     const wakerBlock = src.slice(src.indexOf('const messageWaker = new MessageWaker('), src.indexOf('const messageRouter = new MessageRouter('));
     expect(wakerBlock).toMatch(/start: \(\) => _ordersBridge\.startConversation,/);
     expect(wakerBlock).toMatch(/lastStop: \(topicId\) => operatorStopTimes\.lastStop\(topicId\)/);
