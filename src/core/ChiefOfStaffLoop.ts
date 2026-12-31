@@ -1,3 +1,4 @@
+import { projectState, projectWaitWords, PROJECT_STATE_WORDS } from './projectStateWords.js';
 import { unenrolledPacing } from './MomentumEnrollment.js';
 import type { ChiefOfStaffDashboardUnion } from './ChiefOfStaffDashboardJournal.js';
 import { activeAgentWait, agentWaitCovers, agentWaitTurnedSince, reasonKey, AGENT_WAIT_EVENT, AGENT_WAIT_MAX_DAYS, AGENT_WAIT_MAX_MS, AGENT_WAIT_REASON_MAX, type AgentWait } from './ChiefOfStaffAgentWait.js';
@@ -572,6 +573,7 @@ export interface ChiefOfStaffLoopDeps {
   projectTitle?: (project: BoundProject) => string | null;
   /** Hours in the agent's timezone (0–23) for the note time. */
   localHour: (nowMs: number) => number;
+  timeZone?: string;
   /** Sign a renewal canonical with this machine's key (§4: the receiving machine signs the record). Required for `checkIn`. */
   sign?: (canonical: string) => string;
   /** §4: whether an owner principal can resolve at all; false ⇒ the lease can never be renewed and the note says so. */
@@ -664,7 +666,11 @@ export interface ProjectOverviewRow {
 type ProjectSummaryRow = Pick<ProjectOverviewRow,
   'conversationKey' | 'goal' | 'title' | 'lastVerdict' | 'lastCheckAt' | 'nextCheckAt' |
   'restartsWithoutProgress' | 'parked' | 'breakerTripped' | 'pausedBy'
-> & ProjectProgressStatus & { timing: 'known' | 'not-known'; nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true };
+> & ProjectProgressStatus & {
+  stateWords: string;
+  activity: 'moving' | 'waiting' | null;
+  progressWords: string | null;
+  timing: 'known' | 'not-known'; nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true };
 
 /**
  * When a project's read evidence last changed (pure): walk its checks oldest first, skip the ones that could not
@@ -1344,7 +1350,7 @@ export class ChiefOfStaffLoop {
   // same union while nothing changed, and a promise key re-folded every project on the main thread on every poll.
   private readonly dashboardProjections = new WeakMap<
     ChiefOfStaffDashboardUnion,
-    { at: number; value: Omit<LoopHealth, 'projects'> & { unknownLifecycleEvents: Record<string, number>; projects: ProjectSummaryRow[]; coverageComplete: boolean } }
+    { at: number; value: Omit<LoopHealth, 'projects'> & { unknownLifecycleEvents: Record<string, number>; projects: ProjectSummaryRow[]; projectCounts: { moving: number; waiting: number }; projectSummaryText: string; coverageComplete: boolean } }
   >();
 
   async dashboardSnapshot() {
@@ -1379,8 +1385,15 @@ export class ChiefOfStaffLoop {
       coverageComplete: complete !== null,
       checkInHours: this.d.config().operatorLeaseHours,
     };
-    this.dashboardProjections.set(union, { at, value });
-    return value;
+    const projects = value.projects;
+    const projectCounts = {
+      moving: projects.filter(p => p.activity === 'moving').length,
+      waiting: projects.filter(p => p.activity === 'waiting').length,
+    };
+    const projectSummaryText = projects.map(p => [`${p.title} · ${p.stateWords}`, p.progressWords].filter(Boolean).join(' · ')).join('\n');
+    const snapshot = { ...value, projectCounts, projectSummaryText };
+    this.dashboardProjections.set(union, { at, value: snapshot });
+    return snapshot;
   }
 
   /** §5: one row per bound project (no evidence text; titles are the owner's). With `only`, that project's row alone:
@@ -1423,10 +1436,26 @@ export class ChiefOfStaffLoop {
       const waitKind = waiting ? waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) : null;
       const ref = waiting ? this.safe(() => currentWaitRef(union, p.conversationKey), null) : null;
       const done = waitKind === 'confirm' && this.confirmationDone(p, ref);
-      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: timing?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
+      const state = projectState({ lastVerdict: st.lastVerdict, parked: st.parked, pausedBy: p.binding.pausedBy });
+      const measured = state === 'moving' && p.binding.measureEvents?.length
+        ? this.measuredFor(p, p.doneDefinition.every(i => i.kind !== 'deterministic' || st.lastDoneItems?.[i.id] === 'pass'), now.getTime())
+        : null;
+      const wait = state === 'moving' ? projectWaitWords(activeAgentWait(p.binding, now.getTime()), st.lastWaitFacet,
+        measured?.items, now.getTime(), this.d.timeZone) : null;
+      const progress = this.verifiedProgress(p, union, now.getTime());
+      const progressWords = st.lastUnreadAt ? 'The last check could not read the evidence.'
+        : progress.lastProgressAt || !st.lastCheckAt || st.lastProgressAt === st.lastCheckAt ? null
+        : progress.progressCheckedAt && !progress.progressEvidenceComplete ? 'The progress evidence is incomplete.'
+        : 'No progress has been verified.';
+      const complete = measured?.rule === 'complete';
+      const stateWords = wait ?? (complete ? 'Complete by measurement · Open'
+        : state === 'moving' && st.lastUnreadAt ? PROJECT_STATE_WORDS.unknown : PROJECT_STATE_WORDS[state]);
+      const activity = wait ? 'waiting' as const : state === 'moving' && !complete && !st.lastUnreadAt ? 'moving' as const : null;
+      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: timing?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...progress,
+        stateWords, activity, progressWords,
         ...(waitKind ? { waitKind } : {}), ...(ref ? { waitEpisode: waitEpisodeId(ref) } : {}),
         ...(done ? { waitDone: true as const } : {}) };
-    });
+    }).sort((a, b) => Number(a.activity === 'waiting') - Number(b.activity === 'waiting'));
   }
 
   /**

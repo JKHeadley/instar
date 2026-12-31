@@ -138,7 +138,7 @@ describe('settleState: a verdict the judge could not call', () => {
     expect(moving({ lastEvidenceChangeAt: old, lastWaitFacet: 'all-held' }).stateWords).toBe('All steps waiting');
     expect(moving({ lastEvidenceChangeAt: old, agentWait: { itemId: 'a', until: iso(-72 * H), reason: 'the tests run first' } }).stateWords).toMatch(/^Waiting on us until /);
     const measured = [{ id: 'j', state: 'measuring', moved: true, condition: 'c', why: 'w', deadline: null, report: null, designatedAt: old, designatedBy: 'agent', reviewedIn: 'r', noticeDelivered: true }] as unknown as CosProjectRow['measured'];
-    expect(moving({ lastEvidenceChangeAt: old, measured, doneDefinition: [{ id: 'j', text: 'Feels right', kind: 'judgment', certify: 'owner-confirms' }], doneItems: {} }).stateWords).toBe('Moving');
+    expect(moving({ lastEvidenceChangeAt: old, measured, doneDefinition: [{ id: 'j', text: 'Feels right', kind: 'judgment', certify: 'owner-confirms' }], doneItems: {} }).stateWords).toBe('Agents are measuring it');
     expect(moving({ lastEvidenceChangeAt: undefined }).stateWords).toBe('Moving');
   });
   it('names the day of the last message in its conversation; what the checks saw still decides quiet or stalled', () => {
@@ -163,6 +163,19 @@ describe('settleState: a verdict the judge could not call', () => {
     expect(words({ lastVerdict: 'done-verified' })).not.toContain('Restarted');
     expect(words({ pausedBy: { who: 'Owner', at: iso(H), quote: 'wait', messageRef: 'telegram:1/2' } })).not.toContain('Restarted');
     expect(words({}, 'soon')).toBe('Stalled since Nov 13');
+  });
+  it('orders real work before waiting projects without changing pause or finish', () => {
+    const held = proj({ conversationKey: 'telegram:11', title: 'Ash', lastVerdict: 'moving', lastWaitFacet: 'all-held' });
+    const active = proj({ conversationKey: 'telegram:12', title: 'Oak', lastVerdict: 'moving', lastProgressAt: iso(H) });
+    const result = composeProjects([held, active], null, ctx);
+    expect(result.projects).toMatchObject([
+      { title: 'Oak', stateWords: 'Moving' },
+      { title: 'Ash', state: 'moving', stateWords: 'All steps waiting' },
+    ]);
+    expect(row({ ...held, pausedBy: { who: 'owner', at: iso(H), quote: 'Hold planting.', messageRef: 'telegram:11:1' } }).state).toBe('paused');
+    expect(row({ ...held, lastVerdict: 'done-verified' }).state).toBe('done');
+    expect(row({ ...held, lastWaitFacet: null, agentWait: { itemId: 'a', until: '', reason: 'The soil must dry.' } }).stateWords)
+      .toBe('Waiting on us: The soil must dry.');
   });
   it('sorts quiet after moving and before unknown', () => {
     const a = composeProjects([

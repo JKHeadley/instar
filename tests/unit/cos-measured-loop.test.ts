@@ -11,7 +11,7 @@ import { MessageStore } from '../../src/messaging/MessageStore.js';
 import { MessageRouter } from '../../src/messaging/MessageRouter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { chiefOfStaffRecordStoreSchema, buildRenewal, buildBindingPut, doneItemCheckRef, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { chiefOfStaffRecordStoreSchema, buildRenewal, buildBindingPut, buildCheckEvent, doneItemCheckRef, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, boundProjects, type ChiefOfStaffLoopDeps, type EvidenceBundle } from '../../src/core/ChiefOfStaffLoop.js';
 // @ts-expect-error — plain-JS console module
 import { chiefOfStaffNeedRows } from '../../dashboard/console/needs-model.js';
@@ -589,6 +589,63 @@ describe('after the move: remeasure requests, the late line, and closing (§§2.
     expect(ask.sent[0]).toContain(assignmentId);
     expect(requests(w).map((e) => e.data.delivered)).toEqual([false, false, false, false, false]);
     expect(itemB(l).state).toBe('overdue');
+  });
+
+  const recordMoving = (w: W, inspect: boolean) => {
+    w.now += 60_000;
+    const result = w.j.emit('m_a')(inspect ? 'project-inspection:sample' : 'check:sample', buildCheckEvent({
+      conversationKey: CK, verdict: 'moving', at: new Date(w.now).toISOString(), machine: 'm_a',
+      evidenceHash: 'b'.repeat(64), evidenceIds: [], progressSeen: false, doneItems: { pr: 'pass' },
+    }, inspect));
+    expect(result.outcome).toBe('emitted');
+  };
+  it('shows the measurement deadline for checks and inspections without counting progress', async () => {
+    for (const inspect of [false, true]) {
+      const { w, l } = await moved();
+      recordMoving(w, inspect);
+      const snap = await l.dashboardSnapshot();
+      expect(snap).toMatchObject({ projectCounts: { moving: 0, waiting: 1 },
+        projects: [{ lastVerdict: 'moving', stateWords: expect.stringMatching(/^Agents are measuring it · Report due /) }] });
+      expect(snap).toMatchObject({ projectSummaryText: expect.stringContaining('Report due') });
+    }
+  });
+  it('keeps a dated agent wait out of moving totals for checks and inspections', async () => {
+    for (const inspect of [false, true]) {
+      const w = w0(); bind(w);
+      const l = loop(w);
+      await l.tick();
+      const until = new Date(w.now + 3 * DAY).toISOString();
+      expect(await l.setAgentWait({ conversationKey: CK, itemId: 'b', until, reason: 'The glaze must cool.', session: 'kiln' })).toMatchObject({ ok: true });
+      recordMoving(w, inspect);
+      const snap = await l.dashboardSnapshot();
+      expect(snap).toMatchObject({ projectCounts: { moving: 0, waiting: 1 },
+        projects: [{ lastVerdict: 'moving', stateWords: expect.stringMatching(/^Waiting on us until .+: The glaze must cool[.]$/) }] });
+      expect(snap.projects[0]).not.toHaveProperty('waitKind');
+      w.now = Date.parse(until);
+      expect(l.projectsSummary()[0]).toMatchObject({ stateWords: 'Moving' });
+    }
+  });
+
+  it('keeps a verified transition ahead of an inspection that only found a wait', async () => {
+    const w = w0(); bind(w);
+    const emit = w.j.emit('m_a');
+    const key = 'telegram:55';
+    const at = new Date(w.now).toISOString();
+    emit('binding:' + key, buildBindingPut({ conversationKey: key, goal: 'Check the clay.', checkCadenceHours: 24,
+      doneDefinition: [{ id: 'sample', kind: 'deterministic', text: 'The sample holds.' }],
+      linked: { repos: [], branches: [], domains: [] }, confirmedBy: 'owner', confirmedAt: at } as never));
+    const check = { evidenceHash: 'c'.repeat(64), evidenceIds: [], machine: 'm_a', verdict: 'moving' as const, at };
+    emit('project-inspection:held', buildCheckEvent({ ...check, conversationKey: CK, progressSeen: false, waitFacet: 'all-held' }, true));
+    emit('check:before', buildCheckEvent({ ...check, conversationKey: key, progressSeen: false, doneItems: { sample: 'fail' } }));
+    w.now += 60_000;
+    emit('check:after', buildCheckEvent({ ...check, conversationKey: key, at: new Date(w.now).toISOString(), progressSeen: true, doneItems: { sample: 'pass' } }));
+    expect(await loop(w).dashboardSnapshot()).toMatchObject({
+      projectCounts: { moving: 1, waiting: 1 },
+      projects: [
+        { conversationKey: key, stateWords: 'Moving', lastProgressKind: 'done-item', progressWords: null },
+        { conversationKey: CK, stateWords: 'All steps waiting', activity: 'waiting' },
+      ],
+    });
   });
 
   it('one confirmed delivery ends it, at once or when the router reports it later', async () => {

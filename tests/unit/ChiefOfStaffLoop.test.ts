@@ -281,6 +281,7 @@ describe('ChiefOfStaffLoop — a check that could not read the evidence', () => 
     expect(checks(w)).toEqual(['moving', 'unknown']);
     expect(l.projectsSummary()[0]).toMatchObject({ lastVerdict: 'moving', lastCheckAt: new Date(T0).toISOString() });
     expect(l.projectsOverview()![0]).toMatchObject({ lastCheckUnreadable: true, lastNote: 'gather-failed' });
+    expect(l.projectsSummary()[0]).toMatchObject({ activity: null, progressWords: 'The last check could not read the evidence.' });
     w.now += 29 * 60_000; await l.tick();
     expect(tries).toBe(2);
     for (const expected of [3, 4]) { w.now += 30 * 60_000; await l.tick(); expect(tries).toBe(expected); }
