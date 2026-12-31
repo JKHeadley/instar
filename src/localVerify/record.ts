@@ -446,7 +446,7 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
     const o = x.outside as unknown as Record<string, unknown> | null;
     const whole = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
     if (!o || Object.keys(o).length !== 4 || typeof o.run !== 'string' || !o.run || o.run.length > 200 || ![o.files, o.home, o.again].every(whole)
-      || x.attempt !== undefined || x.kind !== undefined || x.outcome !== 'success') errors.push('outside');
+      || x.kind !== undefined || x.outcome !== 'success') errors.push('outside');
   }
   if (x.effectiveLimits !== undefined && !isValidEffectiveLimits(x.effectiveLimits)) errors.push('effectiveLimits');
   if (x.preflight !== undefined) {
