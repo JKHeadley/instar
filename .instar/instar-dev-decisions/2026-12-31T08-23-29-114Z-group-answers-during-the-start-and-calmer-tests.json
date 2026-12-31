@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-31T08:23:29.114Z",
+  "slug": "group-answers-during-the-start-and-calmer-tests",
+  "headCommit": "103160839edf89b91e515ba9a710706696e73447",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 187,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/compare-test-inputs.mjs",
+      "src/commands/server.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts"
+    ],
+    "addedLines": 183,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b71ef9238b249d5e01bd7f9c431d48e4260a64e6585833ecdd78a485aef2529a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The recorder writes at the end of a test file, and the other two keep their times."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small changes. On a Windows computer with remote desktop the server goes on answering while its desktop helper installs; the order, the time limit and the rule for a failed installation stay. One test allows for slow program starts. A test run can write down which files each test reads; that is off, and no test is left out. No permission changes, and a revert is enough for each.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T08-23-04-247Z-group-answers-during-the-start-and-calmer-tests-32f96710.json",
+      "hash": "61f28f8875a662b0cff7513d06b362da78bd9b37",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-answers-during-the-start-and-calmer-tests.md",
+      "hash": "3225c9fb29c4fc9a5de894740e29a4cfcfc2173f",
+      "stagedHash": "3225c9fb29c4fc9a5de894740e29a4cfcfc2173f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 105
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/compare-test-inputs.mjs",
+        "added": 160,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c7dc2ff1fc42f7739684aa115e48ef131678909"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "00f71c626aba68501261439471eeee08fbff7dd9",
+        "stagedBlob": "b97cdfafebd4ac51c15373d62cf2a73609f73408"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "e22548196dddc81fb3b55ef877e986ec02362f8a",
+        "stagedBlob": "57f993cb3d6e6c5c6793e02a2df354c08b684469"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "56a2682dc18f1181ddf2256d615b08d4ddd64c2a",
+        "stagedBlob": "c367284be20e6435c63f02266da43cc767fdb776"
+      }
+    ]
+  }
+}

@@ -39239,9 +39239,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         // One statement on purpose: this function sits at TypeScript's control-flow size limit.
         await prepareWslInteropForServer();
         try {
-          execFileSync(process.execPath,
+          // Never the blocking form: this takes about 20 s, and the server must answer meanwhile.
+          await execFileAsync(process.execPath,
             [path.resolve(__dirname, '../../scripts/install-windows-desktop-companion.mjs'), '--enable'],
-            { timeout: 140_000, maxBuffer: 16_384, stdio: 'pipe' });
+            { timeout: 140_000, maxBuffer: 16_384 });
           bootstrapStatus = { state: 'ready' };
           console.log(pc.dim('  Windows desktop companion installed for this WSL host'));
         } catch (error) {
