@@ -664,7 +664,7 @@ export interface ProjectOverviewRow {
 type ProjectSummaryRow = Pick<ProjectOverviewRow,
   'conversationKey' | 'goal' | 'title' | 'lastVerdict' | 'lastCheckAt' | 'nextCheckAt' |
   'restartsWithoutProgress' | 'parked' | 'breakerTripped' | 'pausedBy'
-> & ProjectProgressStatus & { timing: 'known' | 'not-known'; nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true };
+> & ProjectProgressStatus & { timing: 'known' | 'not-known'; nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true; /** Absent = the agent may start this project's work again. */ restartAllowed?: false };
 
 /**
  * When a project's read evidence last changed (pure): walk its checks oldest first, skip the ones that could not
@@ -1430,7 +1430,7 @@ export class ChiefOfStaffLoop {
       const waitKind = waiting ? waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) : null;
       const ref = waiting ? this.safe(() => currentWaitRef(union, p.conversationKey), null) : null;
       const done = waitKind === 'confirm' && this.confirmationDone(p, ref);
-      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: checkTiming?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
+      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: checkTiming?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, ...(mayRestart(p.binding, cfg.restartProjects) ? {} : { restartAllowed: false as const }), timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
         ...(waitKind ? { waitKind } : {}), ...(ref ? { waitEpisode: waitEpisodeId(ref) } : {}),
         ...(done ? { waitDone: true as const } : {}) };
     });
