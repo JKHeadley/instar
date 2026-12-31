@@ -19,6 +19,7 @@ import { resolveFrameworkTranscriptPath } from '../../core/FrameworkSessionStore
 import { captureTick, TICK_MESSAGE_PREFIX, type CaptureLoopDeps, type CaptureTurnEntry, type CaptureOutcome } from '../../core/TopicIntentCapture.js';
 import { getFeatureMetricsRecorder } from '../../core/CircuitBreakingIntelligenceProvider.js';
 import { LAYER_UPDATE_COMPONENT, TopicLayerBudget } from './layerCadence.js';
+import { topicMessagePrecedes } from '../../core/topicMessageOrder.js';
 import { workNoteIsLater } from '../../core/TopicAwareness.js';
 import type { TopicIntentStore } from '../../core/TopicIntent.js';
 import type { ContextLayers } from './contextLayersBoot.js';
@@ -192,7 +193,9 @@ export function wireLayerCapture(o: {
     const srcId = Number(src);
     // A tick-sourced level is projected by the tick itself; a non-numeric source cannot be compared.
     if ((typeof src === 'string' && src.startsWith(TICK_MESSAGE_PREFIX)) || !Number.isSafeInteger(srcId)) return 'awareness-behind';
-    if (prev && prev.asOf.lastMessageId !== null && srcId <= prev.asOf.lastMessageId) return 'awareness-behind';
+    const last = prev?.asOf.lastMessageId;
+    if (prev && last != null && !topicMessagePrecedes(last, srcId, prev.asOf.at, Date.parse(awareness.currentWork.updatedAt),
+      () => o.topicMemory?.messagePrecedes(topicId, last, srcId) ?? null)) return 'awareness-behind';
     return again();
   };
 

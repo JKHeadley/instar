@@ -18,6 +18,7 @@
  * of what the user and the agent have been working on." — Justin, 2026-02-24
  */
 
+import { APP_MESSAGE_BASE } from '../core/topicMessageOrder.js';
 import { literalFtsTerms, quoteFtsTerm } from './ftsQueryTerms.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1363,6 +1364,11 @@ export class TopicMemory {
 
     const summary = this.getTopicSummary(topicId);
     const lastMessageId = summary?.lastMessageId ?? -1;
+    // Compare mixed histories at the summary row. Keep the old numeric fallback for a missing
+    // boundary or unreadable time, and break same-time ties by SQLite insertion order.
+    const boundary = summary ? this.db.prepare(
+      'SELECT id, julianday(timestamp) AS at FROM messages WHERE topic_id = ? AND message_id = ?',
+    ).get(topicId, lastMessageId) as { id: number; at: number | null } | undefined : undefined;
 
     return this.db.prepare(`
       SELECT message_id AS messageId, topic_id AS topicId, text, from_user AS fromUser,
@@ -1371,9 +1377,13 @@ export class TopicMemory {
              user_id AS userId, privacy_scope AS privacyScope, forwarded,
              channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
-      WHERE topic_id = ? AND message_id > ?
-      ORDER BY timestamp ASC
-    `).all(topicId, lastMessageId).map(mapRow) as TopicMessage[];
+      WHERE topic_id = @topic AND CASE
+        WHEN @at IS NULL OR (message_id < @app AND @last < @app) OR julianday(timestamp) IS NULL
+          THEN message_id > @last
+        ELSE (julianday(timestamp), id) > (@at, @row)
+      END
+      ORDER BY timestamp ASC, id ASC
+    `).all({ topic: topicId, last: lastMessageId, app: APP_MESSAGE_BASE, at: boundary?.at ?? null, row: boundary?.id ?? null }).map(mapRow) as TopicMessage[];
   }
 
   /**
