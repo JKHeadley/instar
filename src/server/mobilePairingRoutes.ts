@@ -3031,6 +3031,7 @@ const TEAM_ROUTE_TIERS: ReadonlyArray<[string, RegExp, Tier]> = [
   ['POST', /^\/mobile\/browsers\/[0-9a-f-]{36}\/forget$/, 'guest'],
   // Work Board: a guest sees only the cards whose conversation they may read (the handler filters).
   ['GET', /^\/mobile\/work-board$/, 'guest'],
+  ['POST', /^\/mobile\/work-board\/cards\/wc_[0-9a-f]{16}\/owner$/, 'member'],
   // The Needs-you list (work-front-doors decision 2): the route filters per viewer; a team phone gets only what it may already read.
   ['GET', /^\/mobile\/needs$/, 'guest'],
   // Projects on the Work door (work-front-doors stage 2a): any person may ask; only the owner gets project names (the handler answers others empty).
@@ -3360,6 +3361,7 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'POST', re: /^\/mobile\/inbox\/summary$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'inbox-summaries' },
     { method: 'POST', re: /^\/mobile\/work\/projects\/check$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'projects-checks' },
     { method: 'POST', re: /^\/mobile\/work\/projects\/(pause|done-item|finish)$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'owner-presence' },
+    { method: 'POST', re: /^\/mobile\/work-board\/cards\/wc_[0-9a-f]{16}\/owner$/, statuses: active, body: 'json', ownBucket: 30, bucket: 'work-card-taps' },
     { method: 'POST', re: /^\/mobile\/work-board\/cards\/wc_[0-9a-f]{16}\/tap$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 30, bucket: 'work-card-taps' },
     // Work cards from the owner's phone (docs/specs/phone-work-cards.md): one card (the board read's bucket), and
     // "Make a card" from a message (Face ID over `work-card-create`, the taps' bucket). Not in TEAM_ROUTE_TIERS: owner only.
