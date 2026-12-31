@@ -277,6 +277,34 @@ describe('migrateApprovalWhereRequired', () => {
     expect(text).toContain(`x-instar-stamp: ${h.hash}`);
   });
 
+  it('autonomous: a copy with the bounded-start wording gets the lasting yes once, and an own wording of the gate stays', () => {
+    const entry = APPROVAL_WHERE_REQUIRED_SKILL_TEXT.find((e) => e.skill === 'autonomous')!;
+    const [step, gate] = entry.changes.slice(-2);
+    expect(gate.next).toContain('A lasting yes of the owner');
+    const bundled = fs.readFileSync(path.join(REPO, '.claude/skills/autonomous/SKILL.md'), 'utf8');
+    const installed = bundled.split(step.next).join(step.prior).split(gate.next).join(gate.prior);
+    expect(installed).not.toContain('A lasting yes of the owner');
+    const h = home('autonomous', { edit: () => installed });
+    const updated = run(h.dir);
+    expect(updated.errors).toEqual([]);
+    expect(updated.skipped.filter((l) => l.includes('customized'))).toEqual([]);
+    expect(fs.readFileSync(h.files.canonical, 'utf8')).toBe(bundled);
+    for (const f of [h.files.claude, h.files.agents]) {
+      const text = fs.readFileSync(f, 'utf8');
+      expect(text).toContain(step.next);
+      expect(text).toContain(gate.next);
+      expect(text).toContain(`x-instar-stamp: ${skillBodyHash(bundled)}`);
+    }
+    expect(run(h.dir).upgraded).toEqual([]);
+
+    const own = '\n**Here a person confirms every run, whoever asks for it.**\n';
+    const custom = home('autonomous', { edit: () => installed.replace(gate.prior, own) });
+    run(custom.dir);
+    const kept = fs.readFileSync(custom.files.claude, 'utf8');
+    expect(kept).toContain(own);
+    expect(kept).not.toContain('A lasting yes of the owner');
+  });
+
   it('autonomous updates a folded rendering description and its canonical stamp', () => {
     const entry = APPROVAL_WHERE_REQUIRED_SKILL_TEXT.find((e) => e.skill === 'autonomous')!;
     const h = home('autonomous');
