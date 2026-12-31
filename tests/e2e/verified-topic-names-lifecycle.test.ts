@@ -162,12 +162,15 @@ describe('verified topic names on the live HTTP path', () => {
         down = false;
         await fresh(p);
       }
+      const known = [(await read(list)).tag, (await read(chat)).tag];
       silent = true;
       const waiting = [{ machineId: 'm_other', state: 'answering', rowsAt: expect.any(String) }];
       const topics = await read(list);
       expect(topics).toMatchObject({ status: 200, body: { topics: [{ topicId: 1234, topicName: 'Garden' }], pool: { waiting } } });
       const messages = await read(chat);
       expect(messages).toMatchObject({ status: 200, body: { messages: [{ text: 'water the plants' }], pool: { waiting } } });
+      // An app that has these rows already gets nothing again just because that machine is late.
+      expect([(await read(list, known[0])).status, (await read(chat, known[1])).status]).toEqual([304, 304]);
       // A chat that was never read before has nothing kept from that machine: it opens soon all the same, and says who is outstanding.
       const from = performance.now();
       const first = await read('/telegram/topics/42/messages?scope=pool&waiting=1');
