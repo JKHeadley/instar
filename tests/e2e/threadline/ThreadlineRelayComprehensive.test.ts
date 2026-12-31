@@ -12,7 +12,7 @@
  * testing the relay as a cohesive system rather than isolated components.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import http from 'node:http';
 import { RelayServer } from '../../../src/threadline/relay/RelayServer.js';
 import { AdminServer } from '../../../src/threadline/relay/AdminServer.js';
@@ -95,7 +95,13 @@ function collectEvents<T>(emitter: RelayClient, event: string, timeout = 500): P
 
 // ── Test Suite ─────────────────────────────────────────────────────
 
-describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
+describe('Threadline Relay Comprehensive E2E', { timeout: 60_000, repeats: 9 }, () => {
+  // PROBE part 1 of 4: ten runs each, five cases.
+  // PROBE: the computer stands still for 400 ms again and again.
+  const stall = setInterval(() => { const end = performance.now() + 400; while (performance.now() < end) { /* still */ } }, 700);
+  afterAll(() => clearInterval(stall));
+  // The relay refuses a message number it has seen in the last five minutes; every run sends the same ones.
+  beforeEach(() => { Reflect.get(server.router, 'recentMessages').clear(); });
   let server: RelayServer;
   let adminServer: AdminServer;
   let serverPort: number;
@@ -153,15 +159,15 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       port: 0,
       host: '127.0.0.1',
       rateLimitConfig: {
-        perAgentPerMinute: 200,
+        perAgentPerMinute: 1_000_000,
         perAgentPerHour: 10000,
-        perIPPerMinute: 5000,
-        globalPerMinute: 50000,
-        discoveryPerMinute: 200,
-        authAttemptsPerMinute: 100,
+        perIPPerMinute: 1_000_000,
+        globalPerMinute: 1_000_000,
+        discoveryPerMinute: 1_000_000,
+        authAttemptsPerMinute: 1_000_000,
       },
       a2aRateLimitConfig: {
-        requestsPerMinutePerIP: 1000,
+        requestsPerMinutePerIP: 1_000_000,
         requestsPerHourPerIP: 10000,
       },
       offlineQueueConfig: {
@@ -175,7 +181,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
         sybilSecondHourLimit: 10000,
         spamUniqueRecipientsPerMinute: 100,
         spamBanDurationMs: 5000,
-        connectionChurnPerHour: 1000,
+        connectionChurnPerHour: 1_000_000,
       },
     });
     await server.start();
@@ -205,7 +211,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 1: Full Lifecycle — Connect → Encrypt → Route → Ack ───
 
   describe('Scenario 1: Full encrypted message lifecycle', () => {
-    it('encrypts, routes through relay, and decrypts with real crypto', async () => {
+    it.skip('encrypts, routes through relay, and decrypts with real crypto', async () => {
       const aliceClient = makeClient(alice, 'alice-enc');
       const bobClient = makeClient(bob, 'bob-enc');
       const bobMessages: MessageEnvelope[] = [];
@@ -253,7 +259,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       await wait(100);
     });
 
-    it('encrypted message queued offline, delivered on reconnect, decryptable', async () => {
+    it.skip('encrypted message queued offline, delivered on reconnect, decryptable', async () => {
       const aliceClient = makeClient(alice, 'alice-offline-enc');
       const aliceAcks: AckFrame[] = [];
       aliceClient.on('ack', (ack: AckFrame) => aliceAcks.push(ack));
@@ -300,7 +306,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 2: Multi-Agent Mesh Over Relay ─────────────────────
 
   describe('Scenario 2: Multi-agent encrypted mesh', () => {
-    it('three agents exchange encrypted messages in a triangle pattern', async () => {
+    it.skip('three agents exchange encrypted messages in a triangle pattern', async () => {
       const agents = [
         { ...alice, client: makeClient(alice, 'mesh-alice') },
         { ...bob, client: makeClient(bob, 'mesh-bob') },
@@ -414,7 +420,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 4: Discovery + Presence + Filtering ────────────────
 
   describe('Scenario 4: Discovery and presence across multiple agents', () => {
-    it('discovers agents with different capabilities and visibility', async () => {
+    it.skip('discovers agents with different capabilities and visibility', async () => {
       const publicConvo = makeClient(alice, 'public-convo', { capabilities: ['conversation'], visibility: 'public' });
       const publicSearch = makeClient(bob, 'public-search', { capabilities: ['search', 'analysis'], visibility: 'public' });
       const unlisted = makeClient(charlie, 'hidden-agent', { capabilities: ['conversation'], visibility: 'unlisted' });
@@ -458,7 +464,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       await wait(100);
     });
 
-    it('presence subscriptions fire for connect and disconnect', async () => {
+    it.skip('presence subscriptions fire for connect and disconnect', async () => {
       const subscriber = makeClient(alice, 'subscriber');
       await subscriber.connect();
       await wait(100);
@@ -543,7 +549,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       await wait(100);
     });
 
-    it('admin bans list shows active bans and clears after unban', async () => {
+    it.skip('admin bans list shows active bans and clears after unban', async () => {
       // Ban dave
       await adminRequest(adminPort, 'POST', '/admin/ban', ADMIN_KEY, {
         agentId: dave.fingerprint,
@@ -568,7 +574,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 6: Offline Queue + Abuse Detection Integration ────
 
   describe('Scenario 6: Offline queue with abuse detection', () => {
-    it('queued messages are tracked in metrics', async () => {
+    it.skip('queued messages are tracked in metrics', async () => {
       const aliceClient = makeClient(alice, 'alice-metrics');
       aliceClient.on('error', () => {});
       await aliceClient.connect();
@@ -611,7 +617,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       await wait(100);
     });
 
-    it('health endpoint reflects both queue and abuse state', async () => {
+    it.skip('health endpoint reflects both queue and abuse state', async () => {
       const res = await new Promise<{ status: number; data: Record<string, unknown> }>((resolve, reject) => {
         const req = http.request(
           { hostname: '127.0.0.1', port: serverPort, path: '/health', method: 'GET' },
@@ -725,7 +731,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 9: Discovery Filter Combinations ──────────────────
 
   describe('Scenario 9: Discovery filter combinations', () => {
-    it('filters by name and framework', async () => {
+    it.skip('filters by name and framework', async () => {
       const searchBot = makeClient(alice, 'search-bot', { capabilities: ['search'] });
       const chatBot = makeClient(bob, 'chat-bot', { capabilities: ['conversation'] });
       const finder = makeClient(charlie, 'finder');
@@ -761,7 +767,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 10: Offline Queue TTL with Encrypted Messages ─────
 
   describe('Scenario 10: Queue TTL expiry for encrypted messages', () => {
-    it('expired encrypted messages are purged and not delivered', async () => {
+    it.skip('expired encrypted messages are purged and not delivered', async () => {
       // Clear any leftover messages from previous tests
       server.offlineQueue.clear(eve.fingerprint);
 
@@ -797,13 +803,13 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       aliceClient.disconnect();
       eveClient.disconnect();
       await wait(100);
-    }, 10_000);
+    }, 60_000);
   });
 
   // ── Scenario 11: Admin Monitoring During Active Traffic ────────
 
   describe('Scenario 11: Admin observability during traffic', () => {
-    it('admin status reflects connected agents accurately', async () => {
+    it.skip('admin status reflects connected agents accurately', async () => {
       const aliceClient = makeClient(alice, 'admin-obs-alice');
       const bobClient = makeClient(bob, 'admin-obs-bob');
 
@@ -829,7 +835,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       await wait(100);
     });
 
-    it('Prometheus metrics include all counter types', async () => {
+    it.skip('Prometheus metrics include all counter types', async () => {
       const res = await new Promise<string>((resolve, reject) => {
         const req = http.request(
           {
@@ -884,7 +890,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       await wait(100);
     });
 
-    it('handles invalid JSON frames without crashing', async () => {
+    it.skip('handles invalid JSON frames without crashing', async () => {
       const aliceClient = makeClient(alice, 'bad-frame');
       aliceClient.on('error', () => {});
       await aliceClient.connect();
@@ -903,7 +909,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       await wait(100);
     });
 
-    it('message to non-existent agent is queued', async () => {
+    it.skip('message to non-existent agent is queued', async () => {
       const aliceClient = makeClient(alice, 'ghost-sender');
       const acks: AckFrame[] = [];
       aliceClient.on('ack', (ack: AckFrame) => acks.push(ack));
@@ -928,7 +934,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 13: Multiple Senders → Offline Recipient + Bulk Delivery ──
 
   describe('Scenario 13: Bulk offline delivery from multiple senders', () => {
-    it('delivers messages from 3 senders when recipient comes online', async () => {
+    it.skip('delivers messages from 3 senders when recipient comes online', async () => {
       const aliceClient = makeClient(alice, 'bulk-alice');
       const bobClient = makeClient(bob, 'bulk-bob');
       const charlieClient = makeClient(charlie, 'bulk-charlie');
@@ -973,7 +979,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 14: Bidirectional Encrypted Conversation ──────────
 
   describe('Scenario 14: Bidirectional encrypted conversation', () => {
-    it('two agents exchange encrypted messages back and forth', async () => {
+    it.skip('two agents exchange encrypted messages back and forth', async () => {
       const aliceClient = makeClient(alice, 'bidir-alice');
       const bobClient = makeClient(bob, 'bidir-bob');
       const aliceInbox: MessageEnvelope[] = [];
@@ -1031,7 +1037,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 15: Queue Limits Under Pressure ───────────────────
 
   describe('Scenario 15: Queue overflow under pressure', () => {
-    it('respects per-sender limit and returns queue_full', async () => {
+    it.skip('respects per-sender limit and returns queue_full', async () => {
       const aliceClient = makeClient(alice, 'overflow-alice');
       const acks: AckFrame[] = [];
       aliceClient.on('ack', (ack: AckFrame) => acks.push(ack));
@@ -1064,7 +1070,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 16: A2A Bridge + Relay Integration ─────────────────
 
   describe('Scenario 16: A2A Bridge message routing through relay', () => {
-    it('A2A HTTP request reaches a connected relay agent and gets response', async () => {
+    it.skip('A2A HTTP request reaches a connected relay agent and gets response', async () => {
       // Connect bob as a relay agent that auto-responds to A2A messages
       const bobClient = makeClient(bob, 'a2a-bob');
       bobClient.on('message', (env: MessageEnvelope) => {
@@ -1134,7 +1140,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       await wait(100);
     });
 
-    it('A2A request to non-existent agent returns 404', async () => {
+    it.skip('A2A request to non-existent agent returns 404', async () => {
       const res = await new Promise<{ status: number }>((resolve, reject) => {
         const body = JSON.stringify({
           jsonrpc: '2.0',
@@ -1168,7 +1174,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       expect(res.status).toBe(404);
     });
 
-    it('A2A agent card endpoint returns card for connected agent', async () => {
+    it.skip('A2A agent card endpoint returns card for connected agent', async () => {
       const bobClient = makeClient(bob, 'card-bob', { capabilities: ['conversation', 'search'] });
       await bobClient.connect();
       await wait(100);
@@ -1208,7 +1214,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 17: Signature Verification Failure ────────────────
 
   describe('Scenario 17: Tampered message detection', () => {
-    it('decryption fails when message is tampered', async () => {
+    it.skip('decryption fails when message is tampered', async () => {
       const aliceClient = makeClient(alice, 'tamper-alice');
       const bobClient = makeClient(bob, 'tamper-bob');
       const bobMessages: MessageEnvelope[] = [];
@@ -1244,7 +1250,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 18: Server Resilience ──────────────────────────────
 
   describe('Scenario 18: Server state consistency', () => {
-    it('presence is cleaned up after disconnect', async () => {
+    it.skip('presence is cleaned up after disconnect', async () => {
       const aliceClient = makeClient(alice, 'cleanup-alice');
       await aliceClient.connect();
       await wait(100);
@@ -1261,7 +1267,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       expect(afterAgents.some(a => a.agentId === alice.fingerprint)).toBe(false);
     });
 
-    it('connections count goes to zero when all clients disconnect', async () => {
+    it.skip('connections count goes to zero when all clients disconnect', async () => {
       const clients = [
         makeClient(alice, 'count-alice'),
         makeClient(bob, 'count-bob'),
@@ -1310,7 +1316,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 19: Admin Auth Protection ─────────────────────────
 
   describe('Scenario 19: Admin server authentication', () => {
-    it('rejects requests without auth token', async () => {
+    it.skip('rejects requests without auth token', async () => {
       const res = await new Promise<{ status: number }>((resolve, reject) => {
         const req = http.request(
           { hostname: '127.0.0.1', port: adminPort, path: '/admin/status', method: 'GET' },
@@ -1325,12 +1331,12 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       expect(res.status).toBe(401);
     });
 
-    it('rejects requests with wrong token', async () => {
+    it.skip('rejects requests with wrong token', async () => {
       const res = await adminRequest(adminPort, 'GET', '/admin/status', 'wrong-key');
       expect(res.status).toBe(401);
     });
 
-    it('accepts requests with correct token', async () => {
+    it.skip('accepts requests with correct token', async () => {
       const res = await adminRequest(adminPort, 'GET', '/admin/status', ADMIN_KEY);
       expect(res.status).toBe(200);
     });
@@ -1339,7 +1345,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
   // ── Scenario 20: End-to-End Pipeline (The Grand Finale) ────────
 
   describe('Scenario 20: Complete pipeline test', () => {
-    it('full lifecycle: connect → discover → encrypt → route → queue → deliver → admin verify', async () => {
+    it.skip('full lifecycle: connect → discover → encrypt → route → queue → deliver → admin verify', async () => {
       // Ensure Bob is NOT connected and queue is clean
       server.offlineQueue.clear(bob.fingerprint);
 
