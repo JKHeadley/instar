@@ -1248,6 +1248,42 @@ export class SlackAdapter implements MessagingAdapter {
     return [...byTs.values()].sort((a, b) => parseFloat(a.ts) - parseFloat(b.ts)).slice(-limit);
   }
 
+  /** Only this bot's thread opener is context. Never treat the most recent reply as the parent. */
+  async ownThreadRootQuote(channelId: string, threadTs: unknown, messageTs?: string): Promise<string | null> {
+    const bot = this.getBotUserId();
+    if (!bot || typeof threadTs !== 'string' || !/^\d+\.\d+$/.test(threadTs) || threadTs === messageTs) return null;
+    let root = this.getChannelMessages(channelId, RING_BUFFER_CAPACITY).find(m => m.ts === threadTs);
+    if (!root) {
+      // The first page contains the root even in a long thread. Never wait through rate-limit retries.
+      try {
+        const result = await this.apiClient.call('conversations.replies',
+          { channel: channelId, ts: threadTs, limit: 1 }, { maxRetries: 0, timeoutMs: 2000 });
+        root = (result.messages as SlackMessage[] | undefined)?.find(m => m.ts === threadTs);
+      } catch {
+        // @silent-fallback-ok: missing history must not interrupt delivery of the person's reply.
+        return null;
+      }
+    }
+    if (!root || root.user !== bot || (root.channel && root.channel !== channelId)
+      || (root.thread_ts && root.thread_ts !== threadTs) || typeof root.text !== 'string') return null;
+    let text = root.text;
+    if (this.inboundCredentialMasker) {
+      try {
+        text = this.inboundCredentialMasker({ text, channelId, ts: threadTs, userId: bot,
+          authorized: this.isAuthorized(bot), notFromThePerson: true, externalOrGuest: false }) ?? text;
+      } catch {
+        // @silent-fallback-ok: omit optional context if masking failed
+        return null;
+      }
+    }
+    const flat = escapeTypedPathTags(text).replace(/[\x00-\x1f\x7f\s]+/g, ' ').trim();
+    if (!flat) return null;
+    // Like Slack history, references are inert. Keep the quoted line inside its delimiters.
+    const quote = flat.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/\]/g, '&#93;');
+    return quote.length > 300 ? `${quote.slice(0, 299)}…` : quote;
+  }
+
   /** A thread's latest replies. Slack pages them oldest first, so a long thread is walked to its end. */
   private async latestThreadReplies(channelId: string, threadTs: string, limit: number): Promise<SlackMessage[]> {
     const all: SlackMessage[] = [];

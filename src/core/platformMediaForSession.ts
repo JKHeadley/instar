@@ -475,3 +475,12 @@ export function withRepliedAgentMessage(sessionText: string, replyToText: unknow
     ? `[replying to your earlier message: "${replyToText}"]\n${sessionText}`
     : sessionText;
 }
+
+/** Keep Slack's conversation tag first and the thread opener out of the person's message. */
+export async function buildSlackSessionText(
+  adapter: Pick<import('../messaging/slack/SlackAdapter.js').SlackAdapter, 'ownThreadRootQuote'>,
+  channelId: string, parentTs: unknown, messageTs: string | undefined, prefix: string, body: string,
+): Promise<string> {
+  const quote = parentTs ? await adapter.ownThreadRootQuote(channelId, parentTs, messageTs) : null;
+  return `${prefix} ${withRepliedAgentMessage(body, quote)}`;
+}
