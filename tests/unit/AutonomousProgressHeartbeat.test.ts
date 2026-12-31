@@ -2,10 +2,15 @@
  * AutonomousProgressHeartbeat says once that an autonomous run has stopped, and nothing without news.
  * The component is real; sessions, history and the send are stand-ins, so no conversation is reached.
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import {
   AutonomousProgressHeartbeat,
+  QUIET_RUN_REMINDER,
+  openRunsWithSession,
   type AutonomousHeartbeatConfig,
   type AutonomousHeartbeatDeps,
   type OutboundHistoryEntry,
@@ -67,6 +72,56 @@ describe('an autonomous run that works', () => {
     s.seen.markers.startedAtMs = s.at.now;
     return { ...s, notices };
   };
+
+  async function reminderWith(observation: string | null, reverse = TOPIC, record = TOPIC, jobSlug?: string) {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiet-observation-'));
+    try {
+      const dir = path.join(stateDir, 'state', 'context-layers', String(TOPIC), 'h1');
+      fs.mkdirSync(dir, { recursive: true });
+      if (observation !== null) fs.writeFileSync(path.join(dir, 'current.json'), observation);
+      fs.mkdirSync(path.join(stateDir, 'autonomous'));
+      fs.writeFileSync(path.join(stateDir, 'autonomous', TOPIC + '.local.md'), ['---', 'active: true', 'paused: false',
+        'report_topic: ' + TOPIC, 'goal: "a made-up goal"', 'started_at: "' + new Date().toISOString() + '"', 'duration_seconds: 86400', '---', ''].join('\n'));
+      const runs = openRunsWithSession(stateDir, [{ tmuxSession: 'demo-run', telegramTopicId: record, jobSlug }], {
+        getTopicForSession: () => reverse, getSessionForTopic: () => 'demo-run', registerTopicSession: () => {},
+      });
+      expect(runs[0]?.sessionName).toBe('demo-run');
+      const s = reminded({ listActiveAutonomousRuns: () => runs });
+      await s.minutes(181);
+      expect(s.sent).toEqual([]);
+      expect(s.notices).toHaveLength(1);
+      expect(JSON.stringify(s.status())).not.toContain('Review the draft');
+      return s.notices[0];
+    } finally { fs.rmSync(stateDir, { recursive: true, force: true }); }
+  }
+
+  const due = 1180 * MIN;
+  const observation = { schema: 'context-layer/1', recordType: 'h1', entryKey: 'current', topicKey: String(TOPIC),
+    writtenAt: due, asOf: { at: due - 60 * MIN }, data: { goal: 'Review the draft\n' + 'x'.repeat(500) } };
+
+  it('quotes only a bounded automatic observation from this topic, including the one-hour boundary', async () => {
+    const text = await reminderWith(JSON.stringify(observation));
+    expect(text).toContain(QUIET_RUN_REMINDER);
+    expect(text).toContain(new Date(observation.asOf.at).toISOString());
+    expect(text).toContain('may be wrong');
+    expect(text).toContain('"Review the draft x');
+    expect(text).not.toContain('\n');
+    expect(text).not.toContain('x'.repeat(180));
+  });
+
+  it('keeps the generic reminder when the registered session moved topics, disagrees with its record or runs a job', async () => {
+    const raw = JSON.stringify(observation);
+    expect(await reminderWith(raw, TOPIC + 1, TOPIC + 1)).toBe(QUIET_RUN_REMINDER);
+    expect(await reminderWith(raw, TOPIC, TOPIC + 1)).toBe(QUIET_RUN_REMINDER);
+    expect(await reminderWith(raw, TOPIC, TOPIC, 'example')).toBe(QUIET_RUN_REMINDER);
+  });
+
+  it.each([null, '{', '{}', JSON.stringify({ ...observation, topicKey: '999' }),
+    JSON.stringify({ ...observation, asOf: { at: due - 60 * MIN - 1 } }),
+    JSON.stringify({ ...observation, asOf: { at: due + 1 } }),
+    JSON.stringify({ ...observation, data: { goal: 7 } })])('keeps the original reminder for unusable context %#', async raw => {
+    expect(await reminderWith(raw)).toBe(QUIET_RUN_REMINDER);
+  });
 
   it('asks its own session once, after three quiet hours by day, to write to the person', async () => {
     const s = reminded();
