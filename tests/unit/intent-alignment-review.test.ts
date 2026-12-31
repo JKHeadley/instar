@@ -436,16 +436,50 @@ describe('IntentReview — messages rescued later are old and stay silent', () =
     intake.receipt(row(3, 'Show the battery level on the tile'));
     await intake.queue.drain();
     const current = [...store.fold(false).requests.keys()].find((k) => k !== old)!;
+    const finished = await rescued(4, 'Draw a compass on the map');
+    const replaced = await rescued(2, 'Put a clock on the tile');
+    const expired = await rescued(5, 'Light the pier for the regatta');
+    const at = new Date(now - 60_000).toISOString();
+    const check = { reader: 'reviewer', worker: 'maker', day: at.slice(0, 10) };
+    checkedFile = JSON.stringify({ requests: [
+      { ...check, request: finished, verdict: 'finished', rows: [{ finished: true, proof: 'https://example.invalid/map', at }] },
+      { ...check, request: replaced, verdict: 'replaced', rows: [{ proof: '3' }] },
+      { ...check, request: expired, verdict: 'moment-passed', rows: [{ why: 'The regatta has ended', at }] },
+    ] });
     mayJudgeOld = () => false;
-    await review.run('full');
+    let beforeJudge: string[] = [];
+    const answer = stateAnswer;
+    stateAnswer = (p) => {
+      const requests = store.fold(false).requests;
+      beforeJudge = [finished, replaced, expired].map((id) => requests.get(id)!.state);
+      return answer(p);
+    };
+    const pass = await review.run('full');
+    expect(beforeJudge).toEqual(['done', 'over', 'over']);
+    expect(pass.counts.notReached).toBe(1);
     expect(judged).toHaveLength(1);
     expect(judged[0]).toContain('battery level');
     expect(store.fold(false).requests.get(old)!.checkedAt).toBeNull();
     mayJudgeOld = () => true; judged = []; now += DAY;
     stateAnswer = () => JSON.stringify({ state: 'open', cite: [], expectedHours: 1, reason: 'not started' });
-    await review.run('full');
+    expect((await review.run('full')).counts.notReached).toBe(0);
     expect(store.fold(false).requests.get(old)!.checkedAt).not.toBeNull();
     expect(store.fold(false).requests.get(current)!.checkedAt).not.toBeNull();
+  });
+
+  it('a screen nobody has used waits for judgment when the old share is gone', async () => {
+    const request = await rescued(1, 'Show wind speed on the map');
+    changedFiles = ['dashboard/console/wind.js'];
+    const at = new Date(now - 60_000).toISOString();
+    checkedFile = JSON.stringify({ requests: [{
+      request, reader: 'reviewer', worker: 'maker', day: at.slice(0, 10),
+      verdict: 'finished', rows: [{ finished: true, proof: '#4321', at }],
+    }] });
+    mayJudgeOld = () => false;
+    const pass = await review.run('full');
+    expect(judged).toHaveLength(0);
+    expect(store.fold(false).requests.get(request)!.checkedAt).toBeNull();
+    expect(pass.counts.notReached).toBe(1);
   });
 
   it('more old requests than one merge looks at do not push a new pair out: it is still joined', async () => {
