@@ -13,6 +13,7 @@ import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { mountProjectMomentumStopgapRoutes } from '../../src/server/projectMomentumStopgapRoutes.js';
 import { mountProjectMomentumRoutes } from '../../src/server/projectMomentumRoutes.js';
 import type { MomentumUnionRead } from '../../src/core/ProjectMomentumUnion.js';
 
@@ -47,6 +48,44 @@ const node = {
 };
 
 describe('GET /work/projects/:key/momentum', () => {
+  it('returns only the visible review to a scoped owner and no words to a neutral reader', async () => {
+    const a = express();
+    const visible = 'telegram:71', hidden = 'telegram:72';
+    let broken = false;
+    a.use((req, res, next) => {
+      res.locals.dashboardScopedSession = req.header('screen') === 'owner';
+      if (req.header('screen') === 'member') Object.assign(req, { instarPrincipal: { kind: 'device' },
+        instarDevicePerson: { ok: true, role: 'team', tier: 'member' } });
+      next();
+    });
+    const deps = { enabled: () => true, readUnion: () => ({ complete: true, entries: [] }),
+      bearerOk: (req: express.Request) => req.header('authorization') === 'Bearer ' + TOKEN };
+    const router = express.Router();
+    mountProjectMomentumStopgapRoutes(router, {
+      ...deps, ready: () => true, intervalMs: 1000, turnState: async () => 'idle',
+      isOwnerPaused: () => false, apply: () => ({ outcome: 'disabled' }),
+      watch: {
+        visible: id => id !== 72,
+        registry: () => ({ topics: [visible, hidden].map(conversationKey => ({ conversationKey, title: 'Garden' })),
+          couldNotCheck: broken ? ['records'] : [] }),
+        measurement: () => undefined,
+        milestones: async () => ({ schemaVersion: 1, projects: {
+          [visible]: { origin: 'yours', steps: [{ words: 'Plant pears' }] },
+          [hidden]: { origin: 'yours', steps: [{ words: 'Private orchard' }] },
+        } }),
+      },
+    });
+    mountProjectMomentumRoutes(router, { ...deps, syncOn: () => true });
+    a.use(router);
+    const get = (key: string) => request(a).get('/work/projects/' + key + '/momentum?review=1');
+    expect((await get(visible).set('screen', 'owner')).body).toEqual({ source: 'shared', words: 'Plant pears', lastAssessmentAt: null });
+    expect((await get(hidden).set('screen', 'owner')).body).toEqual({});
+    expect((await get(visible).set('Authorization', 'Bearer ' + TOKEN)).body).toEqual({});
+    expect((await get(visible).set('screen', 'member')).status).toBe(403);
+    broken = true;
+    expect((await get(visible).set('screen', 'owner')).body).toEqual({ source: 'unreadable' });
+  });
+
   it('answers 503 when the feature is off', async () => {
     const res = await request(app({ enabled: false, read: { complete: true, entries: [] } })).get(`/work/projects/${KEY}/momentum`).set('Authorization', `Bearer ${TOKEN}`);
     expect(res.status).toBe(503);

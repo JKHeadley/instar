@@ -130,6 +130,12 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     const out = await act(key, sreq);
     res.status(out.status).json(out.body);
   });
+  // The detail route mounted next owns authorization. Give it the watch inputs
+  // for this request only, without running a coverage read or its bearer gate.
+  router.get('/work/projects/:key/momentum', (req, res, next) => {
+    if (req.query.review === '1') res.locals.projectReviewSources = { watch: d.watch, paused: d.isOwnerPaused };
+    next();
+  });
   router.get('/work/projects/momentum/coverage', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return; }
