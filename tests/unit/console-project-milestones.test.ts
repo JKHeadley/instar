@@ -44,6 +44,11 @@ describe('the milestones of an opened project', () => {
       const u = String(url);
       if (u === '/dashboard/unlock-check') return { ok: true, status: 200, json: async () => ({ accepted: true }) };
       if (u === '/dashboard/unlock') return { ok: true, status: 200, json: async () => ({ operatorSessionToken: kept, operatorSessionExpiresAt: new Date(Date.now() + 600_000).toISOString() }) };
+      if (u.endsWith('/momentum/coverage')) {
+        answers.early = !document.querySelector('.project-row[open]');
+        answers.reads = (answers.reads || 0) + 1;
+        return { ok: !answers.offline, json: async () => ({ watch: { projects: await answers.coverage } }) };
+      }
       asked.push([u, o.headers]);
       if (answers.offline) throw new Error('offline');
       return { ok: answers.status === 200, status: answers.status, json: async () => (o.headers['X-Instar-Operator-Session'] === kept ? answers.owner : answers.plain) };
@@ -65,6 +70,41 @@ describe('the milestones of an opened project', () => {
     return s;
   }
   const lines = (s) => [...s.querySelectorAll('.project-milestones li')].map((li) => [li.querySelector('span').textContent, li.querySelector('.project-dates > span').textContent, li.querySelector('summary')?.textContent ?? li.querySelector('.project-dates > span:last-child').textContent]);
+
+  it('keeps milestones usable during one slow shared read and shows only this project', async () => {
+    let release;
+    answers.coverage = new Promise(r => { release = r; });
+    const s = await opened();
+    expect(lines(s)[0][0]).toBe('Paint the boat');
+    fold(s, false);
+    fold(s, true);
+    release([{ key: 'telegram:78', source: 'shared', step: { words: 'Private cargo' } },
+      { key: KEY, source: 'shared', step: { words: 'Trim sails' }, lastAssessmentAt: Date.parse(noon('2025-02-01')) }]);
+    await vi.waitFor(() => expect(s.textContent).toContain('Shared step · Trim sails · Reviewed'));
+    expect(answers.reads).toBe(1);
+    expect(answers.early).toBe(false);
+    expect(s.textContent).not.toContain('Private cargo');
+    expect(s.querySelector('summary').textContent).not.toContain('Trim sails');
+  });
+
+  it('matches the native step by identity and removes its title on lock', async () => {
+    answers.coverage = [{ key: KEY, source: 'native', step: { nodeId: 'n' }, lastAssessmentAt: Date.parse(noon('2025-02-01')) }];
+    const s = await opened();
+    expect(s.querySelector('.project-review')?.textContent).toContain('Paint the boat · Checked automatically');
+    ui.forgetOperatorSession();
+    await vi.waitFor(() => expect(s.textContent).not.toContain('Paint the boat'));
+  });
+
+  it.each([
+    ['absent', [], 'not known'],
+    ['missing', [{ key: KEY, source: 'missing' }], 'No next step recorded'],
+    ['unreadable', [{ key: KEY, source: 'unreadable' }], "couldn't be read"],
+    ['shared', [{ key: KEY, source: 'shared', step: { words: 'Rig' } }], 'Review time unknown'],
+  ])('keeps incomplete coverage distinct for %s', async (_kind, rows, words) => {
+    answers.coverage = rows;
+    const s = await opened(false);
+    expect(s.querySelector('.project-review')?.textContent).toContain(words);
+  });
 
   const delay = (ageMs, holdReason) => ({ conversationKey: KEY, continuation: { stalls: { open: [{ ageMs, holdReason }] } } });
 

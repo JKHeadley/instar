@@ -321,6 +321,13 @@ it('reads the active registry and the current shared file without writing moment
   } } }));
   expect(await read()).toMatchObject({ watched: 1, missing: 0, couldNotCheck: [],
     projects: [{ key, source: 'shared', step: { words: 'Plant beans', due: null, timing: 'undated' } }] });
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const reviewedAt = '2024-03-14T09:00:00Z';
+  for (const [value, expected] of [[reviewedAt, Date.parse(reviewedAt)], ['bad date', null], [undefined, null]]) {
+    record.projects[key].reviewedAt = value;
+    fs.writeFileSync(file, JSON.stringify(record));
+    expect((await read()).projects[0].lastAssessmentAt).toBe(expected);
+  }
   fs.writeFileSync(file, '{"schemaVersion":2,"projects":{}}');
   expect(await read()).toMatchObject({ watched: 0, missing: null, couldNotCheck: ['the shared milestones'] });
   expect(JSON.stringify(entries)).toBe(before);

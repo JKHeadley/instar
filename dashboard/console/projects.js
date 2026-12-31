@@ -74,8 +74,42 @@ function watchUnlock() {
   if (operatorSession()) lockTimer = setTimeout(() => { if (operatorSession()) watchUnlock(); else unlockEnded(); }, operatorSessionRemainingMs() + 50);
 }
 
+// Reuse the same read across row toggles and Work refreshes during this visit.
+let coverage;
+function readCoverage() {
+  const token = bearer();
+  if (coverage?.token !== token) {
+    const rows = fetch('/work/projects/momentum/coverage', {
+      headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+    }).then(r => r.ok ? r.json() : null).then(data => data?.enabled === false ? [] : data?.watch?.projects).catch(() => null);
+    coverage = { token, rows };
+    window.addEventListener('hashchange', () => { coverage = null; }, { once: true });
+  }
+  return coverage.rows;
+}
+
+function reviewWords(rows, key, data) {
+  const failed = "The next step couldn't be read.";
+  if (!Array.isArray(rows)) return failed;
+  const row = rows.find(r => r?.key === key);
+  if (!row) return 'The next step is not known.';
+  if (row.source === 'missing') return 'No next step recorded.';
+  const shared = row.source === 'shared';
+  let step;
+  if (shared && row.step?.words) step = `Shared step · ${row.step.words}`;
+  else if (row.source === 'native') {
+    const node = data?.view === 'full' && data.momentum?.nodes?.find(n => n.nodeId && n.nodeId === row.step?.nodeId && ['active', 'planned'].includes(n.status));
+    step = node?.title ? `Next step · ${node.title}` : data?.view === 'neutral' ? 'Unlock to see the next step.' : failed;
+  } else return failed;
+  const at = row.lastAssessmentAt;
+  const time = Number.isFinite(at) ? `${shared ? 'Reviewed' : 'Checked automatically'} ${new Date(at).toLocaleString()}` : 'Review time unknown';
+  return `${step} · ${time}`;
+}
+
 /** Target and forecast of a project's open milestones, read when its row is opened. Nothing is drawn when there is nothing to show. */
 function milestonesBox(p) {
+  const review = el('div', { class: 'need-sub project-review' });
+  review.style.overflowWrap = 'anywhere';
   const box = el('div', { class: 'project-milestones' });
   let delay = null;
   let turn = 0, byPin = false; // An answer counts only for the turn that asked; a lock or a closed row starts another.
@@ -128,12 +162,21 @@ function milestonesBox(p) {
       }
     };
     delay?.remove();
+    const token = bearer();
+    const rows = readCoverage();
+    let detail;
+    const update = list => {
+      if (current() && bearer() === token) review.textContent = reviewWords(list, p.key, detail);
+    };
+    void rows.then(update);
     if (session) { byPin = true; watchUnlock(); }
     try {
       const r = await fetch(`/work/projects/${encodeURIComponent(p.key)}/momentum`, { headers: { Authorization: `Bearer ${bearer()}`, ...(session ? { 'X-Instar-Operator-Session': session } : {}) }, cache: 'no-store' });
       const data = r.ok || r.status === 503 ? await r.json() : null;
       const v = r.ok && data ? milestonesView(data) : null;
       if (!current()) return false;
+      detail = r.ok ? data : null;
+      void rows.then(update);
       if (v && !v.locked) milestones.set(p.key, v); else milestones.delete(p.key);
       // A failed read leaves what stands there; off, or nothing to show, is today's page.
       if (r.ok || r.status === 503) draw(v);
@@ -146,11 +189,11 @@ function milestonesBox(p) {
     }
   };
   /** Nothing of the owner's view stays, in the page or in memory. */
-  const forget = () => { turn += 1; byPin = false; milestones.delete(p.key); delay?.remove(); box.replaceChildren(); };
+  const forget = () => { turn += 1; review.textContent = ''; byPin = false; milestones.delete(p.key); delay?.remove(); box.replaceChildren(); };
   // The view of the short-lived dashboard sign-in does not hang on the PIN, so it stays.
   dateBoxes.set(p.key, () => { if (!byPin) return; forget(); if (box.isConnected) void load(); });
   if (operatorSession() && milestones.has(p.key)) { byPin = true; watchUnlock(); draw(milestones.get(p.key)); } else milestones.delete(p.key);
-  return { box, load, forget };
+  return { box, review, load, forget };
 }
 
 /** Open an app: report the tap (fire and forget, app ref only), then go to its page. */
@@ -284,6 +327,7 @@ function projectRow(p, ctx) {
       p.whyLine ? el('p', { class: 'need-sub', text: p.whyLine }) : null,
       p.reportLine && p.reportLine !== p.waitingLine && p.reportLine !== p.stoppedLine ? el('p', { class: 'card-line project-latest', text: `Latest report: ${p.reportLine}` }) : null,
       p.goal ? el('p', { class: 'project-goal', text: p.goal }) : null,
+      dates.review,
       dates.box,
       p.checksLine || p.checkNow ? checkNowRow(p) : null,
       p.phoneLine || p.finishWhy ? el('p', { class: 'need-sub project-phone', text: [p.phoneLine, p.finishWhy ? `Finish: ${p.finishWhy}` : null].filter(Boolean).join(' ') }) : null,

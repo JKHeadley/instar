@@ -111,7 +111,11 @@ export async function projectWatch(d: WatchSources, req: Request, paused: ((key:
         continue;
       }
       watched++;
-      const at = native ? latestFreshness(entries, key)?.at : null;
+      const review = record(row) ? row.reviewedAt : null;
+      const reviewedAt = typeof review === 'string' && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(review)
+        ? Date.parse(review) : review;
+      const at = native ? latestFreshness(entries, key)?.at
+        : typeof reviewedAt === 'number' && Number.isSafeInteger(reviewedAt) && reviewedAt > 0 && reviewedAt <= now ? reviewedAt : null;
       const observation = { measurement: reading(d, key), lastAssessmentAt: typeof at === 'number' ? at : null };
       // Keep a native node's free text in its existing owner view. A shared date never labels a native node.
       projects.push(native ? {
