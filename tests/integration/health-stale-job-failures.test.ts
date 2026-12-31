@@ -183,7 +183,7 @@ describe('GET /health — job-failure currency', () => {
     });
     // The next round of reads starts five seconds after the last one. This clock moves only when the case says so;
     // otherwise a computer that stands still starts that round while all slots are still busy.
-    let now = performance.now();
+    let now = 1_000; // whole: after a fraction, five seconds more can come out as a hair less than five seconds
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
     onTestFinished(() => { clock.mockRestore(); });
     try {
