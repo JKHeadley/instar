@@ -7,6 +7,7 @@
  * machine asks for the finished view and keeps it for a few minutes.
  * Colours: src/core/ProjectMetrics.ts. Dates: Project Momentum's milestones.
  */
+import { nextStep, readSharedMilestones } from './projectMomentumWatch.js';
 import { definitionHash, milestoneRule, parseMetricSpec, readMilestone } from '../core/ProjectMetricMilestone.js';
 import { dayOf, judgeRun, parsePeriods, rowFor, type Period, type Run } from '../core/ProjectMetricRuns.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
@@ -141,6 +142,12 @@ export class ProjectMetricsService {
   private readonly tried = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly purposes = new ProjectPurposes();
+
+  /** The project's next step from the shared record. Without a readable record the page shows no line. */
+  async next(key: string): Promise<{ words: string; due: string | null } | undefined> {
+    try { return nextStep(await readSharedMilestones(this.d.stateDir), key, this.now()); }
+    catch { return undefined; } // @silent-fallback-ok: the work list already names an unreadable record; the numbers stay
+  }
 
   async purpose(key: string): Promise<ProjectPurpose | undefined> {
     return this.purposes.get(this.d.stateDir, key, this.d.ownerId?.(), this.d.purposeStore?.());
