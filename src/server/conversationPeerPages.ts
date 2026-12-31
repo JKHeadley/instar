@@ -36,32 +36,60 @@ export function waitingFields(parts: ReadonlyArray<PeerPart<unknown>>): { waitin
   return waiting.length === 0 ? {} : { waiting, ...(waiting.some((w) => w.state === 'answering') ? { readAgainMs: READ_AGAIN_MS } : {}) };
 }
 
+/** The part of an answer that says which machine gave what; each read has the fields it knows. */
+interface PoolPart {
+  failed?: ReadonlyArray<{ machineId: string; error?: string; reason?: string }>;
+  waiting?: WaitingMachine[];
+  readAgainMs?: number;
+  via?: Readonly<Record<string, unknown>>;
+  truncated?: ReadonlyArray<{ machineId: string }>;
+  asleepOrUnreachable?: ReadonlyArray<Record<string, unknown>>;
+}
+
 /**
- * Sends an answer over all machines. While a machine is missing, its ETag leaves out the two clock times that move although
- * nothing is new: when the kept rows were read (that there are such rows still counts) and when the machine was last seen.
- * A reader that sends the ETag back then gets 304 instead of the same rows; the older times it keeps never look too fresh.
- * Made from this reader's own answer, and weak, so the answer is still packed.
+ * Sends an answer over all machines with an ETag that changes only when something is new for the reader, who then gets 304
+ * instead of the same rows. The ETag leaves out what moves by itself: when kept rows were read (that there are such rows
+ * still counts), when a machine was last seen, who answered first, and for a machine named in `waiting` the reason.
+ * A machine that is only late, with its rows in the answer, is nothing new either: the ETag of the same answer with that
+ * machine there, or failed, still holds. Made from this reader's own answer, and weak, so the answer is still packed.
  */
-export function sendWithSteadyTag<B extends { pool: { waiting?: WaitingMachine[]; asleepOrUnreachable?: Array<Record<string, unknown>> } }>(res: Response, body: B): void {
-  const { waiting, asleepOrUnreachable } = body.pool;
-  if (waiting?.length || asleepOrUnreachable?.length) {
-    const steady = JSON.stringify({ ...body, pool: { ...body.pool,
-      waiting: waiting?.map((w) => ({ ...w, rowsAt: w.rowsAt !== null })),
-      asleepOrUnreachable: asleepOrUnreachable?.map((m) => ({ ...m, lastSeen: undefined })) } });
-    res.setHeader('ETag', `W/"${createHash('sha256').update(steady).digest('base64url')}"`);
+export function sendWithSteadyTag<B extends { pool: PoolPart }>(res: Response, body: B): void {
+  const rest = JSON.stringify({ ...body, pool: undefined });
+  const { waiting: named = [], readAgainMs: _followsFromTheStates, ...pool } = body.pool;
+  const others = <M extends { machineId?: unknown }>(list: readonly M[] | undefined) => list?.filter((m) => !named.some((w) => w.machineId === m.machineId));
+  const tag = (waiting: WaitingMachine[]): void => {
+    const parts = JSON.stringify([waiting.map((w) => ({ ...w, rowsAt: w.rowsAt !== null })), { ...pool,
+      failed: others(pool.failed),
+      asleepOrUnreachable: others(pool.asleepOrUnreachable)?.map((m) => ({ ...m, lastSeen: undefined })),
+      via: pool.via && Object.entries(pool.via).sort(byName),
+      truncated: pool.truncated?.map((t): [string, unknown] => [t.machineId, t]).sort(byName) }]);
+    res.setHeader('ETag', `W/"${createHash('sha256').update(rest).update(parts).digest('base64url')}"`);
+  };
+  const isLate = (w: WaitingMachine) => w.state === 'answering' && w.rowsAt !== null;
+  if (named.some(isLate)) {
+    for (const as of [named.filter((w) => !isLate(w)), named.map((w) => isLate(w) ? { ...w, state: 'failed' as const } : w)]) {
+      tag(as);
+      // Only for a 304: a whole answer never carries the ETag of another one.
+      if (res.req.fresh) { res.json(body); return; }
+    }
   }
+  tag(named);
   res.json(body);
 }
+const byName = (a: readonly [string, unknown], b: readonly [string, unknown]): number => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
 
 /** A machine with a last page is waited for this long, if it answered last time. Without one this holds only for a
  *  reader that asks again by itself (`asksAgain`). */
 export const PAGE_WAIT_MS = 500;
-/** A machine without a last page is waited for this long once it was silent twice in a row. */
+/** Wait briefly while the machine is still silent and has no saved page. */
 export const SILENT_WAIT_MS = 400;
+/** A machine that answered again may still need up to two seconds to return its rows. */
+const RECOVERED_WAIT_MS = 2000;
 /** The limit of the request itself, which goes on after the answer is sent. */
 export const BACKGROUND_LIMIT_MS = 10_000;
 /** The longest pause before a silent machine is asked again. */
 export const MAX_PAUSE_MS = 30_000;
+const RECENT_SILENCE_MS = 10 * 60_000;
 const MAX_AGE_MS = 24 * 60 * 60_000;
 
 /** `stale`: the machine's pages were dropped while this request was running, so its page is not kept. */
@@ -70,6 +98,7 @@ interface Machine<T> {
   running: Map<string, Run<T>>;
   /** Silences in a row, one for each full normal wait; the running request counts too (see `silences`). */
   missed: number;
+  lastSilenceAt?: number;
   /** Requests in a row that ended without an answer. */
   fails: number;
   /** Why the last request failed; null after an answer. */
@@ -132,7 +161,12 @@ export class ConversationPeerPages<T> {
     const missed = this.silences(m);
     const pageWaitMs = this.limits.pageWaitMs ?? PAGE_WAIT_MS;
     if (hasPage) return missed > 0 ? 0 : Math.max(0, pageWaitMs - (this.now() - run.startedAt));
-    if (missed >= 2) return SILENT_WAIT_MS;
+    // A quick answer clears the backoff but does not erase a recent silence on another read.
+    const age = m.lastSilenceAt === undefined ? Infinity : this.now() - m.lastSilenceAt;
+    if (missed > 0 || (age >= 0 && age < RECENT_SILENCE_MS)) {
+      const limit = missed > 0 ? SILENT_WAIT_MS : RECOVERED_WAIT_MS;
+      return Math.min(limit, this.waitMs, short ? pageWaitMs : Infinity);
+    }
     // Only this wait is shorter. What counts as a silence stays the normal wait, so a machine that needs 1.1 s is not silent.
     return short ? Math.min(pageWaitMs, this.waitMs) : this.waitMs;
   }
@@ -166,6 +200,9 @@ export class ConversationPeerPages<T> {
 
   private settle(m: Machine<T>, machineId: string, path: string, startedAt: number, answer: PeerAnswer<T>, stale: boolean): void {
     const now = this.now();
+    if (now - startedAt >= this.waitMs || (answer.kind === 'failed' && answer.silent)) {
+      m.lastSilenceAt = now;
+    }
     if (answer.kind === 'failed' && answer.silent) {
       if (startedAt < m.settledAt) return;
       m.missed += Math.max(1, Math.floor((now - startedAt) / this.waitMs));
