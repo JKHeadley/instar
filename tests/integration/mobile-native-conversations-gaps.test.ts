@@ -50,7 +50,7 @@ afterAll(() => {
 
 interface Opts {
   work?: Partial<MobileConversationRouteDeps>;
-  attention?: { current: number; earlier: Array<{ topicId: number; evidence: string }> }; topics?: Array<{ topicId: number; topicName: string; lastActivity: string | null }>; peerUrls?: string[]; nativeOff?: boolean; attachmentBrowse?: boolean; mediaOff?: boolean; beforeRoutes?: express.RequestHandler; meshSignedRead?: RouteContext['meshSignedRead'] }
+  attention?: { current: number; earlier: Array<{ topicId: number; evidence: string }> }; topics?: Array<{ topicId: number; topicName: string; lastActivity: string | null; lastPreview?: string }>; peerUrls?: string[]; nativeOff?: boolean; attachmentBrowse?: boolean; mediaOff?: boolean; beforeRoutes?: express.RequestHandler; meshSignedRead?: RouteContext['meshSignedRead'] }
 
 async function setup(opts: Opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mgaps-'));
@@ -103,7 +103,7 @@ async function setup(opts: Opts = {}) {
     config: config as never, pairing, service: svc, mediaEnabled: !opts.mediaOff, machineId: () => 'm1', pool: { config: config as never, resolvePeerUrls } as never,
     ...opts.work,
     ...(opts.attention ? { attentionTopics: () => opts.attention! } : {}),
-    telegramTopics: () => topics.map((t) => ({ topicId: t.topicId, topicName: t.topicName, lastActivity: t.lastActivity, lastPreview: null })),
+    telegramTopics: () => topics.map((t) => ({ topicId: t.topicId, topicName: t.topicName, lastActivity: t.lastActivity, lastPreview: t.lastPreview ?? null })),
   }));
   app.use(createMobilePairingRouter(pairing, deps, ctx));
   ctx.mobileInbound = {
@@ -566,20 +566,75 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
     } finally { server.close(); }
   });
 
-  it('brings at most 300 of them, the newest first, and fewer when they are long', async () => {
+  it('brings at most 400 of them, the chat of the project first and then the newest, says how many are missing, and fewer when they are long', async () => {
     const at = (n: number) => new Date(Date.UTC(2030, 0, 1) - n * 60_000).toISOString();
-    const topics = Array.from({ length: 330 }, (_, i) => ({ topicId: 1000 + i, topicName: 'Trail', lastActivity: at(i) }));
+    const said = 'The paint on the gate is dry now and the second coat can go on';
+    const topics = Array.from({ length: 430 }, (_, i) => ({ topicId: 1000 + i, topicName: 'Trail', lastActivity: at(i), lastPreview: said }));
+    topics[11].lastPreview = `${'a'.repeat(57)}👩‍👩‍👧 and more`; // the family is one character and does not fit whole
+    topics[12].lastPreview = 'b'.repeat(60);
+    topics[13].lastPreview = `${'c'.repeat(58)}e\u0301 and more`; // e with its accent
+    const oldest = topics[429].topicId;
+    const projects = new Set([`telegram:${oldest}`]);
     const e = await setup({ topics, work: {
-      creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map(), confirmedProjects: new Set(topics.map((t) => `telegram:${t.topicId}`)), cardEvidence: [], resolveRef: (raw) => raw }) } });
-    const beside = async () => ((await signed(e, 'GET', '/mobile/conversations?limit=10')).body.pinnedRows ?? []) as Array<{ id: number }>;
-    expect((await beside()).map((r) => r.id)).toEqual(topics.slice(10, 310).map((t) => t.topicId));
+      creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map(topics.slice(0, 429).map((t) => [`telegram:${t.topicId}`, `telegram:${oldest}`])), confirmedProjects: projects, cardEvidence: [], resolveRef: (raw) => raw }) } });
+    const read = async () => (await signed(e, 'GET', '/mobile/conversations?limit=10')).body as { conversations: Array<{ lastPreview: string }>; pinnedRows?: Array<{ id: number; lastPreview: string }>; projectRowsLeft?: Record<string, number> };
+    const first = await read();
+    expect(first.pinnedRows!.map((r) => r.id)).toEqual([oldest, ...topics.slice(10, 409).map((t) => t.topicId)]);
+    expect(first.projectRowsLeft).toEqual({ [`telegram:${oldest}`]: 20 });
+    expect(first.conversations.every((r) => r.lastPreview === said)).toBe(true);
+    expect(first.pinnedRows!.slice(0, 5).map((r) => r.lastPreview)).toEqual(['The paint on the gate is dry now and the second coat can go…', 'The paint on the gate is dry now and the second coat can go…', `${'a'.repeat(57)}…`, 'b'.repeat(60), `${'c'.repeat(58)}…`]);
     for (const t of topics) t.topicName = 'A long title. '.repeat(20);
-    const long = await beside();
+    const long = (await read()).pinnedRows!;
     expect(long.length).toBeGreaterThan(100);
-    expect(long.length).toBeLessThan(300);
-    const size = Buffer.byteLength(JSON.stringify(long)); // every row is equally long here
-    expect(size).toBeLessThanOrEqual(120_000);
-    expect(size + Buffer.byteLength(JSON.stringify(long[0])) + 1).toBeGreaterThan(120_000);
+    expect(long.length).toBeLessThan(400);
+    const size = Buffer.byteLength(JSON.stringify(long));
+    expect(size).toBeLessThanOrEqual(160_000);
+    expect(size + Buffer.byteLength(JSON.stringify(long[0])) + 1).toBeGreaterThan(160_000);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      projects.clear();
+      expect((await read()).pinnedRows).toBeUndefined();
+      expect(log.mock.calls.flat().filter((line) => String(line).startsWith('[mobile] project chats'))).toEqual(['[mobile] project chats left out of the first list page (this computer, phone app): no projects known']);
+    } finally { log.mockRestore(); }
+  });
+
+  it('outside the first page a project chat has the same short last message however it comes, and a browser the whole one', async () => {
+    const said = 'The paint on the gate is dry now and the second coat can go on';
+    const short = 'The paint on the gate is dry now and the second coat can go…';
+    const topics = Array.from({ length: 60 }, (_, i) => ({ topicId: 1000 + i, topicName: 'Trail', lastActivity: new Date(Date.UTC(2030, 0, 1) - i * 60_000).toISOString(), lastPreview: said }));
+    let signedIn = (): void => undefined;
+    const e = await setup({ topics, beforeRoutes: (_req, _res, next) => { signedIn(); next(); }, work: { // here the signature is checked already
+      unread: { enabled: () => true, resolveReader: () => ({ key: 'owner' }), touchBaseline: () => undefined, readUpTo: () => null, rowFields: () => ({ hasUnread: true, unreadCount: 2, readUpTo: null }), rowMark: () => ({ hasUnread: true, readUpTo: null }) } as never,
+      listPins: { pinnedFor: () => [{ ref: 'telegram:1050', atMs: 1 }, { ref: 'telegram:1001', atMs: 1 }], mutedFor: () => [] } as never,
+      creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map(), confirmedProjects: new Set(topics.slice(0, 59).map((t) => `telegram:${t.topicId}`)), cardEvidence: [], resolveRef: (raw) => raw }) } });
+    type Row = { id: number; lastPreview: string };
+    const read = async (limit: number, cursor = '') => {
+      const { body } = await signed(e, 'GET', `/mobile/conversations?limit=${limit}${cursor && `&cursor=${encodeURIComponent(cursor)}`}`);
+      return { next: body.nextCursor as string, page: body.conversations as Row[], pinned: (body.pinnedRows ?? []) as Row[] };
+    };
+    const texts = (rows: Row[]) => [...new Set(rows.map((r) => r.lastPreview))];
+    for (const limit of [10, 20]) {
+      const first = await read(limit);
+      expect(texts(first.page)).toEqual([said]);
+      expect(first.pinned.slice(0, 2).map((r) => [r.id, r.lastPreview])).toEqual([[1050, short], [1001, said]]);
+      expect(texts(first.pinned.slice(2))).toEqual([short]);
+      const later = await read(60, first.next);
+      expect(later.page.filter((r) => r.lastPreview !== short).map((r) => r.id)).toEqual([1059]); // it stands under no project
+      expect(await read(limit)).toEqual(first);
+    }
+    // Something new in a chat that still stands beside the page: told once, and not in other words at the next look.
+    Object.assign(topics[30], { lastActivity: new Date(Date.UTC(2030, 0, 1) - 14.5 * 60_000).toISOString(), lastPreview: `New: ${said}` });
+    const news = await read(10);
+    expect(news.pinned.find((r) => r.id === 1030)).toMatchObject({ hasUnread: true, lastActivity: topics[30].lastActivity, lastPreview: 'New: The paint on the gate is dry now and the second coat c…' });
+    for (let i = 0; i < 2; i++) expect(await read(10)).toEqual(news);
+    topics[40].lastActivity = new Date(Date.UTC(2030, 0, 2)).toISOString();
+    expect((await read(10)).page[0]).toMatchObject({ id: 1040, lastPreview: said });
+    const get = e.pairing.devices.get.bind(e.pairing.devices);
+    let spy: { mockRestore(): void } | undefined;
+    signedIn = () => { spy = vi.spyOn(e.pairing.devices, 'get').mockImplementation((id) => ({ ...get(id)!, client: 'browser' })); };
+    const browser = async (cursor = '') => { try { return await read(cursor ? 60 : 10, cursor); } finally { spy?.mockRestore(); } };
+    const first = await browser();
+    expect(texts([...first.pinned, ...(await browser(first.next)).page])).toEqual([said, `New: ${said}`]);
   });
 
   it('right after a start 206 of them say whether something is unread and none is counted; one not known yet comes with the next read', async () => {
@@ -591,14 +646,21 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
         rowFields: (_reader: unknown, row: { id: number }) => { counted.push(row.id); return { hasUnread: true, unreadCount: 2, readUpTo: null }; },
         rowMark: (_reader: unknown, id: number) => id === 1100 && !known ? 'later' : { hasUnread: id % 2 === 0, readUpTo: null } } as never,
       creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map(), confirmedProjects: new Set(topics.map((t) => `telegram:${t.topicId}`)), cardEvidence: [], resolveRef: (raw) => raw }) } });
-    const beside = async () => (await signed(e, 'GET', '/mobile/conversations?limit=10')).body.pinnedRows as Array<{ id: number; hasUnread?: boolean; unreadCount?: number }>;
+    let left: unknown;
+    const beside = async () => {
+      const { body } = await signed(e, 'GET', '/mobile/conversations?limit=10');
+      left = body.projectRowsLeft;
+      return body.pinnedRows as Array<{ id: number; hasUnread?: boolean; unreadCount?: number }>;
+    };
     const first = await beside();
+    expect(left).toEqual({ 'telegram:1100': 1 });
     expect(first).toHaveLength(206);
     expect(first.some((r) => r.id === 1100)).toBe(false);
     expect(first.every((r) => r.hasUnread === (r.id % 2 === 0) && r.unreadCount === undefined)).toBe(true);
     expect(counted.filter((id) => id > 1010)).toEqual([]); // the page, and the one look whether anything follows it
     known = true;
     expect((await beside()).find((r) => r.id === 1100)).toMatchObject({ hasUnread: true });
+    expect(left).toBeUndefined();
   });
 
   it('lists a chat once, at the newest date any machine gave, on every page', async () => {
