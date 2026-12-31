@@ -3031,14 +3031,7 @@ export function migrateConfigSelfUnblockChecklistDevGate(config: Record<string, 
  * it via init. The cooldown lives in in-memory maps only, so there is no state-schema
  * migration. Idempotent — a second run finds the block present and is a no-op.
  *
- * CRITICAL — `enabled` is DELIBERATELY OMITTED (enable-path integrity). The construction
- * boundary resolves `enabled` through `resolveDevAgentGate(cfg.enabled, config)` =
- * `cfg.enabled ?? !!developmentAgent`, so a block with NO `enabled` runs LIVE on a
- * development agent (Echo — the § Activation milestone-1 soak) and DARK on the fleet.
- * Writing an explicit `enabled: false` here would FORCE-DARK the dev agent too
- * (explicit-false wins the `??`), defeating the soak plan — exactly the trap the
- * stateSync stores + the tmux-resilience gates avoid by omitting `enabled` in their
- * defaults. Only the tuning knobs are seeded; the gate owns `enabled`.
+ * The shared defaults fill missing leaves first. Preserve any existing block here.
  *
  * Returns true iff the block was written.
  */
@@ -3050,7 +3043,7 @@ export function migrateConfigIdleKillVetoBackoffDefault(config: Record<string, u
   }
   if (Object.prototype.hasOwnProperty.call(monitoring, 'idleKillVetoBackoff')) return false;
   monitoring.idleKillVetoBackoff = {
-    // enabled OMITTED — resolveDevAgentGate decides (live-on-dev / dark-on-fleet).
+    enabled: true,
     cooldownMs: 1_800_000,
     escalateAfterEpisodes: 6,
   };
@@ -22225,7 +22218,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // block (existence-checked, idempotent, never clobbers an operator override).
     if (migrateConfigIdleKillVetoBackoffDefault(config)) {
       patched = true;
-      result.upgraded.push('config.json: added monitoring.idleKillVetoBackoff default (cooldownMs:1800000, escalateAfterEpisodes:6; enabled omitted — dev-agent gate decides)');
+      result.upgraded.push('config.json: added monitoring.idleKillVetoBackoff default (cooldownMs:1800000, escalateAfterEpisodes:6, enabled:true)');
     } else {
       result.skipped.push('config.json: monitoring.idleKillVetoBackoff already present');
     }

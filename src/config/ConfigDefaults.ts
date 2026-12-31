@@ -148,9 +148,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       maxConcurrent: 8,
       acquireMs: 5000,
       waitersMax: 64,
-      // F5 interactive-priority reservation. `enabled` is DELIBERATELY OMITTED so it
-      // rides the dev-agent gate (live-on-dev / dark-fleet); the reserves default 2/2.
       interactivePriority: {
+        enabled: true,
         ri: 2,
         rb: 2,
       },
@@ -476,6 +475,7 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       // every agent's config and break the later fleet flip of the shipped
       // dryRun default.
     },
+    idleKillVetoBackoff: { enabled: true, cooldownMs: 1_800_000, escalateAfterEpisodes: 6 },
     // AgentWorktreeReaper (Responsible Resource Usage — OS resource hygiene).
     // Reclaims stale CLI-created worktrees under .worktrees/ that are merged +
     // clean + inactive. Ships OFF + dry-run (it deletes worktrees on a heuristic);

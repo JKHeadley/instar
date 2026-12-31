@@ -761,8 +761,7 @@ export interface SpawnCapConfig {
   acquireMs?: number;
   waitersMax?: number;
   /** F5 interactive-priority reservation (`intelligence.spawnCap.interactivePriority`).
-   * `enabled` is resolved by the dev-agent gate at the caller (omitted from
-   * ConfigDefaults); when absent here the reservation is OFF (byte-identical). */
+   * Server boot enables reservations by default. Direct callers opt in. */
   interactivePriority?: InteractivePriorityConfig;
 }
 
