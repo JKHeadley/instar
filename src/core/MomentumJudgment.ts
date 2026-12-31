@@ -168,6 +168,7 @@ export function parseWaitAnswers(j: Record<string, unknown>, accountableParty: s
   return { answers: Object.keys(v.answers).length ? v.answers : null, dropped: [...dropped, ...v.dropped] };
 }
 
+const metricRuleLink = 'The server matched this exact check reference and this step to the rule above, and the check passes only when the readings meet that rule, so decide whether meeting it proves the intended result.';
 const publicationLimit = 'A document check proves only publication of the requested version or newer. It cannot establish a measured result, the truth of any claim, or an independent review. Reject publication alone for any such result.';
 
 export function buildAcceptCheckPrompt(node: DoneJudgmentInput['node'], isFix: boolean, rule?: string | null): string {
@@ -176,6 +177,7 @@ export function buildAcceptCheckPrompt(node: DoneJudgmentInput['node'], isFix: b
     'A project node will later be marked done only when its check passes. Decide whether this check, if it passes, really proves the intended result.',
     fence('the node title and intended result', `${node.title}\n${node.result}`),
     rule ? fence('the measured milestone rules from the server', rule) : '',
+    rule ? metricRuleLink : '',
     node.check.type === 'doc-published' ? publicationLimit : '',
     fence('the proposed check', `type=${node.check.type}\nspec=${node.check.spec}${node.check.artifact ? `\nartifact=${node.check.artifact}` : ''}`),
     isFix ? 'This node is a fix. Accept the check only if it reproduces the original failure and then shows it is gone.' : '',
@@ -187,7 +189,7 @@ export function parseAcceptCheck(raw: string): AcceptCheckJudgment | CouldNotChe
   const j = extractJson(raw);
   if (!j || typeof j.reason !== 'string' || j.reason.trim() === '') return { ok: false, reason: 'unparseable-answer' };
   if (j.verdict === 'accepted' || j.verdict === 'rejected') return { ok: true, verdict: j.verdict, reason: j.reason.slice(0, 600) };
-  return { ok: false, reason: 'judge-could-not-check' };
+  return { ok: false, reason: j.verdict === 'couldnt-check' ? j.reason.slice(0, 600) : 'unparseable-answer' };
 }
 
 /** §3: dropping a node needs a judge verdict. The session proposes a drop by writing `dropped`. */
@@ -207,6 +209,7 @@ export function buildDoneJudgmentPrompt(i: DoneJudgmentInput, rule?: string | nu
     'Decide whether this project node is done. A done verdict needs a passing check recorded by the server, not the project\'s own word.',
     fence('the node title and intended result', `${i.node.title}\n${i.node.result}`),
     rule ? fence('the measured milestone rules from the server', rule) : '',
+    rule ? metricRuleLink : '',
     i.node.check.type === 'doc-published' ? publicationLimit : '',
     fence('the accepted check', `type=${i.node.check.type}\nspec=${i.node.check.spec}${i.node.check.artifact ? `\nartifact=${i.node.check.artifact}` : ''}`),
     i.checkResult
@@ -229,7 +232,8 @@ export function parseDoneJudgment(raw: string, checkResult: DoneJudgmentInput['c
   if (!j || typeof j.reason !== 'string' || j.reason.trim() === '') return { ok: false, reason: 'unparseable-answer' };
   const delayReview = typeof j.delayReview === 'string' ? j.delayReview.slice(0, 400) : '';
   if (j.verdict === 'not-done') return { ok: true, verdict: 'not-done', reason: j.reason.slice(0, 600), delayReview };
-  if (j.verdict !== 'done') return { ok: false, reason: 'judge-could-not-check' };
+  if (j.verdict === 'couldnt-check') return { ok: false, reason: j.reason.slice(0, 600) };
+  if (j.verdict !== 'done') return { ok: false, reason: 'unparseable-answer' };
   const serverWritten = !!checkResult && (checkResult.writerRole === 'server' || checkResult.writerRole === 'origin-runner');
   if (!serverWritten || !checkResult!.passed || !checkResult!.artifactHash) return { ok: true, verdict: 'not-done', reason: 'floor: no passing server-recorded check result bound to an artifact', delayReview };
   return { ok: true, verdict: 'done', reason: j.reason.slice(0, 600), delayReview };

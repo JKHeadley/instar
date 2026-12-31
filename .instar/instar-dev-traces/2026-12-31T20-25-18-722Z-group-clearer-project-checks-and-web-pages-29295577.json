@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-clearer-project-checks-and-web-pages",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T20:25:18.722Z",
+  "artifactPath": "upgrades/side-effects/group-clearer-project-checks-and-web-pages.md",
+  "artifactSha256": "3f83bb90ccbd8ce87d06ca450738fb8b85118435710e690ad4f5afd05bb3e0ad",
+  "coveredFiles": [
+    "site/src/content/docs/features/exo3-case-study-meridian.md",
+    "site/src/content/docs/features/skills.md",
+    "site/src/content/docs/features/threadline.md",
+    "site/src/content/docs/reference/configuration.md",
+    "site/src/content/docs/reference/hooks.md",
+    "site/src/content/docs/reference/safety-git-audit-components.md",
+    "src/core/CoherenceJournal.ts",
+    "src/core/MomentumJudgeService.ts",
+    "src/core/MomentumJudgment.ts",
+    "src/core/ProjectMomentumUnion.ts",
+    "src/core/ReplicatedPeerStreamReader.ts",
+    "tests/unit/MomentumJudgeService.test.ts",
+    "tests/unit/MomentumJudgment.test.ts",
+    "tests/unit/project-momentum-archive-reads.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of paths that exist. The project checks read the same records and reach the same verdicts; one keeps verified files in memory, one keeps the reason of an undecided check in a field that exists, and one adds a fixed sentence to a question. The website pages change text only. No access token is read or sent, no setting is added, and no person or session gets a new authority.",
+  "eli16Path": "upgrades/side-effects/clearer-project-checks-and-web-pages.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-clearer-project-checks-and-web-pages.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6b2d57510a810514195508b78b4c683a4da0b811808834a35c9faf3a6991a743",
+    "excludedPaths": [],
+    "withheldPathCount": 29,
+    "checkedAt": "2026-12-31T20:25:20.489Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "All of them act only in a check or a page view that happens anyway."
+  }
+}

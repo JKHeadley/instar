@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-31T20:25:43.875Z",
+  "slug": "group-clearer-project-checks-and-web-pages",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 155,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CoherenceJournal.ts",
+      "src/core/MomentumJudgeService.ts",
+      "src/core/MomentumJudgment.ts",
+      "src/core/ProjectMomentumUnion.ts",
+      "src/core/ReplicatedPeerStreamReader.ts"
+    ],
+    "addedLines": 131,
+    "deletedLines": 24
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6b2d57510a810514195508b78b4c683a4da0b811808834a35c9faf3a6991a743",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "All of them act only in a check or a page view that happens anyway."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of paths that exist. The project checks read the same records and reach the same verdicts; one keeps verified files in memory, one keeps the reason of an undecided check in a field that exists, and one adds a fixed sentence to a question. The website pages change text only. No access token is read or sent, no setting is added, and no person or session gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T20-25-18-722Z-group-clearer-project-checks-and-web-pages-29295577.json",
+      "hash": "c2627d20ebd5778980d0c5601b33247902c3ec9c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-clearer-project-checks-and-web-pages.md",
+      "hash": "109132d9627ad4e3677eff66c626d70d8d8871b6",
+      "stagedHash": "109132d9627ad4e3677eff66c626d70d8d8871b6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 183
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2845
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3120
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 34,
+        "deleted": 3,
+        "baseBlob": "97e0f414ffe9034e3a92a048af2f62d740d5e24f",
+        "stagedBlob": "52cc65c4fc075e5697a1245b43f8c484746cf6ec"
+      },
+      {
+        "path": "src/core/MomentumJudgeService.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "23b5c4fbc7ec322db0713f2dcd0265aab3ddf7e4",
+        "stagedBlob": "4025dd0396b38f39adb9055539be1ac53938ffd3"
+      },
+      {
+        "path": "src/core/MomentumJudgment.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "1e870a49f6afb247362713671d0ae850931afd96",
+        "stagedBlob": "8c6505fac59b5d540dd081312fe20706e71834d0"
+      },
+      {
+        "path": "src/core/ProjectMomentumUnion.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "b5f1a642ca3657b35179463ae5221f5d1983b53e",
+        "stagedBlob": "38ce34f045022f0a93e3b809a717d9828bf70f03"
+      },
+      {
+        "path": "src/core/ReplicatedPeerStreamReader.ts",
+        "added": 81,
+        "deleted": 14,
+        "baseBlob": "ca5cd5ddcbbdf3d459db7f9712ead5ae179a795d",
+        "stagedBlob": "9a306c4aafbc2ee3a5b7276d26d4bfcb1ac1d91f"
+      }
+    ]
+  }
+}

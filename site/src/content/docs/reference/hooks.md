@@ -7,12 +7,14 @@ Instar installs behavioral hooks that fire automatically through Claude Code's h
 
 ## Hook Types
 
-Claude Code supports four hook types that Instar uses:
+Instar uses these Claude Code hook types:
 
 - **PreToolUse (blocking)** -- Runs before a tool executes. Can block the action.
 - **PreToolUse (advisory)** -- Runs before a tool executes. Provides guidance but doesn't block.
 - **SessionStart** -- Runs when a new session starts or context is compacted.
 - **UserPromptSubmit** -- Runs when the user submits a prompt. Used for per-message context injection.
+- **PostToolUse** -- Runs after a tool executes. Used to record what happened.
+- **Stop** -- Runs when the session is about to stop. Can keep structured work going.
 
 ## Installed Hooks
 
@@ -40,7 +42,7 @@ These hooks live in `src/core/PostUpdateMigrator.ts` as template strings and get
 
 | Hook | Type | What it does |
 |------|------|-------------|
-| `external-operation-gate.js` | PreToolUse (blocking) | LLM-supervised safety for external service calls via MCP tools |
+| `external-operation-gate.js` | PreToolUse (blocking) | Checks external service calls made through MCP tools, using fixed risk rules and your per-service permissions |
 | `deferral-detector.js` | PreToolUse (advisory) | Catches the agent deferring work it could do itself |
 | `post-action-reflection.js` | PreToolUse (advisory) | Nudges learning capture after commits, deploys, and significant actions |
 
