@@ -193,10 +193,23 @@ const REPLICATED_TYPE: Record<string, ContextLayerRecordType | null> = {
 const MAX_LIST_BYTES = 32 * 1024 * 1024;
 const MAX_LIST_RECORD_BYTES = 16 * 1024;
 
+/** Folders whose names are remembered, oldest let go first; one more than that is only listed again. */
+const MAX_NAMED_FOLDERS = 500;
+/** File systems tell time in steps, on some of them of two seconds. */
+const FOLDER_SETTLED_MS = 5_000;
+
+/** A folder's state, or null while it changed so recently that a further change might not show in its time. */
+function folderStamp(dir: string): string | null {
+  const st = fs.statSync(dir, { bigint: true });
+  return Date.now() - Number(st.mtimeMs) < FOLDER_SETTLED_MS ? null : [st.dev, st.ino, st.mtimeNs, st.ctimeNs].join(':');
+}
+
 export class LayerStore {
   private readonly listed = new Map<string, { stamp: string; size: number; record: StoredRecord }>();
 
   private listedBytes = 0;
+
+  private readonly named = new Map<string, { stamp: string; keys: string[] }>();
 
   private forgetListed(file: string): void {
     const entry = this.listed.get(file);
@@ -376,15 +389,25 @@ export class LayerStore {
 
   read(topicKey: string, recordType: string, entryKey: string): StoredRecord | null {
     if (!SAFE_TOPIC.test(topicKey) || !SAFE_ENTRY.test(entryKey) || !/^[a-z0-9-]{1,32}$/.test(recordType)) return null;
-    try { return JSON.parse(fs.readFileSync(path.join(this.dirFor(topicKey, recordType), `${entryKey}.json`), 'utf-8')) as StoredRecord; } catch { return null; }
+    try { return this.listedRecord(path.resolve(this.dirFor(topicKey, recordType), `${entryKey}.json`)); } catch { return null; } // @silent-fallback-ok — a missing or torn record reads as none
   }
 
   /** The keys of one type for a topic, newest name first (a chunk's name begins with its time); no record is opened. */
   keys(topicKey: string, recordType: string): string[] {
     if (!SAFE_TOPIC.test(topicKey) || !/^[a-z0-9-]{1,32}$/.test(recordType)) return [];
+    const dir = path.resolve(this.dirFor(topicKey, recordType));
     try {
-      return fs.readdirSync(this.dirFor(topicKey, recordType)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort().reverse();
-    } catch { return []; } // @silent-fallback-ok — no folder yet: this topic has no records
+      const stamp = folderStamp(dir);
+      const known = this.named.get(dir);
+      if (known && known.stamp === stamp) return [...known.keys];
+      this.named.delete(dir);
+      const keys = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort().reverse();
+      if (stamp && stamp === folderStamp(dir)) {
+        if (this.named.size >= MAX_NAMED_FOLDERS) this.named.delete(this.named.keys().next().value!);
+        this.named.set(dir, { stamp, keys });
+      }
+      return [...keys];
+    } catch { this.named.delete(dir); return []; } // @silent-fallback-ok — no folder yet: this topic has no records
   }
 
   /** Records of one type for a topic, newest write first. A torn file is skipped. */
