@@ -319,6 +319,29 @@ describe('the feeder after failed ticks (bounded backoff)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('a model that never loads is tried only when the growing wait is over, not at every tick', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const reports: string[] = [];
+    let loads = 0;
+    const provider = new EmbeddingProvider({ idleUnloadMs: 0, pipelineFactory: async () => { loads++; throw new Error('model download failed'); } });
+    const { f } = mk(provider, reports);
+    try {
+      f.start();
+      await vi.advanceTimersByTimeAsync(FIRST_TICK_MS);
+      await vi.waitFor(() => expect(f.backoff.failures).toBe(1));
+      await vi.advanceTimersByTimeAsync(TICK_MS);
+      expect(loads).toBe(1);
+      await vi.advanceTimersByTimeAsync(TICK_MS);
+      await vi.waitFor(() => expect(f.backoff.failures).toBe(2));
+      expect(loads).toBe(2);
+      expect(f.backoff.delayMs).toBe(TICK_MS * 4);
+      expect(reports).toHaveLength(1);
+    } finally {
+      f.stop();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('the feeder restart while a tick runs', () => {
