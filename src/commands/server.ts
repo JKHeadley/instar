@@ -63,7 +63,7 @@ import { PATCHABLE_CONFIG_KEYS, OPERATOR_ONLY_SESSION_KEYS } from '../server/rou
 import { isOwnersOwnWords } from '../core/ownerWords.js';
 import { buildThrowawayJobGuard, checkThrowawayExpiry, describeExpiry, takeLastAutoStartRefusal, throwawayStartupDecision } from '../core/ThrowawayAgentGuard.js';
 import { appendGuardEvidence } from '../core/guardEvidenceLog.js';
-import { bindUnknownProducerTelegramSender, sendDeterministicTelegramNotice, sendTelegramInboundStatusNotice } from '../messaging/telegram-origin/OriginDeterministicSend.js';
+import { bindUnknownProducerTelegramSender, sendDeterministicTelegramNotice, sendNeverSilentTelegramNotice, sendTelegramInboundStatusNotice } from '../messaging/telegram-origin/OriginDeterministicSend.js';
 /**
  * `instar server start|stop` — Manage the persistent agent server.
  *
@@ -216,6 +216,7 @@ import { paneIdleWithEmptyInput } from '../core/ModelSwapService.js';
 import { codexComposerIdleReading } from '../core/codexIdleReading.js';
 import { escalatedModelIds, normalizeTierEscalationConfig, type TierEscalationConfig } from '../core/ModelTierEscalation.js';
 import { localHour } from '../orders/orderModel.js';
+import { NO_LONGER_NEEDED } from '../core/stillWaitingNotice.js';
 import { reportableAutonomousJobs, activeAutonomousJobs, autonomousRunRemainingForTopic, listAutonomousJobs, readAutonomousRunMarkers, stopAutonomousTopic, structuralLongWorkActive } from '../core/AutonomousSessions.js';
 import { AGE_LIMIT_ACTIVE_RUN_REASON, COMMITMENT_ACTIVE_RUN_REASON } from '../core/WorkEvidence.js';
 import { gapBEligibleForTopic, recentUserMessageFromHistory, recentUserMessageAtFromHistory, resolveGapBInjectionGate, decideGapBInjection } from '../core/gapBCommitmentEvidence.js';
@@ -990,6 +991,8 @@ const _slackSpawningChannels = new Map<string, number>();
 let _topicResumeMap: import('../core/TopicResumeMap.js').TopicResumeMap | null = null;
 /** SEC-183: set once never-silent is wired; the Telegram ingress reports agent-signed messages here. */
 let _neverSilentSignedSink: ((platform: 'telegram', key: string, messageId: string, signedByAgent: string) => void) | null = null;
+/** The person no longer needs an answer to these waiting messages (set with the never-silent watch). */
+let _neverSilentNoLongerNeeded: ((conversationKey: string, inboundMessageIds: string[]) => void) | null = null;
 // merge-line-author-eligibility-and-handoff-resume (D2): the topic's open
 // commitments for a no-message respawn's continuation instruction. Late-bound to
 // the real CommitmentTracker once it is constructed; null ⇒ 'unavailable'.
@@ -10847,6 +10850,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           return;
         }
         recordOperatorStop(topic);
+        // Also when the outcome of the stop stays unknown: nothing that waited before it runs after it.
+        _inboundQueue?.onOperatorStop(String(topicId));
       };
       await wireTopicNameReplication(telegram);
       await telegram.start();
@@ -22087,6 +22092,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (nsTelegram) {
         _neverSilentSignedSink = (platform, key, messageId, signedByAgent) => neverSilent.observeSigned(platform, key, messageId, signedByAgent);
         nsTelegram.setNeverSilentAskHandler((tap) => neverSilent.handleTelegramTap(tap));
+        _neverSilentNoLongerNeeded = (key, ids) => neverSilent.store.releaseMessages('telegram', key, ids, 'no-longer-needed');
         const priorNs = nsTelegram.onMessageLogged;
         nsTelegram.onMessageLogged = (entry) => {
           if (priorNs) priorNs(entry);
@@ -36234,6 +36240,22 @@ export async function startServer(options: StartOptions): Promise<void> {
                       senderEnvelope: msg.senderEnvelope,
                       topicMetadata: msg.topicMetadata as import('../core/PlacementExecutor.js').TopicPlacement | undefined,
                     });
+                  },
+                  ownerAway: (sk) => {
+                    const pin = _pinPlacementMetadata ? _pinPlacementMetadata(sk) : _topicPinStore?.asTopicMetadata(sk);
+                    return qdlMod.conversationMachineAway({
+                      owner: ownReg.ownerOf(sk),
+                      tiedTo: pin?.pinned ? pin.preferredMachine : null,
+                      self: meshSelfId,
+                      online: (m) => machinePoolRegistry?.getCapacity(m)?.online === true,
+                    });
+                  },
+                  timeZone: (config as { timezone?: string }).timezone || undefined,
+                  onNoLongerNeeded: (sk, ids) => _neverSilentNoLongerNeeded?.(sk, ids.map((id) => id.slice(3))),
+                  tellStillWaiting: (sk, messageId, text) => {
+                    if (!telegram) return;
+                    void sendNeverSilentTelegramNotice(telegram, Number(sk), text, messageId.slice(3), undefined, undefined, [NO_LONGER_NEEDED])
+                      .catch((err) => { console.warn('[inbound-queue] the still-waiting notice failed:', err instanceof Error ? err.message : String(err)); });
                   },
                   holdVerdict,
                   clearPisRecord: (sk) => {

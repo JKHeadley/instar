@@ -479,6 +479,16 @@ export class NeverSilentStore {
     if (changed) this.flush();
   }
 
+  /** The person no longer needs an answer to these messages. The others of the conversation stay open. */
+  releaseMessages(platform: ConversationPlatform, conversationKey: string, inboundMessageIds: string[], reason: string): void {
+    const gone = this.openFor(platform, conversationKey).filter((o) => inboundMessageIds.includes(o.inboundMessageId));
+    if (gone.length === 0) return;
+    for (const o of gone) { o.state = 'released'; o.closedAt = this.now(); o.closedReason = reason; o.text = null; }
+    this.flush();
+    const incident = this.openIncident(platform, conversationKey);
+    if (incident && this.openFor(platform, conversationKey).length === 0) this.closeIncident(incident.id, reason);
+  }
+
   openFor(platform: ConversationPlatform, conversationKey: string): Obligation[] {
     return this.data.obligations.filter((o) => o.platform === platform && o.conversationKey === conversationKey
       && (o.state === 'pending' || o.state === 'told-pending'));
