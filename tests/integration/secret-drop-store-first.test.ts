@@ -109,13 +109,15 @@ describe('Secret Drop — store-first durable persistence', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'test-cleanup' });
   });
 
-  it('uses the serving machine title when a secret receipt starts a topic session on a standby', async () => {
+  it('uses the serving machine title when a secret receipt starts a topic session on a standby, and claims the conversation', async () => {
     const ctx = buildCtx(tmpDir);
     const spawn = vi.fn(async () => 'echo-new-session');
     ctx.sessionManager = {
       isSessionAlive: () => false,
       spawnInteractiveSession: spawn,
     } as never;
+    const claim = vi.fn(() => 'claimed');
+    ctx.claimTopicOwnershipOnSpawn = claim as never;
     ctx.resolvePeerUrls = (() => [{ machineId: 'studio', url: 'http://127.0.0.1:4567' }]) as never;
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true, status: 200,
@@ -130,6 +132,7 @@ describe('Secret Drop — store-first durable persistence', () => {
     expect(spawn.mock.calls[0][1]).toBe('Credentials for launch');
     const registry = JSON.parse(fs.readFileSync(path.join(tmpDir, '.instar', 'topic-session-registry.json'), 'utf-8'));
     expect(registry.topicToName['13481']).toBe('Credentials for launch');
+    expect(claim.mock.calls).toEqual([[13481]]);
   });
 
   it('persists a submission to the durable store the instant it is received', async () => {
