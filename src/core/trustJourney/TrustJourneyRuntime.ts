@@ -1217,7 +1217,9 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         },
       });
       // Decision 13: only the serving-lease holder admits a governed effect; elsewhere it waits.
-      if (decision.verdict !== 'not-gated' && (decision.verdict !== 'legacy' || effect?.standingRepository) && !d.holdsLease()) {
+      // Taking access away needs no approval, but it is judged and recorded by the holder like every other effect.
+      const takesAway = decision.verdict === 'not-gated' && decision.why === 'only-takes-access-away';
+      if ((decision.verdict !== 'not-gated' || takesAway) && (decision.verdict !== 'legacy' || effect?.standingRepository) && !d.holdsLease()) {
         return { decision: { verdict: 'ask', why: 'holder-unreachable' }, effect };
       }
       // Create has no existing target. The connector cannot prove who owns a task ID, so of the calls on an existing
@@ -1273,9 +1275,9 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         if (!w.ok) return { decision: { verdict: 'ask', why: 'no-grant' }, effect, ask: { status: 'not-recorded', message: 'The one-time dispatch could not be saved. The action remains refused; no new approval request was opened.' } };
         if (smallEdit) d.onDescriptionDispatch?.();
       }
-      if ((decision.verdict === 'proceed' || decision.verdict === 'proceed-once') && effect) {
+      if ((decision.verdict === 'proceed' || decision.verdict === 'proceed-once' || takesAway) && effect) {
         // Section 4: every governed effect the holder admits gets an outcome row, "not yet checked".
-        const ok = await outcomes.admitted({ kind: effect.kind, actionIdentity: effect.actionIdentity, person: 'owner', machine: d.machineId ?? 'self', via: decision.verdict === 'proceed' ? 'grant' : 'approved-once' });
+        const ok = await outcomes.admitted({ kind: effect.kind, actionIdentity: effect.actionIdentity, person: 'owner', machine: d.machineId ?? 'self', via: takesAway ? 'only-takes-access-away' : decision.verdict === 'proceed' ? 'grant' : 'approved-once' });
         if (!ok) d.log?.('trust-outcome-write-failed', { kind: effect.kind });
       }
       if (decision.verdict === 'ask' && effect) {

@@ -118,6 +118,50 @@ describe('Trust account path E2E (feature is alive)', () => {
     } finally { rig.journal.close(); }
   });
 
+  it('ends the sharing of a file without a request, records it on the lead machine, and asks for every other change of access', async () => {
+    const { config, stateDir } = mkConfig();
+    const rig = journalRig(stateDir);
+    const trust = new AdaptiveTrust({ stateDir });
+    let lead = true;
+    const runtime = createTrustJourneyRuntime({
+      stateDir, configPath: path.join(stateDir, 'config.json'), runtimeConfig: config as never, installationId: 'access-e2e', sink: rig.sink, adaptiveTrust: trust,
+      autonomyManager: null, trustRecovery: null, telegram: null, slack: null, slackOwnerUserId: () => null, holdsLease: () => lead,
+    });
+    const server = new AgentServer({ config, sessionManager: { listRunningSessions: () => [], getSession: () => null } as never,
+      state: new StateManager(stateDir), adaptiveTrust: trust, trustAccountPath: runtime,
+      operationGate: new ExternalOperationGate({ stateDir, autonomyDefaults: AUTONOMY_PROFILES.collaborative }) });
+    await server.start();
+    try {
+      const call = async (tool: string, tool_input: object) => (await request(server.getApp()).post('/operations/evaluate').set('Authorization', `Bearer ${AUTH}`)
+        .send({ service: 'google-workspace', mutability: 'modify', reversibility: 'reversible', description: 'access fixture',
+          tool_name: `mcp__google-workspace__${tool}`, tool_input: { user_google_email: 'mia@example.test', file_id: 'file-1', ...tool_input } }).expect(200)).body;
+      const evaluate = (more: object) => call('manage_drive_access', { permission_id: 'anyoneWithLink', ...more });
+      const linkOff = () => call('set_drive_file_permissions', { link_sharing: 'off' });
+      const outcomes = path.join(stateDir, 'state', 'trust-journey-outcomes.jsonl');
+      const recorded = () => (fs.existsSync(outcomes) ? fs.readFileSync(outcomes, 'utf-8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+
+      const goes = { action: 'proceed', trust: { verdict: 'not-gated', why: 'only-takes-access-away' } };
+      expect(await evaluate({ action: 'revoke' })).toMatchObject(goes);
+      trust.grantTrust('google-workspace', 'modify', 'approve-always', 'Ask me first');
+      expect(await evaluate({ action: 'revoke' })).toMatchObject(goes);
+      expect(await linkOff()).toMatchObject(goes);
+      expect(runtime.store.openRequests()).toHaveLength(0);
+      expect(recorded()).toHaveLength(3);
+      // Only the go-ahead is recorded: whether the call worked is not known here.
+      for (const row of recorded()) expect(row).toMatchObject({ kind: 'google-workspace.modify', sourceType: 'only-takes-access-away', outcome: 'not-yet-checked' });
+
+      for (const more of [{ action: 'update', role: 'writer' }, { action: 'revoke', share_with: 'tom@example.test' }]) {
+        expect(await evaluate(more)).toMatchObject({ action: 'block', trust: { verdict: 'ask' } });
+      }
+      lead = false; // another machine does not decide alone: the lead machine does
+      expect(await evaluate({ action: 'revoke' })).toMatchObject({ action: 'ask', trust: { verdict: 'ask', why: 'holder-unreachable' } });
+      lead = true;
+      trust.grantTrust('google-workspace', 'modify', 'blocked', 'Never do this');
+      for (const answer of [await evaluate({ action: 'revoke' }), await linkOff()]) expect(answer).toMatchObject({ action: 'block', trust: { verdict: 'refused', why: 'blocked' } });
+      expect(recorded()).toHaveLength(3);
+    } finally { await server.stop(); rig.journal.close(); }
+  });
+
   it('a conversation may pause the reminder it made, also after a restart, and nothing else', async () => {
     const { config, stateDir } = mkConfig();
     const rig = journalRig(stateDir);

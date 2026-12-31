@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-ending-file-sharing-needs-no-approval",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T00:52:56.609Z",
+  "artifactPath": "upgrades/side-effects/group-ending-file-sharing-needs-no-approval.md",
+  "artifactSha256": "2b7aec2f1be6b629f0e6575660bdef3e00dc054f360a91ecd8965d881cd66be3",
+  "coveredFiles": [
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/core/trustJourney/TrustOutcomeLog.ts",
+    "src/core/trustJourney/admission.ts",
+    "src/data/awareness/approval-only-where-required.md",
+    "src/data/effect-kinds.ts",
+    "tests/e2e/trust-account-path-alive.test.ts",
+    "tests/unit/trust-journey-governed-effects.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes which calls need the approval of a person, so both parts of the paper are written. It is one short table and one decision, nothing is stored in a new form, and a revert takes it away.",
+  "eli16Path": "upgrades/side-effects/ending-file-sharing-needs-no-approval.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-ending-file-sharing-needs-no-approval.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b761447134c332b0fc032608cc2f65c5b6c405e47634968f53d67f846e6ed847",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T00:52:57.083Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
