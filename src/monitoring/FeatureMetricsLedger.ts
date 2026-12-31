@@ -911,6 +911,19 @@ function clampLabel(v: string | undefined | null, max = 128): string | null {
   return t.length > max ? t.slice(0, max) : t;
 }
 
+// The references, not the grade timestamps, are bounded. A later outcome can
+// still outrank the original grade for a decision made in this slice.
+const RANGE_WINNING_GRADE_SQL = `(
+  SELECT correlation_id, grade FROM (
+    SELECT o.correlation_id, o.grade, ${WINNING_GRADE_RANK_SQL}
+    FROM decision_outcomes o
+    WHERE o.correlation_id IN (
+      SELECT correlation_id FROM decision_quality WHERE ts >= @start AND ts < @end
+    )
+  ) WHERE rn = 1
+)`;
+
+
 /** UTC day key 'YYYY-MM-DD' for a timestamp (the daily-rollup bucket key). */
 function dayKey(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -994,7 +1007,7 @@ export class FeatureMetricsLedger {
       // @silent-fallback-ok: the partial index is a read-path optimization only.
     }
     // Close-on-exit registry (SqliteRegistry.ts) — closed once at shutdown.
-    registerSqliteHandle(() => { try { this.db?.close(); } catch { /* already closed */ } });
+    registerSqliteHandle(() => this.close());
     this.hasAccountIdColumn = this.featureMetricsHasColumn('account_id');
     this.hasVersionColumn = this.featureMetricsHasColumn('instar_version');
     const version = getInstarVersion();
@@ -1014,10 +1027,6 @@ export class FeatureMetricsLedger {
              tokens_out    = tokens_out    + excluded.tokens_out,
              tokens_cached = tokens_cached + excluded.tokens_cached`,
         );
-        // Bounded boot reconcile: recompute the last 30 days of daily buckets from raw
-        // rows, so an upsert dropped by a crash is repaired before the raw rows prune,
-        // and a missing rollup table is backfilled (scal — the fold is idempotent).
-        this.reconcileSpendRollup(30);
       } catch {
         // @silent-fallback-ok: the rollup is a reporting aggregate. A prepare/reconcile
         // failure leaves it un-maintained (the spend view degrades to what it can read)
@@ -1051,13 +1060,6 @@ export class FeatureMetricsLedger {
            evidence_note       = excluded.evidence_note,
            ts                  = excluded.ts`,
       );
-      // benchmark-divergence stage 2: the one-time by_model backfill runs FIRST
-      // (empty-table seed from ALL raw rows still on disk — the post-migration
-      // reconcile backfill pass), then the bounded boot reconcile keeps both
-      // rollups current. Order matters: the backfill's empty-table check must
-      // run before the reconcile writes the window's by_model rows.
-      this.backfillByModelRollupIfEmpty();
-      this.reconcileQualityRollup(30);
     } catch {
       // @silent-fallback-ok: the quality substrate is observability. A prepare
       // failure leaves recordDecision/upsertOutcome as no-ops (the quality view
@@ -1065,7 +1067,78 @@ export class FeatureMetricsLedger {
       this.decisionInsertStmt = null;
       this.outcomeUpsertStmt = null;
     }
+    try {
+      this.scheduleBootRollups();
+    } catch {
+      // @silent-fallback-ok: startup repair is optional. Keep the ledger available for writes and later repair.
+    }
   }
+
+  private bootTimer?: ReturnType<typeof setTimeout>;
+
+  /** Quality keeps the inclusive cutoff. Spend skips the partially pruned day. Yield even between the two
+   * reports for one day. A rolled-back slice must not advance the freshness clock. */
+  private scheduleBootRollups(): void {
+    const spend = !!this.rollupUpsertStmt;
+    const quality = !!this.decisionInsertStmt && !!this.outcomeUpsertStmt;
+    if (!spend && !quality) return;
+    const day = 86_400_000;
+    const today = dayStartMs(dayKey(this.now()));
+    const floor = today - 30 * day;
+    const modelFloor = Math.max(floor, dayStartMs(dayKey(this.now() - this.rawRetentionDays * day + day)));
+    let start = today;
+    let spendTurn = spend;
+    let spendOk = true, qualityOk = true;
+    // A new decision could populate an empty table before the first timer.
+    const seed = quality && !this.db.prepare('SELECT 1 FROM decision_quality_rollup_by_model LIMIT 1').get();
+    const next = () => {
+      if (this.closed) return;
+      this.bootTimer = setTimeout(() => {
+        try { step(); } catch {
+          // @silent-fallback-ok: a failing clock or scheduler must not escape the timer into the server.
+        }
+      }, 1);
+      this.bootTimer.unref();
+    };
+    const step = () => {
+      this.bootTimer = undefined;
+      if (this.closed) return;
+      // The synchronous window also includes records dated ahead of this machine.
+      const until = start === today ? undefined : start + day;
+      if (spendTurn) {
+        try { if (start > floor) this.foldSpend(start, until); } catch {
+          // @silent-fallback-ok: retain the previous bucket and retry next reconciliation.
+          spendOk = false;
+        }
+        if (start === floor && spendOk) this.lastRollupReconcileMs = this.now();
+        if (quality) { spendTurn = false; next(); return; }
+      } else {
+        try {
+          // The first migration seeds even older raw history. Never clear a frozen bucket.
+          if (start >= floor) {
+            this.foldQuality(start, seed ? start : modelFloor, until);
+          } else {
+            const row = this.db.prepare('SELECT MAX(ts) AS ts FROM decision_quality WHERE ts >= 0 AND ts < ?')
+              .get(start + day) as { ts: number | null };
+            if (row.ts === null) return;
+            start = dayStartMs(dayKey(row.ts));
+            this.db.transaction(() => this.rebuildByModelRangeInTx(dayKey(start), start, start + day, true))();
+          }
+        } catch {
+          // @silent-fallback-ok: never discard a last good bucket on a reporting failure.
+          qualityOk = false;
+          if (start < floor) return;
+        }
+        if (start === floor && qualityOk) this.lastQualityReconcileMsValue = this.now();
+      }
+      start -= day;
+      spendTurn = spend && start >= floor;
+      if (start >= floor || seed) next();
+    };
+    next();
+  }
+
+
 
   /** Whether feature_metrics has this column now (false when the read itself fails). */
   private featureMetricsHasColumn(name: string): boolean {
@@ -1722,27 +1795,7 @@ export class FeatureMetricsLedger {
     if (this.closed || !this.maintainSpendRollup) return 0;
     try {
       const cutoffDay = dayKey(this.now() - days * 86_400_000);
-      const tx = this.db.transaction(() => {
-        this.db.prepare(`DELETE FROM spend_token_rollup WHERE day >= ?`).run(cutoffDay);
-        const cutoffMs = dayStartMs(cutoffDay);
-        const res = this.db
-          .prepare(
-            `INSERT INTO spend_token_rollup (day, door, model_id, tokens_in, tokens_out, tokens_cached)
-             SELECT
-               strftime('%Y-%m-%d', ts/1000, 'unixepoch')       AS day,
-               COALESCE(NULLIF(TRIM(door), ''), 'unknown')       AS door,
-               COALESCE(NULLIF(TRIM(model), ''), 'unknown')      AS model_id,
-               COALESCE(SUM(tokens_in), 0),
-               COALESCE(SUM(tokens_out), 0),
-               COALESCE(SUM(tokens_cached), 0)
-             FROM feature_metrics
-             WHERE kind='llm' AND ts >= ?
-             GROUP BY day, door, model_id`,
-          )
-          .run(cutoffMs);
-        return Number(res.changes ?? 0);
-      });
-      const written = tx();
+      const written = this.foldSpend(dayStartMs(cutoffDay));
       this.lastRollupReconcileMs = this.now();
       return written;
     } catch {
@@ -1750,6 +1803,30 @@ export class FeatureMetricsLedger {
       // the next boot/reconcile retries. It never touches the raw truth it reads from.
       return 0;
     }
+  }
+
+  private foldSpend(start: number, end = Number.MAX_SAFE_INTEGER): number {
+    const until = end === Number.MAX_SAFE_INTEGER ? '9999-12-31~' : dayKey(end);
+    const tx = this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM spend_token_rollup WHERE day >= ? AND day < ?`).run(dayKey(start), until);
+      const res = this.db
+        .prepare(
+          `INSERT INTO spend_token_rollup (day, door, model_id, tokens_in, tokens_out, tokens_cached)
+           SELECT
+             strftime('%Y-%m-%d', ts/1000, 'unixepoch')       AS day,
+             COALESCE(NULLIF(TRIM(door), ''), 'unknown')       AS door,
+             COALESCE(NULLIF(TRIM(model), ''), 'unknown')      AS model_id,
+             COALESCE(SUM(tokens_in), 0),
+             COALESCE(SUM(tokens_out), 0),
+             COALESCE(SUM(tokens_cached), 0)
+           FROM feature_metrics
+           WHERE kind='llm' AND ts >= @start AND ts < @end
+           GROUP BY day, door, model_id`,
+        )
+        .run({ start, end });
+      return Number(res.changes ?? 0);
+    });
+    return tx();
   }
 
   /** When the daily rollup was last reconciled from raw truth (reportingBasis surface). */
@@ -2169,7 +2246,7 @@ export class FeatureMetricsLedger {
    * (decision_quality ⋈ decision_winning_grade) over the last `days` of
    * DECISION days — the §5.5 self-heal for a crash between the outcome upsert
    * and its bucket recompute (and for a hand-corrupted bucket). Event counters
-   * are preserved. Idempotent fold; runs at boot (constructor) AND from the
+   * are preserved. Idempotent fold; runs in slices after boot AND from the
    * AgentServer 6h prune timer. Returns buckets written.
    */
   reconcileQualityRollup(days: number, opts: { rawRetentionDays?: number } = {}): number {
@@ -2187,35 +2264,7 @@ export class FeatureMetricsLedger {
       const rawFloorDay = dayKey(this.now() - rawRetentionDays * 86_400_000 + 86_400_000);
       const byModelFromDay = cutoffDay >= rawFloorDay ? cutoffDay : rawFloorDay;
       const byModelFromMs = dayStartMs(byModelFromDay);
-      const tx = this.db.transaction(() => {
-        // Zero (not DELETE) the window's grade counts so event counters survive
-        // and a bucket whose underlying rows vanished is honestly zeroed.
-        this.db
-          .prepare(`UPDATE decision_quality_rollup SET right_count = 0, wrong_count = 0, unknown_count = 0 WHERE day >= ?`)
-          .run(cutoffDay);
-        const res = this.db
-          .prepare(
-            `INSERT INTO decision_quality_rollup (decision_point, day, right_count, wrong_count, unknown_count)
-             SELECT
-               q.decision_point,
-               strftime('%Y-%m-%d', q.ts/1000, 'unixepoch') AS day,
-               SUM(CASE WHEN w.grade='right'   THEN 1 ELSE 0 END),
-               SUM(CASE WHEN w.grade='wrong'   THEN 1 ELSE 0 END),
-               SUM(CASE WHEN w.grade='unknown' THEN 1 ELSE 0 END)
-             FROM decision_quality q
-             JOIN decision_winning_grade w ON w.correlation_id = q.correlation_id
-             WHERE q.ts >= ?
-             GROUP BY q.decision_point, day
-             ON CONFLICT(decision_point, day) DO UPDATE SET
-               right_count   = excluded.right_count,
-               wrong_count   = excluded.wrong_count,
-               unknown_count = excluded.unknown_count`,
-          )
-          .run(cutoffMs);
-        this.rebuildByModelRangeInTx(byModelFromDay, byModelFromMs);
-        return Number(res.changes ?? 0);
-      });
-      const written = tx();
+      const written = this.foldQuality(cutoffMs, byModelFromMs);
       this.lastQualityReconcileMsValue = this.now();
       return written;
     } catch {
@@ -2225,13 +2274,48 @@ export class FeatureMetricsLedger {
     }
   }
 
+  private foldQuality(start: number, modelFloor: number, end = Number.MAX_SAFE_INTEGER): number {
+    const until = end === Number.MAX_SAFE_INTEGER ? '9999-12-31~' : dayKey(end);
+    const tx = this.db.transaction(() => {
+      // Zero (not DELETE) the window's grade counts so event counters survive
+      // and a bucket whose underlying rows vanished is honestly zeroed.
+      this.db
+        .prepare(`UPDATE decision_quality_rollup SET right_count = 0, wrong_count = 0, unknown_count = 0 WHERE day >= ? AND day < ?`)
+        .run(dayKey(start), until);
+      const res = this.db
+        .prepare(
+          `INSERT INTO decision_quality_rollup (decision_point, day, right_count, wrong_count, unknown_count)
+           SELECT
+             q.decision_point,
+             strftime('%Y-%m-%d', q.ts/1000, 'unixepoch') AS day,
+             SUM(CASE WHEN w.grade='right'   THEN 1 ELSE 0 END),
+             SUM(CASE WHEN w.grade='wrong'   THEN 1 ELSE 0 END),
+             SUM(CASE WHEN w.grade='unknown' THEN 1 ELSE 0 END)
+           FROM decision_quality q
+           JOIN ${RANGE_WINNING_GRADE_SQL} w ON w.correlation_id = q.correlation_id
+           WHERE q.ts >= @start AND q.ts < @end
+           GROUP BY q.decision_point, day
+           ON CONFLICT(decision_point, day) DO UPDATE SET
+             right_count   = excluded.right_count,
+             wrong_count   = excluded.wrong_count,
+             unknown_count = excluded.unknown_count`,
+        )
+        .run({ start, end });
+      const modelStart = Math.max(start, modelFloor);
+      if (modelStart < end) this.rebuildByModelRangeInTx(dayKey(modelStart), modelStart, end);
+      return Number(res.changes ?? 0);
+    });
+    return tx();
+  }
+
   /** Rebuild the by_model rollup for every day >= fromDay from raw truth
    *  (DELETE-then-INSERT — exact + replay-idempotent). Caller holds the tx. */
-  private rebuildByModelRangeInTx(fromDay: string, fromMs: number): void {
-    this.db.prepare(`DELETE FROM decision_quality_rollup_by_model WHERE day >= ?`).run(fromDay);
+  private rebuildByModelRangeInTx(fromDay: string, start: number, end = Number.MAX_SAFE_INTEGER, seedOnly = false): void {
+    const until = end === Number.MAX_SAFE_INTEGER ? '9999-12-31~' : dayKey(end);
+    if (!seedOnly) this.db.prepare(`DELETE FROM decision_quality_rollup_by_model WHERE day >= ? AND day < ?`).run(fromDay, until);
     this.db
       .prepare(
-        `INSERT INTO decision_quality_rollup_by_model
+        `INSERT ${seedOnly ? 'OR IGNORE ' : ''}INTO decision_quality_rollup_by_model
            (decision_point, model, day, right_n, wrong_n, unknown_n, decided_total, prompt_id, last_write_at)
          SELECT
            q.decision_point,
@@ -2244,13 +2328,13 @@ export class FeatureMetricsLedger {
            CASE WHEN COUNT(DISTINCT COALESCE(q.prompt_id, '')) = 1
                 THEN MIN(COALESCE(q.prompt_id, ''))
                 ELSE '__mixed__' END,
-           ?
+           @now
          FROM decision_quality q
-         LEFT JOIN decision_winning_grade w ON w.correlation_id = q.correlation_id
-         WHERE q.ts >= ?
+         LEFT JOIN ${RANGE_WINNING_GRADE_SQL} w ON w.correlation_id = q.correlation_id
+         WHERE q.ts >= @start AND q.ts < @end
          GROUP BY q.decision_point, m, day`,
       )
-      .run(this.now(), fromMs);
+      .run({ now: this.now(), start, end });
   }
 
   /**
@@ -2258,7 +2342,7 @@ export class FeatureMetricsLedger {
    * the parallel table is EMPTY and raw decisions exist (a DB migrated from a
    * pre-detector meter), seed per-model history from ALL raw rows still on
    * disk — days already pruned from raw are lost, and that is accepted,
-   * stated. Idempotent (a non-empty table is a no-op). Runs at open.
+   * stated. Idempotent (a non-empty table is a no-op). The boot chain seeds in daily slices.
    */
   backfillByModelRollupIfEmpty(): number {
     if (this.closed || !this.decisionInsertStmt) return 0;
@@ -3095,6 +3179,8 @@ export class FeatureMetricsLedger {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    if (this.bootTimer) clearTimeout(this.bootTimer);
+    this.bootTimer = undefined;
     try { this.db.close(); } catch { /* ignore */ }
   }
 }

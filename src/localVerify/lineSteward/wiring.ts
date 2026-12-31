@@ -22,7 +22,7 @@ import { LineSteward } from './LineSteward.js';
 import { PeerSteward } from './PeerSteward.js';
 import type { LineStewardRouteDeps } from './lineStewardRoutes.js';
 import { createLineEpisodesPullHandler, parseLineEpisodesPullAnswer } from './lineEpisodesPull.js';
-import { buildVerifierAdvert, componentsOfAdvert, processBootId, verifyVerifierAdvert, type VerifierAdvertBlock } from './verifierAdvert.js';
+import { buildVerifierAdvert, componentsOfAdvert, processBootId, readOwnPackage, verifyVerifierAdvert, type VerifierAdvertBlock } from './verifierAdvert.js';
 import { computeVerifierComponents, type VerifierComponents } from './verifierComponents.js';
 
 export interface LineStewardWiringOpts {
@@ -309,7 +309,7 @@ export function buildLineSteward(o: LineStewardWiringOpts): LineStewardRuntime {
     if (!components || !signer) return null;
     if (!(o.lease ? o.lease.holdsLease() : true)) return null; // only the lead advertises a verifier block
     try {
-      return buildVerifierAdvert({ components, installedVersion: o.installedVersion(), leaseEpoch: o.lease?.leaseEpoch() ?? 0, bootId: processBootId(), beatSeq, issuedAt: new Date(now()).toISOString(), signer });
+      return buildVerifierAdvert({ components, installedVersion: o.installedVersion(), leaseEpoch: o.lease?.leaseEpoch() ?? 0, bootId: processBootId(), beatSeq, issuedAt: new Date(now()).toISOString(), signer, ownPackage: readOwnPackage() });
     } catch {
       return null; // @silent-fallback-ok — a builder fault degrades to advert-less (components-unavailable on the peer), never a dead heartbeat
     }

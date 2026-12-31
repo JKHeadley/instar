@@ -100,8 +100,8 @@ export interface PeerStewardDeps {
   drained: () => boolean;
   /** Close/open admission through the same pending-update pause the updater uses. */
   setPause: (on: boolean) => void;
-  /** Install the lead's exact version (owns isApplying and the restart handshake). */
-  applyExact: (version: string, opts: { reason: string; episodeId: string; stewardRestart: true }) => Promise<{ ok: boolean; reason?: string; detail?: string; restartRequested?: boolean }>;
+  /** Install the lead's exact version (owns isApplying and the restart handshake); `sourceSha` lets it take the released package before the registry lists it. */
+  applyExact: (version: string, opts: { reason: string; episodeId: string; stewardRestart: true; sourceSha?: string }) => Promise<{ ok: boolean; reason?: string; detail?: string; restartRequested?: boolean }>;
   /** Request the planned server-only restart with the steward's reason (no install). */
   requestRestart: (opts: { reason: string; episodeId: string }) => Promise<{ requested: boolean; deferred: boolean }>;
   /** Roll the shadow install back to its rollback point. */
@@ -361,7 +361,7 @@ export class PeerSteward {
       };
       this.savePending(pendingRepair);
       if (skew) {
-        const r = await this.d.applyExact(target, { reason: 'line-steward', episodeId, stewardRestart: true });
+        const r = await this.d.applyExact(target, { reason: 'line-steward', episodeId, stewardRestart: true, ...(block.sourceSha ? { sourceSha: block.sourceSha } : {}) });
         if (!r.ok) {
           this.savePending(null);
           if (r.reason === 'applier-busy') {

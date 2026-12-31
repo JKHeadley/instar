@@ -53,6 +53,7 @@ describe('PeerSteward (Part B)', () => {
   const lead = makeSigner('m_lead');
   const me = makeSigner('m_peer');
   let applied: Array<{ version: string; episodeId: string }>;
+  let sources: Array<string | undefined>;
   let restarts: Array<{ episodeId: string }>;
   let rollbacks: number;
   let posted: Array<Record<string, unknown>>;
@@ -82,7 +83,7 @@ describe('PeerSteward (Part B)', () => {
     self = { ...PEER_OLD }; running = PEER_OLD.instarVersion;
     leadBlock = null; leadRow = { row: openRow(), historyNotRecovered: false };
     drained = true; holdsLease = false;
-    applied = []; restarts = []; rollbacks = 0; posted = []; pauses = []; committed = null; audit = []; beat = 0;
+    applied = []; sources = []; restarts = []; rollbacks = 0; posted = []; pauses = []; committed = null; audit = []; beat = 0;
     applyBehaviour = 'ok'; restartBehaviour = 'commit';
   });
   afterEach(() => { SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'lv-peer-steward-test' }); });
@@ -100,7 +101,7 @@ describe('PeerSteward (Part B)', () => {
       fences, memoryHold: () => false, drained: () => drained,
       setPause: (on) => pauses.push(on),
       applyExact: async (version, opts) => {
-        applied.push({ version, episodeId: opts.episodeId });
+        applied.push({ version, episodeId: opts.episodeId }); sources.push(opts.sourceSha);
         if (applyBehaviour === 'busy') return { ok: false, reason: 'applier-busy' };
         if (applyBehaviour === 'custody') return { ok: false, reason: 'custody-hold', detail: 'Install refused: the previous install is under custody' };
         if (applyBehaviour === 'fail') return { ok: false, reason: 'install-failed', detail: 'validate failed' };
@@ -143,6 +144,15 @@ describe('PeerSteward (Part B)', () => {
     expect(await s.tick()).toMatchObject({ waiting: 'nothing-to-do' });
     expect(pauses).toEqual([]);
     expect(posted).toEqual([]);
+  });
+
+  it.each([['with', 'c'.repeat(40)], ['without', undefined]])('%s a source commit from the lead: the installer gets exactly what the lead sent', async (_what, sourceSha) => {
+    const s = build();
+    await stabilise(s);
+    if (sourceSha) leadBlock = { ...leadBlock!, sourceSha };
+    await s.tick();
+    expect(applied).toEqual([{ version: LEAD_V, episodeId: 'ep-lead-1' }]);
+    expect(sources).toEqual([sourceSha]);
   });
 
   it('acts only after three agreeing blocks; a lead flapping between versions never drives an install', async () => {
