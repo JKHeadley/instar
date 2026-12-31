@@ -1878,6 +1878,11 @@ export function firstMessageLabelParts(
   };
 }
 
+/** Makes this machine the owner of a conversation whose session has started here. Null until ownership is wired. */
+export const topicSessionStart: {
+  claim: ((topicId: number) => import('../core/ownershipFollowsLiveWork.js').ClaimOnSpawnOutcome) | null;
+} = { claim: null };
+
 export async function spawnSessionForTopic(
   sessionManager: SessionManager,
   telegram: TelegramAdapter,
