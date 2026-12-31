@@ -16,6 +16,7 @@
  */
 import type { Request, Response, Router } from 'express';
 import { isValidConversationKey } from '../core/ChiefOfStaffStore.js';
+import { latestAssessment } from '../core/MomentumCaptureService.js';
 import { foldProjectMomentum, type ProjectMomentumView } from '../core/ProjectMomentumFold.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { needsViewer } from './needsRoutes.js';
@@ -63,6 +64,7 @@ export interface NeutralMomentumView {
 }
 
 export interface ProjectMomentumAnswer {
+  unreadableAssessments: number | null;
   writtenChoice?: import('../core/WrittenProjectChoice.js').WrittenChoice;
   schemaVersion: number;
   conversationKey: string;
@@ -206,6 +208,7 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
       view: bearer ? 'neutral' : 'full',
       complete: couldNotCheck.length === 0,
       couldNotCheck,
+      unreadableAssessments: read.complete && deps.syncOn() ? latestAssessment(read.entries, key)?.count ?? 0 : null,
       momentum: bearer ? neutralView(momentum) : momentum,
       states: bearer ? neutralStates(states) : states,
       ...(fixes ? { fixes } : {}),

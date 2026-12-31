@@ -161,3 +161,20 @@ it('routes diagnosis through the configured internal conversation only', async (
   expect(sends).toMatchObject([{ to: { session: 'diagnostics' }, type: 'request' }]);
   expect(await handles({ chiefOfStaffConversation: () => null }).deps.resolveAlarm!('chief')).toBeNull();
 });
+
+describe('internal assessment letters', () => {
+  it('keeps a remote relay pending and never substitutes the operator for the Chief', async () => {
+    const { deps, sends, injects, pool } = handles({ chiefOfStaffConversation: () => null });
+    pool.sessions = [{ name: 'garden', tmuxSession: '', telegramTopicId: 77, machineId: 'm-mini' }];
+    const letters = deps.assessmentLetters!;
+    expect(letters).toBeDefined();
+    expect(await letters.send('telegram:77', 'owner', 3, () => true)).toMatchObject({ phase: 'received', messageId: 'm1' });
+    expect(sends[0].body).toContain('could not be completed');
+    expect(sends[0].body).not.toMatch(/failed|stalled/);
+    expect(await letters.send('telegram:77', 'chief', 4, () => true)).toMatchObject({ phase: 'missing' });
+    expect(await letters.send('telegram:2', 'owner', 3, () => true)).toMatchObject({ phase: 'missing' });
+    expect(await letters.send('telegram:77', 'owner', 3, () => false)).toMatchObject({ phase: 'cancelled' });
+    expect(sends).toHaveLength(1);
+    expect(injects).toEqual([]);
+  });
+});

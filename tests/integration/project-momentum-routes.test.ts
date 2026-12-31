@@ -108,6 +108,7 @@ describe('GET /work/projects/:key/momentum', () => {
     const res = await request(app({ enabled: true, syncOn: false, read: { complete: true, entries: [node] } })).get(`/work/projects/${KEY}/momentum`).set('Authorization', `Bearer ${TOKEN}`);
     expect(res.body.complete).toBe(false);
     expect(res.body.couldNotCheck).toEqual(['sync-off']);
+    expect(res.body.unreadableAssessments).toBeNull();
   });
 
   it('says couldNotCheck when the union read is incomplete, rather than reporting nothing', async () => {
@@ -115,6 +116,7 @@ describe('GET /work/projects/:key/momentum', () => {
     expect(res.status).toBe(200);
     expect(res.body.complete).toBe(false);
     expect(res.body.couldNotCheck).toEqual(['peer-stream-incomplete']);
+    expect(res.body.unreadableAssessments).toBeNull();
   });
 
   it('serves the wait-check status to the owner or bearer, 503 when the service is not running, 403 otherwise', async () => {

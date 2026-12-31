@@ -519,6 +519,17 @@ export function validatePriorityBody(type: 'priority-suggestion' | 'priority-sug
   return { conversationKey: o.conversationKey, suggestionId: o.suggestionId, to: o.to, verdict: o.verdict, at: o.at };
 }
 
+export interface AssessmentState { at: number; count: number; first: number; owner: boolean; chief: boolean; fallback?: boolean }
+
+export function assessmentState(value: unknown): AssessmentState | undefined {
+  const v = value as Partial<AssessmentState> | null;
+  if (!v || typeof v.at !== 'number' || !Number.isSafeInteger(v.at) ||
+      typeof v.first !== 'number' || !Number.isSafeInteger(v.first) || v.first < 0 || v.first > v.at ||
+      typeof v.count !== 'number' || !Number.isSafeInteger(v.count) || v.count < 0 ||
+      typeof v.owner !== 'boolean' || typeof v.chief !== 'boolean') return undefined;
+  return { at: v.at, first: v.first, count: v.count, owner: v.owner, chief: v.chief, ...(v.fallback === true && v.chief ? { fallback: true } : {}) };
+}
+
 /** S6 server records (§6, §5.3), strictly shaped: anything else is refused, and only known fields replicate. */
 export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-record' | 'wake-intent', b: unknown): Record<string, unknown> {
   const o = b as Record<string, unknown>;
@@ -544,6 +555,7 @@ export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-rec
     if (o.captureMachineId !== undefined && o.captureMachineId !== null && !(typeof o.captureMachineId === 'string' && S10_MACHINE_RE.test(o.captureMachineId))) throw new MomentumValidationError('captureMachineId', 'a machine id');
     if (o.receiptScan !== undefined && o.receiptScan !== null && !(RECEIPT_SCANS as ReadonlyArray<unknown>).includes(o.receiptScan)) throw new MomentumValidationError('receiptScan', RECEIPT_SCANS.join(' | '));
     return {
+      ...(assessmentState(o.assessment) ? { assessment: assessmentState(o.assessment) } : {}),
       ...(o.releasedNode ? { releasedNode: o.releasedNode } : {}),
       conversationKey: o.conversationKey, at: o.at, lastTurnEndAt: o.lastTurnEndAt, verdict: o.verdict, stalledNodes: o.stalledNodes, nextAssessmentAt: o.nextAssessmentAt,
       ...(o.fingerprints ? { fingerprints: o.fingerprints } : {}), ...(o.baseFingerprints ? { baseFingerprints: o.baseFingerprints } : {}), ...(o.turnFingerprints ? { turnFingerprints: o.turnFingerprints } : {}),
