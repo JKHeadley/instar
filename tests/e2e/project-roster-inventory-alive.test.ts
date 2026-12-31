@@ -137,8 +137,8 @@ describe('project roster inventory — production wiring', () => {
     };
     expect(await read('open')).toMatchObject({ lastWork: { text: 'Mended the kite.' } });
     expect(await read('open', 'tool')).toMatchObject({ lastWork: { text: 'Paint the kite.' } });
-    // Recent work without an owner message behind it changes nothing on this page.
-    expect(await read('open', 'tool', 'work-only')).toMatchObject({ lastWork: { text: 'Mended the kite.' } });
+    // Recent work counts also without an owner message behind it: every row here is a project of the owner's list.
+    expect(await read('open', 'tool', 'work-only')).toMatchObject({ lastWork: { text: 'Paint the kite.' } });
     for (const other of ['place', 'person', 'none']) expect(await read(other, 'tool')).not.toHaveProperty('lastWork');
   });
 

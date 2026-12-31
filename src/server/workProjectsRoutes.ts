@@ -650,15 +650,14 @@ type WorkRecord = { data: Record<string, unknown>; asOf?: { at: number } };
 
 /**
  * What a conversation's own session last did, and when: the newer of its last finished stretch and its current goal.
- * A goal counts only when the session's own tool results gave it: a message that only arrived is no work. A work-only
- * summary (no owner message behind it) stays out: this line reports on the owner's projects.
+ * A goal counts only when the session's own tool results gave it: a message that only arrived is no work.
  */
 export function newestWork(finished: WorkRecord | null, current: WorkRecord | null): { said: string; at: number } | null {
   const work = (text: unknown, at: number) => (typeof text === 'string' && text.trim() && Number.isFinite(at) ? [{ said: text.replace(/\s+/g, ' ').trim(), at }] : []);
   return [
     // The time is that of the work's last entry, never of the writing: a summary can be written many hours later.
     ...work(finished?.data.attempted, Date.parse(String((finished?.data.entryRange as { lastTs?: unknown } | null | undefined)?.lastTs))),
-    ...(current?.data.origin === 'tool' && current.data.basis !== 'work-only' ? work(current.data.goal, Number(current.asOf?.at)) : []),
+    ...(current?.data.origin === 'tool' ? work(current.data.goal, Number(current.asOf?.at)) : []),
   ].sort((a, b) => b.at - a.at)[0] ?? null;
 }
 
