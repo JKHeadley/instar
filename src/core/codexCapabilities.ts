@@ -14,11 +14,11 @@ import { withSyncOp } from './InFlightSyncOpMarker.js';
 
 // Ask the target CLI for its visible models. A failed lookup leaves the
 // built-in inventory in charge. Never pass CLI output or errors to the browser.
-export async function visibleCodexModels(binary: string): Promise<ReadonlySet<string> | null> {
+export async function visibleCodexModels(binary: string, limitMs = 2500): Promise<ReadonlySet<string> | null> {
   try {
     const raw = await new Promise<string>((resolve, reject) => {
       const child = execFile(binary, ['debug', 'models'], {
-        timeout: 2500, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024, encoding: 'utf8',
+        timeout: limitMs, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024, encoding: 'utf8',
       }, (error, stdout) => error ? reject(error) : resolve(stdout));
       child.stdin?.end();
     });
