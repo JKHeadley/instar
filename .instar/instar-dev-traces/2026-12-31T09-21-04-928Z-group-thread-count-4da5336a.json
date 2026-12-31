@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-thread-count",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T09:21:04.928Z",
+  "artifactPath": "upgrades/side-effects/group-thread-count.md",
+  "artifactSha256": "028546c5f54a4892af73ee4fee251c2209e10bddf1b630e80fef2848061ab9ae",
+  "coveredFiles": [
+    "tests/unit/telegram-origin/config-reader.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only one test file changes and no program. A revert undoes it completely.",
+  "eli16Path": "upgrades/side-effects/thread-count.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-thread-count.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "abe3f0df3b0e99a13d0b8b64422a6bfdc224e07676e559283eb89ead19416eb3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T09:21:05.083Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only a test changes. No registered class names this fault."
+  }
+}
