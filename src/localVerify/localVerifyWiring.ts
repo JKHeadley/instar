@@ -908,7 +908,7 @@ export function wireLocalVerifyPeers(
  */
 export function wireLocalVerifySwitches(
   svc: Pick<LocalVerifyService, 'setMainRedHoldEnabled' | 'setFailFastEnabled' | 'setAdoptRunningRunEnabled' | 'setLaneShards' | 'setPreflightMode' | 'setImportRelatedRerunEnabled' | 'setQueueControlsEnabled' | 'setPeerWorksThroughRestart'>
-    & Partial<Pick<LocalVerifyService, 'setMainCheckByClock' | 'setOpenSurvivorsMax' | 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setSplitPractice' | 'setStalePreviewProofEnabled' | 'setShortRunTestsDocs' | 'setChangeCausedMarksEnabled'>>,
+    & Partial<Pick<LocalVerifyService, 'setMainCheckByClock' | 'setOpenSurvivorsMax' | 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setSplitPractice' | 'setStalePreviewProofEnabled' | 'setShortRunTestsDocs' | 'setChangeCausedMarksEnabled' | 'setRecordInputs'>>,
   liveConfig: { get<T>(key: string, fallback: T): T; set?(key: string, value: unknown): void },
 ): void {
   svc.setMainRedHoldEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.mainRedHold', true) !== false);
@@ -945,6 +945,9 @@ export function wireLocalVerifySwitches(
   // its own tests, the tests naming a changed file and the folder scanners (src/localVerify/shortRun.ts).
   // Set to `off` for the full run on every PR. Read at the start of each verify. No default is written.
   svc.setShortRunTestsDocs?.(() => liveConfig.get<unknown>('monitoring.localVerify.shortRunTestsDocs', undefined));
+  // Off unless set on THIS machine: { "folder": "/an/absolute/folder", "from": 22, "to": 7 } records what each test file
+  // reads (tests/setup/record-inputs.cjs) in runs that start between these hours. No default is written.
+  svc.setRecordInputs?.(() => liveConfig.get<unknown>('monitoring.localVerify.recordInputs', null));
   // A cost limit writes off to this machine's live config.
   const set = liveConfig.set?.bind(liveConfig);
   svc.setLikelyFailingFirstOff?.(set ? () => set('monitoring.localVerify.likelyFailingFirst', 'off') : null);
