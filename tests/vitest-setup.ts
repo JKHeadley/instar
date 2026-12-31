@@ -473,3 +473,30 @@ process.env.GIT_AUTHOR_NAME ||= 'Test';
 process.env.GIT_AUTHOR_EMAIL ||= 'test@instar.local';
 process.env.GIT_COMMITTER_NAME ||= 'Test';
 process.env.GIT_COMMITTER_EMAIL ||= 'test@instar.local';
+
+// A browser ends a page's timers with the page; Node runs them on. A test that draws a dashboard page puts `document`
+// in place and takes it away at the end of the case. A timer the page had started then fires without a page: "document
+// is not defined" or "location is not defined" in no case at all, and a whole run is red although every case is green
+// (27 Dec 2026; 30 Dec by exclusion). So the timers started while a page is in place end when the page is gone. A page that stays
+// for the next case keeps them, and a timer started without a page is left alone. An answer on its way is not a timer:
+// tests/helpers/endPage.ts.
+// Guard: tests/unit/test-setup-page-timers.test.ts.
+{
+  const page = () => Reflect.get(globalThis, 'document');
+  const end = globalThis.clearTimeout;
+  const started = new Set<NodeJS.Timeout>();
+  for (const name of ['setTimeout', 'setInterval'] as const) {
+    const start = globalThis[name] as (...args: unknown[]) => NodeJS.Timeout;
+    const noted = (...args: unknown[]) => {
+      const timer = start(...args);
+      if (page()) started.add(timer);
+      return timer;
+    };
+    Reflect.set(globalThis, name, Object.defineProperties(noted, Object.getOwnPropertyDescriptors(start)));
+  }
+  afterEach(() => {
+    if (page()) return;
+    for (const timer of started) end(timer);
+    started.clear();
+  });
+}
