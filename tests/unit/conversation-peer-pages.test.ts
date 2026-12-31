@@ -45,12 +45,12 @@ describe('ConversationPeerPages', () => {
     expect(m.limits.every((l) => l === BACKGROUND_LIMIT_MS)).toBe(true);
   });
 
-  it('a machine without a last page is waited for as before until it was silent twice, then shortly', async () => {
+  it('a machine without a last page is waited for as before until its first full silence, then briefly', async () => {
     const pages = new ConversationPeerPages<string>();
     const m = machine({ after: 60_000, answer: page('never') });
     const waits: number[] = [];
     for (let i = 0; i < 4; i++) waits.push((await timed(pages.read('m2', '/list', m.ask))).ms);
-    expect(waits).toEqual([CONVERSATION_PEER_DEADLINE_MS, CONVERSATION_PEER_DEADLINE_MS, SILENT_WAIT_MS, SILENT_WAIT_MS]);
+    expect(waits).toEqual([CONVERSATION_PEER_DEADLINE_MS, SILENT_WAIT_MS, SILENT_WAIT_MS, SILENT_WAIT_MS]);
     expect(m.asked).toBe(1); // one request for all four reads
     await vi.advanceTimersByTimeAsync(BACKGROUND_LIMIT_MS);
     const next = await timed(pages.read('m2', '/list', m.ask));
@@ -94,11 +94,11 @@ describe('ConversationPeerPages', () => {
       expect(part).toMatchObject({ page: null });
       silences.push(ms);
     }
-    expect(silences.slice(0, 2)).toEqual([5000, 5000]);
+    expect(silences.slice(0, 2)).toEqual([5000, SILENT_WAIT_MS]);
     expect(silences[2]).toBeLessThanOrEqual(SILENT_WAIT_MS);
   });
 
-  it('a machine that is back is in the answer after one silence, and missing in one read only after two', async () => {
+  it('a quick answer still arrives after one silence and a slower answer continues in the background after two', async () => {
     const once = new ConversationPeerPages<string>();
     const m = machine({ after: 5, answer: silent });
     await timed(once.read('m2', '/list', m.ask));
@@ -159,6 +159,69 @@ describe('ConversationPeerPages', () => {
     await timed(pages.read('m2', '/list', m.ask));
     await timed(pages.read('m2', '/list', m.ask));
     expect(m.asked).toBe(n + 2);
+  });
+
+  it('remembers a silence across a quick recovery for exactly ten minutes on that machine alone', async () => {
+    const pages = new ConversationPeerPages<string>({ maxPages: 0, maxBytes: 0, waitMs: 5000 });
+    const m = machine({ after: 10, answer: silent });
+    await timed(pages.read('m', '/first', m.ask));
+    const silenceAt = Date.now();
+    Object.assign(m, { after: 100, answer: page('back') });
+    expect((await timed(pages.read('m', '/first', m.ask))).part).toMatchObject({ fresh: { value: 'back' } });
+    m.after = 1500;
+    expect(await timed(pages.read('m', '/slow', m.ask))).toMatchObject({
+      ms: 1500, part: { fresh: { value: 'back' } },
+    });
+    m.after = 3000;
+    expect(await timed(pages.read('m', '/list', m.ask))).toMatchObject({
+      ms: 2000, part: { machineId: 'm', state: 'answering', page: null },
+    });
+    expect(await timed(pages.read('m', '/list', m.ask))).toMatchObject({ ms: 1000, part: { fresh: { value: 'back' } } });
+    m.after = 4500;
+    expect((await timed(pages.read('other', '/list', m.ask))).ms).toBe(4500);
+    await vi.advanceTimersByTimeAsync(silenceAt + 600_000 - Date.now() - 2000);
+    expect(await timed(pages.read('m', '/list', m.ask))).toMatchObject({
+      ms: 2000, part: { machineId: 'm', state: 'answering', page: null },
+    });
+    // At expiry the in-flight request still has 2500 ms to run. Do not start another one.
+    expect(await timed(pages.read('m', '/list', m.ask))).toMatchObject({ ms: 2500, part: { fresh: { value: 'back' } } });
+    expect(m.asked).toBe(6);
+  });
+
+  it('keeps the page deadline after recovery and uses the late replacement on the next read', async () => {
+    const pages = new ConversationPeerPages<string>({ maxPages: 2, maxBytes: 100, waitMs: 5000 });
+    const m = machine({ after: 10, answer: silent });
+    await timed(pages.read('m', '/list', m.ask));
+    Object.assign(m, { after: 100, answer: page('old') });
+    await timed(pages.read('m', '/list', m.ask));
+    Object.assign(m, { after: 1500, answer: page('updated') });
+    expect(await timed(pages.read('m', '/list', m.ask))).toMatchObject({
+      ms: PAGE_WAIT_MS, part: { state: 'answering', page: { value: 'old' } },
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await timed(pages.read('m', '/list', m.ask))).toMatchObject({
+      ms: PAGE_WAIT_MS, part: { page: { value: 'updated' } },
+    });
+  });
+
+  it('keeps the short wait after eleven minutes without an answer', async () => {
+    const pages = new ConversationPeerPages<string>();
+    const m = machine({ after: 10, answer: silent });
+    await timed(pages.read('m', '/list', m.ask));
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    m.after = 60_000;
+    expect(await timed(pages.read('m', '/list', m.ask))).toMatchObject({
+      ms: SILENT_WAIT_MS, part: { machineId: 'm', state: 'failed', page: null },
+    });
+  });
+
+  it('forgets silence when a machine leaves the pool', async () => {
+    const pages = new ConversationPeerPages<string>();
+    const m = machine({ after: 10, answer: silent });
+    await timed(pages.read('m', '/list', m.ask));
+    pages.forget('m');
+    Object.assign(m, { after: 800, answer: page('back') });
+    expect((await timed(pages.read('m', '/list', m.ask))).ms).toBe(800);
   });
 
   it('twenty reads at once are one request per machine and question; another question has its own page', async () => {
