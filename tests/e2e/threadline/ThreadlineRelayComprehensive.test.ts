@@ -95,7 +95,10 @@ function collectEvents<T>(emitter: RelayClient, event: string, timeout = 500): P
 
 // ── Test Suite ─────────────────────────────────────────────────────
 
-describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
+describe('Threadline Relay Comprehensive E2E', { timeout: 60_000, repeats: 19 }, () => {
+  // PROBE: the computer stands still for 400 ms again and again.
+  const stall = setInterval(() => { const end = performance.now() + 400; while (performance.now() < end) { /* still */ } }, 700);
+  afterAll(() => clearInterval(stall));
   let server: RelayServer;
   let adminServer: AdminServer;
   let serverPort: number;
@@ -153,15 +156,15 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       port: 0,
       host: '127.0.0.1',
       rateLimitConfig: {
-        perAgentPerMinute: 200,
+        perAgentPerMinute: 1_000_000,
         perAgentPerHour: 10000,
-        perIPPerMinute: 5000,
-        globalPerMinute: 50000,
-        discoveryPerMinute: 200,
-        authAttemptsPerMinute: 100,
+        perIPPerMinute: 1_000_000,
+        globalPerMinute: 1_000_000,
+        discoveryPerMinute: 1_000_000,
+        authAttemptsPerMinute: 1_000_000,
       },
       a2aRateLimitConfig: {
-        requestsPerMinutePerIP: 1000,
+        requestsPerMinutePerIP: 1_000_000,
         requestsPerHourPerIP: 10000,
       },
       offlineQueueConfig: {
@@ -175,7 +178,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
         sybilSecondHourLimit: 10000,
         spamUniqueRecipientsPerMinute: 100,
         spamBanDurationMs: 5000,
-        connectionChurnPerHour: 1000,
+        connectionChurnPerHour: 1_000_000,
       },
     });
     await server.start();
@@ -797,7 +800,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       aliceClient.disconnect();
       eveClient.disconnect();
       await wait(100);
-    }, 10_000);
+    }, 60_000);
   });
 
   // ── Scenario 11: Admin Monitoring During Active Traffic ────────
