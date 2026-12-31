@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-fewer-things-to-do-again-by-hand",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T21:45:13.641Z",
+  "artifactPath": "upgrades/side-effects/group-fewer-things-to-do-again-by-hand.md",
+  "artifactSha256": "3733410c5f020ca096bf0c67ad894bab4f0172e3f8cbb502fcca028c5a7bff63",
+  "coveredFiles": [
+    ".claude/skills/autonomous/SKILL.md",
+    "dashboard/console/promises.js",
+    "dashboard/console/work.js",
+    "src/core/MobileOwnNames.ts",
+    "src/core/MomentumPrioritySuggestionService.ts",
+    "src/core/MomentumPrioritySuggestions.ts",
+    "src/core/approvalWhereRequiredSkillText.ts",
+    "src/core/attribution/sourceLookup.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "src/server/projectMomentumRuntime.ts",
+    "tests/e2e/mobile-multi-route-alive.test.ts",
+    "tests/e2e/project-momentum-alive.test.ts",
+    "tests/integration/attribution-routes.test.ts",
+    "tests/integration/autonomous-register-start-status.test.ts",
+    "tests/unit/MomentumPrioritySuggestionService.test.ts",
+    "tests/unit/MomentumPrioritySuggestions.test.ts",
+    "tests/unit/approval-where-required-skill-text.test.ts",
+    "tests/unit/attribution/findSources.test.ts",
+    "tests/unit/console-work-brief.test.ts",
+    "tests/unit/mobile-own-names.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Five corrections. One is text in a skill and two entries in a table: an agent may start a run without asking where its verified owner has already allowed repeated runs; every unclear case asks as before, a run lasts at most 48 hours, and a stop of the owner ends it. Another takes one write away from temporary servers. One lets the priority card appear only with a reason that is read again before it opens; the owner decides as before. One gives an opened card a button to the chat of its project; nothing is sent without the tap of the person. One shows the matches of a search that the program would have kept back, marked as not ranked. No access token is read, no setting is added, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/fewer-things-to-do-again-by-hand.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fewer-things-to-do-again-by-hand.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "03838880b29bc22ba813a9c24189764e5dd9a1eb9f08a232eaea4f2d7f73f110",
+    "excludedPaths": [],
+    "withheldPathCount": 7,
+    "checkedAt": "2026-12-31T21:45:14.889Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A run is renewed only by the agent itself after it has looked at everything again, and the look for priorities stays once a day, now from 9 in the morning."
+  }
+}

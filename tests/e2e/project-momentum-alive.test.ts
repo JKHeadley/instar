@@ -143,6 +143,14 @@ describe('Project Momentum — production wiring', () => {
     expect((await request(app).get('/work/projects/momentum/priorities').set(auth)).status).toBe(200);
   });
 
+  it('the live priority register and stalled journal alone provide no reason to change priority', async () => {
+    const { app, entries } = boot(true, true);
+    expect((await request(app).get('/work/projects/momentum/priorities').set(auth)).status).toBe(200);
+    const { foldProjectMomentum } = await import('../../src/core/ProjectMomentumFold.js');
+    const { priorityReasons } = await import('../../src/core/MomentumPrioritySuggestions.js');
+    expect(priorityReasons([foldProjectMomentum(KEY, entries, Date.now())], Date.now()).size).toBe(0);
+  });
+
   it('a frozen look: a fresh idle request is delivered once through the mounted routes', async () => {
     const routed: string[] = [];
     const { app, entries } = boot(true, true, false, routed);

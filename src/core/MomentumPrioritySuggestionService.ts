@@ -8,14 +8,14 @@
  * priority: the owner sets it with PR 3678's control on the Work page.
  */
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
-import { filterProposals, parseAnswer, cardText, type Suggestion, type Verdict } from './MomentumPrioritySuggestions.js';
+import { filterProposals, parseAnswer, cardText, type Suggestion, type Verdict, type PriorityReason } from './MomentumPrioritySuggestions.js';
 import type { ProjectPriority, PriorityRecord } from './MomentumPriorityRegister.js';
-import { reviewConcern, type PurposeReview } from './MomentumPurposeReview.js';
+import type { PurposeReview } from './MomentumPurposeReview.js';
 import { MOMENTUM_AGENT_KEY } from './ProjectMomentumRecords.js';
 import crypto from 'node:crypto';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 
-export const SUGGESTION_FALLBACK_HOUR = 22; // local hour, only when NO purpose review is configured
+export const SUGGESTION_FALLBACK_HOUR = 9; // earliest local hour, including retries
 /** A purpose review folder counts as written once no result in it has changed for this long (it is written file by file). */
 export const REVIEW_QUIET_MS = 45 * 60_000;
 /** Temporary refusals or outages of the model call retry, up to this many tries a day, before the day is marked. */
@@ -36,8 +36,7 @@ export interface SuggestionDeps {
    * cited sources narrowed since publication, or whose record is not held here. Absent: the review is used as read.
    */
   accessFilter?: (review: PurposeReview | null) => PurposeReview | null;
-  /** Per-project Momentum evidence lines (targets past due, open waits, stalls), short and server-derived. */
-  evidence: (conversationKey: string, entries: ReadonlyArray<MomentumUnionEntry>) => string[];
+  reasons: (projects: readonly string[], entries: readonly MomentumUnionEntry[]) => Map<string, PriorityReason>;
   /** The model call. `refused` (admission, budget, outage) is temporary and retried; `answer` is parsed strictly. */
   ask: (prompt: string) => Promise<{ kind: 'answer'; text: string } | { kind: 'refused'; why: string }>;
   /** True when a purpose review is configured for this agent (the fallback hour applies only without one). */
@@ -108,7 +107,18 @@ export class MomentumPrioritySuggestionService {
     try {
       const read = this.d.readUnion();
       if (!read.complete) return null;
-      const assessed = await this.maybeAssess(read.entries);
+      let assessed: number | null = null;
+      try {
+        assessed = await this.maybeAssess(read.entries);
+      } catch {
+        momentumDegradationReporter.report({
+          feature: 'ProjectMomentum.prioritySuggestions.assessment',
+          primary: 'Assess priority changes using current project records',
+          fallback: 'Retry on the next pass and keep reading existing answers',
+          reason: 'The priority assessment did not finish.',
+          impact: 'New suggestions may be delayed.',
+        });
+      }
       const verdicts = this.readAnswers(read.entries);
       return { assessed: assessed !== null, suggested: assessed ?? 0, verdicts };
     } finally { this.running = false; }
@@ -131,14 +141,29 @@ export class MomentumPrioritySuggestionService {
   private async maybeAssess(entries: ReadonlyArray<MomentumUnionEntry>): Promise<number | null> {
     const date = this.d.localDate();
     if (bodies(entries, 'momentum-state').some((b) => b.kind === 'priority-assessment' && b.date === date)) return null;
+    if (this.d.localHour() < SUGGESTION_FALLBACK_HOUR) return null;
     let reg: ReturnType<SuggestionDeps['register']>;
-    try { reg = this.d.register(); } catch { return null; } // unreadable: try again next tick
+    try { reg = this.d.register(); } catch {
+      // @silent-fallback-ok: the optional Chief loop may be absent or still starting. Retry next tick and read answers.
+      return null;
+    }
+    if (!reg.available) return null;
+    const projects = reg.projects.slice(0, MAX_PROJECTS);
+    const current = (k: string): ProjectPriority => reg.priorities.get(k)?.priority ?? 'normal';
+    const readReasons = () => this.d.reasons(projects.map(p => p.conversationKey), entries);
+    const valid = (s: Suggestion & { concernKey?: string }, sources: Map<string, PriorityReason>) => {
+      const reason = sources.get(s.conversationKey);
+      return reason && s.from === current(s.conversationKey) && reason.why === s.why &&
+        s.concernKey === concernKey([reason.source]);
+    };
     const titleOf = (k: string) => reg.projects.find((p) => p.conversationKey === k)?.title ?? k;
     // Today's suggestions already saved (a card that failed to open, a lease move): finish the card from them,
     // never ask the model again, so the card always shows exactly what was recorded, in recorded order.
-    const saved = (bodies(entries, 'priority-suggestion') as unknown as Array<Suggestion & { order: number; cardId: string }>)
+    const saved = (bodies(entries, 'priority-suggestion') as unknown as Array<Suggestion & { order: number; concernKey?: string; cardId: string }>)
       .filter((s) => s.date === date).sort((a, b) => a.order - b.order);
     if (saved.length) {
+      const reasons = readReasons();
+      if (!saved.every(s => valid(s, reasons))) { this.mark(date, 0, false); return 0; }
       // The folder the saved suggestions came from (never this object's memory, which a restart or lease move loses).
       this.reviewFolder = (saved as Array<{ reviewFolder?: unknown }>).map((s) => s.reviewFolder).find((f): f is string => typeof f === 'string') ?? null;
       return this.finishCard(date, saved, titleOf, null) ? saved.length : null;
@@ -149,15 +174,12 @@ export class MomentumPrioritySuggestionService {
     const used = new Set(bodies(entries, 'momentum-state').filter((b) => b.kind === 'priority-assessment' && typeof b.reviewFolder === 'string').map((b) => b.reviewFolder as string));
     if (!this.due(review, date, used)) return null;
     this.reviewFolder = review?.folder ?? null;
-    const current = (k: string): ProjectPriority => reg.priorities.get(k)?.priority ?? 'normal';
-    const rows = reg.projects.slice(0, MAX_PROJECTS).map((p) => {
-      const ev: string[] = [];
-      try { ev.push(...this.d.evidence(p.conversationKey, entries)); } catch { /* @silent-fallback-ok: no Momentum evidence for this project */ }
-      const r = review?.results.get(p.conversationKey);
-      const concern = r ? reviewConcern(r, date) : null;
-      if (concern) ev.push(concern);
-      return { key: p.conversationKey, title: p.title, priority: current(p.conversationKey), evidence: ev };
-    });
+    const reasons = readReasons();
+    const rows = projects.filter(p => reasons.has(p.conversationKey)).map(p => ({
+      key: p.conversationKey, title: p.title, priority: current(p.conversationKey),
+      evidence: [reasons.get(p.conversationKey)!.why],
+    }));
+    if (!rows.length) { this.mark(date, 0, false); return 0; }
     let out: Awaited<ReturnType<SuggestionDeps['ask']>>;
     try { out = await this.d.ask(buildPrompt(rows, date)); } catch (e) {
       momentumDegradationReporter.report({ feature: 'ProjectMomentum.prioritySuggestions.ask', primary: 'Ask the model for priority suggestions', fallback: 'Treat the call as refused (retried next tick, could-not-check after the try limit)', reason: `priority suggestion call threw: ${String((e as Error)?.message ?? e).slice(0, 200)}`, impact: 'No priority suggestions are made from this call; after repeated failures the review for today is marked could-not-check.' });
@@ -173,29 +195,42 @@ export class MomentumPrioritySuggestionService {
     }
     const parsed = parseSuggestions(out.text, new Set(rows.map((r) => r.key)));
     if (!parsed) { this.mark(date, 0, true); return 0; } // an answer of the wrong shape is couldn't-check, not retried
-    const evidenceOf = new Map(rows.map((r) => [r.key, r.evidence]));
-    const verdicts = bodies(entries, 'priority-suggestion-verdict') as unknown as Verdict[];
-    const all = bodies(entries, 'priority-suggestion') as unknown as Array<Suggestion & { concernKey?: string }>;
+    const fresh = this.d.readUnion();
+    if (!fresh.complete || !this.d.holdsLease() || this.d.localDate() !== date) return null;
+    reg = this.d.register();
+    if (!reg.available) return null;
+    if (rows.some(r => r.priority !== current(r.key))) return null;
+    const latest = this.d.reasons(reg.projects.slice(0, MAX_PROJECTS).map(p => p.conversationKey), fresh.entries);
+    const verdicts = bodies(fresh.entries, 'priority-suggestion-verdict') as unknown as Verdict[];
+    const all = bodies(fresh.entries, 'priority-suggestion') as unknown as Array<Suggestion & { concernKey?: string }>;
+    if (all.some(s => s.date === date)) return null;
     // A change still waiting for the owner on an earlier card that's open isn't asked again (no pile of the same card).
     const decidedIds = new Set(verdicts.map((v) => v.suggestionId));
     const pending = new Set((all as Array<Suggestion & { cardId?: string }>)
       .filter((x) => !decidedIds.has(x.id) && x.date !== date && typeof x.cardId === 'string' && (() => { const c = this.d.readCard(x.cardId!); return !!c && !c.closed; })())
       .map((x) => `${x.conversationKey}\u0000${x.to}`));
-    const kept = filterProposals(parsed.map((p) => ({ conversationKey: p.key, from: current(p.key), to: p.to, why: p.why, evidenceAt: 0 })), { date, current, verdicts: [], alreadyToday: new Set() })
+    const kept = filterProposals(parsed.map((p) => ({ conversationKey: p.key, from: current(p.key), to: p.to, why: reasons.get(p.key)!.why, evidenceAt: reasons.get(p.key)!.at })), { date, current, verdicts, alreadyToday: new Set() })
       .filter((s) => !pending.has(`${s.conversationKey}\u0000${s.to}`))
       .filter((s) => {
         // A refused change returns only when the evidence behind it differs from the evidence it was refused on.
-        const ck = concernKey(evidenceOf.get(s.conversationKey) ?? []);
+        const ck = concernKey([reasons.get(s.conversationKey)!.source]);
         const refusedOn = verdicts.filter((v) => v.conversationKey === s.conversationKey && v.to === s.to && v.verdict === 'no')
           .map((v) => all.find((x) => x.id === v.suggestionId)?.concernKey ?? null);
         return refusedOn.length === 0 || refusedOn.every((k) => k !== null && k !== ck);
       });
     if (kept.length === 0) { this.mark(date, 0, false); return 0; }
-    const records = kept.map((s, i) => ({ ...s, order: i + 1, cardId: cardIdFor(date), concernKey: concernKey(evidenceOf.get(s.conversationKey) ?? []), reviewSource: review?.results.get(s.conversationKey)?.source ?? null, reviewFolder: review?.folder ?? null }));
+    const records = kept.map((s, i) => ({ ...s, order: i + 1, cardId: cardIdFor(date), concernKey: concernKey([reasons.get(s.conversationKey)!.source]), reviewSource: null, reviewFolder: review?.folder ?? null }));
+    if (!records.every(s => valid(s, latest))) return null;
     for (const s of records) {
       const w = this.d.write({ type: 'priority-suggestion', writerRole: 'chief-of-staff', conversationKey: s.conversationKey, keyParts: ['suggestion', s.id], body: s as unknown as Record<string, unknown> });
       if (w.outcome !== 'emitted') return null; // next tick finishes from whatever was saved (the card numbers what was saved)
     }
+    const beforeOpen = this.d.readUnion();
+    if (!beforeOpen.complete || !this.d.holdsLease()) return null;
+    reg = this.d.register();
+    if (!reg.available) return null;
+    const live = this.d.reasons(reg.projects.slice(0, MAX_PROJECTS).map(p => p.conversationKey), beforeOpen.entries);
+    if (!records.every(s => valid(s, live))) { this.mark(date, 0, false); return 0; }
     return this.finishCard(date, records, titleOf, review) ? records.length : null;
   }
 

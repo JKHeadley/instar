@@ -285,10 +285,27 @@ describe('upgrade seed and version', () => {
 });
 
 describe('tailscale serve boot step', () => {
+  it('a throwaway agent reads a free 443 without claiming it', async () => {
+    const ctx = make({ serve: '{}' }, { throwaway: true });
+    expect(await ctx.names.ensureServe()).toBe('none');
+    expect(ctx.w.execCalls).toEqual([['status', '--json'], ['serve', 'status', '--json']]);
+    expect(ctx.names.healthSnapshot().tailscaleServe).toMatchObject({ state: 'none', detail: expect.stringContaining('throwaway') });
+  });
+
+  it('a throwaway agent still recognizes its existing mapping', async () => {
+    const ctx = make({}, { throwaway: true });
+    expect(await ctx.names.ensureServe()).toBe('ours');
+    expect(ctx.w.execCalls).toEqual([['status', '--json'], ['serve', 'status', '--json']]);
+    expect(ctx.names.healthSnapshot().tailscaleServe).toEqual({ state: 'ours', detail: null });
+  });
+
   it('configures 443 only when it has no serve config, and is idempotent', async () => {
     const ctx = make({ serve: '{}' });
     expect(await ctx.names.ensureServe()).toBe('configured');
-    expect(ctx.w.execCalls.at(-1)).toEqual(['serve', '--bg', '--https=443', `http://127.0.0.1:${PORT}`]);
+    expect(ctx.w.execCalls).toEqual([
+      ['status', '--json'], ['serve', 'status', '--json'],
+      ['serve', '--bg', '--https=443', `http://127.0.0.1:${PORT}`],
+    ]);
     ctx.w.serve = serveJson();
     const n = ctx.w.execCalls.length;
     expect(await ctx.names.ensureServe()).toBe('ours');

@@ -20,7 +20,7 @@ single-run-completable: true
 frontloaded-decisions: 11
 cheap-to-change-tags: 1
 contested-then-cleared: 5
-related-work-review-sha256: f89c2b2046de3412ded999a92d014b1d041fed6584626056f0329d714f7a04c8
+related-work-review-sha256: 3d4191e58edf6a0dd068ffd8f4bdb93d8ccdbf871fb4185e8b80ec48dc650711
 ---
 
 # Project Momentum, step 1: priority register, milestone tree and wait records
@@ -82,8 +82,8 @@ PR 3678 adds an owner-set High / Normal / Low per project, stored as a replicate
 
 As built (S8):
 - **The register** is `GET /work/projects/momentum/priorities` (bearer). It lists each project the Chief of Staff has bound, with the owner-set priority from PR 3678's `project-priority` records, read by `ChiefOfStaffLoop.priorityRegister()` with the same validation PR 3678's own fold applies. Each project also shows its latest purpose-review rating (§2a). Before PR 3678 merges, this build's Chief of Staff store doesn't carry that record type, so every row reads "priority not available yet". Once it has merged, an unrated project reads "Normal (not set)". An unreadable register answers 503, never "not set".
-- **The daily assessment** runs on the lease holder, once per local day. It runs once that day's purpose review folder exists (or yesterday's, for a review that ran past midnight, if no assessment used it yet) and no result in it has changed for 45 minutes (the review is written file by file). Each review folder feeds one assessment. An agent with no review configured runs it at 22:00 local time. It is one model call under its own component (`momentum-priority`: at most 6 a day and 50 cents, counted apart from the judge's calls, inside the Momentum queue's daily cap). The call covers the bound projects' titles (fenced as data), their current priorities, Momentum's own evidence (steps past target, open waits, the last stall verdict) and the review's concerns. A refused or failed call is retried, up to four tries a day. An answer that isn't exact JSON naming known projects and valid levels is couldn't-check; either way that day gets no card. The lease is checked again after the call.
-- **Floors.** A suggestion that changes nothing, repeats one already made today, or repeats a change still waiting for the owner's answer on an earlier card that's open, is dropped. A refused change returns only when the evidence behind it differs from the evidence it was refused on. Each suggestion stores a fingerprint of stable facts: the review's rating and the deliverable date, plus Momentum's evidence as categories rather than counts. A newer copy of the same review, or a count that moved, doesn't bring it back. Each kept suggestion is a numbered `priority-suggestion` record, written before the card exists. There is ONE Work Board server card per assessment (id `wc_` plus a hash of the date), with one question to the owner, and none on a day with nothing to suggest. If the card can't open, the next pass finishes it from the saved suggestions without asking the model again. The day's `priority-assessment` marker is written only once the card is open with its question (or the day had nothing to suggest), so each day is assessed once.
+- **The daily assessment** runs on the lease holder, once per local day. It runs from 09:00 local time once that day's purpose review folder exists (or yesterday's, for a review that ran past midnight, if no assessment used it yet) and no result in it has changed for 45 minutes (the review is written file by file). Each review folder feeds one assessment. An agent with no review configured runs it at 09:00 local time. It is one model call under its own component (`momentum-priority`: at most 6 a day and 50 cents, counted apart from the judge's calls, inside the Momentum queue's daily cap). The call covers the bound projects' titles (fenced as data), their current priorities, and verified reasons for a change. A reason requires confirmation of all root goals or two active projects with current, judged waits for the same subscription capacity. The account identifier stays private. With no reason there is no call. A refused or failed call is retried, up to four tries a day. An answer that isn't exact JSON naming known projects and valid levels is couldn't-check; either way that day gets no card. The lease is checked again after the call.
+- **Floors.** A suggestion that changes nothing, repeats one already made today, or repeats a change still waiting for the owner's answer on an earlier card that's open, is dropped. A refused change returns only when the evidence behind it differs from the evidence it was refused on. The fingerprint uses the completed roots and their acceptance hashes, or the project and the shared subscription category. Filing a wait again, changing its date, adding another waiting project or changing their order cannot reverse a refusal. Each kept suggestion is a numbered `priority-suggestion` record, written before the card exists. There is ONE Work Board server card per assessment (id `wc_` plus a hash of the date), with one question to the owner, and none on a day with nothing to suggest. The service verifies the evidence again before saving and before opening the card, including retries. If any reason no longer applies, it withholds the whole card to preserve the numbering. If the card can't open, the next pass finishes it from the saved suggestions without asking the model again. The day's `priority-assessment` marker is written only once the card is open with its question (or the day had nothing to suggest), so each day is assessed once.
 - **A known limit.** If a peer's journal stream hasn't arrived during a lease move, two machines could each write a day's suggestions under one card; the union's documented replication limit covers it, and the owner's answer is still recorded against the card's numbered list.
 - **The verdict.** The owner answers on the card with numbers ("1, 3", following the recorded order the card lists), "all" or "none". Approve means all yes and closing means all no, but an answer wins over a tap. The answer is parsed strictly; anything else asks again, never once the card is closed. Each suggestion gets one `priority-suggestion-verdict` record. A yes never sets a priority: the card says so, and the owner sets it with PR 3678's control.
 
@@ -92,10 +92,10 @@ As built (S8):
 The held stall-prevention plan (CMT-2385) included a daily purpose review of each project against the owner's own words. This design relies on that review and does not build a second one. Echo's Project Alignment session already runs it every evening at 21:00 PT. It quotes the owner's words and the approved plan, then writes one result file per project: a rating (on-goal, drifting, stalled, unconfirmed, blocked, paused, finished, merged or closed), a verdict, the shipped work, the next deliverable and its date, and side quests. The review stays Project Alignment's. Momentum reads its output as evidence only:
 
 - **Reader.** `MomentumPurposeReview` reads the newest dated review folder under `projectMomentum.purposeReview.dir` (Echo: `.instar/state/handoffs/project-alignment/`). It takes each project's result file and maps it to a conversation by the topic id in its quoted owner words. A missing, unreadable or older-than-36-hours review is "no purpose review", never a verdict.
-- **Daily priority suggestions (§2)** run once the day's review has been written. A project the review rates drifting or stalled, or whose next deliverable date has passed, is evidence a suggestion may cite, alongside Momentum's own targets, forecasts and waits. Each suggestion names the review file it cites.
+- **Daily priority suggestions (§2)** use the review for timing. A stall, drift, missed date or wait on its own cannot justify a priority change. The card gives the verified reason for each proposed change.
 - **The register** shows each project's latest review rating and date next to its priority.
 - **Nothing else changes.** The review never sets a priority, wakes a session, or decides a node or a wait. Its "next deliverable" isn't a Momentum node; the project session records its own tree.
-- **Agents without a purpose review** get suggestions from Momentum's evidence alone, and the card says so.
+- **Agents without a purpose review** use the same evidence checks from 09:00 local time. Replies to existing cards are processed throughout the day.
 
 Builder and date: the reader, the suggestion trigger and the register column are built in slice S8 (Project Momentum session, 29 Nov 2026). Building the review itself into Instar for every agent (Justin, 26 Nov: Project Alignment is "a fundamental role that all Instar agents" should have) is Project Momentum's slice S11. It starts from Project Alignment's converged design (the "Purpose alignment" section kept at `.instar/state/handoffs/project-alignment/project-alignment-builtin-section-20261128.md`: purpose records from the owner's verbatim words, byte-for-byte quote checks, daily verdicts on what shipped, dated deliverables as watches, correcting briefs, an accuracy trend) and reuses the same registry, progress evidence, journal and outbox, with no second scheduler. It is tracked as CMT-2422 (see §11). <!-- tracked: CMT-2422 --> Until S11 lands, Project Alignment keeps running Echo's version (topic 149855), and the reader above reads it.
 
@@ -512,89 +512,75 @@ Unified. A new kind needs entries in `ReplicatedKindRegistry`, `JOURNAL_KINDS`, 
 
 ```related-work-json
 {
-  "observedAt": "2026-12-26T08:46:00Z",
+  "observedAt": "2026-12-31T17:27:48Z",
   "paths": [
-    "src/core/MomentumStopgapBridge.ts",
-    "src/server/projectMomentumStopgapRoutes.ts",
-    "src/server/projectMomentumCaptureRuntime.ts",
-    "src/server/projectMomentumS10Runtime.ts",
+    "src/core/MomentumPrioritySuggestions.ts",
+    "src/core/MomentumPrioritySuggestionService.ts",
     "src/server/projectMomentumRuntime.ts"
   ],
   "keywords": [
-    "momentum",
-    "stopgap",
-    "wake",
-    "heartbeat",
-    "staleIdle"
+    "priority suggestions",
+    "priority register",
+    "project momentum"
   ],
   "mergedLookbackHours": 336,
   "sources": {
     "open-projects": {
       "coverage": "checked",
-      "evidence": "The live Work list was searched for the terms above. No row matches; the owning project stands in the project registry below.",
-      "locator": "evidence:work-projects-read-20261226",
-      "matchCount": 0,
-      "matches": []
-    },
-    "open-specs": {
-      "coverage": "partial",
-      "limit": "Specifications in the tree at 5cf34a9b, by file name and by the terms above.",
-      "evidence": "Three specifications describe the wake, the stopgap or the states around them.",
-      "locator": "repo:docs/specs/project-momentum-s10-continuation.md",
-      "matchCount": 3,
-      "matches": [
-        {
-          "ref": "project-momentum-s10-continuation",
-          "decision": "reuse",
-          "reason": "Its owning intake and reservation deliver the wake; neither is changed."
-        },
-        {
-          "ref": "project-momentum-s12-states",
-          "decision": "set-aside",
-          "reason": "It governs waits and owner steps. A step held by a wait is still never woken."
-        },
-        {
-          "ref": "stall-wake-lease-reconfirm",
-          "decision": "set-aside",
-          "reason": "It covers the lease after a stalled wake of the machine, not the wake of a project."
-        }
-      ]
-    },
-    "open-prs": {
-      "coverage": "checked",
-      "evidence": "All open pull requests were read by title and by changed file. None touches the subject.",
-      "locator": "https://github.com/JKHeadley/instar/pulls",
-      "matchCount": 0,
-      "matches": []
-    },
-    "recently-merged-prs": {
-      "coverage": "checked",
-      "evidence": "Two commits of the last 14 days changed one of the listed files.",
-      "locator": "repo:5cf34a9b",
-      "matchCount": 2,
-      "matches": [
-        {
-          "ref": "#4767",
-          "decision": "extend",
-          "reason": "It built the intake that delivers this wake."
-        },
-        {
-          "ref": "#5282",
-          "decision": "set-aside",
-          "reason": "In these files it only decides which machines count for the version gate, not when a project is woken."
-        }
-      ]
-    },
-    "project-registry": {
-      "coverage": "checked",
-      "evidence": "The registry was searched for the terms above. One active record matches.",
-      "locator": "evidence:projects-read-20261226",
+      "locator": "evidence:work-projects-read-20261231",
+      "evidence": "The Work list contains Project Momentum.",
       "matchCount": 1,
       "matches": [
         {
           "ref": "project-momentum",
           "decision": "extend",
-          "reason": "It owns this specification and the outside check. It read the meaning of this change."
+          "reason": "This change extends the existing priority assessment."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "locator": "repo:docs/specs/project-momentum-s11-purpose-review.md",
+      "evidence": "Searched the specifications for priority suggestions and the service name.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "project-momentum-s11-purpose-review",
+          "decision": "reuse",
+          "reason": "Keep the timing and visibility rules for purpose reviews."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "evidence": "The five open pull request titles returned by GitHub covered other work.",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "locator": "repo:8eaa8023bc",
+      "evidence": "Reviewed the recent history of both priority modules on main.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "#5715",
+          "decision": "extend",
+          "reason": "Restore the daily assessment with evidence checks before saving and opening the card."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "locator": "evidence:projects-read-20261231",
+      "evidence": "The project registry contains Project Momentum.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "project-momentum",
+          "decision": "extend",
+          "reason": "The existing project owns the daily assessment."
         }
       ]
     }
