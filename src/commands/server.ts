@@ -33471,6 +33471,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               const outcome = await mutMod.applyOwnerMutation(
                 commitmentTracker,
                 c.payload as import('../core/CommitmentMutation.js').CommitmentMutatePayload,
+                _workBoardRuntime?.gate,
               );
               commitmentOpKeyWindow.record(c.payload.opKey, outcome);
               return outcome;

@@ -817,8 +817,8 @@ export class WorkBoardService {
    * The lease holder's records (agent-work-cards-default): a `note` pointer, a `hold-lifted`, a `quiet-repickup`, the team's
    * `enabled-at`. Idempotent where the key is derived (a repeat answers `card-exists`-style `duplicate-record`, writes nothing).
    */
-  writeHolder(recordType: Exclude<SystemRecordType, 'dispatching' | 'dispatched'>, cardId: string | null, fields: Record<string, unknown>, keyFrom?: { eventId?: string }): Result<{ recordId: string; data: Record<string, unknown>; seq?: number; duplicate?: boolean }> {
-    const key = mintRecordKey(recordType, cardId, { eventId: (keyFrom?.eventId ?? fields.eventId) as string | undefined, teamKey: fields.teamKey as string | undefined, newestAgentRecordId: fields.newestAgentRecordId as string | undefined, hold: fields.hold === true });
+  writeHolder(recordType: Exclude<SystemRecordType, 'dispatching' | 'dispatched'>, cardId: string | null, fields: Record<string, unknown>, keyFrom?: { eventId?: string; reminderKey?: string }): Result<{ recordId: string; data: Record<string, unknown>; seq?: number; duplicate?: boolean }> {
+    const key = mintRecordKey(recordType, cardId, { eventId: (keyFrom?.eventId ?? fields.eventId) as string | undefined, teamKey: fields.teamKey as string | undefined, newestAgentRecordId: keyFrom?.reminderKey ?? (fields.newestAgentRecordId as string | undefined), hold: fields.hold === true });
     if (this.keys.has(key)) return { ok: true, recordId: key, data: this.records.find((r) => r.id === key)?.d ?? {}, duplicate: true };
     return this.write(recordType, cardId, { ...fields, by: { kind: 'system' }, at: new Date(this.deps.now()).toISOString() }, key) as Result<{ recordId: string; data: Record<string, unknown>; seq?: number; duplicate?: boolean }>;
   }
@@ -839,11 +839,14 @@ export class WorkBoardService {
   }
 
   /** The one reminder to the running session that holds a card, for this quiet time: keyed on the newest agent-written record. */
-  remindHold(cardId: string): Result<{ recordId: string; duplicate?: boolean }> {
+  remindHold(cardId: string, day = 0): Result<{ recordId: string; duplicate?: boolean }> {
     const v = this.view(cardId);
     if (!v || !v.card.created || !v.card.newestAgentRecordId) return refuse(404, 'not-found');
     if (!v.card.pickupHeld) return refuse(409, 'not-held');
-    return this.writeHolder('quiet-repickup', cardId, { newestAgentRecordId: v.card.newestAgentRecordId, hold: true });
+    // A moved update starts a new quiet period without changing the card's actual record.
+    const newestAgentRecordId = v.card.newestAgentRecordId;
+    const reminderKey = day ? `${newestAgentRecordId}:${day}` : newestAgentRecordId;
+    return this.writeHolder('quiet-repickup', cardId, { newestAgentRecordId, hold: true }, { reminderKey });
   }
 
   /** A `note` pointer for one event, or one coalesced interval's events (§2). */

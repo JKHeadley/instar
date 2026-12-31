@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { applyOwnerMutation } from '../../src/core/CommitmentMutation.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { createBoundPolicyPort } from '../../src/core/trustJourney/boundBoardPolicyPort.js';
 import { FeedbackManager } from '../../src/core/FeedbackManager.js';
@@ -359,5 +360,43 @@ describe('agent work cards over HTTP', () => {
       expect(result.body.cardId).toBe(requestCardId('m1', result.body.id));
       await waitFor(() => rt.svc.cardIds().includes(result.body.cardId));
     } finally { Reflect.set(gate, 'linkRepeat', original); }
+  });
+
+  async function sampleDelivery(message: string) {
+    const text = 'Label the sample ' + message;
+    telegramRows.set('42:' + message, { text, fromUser: true, forwarded: false, telegramUserId: 777 });
+    const r = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action',
+      userRequest: text, agentResponse: 'I will label the sample', topicId: 42, source: 'agent',
+      sourceMessageId: message, followThroughOptOutReason: 'tracked on the work board' }).expect(201);
+    await waitFor(() => rt.svc.cardIds().includes(r.body.cardId));
+    return { id: r.body.id as string, view: () => rt.svc.view(r.body.cardId)!.card };
+  }
+
+  it('accepts an item after delivery without duplicating the note, evidence or claim', async () => {
+    const { id, view } = await sampleDelivery('31');
+    const submit = (itemId?: string) => request(app).post(`/commitments/${id}/deliver`).set(auth())
+      .send({ evidence: 'Label in the catalogue', itemId });
+    await submit().expect(200);
+    const original = tracker.get(id)!.resolvedAt;
+    const answer = await submit('m1');
+    expect(answer.status).toBe(200);
+    expect(answer.body.card).toMatchObject({ noted: false, evidenced: true, claimed: true });
+    await submit('m1').expect(200);
+    expect(view().evidence).toHaveLength(1);
+    expect(view().claims).toHaveLength(1);
+    expect(noteEvents.get(view().conversationKey)).toHaveLength(1);
+    expect(tracker.get(id)!.resolvedAt).toBe(original);
+  });
+
+  it('keeps the item and message proof on the owning machine', async () => {
+    const { id, view } = await sampleDelivery('32');
+    const forward = (opKey: string) => applyOwnerMutation(tracker, {
+      id, origin: 'm1', callerMachineId: 'm2', requestedAt: new Date().toISOString(), opKey,
+      op: 'deliver', args: { itemId: 'm1', deliveryMessageId: '33' },
+    }, rt.gate);
+    expect(await forward('first')).toMatchObject({ verdict: 'applied', card: { evidenced: true, claimed: true } });
+    await forward('retry');
+    expect(view().evidence.map(e => e.text)).toEqual(['message 33']);
+    expect(view().claims).toHaveLength(1);
   });
 });
