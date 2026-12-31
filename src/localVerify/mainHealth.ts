@@ -512,6 +512,18 @@ export class MainHealth {
   }
 
   /**
+   * The files that failed once on `head` are green on a newer main: that first failure is no longer in doubt.
+   * No head is called green by it, and the unverified age goes on. False: the state is about something else by now.
+   */
+  doubtEnded(head: string): boolean {
+    if (this.snap.state !== 'main-suspect' || this.snap.reason !== 'first-failure' || this.snap.redHead !== head) return false;
+    this.seams.audit({ event: 'main-flake', head });
+    this.rerunSpentFor = null;
+    this.set({ ...this.snap, state: 'healthy', redHead: null, reason: 'failed-files-green-on-newer-main' });
+    return true;
+  }
+
+  /**
    * `main` has gone unverified (no green verify after a merge) for too long. `atLeast`: the time
    * given is a lower bound (the age is unknown), so `ageMs` reads "at least", never an exact age.
    */
