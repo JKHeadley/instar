@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { computeVerifierVersion, installedVerifierDir } from '../../src/localVerify/verifierVersion.js';
 import { compareVerifierComponents, componentsAdmit, computeVerifierComponents, parseVerifierComponents, type VerifierComponents } from '../../src/localVerify/lineSteward/verifierComponents.js';
-import { buildVerifierAdvert, clampVerifierAdvert, componentsOfAdvert, processBootId, verifierAdvertPayload, verifyVerifierAdvert, VERIFIER_ADVERT_BYTES_MAX } from '../../src/localVerify/lineSteward/verifierAdvert.js';
+import { buildVerifierAdvert, clampVerifierAdvert, componentsOfAdvert, processBootId, readOwnPackage, verifierAdvertPayload, verifyVerifierAdvert, VERIFIER_ADVERT_BYTES_MAX } from '../../src/localVerify/lineSteward/verifierAdvert.js';
 import { clampCoherenceAdvert, buildCoherenceAdvert } from '../../src/core/machineCoherenceAdvert.js';
 import { MC_BLOCK_BYTES_MAX, MC_FLAGS_BYTES_MAX, MC_MARKER_BYTES_MAX, MC_VERIFIER_BYTES_MAX } from '../../src/core/machineCoherenceManifest.js';
 import { sign as edSign, verify as edVerify } from '../../src/core/MachineIdentity.js';
@@ -165,7 +165,7 @@ describe('the signed verifier advert block', () => {
     // whole-block cap is their sum, so a legal block can never push a clean advert into block-oversize.
     const flags: Record<string, string> = {};
     for (let i = 0; i < 64; i++) flags[`k${String(i).padStart(2, '0')}`.padEnd(20, 'x')] = 'v'.repeat(32);
-    const block = buildVerifierAdvert({ ...base, installedVersion: '9.9.9999-rc.123456789012345' })!;
+    const block = buildVerifierAdvert({ ...base, installedVersion: '9.9.9999-rc.123456789012345', ownPackage: { version: COMPONENTS.instarVersion, gitHead: 'c'.repeat(40) } })!;
     const worst = {
       instarVersion: '1.3.2133', protocolVersion: 2, manifestHash: 'a'.repeat(64), guard: 'live', beatSeq: 999999, flags,
       alarm: { episodeId: `mc-${'9'.repeat(29)}`, rowIdentityHashes: Array.from({ length: 72 }, (_, i) => (i.toString(16).padStart(16, '0'))), rowsTruncated: true },
@@ -181,6 +181,49 @@ describe('the signed verifier advert block', () => {
     expect(Buffer.byteLength(JSON.stringify(block), 'utf8')).toBeLessThanOrEqual(MC_VERIFIER_BYTES_MAX);
     // The invariant the cap rests on: a legal flags portion + a legal marker + a legal block fit the whole-block cap.
     expect(MC_FLAGS_BYTES_MAX + MC_MARKER_BYTES_MAX + MC_VERIFIER_BYTES_MAX).toBeLessThanOrEqual(MC_BLOCK_BYTES_MAX);
+  });
+
+  describe('the source commit of the running version travels beside the signature', () => {
+    const SOURCE = 'c'.repeat(40);
+    const own = { version: COMPONENTS.instarVersion, gitHead: SOURCE };
+
+    it('is sent when the package on disk is the running version, and survives the clamp with a valid signature', () => {
+      const block = buildVerifierAdvert({ ...base, ownPackage: own })!;
+      expect(block.sourceSha).toBe(SOURCE);
+      const got = clampVerifierAdvert(JSON.parse(JSON.stringify(block)));
+      expect(got).toEqual({ ok: true, block });
+      if (got.ok) expect(verifyVerifierAdvert(lead.lookup, got.block)).toBe('ok');
+    });
+
+    it.each([
+      ['the disk already holds a newer version', { version: '1.3.2134', gitHead: SOURCE }],
+      ['the package names no commit', { version: COMPONENTS.instarVersion }],
+      ['the commit is short', { version: COMPONENTS.instarVersion, gitHead: 'c'.repeat(12) }],
+      ['the package cannot be read', null],
+    ])('is left out when %s, and the block still goes out', (_why, ownPackage) => {
+      const block = buildVerifierAdvert({ ...base, ownPackage })!;
+      expect('sourceSha' in block).toBe(false);
+      expect(verifyVerifierAdvert(lead.lookup, block)).toBe('ok');
+    });
+
+    it('the package file of this very install is found', () => {
+      const here = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../package.json'), 'utf8')) as { version: string };
+      expect(readOwnPackage()?.version).toBe(here.version);
+    });
+
+    it('a peer that does not know the field reads the same signed bytes, so it keeps following', () => {
+      const block = buildVerifierAdvert({ ...base, ownPackage: own })!;
+      // What a release without this field keeps of the block: its own field list and the signature.
+      const { sourceSha: _unknownThere, ...older } = block;
+      expect(verifierAdvertPayload(older)).toBe(verifierAdvertPayload(block));
+      expect(verifierAdvertPayload(block)).not.toContain('sourceSha');
+      expect(verifyVerifierAdvert(lead.lookup, older)).toBe('ok');
+    });
+
+    it.each([['a short value', 'abc'], ['capitals', 'C'.repeat(40)], ['a number', 7], ['an address', 'https://example.invalid/x']])('a malformed hint (%s) is dropped and the block stands', (_what, sourceSha) => {
+      const block = buildVerifierAdvert(base)!;
+      expect(clampVerifierAdvert({ ...block, sourceSha })).toEqual({ ok: true, block });
+    });
   });
 
   it('processBootId is stable within a process and in the alphabet', () => {

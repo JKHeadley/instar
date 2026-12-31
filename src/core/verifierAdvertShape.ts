@@ -37,6 +37,8 @@ export const VERIFIER_ADVERT_SIG_DOMAIN = 'instar-lv-verifier-advert-v1';
 /** 128 hex characters: the 64-byte Ed25519 signature. */
 export const VERIFIER_SIG_HEX_RE = /^[0-9a-f]{128}$/;
 export const VERIFIER_KEY_HASH_RE = /^[0-9a-f]{64}$/;
+/** A full commit id, as the package names the source it was built from. */
+export const SOURCE_SHA_RE = /^[0-9a-f]{40}$/;
 
 /**
  * The block as advertised. Every value field is a string in the one alphabet
@@ -57,11 +59,18 @@ export interface VerifierAdvertBlock extends VerifierComponents {
   issuedAt: string;
   /** The hash of the signing key, so the verifier picks the right registered key after a rotation. */
   signerKeyHash: string;
-  /** Hex Ed25519 signature over the canonical bytes of every other field. */
+  /** Hex Ed25519 signature over the canonical bytes of every other field except `sourceSha`. */
   sig: string;
+  /**
+   * The commit the running version was built from: a hint where to fetch the released package, NOT signed.
+   * It cannot join the signed fields: a peer one release behind rebuilds the signed bytes from its own
+   * field list, so a new signed field would read there as a bad signature and that peer would stop
+   * following. A wrong value lets nothing in: the package itself is checked for version, source and signer.
+   */
+  sourceSha?: string;
 }
 
-/** The fields the signature covers, in canonical order (everything but `sig`). */
+/** The fields the signature covers, in canonical order (everything but `sig` and `sourceSha`). */
 export const VERIFIER_ADVERT_SIGNED_FIELDS = Object.freeze([
   ...VERIFIER_COMPONENT_KEYS,
   'installedVersion', 'holderMachineId', 'leaseEpoch', 'bootId', 'beatSeq', 'issuedAt', 'signerKeyHash',
@@ -111,7 +120,9 @@ export function clampVerifierAdvert(raw: unknown): ClampVerifierAdvertResult {
   if (!Number.isFinite(Date.parse(out.issuedAt))) return { ok: false, reason: 'verifier-issued-at-format' };
   const sig = r.sig;
   if (typeof sig !== 'string' || !VERIFIER_SIG_HEX_RE.test(sig)) return { ok: false, reason: 'verifier-sig-format' };
-  const block = { ...out, sig } as unknown as VerifierAdvertBlock;
+  // A malformed hint is left out; the block stands, and the peer installs from the registry.
+  const hint = typeof r.sourceSha === 'string' && SOURCE_SHA_RE.test(r.sourceSha) ? { sourceSha: r.sourceSha } : {};
+  const block = { ...out, sig, ...hint } as unknown as VerifierAdvertBlock;
   if (Buffer.byteLength(JSON.stringify(block), 'utf8') > VERIFIER_ADVERT_BYTES_MAX) return { ok: false, reason: 'verifier-oversize' };
   return { ok: true, block };
 }
