@@ -123,6 +123,29 @@ function isSignIn(service: string, action: string, input: Record<string, unknown
   return Array.isArray(input.fields) && input.fields.some((f) => credentialField.test(describe(f)));
 }
 
+/**
+ * Calls that can only take access away from a file: they end a sharing that exists, and nothing else. The whole input
+ * is read: the named fields and values must be exactly these, with no field beside them, so a call that also grants,
+ * changes a role, sets a date or notifies someone never matches, and neither does a list, another spelling or another
+ * tool. Read from the source of the Google Workspace connector (gdrive/drive_tools.py): `revoke` deletes the one
+ * permission it names, `link_sharing: off` deletes the permissions of "anyone with the link". `update` is not here:
+ * it can also raise a role or extend a date, and its input does not say what the role was before.
+ */
+const ACCESS_REMOVALS: Readonly<Record<string, { value: readonly [field: string, value: string]; names: readonly string[] }>> = Object.freeze({
+  'mcp__google-workspace__manage_drive_access': { value: ['action', 'revoke'], names: ['file_id', 'permission_id'] },
+  'mcp__google-workspace__set_drive_file_permissions': { value: ['link_sharing', 'off'], names: ['file_id'] },
+});
+
+/** Does this exact call only take access away? Read from the tool name and the input alone, never from a description. */
+export function onlyTakesAccessAway(toolName: string, toolInput: unknown): boolean {
+  if (!Object.hasOwn(ACCESS_REMOVALS, toolName) || !toolInput || typeof toolInput !== 'object' || Array.isArray(toolInput)) return false;
+  const { value: [field, value], names } = ACCESS_REMOVALS[toolName];
+  const input = toolInput as Record<string, unknown>;
+  // The account the connector signs in with may be named; it changes nothing about what the call does.
+  return Object.hasOwn(input, field) && names.every((n) => Object.hasOwn(input, n)) && Object.entries(input).every(([k, v]) =>
+    k === field ? v === value : (names.includes(k) || k === 'user_google_email') && typeof v === 'string' && /^\S+$/.test(v));
+}
+
 /** Instar's own internal services: not person kinds (spec decision 9). A code constant, never config. */
 export const SYSTEM_SERVICES: readonly string[] = ['parity-sentinel'];
 
@@ -142,6 +165,8 @@ export interface DerivedEffect {
   standingRepository?: string;
   /** True when an explicit table entry matched (not only the verb rules). */
   matched: boolean;
+  /** True when the exact call can only take access away (ACCESS_REMOVALS). Kind and grants stay as they are. */
+  onlyTakesAccessAway?: true;
   /** Stable identity of this exact action: tool name plus canonical input. */
   actionIdentity: string;
 }
@@ -239,6 +264,7 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
     floor: [...(entry?.floor ?? [])],
     ...(entry?.githubRepository ? { standingRepository: entry.githubRepository } : {}),
     matched: !!entry || signIn || trustRead || pairingStatusRead,
+    ...(onlyTakesAccessAway(toolName, toolInput) ? { onlyTakesAccessAway: true as const } : {}),
     actionIdentity: actionIdentityOf(toolName, input),
   };
 }

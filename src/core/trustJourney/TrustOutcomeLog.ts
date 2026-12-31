@@ -39,11 +39,11 @@ export class TrustOutcomeLog {
   }
 
   /** Records that the holder admitted a governed effect. Its outcome stays unchecked until stage 2. */
-  async admitted(p: { kind: string; actionIdentity: string; person: string; machine: string; via: 'grant' | 'approved-once' }): Promise<boolean> {
+  async admitted(p: { kind: string; actionIdentity: string; person: string; machine: string; via: 'grant' | 'approved-once' | 'only-takes-access-away' }): Promise<boolean> {
     const rec = {
       recordType: 'outcome', at: new Date().toISOString(), minReader: 1,
       kind: p.kind, actionIdentity: p.actionIdentity, grantKey: p.kind, outcome: 'not-yet-checked' as Outcome,
-      sourceType: p.via === 'grant' ? 'admitted-by-grant' : 'admitted-once', person: p.person, machine: p.machine,
+      sourceType: p.via === 'grant' ? 'admitted-by-grant' : p.via === 'only-takes-access-away' ? p.via : 'admitted-once', person: p.person, machine: p.machine,
     } as unknown as TrustRecord;
     return this.sink.append(`to:${p.actionIdentity}:${rec.at}`, rec);
   }

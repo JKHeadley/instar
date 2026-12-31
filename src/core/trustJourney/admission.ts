@@ -8,13 +8,14 @@
  *   grant at all. A governed kind asks unless the person's proven level is "Do it and show me" or
  *   "Just do it" AND the action's scope is known AND it touches no always-ask item. An action the
  *   person approved once (its exact identity) is admitted once.
+ * - A call that can only take access away needs no approval, unless the person set its kind to "Don't do this".
  *
  * Pure: every input is passed in.
  */
 import { SYSTEM_SERVICES, type DerivedEffect } from '../../data/effect-kinds.js';
 
 export type AdmissionDecision =
-  | { verdict: 'not-gated'; why: 'read' | 'not-an-mcp-tool' | 'session-schedule' | 'own-schedule-pause' }
+  | { verdict: 'not-gated'; why: 'read' | 'not-an-mcp-tool' | 'session-schedule' | 'own-schedule-pause' | 'only-takes-access-away' }
   | { verdict: 'legacy'; why: 'system-service' | 'unchanged-legacy-grant' }
   | { verdict: 'proceed'; why: 'grant'; level: string }
   | { verdict: 'proceed-once'; why: 'approved-once'; approvalId: string }
@@ -52,6 +53,9 @@ export function decideAdmission(i: AdmissionInputs): AdmissionDecision {
   // one-time approval of the same call.
   if (i.unreadableHistory(e.kind)) return { verdict: 'ask', why: 'unreadable-history' };
   if (i.currentLevel?.(e.kind) === 'blocked') return { verdict: 'refused', why: 'blocked' };
+
+  // Ending a sharing opens nothing to anyone: the agent does it and tells the person afterwards.
+  if (e.onlyTakesAccessAway) return { verdict: 'not-gated', why: 'only-takes-access-away' };
 
   const once = i.unusedApproval(e.actionIdentity);
   if (once) return { verdict: 'proceed-once', why: 'approved-once', approvalId: once.approvalId };

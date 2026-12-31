@@ -146,6 +146,60 @@ describe('decideAdmission', () => {
   });
 });
 
+describe('taking access to a file away', () => {
+  const access = 'mcp__google-workspace__manage_drive_access';
+  const link = 'mcp__google-workspace__set_drive_file_permissions';
+  const account = { user_google_email: 'mia@example.test' };
+  const revoke = { action: 'revoke', file_id: 'file-1', permission_id: 'permission-1' };
+  const off = { link_sharing: 'off', file_id: 'file-1' };
+  const answer = (tool: string, input: unknown, over: Partial<AdmissionInputs> = {}) => decideAdmission(base({ effect: deriveEffect(tool, input), ...over }));
+
+  it.each([
+    ['one person', access, { ...account, ...revoke }],
+    ['the public link by its permission', access, { ...account, ...revoke, permission_id: 'anyoneWithLink' }],
+    ['the public link by its switch', link, { ...account, ...off }],
+  ])('needs no approval: %s', (_name, tool, input) => {
+    expect(answer(tool, input)).toEqual({ verdict: 'not-gated', why: 'only-takes-access-away' });
+    expect(answer(tool, input, { provenLevel: () => 'approve-always' })).toEqual({ verdict: 'not-gated', why: 'only-takes-access-away' });
+    expect(deriveEffect(tool, input)!.kind).toBe('google-workspace.modify'); // the settings of the kind stay its own
+  });
+
+  it.each<[string, string, unknown]>([
+    ['a grant beside it', access, { ...account, ...revoke, share_with: 'tom@example.test', role: 'reader' }],
+    ['a list with one grant', access, { ...account, ...revoke, recipients: [{ email: 'tom@example.test', role: 'reader' }] }],
+    ['a list of permissions', access, { ...account, ...revoke, permission_id: ['permission-1', 'permission-2'] }],
+    ['an unknown field', access, { ...account, ...revoke, reason: 'only takes access away' }],
+    ['no permission named', access, { ...account, action: 'revoke', file_id: 'file-1' }],
+    ['an empty permission', access, { ...account, ...revoke, permission_id: '' }],
+    ['a grant', access, { ...account, action: 'grant', file_id: 'file-1', permission_id: 'permission-1' }],
+    ['several grants', access, { ...account, action: 'grant_batch', file_id: 'file-1', recipients: [] }],
+    ['the lowest role', access, { ...account, action: 'update', file_id: 'file-1', permission_id: 'permission-1', role: 'reader' }],
+    ['a role with a new end date', access, { ...account, action: 'update', file_id: 'file-1', permission_id: 'permission-1', role: 'reader', expiration_time: '2030-01-01T00:00:00Z' }],
+    ['a new owner', access, { ...account, action: 'transfer_owner', file_id: 'file-1', new_owner_email: 'tom@example.test' }],
+    ['another spelling of the action', access, { ...account, ...revoke, action: 'Revoke' }],
+    ['no action', access, { ...account, file_id: 'file-1', permission_id: 'permission-1' }],
+    ['the public link opened', link, { ...account, link_sharing: 'reader', file_id: 'file-1' }],
+    ['the public link off and editors may share', link, { ...account, ...off, writers_can_share: true }],
+    ['an input that was cut', access, { _truncated: true }],
+    ['a list as input', access, [revoke]],
+    ['the same words on another tool', 'mcp__files__manage_drive_access', { ...account, ...revoke }],
+    ['deleting the file', 'mcp__google-workspace__delete_drive_file', { ...account, file_id: 'file-1' }],
+  ])('asks as before: %s', (_name, tool, input) => {
+    expect(answer(tool, input)).toEqual({ verdict: 'ask', why: 'no-grant' });
+  });
+
+  it('a kind with an unchanged legacy grant keeps the decision of its own gate', () => {
+    for (const [tool, input] of [[access, revoke], [link, off]] as const) {
+      expect(answer(tool, input, { unchangedLegacy: () => true })).toEqual({ verdict: 'legacy', why: 'unchanged-legacy-grant' });
+    }
+  });
+
+  it('a "Don\'t do this" of the person and an unreadable history still win', () => {
+    expect(answer(access, revoke, { currentLevel: () => 'blocked' })).toEqual({ verdict: 'refused', why: 'blocked' });
+    expect(answer(access, revoke, { unreadableHistory: () => true })).toEqual({ verdict: 'ask', why: 'unreadable-history' });
+  });
+});
+
 describe('planLegacyImport', () => {
   const p = { gateEnabled: true, gateServices: ['gmail'], readOnlyServices: ['calendar'], logServices: ['slack'], mcpServers: ['playwright', '*', 'parity-sentinel'], existingKeys: [] as string[] };
   it('imports every concrete kind as write/modify/delete, never wildcards or system services', () => {
