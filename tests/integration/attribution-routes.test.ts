@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 describe('imported source suggestions', () => {
-  async function fixture(remote: boolean, later = false, phrases?: string[]) {
+  async function fixture(remote: boolean, later = false, phrases?: string[], ranked?: number[]) {
     const agent = makeAgent();
     const host = remote ? makeAgent() : agent;
     for (const a of [host, agent]) fs.writeFileSync(path.join(a.stateDir, 'config.json'), JSON.stringify({ threadline: { ownerName: 'Mira' } }));
@@ -65,7 +65,8 @@ describe('imported source suggestions', () => {
       extra.fetchImpl = (async (input: string, init?: RequestInit) => poolRouteGetAllowed(String(input).slice(peer.url.length))
         ? fetch(input, init) : new Response('', { status: 403 })) as typeof fetch;
     }
-    const evaluate = async (prompt: string) => phrases && prompt.includes('{"phrases":') ? JSON.stringify({ phrases, date: null }) : claims([credit({ person: 'Mira', span: 'Mira said', markerIndex: 0 })]);
+    const evaluate = async (prompt: string) => phrases && prompt.includes('{"phrases":') ? JSON.stringify({ phrases, date: null })
+      : ranked && prompt.includes('{"ranked":') ? JSON.stringify({ ranked }) : claims([credit({ person: 'Mira', span: 'Mira said', markerIndex: 0 })]);
     // Rewordings are asked for only where a subscription is signed in.
     const runtime = runtimeFor(agent, evaluate, { ...extra, ...(phrases ? { intelligence: { evaluate, singleSubscription: true } } : {}) });
     return serve(agent, { attribution: runtime });
@@ -101,6 +102,13 @@ describe('imported source suggestions', () => {
     const result = await getJson(url + '/attribution/find?person=Mira&claim=' + encodeURIComponent('young plants\nunder glass' + ' zz'.repeat(200)));
     expect(result.body.failed).toEqual([]);
     expect(result.body.suggestions).toMatchObject([{ ref: { message: '11' } }]);
+  });
+
+  it('shows a message that shares words, called a word match, when the model finds no support', async () => {
+    const { url } = await fixture(false, false, ['greenhouse seedlings'], []);
+    const result = await getJson(url + '/attribution/find?person=Mira&claim=' + encodeURIComponent('Who ordered the greenhouse seedlings?'));
+    expect(result.body.suggestions).toMatchObject([{ ref: { message: '11' }, notice: expect.stringMatching(/^Word match only, no proof who said it\..*not proven/) }]);
+    expect(result.body.warnings).toEqual(['No message was found that clearly supports this. These only share words with it or with a rewording of it.']);
   });
 
   it('says that an empty answer proves nothing, and that a machine could not be asked', async () => {
