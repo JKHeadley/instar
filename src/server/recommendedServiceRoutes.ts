@@ -16,7 +16,7 @@ import type { Request, Response, Router } from 'express';
 import { parseCloudflareSecret } from '../recommended/cloudflareDomain.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { NO_REASONS, OFFER_LIST_EVERY_MS, type NoReason, type RecommendedServicesLedger, type ReofferRow } from '../recommended/RecommendedServicesLedger.js';
-import { EVENT_FRESH_MS, isDuplicateEvent, noteOutage, serviceForProblem, isProblemKind, nextReoffer, renderReoffer, type ReofferFacts } from '../recommended/reoffers.js';
+import { EVENT_FRESH_MS, isDuplicateEvent, noteOutage, serviceForProblem, isProblemKind, liveReservations, nextReoffer, renderReoffer, type ReofferFacts } from '../recommended/reoffers.js';
 import { SHOW_ALL, newListId, offerCandidates, renderAllOffers, renderOfferList, renderShortOffers } from '../recommended/offerList.js';
 import { MAX_OFFERS, OFFER_LINES } from '../recommended/offerChoice.js';
 import { OfferTapStore } from '../recommended/offerTaps.js';
@@ -938,6 +938,10 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       report('Count an address outage', err, 'This outage is not counted; the next one is.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
     }
   };
+  const recordDelivered = (ledger: RecommendedServicesLedger, pending: ReofferRow, messageId: string | number): void => {
+    ledger.recordReofferDelivered(pending, messageId);
+    featureEvidence.record('recommendedServices.reoffers', { kind: 'fired', reason: `asked again: ${pending.kind}` });
+  };
   let lastReofferAttemptAt = 0;
   let reoffering = false;
   const maybeReoffer = async (ledger: RecommendedServicesLedger, nowMs: number): Promise<void> => {
@@ -949,7 +953,20 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     if (nowMs - lastReofferAttemptAt < OFFER_RESEND_AFTER_MS) return;
     reoffering = true;
     try {
-      const rows = followUps(ledger, owner);
+      let rows = followUps(ledger, owner);
+      // The app may hold a follow-up whose delivery was never recorded. Record that first: an answer given since
+      // ends the resend, but the rest period after a delivery still counts.
+      try {
+        for (const r of liveReservations(rows, nowMs).inFlight) {
+          const shown = r.eventRef ? deps.appListReceipt?.('reoffer-' + r.eventRef) : null;
+          if (shown) recordDelivered(ledger, r, shown);
+        }
+      } catch (err) { // @silent-fallback-ok — reported through report(), and nothing is sent on this path
+        lastReofferAttemptAt = nowMs;
+        report('Record the delivered re-offer', err, 'Nothing is sent now; the record is tried again later.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
+        return;
+      }
+      rows = followUps(ledger, owner);
       const firstOwner = offerOwner(ledger) ?? owner;
       const facts: ReofferFacts = {
         choice: (service) => ledger.effective(service),
@@ -989,8 +1006,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       }
       if (messageId === null || messageId === undefined || messageId === '') return;
       try {
-        ledger.recordReofferDelivered(pending, messageId);
-        featureEvidence.record('recommendedServices.reoffers', { kind: 'fired', reason: `asked again: ${pending.kind}` });
+        recordDelivered(ledger, pending, messageId);
       } catch (err) {
         report('Record the delivered re-offer', err, 'The re-offer was sent; the record is missing, so one repeat is possible.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
       }

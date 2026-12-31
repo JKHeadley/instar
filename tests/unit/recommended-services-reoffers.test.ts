@@ -176,6 +176,34 @@ describe('re-offers after a real problem', () => {
     expect(decide()).toEqual({ action: 'send', event: e });
   });
 
+  it('a reservation answered since is not sent again, whether the newer answer is a no or a yes', () => {
+    l.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
+    clock += 1000;
+    l.recordReofferPending(event());
+    expect(decide().action).toBe('resume');
+    clock += 1000;
+    l.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'owner-surface' });
+    expect(decide()).toEqual({ action: 'none', why: 'nothing-waiting' });
+    // A later problem asks anew; a yes ends that one too.
+    clock += REOFFER_DAILY_WINDOW_MS;
+    l.recordReofferPending(event());
+    expect(decide().action).toBe('resume');
+    clock += 1000;
+    l.recordYes({ service: VOICE, origin: 'person-asked', offerTextHash: 'x', grantMachine: 'm_a', principal: '42' });
+    expect(decide()).toEqual({ action: 'none', why: 'nothing-waiting' });
+  });
+
+  it('a no whose time cannot be read ends a waiting reservation', () => {
+    l.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
+    clock += 1000;
+    const pending = l.recordReofferPending(event());
+    const seen = facts();
+    const withAt = (at: string | null) => nextReoffer([pending], RECOMMENDED_SERVICE_CATALOG, { ...seen, choice: (s) => ({ ...seen.choice(s), at }) }, clock).action;
+    expect(withAt(seen.choice(VOICE).at)).toBe('resume');
+    expect(withAt('not a time')).toBe('none');
+    expect(withAt(null)).toBe('none');
+  });
+
   it('an old problem never surfaces when the switch is turned on later, and an unavailable service never re-offers', () => {
     l.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
     clock += 1000;

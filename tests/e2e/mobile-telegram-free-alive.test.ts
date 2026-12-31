@@ -284,6 +284,23 @@ describe('pairing and push without Telegram — production wiring', () => {
     const questions = again.server.appConversations!.store.browseMessages(key, null, 20).messages.filter(m => m.text?.includes('You said no to'));
     expect(questions.map(m => m.messageId)).toEqual([asked()[0]!.messageId]);
     expect(choices(stateDir).effective(voice).choice).toBe('no');
+
+    // 9. Such a question arrived, its record was lost, and the owner said no again: the next start records the
+    // delivery, so the rest period holds, and asks nothing.
+    const vault = 'bitwarden';
+    const book = choices(stateDir, () => new Date(Date.now() - 1000));
+    book.recordNo({ service: vault, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
+    const problem = book.recordReofferEvent({ service: vault, owner: 'owner', kind: 'secret-lost', evidenceRef: 'start' });
+    book.recordReofferPending(problem);
+    const arrived = appOfferDestination(again.server.appConversations!, again.server.mobilePairing!)!.send('A question about the vault.', 'reoffer-' + problem.eventId);
+    expect(arrived).toBeTruthy();
+    choices(stateDir).recordNo({ service: vault, shutdown: 'none', reason: 'cost', origin: 'owner-surface' });
+    servers.splice(servers.indexOf(again.server), 1);
+    await again.server.stop();
+    const third = await boot(undefined, dir);
+    await waitFor(() => asked().some(row => row.service === vault), 5_000);
+    expect(asked().find(row => row.service === vault)!.messageId).toBe(arrived);
+    expect(third.server.appConversations!.store.browseMessages(key, null, 50).messages.filter(m => m.text?.includes('You said no to'))).toHaveLength(1);
   });
 
   it('keeps the Telegram path when a Telegram adapter knows its owner (the production owner check)', async () => {

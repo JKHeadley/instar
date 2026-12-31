@@ -240,6 +240,30 @@ describe('recommended services: re-offers after a real problem', () => {
     expect(sent).toEqual([]);
   });
 
+  it('records an app follow-up that arrived, although the person has answered since, so the rest period holds', async () => {
+    const saved = new Map<string, string>();
+    const send = vi.fn((_text: string, key: string) => { saved.set(key, 'am-stored'); return 'am-stored'; });
+    build({ owner: () => null, appOffer: () => ({ send }), appListReceipt: key => saved.get(key) ?? null });
+    refuse();
+    const full = () => { throw Error('disk full'); };
+    vi.spyOn(ledger, 'recordReofferDelivered').mockImplementationOnce(full).mockImplementationOnce(full);
+    handle.recordProblem('voice-unreadable', 'app');
+    await tick!();
+    clock += 60_000;
+    refuse();
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(ledger.reofferRows('owner').map(r => r.state)).toEqual(['event', 'pending']);
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(ledger.reofferRows('owner').find(r => r.state === 'offered')?.messageId).toBe('am-stored');
+    clock += 2 * 86_400_000;
+    handle.recordProblem('voice-unreadable', 'app');
+    await tick!();
+    expect(ledger.reofferRows('owner').filter(r => r.state === 'event')).toHaveLength(2);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('holds the follow-up when the app owner becomes unclear before sending', async () => {
     let privateChat = true;
     const send = vi.fn(() => 'am-hidden');
