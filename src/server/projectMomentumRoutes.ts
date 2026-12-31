@@ -18,6 +18,7 @@ import type { Request, Response, Router } from 'express';
 import { isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import { foldProjectMomentum, type ProjectMomentumView } from '../core/ProjectMomentumFold.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
+import { projectWatch, type WatchSources } from './projectMomentumWatch.js';
 import { needsViewer } from './needsRoutes.js';
 import { computeWaitStates, type ProjectWaitStates } from '../core/MomentumWaitStates.js';
 import { fixViews, type FixView } from '../core/MomentumOwnerFix.js';
@@ -177,6 +178,31 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
     if (!read.complete) couldNotCheck.push(read.reason ?? 'read-failed');
     if (!deps.syncOn()) couldNotCheck.push('sync-off');
     const now = Date.now();
+    if (req.query.review === '1') {
+      if (bearer) { res.json({}); return; }
+      const sources = res.locals.projectReviewSources as { watch?: WatchSources; paused?: (key: string) => boolean } | undefined;
+      const unreadable = { source: 'unreadable' };
+      if (!sources?.watch || couldNotCheck.length) { res.json(unreadable); return; }
+      const visible = () => {
+        try { return /^telegram:[1-9]\d{0,14}$/.test(key) && sources.watch?.visible(Number(key.slice(9))); }
+        catch { return undefined; } // @silent-fallback-ok: no project details when the audience is unknown
+      };
+      if (visible() !== true) { res.json({}); return; }
+      const watch = await projectWatch(sources.watch, req, sources.paused, read.entries, new Set([key]), now, key);
+      if (!res.locals.dashboardScopedSession && dashboardOwner && !deps.ownerScreen?.(req)) {
+        res.status(403).json({ error: 'unlock-expired' });
+        return;
+      }
+      if (visible() !== true) { res.json({}); return; }
+      const row = watch.projects.find(p => p.key === key);
+      if (!row) { res.json(watch.couldNotCheck.length ? unreadable : {}); return; }
+      if (!('step' in row) || !row.step) { res.json({ source: row.source }); return; }
+      const step = row.step;
+      const words = 'words' in step ? step.words
+        : foldProjectMomentum(key, read.entries, now).nodes.find(n => n.nodeId === step.nodeId)?.title;
+      res.json(words ? { source: row.source, words, lastAssessmentAt: row.lastAssessmentAt } : unreadable);
+      return;
+    }
     const momentum = foldProjectMomentum(key, read.entries, now);
     const states = computeWaitStates(momentum, read.entries, now);
     // s12 §3 audiences: the bearer view never carries `fixStep`; the owner's dashboard screen does.
