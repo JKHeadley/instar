@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-second-machine-ready",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T11:02:41.506Z",
+  "artifactPath": "upgrades/side-effects/group-second-machine-ready.md",
+  "artifactSha256": "b1706aff412c0c269be0ac1afb66f140d39688569d340e5edd16763513df9b5c",
+  "coveredFiles": [
+    "site/src/content/docs/reference/machine-operations.md",
+    "src/commands/server.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/takeoverReadiness.ts",
+    "src/core/types.ts",
+    "src/data/stageBCertifiedSet.ts",
+    "src/monitoring/SingleMachineFailoverGapDetector.ts",
+    "src/monitoring/guardManifest.ts",
+    "src/monitoring/singleMachineFailoverGapWiring.ts",
+    "src/server/CapabilityIndex.ts",
+    "tests/e2e/single-machine-failover-gap-alive.test.ts",
+    "tests/integration/single-machine-failover-gap-route.test.ts",
+    "tests/unit/PostUpdateMigrator-darkMonitoringRoutes.test.ts",
+    "tests/unit/SingleMachineFailoverGapDetector.test.ts",
+    "tests/unit/singleMachineFailoverGapWiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It writes to the owner about a state of several machines, so one other session reads every reading and every word before it is sealed.",
+  "eli16Path": "upgrades/side-effects/second-machine-ready.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-second-machine-ready.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f5ba5dcaa8eeffd1beb17dc35de90481e36f65e904e4f0e8956e825a95f1f074",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T11:02:42.399Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

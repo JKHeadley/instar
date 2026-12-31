@@ -274,8 +274,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       maxPressureBlockedSec: 1800,
       allowFreshFallback: false,
     },
-    // SingleMachineFailoverGapDetector (increment 2) — pure SIGNAL-only guard that
-    // surfaces the "no failover target for active autonomous work" gap. DEV-GATED:
+    // SingleMachineFailoverGapDetector — pure SIGNAL-only guard: says so when no second
+    // machine may lead and can answer. DEV-GATED:
     // `enabled` is deliberately OMITTED so resolveDevAgentGate decides — LIVE on a
     // developmentAgent, DARK on the fleet. NEVER hardcode `enabled: false` here (it
     // would dark dev agents too — the #1001 mechanism). Ships dryRun-FIRST even on

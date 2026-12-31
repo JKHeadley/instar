@@ -44,6 +44,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Process-local memo of files already flushed, reached through SecretStore. It only skips a repeat fsync of unchanged content and holds no inbound-delivery or lifecycle logic."
     },
     {
+      "file": "src/core/takeoverReadiness.ts",
+      "reason": "Whether a machine may lead and could answer, as each machine reports it in its heartbeat. The shared types name only its report shape, erased at runtime; no I/O and no state, and it has no part in the certified Codex Stage-B delivery path."
+    },
+    {
       "file": "src/core/GraphMembershipTypes.ts",
       "reason": "Type-only graph membership shapes named by shared config types. Erased at runtime with no imports."
     },

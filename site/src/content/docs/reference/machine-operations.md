@@ -78,7 +78,7 @@ The coverage inventory calls PascalCase source files “classes.” Some entries
 
 ### SingleMachineFailoverGapDetector
 
-[SingleMachineFailoverGapDetector](https://github.com/JKHeadley/instar/blob/main/src/monitoring/SingleMachineFailoverGapDetector.ts) raises a deduplicated diagnostic when active autonomous work has no online peer available to take over. It distinguishes an unconfigured multi-machine setup from a configured pool whose peers are offline. The detector is signal-only: it does not provision another machine, move a conversation, or block ongoing work. A warning means redundancy is missing, not that the current machine has failed.
+[SingleMachineFailoverGapDetector](https://github.com/JKHeadley/instar/blob/main/src/monitoring/SingleMachineFailoverGapDetector.ts) runs on the machine that leads. It asks whether a second machine may lead and could answer: whether it is online, is allowed to take over, has the Telegram key, knows the owner and can use a model account. If no machine is ready for fifteen minutes, the owner gets one notice that names each machine and its reason, and the notice closes by itself when one is ready. An older version that does not report this counts as unknown, never as ready. An agent with a single machine says so once. The detector is signal-only: it changes nothing about who leads. `GET /pool/failover-gap` shows the reading per machine.
 
 ### TelegramPollOwnerLease
 

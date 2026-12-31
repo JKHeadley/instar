@@ -1,0 +1,184 @@
+{
+  "ts": "2026-12-30T11:03:09.468Z",
+  "slug": "group-second-machine-ready",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 611,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/takeoverReadiness.ts",
+      "src/core/types.ts",
+      "src/data/stageBCertifiedSet.ts",
+      "src/monitoring/SingleMachineFailoverGapDetector.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/monitoring/singleMachineFailoverGapWiring.ts",
+      "src/server/CapabilityIndex.ts"
+    ],
+    "addedLines": 360,
+    "deletedLines": 251
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f5ba5dcaa8eeffd1beb17dc35de90481e36f65e904e4f0e8956e825a95f1f074",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It writes to the owner about a state of several machines, so one other session reads every reading and every word before it is sealed.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T11-02-41-506Z-group-second-machine-ready-d4b14aac.json",
+      "hash": "440f50b91e32a2ba366e6b8458f5761d64f98bb1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-second-machine-ready.md",
+      "hash": "007672ef01c18ad971e561b815c521658f4a09ca",
+      "stagedHash": "007672ef01c18ad971e561b815c521658f4a09ca"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 426
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 203
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 133
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 295
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 113
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 480
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 138
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2079
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 36,
+        "deleted": 28,
+        "baseBlob": "d0cc429ff551414ad47044ceb66c3cc1fb1b5b6b",
+        "stagedBlob": "7645e7711fd6bf8ef19af6a0700934596fdf2ff2"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "2196b8238b7eaa1d5b6c6311de5355c0e16fe45d",
+        "stagedBlob": "42c49b6a71fb71f0a0e312a3dbc3fb56b4eabfdb"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "4079424463c977cfd3886b276df760dc5c4a0d4d",
+        "stagedBlob": "30d0dfbf0d3c689f4301f2db3be830e347b15351"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f24b090a8914bc9cb0e544aa067bc60f2a6c1d5b",
+        "stagedBlob": "ea0f78f085ae063cff279ce2f8f4b092ef898004"
+      },
+      {
+        "path": "src/core/takeoverReadiness.ts",
+        "added": 81,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cf70d8fd583fc43247988c97c917e52b86b6497a"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "622d050cd7a087def1985b9e59a19f756a738b47",
+        "stagedBlob": "b7d531f00b88423e22e8e6674aff78b361d09df4"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "8c72d835f44ee62ce098cab2ebbd97e8e505f54e",
+        "stagedBlob": "8fbdc3e3d08083d18a6d31026e9ca1cd2a880801"
+      },
+      {
+        "path": "src/monitoring/SingleMachineFailoverGapDetector.ts",
+        "added": 169,
+        "deleted": 155,
+        "baseBlob": "1cc63a280de727485584d13e168b6ad643955a6d",
+        "stagedBlob": "246b86bdd734fa5f569c24c95ca26a68de62c0aa"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fbcfaed2c60304d8779857a2d86b93e4b9c58ba8",
+        "stagedBlob": "154f28343f35e153dd392c018340899fe3f121f0"
+      },
+      {
+        "path": "src/monitoring/singleMachineFailoverGapWiring.ts",
+        "added": 49,
+        "deleted": 55,
+        "baseBlob": "e0befee5ebbccd88adc598f88dc168bd88615da0",
+        "stagedBlob": "89d219a66554573da542163e0072a3023d2c4c94"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "121fa7ddf8043a7f68ec49702714ea58a3583c4b",
+        "stagedBlob": "ac7c3c210c1b241f87bedb9a30544c133d1e634f"
+      }
+    ]
+  }
+}
