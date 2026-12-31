@@ -92,6 +92,24 @@ describe('project apps — production wiring', () => {
     expect(fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf8')).toContain('foldProjectMomentum(ck, readListMomentum(_metricsMomentum).entries)');
   }, 60_000);
 
+  it('does not send the list again when only the time of an app summary is new', async () => {
+    let headline = 'Three beds planted';
+    let asOf = '2031-01-01T08:00:00.000Z';
+    const { app, initiativeTracker, runtime } = boot({}, { builtinSummary: () => ({ state: 'ok', headline, counts: [], asOf }) });
+    await initiativeTracker.create({ id: 'garden', title: 'Garden', description: '', phases: [{ id: 'a', name: 'A' }], kind: 'project', telegramTopicId: '21' });
+    const list = (tag = '') => request(app).get('/work/projects').set({ Authorization: 'Bearer e2e-token', 'X-Instar-AgentId': 'project-apps-e2e', 'If-None-Match': tag });
+    const first = await list().expect(200);
+    expect(first.body.projects[0].apps[0].summary).toMatchObject({ headline, asOf });
+    asOf = '2031-01-01T08:01:00.000Z';
+    runtime.invalidateWork();
+    expect((await list(first.headers.etag)).status).toBe(304);
+    headline = 'Four beds planted';
+    runtime.invalidateWork();
+    const changed = await list(first.headers.etag);
+    expect(changed.status).toBe(200);
+    expect(changed.body.projects[0].apps[0].summary).toMatchObject({ headline, asOf });
+  }, 60_000);
+
   it('carries the attached app identity to the matching topic before pinning', async () => {
     const pins: string[] = [];
     const { app } = boot({}, {

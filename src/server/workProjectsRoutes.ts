@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
 import { ownerDeviceOf, ownerDeviceOnly } from './mobilePairingRoutes.js';
+import { sendWithSteadyTag } from './conversationPeerPages.js';
 import { doneItemCheckRef, isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import type { CheckNowResult } from '../core/ChiefOfStaffLoop.js';
 import { activeRegistryTopics, continuedTopics, openAfterClosing, registryTopicId, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
@@ -814,7 +815,7 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
     }
     const admitted = req.path.toLowerCase().startsWith('/mobile/') ? ownerDeviceOf(req) : res.locals.dashboardScopedSession === true || deps.inboxOwner?.(req);
     const choices = req.get('X-Instar-Inbox') === '1' && admitted ? { settlements: settlementOptions(last.answer, deps.inboxMarkers, last.closed ??= closings(), last.blocked) } : {};
-    res.json({ ...last.answer, ...choices, viewer: { role } } satisfies ProjectsAnswer);
+    sendWithSteadyTag(res, { ...last.answer, ...choices, viewer: { role } } satisfies ProjectsAnswer);
   };
   const settle = (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
