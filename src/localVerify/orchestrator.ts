@@ -1400,6 +1400,9 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         if (train || shortRunFiles || flow || input.kind === 'main') throw new Requeue('outside-needs-a-mac');
         const lines = budget(Math.max(...LANES.map(l => d.lanes[l.name])));
         const until = seams.now() + lines.ms;
+        // Which files left a case out there before. Only a matter of time: without the list they run here in a second round.
+        const leftOutPath = path.join(p.verifyRoot, 'left-out-outside.txt');
+        const leftOut = new Set((seams.fs.readFile(leftOutPath) ?? '').split('\n').filter(Boolean));
         let result: Awaited<ReturnType<typeof runOutside>>;
         try {
           const tree = (await gitOk(['rev-parse', mergeCommit + '^{tree}'], 'outside')).trim();
@@ -1422,6 +1425,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
             runHome: group => runLane(LANES.find(l => l.name === group.lane)!, group),
             askOutside: files => ask(outside, 'outside', files),
             ...(outsideMac ? { askMac: files => ask(outsideMac, 'mac', files) } : {}),
+            leftOut,
           });
         } catch (e) {
           seams.log({ event: 'outside-incomplete', reason: e instanceof Error ? e.message.slice(0, 200) : 'unknown' });
@@ -1430,6 +1434,9 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
         if (result) {
           laneRuns.push(...result.lanes);
           outsideNote = result.note;
+          if (result.again.length) try {
+            seams.fs.writeFile(leftOutPath, [...leftOut, ...result.again].filter(f => inventory.files.some(i => i.path === f)).join('\n'));
+          } catch { /* @silent-fallback-ok: the next run asks for these files in a second round, as this one did */ }
           for (const run of laneRuns) await secondTry(run, until);
         }
         const red = laneRuns.flatMap(run => [...run.report!.files].filter(([, c]) => c.failed > 0).map(([file]) => file));
@@ -1464,7 +1471,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
     /** The change itself, asked once more on the real files: what needs a Mac is not sent (landingApart.ts). It reads git only, so nothing is installed or built for a change that stays. */
     async function maySendOutside(): Promise<NeedsAMac | null> {
       try {
-        const span = input.baseSha + '...' + input.headSha;
+        // A stacked run is the first to test both changes together, so both are asked.
+        const span = (input.stackReviewBaseSha ?? input.baseSha) + '...' + input.headSha;
         const rows = parseNameStatus(await gitOk(['diff', '--name-status', '--no-renames', span], 'outside'));
         const texts = new Map<string, string>();
         for (const { status, path: file } of rows) {

@@ -96,6 +96,8 @@ export interface DispatchedInputs {
   /** A single ordinary PR offered during local confirmation. Bound by requestDigest. */
   confirmationFull?: true;
   stackPin?: StackPin;
+  /** Only with `stackPin`: the peer has the tests run outside, or gives the change back. Without it no answer from outside is taken. */
+  outside?: true;
   pr: number;
   headSha: string;
   baseSha: string;
@@ -498,9 +500,11 @@ export function parsePeerRunRequest(body: unknown): PeerRunRequest | null {
   const b = body as Record<string, unknown>;
   const keys = ['attemptId', 'pr', 'headSha', 'baseSha', 'baseRefName', 'verifierVersion', 'policyHash', 'coordinatorMachineId', 'leaseEpoch'];
   const extra = Object.keys(b).filter((k) => !keys.includes(k));
-  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'rentalBooking' && k !== 'confirmationFull' && k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin' && k !== 'slotId')) return null;
+  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'rentalBooking' && k !== 'confirmationFull' && k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin' && k !== 'outside' && k !== 'slotId')) return null;
   if ('slotId' in b && ((b.slotId !== 0 && b.slotId !== 1) || b.smallPeerTrial !== undefined)) return null;
   if (b.stackPin !== undefined && !validStackPin(b.stackPin, b)) return null;
+  if ('outside' in b && (b.outside !== true || b.stackPin === undefined || (b.stackPin as StackPin).train !== undefined
+    || b.smallPeerTrial !== undefined || b.slotId !== undefined)) return null;
   if ('rentalBooking' in b) {
     const train = (b.stackPin as StackPin | undefined)?.train;
     if (!parseRentalBooking(b.rentalBooking) || !train || b.smallPeerTrial !== undefined
@@ -636,6 +640,7 @@ export function importRefusal(
   if (r.repo !== ctx.repo) return 'wrong-repo';
   if (r.pr !== d.pr) return 'wrong-pr';
   if (r.headSha !== d.headSha) return 'wrong-head';
+  if (r.outside && d.outside !== true) return 'outside-not-asked';
   if (r.baseSha !== d.baseSha) return 'wrong-base';
   if (r.baseRefName !== d.baseRefName) return 'wrong-base-ref';
   if (r.verifierVersion !== d.verifierVersion || r.verifierVersion !== ctx.verifierVersion) return 'verifier-mismatch';

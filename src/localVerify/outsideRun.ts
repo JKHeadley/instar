@@ -16,9 +16,10 @@ export const OUTSIDE_RED_MAX = 3;
 /** Longer than this nobody waits for the outside part. */
 export const OUTSIDE_MAX_MS = 25 * 60_000;
 
-/** The files that run here from the start. Throws when a test cannot be read: nothing is guessed. */
-export function homeFiles(inventory: Inventory, textOf: (path: string) => string | null): string[] {
+/** The files that run here from the start: also those that left a case out there in an earlier run. Throws when a test cannot be read: nothing is guessed. */
+export function homeFiles(inventory: Inventory, textOf: (path: string) => string | null, leftOut: ReadonlySet<string> = new Set()): string[] {
   return inventory.files.map((f) => f.path).filter((path) => {
+    if (leftOut.has(path)) return true;
     const text = textOf(path);
     if (text === null) throw new Error(`Unreadable test file: ${path}`);
     return ASKS_FOR_PLATFORM.test(text);
@@ -69,14 +70,16 @@ export interface OutsideOptions {
   runHome: (group: SplitAssignment) => Promise<SplitReport>;
   /** The same for the files that need a Mac: another Mac runs them, all groups in one call. Absent: they run here. */
   askMac?: (files: readonly SplitAssignment[]) => Promise<string>;
+  /** Files that left a case out there in an earlier run. They run here at once instead of in a second round. */
+  leftOut?: ReadonlySet<string>;
 }
 
 /**
  * Both parts, joined. Null: more than OUTSIDE_RED_MAX files are red. Throws on every doubt: silence, another tree or
  * Node version, a file missing, double or unknown. No process of either part runs any more when it returns or throws.
  */
-export async function runOutside({ inventory, tree, node, textOf, staysHome = [], stop, askOutside, runHome, askMac }: OutsideOptions): Promise<{ lanes: LaneRunInput[]; note: OutsideNote } | null> {
-  const assignments = rentalPartition(inventory, [...new Set([...homeFiles(inventory, textOf), ...staysHome])]);
+export async function runOutside({ inventory, tree, node, textOf, staysHome = [], stop, askOutside, runHome, askMac, leftOut }: OutsideOptions): Promise<{ lanes: LaneRunInput[]; note: OutsideNote; again: string[] } | null> {
+  const assignments = rentalPartition(inventory, [...new Set([...homeFiles(inventory, textOf, leftOut), ...staysHome])]);
   const away = assignments.filter((a) => a.host === 'linux');
   const outside = new Set(away.flatMap((a) => a.files));
   const readAnswer = (raw: string, host: 'linux' | 'mac'): OutsideAnswer => {
@@ -111,5 +114,5 @@ export async function runOutside({ inventory, tree, node, textOf, staysHome = []
   const groups = LANES.map(({ name: lane }) => ({ host: 'mac', lane, files: inventory.byLane[lane].filter((f) => again.has(f)) })).filter((g) => g.files.length);
   const results = new Map<string, FileCounts>();
   for (const [i, report] of (await home(groups)).entries()) for (const [file, counts] of readReport(report, groups[i].files)) results.set(file, counts);
-  return { lanes: withHomeResults(joined, after.again, results), note: { run: answer.run, files: outside.size, home: inventory.files.length - outside.size, again: again.size } };
+  return { lanes: withHomeResults(joined, after.again, results), note: { run: answer.run, files: outside.size, home: inventory.files.length - outside.size, again: again.size }, again: after.again };
 }
