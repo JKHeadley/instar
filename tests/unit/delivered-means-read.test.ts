@@ -77,6 +77,28 @@ describe('delivered means read (rung 6 part B)', () => {
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: OP });
   });
 
+  it('checks once more at expiry and records a late transcript find without typing again', async () => {
+    const env = delivered({ deliveredMsAgo: 1000 });
+    env.delivery.expiresAt = Date.now() - 1;
+    await store.save(env);
+    readAnswer = true;
+    await manager.tick();
+    expect((await store.get(env.message.id))?.delivery.phase).toBe('read');
+    expect(typed).toBe(0);
+    expect(deadLetters).toEqual([]);
+  });
+
+  it.each([false, null])('archives an expired delivery without retry when the last look is %s', async (answer) => {
+    const env = delivered({ resent: true });
+    env.delivery.expiresAt = Date.now() - 1;
+    await store.save(env);
+    readAnswer = answer;
+    await manager.tick();
+    expect((await store.getArchived(env.message.id))?.delivery.phase).toBe('delivered');
+    expect(typed).toBe(0);
+    expect(deadLetters).toEqual([]);
+  });
+
   it('marks a message read when its id is in the recipient transcript', async () => {
     const env = delivered(); await store.save(env); readAnswer = true;
     await manager.tick();
@@ -174,7 +196,7 @@ describe('delivered means read (rung 6 part B)', () => {
       await manager.tick();
       vi.setSystemTime(Date.now() + 31_000);
       expect((await manager.tick()).expired).toBe(1);
-      expect(readCalls).toBe(1);
+      expect(readCalls).toBe(2); // The final look bypasses the earlier unknown result.
       expect(await store.get(env.message.id)).toBeNull();
     } finally { vi.useRealTimers(); }
   });

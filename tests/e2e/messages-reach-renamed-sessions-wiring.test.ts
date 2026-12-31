@@ -45,6 +45,10 @@ describe('messages-reach-renamed-sessions wiring', () => {
     expect(retryBlock).toMatch(/redeliverUnresolved: \(envelope, claim\) => messageRouter\.redeliverSameAgentLocal\(envelope, claim\)/);
   });
 
+  it('returns transcript finds through the same machine router', () => {
+    expect(retryBlock).toContain('onRead: (envelope) => messageRouter.reportTranscriptRead(envelope)');
+  });
+
   it('the retry manager is scoped to local envelopes and checks the pinned session id', () => {
     expect(retryBlock).toMatch(/isLocalEnvelope: \(envelope\) =>/);
     expect(retryBlock).toMatch(/return !m \|\| m === 'local' \|\| m === machineId;/);

@@ -123,6 +123,8 @@ export interface DeliveryRetryManagerConfig {
   isLocalEnvelope?: (envelope: MessageEnvelope) => boolean;
   /** §B: is the pinned session (name + Session.id) still the running one? */
   isPinnedSessionLive?: (tmuxSession: string, sessionId: string) => boolean;
+  /** Return a positive transcript finding to the sending machine. */
+  onRead?: (envelope: MessageEnvelope) => Promise<void>;
   /** §C: a local envelope that was never typed reached a dead letter. Never throws. */
   onDeadLetter?: (envelope: MessageEnvelope, reason: string) => void;
   /**
@@ -365,6 +367,10 @@ export class DeliveryRetryManager {
       if (this.isExpired(envelope)) {
         // §D.5: the relay queue ends its own envelopes after one pass.
         if (phase === 'relaying' || (this.config.holdForRemoteNotice?.(envelope) ?? false)) continue;
+        // A held report may expire before its first scheduled transcript check.
+        // A miss here must never enqueue another copy or trigger a failure.
+        if (local && phase === 'delivered' && envelope.message.type !== 'delivery-notice'
+          && this.config.readByRecipient && await this.checkRead(envelope, true)) continue;
         // An expired message that reached its recipient is not a dead letter: a 'delivered' copy
         // (injected here) and a sender's copy the receiving machine acknowledged with a signed
         // relay ack are archived, keeping their phase. Dead-letter stays for real non-delivery.
@@ -637,10 +643,11 @@ export class DeliveryRetryManager {
    * resend: 'failed', and the sender gets the existing dead-letter notice. Unknown:
    * nothing changes. Returns true when the envelope was moved.
    */
-  private async checkRead(envelope: MessageEnvelope): Promise<boolean> {
+  private async checkRead(envelope: MessageEnvelope, finalLook = false): Promise<boolean> {
     let seen: boolean | null;
     try { seen = this.config.readByRecipient!(envelope); } catch { seen = null; } // @silent-fallback-ok: unknown keeps today's behaviour
     const messageId = envelope.message.id;
+    if (finalLook && !seen) return false;
     if (seen === null) {
       this.readCheckAgainAt.set(messageId, Date.now() + READ_CHECK_AGAIN_MS);
       return false;
@@ -650,6 +657,7 @@ export class DeliveryRetryManager {
       envelope.delivery.transitions.push({ from: 'delivered', to: 'read', at, reason: 'found in the recipient session transcript' });
       envelope.delivery.phase = 'read';
       await this.store.updateEnvelope(envelope);
+      await this.config.onRead?.(envelope);
       this.retryState.delete(messageId);
       return true;
     }

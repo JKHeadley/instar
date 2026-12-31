@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { DeliveryRetryManager } from '../../src/messaging/DeliveryRetryManager.js';
 import { MessageRouter, signedPayloadOf, canonicalJSON } from '../../src/messaging/MessageRouter.js';
 import { MessageStore } from '../../src/messaging/MessageStore.js';
 import { MessageDelivery } from '../../src/messaging/MessageDelivery.js';
@@ -122,6 +123,135 @@ describe('cross-machine relay (PR-B)', () => {
     expect(await (routerA as any).relayToMachine(env, 'http://b.test')).toBe(false);
     expect(calls).toHaveLength(1);
     vi.unstubAllGlobals();
+  });
+
+  async function deliveredPair() {
+    const { messageId } = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A },
+      { agent: 'echo', session: 'echo-worker', machine: B }, 'handoff', 'medium', 'S', 'Body');
+    await until(async () => (await storeA.get(messageId))?.delivery.phase === 'received'
+      && (await storeB.get(messageId))?.delivery.phase === 'delivered');
+    const received = (await storeB.get(messageId))!;
+    expect(received.delivery.phase).toBe('delivered');
+    return received;
+  }
+
+  it.each(['ordinary', 'expired'])('returns a signed transcript find once without a failure field for an %s delivery', async (kind) => {
+    const received = await deliveredPair();
+    const send = vi.spyOn((routerB as any).relayQueue as CrossMachineRelayQueue, 'enqueue');
+    const manager = new DeliveryRetryManager(storeB, (routerB as any).delivery, {
+      agentName: 'echo', readByRecipient: () => true,
+      onRead: (letter: MessageEnvelope) => routerB.reportTranscriptRead(letter),
+    });
+    if (kind === 'expired') received.delivery.expiresAt = Date.now() - 1;
+    else received.delivery.transitions.filter(t => t.to === 'delivered').at(-1)!.at = new Date(Date.now() - 360_000).toISOString();
+    await storeB.updateEnvelope(received);
+    await manager.tick();
+    await manager.tick();
+    expect(send).toHaveBeenCalledTimes(1);
+    const notice = send.mock.calls[0][0];
+    expect(JSON.parse(notice.message.body)).toEqual({ arrivedMessageId: received.message.id });
+    await until(async () => (await storeB.get(notice.message.id))?.delivery.phase === 'received');
+    expect((await storeB.get(notice.message.id))?.delivery.phase).toBe('received');
+    expect((await storeA.get(received.message.id))?.delivery.phase).toBe('read');
+    await (routerA as any).applyRemoteNotice(notice, B);
+    expect((await storeA.get(received.message.id))?.delivery.transitions.filter(t => t.to === 'read')).toHaveLength(1);
+    expect(failuresA).toEqual([]);
+    expect(typedB).toHaveLength(1);
+  });
+
+  it('refuses an arrival for an unknown letter or the wrong destination machine', async () => {
+    const received = await deliveredPair();
+    const notice = (id: string) => ({ message: { type: 'delivery-notice', body: JSON.stringify({ arrivedMessageId: id }) } });
+    expect(await (routerA as any).applyRemoteNotice(notice(crypto.randomUUID()), B)).toBe(false);
+    expect(await (routerA as any).applyRemoteNotice(notice(received.message.id), 'other')).toBe(false);
+    expect((await storeA.get(received.message.id))?.delivery.phase).toBe('received');
+    expect(failuresA).toEqual([]);
+  });
+
+  it('keeps one delayed return attempt on disk and stops after a second unreachable result', async () => {
+    const received = await deliveredPair();
+    const queue = (routerB as any).relayQueue as CrossMachineRelayQueue;
+    const send = vi.spyOn(queue, 'enqueue').mockImplementation(() => {});
+    received.delivery.phase = 'read';
+    expect(typeof routerB.reportTranscriptRead).toBe('function');
+    await routerB.reportTranscriptRead(received);
+    const notice = send.mock.calls[0][0];
+    const away = { kind: 'unreachable', reason: 'offline' };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await (routerB as any).onRelayOutcome(notice, away);
+      const waiting = (await storeB.get(notice.message.id))!;
+      expect(waiting.delivery).toMatchObject({ phase: 'relaying', attempts: 1 });
+      expect(send).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(299_999);
+      expect(send).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(send).toHaveBeenCalledTimes(2);
+      await (routerB as any).onRelayOutcome(waiting, away);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect((await storeB.get(notice.message.id))?.delivery.phase).toBe('failed');
+      expect((await storeA.get(received.message.id))?.delivery.phase).toBe('received');
+      expect(failuresA).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('records an arrival on the archived sender copy without reopening it', async () => {
+    const received = await deliveredPair();
+    const id = received.message.id;
+    await storeA.archiveEnded(id, 'TTL reached after a signed relay ack');
+    await (routerA as any).applyRemoteNotice({ message: { body: JSON.stringify({ arrivedMessageId: id }) } }, B);
+    expect(await storeA.get(id)).toBeNull();
+    expect((await storeA.getArchived(id))?.delivery.phase).toBe('read');
+    expect(failuresA).toEqual([]);
+  });
+
+  it('never revives a failed letter and keeps the old failure notice meaningful', async () => {
+    const received = await deliveredPair();
+    const id = received.message.id;
+    const apply = (body: object) => (routerA as any).applyRemoteNotice({ message: { body: JSON.stringify(body) } }, B);
+    await apply({ aboutMessageId: id, reason: 'gone' });
+    await apply({ arrivedMessageId: id });
+    expect((await storeA.get(id))?.delivery.phase).toBe('failed');
+    expect(failuresA).toHaveLength(1);
+  });
+
+  it('a notice with only arrivedMessageId never triggers the older failure path', async () => {
+    const received = await deliveredPair();
+    const id = received.message.id;
+    await (routerA as any).applyRemoteNotice({ message: { body: JSON.stringify({ arrivedMessageId: id }) } }, B);
+    expect(['received', 'read']).toContain((await storeA.get(id))?.delivery.phase);
+    expect(failuresA).toEqual([]);
+  });
+
+
+  it('recovers the remaining arrival attempt at boot and stops when the sender is still unreachable', async () => {
+    const received = await deliveredPair();
+    const first = vi.spyOn((routerB as any).relayQueue as CrossMachineRelayQueue, 'enqueue').mockImplementation(() => {});
+    received.delivery.phase = 'read';
+    await routerB.reportTranscriptRead(received);
+    const notice = first.mock.calls[0][0];
+    notice.delivery.attempts = 1;
+    await storeB.updateDelivery(notice.message.id, notice.delivery);
+    const disk = new MessageStore(dirB);
+    await disk.initialize();
+    expect((await disk.get(notice.message.id))?.delivery).toMatchObject({ phase: 'relaying', attempts: 1 });
+    const again = new MessageRouter(disk, (routerB as any).delivery, (routerB as any).config, {
+      identityManager: idm([A, B]), signingKeyPem: K[B].privatePem, nonceStore: {} as any, securityLog: sec(),
+    });
+    const offline = vi.fn(async () => { throw new Error('offline'); });
+    const queue = new CrossMachineRelayQueue({ ...(again as any).relayQueue.deps, fetchImpl: offline });
+    (again as any).relayQueue = queue;
+    const send = vi.spyOn(queue, 'enqueue');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await again.startRelayQueue();
+      await vi.waitFor(async () => expect((await disk.get(notice.message.id))?.delivery.phase).toBe('failed'));
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(offline).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0].message.id).toBe(notice.message.id);
+    } finally { vi.useRealTimers(); }
   });
 
   it('a session message to another machine is acked (signed), stored there, and typed into the session', async () => {
