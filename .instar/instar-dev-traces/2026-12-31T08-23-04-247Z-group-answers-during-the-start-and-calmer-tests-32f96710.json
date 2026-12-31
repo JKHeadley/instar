@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-answers-during-the-start-and-calmer-tests",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T08:23:04.247Z",
+  "artifactPath": "upgrades/side-effects/group-answers-during-the-start-and-calmer-tests.md",
+  "artifactSha256": "01ffab5e36c219c69edd10dc41f96e0a4ff823f0cfbe5ad6558fd626bed8a810",
+  "coveredFiles": [
+    "scripts/compare-test-inputs.mjs",
+    "src/commands/server.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "tests/e2e/fleet-watchdog-outage-notice.test.ts",
+    "tests/setup/record-inputs.cjs",
+    "tests/setup/test-runner-bound.config-eval.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/test-setup-record-inputs.test.ts",
+    "tests/unit/wsl-interop-socket.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small changes. On a Windows computer with remote desktop the server goes on answering while its desktop helper installs; the order, the time limit and the rule for a failed installation stay. One test allows for slow program starts. A test run can write down which files each test reads; that is off, and no test is left out. No permission changes, and a revert is enough for each.",
+  "eli16Path": "upgrades/side-effects/answers-during-the-start-and-calmer-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-answers-during-the-start-and-calmer-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b71ef9238b249d5e01bd7f9c431d48e4260a64e6585833ecdd78a485aef2529a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T08:23:04.765Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The recorder writes at the end of a test file, and the other two keep their times."
+  }
+}
