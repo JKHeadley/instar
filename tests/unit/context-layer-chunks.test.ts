@@ -4,14 +4,14 @@
  * (context-budget-layered-summaries §6 rows C/C2, §6.5, §9.5, §12 "Sampler
  * ceilings", §8 authorship).
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sampleSpan, spanEntriesFromArchive, archiveEntriesFromTranscriptLine, DEFAULT_SAMPLER_MAX_CHARS, type SpanEntry } from '../../src/monitoring/contextLayers/spanSampler.js';
 import { ChunkBuilder, readTranscriptSpan, validateChunkJson, validateC2Json, MAX_ATTEMPTS } from '../../src/monitoring/contextLayers/chunkBuilder.js';
 import type { LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
-import { listChunks, newestClosedChunk, readChunk } from '../../src/monitoring/contextLayers/chunkLookup.js';
+import { listChunks, newestClosedChunk, oncePerTurn, readChunk } from '../../src/monitoring/contextLayers/chunkLookup.js';
 import { LayerStore } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { TranscriptArchive } from '../../src/monitoring/contextLayers/TranscriptArchive.js';
 import { TopicLayerBudget } from '../../src/monitoring/contextLayers/layerCadence.js';
@@ -507,5 +507,77 @@ describe('the newest finished chunk of a topic', () => {
     expect(newestClosedChunk(r.store, '101')?.data.attempted).toBe('sa3');
     expect(r.store.keys('102', 'chunk')).toEqual([]);
     expect(r.store.keys('../101', 'chunk')).toEqual([]);
+  });
+});
+
+describe('a look at unchanged records opens nothing', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  const META = { author: { kind: 'derived', machine: 'm' }, asOf: { at: 1, lastMessageId: null }, spanIds: [] } as unknown as LayerMeta;
+  const setUp = () => {
+    const { store } = rig();
+    const folder = path.join(store.root(), '101', 'chunk');
+    // Long enough ago for the folder's time to count; each call another time, as a real change would give.
+    let ago = 900;
+    const settle = () => { ago -= 10; const at = new Date(Date.now() - ago * 1000); fs.utimesSync(folder, at, at); };
+    const write = (key: string, attempted: string, status = 'closed') => { expect(store.writeDerived('101', 'chunk', key, { attempted }, { ...META, status }).written).toBe(true); settle(); };
+    const newest = () => newestClosedChunk(store, '101')?.data.attempted ?? null;
+    const inside = (p: unknown) => path.resolve(String(p)).startsWith(path.resolve(folder));
+    const opened = () => {
+      const files = vi.spyOn(fs, 'readFileSync'); const lists = vi.spyOn(fs, 'readdirSync');
+      return () => [files.mock.calls.filter(([p]) => inside(p)).length, lists.mock.calls.filter(([p]) => inside(p)).length];
+    };
+    return { store, folder, settle, write, newest, opened };
+  };
+
+  it('the second look opens no file and lists no folder', () => {
+    const s = setUp(); s.write('sa1', 'Sanded the oar.'); s.write('sa2', 'Not finished.', 'pending');
+    expect(s.newest()).toBe('Sanded the oar.');
+    const count = s.opened();
+    expect(s.newest()).toBe('Sanded the oar.');
+    expect(count()).toEqual([0, 0]);
+  });
+
+  it('a new file, one changed in place, a torn and a removed one each show at the next look', () => {
+    const s = setUp(); s.write('sa1', 'Sanded the oar.');
+    expect(s.newest()).toBe('Sanded the oar.');
+    s.write('sa2', 'Mended the sail.');
+    expect(s.newest()).toBe('Mended the sail.');
+    const file = path.join(s.folder, 'sa2.json'); const text = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, text.replace('Mended the sail.', 'Folded the sail.')); // a restore writes like this: the folder keeps its time
+    expect(s.newest()).toBe('Folded the sail.');
+    fs.writeFileSync(file, text.slice(0, 20));
+    expect(s.store.read('101', 'chunk', 'sa2')).toBeNull();
+    expect(s.newest()).toBe('Sanded the oar.');
+    fs.writeFileSync(file, text);
+    expect(s.newest()).toBe('Mended the sail.');
+    expect(s.store.remove('101', 'chunk', 'sa2')).toBe(true); s.settle();
+    expect(s.store.read('101', 'chunk', 'sa2')).toBeNull();
+    expect(s.newest()).toBe('Sanded the oar.');
+  });
+
+  it('a folder that changed a moment ago is listed each time', () => {
+    const s = setUp(); s.write('sa1', 'Sanded the oar.');
+    const at = new Date(); fs.utimesSync(s.folder, at, at);
+    const count = s.opened();
+    s.store.keys('101', 'chunk'); s.store.keys('101', 'chunk');
+    expect(count()[1]).toBe(2);
+  });
+
+  it('who changes a record or a list of names changes only their own copy', () => {
+    const s = setUp(); s.write('sa1', 'Sanded the oar.');
+    for (let i = 0; i < 2; i++) {
+      const record = s.store.read('101', 'chunk', 'sa1')!; const names = s.store.keys('101', 'chunk');
+      expect([record.data.attempted, names]).toEqual(['Sanded the oar.', ['sa1']]);
+      record.data.attempted = 'Changed.'; names.push('changed');
+    }
+  });
+
+  it('two questions in one turn get one answer, the next turn asks anew', async () => {
+    const asked: number[] = [];
+    const find = oncePerTurn((id: number) => { asked.push(id); return id === 7 ? null : `answer ${asked.length}`; });
+    expect([find(7), find(7), find(8), find(8)]).toEqual([null, null, 'answer 2', 'answer 2']);
+    await Promise.resolve();
+    expect(find(8)).toBe('answer 3');
+    expect(asked).toEqual([7, 8, 8]);
   });
 });
