@@ -41,7 +41,7 @@ const stampNotification = notificationStamper('src/server/mobilePairingRoutes.ts
  */
 import { codePageUrlForDevice, codePageUrlForOrigin } from './dashboardPaths.js';
 import crypto from 'node:crypto';
-import { Router, type Request, type Response, type Application } from 'express';
+import { Router, type Request, type Response, type NextFunction, type Application } from 'express';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { arrivedOverLocalTls } from '../core/desktopTransport.js';
 import { arrivalOf } from '../core/requestArrival.js';
@@ -3354,6 +3354,10 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     // The owner's project actions (docs/specs/work-door-project-rows.md §3.2–3.5): Ask for an update (device-signed, its own
     // bucket), and Pause / Resume, Mark checked and Finish (Face ID over the exact project line, the owner-presence bucket).
     // Owner phones only; not in TEAM_ROUTE_TIERS.
+    // The Inbox from the owner's own app: put a question off, settle a finished result (undo is the same call), and
+    // "Catch me up" on messages the app already shows. The same handlers as the browser. Not in TEAM_ROUTE_TIERS: owner only.
+    { method: 'POST', re: /^\/mobile\/(needs\/reminder|work\/projects\/settle)$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 30, bucket: 'inbox-choices' },
+    { method: 'POST', re: /^\/mobile\/inbox\/summary$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'inbox-summaries' },
     { method: 'POST', re: /^\/mobile\/work\/projects\/check$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'projects-checks' },
     { method: 'POST', re: /^\/mobile\/work\/projects\/(pause|done-item|finish)$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'owner-presence' },
     { method: 'POST', re: /^\/mobile\/work-board\/cards\/wc_[0-9a-f]{16}\/tap$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 30, bucket: 'work-card-taps' },
@@ -3667,6 +3671,16 @@ export interface MobileDeviceAdmissionIdentity {
 /** Identity actually used by deviceAuthenticator; never accepted from an HTTP header/body. */
 export function deviceAdmissionIdentity(req: Request): MobileDeviceAdmissionIdentity | null {
   return (req as unknown as { instarDeviceAdmissionIdentity?: MobileDeviceAdmissionIdentity }).instarDeviceAdmissionIdentity ?? null;
+}
+
+/** Whether the owner's own paired app signed this request. The agent's key and every other person's device do not count. */
+export function ownerDeviceOf(req: Request): boolean {
+  return principalOf(req).kind === 'device' && devicePersonOf(req)?.role === 'owner';
+}
+/** In front of an owner-only phone route: no dashboard session, page proof or agent key gets past it. */
+export function ownerDeviceOnly(req: Request, res: Response, next: NextFunction): void {
+  if (ownerDeviceOf(req)) { next(); return; }
+  res.status(403).json({ error: 'owner-device-required' });
 }
 
 /** The person of the phone that signed this request (people and roles §3.4), or null. */

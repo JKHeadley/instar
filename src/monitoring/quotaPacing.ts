@@ -730,7 +730,7 @@ export interface MergeResult { logins: MergedLogin[]; clockAhead: number }
 
 /**
  * Merge per login by identity. Drifted slots are never merged. Ranking: fresh first, then
- * source (live > usage file > synthesized), then newest measuredAt. Two same-kind summaries
+ * source (live > usage file > synthesized), then newest measurement within an hour of the longest weekly span. Two same-kind summaries
  * measured within DISAGREE_WINDOW_MS that differ by more than DISAGREE_POINTS → disagree.
  * A login with no identity is kept on its own (keyed by machine and account id).
  */
@@ -751,7 +751,15 @@ export function mergeLogins(summaries: readonly LoginSummary[], now: number): Me
       Number(freshAt(b, now)) - Number(freshAt(a, now))
       || sourceRank(a) - sourceRank(b)
       || (parseMs(b.newestMeasuredAt) || 0) - (parseMs(a.newestMeasuredAt) || 0));
-    const chosen = ranked[0];
+    // Compare to a single maximum. Pairwise tolerance can make the ordering cyclic.
+    const first = ranked[0];
+    // After an early reset the old week can still look fresh; only the newest reading's week competes.
+    const week = parseMs(first.sevenDay?.resetsAt);
+    const sameWeek = (s: LoginSummary) => !Number.isFinite(week) || Math.abs(parseMs(s.sevenDay?.resetsAt) - week) <= PACING.RESET_TOLERANCE_MS;
+    const peers = ranked.filter(s => sameWeek(s) && freshAt(s, now) === freshAt(first, now) && sourceRank(s) === sourceRank(first));
+    const span = (s: LoginSummary) => s.sevenDay?.slopes.segment?.spanH ?? 0;
+    const longest = Math.max(...peers.map(span));
+    const chosen = peers.find(s => longest - span(s) < 1) ?? first;
     const scored = (s: LoginSummary) => s.sevenDay?.calibration.scored ?? 0;
     const calibrationFrom = ranked.reduce((best, s) => (scored(s) > scored(best) ? s : best));
     let disagree = false;

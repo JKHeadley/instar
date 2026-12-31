@@ -17,6 +17,8 @@ import { WorkBoardRuntime } from '../../src/core/WorkBoardRuntime.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
+import { makeDevice } from '../helpers/mobileDevice.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
 const servers: AgentServer[] = [];
@@ -34,7 +36,7 @@ describe('Projects on the Work door — production wiring', () => {
     for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
     const config = {
-      workBoard: { enabled: true }, dashboardPin: '424242', projectName: 'projects-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
+      workBoard: { enabled: true }, mobilePairing: { multiRoute: { enabled: false } }, dashboardPin: '424242', projectName: 'projects-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
     } as unknown as InstarConfig;
@@ -83,6 +85,37 @@ describe('Projects on the Work door — production wiring', () => {
     const choice = after.settlements[0];
     const throughMs = Date.parse(choice.closedAt) - 1000;
     await request(app).post('/work/projects/settle').set(signed).send({ ...choice, throughMs }).expect(200);
+    // The owner's phone sees the browser's choice, takes it back and settles again; a second tap on the old state is refused.
+    const dev = makeDevice();
+    const paired = server.mobilePairing!.devices.createPending({ deviceName: 'e2e phone', label: null, publicKey: dev.publicKey, host: 'projects-e2e.example.dev' });
+    if (!paired.ok) throw new Error('The test phone could not be paired');
+    server.mobilePairing!.devices.applyConfirm(paired.device.id, { ok: true });
+    let tick = Date.now();
+    const phone = (method: 'GET' | 'POST', p: string, body?: unknown, time = String(++tick)) => {
+      const raw = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+      const q = method === 'GET' ? request(app).get(p).set('X-Instar-Inbox', '1') : request(app).post(p).set('Content-Type', 'application/json');
+      q.set('X-Instar-Device', paired.device.id).set('X-Instar-Device-Time', time)
+        .set('X-Instar-Device-Sig', dev.sign(canonicalString(paired.device.id, 'projects-e2e.example.dev', method, p, time, raw)));
+      return raw ? q.send(raw.toString()) : q;
+    };
+    const onPhone = (await phone('GET', '/mobile/work/projects').expect(200)).body.settlements[0];
+    expect(onPhone.throughMs).toBe(throughMs);
+    // The dashboard's own session neither sees the choices nor acts at the phone's addresses.
+    expect((await request(app).get('/mobile/work/projects').set('X-Instar-Inbox', '1').set(signed)).body).not.toHaveProperty('settlements');
+    for (const door of ['/mobile/work/projects/settle', '/mobile/needs/reminder', '/mobile/inbox/summary']) {
+      const r = await request(app).post(door).set(signed).send({ ...onPhone, throughMs: null });
+      expect([door, r.status, r.body.error]).toEqual([door, 403, 'owner-device-required']);
+    }
+    const at = String(++tick);
+    const undone = await phone('POST', '/mobile/work/projects/settle', { ...onPhone, throughMs: null }, at).expect(200);
+    // The same signed request once more is refused before the action; a new tap on the old state is stale.
+    await phone('POST', '/mobile/work/projects/settle', { ...onPhone, throughMs: null }, at).expect(401);
+    expect((await read()).settlements[0].throughMs).toBeNull();
+    await phone('POST', '/mobile/work/projects/settle', { ...onPhone, throughMs: null }).expect(409);
+    await request(app).post('/mobile/work/projects/settle').set('Authorization', 'Bearer e2e-token').send({ ...undone.body.settlement, throughMs }).expect(403);
+    await phone('POST', '/mobile/work/projects/settle', { ...undone.body.settlement, throughMs }).expect(200);
+    expect(server.mobilePairing!.devices.revoke(paired.device.id)).toBe(true);
+    await phone('POST', '/mobile/work/projects/settle', { ...undone.body.settlement, throughMs: null }).expect(401);
     const saved = (await read()).settlements[0];
     expect(saved.throughMs).toBe(throughMs);
     const binding = foldBindingState(entries).get(key)!;

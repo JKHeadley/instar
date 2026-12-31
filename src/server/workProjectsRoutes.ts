@@ -14,6 +14,7 @@ import { Cron } from 'croner';
 import { createHash } from 'node:crypto';
 import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
+import { ownerDeviceOf, ownerDeviceOnly } from './mobilePairingRoutes.js';
 import { doneItemCheckRef, isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import type { CheckNowResult } from '../core/ChiefOfStaffLoop.js';
 import { activeRegistryTopics, continuedTopics, openAfterClosing, registryTopicId, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
@@ -811,10 +812,11 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
       }
       last = { at: now(), blocked: blockedProjects(board), answer: composed };
     }
-    const choices = req.get('X-Instar-Inbox') === '1' && (res.locals.dashboardScopedSession === true || deps.inboxOwner?.(req)) ? { settlements: settlementOptions(last.answer, deps.inboxMarkers, last.closed ??= closings(), last.blocked) } : {};
+    const admitted = req.path.toLowerCase().startsWith('/mobile/') ? ownerDeviceOf(req) : res.locals.dashboardScopedSession === true || deps.inboxOwner?.(req);
+    const choices = req.get('X-Instar-Inbox') === '1' && admitted ? { settlements: settlementOptions(last.answer, deps.inboxMarkers, last.closed ??= closings(), last.blocked) } : {};
     res.json({ ...last.answer, ...choices, viewer: { role } } satisfies ProjectsAnswer);
   };
-  router.post('/work/projects/settle', (req, res) => {
+  const settle = (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
     if (res.locals.dashboardScopedSession !== true && !deps.inboxOwner?.(req)) { res.status(403).json({ error: 'owner-dashboard-required', proof: 'sign-in' }); return; }
     const store = deps.inboxMarkers;
@@ -830,7 +832,9 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
     if (result !== 'saved') { res.status(result === 'invalid' ? 400 : result === 'stale' ? 409 : 503).json({ error: result }); return; }
     last = null;
     res.json({ settlement: { ...current, changedMs: store.inboxChoice(ref)!.changedMs, throughMs } });
-  });
+  };
+  router.post('/work/projects/settle', settle);
+  router.post('/mobile/work/projects/settle', ownerDeviceOnly, settle);
   router.get('/work/projects', handle);
   router.get('/mobile/work/projects', handle);
 

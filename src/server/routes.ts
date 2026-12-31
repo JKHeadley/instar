@@ -103,7 +103,7 @@ import { resolveReplyOrigin, boundSessionName, localMachineIdentity, type ReplyO
 import { consolePageUrl, createOperatorLinkOriginResolver, originOrNull } from './dashboardPaths.js';
 import { computePoolReadiness, getActivePoolReadiness, SINGLE_MACHINE_READINESS } from '../core/poolReadiness.js';
 import { isConversationPinsEnabled, pinRowsFor } from '../core/ConversationPins.js';
-import { deviceMayUse, filterAttentionForPhone, filterTopicsForTeam, maskSessionsForPhone, stripViewSignatures, devicePersonOf, principalOf } from './mobilePairingRoutes.js';
+import { deviceMayUse, filterAttentionForPhone, filterTopicsForTeam, maskSessionsForPhone, stripViewSignatures, devicePersonOf, ownerDeviceOf, ownerDeviceOnly, principalOf } from './mobilePairingRoutes.js';
 import type { MobilePerformance } from '../monitoring/MobilePerformance.js';
 import { mountMobilePerformanceRoutes } from './mobilePerformanceRoutes.js';
 import { dashboardOwnerReads, mountMobileCapacityRoutes, type SpendPart } from './mobileCapacityRoutes.js';
@@ -3842,7 +3842,9 @@ export function createRoutes(ctx: RouteContext): Router {
     void needsCanary.tick();
     setInterval(() => { void needsCanary.tick(); }, NEEDS_CANARY_INTERVAL_MS).unref();
   }, NEEDS_CANARY_FIRST_DELAY_MS).unref();
+  /** The owner in the browser with a fresh proof, or the owner's own paired app. */
   const inboxOwner = (req: import('express').Request) => {
+    if (ownerDeviceOf(req)) return true;
     const proof = pageProofOf(req, {
       unlock: token => ctx.verifyDashboardOperatorSession?.(token) === true,
       phone: (token, bearer) => ctx.verifyEverydayCardProof?.(token, bearer) === true,
@@ -11556,10 +11558,9 @@ export function createRoutes(ctx: RouteContext): Router {
     return false;
   };
   // The browser supplies only messages it could already read. This route never opens a conversation.
-  // @write-domain:none — returns a summary text, stores nothing.
-  router.post('/inbox/summary', async (req, res) => {
+  const catchMeUp = async (req: import('express').Request, res: ExpressResponse) => {
     res.set('Cache-Control', 'no-store');
-    if (!res.locals.fullAgentKey && !res.locals.dashboardScopedSession) {
+    if (!ownerDeviceOf(req) && !res.locals.fullAgentKey && !res.locals.dashboardScopedSession) {
       res.status(403).json({ error: 'dashboard-session-required' }); return;
     }
     try {
@@ -11571,7 +11572,10 @@ export function createRoutes(ctx: RouteContext): Router {
       // @silent-fallback-ok: explicit 503 keeps the count and jump visible without leaking prompt details.
       res.status(503).json({ error: 'summary-unavailable' });
     }
-  });
+  };
+  // @write-domain:none — returns a summary text, stores nothing.
+  router.post('/inbox/summary', catchMeUp);
+  router.post('/mobile/inbox/summary', ownerDeviceOnly, catchMeUp);
 
   router.get('/topic/:id/chunks', (req, res) => {
     if (!ctx.contextLayers) {

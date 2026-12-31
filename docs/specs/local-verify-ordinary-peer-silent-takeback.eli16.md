@@ -28,3 +28,7 @@ The helper might not really be gone; the coordinator just cannot reach it. Then 
 ## What you will notice
 
 Nothing while ordinary changes are reserved for the M5. In travel fallback, a change the M5 accepted before it went quiet gets tested on the coordinator about 10 minutes after the M5 went quiet (once nothing else on the coordinator, such as a hold on that change, stands in the way), instead of waiting up to an hour. Nobody has to do anything for this; switching to travel fallback is already the agent's own step.
+
+## Added on 30 December 2026
+
+One detail has changed since this was written. If a helper answers "I don't know this test", for example after a restart, the coordinator used to give up on that test after two minutes and count it as a fault of the helper. Now it first asks twice, tells the helper to cancel, and checks that the helper's place is really empty. Only then does it free the place, and it no longer counts this as a fault. The 10-minute rule for a helper that has gone quiet stays the same. This change has been on main since 29 December 2026 (#5688).
