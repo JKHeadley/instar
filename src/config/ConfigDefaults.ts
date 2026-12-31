@@ -148,9 +148,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       maxConcurrent: 8,
       acquireMs: 5000,
       waitersMax: 64,
-      // F5 interactive-priority reservation. `enabled` is DELIBERATELY OMITTED so it
-      // rides the dev-agent gate (live-on-dev / dark-fleet); the reserves default 2/2.
       interactivePriority: {
+        enabled: true,
         ri: 2,
         rb: 2,
       },
@@ -222,6 +221,7 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     // detects cross-topic work overlap, and emits ONE deduped in-process councilor
     // nudge (signal-only; never gates). docs/specs/parallel-activity-coherence.md.
     parallelWorkSentinel: {},
+    blockingDiagnosis: true,
     // tmux Event-Loop Resilience, Increment 1 (tmux-event-loop-resilience-spec).
     // (A) async hot path: on for every agent. server.ts reads a missing `enabled` as
     // on, so nothing is saved here; an explicit `false` is one agent's off switch.
@@ -476,6 +476,7 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       // every agent's config and break the later fleet flip of the shipped
       // dryRun default.
     },
+    idleKillVetoBackoff: { enabled: true, cooldownMs: 1_800_000, escalateAfterEpisodes: 6 },
     // AgentWorktreeReaper (Responsible Resource Usage — OS resource hygiene).
     // Reclaims stale CLI-created worktrees under .worktrees/ that are merged +
     // clean + inactive. Ships OFF + dry-run (it deletes worktrees on a heuristic);

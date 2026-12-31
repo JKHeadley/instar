@@ -9,7 +9,7 @@
  * instrumented calls and which callers they were.
  *
  * SIGNAL ONLY. Nothing here changes a verdict, a recovery, the marker, its mirror or the supervisor.
- * Dev-gated (`monitoring.blockingDiagnosis`); when off, every entry point is a cheap no-op, and it is
+ * On by default in the server (`monitoring.blockingDiagnosis`); when off, every entry point is a cheap no-op, and it is
  * only ever switched on by the server process, so CLI commands print nothing new.
  */
 

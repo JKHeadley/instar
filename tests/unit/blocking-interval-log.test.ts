@@ -2,6 +2,7 @@
  * BlockingIntervalLog — freeze diagnosis (docs/specs/lease-git-off-event-loop.md §2.1).
  * Real module, fake clocks. Signal only: nothing here may change a verdict.
  */
+import { getInitDefaults, getMigrationDefaults, applyDefaults } from '../../src/config/ConfigDefaults.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   configureBlockingIntervalLog, blockingStart, blockingEnd, recordBlocking, takeBlockingSnapshot,
@@ -31,7 +32,7 @@ beforeEach(() => {
 afterEach(() => __resetBlockingIntervalLog());
 
 describe('BlockingIntervalLog', () => {
-  it('is a no-op when the dev gate is off (CLI and fleet stay silent)', () => {
+  it('is a no-op when the server setting is off', () => {
     configureBlockingIntervalLog({ enabled: false, log: (l) => lines.push(l) });
     expect(isBlockingIntervalLogEnabled()).toBe(false);
     expect(blockingStart('git-network', 'push x')).toBeNull();
@@ -118,4 +119,19 @@ describe('BlockingIntervalLog', () => {
     expect(gitKind('ls-remote')).toBe('git-network');
     expect(gitKind('rev-parse')).toBe('git-local');
   });
+});
+
+it('enables gap timing for new and updated servers while preserving explicit settings', () => {
+  for (const kind of ['standalone', 'managed-project'] as const) {
+    const fresh = getInitDefaults(kind);
+    expect(fresh).toMatchObject({ monitoring: { blockingDiagnosis: true } });
+    for (const choice of [undefined, false, true]) {
+      const prior = choice === undefined ? {} : { blockingDiagnosis: choice };
+      const updated = { monitoring: { ...prior } };
+      const defaults = getMigrationDefaults(kind);
+      applyDefaults(updated, defaults);
+      expect(updated).toMatchObject({ monitoring: { blockingDiagnosis: choice ?? true } });
+      expect(applyDefaults(updated, defaults).patched).toBe(false);
+    }
+  }
 });

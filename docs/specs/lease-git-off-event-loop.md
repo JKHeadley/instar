@@ -42,17 +42,21 @@ The in-flight marker (`withSyncOp`) cannot help. The detector's interval callbac
 
 ### 2.1 Record blocking time, and name it in the log
 
-A new module, `BlockingIntervalLog`, keeps two things in memory:
+Every server enables `monitoring.blockingDiagnosis` by default at startup. An explicit setting survives updates. Set it to `false` and restart the server to disable collection. The server sends no notification.
 
-- **Per-tick accumulators.** For each kind (`git-network`, `git-local`, `tmux`) and each caller label, the total time and count of synchronous subprocess calls since the detector's last tick, with no lower threshold. Caller labels come from a fixed set of call sites, so this is bounded, and no caller's time is ever reported without its name.
-- **A ring of every call over 1 second since the detector's last tick, up to 256 entries.** Each entry holds the kind, a caller label, the start and end on the monotonic clock (wall clock for the log), and the outcome.
+Use the total to rule measured calls in or out as contributors. A small total rules them out as a full explanation. Even a large overlap cannot establish why a call took so long. Compare the separate freeze report for file and database work. It also includes program timings from `BlockingIntervalLog`, so adding the two reports can count the same work twice. A call that never returns contributes no completed duration.
+
+`BlockingIntervalLog` keeps two things in memory:
+
+- **Per-tick accumulators.** The log totals the duration and count of completed synchronous calls by kind and caller since the last detector tick. Even brief calls count.
+- **A bounded list of long calls.** The log keeps the first 256 calls lasting at least one second per tick, including the kind, caller, timing and outcome.
 
 `SafeGitExecutor.execSync` and `readSync` are wrapped to write both, and so are the existing tmux `withSyncOp` sites. Async calls write neither, because they do not block the thread. `GitSyncManager.gitExec` today passes the same `operation` string for every call. It now takes a caller label from its caller, for example `lease.casWrite.push` or `registry-sync.push`.
 
 When `SleepWakeDetector` sees a gap, it logs a diagnosis next to its existing verdict:
 
-- the time inside the gap that overlapped instrumented synchronous calls, and that fraction. This is overlap, not proof of cause: a starved or suspended process also overlaps whatever call was outstanding;
-- the per-label totals inside the gap, so a burst of short calls is named by caller, and the ring entries (calls over 1 second) that overlap it, with their start and end times;
+- total recorded time and its fraction of the window. A process can be suspended or starved of CPU during a measured call;
+- up to six callers with the largest totals and up to six of the most recent retained long calls, with their start times and durations;
 - how many named entries were lost if the ring wrapped since the last tick;
 - `blocking-interval: unknown` if the process started inside the gap;
 - when the fraction is low, the words `unattributed (CPU starvation, suspend, or synchronous work outside subprocess calls)`, so a reader is not misled by a small number.
@@ -63,7 +67,7 @@ Ring timestamps and the detector's gap are compared on the same monotonic clock.
 
 Lines, from the server process only (CLI commands print nothing new):
 
-- A synchronous network git call (`fetch`, `pull`, `push`, `ls-remote`) logs a start line and an end line with its duration, every time. A call the supervisor kills mid-way still leaves its start line.
+- Synchronous network Git calls (`fetch`, `pull`, `push`, `ls-remote`, `clone`) log a start and an end. If the server exits during a call, its start line can still help.
 - A synchronous local git call logs an end line only when it took longer than 2 seconds.
 
 ### 2.2 Same-epoch ties: one total order, latest re-sign wins
@@ -131,10 +135,10 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 ## 5. Rollout and observation
 
 - The merge fix and the spawn bounds ship on for everyone, with no switch.
-- The diagnosis is behind the dev-gated switch `monitoring.blockingDiagnosis`: omitted means live on development agents and dark on the fleet. It graduates to the fleet at the 2026-12-15 review on the evidence in the maturation plan. When dark, the wrapping and accumulators are skipped entirely, so the fleet pays nothing until it graduates.
+- Gap diagnosis is on by default for every server. Both new installations and updates retain explicit choices.
   - The merge fix keeps each holder's latest re-sign on upgraded machines.
   - The spawn timeouts bound calls that had no bound.
-- **Rollback** is a release revert. None of the parts writes new durable state, so a revert leaves nothing behind.
+- **Rollback.** Set `monitoring.blockingDiagnosis` to `false` and restart to disable diagnosis alone. Reverting the release alone may leave a saved default in place.
 - **Observation:**
   - diagnosis lines on the Studio and the fleet, whenever a gap is logged;
   - git-sync registry conflicts resolved, and how many were same-holder same-epoch ties;
@@ -164,7 +168,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 2. The diagnosis changes no verdict and no recovery. Decided.
 3. `mergeLease` uses a total order: epoch, holder, nonce, signature. Decided.
 4. The spawn calls carry an attempt id and get a 10 s client timeout. The attempt id decides the result. There is no recheck sleep and no late kill. Decided (CoS ea5bedff).
-5. The merge fix and spawn bounds ship on with no switch. The diagnosis is dev-gated (`monitoring.blockingDiagnosis`) and graduates at the 2026-12-15 review. Decided.
+5. The merge fix and spawn bounds ship without switches. Gap diagnosis defaults to on and respects an explicit opt-out.
 
 ## Open questions
 
@@ -172,24 +176,21 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 ## Maturation plan
 
-- **dark-window:** the diagnosis is dark on the fleet until the 2026-12-15 review. The merge fix and the spawn bounds ship on, because they only keep the newest record or bound an unbounded call.
+- **dark-window:** The initial restriction to development agents has ended.
 - **test-agent-live:** three drills on throwaway agents. In the first, a deliberately slow synchronous git call (a wrapper that sleeps 20 seconds) freezes the thread with the diagnosis on, and the logged diagnosis names that call and its covered fraction. In the second, a tmux wrapper delays `new-session` past 10 s. In the third, `resolveRegistryConflict` runs on two real clones.
-- **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap.
-- **graduation criterion:** the diagnosis graduates when all of these hold:
+- **dev-agent-live:** Reviewers compared a logged gap with nearby server activity.
+- **graduation criterion:** Two independent readings confirmed that the isolated drill, measured cost and real gap met the requirements below.
   - the test-agent drill names the induced slow call correctly;
   - a unit benchmark measures the wrapping's cost per synchronous call directly, not inferred from load-sensitive latency. The reviewer judges it against the Studio's measured synchronous call rate. The floor is that total added time stays under 0.1 percent of wall time at that rate;
   - development agents have logged diagnosis lines on real gaps, and a reviewer has checked at least one against the server log around it.
 
-  A review on 2026-12-15, registered as a tracked commitment when the PR merges, decides it. Graduation needs two independent readings: Echo's, and a reviewer subagent from a different model family reading the same evidence. If the evidence is missing on that day (for example, no real gap has occurred), the review recurs weekly with the gap named, and is never closed by default. It also counts two things on development agents:
-  - diagnosis lines on logged gaps;
-  - same-holder same-epoch registry conflicts and which record was kept.
-- **fleet:** the merge fix and spawn bounds at release; the diagnosis when the 2026-12-15 review graduates it.
+- **fleet:** All servers enable diagnosis at startup unless explicitly disabled. The merge fix and spawn bounds remain independent.
 - **ladder:** monitoring.blockingDiagnosis
 
 ## 6. Applicability, alternatives and sunset
 
 - **Async lease git on the shared working copy (CMT-079 revisions 1 to 7).** Seven review rounds each found a new interaction between the lease and the shared working copy, the registry merge and the git-sync job. Round 7 found the git-sync job pushing this machine's own sequence number backwards. The design moves to CMT-083 on a dedicated lease ref. The full revision 7 is at commit e3bc53ca0, and its round log is in `docs/specs/reports/lease-git-off-event-loop-rounds-log.md`.
-- **Changing the sleep/stall verdict from the diagnosis.** Deferred to CMT-083. <!-- tracked: CMT-083 --> It needs operating-system suspend evidence, and on macOS the clock behaviour during sleep could not be measured during review. The diagnosis alone answers the question the 09:05 freeze left open.
+- **Changing the sleep/stall verdict from the diagnosis.** Deferred to CMT-083. <!-- tracked: CMT-083 --> Distinguishing suspension from a blocked call needs operating system evidence. The timing record alone cannot settle that question.
 - **The claim-over-renewal fix in this PR (narrow revisions 1 to 6).** Moved to CMT-088. Each round closed one gap and found another, all in the same place: the coordinator's liveness inputs (which have several readers, including the Chief of Staff's command check) and the shared working copy. Round 6 still found an empty decision view and a missed same-epoch acquisition slipping past the check, plus shared nonce maps suppressing tunnel freshness. The full narrow revision 6 is at commit 44486a6dc, and every finding is in the rounds log.
 - **Sunset:** none. These are permanent fixes.
 
@@ -198,7 +199,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 ## 7. Readers and handoffs
 
 - Post-Mortem reads the diagnosis lines when a freeze or a lease lapse is next investigated, alongside the PR 4106 lease-lapse records.
-- The Chief of Staff receives the 2026-12-15 review.
+- The graduation review covered the isolated delay, measurement overhead and a real gap.
 - CMT-088 (owner Echo, due 2026-12-03) carries the claim-over-renewal fix as its own small PR, starting from narrow revision 6 (44486a6dc) and the narrow rounds' findings.
 - CMT-083 (owner Echo, draft due 2026-12-04) carries the async lease write, starting from revision 7 and round 7's findings. Its first requirements are:
   - the git-sync job pushing this machine's sequence number backwards;
