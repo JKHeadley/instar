@@ -12,7 +12,7 @@ import { PairCredit } from '../../../src/localVerify/pairCredit.js';
 import * as smallPeerMemory from '../../../src/localVerify/smallPeerMemory.js';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
 import { computePolicyHash } from '../../../src/localVerify/policy.js';
@@ -734,7 +734,9 @@ describe('coordinator — a second lane beside the preferred peer', () => {
   });
 
   describe('tested on borrowed machines', () => {
-    const program = '/tools/outside.mjs';
+    const program = path.join(os.tmpdir(), `outside-${process.pid}.mjs`);
+    beforeEach(() => fs.writeFileSync(program, '')); // it is there while a server is
+    afterAll(() => SafeFsExecutor.safeRmSync(program, { force: true, operation: 'peerVerifier.test' }));
     const note = { run: 'run-7', files: 3, home: 2, again: 0 };
     const back = (reason: 'outside-red' | 'outside-incomplete'): VerifyRunResult => ({ kind: 'requeue', reason, overlaps: [] });
     /** The setting is on: one other waiting change is enough then. */
@@ -781,6 +783,43 @@ describe('coordinator — a second lane beside the preferred peer', () => {
         expect(c.local()).toEqual(taken);
         if (taken.length) expect(JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf-8'))).toMatchObject({ outside: program });
         else expect(c.events('second-lane-idle')).toMatchObject([{ reason: 'main-not-healthy' }]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('without its program every change goes to the first machine at once, nothing is paused, and with it the lane works at the next look', async () => {
+      SafeFsExecutor.safeRmSync(program, { operation: 'peerVerifier.test' });
+      const c = await outside({ prs: [1, 2, 3, 4] });
+      try {
+        expect([c.peerRuns(), c.local()]).toEqual([[1], []]);
+        await c.peerDone(0);
+        expect([c.peerRuns(), c.local(), c.landed]).toEqual([[1, 2], [], [1]]);
+        expect(c.events('second-lane-idle').at(-1)).toMatchObject({ reason: 'no-outside-program' });
+        fs.writeFileSync(program, '');
+        await c.settle();
+        expect(c.local()).toEqual([3]);
+        expect(c.events('outside-paused')).toEqual([]);
+        SafeFsExecutor.safeRmSync(program, { operation: 'peerVerifier.test' }); // taken away during a run: that run still counts
+        await c.localEnds({ outside: note });
+        await c.peerDone(1);
+        expect(c.landed).toEqual([1, 2, 3]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('a program left behind without its server costs two changes at most until it is put there anew', async () => {
+      const c = await outside({ prs: [1, 2, 3, 4, 5, 6, 7] });
+      const pauses = () => c.events('outside-paused').map((e) => Math.round((Number(e.untilMs) - Date.parse(String(e.ts))) / 3_600_000));
+      try {
+        await c.finish(0, back('outside-incomplete'));
+        await c.settle();
+        c.advance(61 * 60_000);
+        await c.settle();
+        expect(c.spawned).toHaveLength(2);
+        await c.finish(1, back('outside-incomplete'));
+        await c.settle();
+        expect(pauses()).toEqual([1, 24]);
+        fs.utimesSync(program, new Date(), new Date(Date.now() + 5_000)); // the next server
+        await c.settle();
+        expect(c.spawned).toHaveLength(3);
       } finally { c.svc.shutdown(); }
     });
 
@@ -890,6 +929,29 @@ describe('coordinator — a second lane beside the preferred peer', () => {
           // The next one goes out again after a red; after silence nothing does for an hour.
           expect(input(c, 2).pr).toBe(2);
           expect(input(c, 2).outside).toBe(reason === 'outside-red' ? program : undefined);
+        } finally { c.svc.shutdown(); }
+      });
+
+      it('after a first error of the run itself, before any verdict, the repeat goes outside; after a second one nothing does', async () => {
+        const c = await rests();
+        try {
+          for (const i of [0, 1]) {
+            expect(input(c, i)).toMatchObject({ pr: 1, outside: program });
+            await c.localEnds({ outcome: 'error', errorStep: 'rule-tests-cleanup', lanes: [] }, i);
+            await c.settle();
+          }
+          expect(input(c, 2)).toMatchObject({ pr: 2, outside: program });
+          expect([c.spawned.length, c.landed, c.events('error-auto-retry').length]).toEqual([3, [], 1]);
+        } finally { c.svc.shutdown(); }
+      });
+
+      it('after an error behind the verdict of a lane, the repeat runs here', async () => {
+        const c = await rests();
+        try {
+          await c.localEnds({ outcome: 'error', errorStep: 'crash' }, 0);
+          await c.settle();
+          expect(input(c, 1).pr).toBe(1);
+          expect(input(c, 1)).not.toHaveProperty('outside');
         } finally { c.svc.shutdown(); }
       });
 
@@ -3706,6 +3768,102 @@ describe('a main verify on whichever host is free', () => {
         reasons: outcome === 'failure' ? ['lane-failed:unit:1'] : [], overlaps: [], keptWorktree: null,
         ...(outcome === 'failure' ? { failures: [{ file: 'tests/unit/broken.test.ts', lane: 'unit', failed: 1, message: 'x' }] } : {}) } as unknown as VerifyRunResult);
     };
+
+    describe('main failed once and has moved on since: the failed files are asked about first, on the newest main', () => {
+      const NEXT = sha('7');
+      const FILE = 'tests/unit/broken.test.ts';
+      type Lane = ReturnType<typeof coordinator>;
+      const input = (c: Lane, i: number) => JSON.parse(fs.readFileSync(c.spawned[i]!.inputPath, 'utf-8')) as { headSha: string; mainFailureFiles?: string[] };
+      /** The complete check of HEAD ends red while `newest` is already on main; its checks by day are left to the clock. */
+      const failedOnce = async (o: { newest?: string; files?: string[]; reasons?: string[]; clock?: boolean; checkedHoursAgo?: number } = {}) => {
+        const c = coordinator({ watermark: KNOWN_AGE });
+        if (o.checkedHoursAgo) (c.svc as unknown as { localMainBaselineAt: number }).localMainBaselineAt = c.now() - o.checkedHoursAgo * 60 * 60_000;
+        c.svc.setMainCheckByClock(() => o.clock ?? true);
+        (c.svc as unknown as { enqueueMain(sha: string, why: 'rerun'): void }).enqueueMain(HEAD, 'rerun');
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(input(c, 0).headSha).toBe(HEAD);
+        const newest = o.newest ?? NEXT;
+        c.seams.baseHead = async () => newest;
+        c.svc.noteMainHead(newest);
+        const files = o.files ?? [FILE];
+        await c.finish(0, { kind: 'record', record: record({ pr: 0, kind: 'main', headSha: HEAD, baseSha: HEAD, machineId: 'coord', outcome: 'failure',
+          startedAt: new Date(c.now() - 10 * 60_000).toISOString(), finishedAt: new Date(c.now()).toISOString() }),
+          reasons: o.reasons ?? ['lane-failed:unit:1', ...files.map((f) => `file-failed:${f}:1`)], overlaps: [], keptWorktree: null,
+          failures: files.map((file) => ({ file, lane: 'unit', failed: 1, message: 'x' })) } as unknown as VerifyRunResult);
+        await c.svc.tick(); await c.runTimers(); await c.flush();
+        return c;
+      };
+      const answer = async (c: Lane, outcome: 'passed' | 'failed' | 'inconclusive', over: Record<string, unknown> = {}) => {
+        const { headSha, mainFailureFiles } = input(c, 1);
+        await c.finish(1, { kind: 'main-focus', headSha, files: mainFailureFiles, outcome, ...over } as unknown as VerifyRunResult);
+        await c.flush(); await c.svc.tick(); await c.runTimers(); await c.flush();
+      };
+
+      it('green there ends the doubt: no repeat of the whole check, and no head is called green by it', async () => {
+        const c = await failedOnce();
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: HEAD, reason: 'first-failure' });
+        expect(input(c, 1)).toMatchObject({ headSha: NEXT, mainFailureFiles: [FILE] });
+        const before = c.svc.mainHealth().lastGreenHead;
+        await answer(c, 'passed');
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'healthy', redHead: null, lastGreenHead: before });
+        expect(c.spawned).toHaveLength(2);
+        expect((c.svc as unknown as { health: { unverifiedAge(): { oldestUnverifiedAt: number | null } } }).health.unverifiedAge().oldestUnverifiedAt).not.toBeNull();
+        expect(auditsOf(c.stateDir).filter((e) => e.event === 'main-failed-files-result')).toMatchObject([{ failedHead: HEAD, headSha: NEXT, files: [FILE], outcome: 'passed', ended: true }]);
+        c.svc.shutdown();
+      });
+
+      it.each<[string, 'passed' | 'failed' | 'inconclusive', Record<string, unknown>]>([
+        ['red', 'failed', {}],
+        ['no clear answer', 'inconclusive', {}],
+        ['green for other files than asked', 'passed', { files: ['tests/unit/other.test.ts'] }],
+      ])('%s: the whole check is repeated on the old head, as before', async (_name, outcome, over) => {
+        const c = await failedOnce();
+        await answer(c, outcome, over);
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: HEAD });
+        expect(input(c, 2).headSha).toBe(HEAD);
+        expect(input(c, 2)).not.toHaveProperty('mainFailureFiles');
+        await mainRun(c, 2, 'failure');
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'main-red', redHead: HEAD });
+        c.svc.shutdown();
+      });
+
+      it('a full check of our own is due, and the clock brings it: the files are asked about all the same', async () => {
+        const c = await failedOnce({ checkedHoursAgo: 30 });
+        expect(input(c, 1)).toMatchObject({ headSha: NEXT, mainFailureFiles: [FILE] });
+        await answer(c, 'passed');
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'healthy', redHead: null });
+        expect(c.spawned).toHaveLength(2);
+        c.svc.shutdown();
+      });
+
+      it('a full check of our own is due and no clock brings it: it is the whole repeat on the old head, and it starts again after a run without a result', async () => {
+        const c = await failedOnce({ clock: false, checkedHoursAgo: 30 });
+        expect(auditsOf(c.stateDir).filter((e) => e.event === 'main-failed-files-first')).toHaveLength(1);
+        expect(input(c, 1).headSha).toBe(HEAD);
+        expect(input(c, 1)).not.toHaveProperty('mainFailureFiles');
+        await c.finish(1, { kind: 'requeue', reason: 'foreign-suite-at-start', overlaps: [] });
+        c.advance(30 * 60_000);
+        await c.svc.tick(); await c.runTimers(); await c.flush();
+        expect(c.spawned).toHaveLength(3);
+        expect(input(c, 2).headSha).toBe(HEAD);
+        await mainRun(c, 2, 'success');
+        expect(c.svc.mainHealth()).toMatchObject({ state: 'healthy', redHead: null });
+        c.svc.shutdown();
+      });
+
+      it.each<[string, Parameters<typeof failedOnce>[0]]>([
+        ['main has not moved on', { newest: HEAD }],
+        ['a file did not run at all', { reasons: ['lane-failed:unit:1', `file-failed:${FILE}:1`, 'file-not-run:tests/e2e/x.test.ts'] }],
+        ['another kind of test failed without naming a file', { reasons: ['lane-failed:unit:1', `file-failed:${FILE}:1`, 'lane-failed:e2e:1'] }],
+        ['more than five files failed', { files: Array.from({ length: 6 }, (_, i) => `tests/unit/broken${i}.test.ts`) }],
+      ])('is not asked when %s', async (_name, how) => {
+        const c = await failedOnce(how);
+        expect(input(c, 1).headSha).toBe(HEAD);
+        expect(input(c, 1)).not.toHaveProperty('mainFailureFiles');
+        c.svc.shutdown();
+      });
+    });
 
     async function localConfirmation(known = true) {
       const c = coordinator();
