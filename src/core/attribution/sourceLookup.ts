@@ -7,6 +7,18 @@ import { checkEligibility, samePerson, type IdentityMap } from './recordEligibil
 
 export const IMPORT_NOTICE = 'Sender as recorded in imported history, not proven.';
 const DAY = 86_400_000;
+/** How long the first of the two model questions may take; the second also gets what the first left over. With the shared wait for other machines the answer stays under the route's 30 seconds. */
+export const MODEL_WAIT_MS = 7_000;
+
+/** A model that is late counts as unavailable, whatever its provider still does with the question. */
+async function inTime<T>(answer: Promise<T | null>, waitMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([answer, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), waitMs); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function validBefore(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value)) return false;
@@ -122,8 +134,10 @@ export async function lookupLocal(deps: LocalFindDeps, options: FindOptions): Pr
 
 type Peer = { machine: string; answered: boolean; candidates?: FindCandidate[] };
 export async function lookupSources(deps: LocalFindDeps & { judge: AttributionJudge; askPeers?: (options: FindOptions) => Promise<Peer[]> },
-  input: FindOptions): Promise<FindResult> {
-  const expansion = await deps.judge.reword(input.claim);
+  input: FindOptions, waitMs = MODEL_WAIT_MS): Promise<FindResult> {
+  const asked = performance.now();
+  const expansion = await inTime(deps.judge.reword(input.claim), waitMs);
+  const rankWaitMs = Math.max(waitMs, 2 * waitMs - (performance.now() - asked));
   const warnings = expansion ? [] : ['Rewording unavailable. Used the claim’s own words.'];
   const date = input.around?.date ?? input.claim.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0] ?? (expansion?.date && new RegExp('\\b0?' + Number(expansion.date.slice(8)) + '(?!\\d)').test(input.claim) ? expansion.date : undefined);
   const options = { ...input, phrases: expansion?.phrases, around: { ...input.around, date } };
@@ -136,9 +150,14 @@ export async function lookupSources(deps: LocalFindDeps & { judge: AttributionJu
     if (!unique.has(row.marker) || unique.get(row.marker)?.strength === 'imported') unique.set(row.marker, row);
   }
   const best = order([...unique.values()], options, warnings).slice(0, 40).map(preview);
-  const ranking = await deps.judge.rerank(input.claim, best.map(r => r.text), true);
+  const ranking = await inTime(deps.judge.rerank(input.claim, best.map(r => r.text), true), rankWaitMs);
   if (!ranking) warnings.push('Ranking unavailable. Suggestions use word matches and dates.');
-  const suggestions = ranking ? [...new Set(ranking)].map(i => best[i]) : best.slice(0, 3);
+  // The model may say that no message supports the claim. A question supports nothing, and the same claim gets
+  // another answer a minute later, so its "none" never hides messages that share words with the claim.
+  const wordMatch = ranking?.length === 0 && best.length > 0;
+  if (wordMatch) warnings.push('No message was found that clearly supports this. These only share words with it or with a rewording of it.');
+  const suggestions = wordMatch ? best.slice(0, 3).map(row => ({ ...row, notice: 'Word match only, no proof who said it. ' + row.notice }))
+    : ranking ? [...new Set(ranking)].map(i => best[i]) : best.slice(0, 3);
   const failed = peers.filter(p => !p.answered).map(p => p.machine);
   if (!suggestions.length) warnings.push(`Nothing found. That does not prove it was never said${failed.length ? `, and ${failed.length} other machine(s) could not be asked` : ''}.`);
   return { suggestions, warnings, note: suggestions.length ? 'found' : 'no-literal-match', failed };
