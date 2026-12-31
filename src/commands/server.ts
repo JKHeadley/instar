@@ -41439,7 +41439,15 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Periodic housekeeping — calls orphaned cleanup methods every 6 hours.
     // These methods exist on their respective classes but were never scheduled.
     const HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1000;
+    const remindUnfinishedInvites = () => {
+      if (!sharedStateLedger) return;
+      void _threadlineBoot?.trustManager?.remindUnfinishedInvites(
+        sharedStateLedger, () => !coordinator.enabled || coordinator.holdsLease(),
+      ).catch(() => console.warn('[Threadline] Could not check unfinished invitations.'));
+    };
+    remindUnfinishedInvites();
     setInterval(timedTick('server:housekeeping6h', () => {
+      remindUnfinishedInvites();
       try { triageOrchestrator?.cleanup(); } catch { /* best-effort */ }
       try { sessionRecovery?.cleanup(); } catch { /* best-effort */ }
       try { messageStore?.cleanup(); } catch { /* best-effort */ }
