@@ -321,6 +321,14 @@ export class MessageRouter implements IMessageRouter {
   private async onRelayOutcome(env: MessageEnvelope, outcome: RelayPassOutcome): Promise<void> {
     // A notice or ack may already have moved it (relaying→failed by a remote notice).
     const current = await this.store.get(env.message.id).catch(() => null);
+    if (current?.delivery.phase === 'relaying' && outcome.kind === 'unreachable' && env.message.type === 'delivery-notice'
+      && env.delivery.attempts === 0 && this.isArrivalNotice(env)) {
+      // Keep the same relaying record. Boot recovery can finish the remaining attempt.
+      env.delivery.attempts = 1;
+      await this.store.updateDelivery(env.message.id, env.delivery);
+      setTimeout(() => this.relayQueue?.enqueue(env), 5 * 60_000).unref();
+      return;
+    }
     if (current && current.delivery.phase !== 'relaying') return;
     if (outcome.kind === 'received') {
       await this.setPhase(env, 'received', `relayed to machine ${env.message.to.machine} via ${outcome.via} (signed ack)`,
@@ -347,7 +355,21 @@ export class MessageRouter implements IMessageRouter {
     try { this.config.onDeliveryFailure?.(envelope, reason); } catch { /* @silent-fallback-ok: notice is best-effort; the failure is recorded on the envelope */ }
   }
 
-  private async sendRemoteNotice(about: MessageEnvelope, reason: string, originMachine: string): Promise<void> {
+  async reportTranscriptRead(envelope: MessageEnvelope): Promise<void> {
+    const signer = envelope.transport.signedBy;
+    const { from, to, type } = envelope.message;
+    if (!signer || signer === this.config.localMachine || signer !== from.machine
+      || from.agent !== this.config.localAgent || to.agent !== this.config.localAgent
+      || to.machine !== this.config.localMachine || type === 'delivery-notice' || envelope.delivery.phase !== 'read') return;
+    await this.sendRemoteNotice(envelope, null, signer);
+  }
+
+  private isArrivalNotice(envelope: MessageEnvelope): boolean {
+    try { return typeof JSON.parse(envelope.message.body)?.arrivedMessageId === 'string'; }
+    catch { /* @silent-fallback-ok: malformed notices do not qualify for another attempt */ return false; }
+  }
+
+  private async sendRemoteNotice(about: MessageEnvelope, reason: string | null, originMachine: string): Promise<void> {
     if (!this.relayQueue) return;
     const now = new Date().toISOString();
     const notice: MessageEnvelope = {
@@ -359,7 +381,8 @@ export class MessageRouter implements IMessageRouter {
         type: 'delivery-notice',
         priority: 'low',
         subject: 'Delivery notice',
-        body: JSON.stringify({ aboutMessageId: about.message.id, reason }),
+        // Older receivers treat every aboutMessageId as a failure.
+        body: JSON.stringify(reason === null ? { arrivedMessageId: about.message.id } : { aboutMessageId: about.message.id, reason }),
         createdAt: now,
         ttlMinutes: DEFAULT_TTL['delivery-notice'],
       },
@@ -407,7 +430,9 @@ export class MessageRouter implements IMessageRouter {
 
     // A delivery notice about a message this machine sent: apply it, never type it.
     if (m.type === 'delivery-notice') {
-      await this.applyRemoteNotice(envelope, signer);
+      if (await this.applyRemoteNotice(envelope, signer) === false) {
+        return { outcome: 'refused', code: 'arrival-not-applicable' };
+      }
       return { outcome: 'stored' };
     }
 
@@ -487,11 +512,17 @@ export class MessageRouter implements IMessageRouter {
     }
   }
 
-  private async applyRemoteNotice(notice: MessageEnvelope, signer: string): Promise<void> {
+  private async applyRemoteNotice(notice: MessageEnvelope, signer: string): Promise<boolean | void> {
+    let arrived = false;
     let about = '';
     let reason = 'not delivered';
     try {
-      const parsed = JSON.parse(notice.message.body) as { aboutMessageId?: unknown; reason?: unknown };
+      const parsed = JSON.parse(notice.message.body) as { aboutMessageId?: unknown; arrivedMessageId?: unknown; reason?: unknown };
+      if ('arrivedMessageId' in parsed) {
+        if (typeof parsed.arrivedMessageId !== 'string' || !parsed.arrivedMessageId || 'aboutMessageId' in parsed) return false;
+        about = parsed.arrivedMessageId;
+        arrived = true;
+      }
       if (typeof parsed.aboutMessageId === 'string') about = parsed.aboutMessageId;
       if (typeof parsed.reason === 'string') reason = parsed.reason.slice(0, 500);
     } catch { return; } // @silent-fallback-ok: an unparseable notice names nothing; there is nothing to apply
@@ -499,8 +530,19 @@ export class MessageRouter implements IMessageRouter {
     // A copy archived as relayed can still be told it failed: the notice and the expiry can race.
     let archived = false;
     if (!orig && about && this.store.getArchived) { orig = await this.store.getArchived(about).catch(() => null); archived = !!orig; }
-    if (!orig) return;
-    if (orig.message.to.machine !== signer || orig.message.from.machine !== this.config.localMachine) return;
+    if (!orig || orig.message.to.machine !== signer || orig.message.from.machine !== this.config.localMachine) {
+      return arrived ? false : undefined;
+    }
+    if (arrived) {
+      if (orig.message.id !== about || orig.message.type === 'delivery-notice'
+        || orig.message.from.agent !== this.config.localAgent || orig.message.to.agent !== this.config.localAgent) return false;
+      if (orig.delivery.phase === 'read') return true;
+      if (orig.delivery.phase !== 'relaying' && orig.delivery.phase !== 'received') return false;
+      const found = 'found in the recipient session transcript';
+      if (archived) return this.store.markArchivedRead(about, found);
+      await this.setPhase(orig, 'read', found);
+      return true;
+    }
     if (orig.delivery.phase !== 'relaying' && orig.delivery.phase !== 'received') return;
     const why = `refused on ${signer}: ${reason}`;
     if (archived) {
