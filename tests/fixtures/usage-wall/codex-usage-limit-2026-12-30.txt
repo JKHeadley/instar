@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     /private/tmp/ebtrial-empty/limit-codex-c1/work
+
+
+› Say one word.
+
+
+■ You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at 1:16 PM.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                              ⚠ 5h limit: only <1% left · resets at 1:16 PM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  trial-model default · /private/tmp/ebtrial-empty/limit-codex-c1/work · Say one word.
+  ← for agents · ? for shortcuts                                                                                   ⚠ 1 warning · f2 to view

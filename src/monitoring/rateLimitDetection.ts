@@ -375,6 +375,22 @@ function retryingAfter(lines: string[], idx: number): boolean {
 /** Rows of context above the banner that make up the wall's settle signature. */
 const WALL_SIGNATURE_CONTEXT_ROWS = 15;
 
+/** Codex's own limit line (its real screen, 0.180.0, 2026-12-30). Its square stands in the FIRST column. */
+const CODEX_WALL_ROW = /^■ You[’']ve hit your usage limit\b/;
+/** Codex's input box with nothing typed in it. */
+const CODEX_EMPTY_BOX = /^›\s*(?:Ask Codex to do anything)?\s*$/;
+
+/**
+ * Codex's limit line is the current state of its screen. Everything a conversation says is indented there
+ * or led by a bullet or arrow, so a quoted line never counts. Below it only indented rows (the rest of a
+ * wrapped line, the status rows), rules and an EMPTY input box may follow: an answer, a newer message,
+ * another error or text left in the box says the session is not simply standing at its limit.
+ */
+function codexStandsAtWall(lines: string[]): boolean {
+  const idx = lines.map((l) => CODEX_WALL_ROW.test(l)).lastIndexOf(true);
+  return idx >= 0 && lines.slice(idx + 1).every((l) => /^(?:\s|$)/.test(l) || CODEX_EMPTY_BOX.test(l) || isPaneChromeLine(l));
+}
+
 /**
  * True iff a usage-wall banner is the CURRENT state of the pane: the last
  * banner line in the inspected window is followed only by chrome, never by
@@ -387,6 +403,7 @@ export function detectUsageWall(
 ): boolean {
   if (!snapshot) return false;
   const lines = wallWindow(snapshot, captureLines);
+  if (codexStandsAtWall(lines)) return true;
   const idx = lastBannerIndex(lines);
   if (idx < 0) return false;
   if (retryingAfter(lines, idx)) return false;
