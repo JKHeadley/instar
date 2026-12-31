@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-retry-tests-start-on-a-fixed-day",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T18:27:52.299Z",
+  "artifactPath": "upgrades/side-effects/group-retry-tests-start-on-a-fixed-day.md",
+  "artifactSha256": "dabd9f3574d1471dbb9419283202da985d7e98eca89fdc0db64ea2b443ee70c6",
+  "coveredFiles": [
+    "tests/unit/job-retry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and no product code; a revert undoes it completely.",
+  "eli16Path": "upgrades/side-effects/retry-tests-start-on-a-fixed-day.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-retry-tests-start-on-a-fixed-day.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e6e6b7921f0d951db10a090853fa7026a9cde5970446f88eec7440ff4715ff63",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T18:27:52.430Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none. No restart, repeat, notice or message is added to the product"
+  }
+}
