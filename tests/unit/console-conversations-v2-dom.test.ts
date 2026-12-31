@@ -3,7 +3,15 @@ import {JSDOM} from 'jsdom';
 let dom:JSDOM;
 const effort={kind:'effort',id:'012fdaec-70de-4324-9ef3-22b616fc83ce'},queue='queued:owner-change:'+ 'b'.repeat(64);
 const settle=async()=>{for(let n=0;n<10;n++)await new Promise(resolve=>setTimeout(resolve,0));};
-afterEach(()=>{dom?.window.dispatchEvent(new dom.window.Event('instar-owner-locked'));dom?.window.close();vi.restoreAllMocks();vi.unstubAllGlobals();});
+// Probe: after the ordinary clean-up a read of the missing address is written down with its place, and half a second passes.
+afterEach(async()=>{
+ const page=dom?.window.document?.querySelector('main');
+ dom?.window.dispatchEvent(new dom.window.Event('instar-owner-locked'));const before=page?.isConnected;dom?.window.close();const after=page?.isConnected;
+ vi.restoreAllMocks();vi.unstubAllGlobals();const late:string[]=[];
+ Object.defineProperty(globalThis,'location',{configurable:true,get(){late.push(String(new Error('late read').stack).split('\n').slice(1,7).join(' | ')+` [page attached before ${before}, after ${after}, now ${page?.isConnected}]`);return{hash:'#/work/conversations',origin:'http://localhost',pathname:'/',search:''};}});
+ await new Promise(resolve=>setTimeout(resolve,600));Reflect.deleteProperty(globalThis,'location');
+ expect(late).toEqual([]);
+});
 const pending=(n=1)=>({wireVersion:2,operationKey:n===1?queue:'queued:owner-change:'+n.toString(16).padStart(64,'0'),requestId:'recorded-request-'+n,state:'recorded-local',cancelEligible:true,details:'available',custody:{kind:'recorded-here',machine:{name:'Studio'}},localIntent:{v:1,change:{kind:'set-effort-title',effort,baseVersion:0,title:'PENDING-PRIVATE-NAME-'+n}}});
 const node=()=>({partial:false,node:{ref:effort,title:'Canonical effort'},children:{items:[],nextCursor:null},correction:{moveEligible:true,replacesPlacementEventIds:[],replacesFrontDoorEventIds:[],headerVersion:0}});
 async function boot(handler:(path:string,body?:any)=>any){
