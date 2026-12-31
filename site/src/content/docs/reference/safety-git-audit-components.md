@@ -3,7 +3,7 @@ title: Safety, Git and Audit Components Reference
 description: Source responsibilities for the components that guard destructive operations, keep audit records, and gate risky actions.
 ---
 
-This reference lists the source components that stand between an agent and an irreversible action: the funnels for destructive git and file operations, the logs that record what happened, and the gates that hold a risky step. Each entry names what the component does, according to its own source header. It describes this checkout. It does not promise that an optional feature is enabled on a given agent. Source links identify the implementation to read before changing behaviour.
+This reference describes the source code for checks on Git and file operations, activity logs, and reviews of risky actions. Follow the source links to see how each component works. Which components run depends on the installation.
 
 The coverage inventory calls PascalCase source files "classes." Some entries below are function modules instead.
 
@@ -73,7 +73,7 @@ The coverage inventory calls PascalCase source files "classes." Some entries bel
 
 ### ExternalOperationGate
 
-[ExternalOperationGate](https://github.com/JKHeadley/instar/blob/main/src/core/ExternalOperationGate.ts) adds LLM-supervised safety to operations on external services. It tells safe operations, such as reading email, apart from destructive ones, such as deleting hundreds of messages. It was built after an agent deleted more than 200 emails and ignored repeated "stop" commands.
+[ExternalOperationGate](https://github.com/JKHeadley/instar/blob/main/src/core/ExternalOperationGate.ts) checks operations on external services. It tells safe operations, such as reading email, apart from destructive ones, such as deleting hundreds of messages, using fixed rules and per-service permissions. It was built after an agent deleted more than 200 emails and ignored repeated "stop" commands.
 
 ### InputGuard
 

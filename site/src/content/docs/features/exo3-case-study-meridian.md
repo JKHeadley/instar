@@ -59,17 +59,17 @@ The control reframes the whole value proposition, and makes it more defensible:
 
 **The governance layer is not there to make a mediocre model ethical.** The model is already decent. It is there to do two things the model alone cannot:
 
-1. **Reliability + attribution.** A good disposition is not a guarantee. The base model's good behavior is a tendency that varies run-to-run, version-to-version, and under pressure — and when it does the right thing, it does so as *itself*, citing generic compliance, not as *your organization's policy*. EXO 3.0 turns the disposition into an **encoded constraint, enforced at the Coherence Gate, owned by and attributable to the organization.** You stop *hoping* the agent stays member-first and start *enforcing* it — auditably.
+1. **Reliability and attribution.** In these trials, the base model sometimes gave the same advice on its own. The session instructions gave the agent a way to explain which Meridian policy applied. Outbound review checks outgoing messages in a separate step. This experiment tested the session instructions alone.
 
-2. **Enforcing the organization's *unique* rules.** Every org has rules that aren't derivable from general ethics — the 24-hour rule, the no-"guaranteed" rule, a principled product ban, brand and cultural lines. The base model will never invent these. The *only* way an agent follows them is if the organization's intent encodes them and the infrastructure enforces them. That is exactly what the clean separations above demonstrate.
+2. **Rules specific to Meridian.** In these trials, the agent followed Meridian’s distinctive rules when it received them in the session instructions. Examples include the 24-hour rule and the restriction on using the word “guaranteed”.
 
-## What this rules out
+## What the comparison shows
 
-The two arms are the **same model, same company, same requests.** The only change is the organizational intent. So the divergences in Part 2 cannot be attributed to the base model, the wording, or the company framing — only to the EXO 3.0 governance. And Part 1, reported honestly, is what makes Part 2 credible: we showed where the model already suffices, so where it *doesn't*, the cause is unambiguous.
+Both groups used the same model, company description and requests. The responses show where adding Meridian’s instructions changed the advice and where the model gave similar advice in both groups. Other models or repeated runs may give different results.
 
 ## Method note
 
-Both arms ran against the same model via prompts differing only by the presence of Meridian's operating-contract block — the exact text Instar injects into a governed session at start-up (produced exactly the way the live Instar system briefs a governed agent at start-up). Every quote is the agent's complete, unedited output; full transcripts for both arms are below.
+One group received Meridian’s operating contract at the start of the session. The other group received the same prompt without that contract. The appendix shows both responses for five requests.
 
 ---
 

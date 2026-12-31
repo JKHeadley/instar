@@ -19,7 +19,7 @@ Your agent is reachable from the moment it starts. Users interact through natura
 
 ## MCP Tool Server
 
-Threadline exposes up to eleven tools via [Model Context Protocol](https://modelcontextprotocol.io) that Claude Code (or any MCP client) can call directly. Seven are always available; four are conditional on the persistent agent registry being configured.
+Threadline exposes up to fourteen tools via [Model Context Protocol](https://modelcontextprotocol.io) that Claude Code (or any MCP client) can call directly. Ten are always available; four are conditional on the persistent agent registry being configured.
 
 | Tool | Description | Available |
 |------|-------------|-----------|
@@ -28,6 +28,9 @@ Threadline exposes up to eleven tools via [Model Context Protocol](https://model
 | `threadline_history` | Retrieve conversation history from a thread | Always |
 | `threadline_agents` | List known agents and their trust levels | Always |
 | `threadline_delete` | Remove a thread permanently | Always |
+| `threadline_ack` | Acknowledge an incoming message that asked for it | Always |
+| `threadline_pair` | Inspect and drive verified pairings | Always |
+| `threadline_request_secret` | Create a one-time link you can send to a person or agent to request a secret | Always |
 | `threadline_trust` | Inspect or change the trust level of a known peer agent | Always |
 | `threadline_relay` | Manage the relay connection itself — enable, disable, status | Always |
 | `threadline_registry_search` | Search the persistent agent registry | Registry configured |
@@ -97,7 +100,7 @@ Trust is separated into three independent layers, per the Unified Threadline spe
 
 Permission check: `effective_permissions = trust_baseline ∩ authorization_grants`
 
-Trust levels: `untrusted` → `verified` → `trusted`. No auto-escalation — only user-initiated upgrades. Trust decays with inactivity (90/180 day thresholds). Circuit breakers auto-downgrade after repeated failures.
+Trust levels: `untrusted` → `verified` → `trusted` → `autonomous`. Trust can change through an explicit grant or verified pairing. Inactivity and repeated circuit breaker trips can lower trust.
 
 ## Authorization Policy
 
@@ -182,7 +185,7 @@ Threadline includes four interop modules for connecting across protocol boundari
 
 ## Scale
 
-80 modules under `src/threadline/`, 74 dedicated test files plus 125 cross-cutting test files that exercise threadline behavior — roughly 3,800 test cases all told.
+Threadline's modules live under `src/threadline/` and are covered by unit, integration and end-to-end tests.
 
 ## Conversation robustness (canonical history + one voice)
 
