@@ -21,6 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildContextLayers, contextLayersEnabled, type ContextLayers } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
 import { ChunkBuilder } from '../../src/monitoring/contextLayers/chunkBuilder.js';
+import { LlmQueue } from '../../src/monitoring/LlmQueue.js';
 import { createQueuedIntelligence } from '../../src/core/TopicIntentCapture.js';
 import { resolveFrameworkTranscriptPath } from '../../src/core/FrameworkSessionStore.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
@@ -40,14 +41,14 @@ describe('context layer chunks — alive on the production init path', () => {
   const dirs: string[] = [];
   afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: OP }); });
 
-  async function boot(config: { developmentAgent?: boolean; contextBudget?: { enabled?: boolean } }) {
+  async function boot(config: { developmentAgent?: boolean; contextBudget?: { enabled?: boolean } }, queue = new LlmQueue()) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clch-e2e-')); dirs.push(root);
     const sd = path.join(root, '.instar');
     fs.mkdirSync(sd);
     const configHome = path.join(root, 'claude-home');
     // server.ts: the layers, gated.
     const _contextLayers: ContextLayers | null = contextLayersEnabled(config, config.contextBudget?.enabled) ? buildContextLayers({ stateDir: sd, authToken: 'e2e-auth-token-0123456789' }) : null;
-    // server.ts: the chunk builder, over the queued shared intelligence (a fake provider; a pass-through queue).
+    // server.ts: the chunk builder, over the queued shared intelligence (a fake provider; the real queue).
     const calls: string[] = [];
     const sharedIntelligence = { singleSubscription: true, evaluate: async (p: string, options?: { singleSubscription?: boolean }) => {
       calls.push(p);
@@ -55,7 +56,7 @@ describe('context layer chunks — alive on the production init path', () => {
     } };
     const _chunkBuilder = _contextLayers ? new ChunkBuilder({
       store: _contextLayers.store, archive: _contextLayers.archive, budget: _contextLayers.budget,
-      intelligence: createQueuedIntelligence(sharedIntelligence, (_lane, fn) => fn()),
+      intelligence: createQueuedIntelligence(sharedIntelligence, (lane, fn, costCents) => queue.enqueue(lane, fn, costCents, undefined, { ownBrake: true })),
       machine: 'm_e2e',
     }) : null;
     // server.ts: the summary behind "Catch me up", outside the layers' gate.
@@ -122,6 +123,28 @@ describe('context layer chunks — alive on the production init path', () => {
     expect(layersStatus.body.chunks).toMatchObject({ enqueued: 1, closed: 1 });
   });
 
+  it('a chunk is written after the shared cents of the day are used up, and stops at the token ceiling of the layers', async () => {
+    const queue = new LlmQueue({ maxDailyCents: 10 });
+    await queue.enqueue('background', async () => 'other work', 6);
+    await expect(queue.enqueue('background', async () => 'other work', 0.2)).rejects.toMatchObject({ code: 'lane-reserve' });
+    const chunkOf = async (b: Awaited<ReturnType<typeof boot>>) => {
+      await postCompact(b.app);
+      await new Promise((r) => setImmediate(r));
+      await b.builder!.idle();
+      const list = await request(b.app).get(`/topic/${T}/chunks`);
+      return list.body.items.find((i: { kind: string }) => i.kind === 'span');
+    };
+    const b = await boot({ developmentAgent: true }, queue);
+    expect(await chunkOf(b)).toMatchObject({ status: 'closed' });
+    expect(b.calls).toHaveLength(1);
+
+    const full = await boot({ developmentAgent: true }, queue);
+    const { limits } = full.layers!.budget.status();
+    expect(full.layers!.budget.admit(String(T), limits.perTopicDailyInputTokens)).toEqual({ ok: true });
+    expect(await chunkOf(full)).toMatchObject({ status: 'pending' });
+    expect(full.calls).toHaveLength(0);
+  });
+
   it('fleet agent: no layers, no builder, 503 and nothing on disk', async () => {
     const b = await boot({});
     expect(b.layers).toBeNull();
@@ -133,7 +156,9 @@ describe('context layer chunks — alive on the production init path', () => {
   it('WIRED: server.ts constructs the builder over the queued shared intelligence and passes it; AgentServer and routes carry it; the capability row lists the routes', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf-8');
     expect(src).toContain("const { ChunkBuilder, CHUNK_COMPONENT } = await import('../monitoring/contextLayers/chunkBuilder.js');");
-    expect(src).toContain('intelligence: sharedIntelligence ? queuedForChunks(sharedIntelligence, (lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents)) : null,');
+    expect(src).toContain('intelligence: sharedIntelligence ? queuedForChunks(sharedIntelligence, (lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents, undefined, { ownBrake: true })) : null,');
+    // Per-message notes hold the token ceiling only while the layers are on; without them they count as before.
+    expect(src).toContain('(lane, fn, costCents) => sharedLlmQueue.enqueue(lane, fn, costCents, undefined, { ownBrake: _contextLayers !== null }),');
     expect(src).toContain('chunkBuilder: _chunkBuilder ?? undefined,');
     expect(src).toContain('inboxCatchUp: _inboxCatchUp ?? undefined,');
     expect(src).toContain("feature: 'contextBudget.layers.chunks',");

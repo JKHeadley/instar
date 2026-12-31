@@ -7,7 +7,7 @@
  *
  * Flow: detect → understand → communicate → execute → verify → report
  *
- * Uses `npm view instar version` to check the registry and
+ * Uses npm's latest tag with an npm view fallback and
  * GitHub releases API for changelogs.
  */
 
@@ -180,6 +180,34 @@ export class UpdateChecker {
     this.rollbackFile = path.join(this.stateDir, 'state', 'update-rollback.json');
   }
 
+  /** Keep the registry lookup inside one 15-second budget, including the npm fallback. */
+  private async latestVersion(): Promise<string> {
+    const deadline = performance.now() + 15000;
+    const remaining = () => Math.max(1, Math.floor(deadline - performance.now()));
+    try {
+      // Ask npm for its effective setting so project, user and environment overrides all count.
+      const registry = await this.execAsync('npm', ['config', 'get', 'registry'], 3000);
+      if (registry === 'https://registry.npmjs.org/' || registry === 'https://registry.npmjs.org') {
+        const response = await fetch('https://registry.npmjs.org/-/package/instar/dist-tags', {
+          redirect: 'error',
+          signal: AbortSignal.timeout(Math.min(5000, remaining())),
+        });
+        if (response.status === 200) {
+          const tags = await response.json() as { latest?: unknown } | null;
+          const latest = tags?.latest;
+          // Delegate unusual versions (including prereleases) to npm as before.
+          if (typeof latest === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(latest)
+              && latest.split('.').every(part => Number.isSafeInteger(Number(part)))) return latest;
+        } else {
+          await response.body?.cancel();
+        }
+      }
+    } catch {
+      // @silent-fallback-ok — npm view remains authoritative when the short lookup fails.
+    }
+    return this.execAsync('npm', ['view', 'instar', 'version'], remaining());
+  }
+
   /**
    * Check npm for the latest version, fetch changelog, and compare to installed.
    */
@@ -188,7 +216,7 @@ export class UpdateChecker {
     let latestVersion: string;
 
     try {
-      latestVersion = await this.execAsync('npm', ['view', 'instar', 'version'], 15000);
+      latestVersion = await this.latestVersion();
     } catch {
       // Offline or registry error — return last known state
       const lastState = this.getLastCheck();

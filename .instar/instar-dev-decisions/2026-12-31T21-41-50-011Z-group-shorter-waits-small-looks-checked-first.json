@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-31T21:41:50.011Z",
+  "slug": "group-shorter-waits-small-looks-checked-first",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 113,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/UpdateChecker.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/monitoring/LlmQueue.ts",
+      "src/server/conversationPeerPages.ts"
+    ],
+    "addedLines": 89,
+    "deletedLines": 24
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ac3a93e8d6ef7f4f68a0a23cd3eae0adfaaeef9cb6f19b30fe4681d8288c7f3c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "All of them act only in a list or a look that happens anyway."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of paths that exist. The list wait keeps one time in memory for each computer. The version look asks the same public registry for less and decides nothing about installing. The nightly look closes only what a checked proof closes already. The notes keep their own daily token limit and no longer use up the shared one. No access token is read or sent anew, no setting is added, and no person or session gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T21-41-23-575Z-group-shorter-waits-small-looks-checked-first-229f9843.json",
+      "hash": "afd0fa6165cd503e246a0840fb8ffa5633db7e3d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-shorter-waits-small-looks-checked-first.md",
+      "hash": "b2e5f34c2aa321c38e5954c171131cce2f5750a5",
+      "stagedHash": "b2e5f34c2aa321c38e5954c171131cce2f5750a5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 238
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 6,
+        "baseBlob": "da4c95fcd11235f504141b0ed179601a577bd63f",
+        "stagedBlob": "45111ee53d9ee8a6743472fe8150d1dead3184d0"
+      },
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 30,
+        "deleted": 2,
+        "baseBlob": "d3946839c76397a0f9099724fbd702adea527c5c",
+        "stagedBlob": "fe60d2c8b4529756015039aba5980ca90fe33c2b"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 26,
+        "deleted": 12,
+        "baseBlob": "24488e744916f0cb1eb2838a2a8a50b04acdbd1a",
+        "stagedBlob": "2c8bb9a5eb284cd02a55dd7df113bc1322607b71"
+      },
+      {
+        "path": "src/monitoring/LlmQueue.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "cf8d5b1dcf8125c6700e08cc497b800af06f9f3c",
+        "stagedBlob": "e4fee851adcf63b709b7aef8ea177b9ba792da33"
+      },
+      {
+        "path": "src/server/conversationPeerPages.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "af7150d2575ce6133a6553ff525a1182093fae2a",
+        "stagedBlob": "25575fe17364ee597dd8d33150745c01a8357e88"
+      }
+    ]
+  }
+}

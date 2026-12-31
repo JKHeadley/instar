@@ -137,6 +137,19 @@ describe('the topic list while a machine is silent', () => {
     expect(body.pool.failed).toEqual([]);
   });
 
+  it('names a late machine after a single silence and accepts its background reply', async () => {
+    const back = await machine('m_back', { topics: [topic(1234, 'Garden')] });
+    const at = await here([back]);
+    back.status = 503;
+    await at.topics();
+    back.status = 200;
+    back.delayMs = 900;
+    const missing = await at.topics();
+    expect(missing.body.topics).toEqual([]);
+    expect(missing.body.pool.failed).toEqual([{ machineId: 'm_back', error: expect.any(String) }]);
+    await until(async () => nameOf((await at.topics()).body, 1234) === 'Garden');
+  });
+
   it('lets a slow machine be missing, by name, for one read after it failed twice', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const back = await machine('m_back', { topics: [topic(1234, 'Garden')] });

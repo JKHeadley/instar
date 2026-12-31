@@ -406,10 +406,61 @@ describe('UpdateChecker.check() with changeSummary', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/update-checker-apply.test.ts:299' });
   });
 
-  it('includes changeSummary in UpdateInfo when update available', async () => {
-    const info = await checker.check();
+  it('reads only latest from the public tag response and saves the usual result', async () => {
+    exec.mockImplementation(async (_, args) => args[0] === 'config' ? 'https://registry.npmjs.org/' : '0.1.13');
+    const tags = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      latest: '0.1.13', fleet: '0.1.99', next: '1.0.0',
+    }));
+    expect(await checker.check()).toMatchObject({ latestVersion: '0.1.13', updateAvailable: true });
     expect(exec).toHaveBeenCalledTimes(1);
-    expect(exec).toHaveBeenCalledWith('npm', ['view', 'instar', 'version'], 15000);
+    expect(exec).toHaveBeenCalledWith('npm', ['config', 'get', 'registry'], 3000);
+    expect(tags).toHaveBeenCalledTimes(1);
+    expect(tags).toHaveBeenCalledWith('https://registry.npmjs.org/-/package/instar/dist-tags',
+      expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal) }));
+    expect(changelog).toHaveBeenCalledWith('0.1.13');
+    expect(checker.getLastCheck()?.latestVersion).toBe('0.1.13');
+  });
+
+  it('does not offer a downgrade when latest is behind the installed version', async () => {
+    exec.mockImplementation(async (_, args) => args[0] === 'config' ? 'https://registry.npmjs.org' : '0.1.10');
+    const tags = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ latest: '0.1.10', fleet: '0.1.14' }));
+    expect(await checker.check()).toMatchObject({ latestVersion: '0.1.10', updateAvailable: false });
+    expect(tags).toHaveBeenCalledTimes(1);
+    expect(changelog).not.toHaveBeenCalled();
+  });
+
+  it.each(['mirror', 'unknown', 'offline', 'timeout', 'http', 'json', 'missing', 'invalid', 'numeric'])(
+    'falls back to npm view within the original budget for %s', async (reason) => {
+      const bypass = reason === 'mirror' || reason === 'unknown';
+      const tags = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        if (reason === 'offline' || reason === 'timeout') throw new Error(reason);
+        if (reason === 'http') return Response.json({ latest: '1.0.0' }, { status: 503 });
+        if (reason === 'json') return new Response('{');
+        if (reason === 'missing') return Response.json({ fleet: '0.1.99' });
+        return Response.json({ latest: reason === 'numeric' ? 42 : '1.2.3 garbage' });
+      });
+      exec.mockImplementation(async (_, args) => {
+        if (args[0] === 'view') return '0.1.12';
+        if (reason === 'unknown') throw new Error('configuration unavailable');
+        return reason === 'mirror' ? 'https://registry.npmjs.org.example/' : 'https://registry.npmjs.org/';
+      });
+      expect(await checker.check()).toMatchObject({ latestVersion: '0.1.12', updateAvailable: true });
+      expect(tags).toHaveBeenCalledTimes(bypass ? 0 : 1);
+      expect(exec).toHaveBeenCalledTimes(2);
+      expect(exec).toHaveBeenLastCalledWith('npm', ['view', 'instar', 'version'], expect.any(Number));
+      const timeout = exec.mock.calls[1][2];
+      expect(timeout).toBeGreaterThan(0);
+      expect(timeout).toBeLessThanOrEqual(15000);
+    },
+  );
+
+  it('includes changeSummary in UpdateInfo when update available', async () => {
+    const tags = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
+    exec.mockImplementation(async (_cmd, args) => args[0] === 'config' ? 'https://mirror.example/' : '0.1.12');
+    const info = await checker.check();
+    expect(tags).not.toHaveBeenCalled();
+    expect(exec.mock.calls.filter(([, args]) => args[0] === 'view')).toHaveLength(1);
+    expect(exec).toHaveBeenLastCalledWith('npm', ['view', 'instar', 'version'], expect.any(Number));
     expect(changelog).toHaveBeenCalledTimes(1);
     expect(changelog).toHaveBeenCalledWith('0.1.12');
     expect(info).toMatchObject({

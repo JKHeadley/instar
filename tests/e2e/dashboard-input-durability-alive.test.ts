@@ -142,6 +142,7 @@ describe('§3e — the shipped console over real sockets: a dropped socket never
           ws.on('open', () => { open = true; for (const m of pending) ws.send(m); pending.length = 0; handlers.onOpen(); });
           ws.on('message', (d) => handlers.onFrame(JSON.parse(d.toString())));
           ws.on('close', () => handlers.onClose());
+          ws.on('error', () => {}); // like the real connector: a refused reconnect after the servers closed is no uncaught error
           return { send: (f: unknown) => { const s = JSON.stringify(f); if (open) ws.send(s); else pending.push(s); }, close: () => ws.close() };
         },
       },
@@ -153,7 +154,8 @@ describe('§3e — the shipped console over real sockets: a dropped socket never
     cleanups.push(() => dom.window.close());
     const g = globalThis as Record<string, unknown>;
     const sockets: WebSocket[] = [];
-    class BrowserWS extends WebSocket { constructor(url: string) { super(url); sockets.push(this); } }
+    // A browser never throws when a page's reconnect is refused; here the page tries again after the servers have closed.
+    class BrowserWS extends WebSocket { constructor(url: string) { super(url); this.on('error', () => {}); sockets.push(this); } }
     Object.assign(g, { window: dom.window, document: dom.window.document, location: dom.window.location, history: dom.window.history, localStorage: dom.window.localStorage, requestAnimationFrame: (f: () => void) => setTimeout(f, 0), WebSocket: BrowserWS });
     dom.window.localStorage.setItem('instar_token', 't');
     (dom.window as unknown as Record<string, unknown>).Terminal = class { buffer = { active: { baseY: 0, viewportY: 0 } }; loadAddon() {} open() {} onScroll() {} clear() {} write() {} scrollToBottom() {} dispose() {} };

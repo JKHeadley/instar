@@ -150,7 +150,11 @@ describe('conversation-list pins — production wiring', () => {
 
   it('the list over all machines keeps the rows of a machine that stopped answering', async () => {
     let down = false;
-    const other = http.createServer((req, res) => {
+    let hold = false;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const other = http.createServer(async (req, res) => {
+      if (hold) await held;
       if (down) { req.socket.destroy(); return; }
       if (!req.url!.startsWith('/mobile/conversations?')) { res.statusCode = 404; res.end('{}'); return; }
       res.setHeader('Content-Type', 'application/json');
@@ -174,6 +178,19 @@ describe('conversation-list pins — production wiring', () => {
     expect((await read().set('If-None-Match', before.headers.etag)).status).toBe(304);
     down = false;
     await back();
+    // Another page size still shows this reader’s known rows and names the machine as answering.
+    hold = true;
+    try {
+      const late = await request(server.getApp()).get('/mobile/conversations?scope=pool&limit=49&waiting=1')
+        .set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'browser-e2e');
+      expect(late.status).toBe(200);
+      expect(late.body.conversations.map((c: { id: number }) => c.id)).toEqual([900]);
+      expect(late.body.listCoverageComplete).toBe(false);
+      expect(late.body.pool).toMatchObject({
+        failed: [],
+        waiting: [{ machineId: 'm2', state: 'answering', rowsAt: expect.any(String) }],
+      });
+    } finally { release(); }
     other.closeAllConnections();
     await new Promise((resolve) => other.close(resolve));
     const kept = await read();

@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-shorter-waits-small-looks-checked-first",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T21:41:23.575Z",
+  "artifactPath": "upgrades/side-effects/group-shorter-waits-small-looks-checked-first.md",
+  "artifactSha256": "68c817cb71a411b92a2d1523ff026b46e239ab5e92f9ae06fc6afbb72d531d97",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/UpdateChecker.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/monitoring/LlmQueue.ts",
+    "src/server/conversationPeerPages.ts",
+    "tests/e2e/context-layer-chunks-alive.test.ts",
+    "tests/e2e/conversation-list-pins-alive.test.ts",
+    "tests/e2e/dashboard-input-durability-alive.test.ts",
+    "tests/integration/telegram-reads-silent-machine.test.ts",
+    "tests/unit/LlmQueue.test.ts",
+    "tests/unit/conversation-peer-pages.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/update-checker-apply.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of paths that exist. The list wait keeps one time in memory for each computer. The version look asks the same public registry for less and decides nothing about installing. The nightly look closes only what a checked proof closes already. The notes keep their own daily token limit and no longer use up the shared one. No access token is read or sent anew, no setting is added, and no person or session gets a new authority.",
+  "eli16Path": "upgrades/side-effects/shorter-waits-small-looks-checked-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-shorter-waits-small-looks-checked-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ac3a93e8d6ef7f4f68a0a23cd3eae0adfaaeef9cb6f19b30fe4681d8288c7f3c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T21:41:24.420Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "All of them act only in a list or a look that happens anyway."
+  }
+}
