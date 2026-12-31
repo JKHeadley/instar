@@ -32,8 +32,8 @@ function timing(due: string | null, now: number) {
   return due === null ? 'undated' : Date.parse(due) < now ? 'overdue' : 'upcoming';
 }
 
-// Attribution comes from the shared record. It says nothing about approval or completion.
-function milestone(row: unknown, now: number) {
+/** The steps of one row, or null when anything in it can't be read. */
+function readSteps(row: unknown) {
   if (!record(row) || !origin(row.origin) || !Array.isArray(row.steps) || !row.steps.length) return null;
   const noGoal = row.goal == null && row.goalOrigin == null;
   if (!noGoal && (!words(row.goal) || !origin(row.goalOrigin))) return null;
@@ -44,6 +44,14 @@ function milestone(row: unknown, now: number) {
     if (due !== null && (typeof due !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(due) || !Number.isFinite(Date.parse(due)))) return null;
     steps.push({ words: step.words, due });
   }
+  return { row, noGoal, steps };
+}
+
+// Attribution comes from the shared record. It says nothing about approval or completion.
+function milestone(value: unknown, now: number) {
+  const read = readSteps(value);
+  if (!read) return null;
+  const { row, noGoal, steps } = read;
   const dated = steps.filter((s) => s.due !== null).sort((a, b) => Date.parse(a.due!) - Date.parse(b.due!));
   const next = dated.find((s) => Date.parse(s.due!) >= now) ?? dated.at(-1) ?? steps[0];
   return { ...(noGoal ? {} : { goal: row.goal, goalOrigin: row.goalOrigin }), step: { ...next, timing: timing(next.due, now), origin: row.origin } };
@@ -56,6 +64,15 @@ function reading(d: WatchSources, key: string) {
     if (value && words(value.headline)) return { state: 'ok', headline: value.headline, asOf: value.asOf };
   } catch { /* @silent-fallback-ok: explicitly unavailable below, the milestone remains visible */ }
   return { state: 'unavailable' };
+}
+
+/** The first step still ahead: the nearest day, else a step without one. A day that has passed is never "next". */
+export function nextStep(source: unknown, key: string, now: number): { words: string; due: string | null } | undefined {
+  if (!record(source) || source.schemaVersion !== 1 || !record(source.projects) || !Object.hasOwn(source.projects, key)) return undefined;
+  const steps = readSteps(source.projects[key])?.steps ?? [];
+  const ahead = steps.filter((s) => s.due !== null && Date.parse(s.due) >= now).sort((a, b) => Date.parse(a.due!) - Date.parse(b.due!));
+  const step = ahead[0] ?? steps.find((s) => s.due === null);
+  return step && { words: step.words, due: step.due };
 }
 
 export async function projectWatch(d: WatchSources, req: Request, paused: ((key: string) => boolean) | undefined,

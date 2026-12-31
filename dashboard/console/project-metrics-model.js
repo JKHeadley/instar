@@ -122,6 +122,14 @@ export function purposeOf(v) {
   const p = v.purpose ?? {}; const on = p.words && p.date ? new Date(p.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : null;
   return { line: p.words ? `“${p.words}”` : p.serves ?? null, by: p.words ? `You${on ? `, ${on}` : ''}` : null, goals: [['Goal you set', p.goalYours], ['Goal, proposed by us', p.goal]].filter(([, text]) => text) };
 }
+/** The next step in the words of its record. Its own day is added unless the words already name that day; another date in them is no deadline. */
+export function nextText(v) {
+  const s = v.next; if (!s?.words) return null;
+  const say = (d) => d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  // The day where the record was written can differ from the day here: a step due at 11 PM elsewhere.
+  const days = s.due ? [say(new Date(s.due)), say(new Date(`${s.due.slice(0, 10)}T12:00:00`))] : ['no day yet'];
+  return `Next: ${s.words}${days.some((d) => new RegExp(`\\b${d}\\b`).test(s.words)) ? '' : `, ${days[0]}`}`;
+}
 /** How many cases stand behind the number, and how many were left out. */
 export const casesText = (m) => (Number.isFinite(m.cases) ? `${m.cases.toLocaleString()} ${(m.caseName ?? ['case', 'cases'])[m.cases === 1 ? 0 : 1]}${m.leftOut ? `, ${m.leftOut} left out` : ''}` : null);
 /** Under the picture: when, from how many cases, and how sure. */

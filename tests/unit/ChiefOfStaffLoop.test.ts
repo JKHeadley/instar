@@ -476,6 +476,44 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
     expect(w.claims).toEqual([]);
   });
 
+  it.each(['stalled', 'waiting'] as const)('keeps the %s inspection deadline separate from wake permission on every view', async (state) => {
+    const { w, deps, at } = stalledWorld();
+    w.now = T0 + 0.75 * H;
+    const emit = w.j.emit('m_a');
+    emit('project-inspection:recent', buildCheckEvent({ conversationKey: CK, verdict: 'unknown',
+      note: 'The step was inspected.', evidenceHash: 'b'.repeat(64), evidenceIds: [],
+      progressSeen: false, machine: 'm_a', at: at(0.5) }, true));
+    expect(w.j.entries.at(-1)?.data.recordType).toBe('project-inspection');
+    const local = w.j.entries.slice();
+    const observation = { state, at: w.now, reason: 'Review' };
+    // Exercise both the identity fast path and a complete view with a remote inspection.
+    for (const remote of [false, true]) {
+      const complete = local.slice();
+      if (remote) complete.push({ ...local.at(-1)!, origin: 'm_b',
+        data: { ...local.at(-1)!.data, at: at(0.7), recordKey: 'project-inspection:remote' } });
+      const snapshot = { complete, recent: complete, localCount: local.length,
+        momentumProjects: [CK], momentumObservations: { [CK]: observation } };
+      const l = loop(w, {}, { ...deps, momentumPacing: () => ({ observation }),
+        dashboardMomentumPacing: () => ({}), journal: { ...deps.journal!, readDashboard: async () => snapshot } });
+      const detail = l.projectDetail(CK)!.state as { lastCheckAt: string; nextCheckAt: string };
+      const summary = (await l.dashboardSnapshot()).projects[0];
+      expect(detail.lastCheckAt).toBe(at(0.5));
+      expect(summary.lastCheckAt).toBe(at(remote ? 0.7 : 0.5));
+      expect(summary.nextCheckAt).toBe(detail.nextCheckAt);
+      expect(l.projectsSummary()[0].nextCheckAt).toBe(detail.nextCheckAt);
+      expect(l.projectsOverview()![0].nextCheckAt).toBe(detail.nextCheckAt);
+      expect(summary.nextActionAllowedAt).toBe(l.actionGate(CK).nextActionAllowedAt);
+      expect(summary.nextCheckAt).not.toBe(summary.nextActionAllowedAt);
+      const due = Date.parse(detail.nextCheckAt);
+      const projects = boundProjects(local);
+      for (const offset of [-1, 0, 1]) {
+        const states = new Map([[CK, l.projectDetail(CK)!.state as never]]);
+        expect(planDue(projects, states, new Set(), due + offset, 30).length).toBe(offset < 0 ? 0 : 1);
+      }
+    }
+    expect(w.claims).toEqual([]);
+  });
+
   it('leaves times unknown when the dashboard cannot establish local evidence or an observation', async () => {
     const { w, deps } = stalledWorld();
     const entries = w.j.entries;

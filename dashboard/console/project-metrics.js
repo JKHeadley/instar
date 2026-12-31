@@ -1,7 +1,7 @@
 // One page per project: is it getting closer, how far, when.
 // #/work/metrics?project=<conversation key>; without a project, all of them. Words and numbers: project-metrics-model.js.
 import { el, cantTell, setKids, firstPaint } from './ui.js';
-import { alerts, amount, amountText, beside, breakText, casesText, colourOf, confirmedText, day, deciding, emptyText, facts, firstText, goalText, groups, headline, inOrder, measured, measuredValue, missingText, NO_ANSWER, projectIn, purposeOf, runText, sentence, share, soonText, startText, takenText, trend, underText, verdictWords } from './project-metrics-model.js';
+import { alerts, amount, amountText, beside, breakText, casesText, colourOf, confirmedText, day, deciding, emptyText, facts, firstText, goalText, groups, headline, inOrder, measured, measuredValue, missingText, nextText, NO_ANSWER, projectIn, purposeOf, runText, sentence, share, soonText, startText, takenText, trend, underText, verdictWords } from './project-metrics-model.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}, ...kids) {
@@ -109,7 +109,7 @@ export function projectPage(v) {
   const why = purposeOf(v);
   const head = (words, colour) => el('header', { class: 'pm-head' }, el('a', { class: 'pm-back', href: '#/work/metrics', text: '‹ All projects' }), el('div', { class: 'eyebrow', text: v.title }),
     why.line ? el('p', { class: 'pm-why' }, why.line, why.by ? el('span', { text: ` ${why.by}` }) : null) : null,
-    el('h1', { class: 'pm-verdict', 'data-colour': colour, text: words }));
+    el('h1', { class: 'pm-verdict', 'data-colour': colour, text: words }), nextText(v) ? el('p', { class: 'pm-soon', text: nextText(v) }) : null);
   const goals = why.goals.map(([label, text]) => el('details', { class: 'pm-details pm-goal' }, el('summary', { text: label }), el('p', { text })));
   const { words, colour, lead } = headline(v);
   if (!lead) return el('article', { class: 'pm', 'data-colour': 'grey' }, head(words, 'grey'),

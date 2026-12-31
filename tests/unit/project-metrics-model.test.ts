@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { JSDOM } from 'jsdom';
 // @ts-expect-error — a dashboard module without types
-import { alerts, amountText, beside, breakText, casesText, colourOf, confirmedText, emptyText, facts, firstText, goalText, groups, headline, inOrder, measuredValue, missingText, projectIn, purposeOf, runText, sentence, soonText, startText, takenText, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
+import { alerts, amountText, beside, breakText, casesText, colourOf, confirmedText, emptyText, facts, firstText, goalText, groups, headline, inOrder, measuredValue, missingText, nextText, projectIn, purposeOf, runText, sentence, soonText, startText, takenText, trend, underText, verdictWords } from '../../dashboard/console/project-metrics-model.js';
 
 const NOW = Date.UTC(2026, 11, 28, 20); const DAY = 86_400_000;
 const m = (o: any = {}) => ({ id: 'a', name: 'Gate opening', role: 'result', kind: 'climb', unit: 'ms', better: 'down', target: 300, due: NOW + DAY, days: [], steps: [], ...o, verdict: { colour: 'amber', why: 'too-early', value: 2400, measuredAt: NOW, progress: 0, estimate: null, ...o.verdict } });
@@ -34,6 +34,18 @@ describe('what the metrics page says', () => {
     expect(purposeOf({ purpose: { words: 'The gate should open at once', date: new Date(2026, 11, 2, 12).toISOString(), goal: 'Under 300 ms.', goalYours: 'Under one second.' } })).toEqual({ line: '“The gate should open at once”', by: 'You, Dec 2', goals: [['Goal you set', 'Under one second.'], ['Goal, proposed by us', 'Under 300 ms.']] });
     expect(purposeOf({ purpose: { serves: 'It serves the harvest', date: new Date(2026, 11, 2, 12).toISOString() } })).toEqual({ line: 'It serves the harvest', by: null, goals: [] });
     expect(purposeOf({})).toEqual({ line: null, by: null, goals: [] });
+  });
+  it('names the next step and its day once, and says when a day is missing', () => {
+    expect(nextText).toBeTypeOf('function');
+    const next = (words: string, due: string | null) => nextText({ next: { words, due } });
+    const due = new Date(2027, 0, 4, 20).toISOString();
+    expect([next('Plant the hedge', due), next('Plant the hedge, January 4 at 8 PM', due)]).toEqual(['Next: Plant the hedge, January 4', 'Next: Plant the hedge, January 4 at 8 PM']);
+    expect([next('Paint the gate', null), next('Paint the gate, no day yet', null)]).toEqual(['Next: Paint the gate, no day yet', 'Next: Paint the gate, no day yet']);
+    // Another date in the words is not the day of the step, and January 14 does not name January 1.
+    expect([next('Review the December 28 report', due), next('Review the December 28 report', null)]).toEqual(['Next: Review the December 28 report, January 4', 'Next: Review the December 28 report, no day yet']);
+    expect(next('Order seeds for January 14', new Date(2027, 0, 1, 12).toISOString())).toBe('Next: Order seeds for January 14, January 1');
+    expect(next('Plant the hedge, January 4', '2027-01-04T23:59:00-08:00')).toBe('Next: Plant the hedge, January 4');
+    expect([nextText({}), nextText({ next: { words: '', due } })]).toEqual([null, null]);
   });
   it('says when a dated step passed unreached, and that nobody knows when the number is not fresh', () => {
     const at = (steps: any[], verdict: any = {}, now = NOW) => alerts({ state: 'ok', metrics: [m({ steps, verdict })] }, now);
