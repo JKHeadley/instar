@@ -500,7 +500,7 @@ export class MomentumJudgeService {
         const p = ans.kind === 'answer' ? parseAcceptCheck(ans.raw) : null; // same answer shape: accepted | rejected | couldnt-check
         if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, rev, 'drop'], body: { kind: 'drop', evidenceFingerprint: evidenceDigest([rev, dependents]), nodeId: n.nodeId, acceptanceHash: rev, nodeRevision: rev, verdict: p.verdict, reason: p.reason } }); result.judged += 1; }
         else {
-          this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, rev, 'drop', String(now)], body: { kind: 'drop', nodeId: n.nodeId, acceptanceHash: rev, nodeRevision: rev, verdict: 'couldnt-check', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
+          this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, rev, 'drop', String(now)], body: { kind: 'drop', nodeId: n.nodeId, acceptanceHash: rev, nodeRevision: rev, verdict: 'couldnt-check', reason: p?.reason ?? 'judge-call-failed', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
           result.couldNotCheck += 1;
         }
       }
@@ -543,7 +543,7 @@ export class MomentumJudgeService {
           const p = ans.kind === 'answer' ? parseAcceptCheck(ans.raw) : null;
           if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'accept'], body: { kind: 'accept-check', evidenceFingerprint: evidenceDigest([n.acceptanceHash, n.isFix, rule]), nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: p.verdict, reason: p.reason } }); result.judged += 1; }
           else {
-            this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'accept', String(now)], body: { kind: 'accept-check', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: 'couldnt-check', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
+            this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'accept', String(now)], body: { kind: 'accept-check', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: 'couldnt-check', reason: p?.reason ?? 'judge-call-failed', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
             result.couldNotCheck += 1;
           }
           continue;
@@ -576,7 +576,7 @@ export class MomentumJudgeService {
         if (!holds()) { result.skipped.push({ what: `done ${key}/${n.nodeId}`, why: n.check.type === 'doc-published' ? 'publication-changed' : 'metric-evidence-changed' }); continue; }
         if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', evidenceFingerprint, nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: p.verdict, reason: p.reason, delayReview: p.delayReview } }); result.judged += 1; }
         else {
-          this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: 'couldnt-check', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
+          this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, n.acceptanceHash, 'done', String(now)], body: { kind: 'done', nodeId: n.nodeId, acceptanceHash: n.acceptanceHash, verdict: 'couldnt-check', reason: p?.reason ?? 'judge-call-failed', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
           result.couldNotCheck += 1;
         }
       }

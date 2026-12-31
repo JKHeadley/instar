@@ -1,9 +1,9 @@
 ---
 title: Agent Skills
-description: 12 open-source skills following the Agent Skills standard.
+description: Open-source skills following the Agent Skills standard.
 ---
 
-Instar ships 12 skills that follow the [Agent Skills open standard](https://agentskills.io) -- portable across Claude Code, Codex, Cursor, VS Code, and 35+ other platforms.
+Instar publishes skills that follow the [Agent Skills open standard](https://agentskills.io) -- portable across Claude Code, Codex, Cursor, VS Code, and 35+ other platforms.
 
 ## Standalone Skills
 

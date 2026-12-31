@@ -19,6 +19,8 @@ export interface MomentumJournalReader {
 }
 
 export interface MomentumPeerStreams {
+  /** The disk reader can check completeness on the very bytes used for the fold. */
+  readMomentumPeers?(): { records: ReturnType<MomentumPeerStreams['loadPeerOriginRecords']>; complete: boolean };
   peerStreamsReadComplete(store: string): boolean;
   /** The other machines' newest records only. */
   loadPeerOriginRecords(store: string): Map<string, Array<{ origin: string; data: Record<string, unknown>; envelope: { recordKey: string; hlc: unknown; op: unknown } }>>;
@@ -43,14 +45,17 @@ export function createMomentumUnionReader(deps: { journal: MomentumJournalReader
         return { data: d, origin: String(d.origin ?? deps.selfMachineId) };
       });
       // A partial own read may lack the newest own records, so only then they come from the replica reader as well.
-      const replicas = own.complete ? deps.peers?.loadPeerOriginRecords(PROJECT_MOMENTUM_STORE_KEY) : deps.peers?.loadAllOriginRecords(PROJECT_MOMENTUM_STORE_KEY);
+      const checked = own.complete ? deps.peers?.readMomentumPeers?.() : undefined;
+      const replicas = checked?.records ?? (own.complete
+        ? deps.peers?.loadPeerOriginRecords(PROJECT_MOMENTUM_STORE_KEY)
+        : deps.peers?.loadAllOriginRecords(PROJECT_MOMENTUM_STORE_KEY));
       for (const byOrigin of replicas?.values() ?? []) {
         for (const r of byOrigin) {
           entries.push({ data: { ...r.data, recordKey: r.envelope.recordKey, hlc: r.envelope.hlc, op: r.envelope.op, origin: r.origin }, origin: r.origin });
         }
       }
       // Certify completeness after the load, so a stream that changed mid-read is not vouched for by an earlier check.
-      const peersWhole = deps.peers?.peerStreamsReadComplete(PROJECT_MOMENTUM_STORE_KEY) ?? true;
+      const peersWhole = checked?.complete ?? deps.peers?.peerStreamsReadComplete(PROJECT_MOMENTUM_STORE_KEY) ?? true;
       if (!own.complete) return { complete: false, entries, reason: 'own-journal-incomplete' };
       if (!peersWhole) return { complete: false, entries, reason: 'peer-stream-incomplete' };
       return { complete: true, entries };

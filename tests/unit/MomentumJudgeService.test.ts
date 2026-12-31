@@ -111,6 +111,35 @@ describe('MomentumJudgeService', () => {
     expect(fresh.asked).toEqual(['accept']);
   });
 
+  for (const kind of ['accept-check', 'drop', 'done'] as const) {
+    it(`records only a bounded explanation or a safe failure code when ${kind} cannot be judged`, async () => {
+      const body = nodeBody({ status: kind === 'drop' ? 'dropped' : 'active' });
+      const hash = acceptanceHash(validateNodeRevision(body));
+      const entries = [rec('milestone-node', body)];
+      if (kind === 'done') {
+        entries.push(rec('done-judgment', { kind: 'accept-check', nodeId: 'n1', acceptanceHash: hash, verdict: 'accepted' }, 'judge'),
+          rec('check-result', { nodeId: 'n1', acceptanceHash: hash, passed: true, artifactHash: 'chart' }, 'server'));
+      }
+      const reason = 'The sampling period is unclear.'.padEnd(600, 'x');
+      for (const [answer, expected] of [
+        [JSON.stringify({ verdict: 'couldnt-check', reason: reason + 'overflow', delayReview: 'unknown' }), reason],
+        ['{"verdict":"uncertain","reason":"provider detail"}', 'unparseable-answer'],
+        ['broken response', 'unparseable-answer'],
+        [null, 'judge-call-failed'],
+      ] as const) {
+        const { svc, written } = setup({ lastPass: () => null, judge: async () => {
+          if (answer === null) throw new Error('transport failure with provider detail');
+          return answer;
+        } }, entries);
+        expect(await svc.runPass()).toMatchObject({ judged: 0, couldNotCheck: 1 });
+        expect(written.filter(w => w.type === 'done-judgment').map(w => w.body)).toMatchObject([{
+          kind, acceptanceHash: hash, verdict: 'couldnt-check', reason: expected,
+          retryAfter: new Date(NOW + 30 * 60_000).toISOString(),
+        }]);
+      }
+    });
+  }
+
   it('asks done-judgment only with a server-written check result newer than the last ruling, and applies the floor', async () => {
     const body = nodeBody();
     const hash = acceptanceHash(validateNodeRevision(body));
