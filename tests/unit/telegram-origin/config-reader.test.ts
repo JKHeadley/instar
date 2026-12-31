@@ -22,7 +22,8 @@ vi.mock('node:fs/promises', async importOriginal => {
 vi.mock('node:worker_threads', async importOriginal => {
   const actual = await importOriginal<typeof import('node:worker_threads')>();
   return { ...actual, Worker: class extends actual.Worker {
-    constructor(...args: ConstructorParameters<typeof actual.Worker>) { control.workers++; super(...args); this.once('exit', () => { control.ended++; }); }
+    constructor(...args: ConstructorParameters<typeof actual.Worker>) { control.workers++; super(...args); const c = control as any, tell = () => { control.ended++; }, standIn = String(args[0]).startsWith('data:'), first = standIn && !c.first; if (standIn) c.first = true;
+      this.once('exit', () => { if (first && !c.next) { c.late = tell; return; } tell(); if (standIn && !first) { c.next = true; c.late?.(); c.late = null; } }); }
   } };
 });
 let worker: URL;
