@@ -11,7 +11,8 @@
  *   - visibility by the shared conversation check: an unshared card is a 404, a shared one omits
  *     `source` and `projectKey`.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { feedbackLink, feedbackRepo, report } from '../fixtures/feedbackCardRepo.js';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -250,6 +251,41 @@ describe('scoped sessions (mps_ tokens)', () => {
 });
 
 describe('console PIN taps and the agent', () => {
+  it('saves progress with unreadable main and gates only the program claim while preserving visibility and owner taps', async () => {
+    const c = setup();
+    try {
+      const repo = feedbackRepo(c.dir);
+      const made = c.svc.createCard({ kind: 'agent', server: true }, {
+        ...CARD, links: [feedbackLink], requester: { personKey: 'owner', isOwner: true }, requestTextHash: sha256Hex(CARD.need),
+      });
+      if (!made.ok) throw new Error(made.error);
+      const id = made.cardId;
+      const url = `/work-board/cards/${id}`;
+      const record = (body: Record<string, unknown>) => request(c.app).post(url + '/records').set(bearer()).send(body);
+      const proof = { kind: 'evidence', itemId: 'd1', text: 'Tabs checked.' };
+      c.sessions.set('mps_other', { sessionId: 'other', audience: { kind: 'owner' } as never, placeKey: 'app:elsewhere' });
+      expect((await request(c.app).get(url).set({ Authorization: 'Bearer mps_other' })).status).toBe(404);
+      expect((await record(proof)).body.evidenceId).toEqual(expect.any(String));
+      const unavailable = await record({ kind: 'claimed-done' });
+      expect(unavailable.status).toBe(409);
+      expect(unavailable.body.message).toContain('main');
+      repo.publish(report(id));
+      expect((await record({ kind: 'claimed-done' })).status).toBe(200);
+      const card = c.svc.view(id)!.card;
+      expect(card.needsConfirm).toBe(true);
+      repo.publish(report(id).replace('shipped 9 | shipped 9', 'shipped 9 | shipped 8'));
+      const tap = (body: Record<string, unknown>) => request(c.app).post(url + '/tap').set(bearer()).send({
+        pin: PIN, titleHash: sha256Hex(card.title), materialHash: card.materialHash, ...body,
+      });
+      const stale = await record({ kind: 'claimed-done' });
+      expect(stale.status).toBe(409);
+      expect(stale.body.message).toMatch(/Mac.*\d{4}-\d\d-\d\dT\d\d:/);
+      expect((await tap({ action: 'confirm-done', claimId: card.currentClaim!.id })).status).toBe(200);
+      expect((await tap({ action: 'archive', closeAs: 'done', note: 'Checked.' })).status).toBe(200);
+      expect(c.svc.view(id)!.card.done).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
+  }, 30_000);
+
   it('the PIN tap is bound to the card as shown; the agent\'s token alone is refused', async () => {
     const c = setup(); const card = agentCard(c.svc);
     const noPin = await request(c.app).post(`/work-board/cards/${card.id}/tap`).set(bearer()).send({ action: 'approve', materialHash: card.materialHash });
