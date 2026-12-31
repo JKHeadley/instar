@@ -294,6 +294,103 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     expect(manager.requiresCodexGenerationRespawn('young-codex', now)).toBe(false);
   });
 
+  describe('a second message while the first one is typed into an old Codex session', () => {
+    const NAME = 'recovered-codex';
+    type Seams = {
+      pendingInjects: { record(e: { tmuxSession: string; initialMessage: string; doNotReplay?: boolean }): void };
+      queuedNotTyped: Map<string, { conversationId: string; deliveryId: string }>;
+      waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean>;
+      firstMessagePaneState(s: string): string | null;
+      injectMessage(s: string, m: string, o: { onHandedOff?: () => void }): boolean;
+    };
+    let restarts: number;
+
+    function oldCodexSession(): { m: SessionManager; seams: Seams } {
+      const m = new SessionManager({
+        tmuxPath: '/usr/bin/tmux', claudePath: '/usr/local/bin/claude', projectDir: tmpDir,
+        maxSessions: 3, protectedSessions: [], completionPatterns: [], framework: 'codex-cli',
+      }, state, {
+        stageBActivation: { configured: true, pendingActivation: false, active: true, artifactDigest: null, reason: 'candidate-canary' },
+      });
+      restarts = 0;
+      m.on('codexIncarnationNeverStarted', () => { restarts += 1; });
+      mockTmuxSessions.add(NAME);
+      state.saveSession({
+        id: 'recovered-id', name: 'recovered', tmuxSession: NAME, status: 'running',
+        startedAt: new Date(Date.now() - 600_000).toISOString(), framework: 'codex-cli',
+        model: 'gpt-5.6-sol', maxDurationMinutes: 60, cwd: tmpDir,
+      });
+      const seams = m as unknown as Seams;
+      vi.spyOn(seams, 'firstMessagePaneState').mockReturnValue('ready');
+      seams.pendingInjects.record({ tmuxSession: NAME, initialMessage: 'message A' });
+      return { m, seams };
+    }
+
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('does not replace it before, during and shortly after the typing, and does again when no conversation begins', async () => {
+      const { m, seams } = oldCodexSession();
+      const same = () => state.listSessions().find((s) => s.id === 'recovered-id')!;
+      expect(m.requiresCodexGenerationRespawn(NAME)).toBe(false); // still waiting for the recovery at the start
+      vi.spyOn(seams, 'waitForClaudeReadyWithRetry').mockResolvedValue(true);
+      const typed = vi.spyOn(seams, 'injectMessage').mockReturnValue(true);
+      const recovery = m.recoverPendingInjects();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(typed).not.toHaveBeenCalled();
+      expect(m.requiresCodexGenerationRespawn(NAME)).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await recovery;
+      expect(typed).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_100); // the second message came 1.1 seconds after the paste
+      expect(m.requiresCodexGenerationRespawn(NAME)).toBe(false);
+      expect(m.noteCodexNeverStarted(same())).toBe(false);
+      expect(restarts).toBe(0);
+      await vi.advanceTimersByTimeAsync(121_000);
+      expect(m.requiresCodexGenerationRespawn(NAME)).toBe(true);
+    });
+
+    it('replaces it at once when the first message was refused', async () => {
+      const { m, seams } = oldCodexSession();
+      vi.spyOn(seams, 'waitForClaudeReadyWithRetry').mockResolvedValue(true);
+      vi.spyOn(seams, 'injectMessage').mockReturnValue(false);
+      const recovery = m.recoverPendingInjects();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await recovery).failed).toEqual([NAME]);
+      expect(m.requiresCodexGenerationRespawn(NAME)).toBe(true);
+    });
+
+    it.each(['refused at the menu', 'pasted, its Enter held'])('asks for no restart while a letter waits for an open menu, because the letter would be lost with the session (first message %s)', async (first) => {
+      const { m, seams } = oldCodexSession();
+      const same = () => state.listSessions().find((s) => s.id === 'recovered-id')!;
+      vi.spyOn(seams, 'waitForClaudeReadyWithRetry').mockResolvedValue(true);
+      vi.spyOn(seams, 'injectMessage').mockReturnValue(false);
+      const recovery = m.recoverPendingInjects();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await recovery;
+      if (first !== 'refused at the menu') seams.pendingInjects.record({ tmuxSession: NAME, initialMessage: 'message A', doNotReplay: true });
+      let screen: string | null = '  Update available!\n\u203a 1. Update now\n  2. Skip\n  Press enter to continue';
+      vi.spyOn(m, 'captureOutput').mockImplementation(() => screen);
+      expect(m.sendInput(NAME, 'a waiting letter')).toBe(true);
+      expect(m.noteCodexNeverStarted(same())).toBe(false);
+      screen = null; // a screen that cannot be read proves nothing
+      expect(m.noteCodexNeverStarted(same())).toBe(false);
+      expect(restarts).toBe(0);
+    });
+
+    it('asks for a restart when a refused first message holds back one that waits in the ledger', async () => {
+      const { m, seams } = oldCodexSession();
+      vi.spyOn(seams, 'waitForClaudeReadyWithRetry').mockResolvedValue(true);
+      vi.spyOn(seams, 'injectMessage').mockReturnValue(false);
+      const recovery = m.recoverPendingInjects();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await recovery;
+      seams.queuedNotTyped.set(NAME, { conversationId: '1', deliveryId: 'made-up' });
+      expect(m.noteCodexNeverStarted(state.listSessions().find((s) => s.id === 'recovered-id')!)).toBe(true);
+      expect(restarts).toBe(1);
+    });
+  });
+
   it('serializes /compact as an internal control effect without creating an inbound delivery or InputGuard warning', async () => {
     const h = controlHarness();
     const provenance = vi.spyOn(h.inputGuardProbe, 'checkProvenance');

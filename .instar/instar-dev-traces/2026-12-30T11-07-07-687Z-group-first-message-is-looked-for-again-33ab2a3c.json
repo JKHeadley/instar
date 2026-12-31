@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-first-message-is-looked-for-again",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T11:07:07.687Z",
+  "artifactPath": "upgrades/side-effects/group-first-message-is-looked-for-again.md",
+  "artifactSha256": "418b882dd6136da6f266aa1fc44ff8fa40e91c98c77400c934957995ff121ffe",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/unit/inject-refuses-menu-pane.test.ts",
+    "tests/unit/session-manager-pending-inject-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides when a key is pressed in a starting session, so another session reads the code. Every added path presses fewer keys or the same.",
+  "eli16Path": "upgrades/side-effects/first-message-is-looked-for-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-first-message-is-looked-for-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "11a2bf326dc05b9bf1b03394d23619774374bf05850f38a9df81b863023e72cb",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T11:07:07.983Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

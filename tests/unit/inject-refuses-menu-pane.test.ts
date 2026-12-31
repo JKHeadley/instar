@@ -444,6 +444,137 @@ describe('handleReadyAndInject: the pane is read again after the settle wait', (
     expect(sendKeysInvocations.some(args => args.includes('Enter'))).toBe(false);
   });
 
+  type FirstMessageSeams = {
+    state: StateManager;
+    pendingInjects: { record(e: { tmuxSession: string; initialMessage: string }): void; list(): { records: Array<{ tmuxSession: string; doNotReplay?: boolean }> } };
+    injectBootstrap(s: string, m: string, c: number | undefined, o: unknown): Promise<void>;
+    captureOutput(s: string, n?: number): string | null;
+    tmuxSessionIdOf(s: string): string | null;
+  };
+  const enters = () => sendKeysInvocations.filter(args => args.includes('Enter')).length;
+  /** Paste a first message into the ready prompt; its Enter waits. */
+  async function pasteFirst(message = 'first\nmessage'): Promise<FirstMessageSeams> {
+    const priv = manager as unknown as FirstMessageSeams;
+    priv.pendingInjects.record({ tmuxSession: TMUX, initialMessage: message });
+    paneContent = READY_PROMPT;
+    await priv.injectBootstrap(TMUX, message, undefined, { wait: false, promptGate: true });
+    return priv;
+  }
+  const kept = (priv: FirstMessageSeams) => priv.pendingInjects.list().records.find(r => r.tmuxSession === TMUX);
+  function watchReports() {
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+    onTestFinished(() => report.mockRestore());
+    return () => report.mock.calls.map(c => c[0] as { feature: string; fallback: string; reason: string });
+  }
+
+  it('the ordinary start presses Enter on the first look, at the same moment after the paste as before', async () => {
+    await pasteFirst();
+    paneContent = COMPOSER_WITH_PASTE;
+    await vi.advanceTimersByTimeAsync(499);
+    expect(enters()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(enters()).toBe(1);
+  });
+
+  it.each([
+    ['the pasted text', 'first\nmessage', COMPOSER_WITH_PASTE],
+    ['a long message whose start stands above', LONG_MESSAGE, LONG_COMPOSER],
+  ])('an empty screen is looked at again: Enter once when %s shows', async (_name, message, frame) => {
+    const reports = watchReports();
+    await pasteFirst(message);
+    paneContent = '';
+    await vi.advanceTimersByTimeAsync(1_700);
+    expect(enters()).toBe(0);
+    paneContent = frame;
+    await vi.advanceTimersByTimeAsync(400);
+    expect(enters()).toBe(1);
+    paneContent = READY_PROMPT; // submitted: the box is empty again, so nothing presses a second time
+    await vi.runAllTimersAsync();
+    expect(enters()).toBe(1);
+    expect(reports()).toHaveLength(0);
+  });
+
+  it('two unreadable looks and then a dialog: no key, and the report names the dialog', async () => {
+    const reports = watchReports();
+    const priv = await pasteFirst();
+    const capture = vi.spyOn(priv, 'captureOutput').mockReturnValue(null);
+    await vi.advanceTimersByTimeAsync(1_600);
+    capture.mockRestore();
+    paneContent = UNKNOWN_DIALOG;
+    await vi.runAllTimersAsync();
+    expect(enters()).toBe(0);
+    expect(reports()).toHaveLength(1);
+    expect(reports()[0].fallback).toContain('a menu or dialog');
+    expect(kept(priv)?.doNotReplay).toBe(true);
+  });
+
+  it.each([
+    ['an empty screen', () => ''],
+    ['a text that is not the message', () => STILL_BOOTING],
+    ['nothing, because it could not be read', () => null],
+  ])('a screen that never proves anything ends after ten seconds with one report that says %s', async (words, frame) => {
+    const reports = watchReports();
+    const priv = await pasteFirst();
+    vi.spyOn(priv, 'captureOutput').mockImplementation(frame);
+    await vi.advanceTimersByTimeAsync(10_400);
+    expect(reports()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(enters()).toBe(0);
+    expect(reports()).toHaveLength(1);
+    expect(reports()[0].fallback).toContain(words);
+    expect(reports()[0].reason).not.toContain('menu');
+    expect(kept(priv)?.doNotReplay).toBe(true);
+  });
+
+  it('a menu that opens while the first message is looked for gets no Enter although the message is proven, and a letter for it waits until the menu is closed', async () => {
+    vi.useRealTimers(); // a second useFakeTimers does nothing while the first is active
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] }); // the list of held letters looks by interval
+    vi.spyOn(manager as unknown as FirstMessageSeams, 'tmuxSessionIdOf').mockReturnValue('$7');
+    const priv = await pasteFirst();
+    let look: string | null = ''; // what the look for the first message reads (20 lines)
+    let screen = READY_PROMPT; // what the look for an open menu reads (40 lines)
+    vi.spyOn(priv, 'captureOutput').mockImplementation((_s, lines) => (lines === 20 ? look : screen));
+    await vi.advanceTimersByTimeAsync(1_700);
+    look = COMPOSER_WITH_PASTE;
+    screen = CODEX_UPDATE_MENU;
+    expect(manager.sendInput(TMUX, 'a waiting letter')).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(enters()).toBe(0);
+    const letters = () => sendKeysInvocations.filter(args => args.some(a => a.includes('a waiting letter'))).length;
+    expect(letters()).toBe(0);
+    look = screen = READY_PROMPT;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(letters()).toBe(1);
+  });
+
+  it('a session that ends between two looks gets no key and its record is not marked', async () => {
+    const priv = await pasteFirst();
+    paneContent = '';
+    await vi.advanceTimersByTimeAsync(1_200);
+    mockTmuxSessions.delete(TMUX);
+    vi.spyOn(priv, 'captureOutput').mockReturnValue(null);
+    await vi.runAllTimersAsync();
+    expect(enters()).toBe(0);
+    expect(kept(priv)?.doNotReplay).toBeUndefined();
+  });
+
+  it.each(['session record', 'tmux id'])('another session under the same name gets no key and keeps its own waiting message (told by its %s)', async (by) => {
+    const reports = watchReports();
+    const priv = manager as unknown as FirstMessageSeams;
+    let replaced = false;
+    if (by === 'tmux id') vi.spyOn(priv, 'tmuxSessionIdOf').mockImplementation(() => (replaced ? '$8' : '$7'));
+    else vi.spyOn(priv.state, 'findSessionByTmux').mockImplementation(() => ({ id: replaced ? 'new-session' : 'old-session' }) as never);
+    await pasteFirst();
+    replaced = true;
+    priv.pendingInjects.record({ tmuxSession: TMUX, initialMessage: 'the message of the new session' });
+    paneContent = COMPOSER_WITH_PASTE; // the new session's own box
+    await vi.runAllTimersAsync();
+    expect(enters()).toBe(0);
+    expect(kept(priv)).toMatchObject({ initialMessage: 'the message of the new session' });
+    expect(kept(priv)?.doNotReplay).toBeUndefined();
+    expect(reports()).toHaveLength(1);
+  });
+
   it('classification and footer come from one capture, so a ready frame never vouches for a later one', () => {
     const read = (manager as unknown as { firstMessagePaneState(s: string): string | null }).firstMessagePaneState.bind(manager);
     paneFrames = [READY_PROMPT, ''];
