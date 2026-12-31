@@ -331,6 +331,99 @@ describe('Promise Tracking', () => {
       expect(alertCall).toBeDefined();
     });
 
+    // The warning itself, whatever its words: anything but the quota line.
+    const WARNING = /^(?!.*quota limit)/s;
+    it.each([
+      ['told elsewhere', [42], null, []],
+      ['told elsewhere, and out of quota', [42], 'quota_exhaustion', [/Session hit quota limit/]],
+      ['another conversation is told elsewhere', [7], null, [WARNING]],
+      ['told nowhere else', [], null, [WARNING]],
+    ])('five minutes without an answer, %s: the repair is asked once, and the lines are the right ones', async (_name, elsewhere, cause, lines) => {
+      const repair = vi.fn(async () => ({ resolved: false }));
+      adapter.onStallDetected = repair;
+      adapter.onIsSessionAlive = () => true;
+      adapter.onIsSessionActive = async () => false;
+      adapter.onClassifySessionDeath = async () => (cause ? { cause, detail: 'the week is used up' } : null) as never;
+      (adapter as unknown as { onWaitingLineElsewhere: (topicId: number) => boolean }).onWaitingLineElsewhere = (topicId) => elsewhere.includes(topicId);
+      adapter.trackMessageInjection(42, 'test-session', 'hello?');
+      for (const pending of adapter['pendingMessages'].values()) pending.injectedAt -= 6 * 60_000;
+
+      await Promise.all([adapter['checkForStalls'](), adapter['checkForStalls']()]);
+
+      const said = () => apiCallMock.mock.calls.filter((c: any[]) => c[0] === 'sendMessage').map((c: any[]) => String(c[1]?.text));
+      if (lines.length) await vi.waitFor(() => expect(said().length).toBeGreaterThan(0), { timeout: 10_000 });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(said()).toEqual(lines.map((line) => expect.stringMatching(line)));
+      expect(repair).toHaveBeenCalledTimes(1);
+    });
+
+    // Both programs with their own clocks, as the server joins them: Telegram's look every 30 seconds, never-silent's every 15.
+    const LINE = "I haven't answered your last message yet.", LIMIT = expect.stringContaining('Session hit quota limit');
+    it.each([
+      ['the look for a used-up account comes first', 1, 0, true, [LIMIT]],
+      ['the five-minute line would come first', 28, 0, true, [LIMIT]],
+      ['both in the same seconds', 14, 0, true, [LIMIT]],
+      ['that look is stuck for four minutes: the line comes, and the reason still follows', 1, 240, true, [LINE, LIMIT]],
+      ['no account is used up', 28, 0, false, [LINE]],
+    ] as const)('a session that stays mute, %s', async (_name, second, stuck, usedUp, lines) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+      const { buildNeverSilent } = await import('../../src/monitoring/neverSilent/neverSilentWiring.js');
+      const { sendNeverSilentTelegramNotice } = await import('../../src/messaging/telegram-origin/OriginDeterministicSend.js');
+      const input = {
+        stateDir: tmpDir, logsDir: path.join(tmpDir, 'logs'),
+        config: () => ({ enabled: true, judge: false, actions: false, frameworkFallback: false, confidenceFloor: 0.8, noticeAfterMs: 5 * 60_000 }),
+        sessionForTelegramTopic: () => 'test-session', sessionForSlackChannel: () => null,
+        sessionFacts: () => ({ framework: null, accountId: null, configHome: null, alive: true, startedAt: 1 }),
+        isProtected: () => false, capturePane: () => 'still', poolAccounts: () => [], loginCheck: () => null, observeLoginExpired: async () => {},
+        repairStarted: () => false, swap: async () => ({ swapped: false }), profileFor: () => null, writeFramework: async () => true, respawnTopic: async () => true,
+        readJevKey: () => null, refereeFor: () => null, sendSlackNotice: async () => null,
+        reasonLookOpenFor: (topicId: number) => adapter.stallLookOpen(topicId),
+        sendTelegramNotice: async (topicId: number, text: string, id: string, button: unknown, sendId: string, kind: string) => String((await (sendNeverSilentTelegramNotice as (...a: unknown[]) => Promise<{ messageId: number }>)(
+          adapter, topicId, text, id, button ? [button] : undefined, sendId, undefined, kind === 'waiting')).messageId),
+      };
+      const ns = buildNeverSilent(input as unknown as Parameters<typeof buildNeverSilent>[0]);
+      adapter.onIsSessionAlive = () => true;
+      adapter.onIsSessionActive = async () => { if (stuck) await new Promise((resolve) => setTimeout(resolve, stuck * 1000)); return false; };
+      adapter.onClassifySessionDeath = async () => (usedUp ? { cause: 'quota_exhaustion', detail: 'the week is used up' } : null);
+      adapter.onWaitingLineElsewhere = (topicId: number) => ns.store.openFor('telegram', String(topicId)).length > 0;
+      adapter.onMessageLogged = (e: { topicId: number; messageId: number; text: string; fromUser: boolean; provenance?: string }) =>
+        ns.observeLogged('telegram', String(e.topicId), { messageId: String(e.messageId), text: e.text, fromUser: e.fromUser, provenance: e.provenance });
+      const pass = async (seconds: number) => { for (let i = 0; i < seconds; i++) { await vi.advanceTimersByTimeAsync(1000); await new Promise((resolve) => setImmediate(resolve)); } };
+      try {
+        ns.start();
+        await pass(second);
+        adapter['stallCheckInterval'] = setInterval(() => adapter['checkForStalls'](), 30_000);
+        await pass(30 - second);
+        ns.observeLogged('telegram', '42', { messageId: '9', text: 'are you there?', fromUser: true });
+        adapter.trackMessageInjection(42, 'test-session', 'are you there?');
+        const said = () => apiCallMock.mock.calls.filter((c: any[]) => c[0] === 'sendMessage').map((c: any[]) => String(c[1]?.text));
+        await pass(299);
+        expect(said()).toEqual([]);
+        await pass(stuck ? 300 : 61);
+        expect(said()).toEqual(lines);
+        await pass(600);
+        expect(said()).toEqual(lines);
+      } finally { ns.stop(); clearInterval(adapter['stallCheckInterval']); vi.useRealTimers(); }
+    });
+
+    it.each(['still', 'unreadable'])('an answer during the look at a %s screen: no repair and no line', async (screen) => {
+      const repair = vi.fn(async () => ({ resolved: false }));
+      adapter.onStallDetected = repair;
+      adapter.onIsSessionAlive = () => true;
+      adapter.onIsSessionActive = async () => {
+        adapter.clearStallTracking(42);
+        if (screen === 'unreadable') throw new Error('no screen');
+        return false;
+      };
+      adapter.trackMessageInjection(42, 'test-session', 'hello?');
+      for (const pending of adapter['pendingMessages'].values()) pending.injectedAt -= 6 * 60_000;
+
+      await adapter['checkForStalls']();
+
+      expect(repair).not.toHaveBeenCalled();
+      expect(apiCallMock.mock.calls.filter((c: any[]) => c[0] === 'sendMessage')).toEqual([]);
+    });
+
     it('leaves a dead promised session to the monitor without asking for another message', async () => {
       const triage = vi.fn(async () => ({ resolved: false }));
       adapter.onStallDetected = triage;
