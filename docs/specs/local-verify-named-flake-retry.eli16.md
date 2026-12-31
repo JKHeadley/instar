@@ -7,3 +7,5 @@ With this change enabled, the verifier can run an exact list of up to three fail
 An incomplete initial report, a file-level setup error, an unhandled error, or an ambiguous test name keeps the original failure. A repeat failure remains a failure. Recurring confirmed flakes go into an internal repair queue and lose their automatic recovery for seven days. That queue never stops a test from running. Echo will try the setting before it is considered for general use.
 
 When a failed test shares a file with other tests, the verifier also reruns the full file. This checks that the failing test can pass alongside its neighbors before clearing the failure.
+
+There is one exception, for a limited time. Some failed files get a repeat only because of a trial that ends at a set date. For them only the failed tests run again, once, and all of it has to fit into 60 seconds. The full file does not follow, because it can need longer than that, and a test that had just passed was then counted as failed. The price: if a test fails only next to its neighbors, this repeat does not notice it. The check of the main branch after the change has landed still runs the full file.
