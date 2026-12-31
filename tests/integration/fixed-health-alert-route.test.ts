@@ -236,8 +236,8 @@ describe('this server\'s own lines about an outage', () => {
     await adapter.createAttentionItem(line(id, over), { hubOnly: true });
     return adapter.attentionDelivery(id);
   };
-  const quiet = (categories?: Record<string, boolean>) => {
-    gate = new NotificationSelectivityGate(tmp, 'm-fixture', () => ({ enabled: true, dryRun: false, ...(categories ? { push: { categories } } : {}) }), Date.now);
+  const quiet = (categories?: Record<string, boolean>, now: () => number = Date.now) => {
+    gate = new NotificationSelectivityGate(tmp, 'm-fixture', () => ({ enabled: true, dryRun: false, ...(categories ? { push: { categories } } : {}) }), now);
     adapter.selectivity = gate;
   };
 
@@ -247,6 +247,17 @@ describe('this server\'s own lines about an outage', () => {
     expect(said).toHaveLength(3);
     expect(await raise(HELD)).toBe('sent');
     expect(said).toHaveLength(3);
+  });
+
+  it('the line that messages wait for their reader is sent too; over the owner\'s limit it says so, and goes out when it is raised after that', async () => {
+    let now = Date.parse('2026-01-05T12:00:00Z');
+    quiet(undefined, () => now);
+    for (const id of [HELD, 'takeover:no-second-machine', 'takeover:one-machine-only']) await raise(id);
+    expect(await raise('messages-wait:old-reader')).toBe('pending');
+    expect(said).toHaveLength(3);
+    now += 11 * 60_000;
+    expect(await raise('messages-wait:old-reader')).toBe('sent');
+    expect(said).toHaveLength(4);
   });
 
   it('after a restart a line that was sent is not sent again, and the next outage is', async () => {

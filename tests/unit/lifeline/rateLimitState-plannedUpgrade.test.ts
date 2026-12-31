@@ -9,10 +9,10 @@
 import { describe, it, expect } from 'vitest';
 import { decide, type RateLimitState } from '../../../src/lifeline/rateLimitState.js';
 
-function makeState(lastRestartAt: string, history: { at: string; bucket: 'watchdog' | 'versionSkew' | 'plannedUpgrade' }[] = []): RateLimitState {
+function makeState(lastRestartAt: string, history: { at: string; bucket: 'watchdog' | 'versionSkew' | 'plannedUpgrade' }[] = [], exited = true): RateLimitState {
   return {
     lastRestartAt,
-    history: history.map(h => ({ at: h.at, reason: 'test', bucket: h.bucket })),
+    history: history.map(h => ({ at: h.at, reason: 'test', bucket: h.bucket, ...(exited ? { exited: true } : {}) })),
   };
 }
 
@@ -88,5 +88,15 @@ describe('rateLimitState.decide — plannedUpgrade bucket', () => {
     const decision = decide({ kind: 'ok', state }, 'versionSkew', now);
     expect(decision.allowed).toBe(false);
     expect(decision.reason).toBe('version-skew-daily-cap');
+  });
+
+  it('restarts that never happened leave the way to the new version open', () => {
+    const now = 1_000_000_000_000;
+    const at = new Date(now - 3600_000).toISOString();
+    const deferred = Array.from({ length: 5 }, () => ({ at, bucket: 'plannedUpgrade' as const }));
+    for (const bucket of ['plannedUpgrade', 'versionSkew'] as const) {
+      expect(decide({ kind: 'ok', state: makeState(at, deferred, false) }, bucket, now).allowed).toBe(true);
+      expect(decide({ kind: 'ok', state: makeState(at, deferred) }, bucket, now).reason).toBe('version-skew-daily-cap');
+    }
   });
 });

@@ -14,7 +14,7 @@
  *   5. the authed /health carries the persisted counters; the unauthenticated
  *      one does not.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -26,6 +26,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { getInstarVersion } from '../../src/core/Config.js';
 import { TelegramLifeline } from '../../src/lifeline/TelegramLifeline.js';
 import { readLifelineRestartSignal, writeLifelineRestartSignal } from '../../src/core/version-skew.js';
+import { OLD_READER_AFTER_MS, OLD_READER_NOTICE_ID } from '../../src/server/OldReaderNotice.js';
 import { LIFELINE_INGRESS_STATE_RELPATH } from '../../src/server/LifelineIngressGuard.js';
 import {
   readLifelineIngressSecret,
@@ -69,6 +70,8 @@ describe('Lifeline ingress secret — alive between a real server and a real lif
   const tappedCards: unknown[] = [];
   const answered: Array<Record<string, unknown>> = [];
   const restarts: Array<{ bucket: string; reason: string }> = [];
+  const notices: string[] = [];
+  const repairs: string[] = [];
 
   /** A real TelegramLifeline with only its outward edges (Telegram API, process restart) stubbed. */
   function makeLifeline(): LifelineInternals {
@@ -123,12 +126,16 @@ describe('Lifeline ingress secret — alive between a real server and a real lif
       },
       logInboundMessage: () => {},
       isAuthorizedSender: () => false,
+      createAttentionItem: async (item: { id: string }) => { if (item.id === OLD_READER_NOTICE_ID) notices.push('open'); },
+      clearAttentionCondition: (match: { id?: string }) => { if (match.id === OLD_READER_NOTICE_ID) notices.push('close'); },
       handleForwardedCallback: async (q: { id: string; message?: unknown }) => { callbacks.push(q.id); tappedCards.push(q.message); },
     };
 
+    const sessionManager = new SessionManager({ stateDir, claudePath: 'claude', tmuxPath: 'tmux', projectDir, port: 0 } as never);
+    vi.spyOn(sessionManager, 'spawnSession').mockImplementation(async (o) => { repairs.push(o.name); return {} as never; });
     server = new AgentServer({
       config,
-      sessionManager: new SessionManager({ stateDir, claudePath: 'claude', tmuxPath: 'tmux', projectDir, port: 0 } as never),
+      sessionManager,
       state: new StateManager(stateDir),
       telegram: telegram as never,
     });
@@ -266,6 +273,32 @@ describe('Lifeline ingress secret — alive between a real server and a real lif
     // A second replay tick cannot apply it again.
     await restarted.replayQueue();
     expect(routed.length).toBe(before + 1);
+  }, 40000);
+
+  it('a lifeline that stays on another main version: a repair starts, the owner hears it once, and the waiting message closes it', async () => {
+    const due: Array<() => void> = [];
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== OLD_READER_AFTER_MS) return real(fn, ms, ...rest);
+      due.push(fn);
+      return real(() => {}, 0);
+    }) as typeof setTimeout);
+    const old = makeLifeline();
+    old.lifelineVersion = '0.0.1';
+    const before = routed.length;
+    notices.length = 0;
+    try {
+      await old.processUpdate(message(301, 'are you there?'));
+      expect(routed.length).toBe(before);
+      expect(due).toHaveLength(1);
+      due[0]();
+      await vi.waitFor(() => expect(notices).toEqual(['open']));
+      expect(repairs).toEqual(['telegram-receiver-repair']);
+    } finally { spy.mockRestore(); }
+    await makeLifeline().replayQueue();
+    expect(routed.slice(before).map((m) => m.text)).toEqual(['are you there?']);
+    expect(notices.at(-1)).toBe('close');
+    makeLifeline().checkLifelineRestartSignal(); // the refusal wrote one; the current version clears it
   }, 40000);
 
   it('a session cannot drive lifeline restarts: after arming an unverified request writes no signal', async () => {

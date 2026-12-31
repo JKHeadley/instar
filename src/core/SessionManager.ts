@@ -13311,6 +13311,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // quota and queues the task repeatedly. Suppress the duplicate but LOG it so
     // the upstream over-forward stays visible for root-cause. Skipped when no
     // positive messageId is available (in-process callers that don't carry one).
+    let dedupKey: string | undefined;
     if (typeof messageId === 'number' && messageId > 0) {
       const now = Date.now();
       // Prune expired entries to keep the ledger bounded.
@@ -13319,7 +13320,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           this.recentTelegramDeliveries.delete(k);
         }
       }
-      const dedupKey = `${tmuxSession}:${messageId}`;
+      dedupKey = `${tmuxSession}:${messageId}`;
       const priorAt = this.recentTelegramDeliveries.get(dedupKey);
       if (priorAt !== undefined) {
         console.warn(
@@ -13387,9 +13388,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // own source scope, such as a reserved nudge, is kept).
     const inboundTag = typeof messageId === 'number' && messageId > 0 ? { source: 'unreserved' as const, kind: 'inbound', messageId: String(messageId), ...(typeof telegramUserId === 'number' ? { fromUserId: telegramUserId } : {}) } : null;
     const send = (t: string): boolean => {
+      this.refusedBeforeTyping?.delete(tmuxSession); // an older refusal says nothing about this message
       const inject = () => this.injectMessage(tmuxSession, t, { onSubmitted, ...(telegramInbound ? { telegramInbound } : {}), ...(opts?.momentumGate ? { momentumGate: opts.momentumGate } : {}) });
       const accepted = (inboundTag && !currentLiteralSendSource() ? withLiteralSendSource(inboundTag, inject) : inject()) !== false;
       if (opts?.answerTap && accepted) this.pendingInjections.set(tmuxSession, pending);
+      // Nothing was typed, so the same message may come again. After an unknown outcome it stays
+      // counted: a repeat could reach the session twice.
+      if (!accepted && dedupKey && this.refusedBeforeTyping?.has(tmuxSession)) this.recentTelegramDeliveries.delete(dedupKey);
       return accepted;
     };
     if (taggedText.length <= FILE_THRESHOLD) {

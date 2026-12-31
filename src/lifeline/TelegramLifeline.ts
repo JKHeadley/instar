@@ -2472,15 +2472,12 @@ export class TelegramLifeline {
       this.secretRefusedPasses = 0;
       this.secretRefusalNoticeSent = false;
       // Successful forward → the skew episode (if any) has resolved.
-      // Clear the flag and the alert-dedupe timestamp so the next episode
-      // gets its own user-visible notification.
       this.versionSkewActive = false;
-      this.versionSkewAlertSentAt = 0;
       return 'ok';
     } catch (err) {
       // Version-skew handler: emit signal + request restart via orchestrator.
       if (err instanceof ForwardVersionSkewError) {
-        this.handleVersionSkew(err, topicId);
+        this.handleVersionSkew(err);
         return 'skew';
       }
       // The server will not accept our lifeline secret. Not a property of the
@@ -2540,12 +2537,8 @@ export class TelegramLifeline {
    * `serverVersion` differs from this lifeline's, then requests restart
    * through the orchestrator. If the body is malformed or the versions
    * match (loopback impostor), treat as transient.
-   *
-   * The `inboundTopicId` parameter is kept for diagnostics/logging only;
-   * the destination for the user-visible alert is resolved via
-   * resolveUpdatesAlertTopic() — never the inbound topic.
    */
-  private handleVersionSkew(err: ForwardVersionSkewError, inboundTopicId: number): void {
+  private handleVersionSkew(err: ForwardVersionSkewError): void {
     const { body } = err;
     if (body.upgradeRequired !== true) {
       // Not a genuine Stage-B upgrade directive; treat as transient noise.
@@ -2558,42 +2551,10 @@ export class TelegramLifeline {
       this.consecutiveForwardFailures++;
       return;
     }
-    // Genuine version-skew: mark the episode so the replay loop suspends
-    // its drop-after-3-failures policy, and send a one-time user-visible
-    // alert so the user knows ingress is paused rather than the agent
-    // appearing asleep.
+    // Genuine version-skew: mark the episode so the replay loop suspends its
+    // drop-after-3-failures policy. Nothing is said here: the restart takes
+    // seconds, and when it does not help, the server tells the owner.
     this.versionSkewActive = true;
-    const ALERT_DEDUPE_MS = 24 * 60 * 60 * 1000;
-    if (Date.now() - this.versionSkewAlertSentAt > ALERT_DEDUPE_MS) {
-      this.versionSkewAlertSentAt = Date.now();
-      const alertBody =
-        `Heads up: my server auto-updated to v${body.serverVersion} but my ` +
-        `lifeline is still on v${this.lifelineVersion}. Ingress is paused ` +
-        `until the lifeline restarts onto the new version. Your messages ` +
-        `are NOT lost — they will replay automatically on recovery.`;
-      const alertTopicId = this.resolveUpdatesAlertTopic();
-      if (alertTopicId !== null) {
-        // Best-effort fire-and-forget — never block the forward path.
-        withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(alertTopicId, alertBody)).catch((sendErr) => {
-          console.warn(
-            `[Lifeline] failed to send version-skew alert to topic ${alertTopicId} ` +
-            `(inbound was ${inboundTopicId}): ` +
-            `${sendErr instanceof Error ? sendErr.message : sendErr}`
-          );
-        });
-      } else {
-        // Neither Updates topic nor Lifeline topic is configured. Don't
-        // pick the inbound topic — that's the bug this code is closing.
-        // Log loudly so an operator can fix the state.
-        console.warn(
-          `[Lifeline] version-skew alert dropped — no Updates topic and no Lifeline topic configured ` +
-          `(inbound was ${inboundTopicId}, server=v${body.serverVersion}, lifeline=v${this.lifelineVersion})`,
-        );
-        // Restart will still be initiated below; the user will at least
-        // see the post-restart "verified" notification via the standard
-        // handshake path once the lifeline catches up.
-      }
-    }
     this.initiateRestart('versionSkew', 'version-skew', {
       serverVersion: body.serverVersion,
       lifelineVersion: this.lifelineVersion,
@@ -2658,10 +2619,6 @@ export class TelegramLifeline {
    * successful forward (or process restart).
    */
   private versionSkewActive = false;
-  /** Wall-clock of the user-visible "ingress paused" alert for the
-   * current skew episode. Used to dedupe — one alert per topic per
-   * episode, not one per dropped message. */
-  private versionSkewAlertSentAt = 0;
 
   private orchestrator: RestartOrchestrator | null = null;
   private driftPromoter: LifelineDriftPromoter | null = null;
