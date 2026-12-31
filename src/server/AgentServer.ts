@@ -12534,6 +12534,7 @@ export class AgentServer {
     const deps = this.documentTeamDeps();
     return {
       config: () => options.config,
+      browserOn: () => this.mobilePairing?.browserOn() === true,
       service: () => this.openDocuments(stateDir)?.service ?? null,
       store: () => this.openDocuments(stateDir)?.store ?? null,
       teamVector: () => this.mobilePairing?.teamLog()?.vector() ?? {},

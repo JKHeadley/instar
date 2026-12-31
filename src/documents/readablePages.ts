@@ -16,6 +16,8 @@ import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 
 export interface ReadablePageDeps {
   config: () => unknown;
+  /** Keep the private viewer available when readers cannot link a computer. */
+  browserOn?: () => boolean;
   service: () => DocumentService | null;
   teamVector: () => Vector;
   /** The owner's own conversation: where a page with no better home becomes a document. */
@@ -25,7 +27,7 @@ export interface ReadablePageDeps {
 }
 
 /** Why documents do or do not replace pages right now. Only `replace` changes behavior. */
-export type ReplaceVerdict = 'replace' | 'documents-off' | 'no-service' | 'no-address' | 'no-owner-conversation' | 'fault';
+export type ReplaceVerdict = 'replace' | 'documents-off' | 'no-service' | 'no-address' | 'no-browser' | 'no-owner-conversation' | 'fault';
 
 export function replaceVerdict(d: ReadablePageDeps): ReplaceVerdict {
   if (!isDocumentsEnabled(d.config())) return 'documents-off';
@@ -33,6 +35,7 @@ export function replaceVerdict(d: ReadablePageDeps): ReplaceVerdict {
   const origin = d.linkOrigin ? d.linkOrigin() : null;
   if (!origin) return 'no-address';
   if (!d.ownerConversation()) return 'no-owner-conversation';
+  if (d.browserOn && !d.browserOn()) return 'no-browser';
   return 'replace';
 }
 

@@ -8,7 +8,7 @@
  *     signed with the machine's own identity;
  *   - a created document reads back, its comment list answers, the machine-to-machine page serves
  *     its rows, and the session-context block names it;
- *   - on a fleet config (no developmentAgent, documents.enabled omitted) every route is 503 documents-off.
+ *   - with documents explicitly disabled every route is 503 documents-off.
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import request from 'supertest';
@@ -213,10 +213,23 @@ describe('Instar Documents — feature is alive', () => {
     expect((await request(app).get('/docs/health').set(auth())).body.oldLinkGuarantee).toBe('replace');
   });
 
-  it('the old-link guarantee changes nothing on a fleet config: POST /view still makes pages', async () => {
+  it('without a permanent address the default still allows pages', async () => {
     const viewsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-e2e-views-')); dirs.push(viewsDir);
     const { app } = await boot({}, { viewer: new PrivateViewer({ viewsDir }), telegram: { getLifelineTopicId: () => 7 } });
     expect((await request(app).post('/view').set(auth()).send({ title: 'Page', markdown: '# p' })).status).toBe(201);
+  });
+
+  it('creates documents by default and keeps pages available without computer access', async () => {
+    const viewsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-e2e-views-')); dirs.push(viewsDir);
+    const { app } = await boot(
+      { tunnel: { enabled: false, type: 'named', hostname: 'docs.example.test' } },
+      { viewer: new PrivateViewer({ viewsDir }), telegram: { getLifelineTopicId: () => 7 } },
+    );
+    const created = await request(app).post('/docs').set(auth()).send({ title: 'Plan', markdown: '# Plan' });
+    expect(created.status).toBe(201);
+    expect(created.body.url).toBe(`https://docs.example.test/docs/${created.body.id}`);
+    expect((await request(app).get('/docs/health').set(auth())).body.oldLinkGuarantee).toBe('no-browser');
+    expect((await request(app).post('/view').set(auth()).send({ title: 'Page', markdown: '# Page' })).status).toBe(201);
   });
 
   it('a backup brings the documents to a new computer, readable, and says when they were copied', async () => {
@@ -239,8 +252,8 @@ describe('Instar Documents — feature is alive', () => {
     expect((await request(fresh.app).get(`/docs/${id}/data`).set(auth())).body).toMatchObject({ title: 'Plan', markdown: '# Plan\n\nWe ship in steps.\n' });
   });
 
-  it('is dark on a fleet config: 503 documents-off', async () => {
-    const { app } = await boot({});
+  it('honors explicit off on a development agent', async () => {
+    const { app } = await boot({ developmentAgent: true, documents: { enabled: false } });
     const r = await request(app).post('/docs').set(auth()).send({ title: 'x', markdown: 'y' });
     expect(r.status).toBe(503);
     expect(r.body.error).toBe('documents-off');

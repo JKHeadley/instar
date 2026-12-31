@@ -42,10 +42,10 @@ function app(config: unknown, session?: { placeKey: string; kind: string }, owne
 }
 
 describe('documents routes', () => {
-  it('answer 503 documents-off on a fleet config, and serve on a development agent', async () => {
-    const off = app({});
+  it('honor explicit off and serve documents by default without a development flag', async () => {
+    const off = app({ documents: { enabled: false } });
     expect((await request(off.a).post('/docs').send({ title: 't', markdown: 'm' })).status).toBe(503);
-    const on = app({ developmentAgent: true });
+    const on = app({});
     const created = await request(on.a).post('/docs').send({ title: 'Plan', markdown: '# Plan\n\nText.\n' });
     expect(created.status).toBe(201);
     const read = await request(on.a).get(`/docs/${created.body.id}/data`);

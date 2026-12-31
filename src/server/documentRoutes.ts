@@ -2,7 +2,7 @@
  * Instar Documents — the agent API, the phone reads, session context and health
  * (spec docs/specs/instar-document-viewer.md §3.7, §3.9, §4.2).
  *
- * Dark-gated (`documents.enabled`, dev-agent gate): every route answers 503 `documents-off` when
+ * On by default (`documents.enabled`). Every route answers 503 `documents-off` when
  * the switch resolves off. Every call resolves its principal (device signature, session token or
  * bearer), applies `mayDoDocument` through the service, and answers `404 unknown-document` for
  * anything the caller may not see, so nobody can probe.
@@ -36,7 +36,7 @@ export function documentsConfig(config: unknown): DocumentsConfig {
   return ((config as { documents?: DocumentsConfig } | null)?.documents) ?? {};
 }
 
-/** The dev-agent dark gate (DEV_GATED_FEATURES: documents), shared with the old-link guarantee. */
+/** The document switch is shared with the old-link guarantee. */
 export { isDocumentsEnabled } from '../documents/gate.js';
 
 export interface DocumentRouteDeps {

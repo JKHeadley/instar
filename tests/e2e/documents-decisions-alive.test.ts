@@ -9,7 +9,7 @@
  *     says "waiting for the owner's decision";
  *   - the phone routes are mounted behind the device signature (a bare call is refused, never 500);
  *   - the agent withdraws the question; nothing waits on the owner;
- * and on a fleet config every decision route is 503 documents-off.
+ * and with documents explicitly disabled every decision route is 503 documents-off.
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import request from 'supertest';
@@ -83,8 +83,8 @@ describe('Document decisions — feature is alive', () => {
     expect((await request(app).get('/docs/decisions/waiting').set(auth())).body.documents).toEqual([]);
   });
 
-  it('is dark on a fleet config: 503 documents-off', async () => {
-    const { app } = await boot({});
+  it('keeps decision routes closed when the owner turns documents off', async () => {
+    const { app } = await boot({ documents: { enabled: false } });
     expect((await request(app).get('/docs/decisions/waiting').set(auth())).status).toBe(503);
     expect((await request(app).post('/docs/00000000-0000-4000-8000-000000000000/decision-ask').set(auth()).send({ question: 'x' })).status).toBe(503);
   });

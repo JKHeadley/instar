@@ -48,8 +48,16 @@ describe('replaceVerdict: documents replace pages only when they can serve', () 
     expect(replaceVerdict(deps)).toBe('replace');
     expect(documentsReplaceViews(deps)).toBe(true);
   });
-  it('changes nothing on a fleet config (documents off)', () => {
-    const { deps } = setup({ config: () => ({}) });
+  it('keeps an omitted document switch on across repeated reads and honors explicit choices', () => {
+    const config = Object.freeze({ documents: Object.freeze({}) });
+    const { deps } = setup({ config: () => config });
+    expect(replaceVerdict(deps)).toBe('replace');
+    expect(replaceVerdict(deps)).toBe('replace');
+    expect(replaceVerdict({ ...deps, browserOn: () => false })).toBe('no-browser');
+    expect(replaceVerdict({ ...deps, config: () => ({ documents: { enabled: true } }) })).toBe('replace');
+  });
+  it('keeps pages when the owner switches documents off on a development agent', () => {
+    const { deps } = setup({ config: () => ({ developmentAgent: true, documents: { enabled: false } }) });
     expect(replaceVerdict(deps)).toBe('documents-off');
     expect(publishAsDocument(deps, 't', 'm')).toBeNull();
   });
