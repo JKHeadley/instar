@@ -34,7 +34,6 @@ afterEach(() => {
 const NOW = 1_800_000_000_000;
 const modes = {
   'identityReannounce.enabled': 'live' as const,
-  'observedEndpoints.enabled': 'dry-run' as const,
   'recoveryKeyEscrow.enabled': 'live' as const,
 };
 
@@ -184,21 +183,30 @@ describe('machine identity activation production boot order', () => {
     }, 'standby');
     let clock = NOW;
     let capacities = [peer(clock - 1_000)];
+    const legacyMode = { 'observedEndpoints.enabled': 'live' } as const;
     const refresh = () => activateMachineIdentityAfterAuthenticatedPull({
       pullAuthenticatedPresence: async () => {}, selfMachineId: original.machineId,
       requiredPeerMachineIds: ['m-peer'], capacities: () => capacities,
-      localModes: modes, stateDir, now: () => clock,
+      localModes: { ...modes, ...legacyMode }, stateDir, now: () => clock,
     });
     expect((await refresh()).allowed).toBe(true);
     clock += 25 * 60 * 60_000;
     capacities = [peer(clock - 1_000)];
     expect((await refresh()).allowed).toBe(true);
+    const file = path.join(stateDir, 'state', 'machine-identity-activation-proof.json');
+    const proof = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(proof.localModes).toEqual(modes);
+    // An older version persisted all three modes. Boot must accept that proof too.
+    Object.assign(proof.localModes, legacyMode);
+    fs.writeFileSync(file, JSON.stringify(proof));
+    expect(hasFreshMachineIdentityActivationProof(stateDir, {
+      ...modes, 'recoveryKeyEscrow.enabled': 'dry-run',
+    }, ['m-peer'], clock)).toBe(false);
     removeTree(path.join(stateDir, 'machine'));
     const config = {
       projectName: 'refresh', projectDir: root, stateDir, developmentAgent: true,
       multiMachine: {
         identityReannounce: { enabled: true, dryRun: false },
-        observedEndpoints: { enabled: true, dryRun: true },
         recoveryKeyEscrow: { enabled: true, dryRun: false },
       }, messaging: [], monitoring: {}, updates: {},
     } as unknown as InstarConfig;

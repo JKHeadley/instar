@@ -51,7 +51,6 @@ describe('machine identity production boot recovery', () => {
       projectName: 'dry', projectDir: root, stateDir, developmentAgent: true,
       multiMachine: {
         identityReannounce: { enabled: true, dryRun: true },
-        observedEndpoints: { enabled: true, dryRun: true },
         recoveryKeyEscrow: { enabled: true, dryRun: true },
       },
       messaging: [], monitoring: {}, updates: {},
@@ -258,7 +257,6 @@ describe('machine identity production boot recovery', () => {
       projectName: 'live', projectDir: root, stateDir, developmentAgent: true,
       multiMachine: {
         identityReannounce: { enabled: true, dryRun: false },
-        observedEndpoints: { enabled: true, dryRun: false },
         recoveryKeyEscrow: { enabled: true, dryRun: false },
       }, messaging: [], monitoring: {}, updates: {},
     } as unknown as InstarConfig;
