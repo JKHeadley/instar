@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-30T04:48:19.450Z",
+  "slug": "group-less-work-in-the-background-and-a-right-start-of-idle-time",
+  "headCommit": "7103de212dcbd3cb892198d02b5e27916897865d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 195,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionRefresh.ts",
+      "src/core/claudeResumeTranscript.ts",
+      "src/core/cloneLargeFile.ts",
+      "src/messaging/telegram-origin/OriginConfigReader.ts",
+      "src/monitoring/McpIdleOffloadSweep.ts"
+    ],
+    "addedLines": 149,
+    "deletedLines": 46
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3c2f0680cd14187406f184f2c96d929b6bc574cb2799ea91b46dc74ae51721c4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One timer per thread is added; it ends that thread once and starts nothing."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Few files. The first concerns the secret store: the thread that resolves the secrets of the settings is kept for half a minute, inside the minute a key may be remembered, and ends at once when a file changes. The second counts idle time from the first idle look. The third lets the Mac clone a record instead of writing it a second time, and falls back to the full copy. No setting, no stored form and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T04-47-56-277Z-group-less-work-in-the-background-and-a-right-start-of-idle-time-c7245b17.json",
+      "hash": "932c3391921c9e89970ee7dff9408e0aab6c8dc3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-less-work-in-the-background-and-a-right-start-of-idle-time.md",
+      "hash": "72338e7e925ea8b95b7af364860baf5865c82d8d",
+      "stagedHash": "72338e7e925ea8b95b7af364860baf5865c82d8d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 89
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "0c9daad9cf1701d5add454b180f88900539ce251",
+        "stagedBlob": "f451380b89e85592879a061ccdd34051e44be455"
+      },
+      {
+        "path": "src/core/claudeResumeTranscript.ts",
+        "added": 4,
+        "deleted": 13,
+        "baseBlob": "83e2b7389121260d900d474a7f24b4645069da63",
+        "stagedBlob": "59248bc8e85ce0870544ee49f5bf1330ca248661"
+      },
+      {
+        "path": "src/core/cloneLargeFile.ts",
+        "added": 89,
+        "deleted": 1,
+        "baseBlob": "553f06c955208e694b223102d5ec306bcd565103",
+        "stagedBlob": "6b3091c078ada36d68294b695717c47a48cbd503"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginConfigReader.ts",
+        "added": 43,
+        "deleted": 15,
+        "baseBlob": "fc36e3e3ce8dce816997e848ee087cd98e5510ef",
+        "stagedBlob": "90308740a1d725a86a43c6958ef06c625cc74120"
+      },
+      {
+        "path": "src/monitoring/McpIdleOffloadSweep.ts",
+        "added": 10,
+        "deleted": 16,
+        "baseBlob": "22132743da07507520059914d3360cf1bef0ec03",
+        "stagedBlob": "a479ab3b2f632e5ec012509105f3a847f6c7b152"
+      }
+    ]
+  }
+}
