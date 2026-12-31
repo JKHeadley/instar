@@ -20,6 +20,7 @@ import type { SourceReading } from '../core/MomentumWaitCheck.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointSelection } from './peerUrlGuard.js';
 
 export interface S12bRuntimeDeps {
+  assessmentLetters?: import('../core/MomentumCaptureService.js').AssessmentLetters;
   inventoryReaders: HeldAccessReaders;
   resolveChiefOfStaff: () => Promise<Recipient | null>;
   resolveAlarm?: (route: 'chief' | 'diagnosis', diagnosticsKey?: string | null) => Promise<Recipient | null>;
@@ -146,6 +147,22 @@ export function buildS12bDeps(h: S12bServerHandles): S12bRuntimeDeps {
       },
     },
     resolveConversation,
+    assessmentLetters: {
+      send: async (key, step, count, current) => {
+        const target = step === 'owner' ? key : h.chiefOfStaffConversation();
+        if (!target || target === h.operatorConversation()) return { phase: 'missing' };
+        const to = await resolveConversation(target);
+        if (!current()) return { phase: 'cancelled' };
+        if (!to) return { phase: 'missing' };
+        const result = await h.routerSend(
+          { agent: h.projectName, session: 'project-momentum', machine: h.selfMachineId },
+          { agent: h.projectName, session: to.session, machine: to.machineId === h.selfMachineId ? 'local' : to.machineId },
+          'request', 'high', 'Project progress could not be assessed',
+          'The progress assessment for ' + key + ' could not be completed on ' + count +
+          ' consecutive checks. Please check the evidence source. Keep this internal.');
+        return { phase: result.phase ?? 'unknown', messageId: result.messageId };
+      },
+    },
     // These are internal requests. In particular a missing Chief never selects the lifeline.
     resolveAlarm: async (route, diagnosticsKey) => {
       const chief = h.chiefOfStaffConversation();

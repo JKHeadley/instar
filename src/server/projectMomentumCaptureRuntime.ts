@@ -30,6 +30,7 @@ import { wakeIntentId } from '../core/MomentumStall.js';
 import type { WakeRequestPlan } from '../core/MomentumStopgapBridge.js';
 
 export interface CaptureRuntimeDeps {
+  assessmentLetters?: import('../core/MomentumCaptureService.js').AssessmentLetters;
   stateDir: string;
   enabled: () => boolean;
   holdsLease: () => boolean;
@@ -153,6 +154,9 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     });
   }
   const capture = new MomentumCaptureService({
+    assessmentUnion: d.unread?.union,
+    assessmentLetters: d.assessmentLetters,
+    canSendAssessment: () => d.holdsLease(),
     enabled: d.enabled,
     isOwnerPaused: d.isOwnerPaused,
     readUnion: d.union,

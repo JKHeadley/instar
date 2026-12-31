@@ -907,3 +907,146 @@ it('checks the live stalled step again when a named wait arrives after assessmen
   entries.push(rec('momentum-wait', { conversationKey: KEY, waitId: 'w', objective: 'o', accountableParty: 'outside-party', reason: 'external', holds: ['n1'], evidence: [{ type: 'pr', ref: '1' }], reviewDeadline: '2026-12-01T00:00:00Z' }));
   expect(momentumRetryObservation(entries, KEY, T0 + MIN)?.state).toBe('waiting');
 });
+
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { JournalSyncApplier } from '../../src/core/JournalSyncApplier.js';
+import { ReplicatedPeerStreamReader } from '../../src/core/ReplicatedPeerStreamReader.js';
+import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
+import { PROJECT_MOMENTUM_KIND_REGISTRATION, PROJECT_MOMENTUM_RECORD_KIND, buildMomentumRecordData, momentumRecordKey, validateServerCaptureBody } from '../../src/core/ProjectMomentumRecords.js';
+import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
+
+describe('repeated unreadable project assessments', () => {
+  const hour = 60 * MIN;
+  const initial = () => store([node(), rec('momentum-freshness', {
+    at: T0 - 1, verdict: 'couldnt-check', eventId: 'one-turn', lastTurnEndAt: T0 - 1,
+  }, 'server')]);
+
+  function replicate(s: ReturnType<typeof store>, dir: string, machine: string, self: string) {
+    const registry = new ReplicatedKindRegistry();
+    registry.register(PROJECT_MOMENTUM_KIND_REGISTRATION);
+    const applier = new JournalSyncApplier({ stateDir: dir, replicatedRegistry: registry });
+    const kind = PROJECT_MOMENTUM_RECORD_KIND;
+    const entries = s.written.filter(r => r.type === 'momentum-freshness').map((r, i) => {
+      const at = Number(r.body.at);
+      const body = validateServerCaptureBody('momentum-freshness', r.body);
+      const recordKey = momentumRecordKey('momentum-freshness', KEY, ['freshness']);
+      const data = buildMomentumRecordData({ type: 'momentum-freshness', writerRole: 'server',
+        conversationKey: KEY, body, recordKey })({ physical: T0 - 100 + i, logical: 0, node: machine }, machine)!;
+      return { seq: i + 1, ts: new Date(at).toISOString(), machine, kind, data };
+    });
+    applier.apply(machine, [{ kind, incarnation: 'inc-peer', entries }]);
+    const current = path.join(dir, 'state', 'coherence-journal', 'peers', machine + '.' + kind + '.jsonl');
+    const lines = fs.readFileSync(current, 'utf8').trimEnd().split('\n');
+    expect(lines).toHaveLength(entries.length);
+    fs.writeFileSync(current.replace(/\.jsonl$/, '.123.jsonl'), lines.slice(0, 10).join('\n') + '\n');
+    fs.writeFileSync(current, lines.slice(10).join('\n') + '\n');
+    const peers = new ReplicatedPeerStreamReader({ stateDir: dir, registry, selfMachineId: self, autoRebuild: false });
+    const read = createMomentumUnionReader({ selfMachineId: self, peers,
+      journal: { flush: () => {}, readKindComplete: () => ({ complete: true, entries: [] }) } })();
+    expect(read.complete).toBe(true);
+    expect(read.entries).toHaveLength(1);
+    return read.entries;
+  }
+
+  function scenario(s: ReturnType<typeof store>, sent: string[], outcomes: string[] = [], peers: MomentumUnionEntry[] = []) {
+    let at = T0, readable = false;
+    const deps: Partial<CaptureDeps> = {
+      now: () => at, linkedProgressAttempt: () => readable ? { key: 'binding', attemptKey: null } : null,
+      assessmentUnion: () => ({ complete: true, entries: [...peers, ...s.entries] }),
+      canSendAssessment: () => true,
+      assessmentLetters: { send: async (_key, step, count) => {
+        sent.push(step + '-' + count);
+        const phase = outcomes.shift() ?? 'received';
+        if (phase === 'throw') throw new Error('routing error');
+        return { phase };
+      } },
+    };
+    const { svc } = capture(s, deps);
+    return async (i: number, ok = false) => {
+      at = T0 + i * hour;
+      readable = ok;
+      expect(await svc.reassess(KEY)).toBe(true);
+      return latestFreshness(s.entries, KEY)?.assessment;
+    };
+  }
+
+  it('carries 45 assessments of one event through two real peer files and sends two letters in all', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assessment-peer-'));
+    try {
+      const sent: string[] = [];
+      const a = initial(), b = initial();
+      const first = scenario(a, sent);
+      for (let i = 0; i < 20; i++) await first(i);
+      expect(sent).toEqual(['owner-3']);
+      const remote = replicate(a, path.join(dir, 'b'), 'm_a', 'm_b');
+      const second = scenario(b, sent, [], remote);
+      for (let i = 20; i < 45; i++) await second(i);
+      const last = replicate(b, path.join(dir, 'a'), 'm_b', 'm_a');
+      expect(latestFreshness(last, KEY)).toMatchObject({ eventId: 'one-turn',
+        assessment: { first: T0, count: 45, owner: true, chief: true } });
+      expect(sent).toEqual(['owner-3', 'chief-25']);
+    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/MomentumCaptureService.test.ts' }); }
+  });
+
+  it('starts at one after a legacy row, ignores replay and resets both letters on a readable assessment', async () => {
+    const sent: string[] = [];
+    const tick = scenario(initial(), sent);
+    expect(await tick(0)).toMatchObject({ count: 1 });
+    await tick(0); await tick(1); await tick(2); await tick(24);
+    expect(await tick(25, true)).toMatchObject({ count: 0, owner: false, chief: false });
+    await tick(26); await tick(27); await tick(28); await tick(50);
+    expect(sent).toEqual(['owner-3', 'chief-4', 'owner-3', 'chief-4']);
+  });
+
+  it('retries immediate failures on another assessment and routes a missing owner to the Chief once', async () => {
+    const sent: string[] = [];
+    const tick = scenario(initial(), sent, ['failed', 'missing', 'delivered']);
+    for (const i of [0, 1, 2, 3, 4, 25]) await tick(i);
+    expect(sent).toEqual(['owner-3', 'owner-4', 'chief-4']);
+  });
+
+  it('sends the third-miss letter even when the Chief was reached at the second miss', async () => {
+    const sent: string[] = [];
+    const tick = scenario(initial(), sent);
+    for (const i of [0, 24, 25, 26]) await tick(i);
+    expect(sent).toEqual(['chief-2', 'owner-3']);
+  });
+
+  it.each(['failed', 'throw'])('retries an owner result of %s independently of the Chief', async phase => {
+    const sent: string[] = [];
+    const tick = scenario(initial(), sent, [phase]);
+    for (const i of [0, 1, 24, 25, 26]) await tick(i);
+    expect(sent).toEqual(['owner-3', 'chief-3', 'owner-4']);
+  });
+
+  it('retries an incomplete pooled read without losing either the handoff or a reset', async () => {
+    const s = initial(), sent: string[] = [];
+    const tick = scenario(s, sent);
+    await tick(0); await tick(1); await tick(2);
+    let complete = false;
+    const { svc } = capture(s, { now: () => T0 + 3 * hour,
+      assessmentUnion: () => ({ complete, entries: s.entries }),
+      s10: { machineId: 'm_a', ledger: { held: () => false } } as unknown as CaptureDeps['s10'] });
+    const before = s.written.length;
+    expect(await svc.reassess(KEY)).toBe(false);
+    svc['s10Skipped']({ ...turnEnd(T0), id: 'one-turn' } as Parameters<MomentumCaptureService['handle']>[0]);
+    expect(s.written).toHaveLength(before);
+    expect(await tick(3)).toMatchObject({ count: 4, owner: true });
+    expect(await tick(4)).toMatchObject({ count: 5 });
+    expect(await tick(5)).toMatchObject({ count: 6 });
+    expect(sent).toEqual(['owner-3']);
+    complete = true;
+    expect(await tick(6, true)).toMatchObject({ count: 0 });
+  });
+
+  it('keeps the real assessment time and count on a skipped scan', async () => {
+    const s = initial();
+    await scenario(s, [])(0);
+    const { svc } = capture(s, { now: () => T0 + hour, s10: {
+      machineId: 'm_a', ledger: { held: () => false },
+    } as unknown as CaptureDeps['s10'] });
+    svc['s10Skipped']({ ...turnEnd(T0), id: 'one-turn' } as Parameters<MomentumCaptureService['handle']>[0]);
+    expect(latestFreshness(s.entries, KEY)).toMatchObject({ receiptScan: 'unknown',
+      assessment: { count: 1, at: T0 } });
+  });
+});

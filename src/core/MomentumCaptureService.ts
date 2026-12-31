@@ -43,7 +43,15 @@ export const FRESH_FOR_WAKE_MS = 15 * 60_000;
 
 export interface CaptureRecord { type: 'momentum-freshness' | 'stop-record' | 'wake-intent' | 'momentum-state'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }
 
+import { assessmentState } from './ProjectMomentumRecords.js';
+export interface AssessmentLetters {
+  send(key: string, step: 'owner' | 'chief', count: number, current: () => boolean): Promise<{ phase: string; messageId?: string }>;
+}
+
 export interface CaptureDeps {
+  assessmentLetters?: AssessmentLetters;
+  assessmentUnion?: () => MomentumUnionRead;
+  canSendAssessment?: () => boolean;
   enabled: () => boolean;
   readUnion: () => MomentumUnionRead;
   write: (r: CaptureRecord) => { outcome: string };
@@ -210,7 +218,10 @@ export class MomentumCaptureService {
       }
       const read = this.d.readUnion();
       const latest = read.complete ? latestFreshness(read.entries, e.conversationKey) : null;
-      if (latest) this.d.write({ type: 'momentum-freshness', conversationKey: e.conversationKey, keyParts: ['freshness'], body: { ...latest, conversationKey: e.conversationKey, at: this.now(), turnRef: e.turnId ?? null, ...(typeof e.turnSeq === 'number' ? { turnSeq: e.turnSeq } : {}), captureMachineId: s10.machineId, receiptScan: 'unknown' } });
+      const all = this.d.assessmentUnion?.() ?? read;
+      if (!all.complete) return;
+      const assessment = latestFreshness(all.entries, e.conversationKey)?.assessment;
+      if (latest) this.d.write({ type: 'momentum-freshness', conversationKey: e.conversationKey, keyParts: ['freshness'], body: { ...latest, assessment, conversationKey: e.conversationKey, at: this.now(), turnRef: e.turnId ?? null, ...(typeof e.turnSeq === 'number' ? { turnSeq: e.turnSeq } : {}), captureMachineId: s10.machineId, receiptScan: 'unknown' } });
       s10Evidence('scan-unknown', e.conversationKey, { reason: 'skipped' });
     } catch (err) {
       momentumDegradationReporter.report({ feature: 'ProjectMomentum.s10.skipped', primary: 'Record a skipped turn end as an unknown scan', fallback: 'Leave it unrecorded', reason: `write failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'A held delivery may wait for the capture-unavailable or repair path instead of the outcome-unknown rule.' }, e.conversationKey);
@@ -280,7 +291,52 @@ export class MomentumCaptureService {
     }).sort();
   }
 
+  private readonly assessing = new Set<string>();
+
+  // One turn may be assessed many times. Replicas retain only the newest freshness row.
+  private async advanceRun(key: string, now: number, verdict: string) {
+    const read = (this.d.assessmentUnion ?? this.d.readUnion)();
+    if (!read.complete) return null;
+    const previous = latestFreshness(read.entries, key);
+    const prior = assessmentState(previous?.assessment);
+    if (prior && prior.at >= now) return prior;
+    const miss = verdict === 'couldnt-check';
+    const count = miss ? (prior?.count ?? 0) + 1 : 0;
+    const run = { at: now, count, first: count > 1 ? prior!.first : now,
+      fallback: count > 1 && !!prior?.fallback, owner: count > 1 && !!prior?.owner, chief: count > 1 && !!prior?.chief };
+    const letters = this.d.assessmentLetters;
+    if (!letters || !miss || run.fallback) return run;
+    const current = () => {
+      if (!this.d.enabled() || !this.d.canSendAssessment?.()) return false;
+      const check = (this.d.assessmentUnion ?? this.d.readUnion)();
+      return check.complete && latestFreshness(check.entries, key)?.at === previous?.at;
+    };
+    const send = async (step: 'owner' | 'chief') => {
+      try {
+        const result = await letters.send(key, step, count, current);
+        if (['received', 'queued', 'relaying', 'delivered', 'read'].includes(result.phase)) run[step] = true;
+        return result.phase;
+      } catch (err) {
+        momentumDegradationReporter.report({ feature: 'ProjectMomentum.assessment', primary: 'Send an internal assessment letter',
+          fallback: 'Retry on the next unreadable assessment', reason: err instanceof Error ? err.message : String(err),
+          impact: 'The assessment remains visible without a confirmed handoff.' }, key);
+        return 'failed';
+      }
+    };
+    const missing = count >= 3 && !run.owner && current() && await send('owner') === 'missing';
+    if (!run.chief && (missing || now - run.first >= 86_400_000) && current()) await send('chief');
+    if (missing && run.chief) run.fallback = true;
+    return run;
+  }
+
   private async assess(key: string, turn: AssessTurn | null, opts: { openOnStall?: boolean; quietForMs?: number; candidates?: string[] } = {}): Promise<'ok' | 'retry' | 'failed'> {
+    if (this.assessing.has(key)) return 'retry';
+    this.assessing.add(key);
+    try { return await this.assessOnce(key, turn, opts); }
+    finally { this.assessing.delete(key); }
+  }
+
+  private async assessOnce(key: string, turn: AssessTurn | null, opts: { openOnStall?: boolean; quietForMs?: number; candidates?: string[] } = {}): Promise<'ok' | 'retry' | 'failed'> {
     const read = this.d.readUnion();
     if (!read.complete) {
       momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.journal', primary: 'Read the full Momentum journal', fallback: 'Could not check', reason: read.reason ?? 'incomplete journal', impact: 'No progress verdict or wake is produced from partial evidence.' });
@@ -292,7 +348,8 @@ export class MomentumCaptureService {
     if (view.nodes.length === 0) {
       // Not enrolled. A project that left Momentum gets a final freshness with no next assessment, so it stops coming due.
       if (latest && latest.nextAssessmentAt !== null && latest.nextAssessmentAt !== undefined) {
-        const w = this.d.write({ type: 'momentum-freshness', conversationKey: key, keyParts: ['freshness'], body: { ...latest, conversationKey: key, at: now, verdict: 'idle', stalledNodes: [], nextAssessmentAt: null } });
+        if (this.d.assessmentUnion && !this.d.assessmentUnion().complete) return 'retry';
+        const w = this.d.write({ type: 'momentum-freshness', conversationKey: key, keyParts: ['freshness'], body: { ...latest, assessment: undefined, conversationKey: key, at: now, verdict: 'idle', stalledNodes: [], nextAssessmentAt: null } });
         return w.outcome === 'emitted' ? 'ok' : 'failed';
       }
       return 'ok';
@@ -416,9 +473,12 @@ export class MomentumCaptureService {
       ? view.nodes.find(n => candidates.has(n.nodeId) && a.stalledNodes.includes(n.nodeId) && readyContinuationStep(n) &&
           n.check.type !== 'owner-confirms')?.nodeId
       : undefined;
+    const assessment = await this.advanceRun(key, now, a.verdict);
+    if (!assessment) return 'retry';
     const fresh = this.d.write({
       type: 'momentum-freshness', conversationKey: key, keyParts: ['freshness'],
       body: {
+        assessment,
         // A released wait is news until the next turn. A routine reassessment is not.
         ...(releasedNode ? { releasedNode } : {}),
         conversationKey: key, at: now, lastTurnEndAt, verdict: a.verdict, stalledNodes: a.stalledNodes, nextAssessmentAt, fingerprints, turnFingerprints, reassessStep: step,
