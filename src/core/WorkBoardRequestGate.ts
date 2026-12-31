@@ -34,6 +34,10 @@ export interface GateCommitmentRow {
   id: string;
   originMachineId: string;
   status: string;
+  nextUpdateDueAt?: string;
+  checkInAt?: string;
+  softDeadlineAt?: string;
+  hardDeadlineAt?: string;
   createdAt: string;
   source?: 'agent' | 'sentinel' | 'manual';
   userRequest: string;
@@ -162,6 +166,8 @@ function requestTitle(text: string, sourceMessageId?: string): string {
     }).trim();
   return /[\p{L}\p{N}]/u.test(title) ? title : text;
 }
+
+export const DELIVERY_QUESTION = "Is everything the person asked for done? Then send this delivery's proof with the item. Is something left? Open this promise again with the rest in the reason, and set its next day.";
 
 export class WorkBoardRequestGate {
   /** Replica commitments the sweep skipped as stale backfill (the origin's bookkeeping is not ours to write). */
@@ -517,6 +523,26 @@ export class WorkBoardRequestGate {
     }
     out.archived = this.archiveFinished(budget, states);
     return out;
+  }
+
+  /** One local snapshot per look. Own rows precede replicas. Missing rows have no date. */
+  holdStatus() {
+    const rows = new Map<string, GateCommitmentRow>();
+    for (const row of this.d.commitments.list()) {
+      const id = commitmentRefId(row.originMachineId, row.id);
+      if (!rows.has(id)) rows.set(id, row);
+    }
+    return (card: CardView['card']) => {
+      const linked = card.refs.filter(r => r.kind === 'commitment').map(r => rows.get(r.id));
+      let day = 0;
+      for (const p of linked) {
+        if (!p || !OPEN_STATUSES.has(p.status)) continue;
+        const dates = p.nextUpdateDueAt ? [p.nextUpdateDueAt] : [p.checkInAt, p.softDeadlineAt, p.hardDeadlineAt];
+        const times = dates.map(d => Date.parse(d ?? '')).filter(Number.isFinite);
+        if (times.length) day = Math.max(day, Math.min(...times));
+      }
+      return { day, delivered: linked.length > 0 && linked.every(p => p?.status === 'delivered') };
+    };
   }
 
   private promiseStates(rows: GateCommitmentRow[]) {
