@@ -248,6 +248,59 @@ describe('automatic sign-in repairs', () => {
       await check(app, true);
     }
   });
+  it('ends a notice only when the account it names works again, also inside a folded one and across a gap', async () => {
+    const works = (id: string) => ({ id, nickname: 'Example ' + id, framework: 'claude-code', status: 'active', loginCheck: 'unavailable',
+      machineId: 'm1', machineNickname: 'Station m1' });
+    const { app, feeds, at } = fixture(['m1', 'm1'], ['m1'], ['m1']);
+    const notices = (feeds['/attention?scope=pool&status=OPEN'].body as { items: Array<Record<string, unknown>> }).items;
+    const name = (...accounts: Array<string | undefined>) => accounts.forEach((id, i) => {
+      notices[i].conditionKey = id && `subscription-relogin:${id}:m1`;
+    });
+    const read = (...accounts: Array<Record<string, unknown>>) => {
+      feeds[accountPath] = { status: 200, body: { enabled: true, accounts, pool: { failed: [] } } };
+    };
+    let time = 0;
+    const see = async (visible: boolean, minutes = 1) => { at(time += minutes); await check(app, visible); };
+    // Another account's open sign-in on the same computer covers its own notice, never one that names an absent account.
+    name('am1', 'am1');
+    await see(false);
+    const actionable = feeds[accountPath];
+    for (const other of ['am1', 'second']) {
+      name(other, 'second');
+      feeds[accountPath] = actionable;
+      await see(true);
+      feeds[accountPath] = gap();
+      await see(true);
+    }
+    name('first', 'second');
+    read(works('first'), works('second'));
+    await see(false);
+    // The computer goes quiet for a moment: the last good answer holds for the half hour, not longer.
+    const settled = feeds[accountPath];
+    feeds[accountPath] = gap();
+    await see(false, 29);
+    await see(true, 2);
+    feeds[accountPath] = settled;
+    await see(false);
+    // One works; the other waits, has an unknown state, is not listed, holds another login, or is not named at all.
+    for (const other of [{ status: 'needs-reauth' }, { status: 'paused' }, { id: 'third' }, { machineId: 'm2' },
+      { identityDrifted: true, identityDrift: { repairState: 'repairing', detectedAt: iso(-5) } }]) {
+      read(works('first'), { ...works('second'), ...other });
+      await see(true);
+      feeds[accountPath] = gap();
+      await see(true);
+    }
+    read(works('first'), works('second'));
+    name('first', undefined);
+    await see(true);
+    name('first', 'second');
+    notices[1].machineId = 'm2';
+    await see(true);
+    notices[1].machineId = 'm1';
+    await see(false);
+    feeds[repairPath] = fixture(['m1'], [], ['m1']).feeds[repairPath];
+    await see(true);
+  });
   it('names unread sign-ins without hiding an unverified second machine or changing the unfiltered list', async () => {
     const { app, feeds, at } = fixture(['m1'], ['m1'], ['m1']);
     await check(app, false);
@@ -296,6 +349,8 @@ describe('automatic sign-in repairs', () => {
         title: 'Claude Code sign-in repair', conditionKey: `subscription-relogin:${account}:m1`,
         description: 'Automated sign-in paused and needs you. Open https://sample.invalid/dashboard?tab=subscriptions to continue, or tap Sign in to finish it from your phone.',
       });
+      const pool = feeds[accountPath].body as { accounts: Array<Record<string, unknown>> };
+      pool.accounts = pool.accounts.flatMap(a => ['first', 'second'].map(id => ({ ...a, id, nickname: 'Example ' + id })));
       for (const contract of [undefined, 'in-place-v1', 'in-place-v2']) {
         const { body } = await liveIds(app, contract);
         const rows = body.items.filter((i: { id: string }) => i.id.startsWith('subscription-relogin|'));
