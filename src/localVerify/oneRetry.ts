@@ -4,8 +4,9 @@
  *
  * The repeat alone of a failed test file exists already; it is refused for a file whose imports reach the
  * change. Until that time such a file may have it too, if at most two cases failed in the whole run and the
- * change does not edit the test file. It gets 60 seconds, and every failed case has to pass by name. A case
- * that was saved this way before is not saved again.
+ * change does not edit the test file. It gets 60 seconds, and every failed case has to pass by name. If the
+ * failed cases can be picked by name, only they run, once, and not their whole file after them. A case that
+ * was saved this way before is not saved again.
  *
  * Every try, and every red file that got none, is one line in ONE_RETRY_FILE.
  */
