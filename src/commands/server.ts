@@ -4777,7 +4777,7 @@ function wireWhatsAppRouting(
  * initialMessage to spawnInteractiveSession, which handles wait-for-ready and
  * injection internally — the same code path that Telegram uses successfully.
  */
-function wireIMessageRouting(
+export function wireIMessageRouting(
   imessage: import('../messaging/imessage/IMessageAdapter.js').IMessageAdapter,
   sessionManager: SessionManager,
 ): void {
