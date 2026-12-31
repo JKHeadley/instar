@@ -303,16 +303,20 @@ export function noteAgySessionLog(input: {
   runPid?: number | null;
   /** D91/D116: a CLI /usage reading agrees the window is exhausted. */
   cliAgrees?: boolean;
+  /** When the wall record was written. After a restart the log is read again from its start, and "resets in 44m" counts from the record, not from the reading. Default: nowMs. */
+  wallAtMs?: number | null;
 }): boolean {
   const rec = agyLogQuotaWallRecord(input.logText);
   if (!rec) return false;
   const line = rec.message;
+  const untilMs = agyWallUntilMs(line, null, input.wallAtMs ?? input.nowMs);
+  if (untilMs <= input.nowMs) return false; // an old record: this limit is over
   const pidMatches = input.pidMatches ?? (typeof input.runPid === 'number' && input.runPid > 0 && rec.pid === input.runPid);
   // D91/D116: a wall read from the session's own log walls HERE; it is published to peers
   // only when the pid matches AND a CLI /usage reading agrees (absent = not corroborated).
   (input.gate ?? antigravityQuotaGate()).markWalled(
     input.accountId ?? AGY_DEFAULT_HOME_GATE_ID,
-    agyWallUntilMs(line, null, input.nowMs),
+    untilMs,
     input.nowMs,
     quotaGroupForModel(input.model),
     undefined,
