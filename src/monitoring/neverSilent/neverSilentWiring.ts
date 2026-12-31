@@ -15,6 +15,7 @@ import type { IntelligenceFramework } from '../../core/intelligenceProviderFacto
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../../core/frameworkFacts.js';
 import { classifyLoginExpired } from '../../core/LoginExpiredSignature.js';
 import { isSystemOrProxyMessage } from '../../messaging/shared/isSystemOrProxyMessage.js';
+import { QUOTA_LINE_START } from '../../messaging/userNotices.js';
 import { opensAsReceipt } from '../PresenceProxy.js';
 import type { IntelligenceProvider } from '../../core/types.js';
 
@@ -66,6 +67,8 @@ export interface NeverSilentWiringInput {
   sessionFacts: (tmuxSession: string) => Omit<SessionFacts, 'tmuxSession'> | null;
   /** The machine this conversation's waiting message is held for in the inbound queue, or null. */
   awaitingMachineFor?: (platform: ConversationPlatform, key: string) => string | null;
+  /** Telegram's own look for a used-up account is still to come, or under way, for this topic. */
+  reasonLookOpenFor?: (topicId: number) => boolean;
   isProtected: (tmuxSession: string) => boolean;
   capturePane: (tmuxSession: string) => string | null;
   // pool
@@ -95,7 +98,7 @@ export interface NeverSilentWiringInput {
    */
   enabledFrameworks?: () => readonly string[] | null | undefined;
   // notices
-  sendTelegramNotice: (topicId: number, text: string, inboundMessageId: string, button?: { text: string; data: string }, sendId?: string) => Promise<string | null | NoticeUndelivered>;
+  sendTelegramNotice: (topicId: number, text: string, inboundMessageId: string, button?: { text: string; data: string }, sendId?: string, kind?: 'waiting' | 'status') => Promise<string | null | NoticeUndelivered>;
   /** What became of one Telegram try, from its send record. */
   telegramNoticeOutcome?: (topicId: number, sendId: string) => Promise<NoticeSendOutcome>;
   sendSlackNotice: (channelId: string, text: string) => Promise<string | null | NoticeUndelivered>;
@@ -184,6 +187,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     resolveSession: resolve,
     ...(input.awaitingMachineFor ? { awaitingMachine: input.awaitingMachineFor } : {}),
     capturePane: input.capturePane,
+    reasonLookOpen: (platform, key) => platform === 'telegram' && (input.reasonLookOpenFor?.(Number(key)) ?? false),
     authStatus: async (framework, configHome) => {
       const reader = framework ? ENGINE_LOGIN_READERS[framework as IntelligenceFramework] : undefined;
       if (!reader || !configHome) return null;
@@ -258,11 +262,11 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       return input.writeFramework(topicId, from, from && fromUpdatedBy ? `${NEVER_SILENT_RESTORED_PIN_PREFIX}${fromUpdatedBy}` : `${NEVER_SILENT_SYSTEM_PRINCIPAL}:restore`);
     },
     noticeOutcome: async (platform, key, sendId) => platform === 'telegram' && input.telegramNoticeOutcome ? input.telegramNoticeOutcome(Number(key), sendId) : null,
-    sendNotice: async (platform, key, text, button, sendId) => {
+    sendNotice: async (platform, key, text, button, sendId, kind) => {
       if (platform === 'telegram') {
         // The newest open obligation that has an id: the never-silent floor needs a non-empty one (§2.5).
         const newest = store.openFor(platform, key).filter((o) => o.inboundMessageId).at(-1)?.inboundMessageId ?? '';
-        return input.sendTelegramNotice(Number(key), text, newest, button, sendId);
+        return input.sendTelegramNotice(Number(key), text, newest, button, sendId, kind);
       }
       return input.sendSlackNotice(key, text);
     },
@@ -306,6 +310,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       }
       const text = (row.text ?? '').trim();
       if (text.startsWith('🔭')) { watcher.onStandby(platform, key); return; }
+      if (row.provenance === 'automation' && text.startsWith(QUOTA_LINE_START)) { watcher.onReasonTold(platform, key); return; }
       if (row.provenance === 'automation') return; // Instar's own notices never answer
       // Any real agent message answers. One that only confirms or announces keeps the conversation under watch (§3.1).
       if (isSystemOrProxyMessage(text)) return;
