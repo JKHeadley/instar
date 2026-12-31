@@ -14,6 +14,7 @@ review-iterations: 1
 review-completed-at: "2026-11-22T22:54:34.151Z"
 review-report: "docs/specs/reports/conversation-creation-context-convergence.md"
 cross-model-review: "codex-cli:gpt-6.2-astra"
+related-work-review-sha256: 5e0953e44fc0357a60cd23998354f2fbc4ef9052a341abcc90f7c3ebbd2032d2
 single-run-completable: true
 frontloaded-decisions: 10
 cheap-to-change-tags: 0
@@ -59,6 +60,8 @@ Use one final enrichment for normal, pinned and list-pinned rows after ordinary 
 Capture one complete Chief tree/project-binding view. Explicit stored tree entry, including null, wins. If its parent is currently unreadable, retain that placement authority, omit its reference, emit unplaced and suppress every historical fallback; test with another readable historical candidate. Disabled/unavailable/incomplete is not an empty tree: generated chats become recoverably unplaced, unproven legacy/person unknown. With a complete view and no explicit entry, explicit-null=>root; recorded real readable source/explicit parent=>child; project parent requires current confirmed owner binding; unresolved generated/non-null intent=>unplaced. Historical context does not override later placement.
 
 Complete view/projection caches use strict source signatures, relevant Chief-kind pending sequence state, local creation-index generation, registry alias and immutable card-evidence generations, and reader scope/authorization generation. Non-ENOENT enumeration/stat errors or changing before/after signature yield unknown. No TTL or global pending count proves completeness. Dirty reads return uncertainty and coalesce background refresh outside HTTP. Refresh is non-flushing/non-repairing, starts outside requests, retries on existing Chief ticks/source changes/explicit background refresh without a new timer. Unchanged polls do not scan archives or the full inventory. Cooperative finite visited/memoized graph computation checks full effective relation independently of pagination; suppress every fallback edge in a cycle, preserve explicit tree entries, and never mutate tree state. Authorization changes invalidate scoped caches and emitted references are checked again.
+
+What a list or a page draws while a newer record waits to be read (30 December 2026): every write makes the complete view uncertain until the next read, and a list drawn from that shows every chat outside its project. So a reader that only draws gets the last complete view meanwhile, with the newest places in it and a version of its own. It lasts one minute at most, also while a write still waits to be stored or the files cannot be looked at, and a read that fails ends it at once: then the answer is unknown, as above. The first list after a change waits for the scoped projection, at most one second, as the very first list does. That projection is computed from the view its response captured, and is kept under that version only. Every decision still asks the strict view, and each reference is still checked for the reader on every request.
 
 Apple must nest verified children and present generated unplaced rows recoverably. This requirement is handed to the Apple owner; server merge alone does not finish the card.
 
@@ -120,3 +123,102 @@ Add awareness file via existing awareness refresh. Existing index opens add null
 ## Open questions
 
 None.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-30T21:56:51Z",
+  "paths": [
+    "src/core/CreationPlacementSnapshot.ts",
+    "src/server/appCreationHierarchy.ts"
+  ],
+  "keywords": [
+    "placement",
+    "chat list",
+    "project of a chat"
+  ],
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "The live Work list was searched for the terms above. No project of its own matches; the owning project stands in the project registry below.",
+      "locator": "evidence:work-projects-read-20261230",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "limit": "Specifications in the tree at 103160839edf, by the names of the listed files.",
+      "evidence": "Two other specifications name one of the listed files or its version.",
+      "locator": "repo:docs/specs/chief-of-staff-topic.md",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "chief-of-staff-topic",
+          "decision": "set-aside",
+          "reason": "It shares the calculation of the file version. That calculation is not changed."
+        },
+        {
+          "ref": "project-roster-shadow-inventory",
+          "decision": "set-aside",
+          "reason": "Its roster cache asks for the strict version, which is empty while a write waits. That stays as it is."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "All open pull requests were read by title and by changed file. None touches the listed files.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "Five commits of the last 14 days changed one of the listed files.",
+      "locator": "repo:103160839edf",
+      "matchCount": 5,
+      "matches": [
+        {
+          "ref": "#5711",
+          "decision": "extend",
+          "reason": "It added the groups to the complete view. The kept view carries them along unchanged."
+        },
+        {
+          "ref": "#5632",
+          "decision": "reuse",
+          "reason": "An act of the owner reads the places strictly. That reading is not changed."
+        },
+        {
+          "ref": "#5623",
+          "decision": "extend",
+          "reason": "It lets chats stand under their project. Those places now stay while a newer record waits."
+        },
+        {
+          "ref": "#5639",
+          "decision": "reuse",
+          "reason": "It names the project of a list row and asks for each step whether the reader may see it."
+        },
+        {
+          "ref": "#5457",
+          "decision": "extend",
+          "reason": "It lets the very first list wait for its places, at most one second. The first list after a change now waits the same way."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The registry was searched for the terms above. One active record owns the subject.",
+      "locator": "evidence:projects-read-20261230",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "instar-topic-management",
+          "decision": "extend",
+          "reason": "It owns the places of chats and read this change."
+        }
+      ]
+    }
+  }
+}
+```

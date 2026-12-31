@@ -30,7 +30,7 @@ export async function ownerChoices(runtime:Runtime|null,queue:(()=>Promise<Owner
    if(event.op==='set-primary-placement'&&event.authority!=='import')add(event.subject);
    else if(event.op==='set-front-door')add(event.frontDoor);
   }
-  if(!runtime&&empty(stateDir,path.join('conversation-graph-intake','queued-owner-intents')))return out;
+  if(!runtime&&empty(stateDir,SEALED))return out;
   const waiting:OwnerQueue|undefined=runtime?.intake.ownerQueue??await queue?.();
   if(!waiting)return null;
   for(let cursor:string|null=null,page=0;page<1000;page++){
@@ -43,6 +43,10 @@ export async function ownerChoices(runtime:Runtime|null,queue:(()=>Promise<Owner
  }catch{return null;} // @silent-fallback-ok: the caller refuses the batch with owner-changes-unreadable
 }
 
+/** Changes of the owner that this machine keeps as sealed files, from before they were written straight into the list. */
+export function holdsSealedChanges(stateDir:string):boolean{return!empty(stateDir,SEALED);}
+
+const SEALED=path.join('conversation-graph-intake','queued-owner-intents');
 function empty(stateDir:string,name:string):boolean{
  try{return fs.readdirSync(path.join(stateDir,'state',name)).length===0;}
  catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return true;throw error;}

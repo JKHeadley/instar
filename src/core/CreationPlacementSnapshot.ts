@@ -75,13 +75,19 @@ export function placementsIn(union: UnionEntry[]): Pick<CreationPlacementView, '
   };
 }
 
+/** How long a list may show the last complete places while newer records wait to be read. */
+export const SHOWN_BEHIND_MAX_MS = 60_000;
+
 export class CreationPlacementSnapshot {
   private view: CreationPlacementView | null = null;
+  /** The last complete view, for showing only (`shown`): kept while the next one is read, dropped when a read fails. */
+  private last: CreationPlacementView | null = null;
+  private behindSince: number | null = null;
   private attempted: string | null | undefined = undefined;
   private queued = false;
   /** Every tree write of the last complete read: a change taken back later uncovers the one before it. */
   private tree: UnionEntry[] = [];
-  constructor(private readonly deps: { enabled(): boolean; version(): string | null; load(): UnionEntry[] | null }) {}
+  constructor(private readonly deps: { enabled(): boolean; version(): string | null; load(): UnionEntry[] | null; now(): number }) {}
 
   /** Older than the newest records perhaps, never wrong: a reader folds them together with those. */
   treeEntries(): readonly UnionEntry[] { return this.tree; }
@@ -92,6 +98,24 @@ export class CreationPlacementSnapshot {
     if (version !== null && this.view?.version === version) return this.view;
     if (version !== this.attempted) this.refresh();
     return this.unknown(version ?? 'unavailable');
+  }
+
+  /**
+   * What a list draws. Every write makes `get` unknown until the records are read again; a list drawn from that would
+   * put all chats outside their projects. So the last complete view stays meanwhile, with the newest places in it:
+   * a chat just moved stands at its new place. Never for a decision: those ask `get`.
+   */
+  shown(newestPlaces: () => ReadonlyMap<string, string | null>): CreationPlacementView {
+    const current = this.get();
+    if (current.complete) { this.behindSince = null; return current; }
+    if (!this.last || !this.deps.enabled()) return current;
+    this.behindSince ??= this.deps.now();
+    if (this.deps.now() - this.behindSince > SHOWN_BEHIND_MAX_MS) return current;
+    const last = this.last, newest = newestPlaces();
+    if (!newest.size) return last; // the newest records could not be read
+    const changed = [...new Set([...last.parents.keys(), ...newest.keys()])].filter((key) => last.parents.get(key) !== newest.get(key));
+    // Its own version: a page built from it is built again as soon as a place or the complete view changes.
+    return changed.length ? { ...last, version: JSON.stringify([last.version, changed.map((key) => [key, newest.get(key)])]), parents: newest } : last;
   }
 
   refresh(): void {
@@ -108,10 +132,12 @@ export class CreationPlacementSnapshot {
       try {
         const union = this.deps.load();
         const after = this.deps.version();
+        if (!union) this.last = null;
         if (!union || after !== before || !this.deps.enabled()) { this.view = null; return; }
         this.tree = union.filter((e) => e.data.recordType === 'tree');
-        this.view = { version: before, complete: true, ...placementsIn(union) };
-      } catch { this.view = null; /* @silent-fallback-ok: exposed as incomplete and retried by existing Chief ticks/source changes. */ }
+        this.view = this.last = { version: before, complete: true, ...placementsIn(union) };
+        this.behindSince = null;
+      } catch { this.view = this.last = null; /* @silent-fallback-ok: exposed as incomplete and retried by existing Chief ticks/source changes. */ }
     });
   }
   private unknown(version: string): CreationPlacementView { return { version, complete: false, parents: new Map(), confirmedProjects: new Set() }; }

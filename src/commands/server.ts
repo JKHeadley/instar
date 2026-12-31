@@ -34018,11 +34018,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   return null;
                 }
                 const own = all.entries.map((e) => ({ data: e.data as Record<string, unknown>, origin: String((e.data as Record<string, unknown>).origin ?? meshSelfId) }));
-                const peers: Array<{ data: Record<string, unknown>; origin: string }> = [];
-                for (const byOrigin of cosPeerStreams.loadAllOriginRecords(storeMod.CHIEF_OF_STAFF_STORE_KEY).values()) {
-                  for (const r of byOrigin) peers.push({ data: { ...r.data, recordKey: r.envelope.recordKey, hlc: r.envelope.hlc, op: r.envelope.op, origin: r.origin }, origin: r.origin });
-                }
-                return [...own, ...peers];
+                return [...own, ...storeMod.peerUnionEntries(cosPeerStreams)];
               };
               const cosLoadMomentumEvidence = () => {
                 try { cosJournal.flush({ wait: false }); } catch { return null; } // @silent-fallback-ok: an unflushed evidence journal is unknown

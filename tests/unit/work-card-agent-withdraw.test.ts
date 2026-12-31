@@ -1,3 +1,4 @@
+// safe-git-allow: test-tmpdir-cleanup — removes only the temporary board evidence folder.
 /**
  * agent-withdraw-own-card: the agent takes a card it opened off the owner's list when no person has acted on it.
  *
@@ -10,6 +11,12 @@
  *   - WRITER: the same rule, re-checked inside the journal append; 409 person-acted / not-agent-opened /
  *     not-withdrawable; `mixed-versions` until every peer runs the reader; restore with one call; a per-day count.
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { MachinePoolRegistry } from '../../src/core/MachinePoolRegistry.js';
+import { MachineEvidenceStore } from '../../src/core/MachineEvidenceStore.js';
+import type { CoherenceAdvert } from '../../src/core/machineCoherenceAdvert.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardService, resolveWorkBoardSettings, transcriptLineFor, agentArchivePeerReadiness, agentArchivePeersFrom, AGENT_ARCHIVE_ADVERT_MAX_AGE_MS, type WorkPrincipal, type PeerReadiness } from '../../src/core/WorkBoardService.js';
@@ -304,7 +311,6 @@ describe('writer: the reader capability gate', () => {
   beforeEach(() => { t = makeService(); const r = t.svc.createCard(AGENT, ask); if (!r.ok) throw new Error('create'); id = r.cardId; });
   const NOW = Date.parse('2026-12-11T10:00:00Z');
   const fresh = new Date(NOW - 60_000).toISOString();
-  const old = new Date(NOW - 16 * 60_000).toISOString(); // past the 15-minute window
   type Row = { machineId: string; advertised: boolean | undefined; reportedAt: string | undefined };
   const peersOf = (rows: Row[]) => () => agentArchivePeerReadiness(rows, NOW);
 
@@ -314,18 +320,57 @@ describe('writer: the reader capability gate', () => {
     expect(r).toMatchObject({ ok: false, status: 409, error: 'mixed-versions', detail: { reason: 'peer-without-reader', machines: ['m_c'] } });
     expect(t.journal.length).toBe(n);
   });
-  it('refuses mixed-versions when a peer\'s report is stale, unknown (no flags, no report time) or unreadable', () => {
-    expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: true, reportedAt: old }]) })).toMatchObject({ ok: false, error: 'mixed-versions', detail: { reason: 'peer-advert-stale' } });
+  it('refuses mixed-versions when a peer\'s report is unknown (no flags, no report time) or unreadable', () => {
     expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: undefined, reportedAt: undefined }]) })).toMatchObject({ ok: false, error: 'mixed-versions', detail: { reason: 'peer-advert-unknown' } });
     expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: true, reportedAt: undefined }]) })).toMatchObject({ ok: false, error: 'mixed-versions', detail: { reason: 'peer-advert-unknown' } });
     expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: true, reportedAt: 'not a time' }]) })).toMatchObject({ ok: false, error: 'mixed-versions', detail: { reason: 'peer-advert-unknown' } });
     expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: () => ({ ok: false, reason: 'peers-unreadable' }) })).toMatchObject({ ok: false, error: 'mixed-versions' });
     expect(t.svc.view(id)!.card.archives).toEqual([]);
   });
-  it('the report window is 15 minutes: a 14-minute-old report counts, a 16-minute-old one is stale', () => {
-    expect(AGENT_ARCHIVE_ADVERT_MAX_AGE_MS).toBe(15 * 60_000);
-    expect(agentArchivePeerReadiness([{ machineId: 'm_b', advertised: true, reportedAt: new Date(NOW - 14 * 60_000).toISOString() }], NOW)).toEqual({ ok: true });
-    expect(agentArchivePeerReadiness([{ machineId: 'm_b', advertised: true, reportedAt: old }], NOW)).toMatchObject({ ok: false, reason: 'peer-advert-stale', machines: ['m_b'] });
+  const day = 86_400_000;
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+  it('lets an agent withdraw and restore while a capable computer sleeps', () => {
+    const peers = peersOf([{ machineId: 'm_b', advertised: true, reportedAt: ago(3_600_000) },
+      { machineId: 'm_c', advertised: true, reportedAt: ago(8 * day) }]);
+    expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers }).ok).toBe(true);
+    expect(t.svc.agentRestore(AGENT, id, { writerBinding: 'echo-momentum' }, { peers }).ok).toBe(true);
+  });
+  it('counts a report without the reader for exactly seven days and checks the next report immediately', () => {
+    expect(AGENT_ARCHIVE_ADVERT_MAX_AGE_MS).toBe(7 * day);
+    const peer = { machineId: 'm_b', seamlessnessFlags: {}, seamlessnessFlagsReceivedAt: ago(7 * day) };
+    const read = () => agentArchivePeersFrom({ getCapacities: () => [peer] }, 'm_a', NOW);
+    expect(read()).toMatchObject({ ok: false, reason: 'peer-without-reader' });
+    peer.seamlessnessFlagsReceivedAt = ago(7 * day + 1);
+    expect(read()).toEqual({ ok: true });
+    peer.seamlessnessFlagsReceivedAt = fresh;
+    expect(read()).toMatchObject({ ok: false, reason: 'peer-without-reader' });
+  });
+  it('uses the paired version on disk after a restart only in the absence of a report', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'board-peer-'));
+    try {
+      let pairing = 'first';
+      const start = () => new MachinePoolRegistry({
+        listMachines: () => [{ machineId: 'm_b' }], selfMachineId: () => 'm_a',
+        clockSkewToleranceMs: 300_000, failoverThresholdMs: 900_000, now: () => NOW, monoNow: () => NOW,
+        evidenceStore: new MachineEvidenceStore(dir, () => NOW), pairingOf: () => pairing,
+      });
+      const peers = () => agentArchivePeersFrom(start(), 'm_a', NOW);
+      const beat = { machineId: 'm_b', selfReportedLastSeen: new Date(NOW).toISOString() };
+      const report = (version: string) => start().recordHeartbeat({ ...beat, coherenceAdvert: { instarVersion: version } as CoherenceAdvert });
+      expect(peers()).toMatchObject({ ok: false, reason: 'peer-advert-unknown' });
+      report('1.3.2215');
+      expect(peers()).toMatchObject({ ok: false, reason: 'peer-advert-unknown' });
+      report('1.3.2216');
+      expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers }).ok).toBe(true);
+      expect(t.svc.agentRestore(AGENT, id, { writerBinding: 'echo-momentum' }, { peers }).ok).toBe(true);
+      const live = start();
+      live.recordHeartbeat({ ...beat, coherenceAdvert: { instarVersion: '1.3.2216' } as CoherenceAdvert,
+        seamlessnessFlags: { agentArchiveReader: false } as NonNullable<Parameters<MachinePoolRegistry['recordHeartbeat']>[0]['seamlessnessFlags']> });
+      expect(live.lastReportedVersion('m_b')).toBe('1.3.2216');
+      expect(agentArchivePeersFrom(live, 'm_a', NOW)).toMatchObject({ ok: false, reason: 'peer-without-reader' });
+      pairing = 'replacement';
+      expect(peers()).toMatchObject({ ok: false, reason: 'peer-advert-unknown' });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
   it('succeeds when every other machine advertises the reader in a fresh report', () => {
     const r = t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: true, reportedAt: fresh }, { machineId: 'm_c', advertised: true, reportedAt: new Date(NOW).toISOString() }]) });

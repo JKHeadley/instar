@@ -1,0 +1,239 @@
+{
+  "ts": "2026-12-31T08:11:05.752Z",
+  "slug": "group-you-arrange-your-chats",
+  "headCommit": "103160839edf89b91e515ba9a710706696e73447",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 20,
+  "loc": 650,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/conversation-corrections.js",
+      "dashboard/console/conversation-effort-actions.js",
+      "dashboard/console/conversation-pending.js",
+      "dashboard/console/conversations-model.js",
+      "dashboard/console/conversations.js",
+      "src/commands/server.ts",
+      "src/core/ChatPlacements.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/CreationPlacementSnapshot.ts",
+      "src/core/ReplicatedPeerStreamReader.ts",
+      "src/core/WorkBoardService.ts",
+      "src/data/awareness/chat-placements.md",
+      "src/server/AgentServer.ts",
+      "src/server/ConversationGraphDefaultSurface.ts",
+      "src/server/appCreationHierarchy.ts",
+      "src/server/chatMovePlaces.ts",
+      "src/server/chatPlacementServer.ts",
+      "src/server/ownerPlacesAtRest.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 511,
+    "deletedLines": 139
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e616ab26a132ca8814464f25add0727b687f143fa4bbadfbf706dbd8b12f195d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added by any of the four."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two new acts of the owner and two repairs. The owner can make and fill a group, move a chat and delete a group, and none of it deletes a conversation. A chat list keeps the places it knows until the new ones are read. An agent can take back its own card while another computer sleeps. The agent gets no new right, and a revert is enough for each.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T08-10-39-567Z-group-you-arrange-your-chats-07836e6b.json",
+      "hash": "75b43909c0e2129994d66679cf01392968a2bacb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-you-arrange-your-chats.md",
+      "hash": "af6a787fc1baebd1421bacef08c1d8a9a6cfe257",
+      "stagedHash": "af6a787fc1baebd1421bacef08c1d8a9a6cfe257"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 205
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1983
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2064
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/conversation-corrections.js",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "7b8c51c5558b684a67383d256c8572b75e2fd25d",
+        "stagedBlob": "0b9048b1c721af7db9995c7e023e239b22fb1021"
+      },
+      {
+        "path": "dashboard/console/conversation-effort-actions.js",
+        "added": 30,
+        "deleted": 7,
+        "baseBlob": "87d66ab2bd9f9058b9ffc87c83e1980f4cc885af",
+        "stagedBlob": "8d549da72b79cc302e0b91cfba1dab69502a864a"
+      },
+      {
+        "path": "dashboard/console/conversation-pending.js",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "0eb24a4f4403702bb4de9716bb6eb847990b9c16",
+        "stagedBlob": "b8d1104bf21fe1678eacce389fbd05cbf283fdd3"
+      },
+      {
+        "path": "dashboard/console/conversations-model.js",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "0fa7a726daa5e84fdcf06bd07a39e5d9d2a7428e",
+        "stagedBlob": "7d9a5ac91b66b04a1e9bf5f5f795fbca03a24c0a"
+      },
+      {
+        "path": "dashboard/console/conversations.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "6c027bec4ea81ab4b5ff63db3a042b9178448469",
+        "stagedBlob": "af94184346dc7abf7509a66d33f2ab5aa211395b"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 5,
+        "baseBlob": "00f71c626aba68501261439471eeee08fbff7dd9",
+        "stagedBlob": "3cafca1e1a5cdac4c3abda178986429d2f1d69dc"
+      },
+      {
+        "path": "src/core/ChatPlacements.ts",
+        "added": 108,
+        "deleted": 23,
+        "baseBlob": "423c63bd0a77972f455a91c72becfc26c0aeb45a",
+        "stagedBlob": "d73e93dcdb4c89e715631f7c89af4e0c2ab9b763"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "26779118edf7933cf8f692864839f483b4719bd9",
+        "stagedBlob": "ba0a86e87738e18a877e52f1feff2a0e60134f37"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 72,
+        "deleted": 17,
+        "baseBlob": "c2d27cd1a130cfbd896821238e1d52819cb4cef6",
+        "stagedBlob": "c0cc668e8c8006e88c6d63e7a9bfe8ea309746b6"
+      },
+      {
+        "path": "src/core/CreationPlacementSnapshot.ts",
+        "added": 29,
+        "deleted": 3,
+        "baseBlob": "29b965864bcf8a4c52451e2455fe0b31c4d70ff7",
+        "stagedBlob": "6750dd0c5fc0b0db419e31a67e0d8a296ba1d8e5"
+      },
+      {
+        "path": "src/core/ReplicatedPeerStreamReader.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": "56c6207ad8736894b4bf4551b43fdf6b7f7a3c50",
+        "stagedBlob": "ca5cd5ddcbbdf3d459db7f9712ead5ae179a795d"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 22,
+        "deleted": 20,
+        "baseBlob": "47a3846ad21835d70ac55108ad8e46eb1f178680",
+        "stagedBlob": "97ee4bf608d40e843eef6b38c2384794b991df13"
+      },
+      {
+        "path": "src/data/awareness/chat-placements.md",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "fff8f37e5ead14317f34d5325c08fc999303d782",
+        "stagedBlob": "e5ccc155d93ec1dc35649148a8cd5ec8b15d6b89"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "050af55ad1b5509952367c3d566d13cf4481cd92",
+        "stagedBlob": "78386f31f833cffe29e305f5116d9fc5805ff3f5"
+      },
+      {
+        "path": "src/server/ConversationGraphDefaultSurface.ts",
+        "added": 25,
+        "deleted": 8,
+        "baseBlob": "892c7ecee02583ccd934014864e37575b99a7e03",
+        "stagedBlob": "7c7f150aa9e857e4c0203762ecccf0dcc19e6cfe"
+      },
+      {
+        "path": "src/server/appCreationHierarchy.ts",
+        "added": 8,
+        "deleted": 9,
+        "baseBlob": "3cab2db7531d2d0dd7b35bdad7a1d6e04373f710",
+        "stagedBlob": "ff8253c93b753c6d652924ecbdf4bd53748eafb4"
+      },
+      {
+        "path": "src/server/chatMovePlaces.ts",
+        "added": 61,
+        "deleted": 20,
+        "baseBlob": "9d5891acfc754a0646d31194c3dc737ad8d8b034",
+        "stagedBlob": "05d63e4eec2f30249f1ed1cb03cdc46be46ca74d"
+      },
+      {
+        "path": "src/server/chatPlacementServer.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "abf7a0c20d7c7618edd6b9bac622735219d45131",
+        "stagedBlob": "ee78dccbfe0bd8d5c18d38f349ed7fcded269561"
+      },
+      {
+        "path": "src/server/ownerPlacesAtRest.ts",
+        "added": 89,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c73cc16ee3809b62117340082d1ab936ad92c965"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 10,
+        "baseBlob": "72572abc10a874aaa968b993d2165256f1615aec",
+        "stagedBlob": "f44f789e976aafb71bbe079291206b3f78520dd5"
+      }
+    ]
+  }
+}

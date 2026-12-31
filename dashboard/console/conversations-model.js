@@ -121,6 +121,12 @@ export function nodeModel(data) {
   };
 }
 
+/** Where the chats of a group are found once it is deleted; null when this group cannot be deleted here. */
+function removalModel(value) {
+  return Array.isArray(value?.chats) && value.chats.every(row => (row?.under === null || typeof row?.under === 'string' && row.under.trim()) && Number.isSafeInteger(row.count) && row.count > 0)
+    ? { chats: value.chats.map(row => ({ under: row.under, count: row.count })) } : null;
+}
+
 function correctionModel(value) {
   if (!value || typeof value !== 'object' || typeof value.moveEligible !== 'boolean'
     || !Array.isArray(value.replacesPlacementEventIds) || value.replacesPlacementEventIds.length > 32
@@ -129,7 +135,7 @@ function correctionModel(value) {
     headerVersion: Number.isSafeInteger(value.headerVersion) && value.headerVersion >= 0 ? value.headerVersion : null,
     replacesFrontDoorEventIds: Array.isArray(value.replacesFrontDoorEventIds) && value.replacesFrontDoorEventIds.length <= 32
       && value.replacesFrontDoorEventIds.every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(id)) ? [...value.replacesFrontDoorEventIds] : null,
-    headerForgotten: value.headerForgotten === true, reason: typeof value.reason === 'string' ? value.reason : null };
+    removal: removalModel(value.removal), headerForgotten: value.headerForgotten === true, reason: typeof value.reason === 'string' ? value.reason : null };
 }
 
 export function syncWords(data) {
@@ -232,7 +238,7 @@ export function cancellationKey(value) {
 export function independentlySaved(data){return ['saved-pending','committed'].includes(data?.state)&&['copied-on-owned-machine','external-custody'].includes(data?.custody?.kind);}
 export function writeStatusWords(data, known = {}) {
   if(data?.state==='committed')return 'Change committed.';
-  if(['canceled','canceled-local'].includes(data?.state))return 'Canceled. The agreed view stays unchanged.';
+  if(['canceled','canceled-local'].includes(data?.state))return data.rests===true?'Canceled.':'Canceled. The agreed view stays unchanged.';
   if(data?.state==='refused-local')return 'Change refused. Review current details before making another edit.';
   const waiting = Array.isArray(data?.waitingMachines) ? data.waitingMachines.map(m => typeof m?.name === 'string' ? m.name.slice(0,120) : '').filter(Boolean).join(', ') : '';
   const machine = typeof data?.custody?.machine?.name === 'string' ? data.custody.machine.name.slice(0,120) : 'this machine';

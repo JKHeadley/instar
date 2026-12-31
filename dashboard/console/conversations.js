@@ -333,7 +333,8 @@ export async function renderConversations(main, ctx) {
           read: path => read(path, controller.signal), current, unlock: () => unlock(main, retry) });
       }
     }
-    if (model.fromTree) body.append(nav('Open in Chats', conversationHref(graphConversationKey(node.ref))));
+    if (model.fromTree && node.kind === 'effort') { if (!model.children.length) body.append(note('No conversation is in this group yet. Open one and choose Move to put it here.')); }
+    else if (model.fromTree) body.append(nav('Open in Chats', conversationHref(graphConversationKey(node.ref))));
     else if (node.kind === 'conversation' && !node.openUrl && !node.source) body.append(note('The original conversation is not available here yet.'));
     if (model.children.length || model.nextCursor) {
       const children = [...model.children];

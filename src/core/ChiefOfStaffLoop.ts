@@ -807,7 +807,7 @@ export class ChiefOfStaffLoop {
   /** Chats the agent placed under their project, and the owner's own moves. */
   readonly placements: ChatPlacements;
   constructor(private readonly d: ChiefOfStaffLoopDeps) {
-    this.creationPlacement = new CreationPlacementSnapshot({ enabled: d.enabled, version: () => d.journal.creationSourceVersion?.() ?? null, load: () => d.journal.loadUnionCompleteReadOnly?.() ?? null });
+    this.creationPlacement = new CreationPlacementSnapshot({ enabled: d.enabled, version: () => d.journal.creationSourceVersion?.() ?? null, load: () => d.journal.loadUnionCompleteReadOnly?.() ?? null, now: d.now });
     this.placements = new ChatPlacements({
       enabled: d.enabled, holdsLease: d.holdsLease, now: d.now, root: () => this.rootKey(),
       emit: (key, build) => { this.memo = null; return d.journal.emit(key, build); },
@@ -816,7 +816,10 @@ export class ChiefOfStaffLoop {
     });
   }
 
-  creationPlacementSnapshot(): CreationPlacementView { return this.creationPlacement.get(); }
+  /** Where the chats stand, for a list or a page to draw (`shown`). A decision asks `placementsNow`. */
+  creationPlacementSnapshot(): CreationPlacementView {
+    return this.creationPlacement.shown(() => new Map([...this.tree()].map(([key, node]) => [key, node.parentConversationKey])));
+  }
 
   /** The same view for an act of the owner, who must not be told to wait for the next complete read: read now when the held one is behind.
    *  'off' when the Chief of Staff is off; null when the records could not be read completely. */

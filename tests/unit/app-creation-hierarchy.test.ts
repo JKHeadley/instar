@@ -50,6 +50,16 @@ describe('reader scoped App hierarchy projection', () => {
     expect(e.projection.fields(key, scope).hierarchyState).toBe('root');
   });
 
+  it('the first list after a change of the records waits for the places instead of showing none', async () => {
+    const e = setup();
+    const key = e.add(generated('telegram:1'));
+    await e.projection.waitForFirstList({ ...e.scope, source: e.source() });
+    e.setSource({ ...e.source(), version: 'two', parents: new Map([[`app:${key}`, 'telegram:2']]) });
+    const scope = { ...e.scope, source: e.source() };
+    await e.projection.waitForFirstList(scope);
+    expect(e.projection.fields(key, scope)).toMatchObject({ hierarchyState: 'child', parentConversationKey: 'telegram:2' });
+  });
+
   it('distinguishes explicit person roots, verified children, generated unplaced and legacy unknown', async () => {
     const e = setup();
     const root = e.add({ v: 1, source: { kind: 'person' }, parentConversationKey: null, parentBasis: 'explicit' });
