@@ -16,6 +16,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
+import { lastRunsOf } from '../../src/scheduler/otherMachineRuns.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { SemanticMemory } from '../../src/memory/SemanticMemory.js';
@@ -33,6 +34,7 @@ describe('Memory Export Job (integration)', () => {
   let scheduler: JobScheduler;
   let memory: SemanticMemory;
   let server: AgentServer;
+  let standbyConfig: InstarConfig;
   let app: ReturnType<AgentServer['getApp']>;
   const AUTH_TOKEN = 'mem-export-test-token';
 
@@ -112,6 +114,7 @@ describe('Memory Export Job (integration)', () => {
       },
     };
 
+    standbyConfig = config;
     server = new AgentServer({
       config,
       sessionManager: mockSM as any,
@@ -140,6 +143,29 @@ describe('Memory Export Job (integration)', () => {
     const jobs = res.body.jobs ?? res.body;
     const slugs = (jobs as Array<{ slug: string }>).map(j => j.slug);
     expect(slugs).toContain('memory-export');
+  });
+
+  it('says when its jobs last ran, with and without a scheduler, to a machine that takes over', async () => {
+    const lastRun = '2031-03-04T07:00:05.000Z';
+    project.state.saveJobState({ slug: 'memory-export', lastRun, lastResult: 'success', consecutiveFailures: 0 });
+    const leading = await request(app).get('/jobs').set(auth);
+    expect(lastRunsOf(leading.body)?.['memory-export']).toBe(lastRun);
+    const standby = new AgentServer({ config: standbyConfig, sessionManager: mockSM as any, state: project.state });
+    const answer = await request(standby.getApp()).get('/jobs').set(auth);
+    expect(answer.body.jobs).toEqual([]);
+    expect(lastRunsOf(answer.body)?.['memory-export']).toBe(lastRun);
+    expect(lastRunsOf({ jobs: [], scheduler: null, rejectedJobs: null })).toBeNull(); // an older version does not know
+  });
+
+  it('says what a missed run becomes when a new daily job names nothing', async () => {
+    const save = (slug: string, more: object) => request(app).post(`/jobs/${slug}/save`).set(auth).send({ mdBody: 'body',
+      manifest: { slug, origin: 'user', priority: 'low', expectedDurationMinutes: 1, enabled: false, execute: { type: 'agentmd' }, ...more } });
+    expect((await save('new-daily', { schedule: '0 7 * * *' })).body).toMatchObject({ ok: true, catchUpHint: expect.stringContaining('catchUpPolicy') });
+    for (const [slug, more] of [['new-hourly', { schedule: '0 * * * *' }], ['new-skip', { schedule: '0 7 * * *', catchUpPolicy: 'skip' }]] as const) {
+      const body = (await save(slug, more)).body;
+      expect(body.ok).toBe(true);
+      expect(body.catchUpHint).toBeUndefined();
+    }
   });
 
   // 2. Job has correct attributes via API

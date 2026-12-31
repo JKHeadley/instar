@@ -21,8 +21,8 @@ describe('promotion catch-up policy', () => {
   /** The jobs are due every minute: a full minute inside a case must not start one. A paused timer still names its next time. */
   const startWithoutTimers = () => { scheduler.start(); for (const task of (scheduler as any).cronTasks.values()) task.pause(); };
 
-  it('asks by default, skips explicit skip, and requests explicit run-once once', async () => {
-    const jobs = [job('ask-default'), job('skip-explicit', 'skip'), job('run-once-explicit', 'run-once')];
+  it('keeps a written ask and skip, and leaves a job alone that comes again within the hour', async () => {
+    const jobs = [job('ask-explicit', 'ask'), job('skip-explicit', 'skip'), job('every-minute')];
     const jobsFile = createSampleJobsFile(project.stateDir, jobs);
     const config: JobSchedulerConfig = { jobsFile, enabled: true, startupGraceMs: 60_000,
       maxParallelJobs: 1, gateRetries: 1,
@@ -31,40 +31,48 @@ describe('promotion catch-up policy', () => {
       machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }, true);
     scheduler = new JobScheduler(config, mockSM as any, project.state, project.stateDir);
     scheduler.setPromotionLeaseProvider(() => ({ leaseEpoch: 3,
-      machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', holdsLease: true, runOnceWitness: true }));
+      machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', holdsLease: true }));
     startWithoutTimers();
     for (const row of jobs) project.state.saveJobState({ slug: row.slug, consecutiveFailures: 0,
       firstSeenAt: new Date(Date.now() - 10 * 60_000).toISOString() });
     const trigger = vi.spyOn(scheduler, 'triggerJob').mockResolvedValue('triggered');
     await (scheduler as any).checkMissedJobs(jobs);
-    expect(trigger.mock.calls.map(call => call[0])).toEqual(['run-once-explicit']);
-    expect(trigger.mock.calls[0][1]).toBe('promotion-catch-up');
-    await (scheduler as any).checkMissedJobs(jobs);
-    expect(trigger).toHaveBeenCalledTimes(1);
+    expect(trigger).not.toHaveBeenCalled();
     const promotionId = JSON.parse(await (await import('node:fs/promises')).readFile(
       `${project.stateDir}/state/role-restart.json`, 'utf8')).promotionId as string;
     const store = new PromotionCatchUpStore(project.stateDir);
-    expect(store.get(promotionId, 'ask-default')?.status).toBe('ask');
+    expect(store.get(promotionId, 'ask-explicit')?.status).toBe('ask');
     expect(store.get(promotionId, 'skip-explicit')?.status).toBe('skip');
-    expect(store.get(promotionId, 'run-once-explicit')?.status).toBe('triggered');
+    expect(store.get(promotionId, 'every-minute')).toBeUndefined();
   });
 
-  describe('a run-once job bound to this machine alone', () => {
+  describe('a daily job whose time fell into a takeover', () => {
     const here = 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const there = 'm_cccccccccccccccccccccccccccccccc';
+    const third = 'm_dddddddddddddddddddddddddddddddd';
+    /** What the other machines answer, by machine; one that is missing here does not answer. */
+    let answers: Record<string, Record<string, string | null>>;
+    let asked: string[];
+    let notices: string[];
+    let closed: string[];
     const minutes = (n: number) => vi.advanceTimersByTimeAsync(n * 60_000);
     const bound = (slug: string, machines = [here]): JobDefinition => ({ ...job(slug, 'run-once'), schedule: '0 7 * * *', machines });
     let runs: string[];
     let epoch: number;
-    beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2031-03-04T12:20:00Z') }); runs = []; epoch = 3; });
+    beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2031-03-04T12:20:00Z') }); runs = []; epoch = 3; answers = {}; asked = []; notices = []; closed = []; });
     afterEach(() => { scheduler?.stop(); vi.useRealTimers(); });
-    const takeover = async (jobs: JobDefinition[], onRun: (slug: string) => void) => {
+    const takeover = async (jobs: JobDefinition[], onRun: (slug: string) => void, previousLead?: { holder: string; since: number }) => {
       scheduler?.stop();
       const jobsFile = createSampleJobsFile(project.stateDir, jobs);
-      await requestRoleRestart({ stateDir: project.stateDir, leaseEpoch: epoch, machineId: here }, true);
+      await requestRoleRestart({ stateDir: project.stateDir, leaseEpoch: epoch, machineId: here, previousLead }, true);
       scheduler = new JobScheduler({ jobsFile, enabled: true, startupGraceMs: 1000, maxParallelJobs: 1, gateRetries: 1,
         quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } }, mockSM as any, project.state, project.stateDir);
       scheduler.setMachineIdentity(here, 'this-machine');
-      scheduler.setPromotionLeaseProvider(() => ({ leaseEpoch: epoch, machineId: here, holdsLease: true, runOnceWitness: false }));
+      scheduler.setPromotionLeaseProvider(() => ({ leaseEpoch: epoch, machineId: here, holdsLease: true }));
+      scheduler.setKnownMachinesProvider(() => [here, there, third].map(machineId => ({ machineId, name: machineId })));
+      scheduler.setOtherMachineRunsProvider(async id => { asked.push(id); return answers[id] ?? null; });
+      scheduler.setTelegram({ createAttentionItemConfirmed: async (item: { title: string }) => { notices.push(item.title); return {}; },
+        clearAttentionCondition: (condition: { conditionKey: string }) => { closed.push(condition.conditionKey); } } as any);
       vi.spyOn(scheduler, 'triggerJob').mockImplementation(async slug => { runs.push(slug); onRun(slug); return 'triggered'; });
       scheduler.start();
     };
@@ -72,7 +80,7 @@ describe('promotion catch-up policy', () => {
       project.state.saveJobState({ slug, consecutiveFailures: 0, lastRun: new Date(lastRun).toISOString(), lastResult });
 
     it('runs its missed time once, written down first, after the takeover has settled', async () => {
-      const jobs = [bound('first'), bound('second'), bound('two-machines', [here, 'm_cccccccccccccccccccccccccccccccc'])];
+      const jobs = [bound('first'), { ...bound('second'), catchUpPolicy: undefined }];
       for (const row of jobs) ranAt(row.slug, Date.now() - 40 * 3_600_000);
       const written: Array<string | undefined> = [];
       const onRun = (slug: string) => {
@@ -94,6 +102,68 @@ describe('promotion catch-up policy', () => {
       await takeover(jobs, onRun);
       await minutes(8);
       expect(runs).toEqual(['first', 'second']);
+    });
+
+    const free = (slug: string): JobDefinition => ({ ...job(slug), schedule: '0 7 * * *' });
+    const status = (slug: string) => new PromotionCatchUpStore(project.stateDir).latestBlocked(slug)?.status;
+    const yesterday = () => Date.now() - 29 * 3_600_000;
+
+    it('runs one that names no value and no machine once every other machine says it did not run there', async () => {
+      const jobs = [free('daily'), free('ran-there')];
+      for (const row of jobs) ranAt(row.slug, yesterday());
+      const today = new Date(Date.now() - 60_000).toISOString();
+      answers = { [there]: { daily: new Date(yesterday()).toISOString(), 'ran-there': null }, [third]: { 'ran-there': today } };
+      await takeover(jobs, slug => ranAt(slug, Date.now()));
+      expect(status('daily')).toBe('ask'); // a restart before the answer leaves the question, not a second run
+      await minutes(8);
+      expect(runs).toEqual(['daily']);
+      expect(status('ran-there')).toBe('skip');
+      expect(notices).toEqual([]);
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      epoch = 4;
+      await takeover(jobs, slug => ranAt(slug, Date.now()));
+      await minutes(8);
+      expect(runs).toEqual(['daily']);
+    });
+
+    it('asks a machine that does not answer again for half an hour, then a person', async () => {
+      ranAt('daily', yesterday());
+      answers = { [there]: {} };
+      await takeover([free('daily')], () => undefined);
+      await minutes(30);
+      expect(notices).toEqual([]);
+      await minutes(10);
+      expect(runs).toEqual([]);
+      expect(notices).toEqual(['Review missed job: daily']);
+    });
+
+    it('needs only the word of the machine that led at the missed time', async () => {
+      ranAt('daily', yesterday());
+      answers = { [there]: {} };
+      const since = Date.now() - 30 * 3_600_000;
+      await takeover([free('daily')], slug => ranAt(slug, Date.now()), { holder: there, since });
+      await minutes(8);
+      expect(new Set(asked)).toEqual(new Set([there]));
+      expect(runs).toEqual(['daily']);
+    });
+
+    it('asks every machine when the one before took the lead only after the missed time', async () => {
+      ranAt('daily', yesterday());
+      answers = { [there]: {} };
+      await takeover([free('daily')], () => undefined, { holder: there, since: Date.now() - 60_000 });
+      await minutes(8);
+      expect(new Set(asked)).toEqual(new Set([there, third]));
+      expect(runs).toEqual([]);
+    });
+
+    it('closes the question when the check of the job itself finds nothing to do', async () => {
+      ranAt('daily', yesterday());
+      await takeover([free('daily')], () => undefined);
+      await minutes(40);
+      expect(notices).toHaveLength(1);
+      (scheduler as any).observeContinuitySkip('daily', 'gate', true);
+      await minutes(6);
+      expect(closed).toContain('promotion-catch-up-daily');
     });
 
     it('is not started again by a later takeover when the first start may have been cut off', async () => {
@@ -122,7 +192,7 @@ describe('promotion catch-up policy', () => {
       quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
       mockSM as any, project.state, project.stateDir);
     scheduler.setPromotionLeaseProvider(() => ({ leaseEpoch: 3,
-      machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', holdsLease: true, runOnceWitness: false }));
+      machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', holdsLease: true }));
     startWithoutTimers();
     project.state.saveJobState({ slug: jobs[0].slug, consecutiveFailures: 0,
       firstSeenAt: new Date(Date.now() - 10 * 60_000).toISOString() });

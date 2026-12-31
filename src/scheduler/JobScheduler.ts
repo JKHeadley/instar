@@ -41,7 +41,8 @@ import { ExecutionJournal } from '../core/ExecutionJournal.js';
 import { IntegrationGate } from './IntegrationGate.js';
 import { JobReflector } from '../core/JobReflector.js';
 import { jobMatchesCategory, formatLoadProblem, loadJobsDetailed, type RejectedJob } from './JobLoader.js';
-import { readRecentPromotion, markPromotionSweepComplete } from '../core/roleFollowRestart.js';
+import { readRecentPromotion, markPromotionSweepComplete, type RecentPromotion } from '../core/roleFollowRestart.js';
+import { latestDueTime, machinesToAsk, ranSince } from './otherMachineRuns.js';
 import { PromotionCatchUpStore } from './PromotionCatchUpStore.js';
 import { readAgentMdBody, rehydrateAgentMdJobFromLastValidatedBody, verifyScriptHash } from './AgentMdJobLoader.js';
 import { parseScriptOutput, capScriptOutput, type ParsedScriptRun } from './jobScriptProtocol.js';
@@ -261,12 +262,16 @@ export class JobScheduler {
   private promotionCatchUpStore: PromotionCatchUpStore;
   /** Jobs bound to this machine alone whose missed run waits until the takeover has settled. Kept in memory on purpose:
    *  a restart in between leaves no record, so the normal startup check or the next takeover decides afresh. */
-  private boundCatchUps: Array<{ slug: string; promotionId: string; lastRun?: string }> = [];
-  private boundCatchUpTimer: ReturnType<typeof setInterval> | null = null;
-  private boundCatchUpNotBefore = 0;
-  private boundCatchUpPrevious: { slug: string; at: number } | null = null;
-  private boundCatchUpBusy = false;
-  private promotionLeaseProvider: (() => { leaseEpoch: number; machineId: string; holdsLease: boolean; runOnceWitness?: boolean }) | null = null;
+  /** Missed times after a takeover, one after another. `due` is set when another machine may have run it: `askMachines` first (null: nobody to ask). */
+  private catchUps: Array<{ slug: string; promotionId: string; lastRun?: string; due?: number; askMachines: string[] | null }> = [];
+  private catchUpTimer: ReturnType<typeof setInterval> | null = null;
+  private catchUpNotBefore = 0;
+  private catchUpPrevious: { slug: string; at: number } | null = null;
+  private catchUpBusy = false;
+  /** How long a machine that does not answer is asked again before a person is. */
+  private static readonly CATCH_UP_ASK_MS = 30 * 60_000;
+  private otherMachineRunsProvider: ((machineId: string) => Promise<Record<string, string | null> | null>) | null = null;
+  private promotionLeaseProvider: (() => { leaseEpoch: number; machineId: string; holdsLease: boolean }) | null = null;
   private paused = false;
   /** Set once by noteStopping(): the process is going down. */
   private stopping = false;
@@ -458,8 +463,13 @@ export class JobScheduler {
   /** Cached machine-local pin evidence. Absent means no pin can activate. */
   private jobRouteEvidence: ((job: JobDefinition) => JobRouteEvidence) | null = null;
 
-  setPromotionLeaseProvider(provider: (() => { leaseEpoch: number; machineId: string; holdsLease: boolean; runOnceWitness?: boolean }) | null): void {
+  setPromotionLeaseProvider(provider: (() => { leaseEpoch: number; machineId: string; holdsLease: boolean }) | null): void {
     this.promotionLeaseProvider = provider;
+  }
+
+  /** When each job last started on another machine; null when it does not say. */
+  setOtherMachineRunsProvider(provider: ((machineId: string) => Promise<Record<string, string | null> | null>) | null): void {
+    this.otherMachineRunsProvider = provider;
   }
 
   setJobRouteEvidenceProvider(provider: ((job: JobDefinition) => JobRouteEvidence) | null): void {
@@ -1097,9 +1107,9 @@ export class JobScheduler {
     this.queue = [];
     if (this.catchUpNoticeTimer) clearInterval(this.catchUpNoticeTimer);
     this.catchUpNoticeTimer = null;
-    if (this.boundCatchUpTimer) clearInterval(this.boundCatchUpTimer);
-    this.boundCatchUpTimer = null;
-    this.boundCatchUps = [];
+    if (this.catchUpTimer) clearInterval(this.catchUpTimer);
+    this.catchUpTimer = null;
+    this.catchUps = [];
     if (this.capacityPoll) clearInterval(this.capacityPoll);
     this.capacityPoll = null;
     // Clear all retry timers
@@ -5008,13 +5018,25 @@ export class JobScheduler {
     }).then(delivered => {
       if (!delivered || this.state.readOnly || this.paused) return;
       const current = this.state.get<{ promotionId: string; attemptAt: number }>(key);
-      const jobState = this.state.getJobState(slug);
-      if (current?.promotionId === promotionId && this.promotionCatchUpStore.hasUnresolved(slug,
-        jobState?.lastResult === 'success' ? jobState.lastRun ?? undefined : undefined)) {
+      if (current?.promotionId === promotionId && this.promotionCatchUpStore.hasUnresolved(slug, this.lastGoodRun(slug))) {
         this.state.set(key, { ...current, ...(delivered === 'recorded' ? { recordedAt: Date.now() } : { deliveredAt: Date.now() }) });
       }
     }).catch(error => console.warn(`[scheduler] Catch-up attention failed for ${slug}:`, error))
       .finally(() => this.catchUpAlertsInFlight.delete(key));
+  }
+
+  /** The later of the last good run and the last "nothing to do" of the job's own check. */
+  private lastGoodRun(slug: string): string | undefined {
+    const jobState = this.state.getJobState(slug);
+    const times = [jobState?.lastResult === 'success' ? jobState.lastRun : null, this.state.get<string>(`job-last-success-${slug}`)]
+      .filter((at): at is string => typeof at === 'string');
+    return times.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  }
+
+  private closeMissedJobNotice(slug: string, promotionId: string, resolution: string): void {
+    this.state.delete(`promotion-catch-up-alert-${slug}`);
+    this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${slug}` }, resolution);
+    this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${promotionId}-${slug}` }, resolution);
   }
 
   private retryUnresolvedCatchUpNotices(): void {
@@ -5022,25 +5044,22 @@ export class JobScheduler {
     try {
       for (const job of this.jobs) {
         const row = this.promotionCatchUpStore.latestUnresolved(job.slug);
-        if (!row) continue;
-        const jobState = this.state.getJobState(job.slug);
+        if (!row || this.catchUps.some(waiting => waiting.slug === job.slug)) continue;
         // A job that is switched off has nothing to review: its notice closes and is not raised again.
-        if (job.enabled && this.promotionCatchUpStore.hasUnresolved(job.slug,
-          jobState?.lastResult === 'success' ? jobState.lastRun ?? undefined : undefined)) {
+        if (job.enabled && this.promotionCatchUpStore.hasUnresolved(job.slug, this.lastGoodRun(job.slug))) {
+          if (row.status === 'triggered' && this.state.getJobState(job.slug)?.lastResult === 'pending') continue; // still running
           this.noticeMissedPromotionJob(job.slug, row.promotionId);
         } else {
-          const resolution = job.enabled ? 'Job completed successfully' : 'Job is switched off';
-          this.state.delete(`promotion-catch-up-alert-${job.slug}`);
-          this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${job.slug}` }, resolution);
-          this.telegram?.clearAttentionCondition({ conditionKey: `promotion-catch-up-${row.promotionId}-${job.slug}` }, resolution);
+          this.closeMissedJobNotice(job.slug, row.promotionId, job.enabled ? 'Job completed or had nothing to do' : 'Job is switched off');
         }
       }
     } catch (error) { console.warn('[scheduler] Could not retry promotion catch-up notices:', error); } // @silent-fallback-ok — logged; the notice timer tries again.
   }
 
-  /** True when no other machine may run this job, so none can have run the missed time already. */
-  private isBoundToThisMachineAlone(job: JobDefinition): boolean {
-    return job.machines?.length === 1 && !!(this.machineId || this.machineName) && this.isJobScopedToThisMachine(job);
+  /** True when no other machine's run counts for this one: it is bound to this machine, or each machine runs its own. */
+  private runsOnlyHere(job: JobDefinition): boolean {
+    return job.perMachineIndependent === true
+      || (job.machines?.length === 1 && !!(this.machineId || this.machineName) && this.isJobScopedToThisMachine(job));
   }
 
   /** The request is written down before the launch: a crash in between can never lead to a second run. */
@@ -5057,44 +5076,110 @@ export class JobScheduler {
       console.error(`[scheduler] Missed trigger failed for "${slug}": ${err}`);
     }
     this.promotionCatchUpStore.record(promotionId, slug, started ? 'triggered' : 'uncertain');
-    if (!started) this.noticeMissedPromotionJob(slug, promotionId);
+    // Its own check may have said "nothing to do": then nothing is missed any more.
+    if (!started && this.promotionCatchUpStore.hasUnresolved(slug, this.lastGoodRun(slug))) this.noticeMissedPromotionJob(slug, promotionId);
     return started;
   }
 
   /** Five minutes after the takeover, then one job after another: the next waits for the one before, 30 minutes at most. */
-  private scheduleBoundCatchUps(): void {
-    if (this.boundCatchUps.length === 0 || this.boundCatchUpTimer) return;
-    this.boundCatchUpNotBefore = Date.now() + 5 * 60_000;
-    this.boundCatchUpTimer = setInterval(() => {
-      void this.runNextBoundCatchUp().catch(err => console.error(`[scheduler] Catch-up after a takeover failed: ${err}`));
+  private scheduleCatchUps(): void {
+    if (this.catchUps.length === 0 || this.catchUpTimer) return;
+    this.catchUpNotBefore = Date.now() + 5 * 60_000;
+    this.catchUpTimer = setInterval(() => {
+      void this.runNextCatchUp().catch(err => console.error(`[scheduler] Catch-up after a takeover failed: ${err}`));
     }, 60_000);
-    this.boundCatchUpTimer.unref?.();
+    this.catchUpTimer.unref?.();
   }
 
-  private async runNextBoundCatchUp(): Promise<void> {
+  private async runNextCatchUp(): Promise<void> {
     const now = Date.now();
-    if (this.boundCatchUpBusy || !this.running || this.paused || this.state.readOnly || now < this.boundCatchUpNotBefore) return;
-    if (this.promotionLeaseProvider?.().holdsLease !== true) return;
-    const previous = this.boundCatchUpPrevious;
+    const mayRun = () => this.running && !this.paused && !this.state.readOnly && this.promotionLeaseProvider?.().holdsLease === true;
+    if (this.catchUpBusy || now < this.catchUpNotBefore || !mayRun()) return;
+    const previous = this.catchUpPrevious;
     if (previous && now - previous.at < 30 * 60_000 && this.state.getJobState(previous.slug)?.lastResult === 'pending') return;
-    this.boundCatchUpBusy = true;
+    this.catchUpBusy = true;
     try {
-      for (let row = this.boundCatchUps.shift(); row; row = this.boundCatchUps.shift()) {
-        const { slug, promotionId, lastRun } = row;
+      const answers = new Map<string, Promise<Record<string, string | null> | null>>(); // each machine is asked once a round
+      for (const row of [...this.catchUps]) {
+        const { slug, promotionId, lastRun, due } = row;
+        const ranThere = due === undefined ? false : await this.ranOnAnotherMachine(slug, due, row.askMachines, answers);
+        if (!mayRun()) return;
+        if (ranThere === null && now < this.catchUpNotBefore + JobScheduler.CATCH_UP_ASK_MS) continue; // it may be restarting: asked again in a minute
+        this.catchUps.splice(this.catchUps.indexOf(row), 1);
         const job = this.jobs.find(j => j.slug === slug);
         // Switched off, changed, or run in the meantime: nothing is owed any more.
-        if (!job?.enabled || job.catchUpPolicy !== 'run-once' || !this.isBoundToThisMachineAlone(job)
+        if (!job?.enabled || (job.catchUpPolicy ?? 'run-once') !== 'run-once' || this.runsOnlyHere(job) !== (due === undefined)
           || this.state.getJobState(slug)?.lastRun !== lastRun) continue;
-        if (await this.requestPromotionRun(slug, promotionId)) {
-          this.boundCatchUpPrevious = { slug, at: Date.now() };
+        if (ranThere === null) {
+          this.noticeMissedPromotionJob(slug, promotionId); // "ask" stands in the journal since the takeover
+        } else if (ranThere) {
+          this.promotionCatchUpStore.record(promotionId, slug, 'skip');
+          this.closeMissedJobNotice(slug, promotionId, 'Another machine ran this job at that time');
+        } else if (await this.requestPromotionRun(slug, promotionId)) {
+          this.catchUpPrevious = { slug, at: Date.now() };
           return;
         }
       }
-      if (this.boundCatchUpTimer) clearInterval(this.boundCatchUpTimer);
-      this.boundCatchUpTimer = null;
+      if (this.catchUps.length > 0) return;
+      if (this.catchUpTimer) clearInterval(this.catchUpTimer);
+      this.catchUpTimer = null;
     } finally {
-      this.boundCatchUpBusy = false;
+      this.catchUpBusy = false;
     }
+  }
+
+  /** true or false by the machines' own answers; null when one that could have run it does not say. */
+  private async ranOnAnotherMachine(slug: string, due: number, machines: string[] | null,
+    answers: Map<string, Promise<Record<string, string | null> | null>>): Promise<boolean | null> {
+    const ask = this.otherMachineRunsProvider;
+    if (!machines || (machines.length > 0 && !ask)) return null;
+    const lists = await Promise.all(machines.map(id => {
+      const asked = answers.get(id) ?? ask!(id).catch(() => null); // @silent-fallback-ok — no answer is "not known", and that never starts a run
+      answers.set(id, asked);
+      return asked;
+    }));
+    if (lists.some(list => list && ranSince(list[slug], due))) return true;
+    return lists.every(list => list !== null) ? false : null;
+  }
+
+  /** What becomes of one missed time after a takeover: nothing, a run in its turn, or a question to a person. */
+  private admitAfterTakeover(job: JobDefinition, promotion: RecentPromotion): void {
+    const { slug } = job;
+    if (!this.promotionCatchUpStore.isHealthy()) {
+      this.noticeMissedPromotionJob(slug, promotion.id);
+      return; // corrupt journal is unknown, never a fresh automatic request
+    }
+    if (this.promotionCatchUpStore.get(promotion.id, slug) || this.catchUps.some(row => row.slug === slug)) return;
+    const now = Date.now();
+    const task = this.cronTasks.get(slug);
+    const next = task?.nextRun()?.getTime();
+    if (!job.catchUpPolicy && next !== undefined && next - now <= 60 * 60_000) return; // it comes again within the hour
+    // Without a word of its own a job is caught up once; an appointment with one date is a person's decision.
+    const policy = !promotion.verified ? 'ask' : job.catchUpPolicy ?? (next === undefined ? 'ask' : 'run-once');
+    if (policy !== 'run-once') {
+      this.promotionCatchUpStore.record(promotion.id, slug, policy);
+      if (policy === 'ask') this.noticeMissedPromotionJob(slug, promotion.id);
+      return;
+    }
+    // An earlier request for this same missed time may have started the job: then a person decides.
+    const prior = this.promotionCatchUpStore.latestBlocked(slug);
+    if (prior && ['requested', 'triggered', 'uncertain'].includes(prior.status) && (task?.nextRun(new Date(prior.at))?.getTime() ?? 0) > now) {
+      this.promotionCatchUpStore.record(promotion.id, slug, 'uncertain');
+      this.noticeMissedPromotionJob(slug, promotion.id);
+      return;
+    }
+    const lastRun = this.state.getJobState(slug)?.lastRun;
+    if (this.runsOnlyHere(job)) {
+      this.catchUps.push({ slug, promotionId: promotion.id, lastRun, askMachines: null });
+      return;
+    }
+    // Written down before anybody is asked: a restart in between leaves the question, never a run nobody checked.
+    this.promotionCatchUpStore.record(promotion.id, slug, 'ask');
+    const due = (task && latestDueTime(task, now)) ?? 0;
+    let others: string[] | null = null;
+    try { others = this.knownMachinesProvider?.().map(machine => machine.machineId) ?? null; } catch { /* @silent-fallback-ok — an unreadable list is "not known": a person is asked */ }
+    this.catchUps.push({ slug, promotionId: promotion.id, lastRun, due,
+      askMachines: this.machineId && (others || promotion.previousLead) ? machinesToAsk(promotion.previousLead, due, others ?? [], this.machineId) : null });
   }
 
   private async checkMissedJobs(enabledJobs: JobDefinition[]): Promise<void> {
@@ -5197,9 +5282,7 @@ export class JobScheduler {
     let sweepComplete = false;
     try {
       for (const { job, retry } of missedJobs) {
-        if (!promotion && this.promotionCatchUpStore.hasUnresolved(job.slug,
-          this.state.getJobState(job.slug)?.lastResult === 'success'
-            ? this.state.getJobState(job.slug)?.lastRun ?? undefined : undefined)) {
+        if (!promotion && this.promotionCatchUpStore.hasUnresolved(job.slug, this.lastGoodRun(job.slug))) {
           const prior = this.promotionCatchUpStore.latestBlocked(job.slug);
           if (prior && prior.status !== 'skip') this.noticeMissedPromotionJob(job.slug, prior.promotionId);
           continue;
@@ -5211,32 +5294,7 @@ export class JobScheduler {
           continue;
         }
         if (promotion) {
-          if (!this.promotionCatchUpStore.isHealthy()) {
-            this.noticeMissedPromotionJob(job.slug, promotion.id);
-            continue; // corrupt journal is unknown, never a fresh automatic request
-          }
-          if (this.promotionCatchUpStore.get(promotion.id, job.slug)) continue;
-          if (promotion.verified && job.catchUpPolicy === 'run-once' && this.isBoundToThisMachineAlone(job)) {
-            // An earlier request for this same missed time may have started the job: then a person decides.
-            const prior = this.promotionCatchUpStore.latestBlocked(job.slug);
-            const alreadyRequested = !!prior && ['requested', 'triggered', 'uncertain'].includes(prior.status)
-              && (this.cronTasks.get(job.slug)?.nextRun(new Date(prior.at))?.getTime() ?? 0) > now;
-            if (alreadyRequested) {
-              this.promotionCatchUpStore.record(promotion.id, job.slug, 'uncertain');
-              this.noticeMissedPromotionJob(job.slug, promotion.id);
-            } else if (!this.boundCatchUps.some(row => row.slug === job.slug)) {
-              this.boundCatchUps.push({ slug: job.slug, promotionId: promotion.id, lastRun: this.state.getJobState(job.slug)?.lastRun });
-            }
-            continue;
-          }
-          const policy = promotion.verified && (job.catchUpPolicy !== 'run-once' || this.promotionLeaseProvider?.().runOnceWitness === true)
-            ? job.catchUpPolicy ?? 'ask' : 'ask';
-          if (policy === 'skip' || policy === 'ask') {
-            this.promotionCatchUpStore.record(promotion.id, job.slug, policy);
-            if (policy === 'ask') this.noticeMissedPromotionJob(job.slug, promotion.id);
-            continue;
-          }
-          await this.requestPromotionRun(job.slug, promotion.id);
+          this.admitAfterTakeover(job, promotion);
           continue;
         }
         try {
@@ -5247,16 +5305,12 @@ export class JobScheduler {
       }
       sweepComplete = true;
     } finally {
-      this.scheduleBoundCatchUps();
       this.promotionCatchUpPending = false;
       for (const slug of this.blockedCronDuringPromotion) {
-        if (promotion && !this.promotionCatchUpStore.isHealthy()) {
-          this.noticeMissedPromotionJob(slug, promotion.id);
-        } else if (promotion && !this.promotionCatchUpStore.get(promotion.id, slug)) {
-          this.promotionCatchUpStore.record(promotion.id, slug, 'ask');
-          this.noticeMissedPromotionJob(slug, promotion.id);
-        }
+        const job = this.jobs.find(row => row.slug === slug);
+        if (promotion && job) this.admitAfterTakeover(job, promotion);
       }
+      this.scheduleCatchUps();
       this.blockedCronDuringPromotion.clear();
       if (promotion && sweepComplete && this.promotionCatchUpStore.isHealthy()) {
         try { markPromotionSweepComplete(this.stateDir, promotion.id, now); }

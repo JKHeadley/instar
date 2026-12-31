@@ -514,6 +514,18 @@ export class StateManager {
     }
   }
 
+  /** When each job last started on this machine, by its stored state; needs no scheduler. */
+  jobLastRuns(): Record<string, string | null> {
+    const dir = path.join(this.stateDir, 'state', 'jobs');
+    if (!fs.existsSync(dir)) return {};
+    const slugs = fs.readdirSync(dir).filter(name => /^[a-zA-Z0-9_-]+\.json$/.test(name)).map(name => name.slice(0, -5));
+    return Object.fromEntries(slugs.flatMap(slug => {
+      const state = this.getJobState(slug);
+      // An unreadable state says "it may have run now", never "it did not run".
+      return [[slug, state ? state.lastRun ?? null : new Date().toISOString()]];
+    }));
+  }
+
   /** Reads durable job state without blocking the serving thread. A missing job has no state yet. */
   async getJobStateAsync(slug: string): Promise<JobState | null> {
     this.validateKey(slug, 'job slug');

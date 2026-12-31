@@ -43,11 +43,12 @@ describe('requestRoleRestart', () => {
     publishRestartRequestFile(flag, update);
     const live = { leaseEpoch: 7, machineId: 'this-machine', holdsLease: true };
 
-    await requestRoleRestart({ stateDir, now: () => now, ...live }, true);
+    const previousLead = { holder: 'other-machine', since: now - 60_000 };
+    await requestRoleRestart({ stateDir, now: () => now, ...live, previousLead }, true);
 
     expect(fs.readFileSync(flag, 'utf8')).toBe(update);
     const promotion = readRecentPromotion(stateDir, now, live);
-    expect(promotion).toMatchObject({ verified: true, leaseEpoch: 7 });
+    expect(promotion).toMatchObject({ verified: true, leaseEpoch: 7, previousLead });
     expect(readLastRoleRestart(stateDir)).toBeNull();
     expect(withdrawRoleRestart({ stateDir })).toBe(false);
     await requestRoleRestart({ stateDir, now: () => now + 60_000, ...live }, true);

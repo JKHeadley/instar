@@ -873,8 +873,17 @@ export class LeaseCoordinator {
     return this.d.tunnel?.higherEpochEvidence?.() ?? 0;
   }
 
+  private leadBefore: { epoch: number; holder: string; since: number } | null = null;
+  /** Who led directly before this machine took the given epoch, and since when; null when not known. */
+  previousLead(epoch: number): { holder: string; since: number } | null {
+    return this.leadBefore?.epoch === epoch ? { holder: this.leadBefore.holder, since: this.leadBefore.since } : null;
+  }
+
   /** lease-lapse-deferred-role-restart — record one own epoch-advancing acquisition. */
-  private noteOwnAcquisition(epoch: number): void {
+  private noteOwnAcquisition(epoch: number, prior: LeaseRecord | null = null): void {
+    // Only the direct predecessor says who led until now; a gap in the epochs means somebody else may have.
+    const since = prior && prior.epoch === epoch - 1 ? Date.parse(prior.acquiredAt) : NaN;
+    this.leadBefore = prior && Number.isFinite(since) ? { epoch, holder: prior.holder, since } : null;
     this.ownEpochAcquisitions++;
     this.ownAcquiredEpochs.push(epoch);
     if (this.ownAcquiredEpochs.length > 10) this.ownAcquiredEpochs.shift();
@@ -1779,7 +1788,7 @@ export class LeaseCoordinator {
         });
         await this.broadcast(candidate);
         this.markRenewOk();
-        this.noteOwnAcquisition(candidate.epoch);this.emitEpoch(candidate.epoch);
+        this.noteOwnAcquisition(candidate.epoch, prior);this.emitEpoch(candidate.epoch);
         this.log(`acquired lease at epoch ${candidate.epoch}`);
         if (this.episode) this.persistPending(candidate, false); // a casWrite during an open episode rewrites the file at once
         return true;
