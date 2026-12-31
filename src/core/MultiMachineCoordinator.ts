@@ -76,8 +76,6 @@ export interface MultiMachineSyncStatus {
    * in-memory: only the holder has one, and it says what the holder is doing with its lease.
    */
   pendingRestart?: { requestedBy: string; since: string; windowMs: number } | null;
-  /** lease-lapse-deferred-role-restart — an active role-restart deferral, or null. Machine-local, in-memory. */
-  deferredRoleRestart?: { since: string; graceEndsAt: string; epochAtDefer: number } | null;
   /** Once-per-process lease backing-store decision made during server boot. */
   leaseMedium?: {
     medium: 'git' | 'local' | 'unchecked';
@@ -339,8 +337,6 @@ export class MultiMachineCoordinator extends EventEmitter {
    * not wired (dev-gate dark) → the field is simply absent.
    */
   private ropeHealthProvider: (() => NonNullable<MultiMachineSyncStatus['ropeHealth']>) | null = null;
-  /** lease-lapse-deferred-role-restart — deferral status seam and the last role-transition reason. */
-  private deferredRoleRestartProvider: (() => MultiMachineSyncStatus['deferredRoleRestart']) | null = null;
   private lastRoleTransitionReason: string | undefined;
   /** lease-lapse-deferred-role-restart §2.3 — renew-timer callback gaps (monotonic, bounded). */
   private lastRenewCallbackMono = 0;
@@ -1475,7 +1471,6 @@ export class MultiMachineCoordinator extends EventEmitter {
       awakeMachineCountSource,
       ...(this.leaseMediumProvider ? { leaseMedium: this.leaseMediumSafe() } : {}),
       pendingRestart: typeof this.leaseCoordinator?.pendingRestartStatus === 'function' ? this.leaseCoordinator.pendingRestartStatus() : null,
-      ...(this.deferredRoleRestartProvider ? { deferredRoleRestart: this.deferredRoleRestartSafe() } : {}),
       leaseTickWatchdog: this.leaseCoordinator
         ? {
             lastTickAgeMs: this.lastTickRunMonoMs > 0 ? this.monoNowMs() - this.lastTickRunMonoMs : -1,
@@ -1513,19 +1508,6 @@ export class MultiMachineCoordinator extends EventEmitter {
 
   // ── lease-lapse-deferred-role-restart seams (read-only; no authority) ──────
 
-  /** The deferral controller's status, served as `deferredRoleRestart` on the authed /health branch. */
-  attachDeferredRoleRestartProvider(provider: () => MultiMachineSyncStatus['deferredRoleRestart']): void {
-    this.deferredRoleRestartProvider = provider;
-  }
-
-  private deferredRoleRestartSafe(): MultiMachineSyncStatus['deferredRoleRestart'] {
-    try {
-      return this.deferredRoleRestartProvider?.() ?? null;
-    } catch {
-      return null; // @silent-fallback-ok: a status read never fails /health
-    }
-  }
-
   /** The reason the last role transition was emitted with (only `lease-tick` is a self-fence). */
   lastTransitionReason(): string | undefined {
     return this.lastRoleTransitionReason;
@@ -1535,11 +1517,6 @@ export class MultiMachineCoordinator extends EventEmitter {
   leaseLapseState(): import('./LeaseCoordinator.js').LeaseLapseState | null {
     const lc = this.leaseCoordinator as { leaseLapseState?: () => import('./LeaseCoordinator.js').LeaseLapseState } | null;
     return typeof lc?.leaseLapseState === 'function' ? lc.leaseLapseState() : null;
-  }
-
-  /** Run the lease role reconcile once (the deferral's grace row, holding but still standby). */
-  reconcileRoleNow(): void {
-    this.reconcileRoleToLease('lease-tick');
   }
 
   /** Called with the new holding state on every holding/not-holding edge seen at a renew tick or lease tick. */
