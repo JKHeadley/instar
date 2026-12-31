@@ -10,7 +10,6 @@ const paneCwds = new Map<string, string>();
 vi.mock('node:child_process', () => ({
   execFileSync: vi.fn().mockImplementation((cmd: string, args?: string[]) => {
     if (!args) return '';
-    if (cmd === 'git') return 'codey/respawn-build-context\n';
     if (args[0] === 'has-session') {
       const target = args[2]?.replace(/^=/, '');
       if (!target || !tmuxSessions.has(target)) throw new Error('not found');
@@ -63,7 +62,7 @@ import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { Session } from '../../src/core/types.js';
 
-describe('Session build-context respawn restore (integration)', () => {
+describe('Resuming with older session settings (integration)', () => {
   let tmpDir: string;
   let projectDir: string;
   let stateDir: string;
@@ -86,7 +85,7 @@ describe('Session build-context respawn restore (integration)', () => {
       protectedSessions: [],
       completionPatterns: ['Session complete'],
       port: 4044,
-      respawnBuildContext: { enabled: true, maxAgeMs: 60_000 },
+      ...{ respawnBuildContext: { enabled: true, maxAgeMs: 60_000 } },
     }, state, {
       bindMaintenanceTickForTesting: (tick) => { maintenanceTick = tick; },
     });
@@ -104,7 +103,7 @@ describe('Session build-context respawn restore (integration)', () => {
     });
   });
 
-  it('records a live worktree cwd and prepends a restore note on resumed respawn', async () => {
+  it('does not record a worktree during maintenance with the retired switch enabled', async () => {
     const worktree = path.join(projectDir, '.worktrees', 'build-one');
     fs.mkdirSync(worktree, { recursive: true });
     const tmuxSession = `${path.basename(projectDir)}-topic-1052`;
@@ -119,7 +118,10 @@ describe('Session build-context respawn restore (integration)', () => {
       startedAt: new Date(Date.now() - 20_000).toISOString(),
     } as Session);
 
+    const reads = vi.spyOn(state, 'get');
     await maintenanceTick();
+    expect(reads).not.toHaveBeenCalledWith('session-build-context-local');
+    reads.mockRestore();
     tmuxSessions.delete(tmuxSession);
 
     await sm.spawnInteractiveSession('CONTINUATION — resume this topic', 'topic-1052', {
@@ -128,10 +130,8 @@ describe('Session build-context respawn restore (integration)', () => {
     });
 
     const respawned = state.listSessions({ status: 'running' }).find(s => s.tmuxSession === tmuxSession);
-    expect(respawned?.prompt).toContain('[BUILD-CONTEXT RESTORE]');
-    expect(respawned?.prompt).toContain(worktree);
-    expect(respawned?.prompt).toContain('branch:   codey/respawn-build-context');
-    expect(respawned?.prompt).toContain('CONTINUATION — resume this topic');
+    expect(state.get('session-build-context-local')).toBeNull();
+    expect(respawned?.prompt).toBe('CONTINUATION — resume this topic');
   });
 
   it('omits the restore note for a home-only session in the same respawn path', async () => {

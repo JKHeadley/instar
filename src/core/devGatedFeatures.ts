@@ -348,12 +348,6 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Drives the dev agent\'s own autonomous loop; bounded, no destructive action against the source tree.',
   },
   {
-    name: 'respawnBuildContext',
-    configPath: 'sessions.respawnBuildContext.enabled',
-    description: 'Respawn build-context capture on session restart.',
-    justification: 'Captures build context on restart; read-only observability, no destructive action, no spend.',
-  },
-  {
     name: 'selfKnowledgeSessionContext',
     configPath: 'selfKnowledge.sessionContext.enabled',
     description: 'Session-boot self-knowledge context injection.',

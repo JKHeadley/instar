@@ -217,7 +217,6 @@ import { StateManager } from './StateManager.js';
 import { buildInjectionTag } from '../types/pipeline.js';
 import { sanitizeSenderName, sanitizeTopicName } from '../utils/sanitize.js';
 import { getTelegramInboundDir, writePrivateInboundFile, ensurePrivateDir } from '../messaging/shared/telegramInboundFiles.js';
-import { SessionBuildContextStore } from './SessionBuildContextStore.js';
 import { PendingInjectStore, sweepPendingInjects } from './PendingInjectStore.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { ClaudeBinaryRetainer, resolveRetainerEnabled, type RetainerStatus } from './ClaudeBinaryRetainer.js';
@@ -734,7 +733,7 @@ export interface SessionManagerEvents {
 class StageBInactiveError extends Error {}
 
 /** One session as `readPanesTogether` saw it; `null` = too old by now, read it on its own. */
-interface PaneRead { id?: string; cwd: string; panePid: () => string | null; rows: (lines: number) => string | null }
+interface PaneRead { id?: string; panePid: () => string | null; rows: (lines: number) => string | null }
 
 /**
  * Tri-state outcome of a hot-path tmux call (tmux-event-loop-resilience §A).
@@ -806,11 +805,6 @@ export interface SessionManagerOptions {
    *  through to its exact prior per-tick behavior. `cooldownMs: 0` is
    *  enabled-but-no-cooldown (R4-5), NOT a disable. */
   idleKillVetoBackoff?: { enabled: boolean; cooldownMs: number; escalateAfterEpisodes: number };
-  /** Coordinator/mesh identity machine id for the per-machine
-   *  SessionBuildContextStore re-key (standby-write-reconciliation §3.3).
-   *  A GETTER because the mesh identity resolves after SessionManager
-   *  construction at server boot. Absent/null ⇒ the literal 'local'. */
-  buildContextMachineId?: () => string | null;
   /** Birth-time capability handoff. The trusted terminate closure is delivered
    *  while this manager is constructed; no later public getter or binder exists. */
   bindTerminateAuthority?: (authority: SessionTerminateAuthority) => void;
@@ -1693,7 +1687,6 @@ export class SessionManager extends EventEmitter {
 
   /** Worktree manager — when set, spawnSession resolves an isolated worktree per topic. */
   private worktreeManager: import('./WorktreeManager.js').WorktreeManager | null = null;
-  private buildContextStore: SessionBuildContextStore | null = null;
   private pendingInjects!: PendingInjectStore;
   /** Sessions whose latest accepted message was queued in the delivery ledger, not typed (CMT-2795). */
   private readonly queuedNotTyped = new Map<string, { conversationId: string; deliveryId: string; held?: HeldTicket }>();
@@ -2099,14 +2092,6 @@ export class SessionManager extends EventEmitter {
     if (opts.idleKillVetoBackoff?.enabled === true) {
       this.idleKillBackoff = new VetoedKillBackoff({ backoffMs: opts.idleKillVetoBackoff.cooldownMs });
       this.idleKillEscalateAfter = opts.idleKillVetoBackoff.escalateAfterEpisodes;
-    }
-    if (config.respawnBuildContext?.enabled) {
-      this.buildContextStore = new SessionBuildContextStore(state, {
-        maxAgeMs: config.respawnBuildContext.maxAgeMs,
-        // Per-machine re-key (standby-write-reconciliation §3.3): the id comes
-        // from the coordinator/mesh identity via a late-resolving getter.
-        machineId: opts.buildContextMachineId ?? null,
-      });
     }
     // Minted only during construction and handed into the boot composition root's
     // lexical scope. A caller holding this manager later cannot retrieve it.
@@ -5408,7 +5393,6 @@ rm()  { "${shimRunner}" rm  "$@"; }
         if (alive === true && session.framework === CODEX_CLI_FRAMEWORK) liveCodexIds.add(session.id);
 
         const seen = readTogether.get(session.tmuxSession);
-        await this.recordBuildContextMaybeAsync(session.tmuxSession, seen);
 
         // ── Rerouted-interactive completion branch (june15-headless-spawn-
         // reroute, PR2 O1) ──
@@ -8466,8 +8450,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /**
-   * Folder, process number and last rows of many sessions from one tmux start, so a monitor beat does
-   * not start tmux up to four times per session. The rows are the exact text of a single
+   * Process number and last rows of many sessions from one tmux start, so a monitor beat does
+   * not start tmux repeatedly per session. The rows are the exact text of a single
    * `capture-pane -S -N`. A session that is not answered here, and any answer older than two seconds on the monitor or one second for observers,
    * is read on its own as before.
    */
@@ -8478,20 +8462,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
     for (let i = 0; i < names.length; i += PANES_PER_READ) {
       const at = Date.now();
       const args = names.slice(i, i + PANES_PER_READ).flatMap((name) => [
-        'display-message', '-p', '-t', `=${name}:`, `${mark} #{history_size} #{pane_height} #{window_panes} #{pane_pid} #{pane_id} #{session_name}||#{pane_current_path}`, ';',
+        'display-message', '-p', '-t', `=${name}:`, `${mark} #{history_size} #{pane_height} #{window_panes} #{pane_pid} #{pane_id} #{session_name}||`, ';',
         'capture-pane', '-p', '-t', `=${name}:`, '-S', `-${depth}`, ';',
       ]);
       const out = await this.tmuxExecCoalesced('read-together', mark + i, args.slice(0, -1), { maxBuffer: 8 * 1024 * 1024 });
       if (out.state !== 'success') continue;
       for (const part of out.stdout.split(`${mark} `).slice(1)) {
         const end = part.indexOf('\n');
-        const head = /^(\d+) (\d+) (\d+) (\d+) (?:(%\d+) )?(.+?)\|\|(.*)$/.exec(part.slice(0, end));
+        const head = /^(\d+) (\d+) (\d+) (\d+) (?:(%\d+) )?(.+?)\|\|.*$/.exec(part.slice(0, end));
         if (!head) continue;
-        const [, history, height, panes, pid, id, name, cwd] = head;
+        const [, history, height, panes, pid, id, name] = head;
         const rows = part.slice(end + 1).split('\n').slice(0, -1);
         const fresh = () => depth === PANE_READ_ROWS ? Date.now() - at <= 2000 : Date.now() - at < 1000;
         read.set(name, {
-          id, cwd,
+          id,
           panePid: () => (panes === '1' && fresh() ? pid : null),
           rows: (lines) => (fresh() ? rows.slice(-(Math.min(Number(history), lines) + Number(height))).join('\n') + '\n' : null),
         });
@@ -8960,11 +8944,6 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.tmuxAsyncEnabled
       ? this.detectSessionCompletionAsync(session)
       : this.detectSessionCompletion(session);
-  }
-  private async recordBuildContextMaybeAsync(tmuxSession: string, seen?: PaneRead): Promise<void> {
-    return this.tmuxAsyncEnabled
-      ? this.recordBuildContextAsync(tmuxSession, seen)
-      : void this.recordBuildContext(tmuxSession);
   }
   private async sendKeyMaybeAsync(tmuxSession: string, key: string): Promise<boolean> {
     return this.tmuxAsyncEnabled
@@ -9737,80 +9716,6 @@ rm()  { "${shimRunner}" rm  "$@"; }
     } catch {
       return null; // @silent-fallback-ok — unreadable ⇒ NOT drained (wait)
     }
-  }
-
-  private currentPaneCwd(tmuxSession: string): string | null {
-    try {
-      const out = withSyncOp(() => execFileSync(
-        this.config.tmuxPath,
-        ['display-message', '-p', '-t', `=${tmuxSession}:`, '#{pane_current_path}'],
-        { encoding: 'utf-8', timeout: 2000 },
-      )).trim();
-      return out || null;
-    } catch {
-      // @silent-fallback-ok — cwd tracking is best-effort enrichment for respawn recovery
-      return null;
-    }
-  }
-
-  /**
-   * Async twin of currentPaneCwd (§A) — preserves the LIGHTER 2000ms budget the
-   * sync version uses (cwd tracking is best-effort enrichment, not a liveness
-   * probe). A distinct op key (`display-message-cwd`) keeps single-flight from
-   * coalescing this `pane_current_path` probe with the liveness
-   * `pane_current_command` probe of the same session. Non-success ⇒ null.
-   */
-  private async currentPaneCwdAsync(tmuxSession: string): Promise<string | null> {
-    const out = await this.tmuxExecCoalesced(
-      'display-message-cwd',
-      tmuxSession,
-      ['display-message', '-p', '-t', `=${tmuxSession}:`, '#{pane_current_path}'],
-      { timeoutMs: 2000 },
-    );
-    if (out.state !== 'success') return null;
-    const trimmed = out.stdout.trim();
-    return trimmed || null;
-  }
-
-  private recordBuildContext(tmuxSession: string): void {
-    if (!this.buildContextStore) return;
-    const currentCwd = this.currentPaneCwd(tmuxSession);
-    if (!currentCwd) return;
-    try {
-      this.buildContextStore.record(tmuxSession, this.config.projectDir, currentCwd);
-    } catch (err) {
-      console.warn(`[SessionManager] Failed to record build context for "${tmuxSession}": ${err instanceof Error ? err.message : String(err)}`);
-      featureEvidence.recordAtMostEvery('sessions.respawnBuildContext', `capture-failed|${tmuxSession}`, 60 * 60 * 1000, { kind: 'error', reason: 'capture-failed', context: { tmuxSession, errorName: err instanceof Error ? err.name : 'unknown' } });
-    }
-  }
-
-  /** Async twin of recordBuildContext — async cwd probe, SAME persistence. */
-  private async recordBuildContextAsync(tmuxSession: string, seen?: PaneRead): Promise<void> {
-    if (!this.buildContextStore) return;
-    const currentCwd = seen?.cwd || await this.currentPaneCwdAsync(tmuxSession);
-    if (!currentCwd) return;
-    try {
-      this.buildContextStore.record(tmuxSession, this.config.projectDir, currentCwd);
-    } catch (err) {
-      console.warn(`[SessionManager] Failed to record build context for "${tmuxSession}": ${err instanceof Error ? err.message : String(err)}`);
-      featureEvidence.recordAtMostEvery('sessions.respawnBuildContext', `capture-failed|${tmuxSession}`, 60 * 60 * 1000, { kind: 'error', reason: 'capture-failed', context: { tmuxSession, errorName: err instanceof Error ? err.name : 'unknown' } });
-    }
-  }
-
-  private withBuildContextRestoreNote(
-    tmuxSession: string,
-    initialMessage: string | undefined,
-    resumeSessionId: string | undefined,
-  ): string | undefined {
-    if (!resumeSessionId || !this.buildContextStore) return initialMessage;
-    const restore = this.buildContextStore.getRestore(tmuxSession);
-    if (!restore) {
-      featureEvidence.record('sessions.respawnBuildContext', { kind: 'held', reason: 'no-usable-context-on-resume', context: { tmuxSession } });
-      return initialMessage;
-    }
-    console.log(`[SessionManager] Restoring build context for "${tmuxSession}" from ${restore.entry.currentCwd}`);
-    featureEvidence.record('sessions.respawnBuildContext', { kind: 'fired', reason: 'context-restored-on-resume', context: { tmuxSession, contextAgeMs: Date.now() - restore.entry.updatedAt } });
-    return [restore.note, initialMessage].filter(Boolean).join('\n\n');
   }
 
   /**
@@ -11300,11 +11205,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return tmuxSession;
     }
 
-    let effectiveInitialMessage = this.withBuildContextRestoreNote(
-      tmuxSession,
-      initialMessage,
-      options?.resumeSessionId,
-    );
+    let effectiveInitialMessage = initialMessage;
 
     // User-initiated sessions bypass the maxSessions limit entirely.
     // The user should NEVER be blocked from interacting with their agent

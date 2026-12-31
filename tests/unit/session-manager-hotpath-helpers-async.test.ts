@@ -12,7 +12,6 @@
  *  - hasActiveProcessesAsync → identical verdict to the sync path on the same ps tree
  *  - hasActiveProcessesAsync → one shared `ps` for all sessions, TRUE when it fails
  *  - detectCompletionAsync / detectSessionCompletionAsync → same .includes scan as sync
- *  - currentPaneCwdAsync → uses the lighter 2000ms budget (NOT 9000)
  *  - sendKeyAsync → converts a send-keys to the async wrapper (success → true)
  *  - sendKeyAsync → fails CLOSED (false) at the max-in-flight ceiling
  *  - the INJECTION send-keys sequence is NOT routed through the async wrapper
@@ -99,7 +98,6 @@ type Helpers = {
   hasActiveProcesses(s: string): boolean;
   detectCompletionAsync(s: string): Promise<boolean>;
   detectSessionCompletionAsync(s: Session): Promise<boolean>;
-  currentPaneCwdAsync(s: string): Promise<string | null>;
   sendKeyAsync(s: string, key: string): Promise<boolean>;
   tmuxInflightCount: number;
 };
@@ -496,19 +494,6 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
     const session = { id: 'x', tmuxSession: 's', completionPatterns: [] } as unknown as Session;
     asyncHandlers = { 'capture-pane': () => ({ ok: 'anything\n' }) };
     expect(await helpers(manager).detectSessionCompletionAsync(session)).toBe(false);
-  });
-
-  it('currentPaneCwdAsync uses the lighter 2000ms budget (not the 9000ms default)', async () => {
-    asyncHandlers = { 'display-message': () => ({ ok: '/home/agent/work\n' }) };
-    const cwd = await helpers(manager).currentPaneCwdAsync('s');
-    expect(cwd).toBe('/home/agent/work');
-    const dispCall = asyncCalls.find((c) => c.args[0] === 'display-message')!;
-    expect(dispCall.opts.timeout).toBe(2000);
-  });
-
-  it('currentPaneCwdAsync returns null on a non-success outcome', async () => {
-    asyncHandlers = { 'display-message': () => ({ reject: timeoutErr() }) };
-    expect(await helpers(manager).currentPaneCwdAsync('s')).toBeNull();
   });
 
   it('sendKeyAsync converts to the async wrapper — success ⇒ true', async () => {
