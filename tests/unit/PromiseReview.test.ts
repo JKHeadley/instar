@@ -118,9 +118,10 @@ describe('review queue', () => {
     expect(review.peek().due).toBe(1);
   });
 
-  it('still reviews an order recorded on purpose, and one from a message that was confirmed', () => {
-    const onPurpose = withOrder({ expectedResult: 'the report is sent' });
-    const confirmed = withOrder({ ...FROM_MESSAGE, history: [{ eventId: 'ev-1', kind: 'confirm', at: new Date().toISOString(), originMachineId: 'm_self' } as OrderBlock['history'][number]] });
+  it('still reviews an order recorded on purpose, and one from a message that was confirmed, once their day is past', () => {
+    const PAST = { dueAt: new Date(Date.now() - 60_000).toISOString() };
+    const onPurpose = withOrder({ ...PAST, expectedResult: 'the report is sent' });
+    const confirmed = withOrder({ ...FROM_MESSAGE, ...PAST, history: [{ eventId: 'ev-1', kind: 'confirm', at: new Date().toISOString(), originMachineId: 'm_self' } as OrderBlock['history'][number]] });
     expect(queued().sort()).toEqual([onPurpose.id, confirmed.id].sort());
   });
 
@@ -129,6 +130,31 @@ describe('review queue', () => {
       const waiting = withOrder(FROM_MESSAGE, row);
       expect(queued()).toEqual([waiting.id]);
     });
+
+  it('lets a confirmed order rest until its day is past, also after that day was moved', () => {
+    const promise = mk();
+    const c = withOrder({});
+    const at = (ms: number) => new PromiseReview({ tracker: t, stateDir, projectDir, now: () => ms, config: () => resolvePromiseReviewConfig(cfg, true) });
+    const day = Date.parse(c.order!.dueAt);
+    expect(at(day - 60_000).queue(50).items.map((i) => i.id)).toEqual([promise.id]);
+    expect(at(day - 60_000).peek().due).toBe(1);
+    expect(at(day + 60_000).queue(50).items.map((i) => i.id).sort()).toEqual([promise.id, c.id].sort());
+    const moved = { eventId: 'ev-3', kind: 'reschedule', at: new Date().toISOString(), originMachineId: 'm_self', to: new Date(day + 2 * HOUR).toISOString() } as OrderBlock['history'][number];
+    (t as unknown as { mutateSync: (id: string, fn: (x: Commitment) => Commitment) => Commitment }).mutateSync(c.id, (x) => ({ ...x, order: { ...x.order!, history: [moved] } }));
+    expect(at(day + 60_000).queue(50).items.map((i) => i.id)).toEqual([promise.id]);
+    expect(at(day + 3 * HOUR).queue(50).items.map((i) => i.id).sort()).toEqual([promise.id, c.id].sort());
+  });
+
+  it.each([
+    ['nobody confirmed it', { unconfirmed: true }, {}],
+    ['its day cannot be read', { dueAt: 'soon' }, {}],
+    ['its day was moved twice', { history: ['ev-1', 'ev-2'].map((eventId, i) => ({ eventId, kind: 'reschedule', at: new Date(Date.now() - (2 - i) * 60_000).toISOString(), originMachineId: 'm_self', to: new Date(Date.now() + (i + 2) * HOUR).toISOString() })) as OrderBlock['history'] }, {}],
+    ['a person waits: high priority', {}, { priority: 'high' }],
+    ['a person waits: a check-in date', {}, { checkInAt: new Date().toISOString() }],
+  ] as Array<[string, Partial<OrderBlock>, Partial<Commitment>]>)('still reviews an order with a day ahead when %s', (_name, over, row) => {
+    const c = withOrder(over, row);
+    expect(queued()).toEqual([c.id]);
+  });
 
   it('goes by the stored origin, never by the words of the row', () => {
     const c = mk({ userRequest: 'handoff from echo-session-a: message msg-1, unconfirmed order' });
