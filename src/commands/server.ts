@@ -1878,6 +1878,11 @@ export function firstMessageLabelParts(
   };
 }
 
+/** Makes this machine the owner of a conversation whose session has started here. Null until ownership is wired. */
+export const topicSessionStart: {
+  claim: ((topicId: number) => import('../core/ownershipFollowsLiveWork.js').ClaimOnSpawnOutcome) | null;
+} = { claim: null };
+
 export async function spawnSessionForTopic(
   sessionManager: SessionManager,
   telegram: TelegramAdapter,
@@ -2435,6 +2440,10 @@ export async function spawnSessionForTopic(
   if (contextWallForcesFresh) {
     _clearContextExhaustionFreshRequired?.(topicId);
   }
+  // The end of the previous session released the conversation, so the one that replaces it takes it back.
+  // The claim withholds itself while another machine holds or receives the conversation. A silent start
+  // belongs to the create route, which claims and reports the outcome in its answer.
+  if (!silentStart) topicSessionStart.claim?.(topicId);
   return newSessionName;
 }
 
@@ -32258,6 +32267,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               );
             },
           });
+          topicSessionStart.claim = _claimOwnershipForAutonomousSpawn;
         }
         // The §L3 ownership commands, routed from MeshRpc to the registry CAS.
         const ownAction = (

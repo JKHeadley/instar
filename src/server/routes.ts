@@ -16424,6 +16424,23 @@ export function createRoutes(ctx: RouteContext): Router {
     },
   }));
 
+  /** Ownership for a conversation whose session has just started here. Never undoes the start; the answer carries the outcome. */
+  const claimStartedTopic = (topicId: number, route: string): string => {
+    let outcome: string;
+    try {
+      outcome = ctx.claimTopicOwnershipOnSpawn?.(topicId) ?? 'unwired';
+    } catch (err) {
+      // @silent-fallback-ok: reported in the response as `ownership:"error"`;
+      // the spawn already succeeded and the duplicate reconciler still converges.
+      outcome = 'error';
+      console.warn(`[${route}] ownership claim failed for ${topicRef(topicId)}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (outcome === 'owned-elsewhere') {
+      console.warn(`[${route}] ${topicRef(topicId)} is owned by another machine; spawned here without claiming (possible duplicate copy)`);
+    }
+    return outcome;
+  };
+
   router.post('/sessions/spawn', spawnLimiter, async (req, res) => {
     // A request with no parsed body (no JSON content type) must be refused, not
     // throw: on 2026-11-29 it crashed the Studio server.
@@ -16855,17 +16872,7 @@ export function createRoutes(ctx: RouteContext): Router {
         // owner. Without this the topic stayed "unowned" in the pool while its
         // session ran here, so a peer's router placed the user's next message on
         // itself and started a SECOND copy. Never force-claims a peer-owned topic.
-        try {
-          topicOwnership = ctx.claimTopicOwnershipOnSpawn?.(parsedTopicId) ?? 'unwired';
-        } catch (err) {
-          // @silent-fallback-ok: reported in the response as `ownership:"error"`;
-          // the spawn already succeeded and the duplicate reconciler still converges.
-          topicOwnership = 'error';
-          console.warn(`[sessions/spawn] ownership claim failed for ${topicRef(parsedTopicId)}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-        if (topicOwnership === 'owned-elsewhere') {
-          console.warn(`[sessions/spawn] ${topicRef(parsedTopicId)} is owned by another machine; spawned here without claiming (possible duplicate copy)`);
-        }
+        topicOwnership = claimStartedTopic(parsedTopicId, 'sessions/spawn');
         try {
           ctx.topicProfile?.spawnBriefs?.record(parsedTopicId, session.tmuxSession, prompt);
         } catch (err) {
@@ -17949,6 +17956,8 @@ export function createRoutes(ctx: RouteContext): Router {
           });
           return;
         }
+        // A new conversation was placed above. An existing one was released when its last session ended.
+        const ownership = reused ? claimStartedTopic(topicId, 'sessions/create') : undefined;
         if (!spawned.registered) {
           // The session is alive here — confirm (releasing would invite a duplicate).
           const settled = settleDashboardCreatedTopic(claim, key, 'register-failed');
@@ -17983,6 +17992,7 @@ export function createRoutes(ctx: RouteContext): Router {
               : seed.outcome === 'present' ? { outcome: 'present' } : { outcome: 'refused', code: seed.code, reason: seed.reason })
             : null,
           placement: settled,
+          ...(ownership ? { ownership } : {}),
           switchableAfterFirstMessage: true,
           ...(machineChoice.kind === 'self' ? { machine: { machineId: machineChoice.machineId, nickname: machineChoice.nickname }, started: 'here' } : {}),
         });
@@ -35689,6 +35699,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (resumeSessionId) ctx.topicResumeMap?.remove(topicId);
           // Register in-memory topic↔session mapping for beforeSessionKill
           ctx.telegram?.registerTopicSession(topicId, newSessionName, topicName);
+          claimStartedTopic(topicId, 'secret-drop');
           try {
             const reg = fs.existsSync(sdRegistryPath) ? JSON.parse(fs.readFileSync(sdRegistryPath, 'utf-8')) : { topicToSession: {}, topicToName: {} };
             reg.topicToSession[String(topicId)] = newSessionName;
@@ -37224,6 +37235,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           // Register in-memory topic↔session mapping so beforeSessionKill
           // can look up the topic ID and save the resume UUID on kill.
           ctx.telegram?.registerTopicSession(topicId, newSessionName, topicName);
+          claimStartedTopic(topicId, 'telegram-forward');
           // Update registry on disk
           try {
             const reg = fs.existsSync(registryPath) ? JSON.parse(fs.readFileSync(registryPath, 'utf-8')) : { topicToSession: {}, topicToName: {} };

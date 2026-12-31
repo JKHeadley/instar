@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-31T14:11:04.958Z",
+  "slug": "group-restarted-session-takes-its-conversation-back",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 44,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 33,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "00245e362af009bef66c0331497c7b513782431ef338c7554047ef413bc90e42",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It writes which machine looks after a conversation; a conversation held by another machine is never taken.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T14-10-37-319Z-group-restarted-session-takes-its-conversation-back-e98f8e0a.json",
+      "hash": "f2ebbe00189e53e7de9572764e9aa9dd847d7277",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-restarted-session-takes-its-conversation-back.md",
+      "hash": "505f8cf6116e2b2cd932acbc833ce2ab3021677d",
+      "stagedHash": "505f8cf6116e2b2cd932acbc833ce2ab3021677d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 36
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 171
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 137
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 177
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 158
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 276
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 140
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1290
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "2a8915357c3dd891d6730951156900e7c87a2374",
+        "stagedBlob": "bd90f817f1bcb2ccf0a41b7f9f4b8010d042989b"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 23,
+        "deleted": 11,
+        "baseBlob": "a23178744eb914174ddaa0a934d2228e98daf23d",
+        "stagedBlob": "8f25d910a7f7424175a3acf1f0461e4231e36f61"
+      }
+    ]
+  }
+}
