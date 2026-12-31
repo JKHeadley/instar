@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-31T01:51:34.761Z",
+  "slug": "group-more-tests-run-at-the-same-time",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 223,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/landingApart.ts",
+      "src/localVerify/mainHealth.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orchestratorSeams.ts",
+      "src/localVerify/outsideRun.ts",
+      "src/localVerify/runtimeImportGraph.ts"
+    ],
+    "addedLines": 187,
+    "deletedLines": 36
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "aefa81fd6dd1bc74ea6ea0b60309b397a6eac4e280e88a9cde22e1d5eb642a5d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer or job is added. The run and the check of main existed and end as before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two repairs of the machine that tests changes. One splits a run by what really needs a Mac, the other keeps the second lane open when the only doubt about main is a new leader. What a green result needs stays the same. One optional field in a record, no setting, no permission and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T01-51-09-470Z-group-more-tests-run-at-the-same-time-86c35afd.json",
+      "hash": "7a69bc26fd7e1938d2061c5832714f41f36c7368",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-more-tests-run-at-the-same-time.md",
+      "hash": "01193770d76788f97eb5080c134accb62d5c05e7",
+      "stagedHash": "01193770d76788f97eb5080c134accb62d5c05e7"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 51
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "e22548196dddc81fb3b55ef877e986ec02362f8a",
+        "stagedBlob": "2b8f79a930a171972c7f7645c5461b1ce90f216d"
+      },
+      {
+        "path": "src/localVerify/landingApart.ts",
+        "added": 27,
+        "deleted": 10,
+        "baseBlob": "a715ed27d1b00c20af6a264a521a13e19f3fc2cd",
+        "stagedBlob": "31335c82f6330c253054a6a91f715b06f1b11db9"
+      },
+      {
+        "path": "src/localVerify/mainHealth.ts",
+        "added": 15,
+        "deleted": 3,
+        "baseBlob": "69c37b722a9a0a80b2d01685f6e2926c6eaacbb4",
+        "stagedBlob": "31be36a64654ea947f99c5eec9bbd154ba74fe6a"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 35,
+        "deleted": 6,
+        "baseBlob": "ac950aeedc815230b67687c66f0a49ab356e4d9b",
+        "stagedBlob": "237b1804e193fe3512820140612fdb917d02d685"
+      },
+      {
+        "path": "src/localVerify/orchestratorSeams.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "32fd3a817d562441e26b19a2ed302f574775ffdf",
+        "stagedBlob": "7ec08d5f1aca9a77179b6f593ceb441166ee5c37"
+      },
+      {
+        "path": "src/localVerify/outsideRun.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "d7d44f89cf069fe60b7b056cc5f59d6dc79f8b60",
+        "stagedBlob": "df32abb69e0876cc067a97b9195557ac68e78851"
+      },
+      {
+        "path": "src/localVerify/runtimeImportGraph.ts",
+        "added": 99,
+        "deleted": 13,
+        "baseBlob": "8634d77e82a4aedad79630e044adf4b69518d58f",
+        "stagedBlob": "18ef51a8a40dc1dfdcd9a280c7f35f165f6266c1"
+      }
+    ]
+  }
+}
