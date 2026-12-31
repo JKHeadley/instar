@@ -61,13 +61,11 @@ noisy the notification queue is that day.
 
 ## The address half
 
-For the machine that can't see its own address, peers now record where authenticated
-traffic actually arrived from and keep any route that is demonstrably working. The new
-observation is deliberately telemetry in this release, not identity authority: a private
-address shape and a successful dial-back do not cryptographically prove which Tailscale
-node owns it. That avoids silently turning shared-egress evidence into a redirect. The WSL
-machine remains reachable because proven routes are retained, while future promotion has
-a clean evidence stream to bind to a machine-to-node proof.
+The first design let peers record where a machine's traffic arrived from, so that its real
+address could be learned. That recording never led to a usable address, and the
+December 29, 2026 revision removes it. A machine that cannot see its own address now
+announces a fixed one that the agent sets for it. The address only says where to connect.
+Peers still check the machine's identity before they trust anything it sends.
 
 ## Safety rails, briefly
 
