@@ -154,6 +154,16 @@ describe('cycles and segments', () => {
     expect(segmentWindow(rows, 'sevenDay').segment.length).toBe(rows.length);
   });
 
+  it('early resets that also move the end of the week keep the forecast, from the last one on', () => {
+    const start = NOW - 100 * HOUR_MS;
+    const rows = Array.from({ length: 5 }, (_, i) => series(start + i * 20 * HOUR_MS, start + (i * 20 + 19) * HOUR_MS, HOUR_MS,
+      (t) => (t - (start + i * 20 * HOUR_MS)) / HOUR_MS, { reset: NOW + (50 + i * 10) * HOUR_MS })).flat();
+    const f = forecastWindow(rows, 'sevenDay', { now: NOW });
+    expect(f.rollingSuspected).toBe(false);
+    expect(f.slopes.segment!.pctPerHour).toBeCloseTo(1, 1);
+    expect(segmentWindow(rows, 'sevenDay').segment[0].t).toBe(start + 80 * HOUR_MS);
+  });
+
   it('a reset that keeps creeping forward is rolling-suspected → cannot tell', () => {
     const rows = Array.from({ length: 10 }, (_, i) => row({ at: NOW - (10 - i) * HOUR_MS, pct: 20 + i, reset: RESET + i * HOUR_MS }));
     const f = forecastWindow(rows, 'sevenDay', { now: NOW });
