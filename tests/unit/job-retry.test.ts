@@ -11,7 +11,7 @@ describe('JobScheduler retry on skip', () => {
   let jobsFile: string;
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: new Date(2026, 11, 31, 17, 29, 36) });
     project = createTempProject();
     mockSM = createMockSessionManager();
   });
