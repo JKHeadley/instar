@@ -32,6 +32,49 @@ describe('WhatsAppAdapter', () => {
 
   // ── Construction ──────────────────────────────────────
 
+  it('keeps a distinct custom prefix whole on every queued retry', async () => {
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({ projectName: 'Maya' }));
+    const custom = 'Agent desk for Maya · ';
+    const adapter = createAdapter({ prefixEnabled: true, messagePrefix: custom, maxMessageLength: 42 });
+    const sent: string[] = [];
+    adapter.setSendFunction(async () => { throw Error('offline'); });
+    await adapter.setConnectionState('connected');
+    await adapter.send({ userId: 'boat', channel: { type: 'whatsapp', identifier: 'boat@g.us' },
+      content: '[Agent Maya] abcdefghijklmnop' });
+    adapter.setSendFunction(async (_, text) => { sent.push(text); });
+    await adapter.setConnectionState('connected');
+    const prefix = '[Agent Maya] ' + custom;
+    expect(sent.length).toBeGreaterThan(1);
+    expect(sent.every(s => s.startsWith(prefix) && s.length <= 42)).toBe(true);
+    expect(sent.map(s => s.slice(prefix.length)).join('')).toBe('abcdefghijklmnop');
+  });
+
+  it('keeps a formatted sender once on fixed replies and respects the switch', async () => {
+    for (const enabled of [false, true]) {
+      const adapter = createAdapter({ agentName: 'Agent Maya', prefixEnabled: enabled, messagePrefix: '*[Agent Maya]* ',
+        authorizedNumbers: ['+1000000'], rateLimitPerMinute: 1 });
+      const sent: string[] = [], heard: string[] = [];
+      adapter.setSendFunction(async (_, text) => { sent.push(text); });
+      adapter.onMessage(async m => { heard.push(m.content); });
+      await adapter.handleIncomingMessage('1000000@s.whatsapp.net', 'a', '[Agent Maya] Personal note');
+      await adapter.handleIncomingMessage('1000000@s.whatsapp.net', 'b', 'Another note');
+      expect(heard).toEqual(['[Agent Maya] Personal note']);
+      expect(sent).toEqual([(enabled ? '*[Agent Maya]* ' : '') + "You're sending messages too quickly. Please wait a moment."]);
+    }
+  });
+
+  it('ignores stall notices with a custom sender prefix but delivers a personal quote', async () => {
+    const adapter = createAdapter({ authorizedNumbers: ['+1000000'] });
+    const heard: string[] = [];
+    adapter.onMessage(async m => { heard.push(m.content); });
+    const notice = 'No response after 5 minutes. Session "boat" is no longer running.\n\nUse /new to start a fresh session.';
+    const sender = '1000000@s.whatsapp.net';
+    await adapter.handleIncomingMessage(sender, 'one', '[Agent Maya] 🤖 *Desk:* ' + notice);
+    await adapter.handleIncomingMessage(sender, 'two', '*Agent Maya:* ' + notice);
+    await adapter.handleIncomingMessage(sender, 'three', 'I saw ' + notice);
+    expect(heard).toEqual(['I saw ' + notice]);
+  });
+
   describe('construction', () => {
     it('creates adapter with correct platform', () => {
       const adapter = createAdapter();

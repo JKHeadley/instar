@@ -1194,7 +1194,7 @@ describe('WhatsApp Message Routing E2E', () => {
 
       expect(sendSpy).toHaveBeenCalled();
       const sentText = sendSpy.mock.calls[0][1];
-      expect(sentText).toBe('*[Agent]* Hello world');
+      expect(sentText).toBe('[Agent] Hello world');
       await prefixAdapter.stop();
     });
 
@@ -1219,7 +1219,7 @@ describe('WhatsApp Message Routing E2E', () => {
       });
 
       const sentText = sendSpy.mock.calls[0][1];
-      expect(sentText).toBe('*[Dude]* CI is green');
+      expect(sentText).toBe('[Agent Dude] CI is green');
       await prefixAdapter.stop();
     });
 
@@ -1245,7 +1245,7 @@ describe('WhatsApp Message Routing E2E', () => {
       });
 
       const sentText = sendSpy.mock.calls[0][1];
-      expect(sentText).toBe('🤖 *Dude:* Custom prefix test');
+      expect(sentText).toBe('[Agent Dude] 🤖 *Dude:* Custom prefix test');
       await prefixAdapter.stop();
     });
 
@@ -1296,10 +1296,11 @@ describe('WhatsApp Message Routing E2E', () => {
         content: 'A message that will be chunked into parts',
       });
 
-      // The prefix is added to the full content, then chunked
-      expect(sendSpy).toHaveBeenCalled();
-      const firstChunk = sendSpy.mock.calls[0][1];
-      expect(firstChunk).toContain('*[Bot]*');
+      expect(sendSpy.mock.calls.length).toBeGreaterThan(1);
+      for (const [, part] of sendSpy.mock.calls) {
+        expect(part.startsWith('[Agent Bot] ')).toBe(true);
+        expect(part.length).toBeLessThanOrEqual(30);
+      }
       await prefixAdapter.stop();
     });
   });
