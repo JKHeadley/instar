@@ -95,7 +95,10 @@ function collectEvents<T>(emitter: RelayClient, event: string, timeout = 500): P
 
 // ── Test Suite ─────────────────────────────────────────────────────
 
-describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
+describe('Threadline Relay Comprehensive E2E', { timeout: 60_000, repeats: 19 }, () => {
+  // PROBE: the computer stands still for 400 ms again and again.
+  const stall = setInterval(() => { const end = performance.now() + 400; while (performance.now() < end) { /* still */ } }, 700);
+  afterAll(() => clearInterval(stall));
   let server: RelayServer;
   let adminServer: AdminServer;
   let serverPort: number;
@@ -797,7 +800,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
       aliceClient.disconnect();
       eveClient.disconnect();
       await wait(100);
-    }, 10_000);
+    }, 60_000);
   });
 
   // ── Scenario 11: Admin Monitoring During Active Traffic ────────

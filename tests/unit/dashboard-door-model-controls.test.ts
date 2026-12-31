@@ -97,7 +97,7 @@ describe('TopicProfileResolver.doorAdmissibility — tri-state', () => {
   });
 });
 
-describe('buildTopicProfileOptions (§3.1)', () => {
+describe('buildTopicProfileOptions (§3.1)', { repeats: 19 }, () => {
   const opts = (resolver: TopicProfileResolver, extra: Partial<Parameters<typeof buildTopicProfileOptions>[0]> = {}) =>
     buildTopicProfileOptions({
       ...deps(resolver),
@@ -109,7 +109,7 @@ describe('buildTopicProfileOptions (§3.1)', () => {
 
   it('uses only visible and allowed Codex models and drops a hidden default', async () => {
     const r = makeResolver(makeStore(), {});
-    writeStandInScript(path.join(tmpDir, 'codex'), '#!/bin/sh\n[ "$1 $2" = "debug models" ] || exit 1\ncat "$(dirname "$0")/models.json"\n');
+    writeStandInScript(path.join(tmpDir, 'codex'), '#!/bin/sh\n[ "$1 $2" = "debug models" ] || exit 1\nsleep 3\ncat "$(dirname "$0")/models.json"\n');
     const file = path.join(tmpDir, 'models.json');
     fs.writeFileSync(file, JSON.stringify({ models: [
       { slug: 'gpt-6-astra', visibility: 'list' }, { slug: 'gpt-5.6-sol', visibility: 'hide' },
@@ -125,7 +125,7 @@ describe('buildTopicProfileOptions (§3.1)', () => {
 
   it('keeps the built-in choices when the Codex list cannot be read', async () => {
     const r = makeResolver(makeStore(), {});
-    writeStandInScript(path.join(tmpDir, 'codex'), '#!/bin/sh\n[ "$1 $2" = "debug models" ] || exit 1\ncat "$(dirname "$0")/models.json"\n');
+    writeStandInScript(path.join(tmpDir, 'codex'), '#!/bin/sh\n[ "$1 $2" = "debug models" ] || exit 1\nsleep 3\ncat "$(dirname "$0")/models.json"\n');
     const file = path.join(tmpDir, 'models.json');
     for (const content of [null, '{', '{}', '{"models":[]}', '{"models":[{}]}']) {
       if (content !== null) fs.writeFileSync(file, content);
