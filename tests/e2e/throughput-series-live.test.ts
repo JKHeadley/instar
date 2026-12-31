@@ -17,13 +17,13 @@ describe('Throughput series route is alive', () => {
     // the expected index below.
     const mergedAt = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const createdAt = new Date(mergedAt.getTime() - 24 * 60 * 60 * 1000);
-    const graphql = async () => ({
+    const graphql = async (_: string, { ids }: Record<string, unknown>) => ids ? { nodes: [{ id: 'PR_42', additions: 70, deletions: 30 }] } : ({
       search: {
         issueCount: 1,
         nodes: [{
-            number: 42, title: 'Feature', author: { login: 'JKHeadley' },
+            id: 'PR_42', number: 42, title: 'Feature', author: { login: 'JKHeadley' },
             createdAt: createdAt.toISOString(), mergedAt: mergedAt.toISOString(),
-            additions: 70, deletions: 30,
+            additions: 70, deletions: 30, // the route before asked them here
             reviews: { nodes: [] }, commits: { totalCount: 2 },
           }],
         pageInfo: { hasNextPage: false, endCursor: null },
@@ -55,4 +55,29 @@ describe('Throughput series route is alive', () => {
     expect(response.status).toBe(503);
     expect(response.body).toEqual({ error: 'github-auth-unavailable' });
   });
+});
+
+it('names a twice-failed day and retries missing dates on the next opening', async () => {
+  const attempts = new Map<string, number>();
+  const graphql = async (_: string, { query, ids }: Record<string, unknown>) => {
+    if (Array.isArray(ids)) return { nodes: ids.map(id => ({ id, additions: 1, deletions: 0 })) };
+    const range = String(query);
+    const attempt = (attempts.get(range) ?? 0) + 1;
+    attempts.set(range, attempt);
+    const index = [...attempts.keys()].indexOf(range);
+    if ((index === 1 && attempt <= 2) || (index === 2 && attempt === 1)) throw new Error('gateway');
+    const mergedAt = range.match(/merged:(\S+?)\.\./)?.[1];
+    const nodes = index === 3 ? [{ id: 'PR_4', number: 4, title: 'Repair', mergedAt, createdAt: mergedAt, additions: 1, deletions: 0 }] : [];
+    return { search: { issueCount: nodes.length, nodes, pageInfo: { hasNextPage: false } } };
+  };
+  const app = express().use(createThroughputRoutes({ graphql }));
+  const first = await request(app).get('/throughput/series?days=7');
+  expect(first.status).toBe(200);
+  const failed = [...attempts.keys()][1];
+  expect(first.body.missingDays).toEqual([failed?.match(/merged:([\d-]+)/)?.[1]]);
+  expect(first.body.rows).toHaveLength(1);
+  expect([...attempts.values()]).toEqual([1, 2, 2, 1, 1, 1, 1]);
+  const again = await request(app).get('/throughput/series?days=7');
+  expect(again.body.missingDays).toEqual([]);
+  expect(attempts.get(failed)).toBe(3);
 });
