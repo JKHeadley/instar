@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { buildMachinesPage, stateOf, loadVerdict, ropesFor, healthOf, usageOf, poolUsageOf, openBreakers, poolNames, ackResultWords, BREAKER_READ } from '../../dashboard/console/machines-model.js';
+import { buildMachinesPage, stateOf, loadVerdict, ropesFor, healthOf, usageOf, poolUsageOf, openBreakers, poolNames, ackResultWords, waitingMachines, waitingAnswerWords, BREAKER_READ } from '../../dashboard/console/machines-model.js';
 import { NEED_SOURCES } from '../../dashboard/console/needs-model.js';
 
 const NOW = Date.parse('2026-10-25T23:30:00Z');
@@ -501,5 +501,38 @@ describe('stopped test-line repair (breaker): Machines row and Needs-you item', 
     expect(ackResultWords(403, 'M5')).toMatch(/PIN unlock ended/);
     expect(ackResultWords(0, 'M5')).toMatch(/could not be reached/);
     expect(ackResultWords(500, 'M5')).toBe('That did not go through. Try again in a moment.');
+  });
+});
+
+describe('a machine only known through a removed one: Machines card and Needs-you item', () => {
+  const removed = { machineId: 'm_barn', name: 'Old Barn', revokedAt: '2026-12-30T00:00:00.000Z' };
+  const answer = (held: boolean) => ok({ machines: [{ machineId: 'm_pond', signingKey: 'k1', held, name: 'Pond House', removed }] });
+
+  it('says paused only for one that waits, and still active for an earlier removal', () => {
+    expect(waitingMachines(answer(true))![0]).toMatchObject({ title: 'Keep Pond House?', why: expect.stringContaining('It is paused until you answer') });
+    expect(waitingMachines(answer(false))![0].why).toContain('Pond House is still active');
+  });
+
+  it('is one row per removal, none on an older server, and never "nothing" when unread', () => {
+    const source = NEED_SOURCES.find((s: { id: string }) => s.id === 'waiting-machines')!;
+    expect(source.rows({ waiting: answer(true) }, NOW)).toMatchObject([{ main: 'Keep Pond House?', action: { href: '#/capacity/machines?waiting=m_pond' } }]);
+    const two = ok({ machines: [...answer(true).data.machines, { machineId: 'm_mill', signingKey: 'k2', held: true, name: 'Mill', removed }] });
+    expect(source.rows({ waiting: two }, NOW)).toMatchObject([{ main: 'Keep Pond House, Mill?', refs: ['m_pond', 'm_mill'] }]);
+    expect(source.rows({ waiting: ok({ machines: [] }) }, NOW)).toEqual([]);
+    expect(source.rows({ waiting: { ok: false, status: 404, reason: 'x' } }, NOW)).toEqual([]);
+    expect(source.rows({ waiting: { ok: false, status: 500, reason: 'x' } }, NOW)).toBeNull();
+  });
+
+  it('stays on the page without a question while its key cannot be read', () => {
+    const unread = ok({ machines: [{ ...answer(true).data.machines[0], signingKey: null }] });
+    expect(waitingMachines(unread)![0]).toMatchObject({ canAnswer: false, title: 'Pond House can’t be checked', why: expect.stringContaining('Pairing it again') });
+    expect(NEED_SOURCES.find((s: { id: string }) => s.id === 'waiting-machines')!.rows({ waiting: unread }, NOW)).toEqual([]);
+    expect(waitingMachines(answer(true))![0].canAnswer).toBe(true);
+  });
+
+  it('says the result in plain words', () => {
+    expect(waitingAnswerWords(200, 'keep', 'Pond House')).toBe('Done. Pond House stays.');
+    expect(waitingAnswerWords(200, 'remove', 'Pond House')).toBe('Done. Pond House is removed.');
+    expect(waitingAnswerWords(409, 'keep', 'Pond House')).toContain('nothing was done');
   });
 });

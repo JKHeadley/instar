@@ -1,9 +1,10 @@
 // Machines page (docs/specs/console-features/capacity.md, "Machines").
-// Reads, plus two writes: Rename (bearer) and Acknowledge a stopped test-line repair (PIN session,
+// Reads, plus three writes: Rename (bearer), Keep or Remove a machine that waits for the owner (PIN session), and
+// Acknowledge a stopped test-line repair (PIN session,
 // POST /local-verify/out-of-line/:machineId/ack). Identity reviews stay in
 // the legacy tab until their PIN sheet is rebuilt (the plan's first cut).
 
-import { buildMachinesPage, ropesFor, healthOf, poolUsageOf, machineCarePool, desktopPermissionFixes, openBreakers, poolNames, ackResultWords, BREAKER_READ } from './machines-model.js';
+import { buildMachinesPage, ropesFor, healthOf, poolUsageOf, machineCarePool, desktopPermissionFixes, openBreakers, poolNames, ackResultWords, BREAKER_READ, waitingMachines, waitingAnswerWords, WAITING_READ } from './machines-model.js';
 import { el, setKids, pageHead, sheet, closeSheet, story, note, cantTell, firstPaint, askLink, markNeed } from './ui.js';
 import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { legacyHref } from './nav-model.js';
@@ -16,7 +17,7 @@ const STATE_DOT = { ok: 'dot live', attn: 'dot attn', bad: 'dot bad', stale: 'do
 export async function renderMachines(main, ctx) {
   const { get } = ctx;
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Capacity · Machines' }), el('h1', { class: 'page-title skeleton', text: 'Loading machines' })));
-  const [pool, health, guards, sessions, care, resources, attention, skew, disks] = await Promise.all([get('/pool'), get('/health'), get('/guards'), get('/sessions?scope=pool', 8000), get('/machine-maintenance?scope=pool', 8000), get('/mobile/resources', 8000), get('/attention?scope=pool&status=OPEN', 8000), get(BREAKER_READ, 8000), readDisks(get)]);
+  const [pool, health, guards, sessions, care, resources, attention, skew, disks, waiting] = await Promise.all([get('/pool'), get('/health'), get('/guards'), get('/sessions?scope=pool', 8000), get('/machine-maintenance?scope=pool', 8000), get('/mobile/resources', 8000), get('/attention?scope=pool&status=OPEN', 8000), get(BREAKER_READ, 8000), readDisks(get), get(WAITING_READ, 8000)]);
   // A machine whose automatic test-line repair stopped until someone acknowledges it: first on the page, with its one button.
   const wantAck = new URLSearchParams((location.hash.split('?')[1] || '')).get('ack');
   const found = openBreakers(skew, poolNames(pool));
@@ -24,6 +25,11 @@ export async function renderMachines(main, ctx) {
   const breakerCards = breakers.map((b) => breakerCard(b, async () => { if (main.isConnected) await renderMachines(main, ctx); }));
   // Could not be told (failed read, unread lead, missing fields): say so in amber, never show nothing.
   if (found === null) breakerCards.push(el('p', { class: 'card-note breaker-unknown', role: 'status', text: 'Can’t tell whether automatic repair is stopped on any machine right now.' }));
+  const wantWaiting = new URLSearchParams((location.hash.split('?')[1] || '')).get('waiting');
+  const asked = waitingMachines(waiting);
+  breakerCards.unshift(...(asked || []).sort((a, b) => Number(b.machineId === wantWaiting) - Number(a.machineId === wantWaiting))
+    .map((m) => waitingCard(m, async () => { if (main.isConnected) await renderMachines(main, ctx); })));
+  if (asked === null) breakerCards.push(el('p', { class: 'card-note', role: 'status', text: 'Can’t tell whether a machine waits for your answer right now.' }));
   const usage = poolUsageOf(resources);
   const live = sessions.ok && Array.isArray(sessions.data && sessions.data.sessions) ? sessions.data.sessions.filter((s) => s.status === 'running' || s.status === 'starting') : [];
   const byMachine = {};
@@ -90,6 +96,27 @@ export async function renderMachines(main, ctx) {
     history.replaceState(history.state, '', `${location.pathname}${location.search}${location.hash.split('?')[0]}${rest ? `?${rest}` : ''}`);
     if (openAt >= 0) cards.children[openAt].click();
   }
+}
+
+/** A machine that was only known through a removed one: its name, one reason, Keep or Remove. */
+function waitingCard(m, refresh) {
+  const status = el('p', { class: 'action-status', role: 'status' });
+  const buttons = [['keep', 'Keep', 'btn-primary btn-inline'], ['remove', 'Remove', 'btn-quiet btn-inline']].map(([answer, text, cls]) => {
+    const go = el('button', { class: cls, type: 'button', text });
+    go.addEventListener('click', async () => {
+      buttons.forEach((b) => { b.disabled = true; });
+      const r = await sendPageAct(`${WAITING_READ}/${encodeURIComponent(m.machineId)}`, { answer, signingKey: m.signingKey, removedId: m.removed.machineId, revokedAt: m.removed.revokedAt }, {
+        title: `${text} ${m.name}`, explain: answer === 'keep' ? `${m.name} can work with this agent.` : `${m.name} can no longer work with this agent. Only pairing it again brings it back.`, ...PAGE_SIGN_IN });
+      status.textContent = r ? waitingAnswerWords(r.status, answer, m.name) : '';
+      if (r && r.ok) setTimeout(refresh, 1200);
+      else buttons.forEach((b) => { b.disabled = false; });
+    });
+    return go;
+  });
+  const card = el('section', { class: 'need-card breaker-card', id: `waiting-${m.machineId}` },
+    el('span', { class: 'breaker-top' }, el('span', { class: 'dot attn' }), el('span', { class: 'need-title', text: m.title })),
+    el('span', { class: 'need-sub', text: m.why }), m.canAnswer ? el('div', { class: 'sheet-actions' }, ...buttons) : null, status);
+  return m.canAnswer ? markNeed(card, 'waiting-machines') : card;
 }
 
 /** One stopped test-line repair: amber dot and machine name first, one short reason, the one button. */

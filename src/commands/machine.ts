@@ -220,7 +220,7 @@ export async function listMachines(options: MachinesOptions): Promise<void> {
   for (const [machineId, entry] of machines) {
     const isLocal = machineId === localIdentity.machineId;
     const roleIcon = entry.role === 'awake' ? pc.green('▶') : pc.dim('○');
-    const statusIcon = isRegistryEntryActive(entry) ? '' : pc.red(' [revoked]');
+    const statusIcon = isRegistryEntryActive(entry) ? '' : entry.heldFor ? pc.yellow(' [waits for your answer]') : pc.red(' [revoked]');
     const localTag = isLocal ? pc.cyan(' (this machine)') : '';
 
     console.log(`  ${roleIcon} ${pc.bold(entry.name)}${localTag}${statusIcon}`);
@@ -289,11 +289,11 @@ export async function removeMachine(nameOrId: string, options: RemoveMachineOpti
   console.log(pc.dim('Secrets should be rotated. The revoked machine can no longer authenticate to the mesh with its machine key.'));
   // a2a-single-agent-identity §1.4: true of the MACHINE key, false of the AGENT key — say so.
   console.log(pc.yellow(`${entry.name} is revoked for the mesh but still holds a copy of the agent identity and can sign as ${config.projectName} until the identity is rotated fleet-wide.`));
-  const learned = mgr.machinesLearnedFrom(machineId);
-  if (learned.length > 0) {
-    console.log(pc.yellow(`These machines are still active here. The registry lists "${entry.name}" as their source:`));
-    for (const machine of learned) console.log(`  ${machine.entry.name} (${machine.machineId}), since ${machine.entry.pairedAt}`);
-    console.log('Nothing was changed about them. Remove the ones you do not recognize with `instar machines remove <id>`.');
+  const waiting = mgr.waitingMachines().filter((machine) => machine.held && machine.removed.machineId === machineId);
+  if (waiting.length > 0) {
+    console.log(pc.yellow(`These machines were only known here through "${entry.name}", so they are paused now. Nothing of them was deleted:`));
+    for (const machine of waiting) console.log(`  ${machine.entry.name} (${machine.machineId}), since ${machine.entry.pairedAt}`);
+    console.log('The owner answers Keep or Remove for each on the Machines page of the dashboard.');
   }
 }
 

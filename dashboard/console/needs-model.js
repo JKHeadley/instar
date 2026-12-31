@@ -17,7 +17,7 @@ import { proposalsNeedingVerdict, buildPending } from './learned-model.js';
 import { contextNeeds } from './context-model.js';
 import { workBoardNeedRows } from './work-model.js';
 import { repoNeedRows, REPOS_READ } from './repos-model.js';
-import { openBreakers, poolNames, BREAKER_READ } from './machines-model.js';
+import { openBreakers, poolNames, BREAKER_READ, waitingMachines, WAITING_READ } from './machines-model.js';
 
 /** Needs You titles for the feedback page's two model approvals: two different asks, so two different titles. */
 const FEEDBACK_NEEDS_TITLE = {
@@ -186,6 +186,17 @@ export const NEED_SOURCES = [
     rows: ({ skew, pool }, now) => {
       const b = openBreakers(skew, poolNames(pool), now);
       return b === null ? UNREADABLE : b.map((x) => row(x.key, x.title, [x.why, x.ackHere ? x.actionLine : `Do this from ${x.leadName}’s dashboard, the machine that runs the test line.`].join(' '), `#/capacity/machines?ack=${encodeURIComponent(x.machineId)}`, [x.machineId]));
+    } },
+  // Machines known only through one the owner removed (IdentityStore.unansweredMachines): Keep or Remove, on the Machines page.
+  { id: 'waiting-machines', page: 'capacity/machines', reads: { waiting: WAITING_READ },
+    rows: ({ waiting }) => {
+      const list = waitingMachines(waiting);
+      if (list === null) return UNREADABLE;
+      // One row for each removal, naming its machines; the page asks about each.
+      const byRemoval = new Map();
+      for (const x of list.filter((m) => m.canAnswer)) byRemoval.set(x.key, [...(byRemoval.get(x.key) || []), x]);
+      return [...byRemoval].map(([key, xs]) => row(key, `Keep ${xs.map((x) => x.name).join(', ')}?`, xs.length === 1 ? xs[0].why : xs[0].whyAll,
+        `#/capacity/machines?waiting=${encodeURIComponent(xs[0].machineId)}`, xs.map((x) => x.machineId)));
     } },
   { id: 'merging', page: 'work/development', reads: { watcher: '/green-pr-automerge' },
     rows: ({ watcher }, now) => {

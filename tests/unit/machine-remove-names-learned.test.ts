@@ -1,4 +1,4 @@
-/** Removing a machine names the machines whose registry entry has it as the source, and changes nothing about them. */
+/** Removing a machine names the machines known here only through it: they are paused until the owner answers on the dashboard. */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -92,17 +92,20 @@ describe('pairing a machine that may replace an old one', () => {
 });
 
 describe('removing a machine', () => {
-  it('names the machines the registry lists it as the source of, and leaves them as they are', async () => {
+  it('names and pauses the machines only known through it, leaves the others, and sends the owner to the dashboard', async () => {
     mgr.learnMachines([row('studio'), row('server')], 'm_laptop');
     mgr.learnMachines([row('other')], 'm_mini');
     await removeMachine('laptop', {});
     expect(status('laptop')).toBe('revoked');
-    expect(said()).toContain('The registry lists "laptop" as their source');
+    expect(said()).toContain('were only known here through "laptop", so they are paused now');
     expect(said()).toContain('m_studio');
     expect(said()).toContain('m_server');
     expect(said()).not.toContain('m_other');
     expect(said()).not.toContain('m_mini');
-    for (const name of ['studio', 'server', 'other', 'mini']) expect(status(name)).toBe('active');
+    expect(['studio', 'server', 'other', 'mini'].map(status)).toEqual(['pending', 'pending', 'active', 'active']);
+    // No command releases one: the answer needs the owner's PIN, on the dashboard.
+    expect(said()).toContain('answers Keep or Remove for each on the Machines page');
+    expect(said()).not.toContain('instar machines');
   });
 
   it('says nothing more when none came from it, or the ones that did are removed already', async () => {
@@ -110,7 +113,7 @@ describe('removing a machine', () => {
     mgr.revokeMachine('m_studio', 'm_here', 'test');
     await removeMachine('laptop', {});
     await removeMachine('mini', {});
-    expect(said()).not.toContain('as their source');
+    expect(said()).not.toContain('paused');
   });
 
   it('keeps the first source: a later list and a new registration change nothing', () => {

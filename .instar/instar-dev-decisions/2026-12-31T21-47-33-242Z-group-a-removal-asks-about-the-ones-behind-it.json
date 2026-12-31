@@ -1,0 +1,223 @@
+{
+  "ts": "2026-12-31T21:47:33.242Z",
+  "slug": "group-a-removal-asks-about-the-ones-behind-it",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 18,
+  "loc": 427,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/machines-model.js",
+      "dashboard/console/machines.js",
+      "dashboard/console/needs-model.js",
+      "src/commands/machine.ts",
+      "src/commands/server.ts",
+      "src/core/AppRecordSignatures.ts",
+      "src/core/IdentityStore.ts",
+      "src/core/MachineIdentity.ts",
+      "src/core/codexCapabilities.ts",
+      "src/core/heldMachines.ts",
+      "src/core/leaseLiveness.ts",
+      "src/core/types.ts",
+      "src/data/awareness/machine-replacement.md",
+      "src/data/stageBCertifiedSet.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/needsRoutes.ts",
+      "src/server/ownerNeedsSources.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 378,
+    "deletedLines": 49
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "158c2a2df06791cbfa70635e4ab125453beaf17814428b00be3ecb05b5b2e691",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The pause ends only by the answer of the owner or a pairing."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One correction for owners of an agent on several machines, and one of two tests. A removal pauses in the same write the machines that rest only on the removed one: until the owner answers they get no secrets, no work and no answer to their signed requests. Keep and Remove need the PIN of the dashboard and count only for the machine, key and removal that were shown. No machine is paused by the installation, no setting is added, and nobody gets new authority. The second change touches tests and one optional limit that no product code passes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T21-47-01-380Z-group-a-removal-asks-about-the-ones-behind-it-8d694733.json",
+      "hash": "5bfcac5b0c7b2018e6c66e21852609399ca74779",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-removal-asks-about-the-ones-behind-it.md",
+      "hash": "5bf59ebfa1e30bc80c2625b2e3eb102dc4b57b8d",
+      "stagedHash": "5bf59ebfa1e30bc80c2625b2e3eb102dc4b57b8d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 122
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 915
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1170
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/machines-model.js",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": "1536f1e620f1e4f2d3f4f5d1c88205620592be3c",
+        "stagedBlob": "92132345095fd37262e6a29b4df9618e528ce8d2"
+      },
+      {
+        "path": "dashboard/console/machines.js",
+        "added": 30,
+        "deleted": 3,
+        "baseBlob": "aec3440e256bf269dedd4e7c6f7cfcd835327b9c",
+        "stagedBlob": "685abf316eb014ce3cab9862c09097546ec4b1b6"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "f63dd7e661f774c3712a5a638efb682fe58efdb4",
+        "stagedBlob": "af43bd35fe5163e0537add75fc74d6d185389c53"
+      },
+      {
+        "path": "src/commands/machine.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "8c077a616adb94117aede89b516852b09b390f5c",
+        "stagedBlob": "9b38d8c78ec0c2ee6e61a533001838e86be831df"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 10,
+        "deleted": 10,
+        "baseBlob": "2a8915357c3dd891d6730951156900e7c87a2374",
+        "stagedBlob": "36a16d744772b5a7afef661a3127d1cef0acee38"
+      },
+      {
+        "path": "src/core/AppRecordSignatures.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c5c028fd2614a443059e789e705f5dd157805966",
+        "stagedBlob": "339131582578340f0f906bdcdc23cd77960de90c"
+      },
+      {
+        "path": "src/core/IdentityStore.ts",
+        "added": 113,
+        "deleted": 12,
+        "baseBlob": "554accbbdcb9212d6d95fb78e6377e5433b63981",
+        "stagedBlob": "c3983405f4eba131403c8de39edfda26e6d21d13"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 33,
+        "deleted": 12,
+        "baseBlob": "b6e9450eae02124002854e3e01e8abda8701704c",
+        "stagedBlob": "8a9f7c63ce569262fa8055cdb7c5d528587f1fde"
+      },
+      {
+        "path": "src/core/codexCapabilities.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6626e9aa583d1d01537b96dad40eb636e43e1db8",
+        "stagedBlob": "b908caf9f89f3ac1eab7bb5605f54825186fb44d"
+      },
+      {
+        "path": "src/core/heldMachines.ts",
+        "added": 84,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3bc2f2b5a8beb0165b847db087f2de9432968c69"
+      },
+      {
+        "path": "src/core/leaseLiveness.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e9cc24887a33253d7794c8ad516d6ddab0324043",
+        "stagedBlob": "536a393c14dfb3f420e34d6ad01fca60375b7eb4"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "b51f656c583f7b02faf768c9189a362c35a8dcab",
+        "stagedBlob": "eb40460d8b77e62de8df91fb5da508625ee577f8"
+      },
+      {
+        "path": "src/data/awareness/machine-replacement.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "b984e07df7041bb19c9709213b4ad05ce24025a7",
+        "stagedBlob": "8921ac4d86b19450c3c9d6123c432eb78ff06625"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "8e4789ca3b0846e5c2999ba3e543ceb04591254e",
+        "stagedBlob": "0271202834cc74709137032701f9beda0e490ed6"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "28146b17b94fd8bbbb2e85db27ada840a7cbfcd5",
+        "stagedBlob": "e3999c958126783a04ed9e0db4c42b764f9c649a"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "512f1963f48d292dbf73819655a9962ba35dd61e",
+        "stagedBlob": "fdc7a77ee4dbda594edbfd2876d0eccb2f489a58"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "92abbd2405184f50665d255a1de8e304892289e6",
+        "stagedBlob": "e9bfbb08e3c3990babec7c484d56553e8a819974"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 33,
+        "deleted": 1,
+        "baseBlob": "a23178744eb914174ddaa0a934d2228e98daf23d",
+        "stagedBlob": "b4afec5d8038b5e7f2e1bd55b630d4d793f97375"
+      }
+    ]
+  }
+}

@@ -31,6 +31,11 @@ const FIXTURES: Record<string, { render: [string, string]; reads: Record<string,
     '/pool': ok({ selfMachineId: 'm1', machines: [{ machineId: 'm1', nickname: 'Mac Studio', online: true, routerReceivedAt: iso(0) }, { machineId: 'm2', nickname: 'M5', online: true, routerReceivedAt: iso(0) }] }),
     '/local-verify/skew?scope=pool': ok({ scope: 'pool', machineId: 'm1', leadMachineId: 'm1', holdsLease: true, leaseHolder: 'm1', flappingWindowMs: 86400000, flappingEpisodes: 3, acks: {}, skew: { version: 1, open: { m2: { episodeId: 'e1', machineId: 'm2', openedAt: iso(-180), breaker: 'flapping', failures: 0, attempts: [] } }, closed: {}, leadMachineId: 'm1', updatedAt: iso(-1) }, machines: [{ machineId: 'm2', ok: true, acks: {}, skew: { version: 1, open: {}, closed: {}, leadMachineId: 'm2', updatedAt: iso(-999) } }] }),
   } },
+  // A machine known only through one the owner removed: Keep or Remove; the Machines page leads with it.
+  'waiting-machines': { render: ['machines.js', 'renderMachines'], reads: {
+    '/pool': ok({ selfMachineId: 'm1', machines: [{ machineId: 'm1', nickname: 'Garden Desk', online: true, routerReceivedAt: iso(0) }] }),
+    '/identity-recovery/waiting-machines': ok({ machines: [{ machineId: 'm2', signingKey: 'k1', held: true, name: 'Pond House', since: iso(0), removed: { machineId: 'm3', name: 'Old Barn', revokedAt: iso(0) } }] }),
+  } },
   merging: { render: ['development.js', 'renderDevelopment'], reads: { '/green-pr-automerge': ok(watcher({ gate: { rollback: [{ by: 'agent', at: minsAgo(9) }] } })) } },
   'shipping-approvals': { render: ['development.js', 'renderDevelopment'], reads: { '/green-pr-automerge': ok(watcher({ snapshot: { at: minsAgo(1), entries: [{ pr: 2391, headRefName: 'x', headRefOid: 'abc', kind: 'code-owner-review' }] } })) } },
   feedback: { render: ['development.js', 'renderDevelopment'], reads: { '/green-pr-automerge': ok(watcher()), '/feedback-factory/execute/status': ok({ reason: 'approver-not-independent', needsApproverAcceptance: true, attempts: [] }) } },

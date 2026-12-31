@@ -278,6 +278,44 @@ export function desktopPermissionFixes(attentionRes, names = {}) {
 }
 
 /** The read behind the stopped-repair rows: the test line's skew rows, every machine's copy (lineStewardRoutes.ts). */
+/** Machines this one knew only through a machine that was removed: the owner keeps or removes each. */
+export const WAITING_READ = '/identity-recovery/waiting-machines';
+
+/** One question per machine; [] when none, null when it cannot be told. An older server without the route (404) has none. */
+export function waitingMachines(res) {
+  if (!res) return null;
+  if (!res.ok) return res.status === 404 || res.status === 503 ? [] : null;
+  const list = res.data && res.data.machines;
+  if (!Array.isArray(list)) return null;
+  return list.filter((m) => m && m.machineId && m.removed && m.removed.machineId).map((m) => {
+    const name = verifiedDisplayName(m.name, m.machineId) || 'A machine with no name yet';
+    const old = verifiedDisplayName(m.removed.name, m.removed.machineId) || 'a machine that was removed';
+    return {
+      key: `waiting-machines:${m.removed.machineId}:${m.removed.revokedAt || ''}`,
+      machineId: m.machineId, signingKey: m.signingKey, name, removed: m.removed,
+      canAnswer: typeof m.signingKey === 'string', // without its key nobody can say which machine the answer is for
+      title: typeof m.signingKey === 'string' ? `Keep ${name}?` : `${name} can’t be checked`,
+      why: typeof m.signingKey !== 'string'
+        ? `It was added here through ${old}, which was removed. Its key can’t be read here, so it can’t be kept or removed yet. Pairing it again settles this.`
+        : m.held === true
+        ? `It was added here through ${old}, which you removed. It is paused until you answer; nothing on it was deleted.`
+        : `It was added here through ${old}, which was removed earlier; why is not recorded. ${name} is still active.`,
+      whyAll: m.held === true
+        ? `They were added here through ${old}, which you removed. They are paused until you answer; nothing on them was deleted.`
+        : `They were added here through ${old}, which was removed earlier; why is not recorded. They are still active.`,
+    };
+  });
+}
+
+/** Plain words for the answer, by HTTP status (0 = no answer). */
+export function waitingAnswerWords(status, answer, name) {
+  if (status >= 200 && status < 300) return answer === 'keep' ? `Done. ${name} stays.` : `Done. ${name} is removed.`;
+  if (status === 401 || status === 403) return 'Your PIN unlock ended. Tap the button again and enter your PIN.';
+  if (status === 409) return 'This changed in the meantime, so nothing was done. Look at the page again.';
+  if (status === 0) return 'The server could not be reached. Try again in a moment.';
+  return 'That did not go through. Try again in a moment.';
+}
+
 export const BREAKER_READ = '/local-verify/skew?scope=pool';
 const BREAKER_MACHINE_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const BREAKER_WHY = {

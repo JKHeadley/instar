@@ -60,6 +60,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
     },
     {
+      "file": "src/core/heldMachines.ts",
+      "reason": "Reached through IdentityStore, excluded here: in-memory registry operations with no file I/O or independent state; they say which machines wait for the owner after another was removed. No inbound-delivery or lifecycle logic, not code the Stage-B canary exercises; covered by tests/unit/held-machines.test.ts."
+    },
+    {
       "file": "src/core/IdentityFence.ts",
       "reason": "Reached through IdentityStore and AppRecordSignatures, both excluded here, by way of team access on the mobile pairing service. It keeps the order of machine identity updates and is not code the Stage-B canary exercises; covered by tests/unit/IdentityStore.test.ts."
     },

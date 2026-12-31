@@ -578,6 +578,8 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       endpoints: [
         'GET /identity-recovery',
         'GET /identity-changes',
+        'GET /identity-recovery/waiting-machines',
+        'POST /identity-recovery/waiting-machines/:machineId',
         'POST /identity-recovery/quarantines/:id/approve',
         'POST /identity-recovery/quarantines/:id/deny',
         'POST /identity-recovery/rotations/:machineId/:epoch/ack',
