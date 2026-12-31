@@ -28,6 +28,16 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/work-projects-alive.test.ts' });
 });
 
+function emptyBoard() {
+  const board = new WorkBoardRuntime({
+    machineId: 'm1', enabled: () => true, rawSettings: () => ({}), loadUnion: () => [],
+    leaseHolder: () => 'm1', timezone: () => 'UTC', ownerPersonKey: () => 'owner',
+    journalBytes: () => 0, conversation: { serves: () => true }, log: () => undefined,
+  } as unknown as ConstructorParameters<typeof WorkBoardRuntime>[0]);
+  board.svc.rebuild();
+  return board;
+}
+
 describe('Projects on the Work door — production wiring', () => {
   it('offers a verified closing from the live loop and refuses the same result after reopening', async () => {
     const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'projects-e2e-'));
@@ -62,12 +72,7 @@ describe('Projects on the Work door — production wiring', () => {
       doneDefinition: [{ id: 'pot', kind: 'deterministic', text: 'A pot is selected' }] });
     expect(bind().ok).toBe(true);
     expect(loop.recordRenewal({ renewedVia: 'console', principal: 'owner', sign: () => 'fixture' })).toBe(true);
-    const board = new WorkBoardRuntime({
-      machineId: 'm1', enabled: () => true, rawSettings: () => ({}), loadUnion: () => [],
-      leaseHolder: () => 'm1', timezone: () => 'UTC', ownerPersonKey: () => 'owner',
-      journalBytes: () => 0, conversation: { serves: () => true }, log: () => undefined,
-    } as unknown as ConstructorParameters<typeof WorkBoardRuntime>[0]);
-    board.svc.rebuild();
+    const board = emptyBoard();
     const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop: loop,
       initiativeTracker: new InitiativeTracker(stateDir), workBoard: () => board });
     servers.push(server);
@@ -144,7 +149,7 @@ describe('Projects on the Work door — production wiring', () => {
     for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
     const config = {
-      dashboardPin: '424242', projectName: 'projects-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
+      workBoard: { enabled: true }, dashboardPin: '424242', projectName: 'projects-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
     } as unknown as InstarConfig;
@@ -157,6 +162,10 @@ describe('Projects on the Work door — production wiring', () => {
     await topicProject('pots', 'Pots', '102', [{ type: 'topic', label: 'Garden', ref: 'now-part-of:garden' }]);
     await topicProject('beds', 'Raised Beds', '103', [{ type: 'topic', label: 'Garden', ref: 'work-goes-on-in:garden' }]);
     sessionManager.memoryAudienceKind = () => 'open';
+    fs.mkdirSync(path.join(stateDir, 'project-metrics'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'project-metrics', 'milestones.json'), JSON.stringify({
+      schemaVersion: 1, projects: { 'telegram:101': { origin: 'yours', steps: [{ words: 'Plant lilies' }] } },
+    }));
     const base = { goal: 'Plant flowers', lastCheckAt: new Date().toISOString(), parked: false, doneDefinition: [], doneItems: {} };
     const chiefOfStaffLoop = {
       projectsOverview: () => [
@@ -168,7 +177,8 @@ describe('Projects on the Work door — production wiring', () => {
       closedProjectTimes: () => new Map(), verifiedClosings: () => [],
       checksHere: () => false, requestGapMs: () => 0, restartedOn: () => ({}),
     } as unknown as ChiefOfStaffLoop;
-    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker, chiefOfStaffLoop });
+    const board = emptyBoard();
+    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker, chiefOfStaffLoop, workBoard: () => board });
     servers.push(server);
     const app = server.getApp();
 
@@ -176,6 +186,7 @@ describe('Projects on the Work door — production wiring', () => {
     const signed = { Authorization: 'Bearer ' + unlocked.body.token, 'X-Instar-Operator-Session': unlocked.body.operatorSessionToken };
     const result = await request(app).get('/work/projects').set('X-Instar-Inbox', '1').set(signed).expect(200);
     expect(result.body.settlements).toEqual([]);
+    expect(result.body.projects[0].nextStep).toEqual({ text: 'Plant lilies, no day yet' });
     await request(app).post('/work/projects/settle').set('Authorization', 'Bearer e2e-token').send({}).expect(403);
     await request(app).post('/work/projects/settle').set(signed)
       .send({ ref: 'settled:' + '0'.repeat(64), changedMs: 0, throughMs: null }).expect(409);

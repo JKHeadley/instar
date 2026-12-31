@@ -329,6 +329,7 @@
       "sources": [
         "dashboard/console/project-metrics-model.js",
         "dashboard/console/project-metrics.js",
+        "dashboard/console/project-step.js",
         "src/core/ProjectMetrics.ts",
         "src/server/ProjectMetricsService.ts",
         "src/server/projectMetricsRoutes.ts"

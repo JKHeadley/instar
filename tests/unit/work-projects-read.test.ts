@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { boardJson } from '../../src/core/workBoardViews.js';
+import { resolveWorkBoardSettings, WorkBoardService } from '../../src/core/WorkBoardService.js';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import * as work from '../../src/server/workProjectsRoutes.js';
@@ -686,4 +688,153 @@ it('keeps one verified closing stable across checks and gives a second closing a
   expect(settlementOptions(answer, store, [closed], new Set([key]))).toEqual([]);
   expect(settlementOptions(composeProjects([proj({})], board([])), store, [closed], new Set())).toEqual([]);
   expect(settlementOptions({ ...answer, complete: false }, store, [closed], new Set())).toEqual([]);
+});
+
+function stepRoutes(boardFor: work.ProjectsDeps['boardFor'], mayNameTopic: (id: number) => boolean,
+    milestones: () => Promise<unknown> = async () => ({ schemaVersion: 1, projects: { 'telegram:21': { origin: 'yours', steps: [{ words: 'Paint the shed' }] } } })) {
+  const key = 'telegram:21';
+  const router = express.Router();
+  const app = express().use(router);
+  let reads = 0;
+  const deps = {
+    projects: () => { reads++; return [proj({ conversationKey: key })]; },
+    now: () => Date.parse('2032-04-07T12:00:00Z'), bearerOk: () => true, boardFor, mayNameTopic, milestones,
+  };
+  const route = mountProjectsRoutes(router, deps);
+  const read = async () => (await request(app).get('/work/projects').expect(200)).body;
+  const single = () => route.rowFor({} as express.Request, key);
+  return { read, single, reads: () => reads };
+}
+
+const paving = Array.from({ length: PROJECTS_MAX_CARDS_PER_PROJECT }, (_, i) =>
+  ({ projectKey: 'telegram:21', lane: 'with-agent', title: 'Lay paving', id: 'path-' + i }));
+
+it('keeps the first visible decision ahead of milestones even past the card limit', async () => {
+  const projectKey = 'telegram:21';
+  const svc = new WorkBoardService({
+    machineId: 'm_a', now: () => Date.parse('2032-04-07T12:00:00Z'), loadUnion: () => [], settings: () => resolveWorkBoardSettings({}),
+    ownerPersonKey: () => 'owner', detectCredential: () => null, displayName: k => k,
+    dayOf: () => ({ day: '2032-04-07', resetsAt: '2032-04-08T00:00:00Z' }),
+    emit: (_, build) => {
+      const hlc = { physical: Date.parse('2032-04-07T12:00:00Z'), logical: 0, node: 'm_a' };
+      return { outcome: build(hlc, 'm_a') ? 'emitted' : 'skipped', seq: 1, hlc };
+    },
+  });
+  const card = svc.createCard({ kind: 'agent' }, { projectKey, title: 'Choose a gate', need: 'Pick a design',
+    outward: true, doneWhen: [{ id: 'd1', text: 'Design chosen', certify: 'agent-may-certify' }] });
+  if (!card.ok) throw new Error(card.error);
+  const projection = (isOwner: boolean) => boardJson(svc, { isOwner, isAgent: false, personKey: isOwner ? 'owner' : 'member' },
+    () => false, k => k, { softOpenCards: 10, full: true });
+  const owner = projection(true);
+  const gate = (owner.lanes as Array<{ lane: string; cards: Record<string, unknown>[] }>)
+    .find(l => l.lane === 'waiting-on-you')!.cards[0];
+  expect(gate).toMatchObject({ id: card.cardId, conversationKey: card.conversationKey });
+  const denied = stepRoutes(() => ({ status: 200, body: projection(false) }), () => true);
+  expect(JSON.stringify(await denied.read())).not.toContain(card.cardId);
+  expect(JSON.stringify(await denied.single())).not.toContain(card.cardId);
+  let visible = true;
+  const rows = stepRoutes(() => board([...paving,
+    { projectKey, conversationKey: 'telegram:22', id: 'hidden', title: 'Other decision' },
+    { projectKey, id: 'unknown', title: 'Missing key' },
+    { projectKey, conversationKey: 42, id: 'bad', title: 'Invalid key' },
+    { projectKey, conversationKey: gate.conversationKey, id: 'wrong', title: 'Unrelated chat' },
+    gate, { projectKey, id: 'pond', title: 'Choose a pond', conversationKey: null },
+  ]), id => visible && id === 21);
+  const expected = { text: 'Choose a gate', cardId: card.cardId };
+  const p = (await rows.read()).projects[0];
+  expect(p.nextStep).toEqual(expected);
+  expect(p.cards).toHaveLength(PROJECTS_MAX_CARDS_PER_PROJECT);
+  expect(p.cards.at(-1).id).toBe(card.cardId);
+  expect(p.moreCards).toBe(6);
+  expect(await rows.single()).toMatchObject({ cards: p.cards, nextStep: expected });
+  visible = false;
+  expect((await rows.read()).projects[0]).not.toHaveProperty('nextStep');
+  expect(await rows.single()).not.toHaveProperty('nextStep');
+});
+
+it('restores the original card slice when just the decision audience changes on a cache hit', async () => {
+  let allowed = false;
+  const choice = { projectKey: 'telegram:21', conversationKey: 'telegram:22', id: 'gate', title: 'Choose a gate' };
+  const rows = stepRoutes(() => board([...paving, choice]), id => {
+    if (id === 22 && !allowed) throw new Error('Audience unknown');
+    return true;
+  });
+  const original = await rows.read();
+  expect(original.projects[0].nextStep).toEqual({ text: 'Paint the shed, no day yet' });
+  expect(JSON.stringify(original)).not.toContain(choice.title);
+  allowed = true;
+  const granted = await rows.read();
+  expect(granted.projects[0].cards.at(-1).id).toBe(choice.id);
+  expect(granted.projects[0].nextStep).toEqual({ text: choice.title, cardId: choice.id });
+  allowed = false;
+  expect(await rows.read()).toEqual(original);
+  allowed = true;
+  expect(await rows.read()).toEqual(granted);
+  expect(rows.reads()).toBe(1);
+});
+
+it('leaves the next step unknown on both reads until the waiting lane can answer', async () => {
+  const choice = { projectKey: 'telegram:21', conversationKey: null, id: 'gate', title: 'Choose a gate' };
+  const cut = (cards: typeof choice[]) => ({ status: 200, body: { lanes: [{ lane: 'waiting-on-you', cards, more: 1 }] } });
+  const verified = cut([choice]);
+  for (const source of [null, { status: 503, body: {} }, cut([]), verified]) {
+    const rows = stepRoutes(() => source, () => true);
+    for (const row of [(await rows.read()).projects[0], await rows.single()]) {
+      if (source === verified) {
+        expect(row.nextStep).toEqual({ text: choice.title, cardId: choice.id });
+      } else expect(row).not.toHaveProperty('nextStep');
+    }
+  }
+});
+
+it('checks the decision again when access changes during the shared read', async () => {
+  const choice = { projectKey: 'telegram:21', conversationKey: 'telegram:22', id: 'gate', title: 'Choose a gate' };
+  let allowed = false;
+  const rows = stepRoutes(() => board([...paving, choice]), id => id === 21 || allowed, async () => {
+    allowed = true;
+    return { schemaVersion: 1, projects: {} };
+  });
+  const row = (await rows.read()).projects[0];
+  expect(row.nextStep).toEqual({ text: choice.title, cardId: choice.id });
+  expect(row.cards.at(-1).id).toBe(choice.id);
+  allowed = false;
+  expect(await rows.single()).toMatchObject({ cards: row.cards, nextStep: row.nextStep });
+});
+
+it('distinguishes no upcoming step from unreadable or private milestones in one list read', async () => {
+  const router = express.Router();
+  const app = express().use(router);
+  const due = '2032-04-09T01:00:00Z';
+  const entry = (words: string, date?: string) => ({ origin: 'yours', steps: [{ words, due: date }] });
+  let calls = 0;
+  const deps = {
+    projects: () => [11, 12, 13, 14, 15, 16, 17, 18, 19].map(id => proj({
+      conversationKey: 'telegram:' + id, lastVerdict: id === 18 ? 'done-verified' : 'moving',
+      pausedBy: id === 19 ? { at: due, quote: 'Rest', who: 'owner', messageRef: 'app' } : null,
+    })),
+    boardFor: () => board([]), bearerOk: () => true, mayNameTopic: (id: number) => id !== 17,
+    now: () => Date.parse('2032-04-07T12:00:00Z'), timeZone: () => 'America/Denver',
+    milestones: async () => {
+      if (++calls > 1) throw new Error('unreadable');
+      return { schemaVersion: 1, projects: {
+        'telegram:11': entry('Sow beans', due), 'telegram:12': entry('Water on April 8', due),
+        'telegram:13': entry('Order bulbs', '2032-04-01T00:00:00Z'), 'telegram:14': entry('Trim roses'),
+        'telegram:16': entry('Mark beds', 'bad'), 'telegram:17': entry('Private step'),
+        'telegram:18': entry('Finished step'), 'telegram:19': entry('Paused step'),
+      } };
+    },
+  };
+  const route = mountProjectsRoutes(router, deps);
+  const read = async () => (await request(app).get('/work/projects').expect(200)).body.projects as ProjectRow[];
+  const rows = await read();
+  const get = (id: number) => rows.find(p => p.key === 'telegram:' + id)!;
+  await read();
+  expect(calls).toBe(1);
+  expect(get(11).nextStep).toEqual({ text: 'Sow beans, April 8' });
+  expect(get(12).nextStep).toEqual({ text: 'Water on April 8' });
+  expect(get(14).nextStep).toEqual({ text: 'Trim roses, no day yet' });
+  for (const id of [13, 15]) expect(get(id).nextStep).toBeNull();
+  for (const id of [16, 17, 18, 19]) expect(get(id)).not.toHaveProperty('nextStep');
+  route.invalidate();
+  for (const p of await read()) expect(p).not.toHaveProperty('nextStep');
 });
