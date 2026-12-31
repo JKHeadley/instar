@@ -14,6 +14,7 @@
  * of one call is atomic per card without an explicit lock (the spec's "per-card lock").
  */
 
+import { feedbackIds, feedbackRefusal } from '../designGate/feedbackClosure.js';
 import { isOwnerAct, ownerActLevel, OWNER_ACTS, type OwnerAct } from './ownerActionLevels.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
@@ -920,6 +921,8 @@ export class WorkBoardService {
     if (Array.isArray(fields.refs) && (fields.refs as unknown[]).length > MAX_REFS) return refuse(400, 'too-many-refs', { limit: MAX_REFS });
     const t = this.checkText(fields); if (t) return t;
     const linkErr = this.checkAttachmentLinks(undefined, fields.links); if (linkErr) return linkErr;
+    if (Array.isArray(fields.links) && feedbackIds(fields.links).length > 1)
+      return refuse(400, 'design-feedback-ambiguous', { message: 'Link this card to exactly one design feedback entry.' });
     // A named id: the server's own cards (agent), or the owner's idempotent phone create (docs/specs/phone-work-cards.md).
     if (serverCard && (!(p.kind === 'agent' || (p.kind === 'person' && p.isOwner)) || !isCardId(serverCard.cardId))) return refuse(400, 'bad-server-card');
     if (serverCard && this.view(serverCard.cardId)?.card.created) return refuse(409, 'card-exists');
@@ -1111,6 +1114,12 @@ export class WorkBoardService {
     if (Array.isArray(changed.doneWhen) && (changed.doneWhen as DoneWhenItem[]).length === 0) return refuse(400, 'done-item-required');
     const t = this.checkText(changed); if (t) return t;
     const le = this.checkAttachmentLinks(cardId, changed.links); if (le) return le;
+    if (Array.isArray(changed.links)) {
+      const next = feedbackIds(changed.links);
+      const prior = feedbackIds(card.links);
+      if (next.length > 1 || (prior.length && !prior.some(id => next.includes(id))))
+        return refuse(409, 'design-feedback-required', { message: 'Keep the design feedback link on this card so the server can check the fix.' });
+    }
     const w = this.write('edited', cardId, { ...changed, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() });
     if (!w.ok) return w;
     return { ok: true, recordId: w.recordId, changed: names };
@@ -1170,8 +1179,19 @@ export class WorkBoardService {
     }
     const fields: Record<string, unknown> = { itemId: input.itemId, text: input.text, materialHash: card.materialHash, reopens: card.reopens, ...(Array.isArray(input.attachmentIds) ? { attachmentIds: input.attachmentIds } : {}) };
     const t = this.checkText(fields); if (t) return t;
+    const ids = feedbackIds(card.links);
+    const message = !card.done && feedbackRefusal(ids, cardId);
+    if (message) return refuse(409, 'design-feedback-incomplete', { message });
     const w = this.write('evidence', cardId, { ...fields, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() }, key || undefined);
     if (!w.ok) return w;
+    // A request already carries its approval. Never turn a progress record into a request for confirmation.
+    if (ids.length && !card.done && !card.archives.length && !card.reopens.length && !card.holds.length &&
+        card.carrier === 'agent' && !card.outward && (!card.approvalRequired || card.approvalValid) &&
+        card.doneWhen.every(d => d.certify === 'agent-may-certify' &&
+          (d.id === input.itemId || card.evidence.some(e => e.itemId === d.id && e.counts)))) {
+      const claim = this.claimDone(p, cardId);
+      if (!claim.ok) return { ...claim, detail: { ...claim.detail, evidenceId: w.recordId } };
+    }
     return { ok: true, evidenceId: w.recordId };
   }
 
@@ -1202,6 +1222,8 @@ export class WorkBoardService {
     if (card.holds.length) return refuse(409, 'held');
     if (card.unknown.length) return refuse(409, 'card-unreadable');
     if (card.approvalRequired && !card.approvalValid) return refuse(409, 'not-approved');
+    const message = !card.done && feedbackRefusal(feedbackIds(card.links), cardId);
+    if (message) return refuse(409, 'design-feedback-incomplete', { message });
     const latestPerItem = new Map<string, string>();
     for (const e of card.evidence) if (e.counts) latestPerItem.set(e.itemId, e.id);
     const missing = card.doneWhen.filter((d) => !latestPerItem.has(d.id)).map((d) => d.id);
@@ -1323,6 +1345,10 @@ export class WorkBoardService {
       }
       case 'hold': case 'withdraw-approval': case 'redact': break;
       default: return refuse(400, 'unknown-action');
+    }
+    if (!card.done && (action === 'confirm-done' || fields.closeAs === 'done')) {
+      const message = feedbackRefusal(feedbackIds(card.links), cardId);
+      if (message) return refuse(409, 'design-feedback-incomplete', { message });
     }
     if (typeof input.titleHash === 'string' && /^[0-9a-f]{64}$/.test(input.titleHash)) {
       if (!restricting && input.titleHash !== sha256Hex(card.title)) return stale();
