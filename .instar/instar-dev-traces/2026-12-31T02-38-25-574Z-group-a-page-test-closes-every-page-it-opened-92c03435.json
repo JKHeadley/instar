@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-a-page-test-closes-every-page-it-opened",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T02:38:25.574Z",
+  "artifactPath": "upgrades/side-effects/group-a-page-test-closes-every-page-it-opened.md",
+  "artifactSha256": "809eeb507d78448d265908f1ceb6f764c84474b3363ada9f2eff4fc63d57fa0f",
+  "coveredFiles": [
+    "tests/helpers/endPage.ts",
+    "tests/unit/console-conversations-v2-dom.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and one test helper, no product code; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-page-test-closes-every-page-it-opened.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-page-test-closes-every-page-it-opened.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0553995f9c5dfc8341a07a60afc4cfb18bc605d1d3d3e47a596f58d176c72734",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T02:38:25.716Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
