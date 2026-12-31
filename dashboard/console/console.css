@@ -560,6 +560,7 @@ button.list-head { cursor: pointer; }
 .own-words-item + .own-words-item { margin-top: var(--s-4); }
 .own-words-quote { margin: 0; padding-left: var(--s-3); border-left: 3px solid var(--accent); color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
 .own-words-item figcaption { padding-left: calc(var(--s-3) + 3px); }
+.promise-rows .row .row-sub { white-space: normal; overflow-wrap: anywhere; }
 .promise-backstory { border-top: 1px solid var(--hairline); padding-top: var(--s-3); }
 .promise-backstory summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .promise-backstory .story { margin-top: var(--s-3); }
