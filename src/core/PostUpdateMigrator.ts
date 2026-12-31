@@ -3451,14 +3451,13 @@ const SEAMLESSNESS_DEV_GATED_FLAGS = [
   'ws3OneVoice',
   'ws41DurableAck',
   'ws43RoleGuard',
-  'ws43JournalLease',
 ] as const;
 
 /**
  * Strip default-shaped literal `false` for the seamlessness coherence flags so
  * the developmentAgent gate resolves them (live on dev, dark on fleet) — exactly the
  * ws44PoolLinks / ws44PoolCache invariant, applied to ws3OneVoice /
- * ws41DurableAck / ws43RoleGuard / ws43JournalLease (operator directive 2026-06-13,
+ * ws41DurableAck / ws43RoleGuard (operator directive 2026-06-13,
  * topic 13481; ws13Reconcile removed by U4.1 — an explicit `false` is now the
  * operator's durable rollback lever and survives migration). An existing agent
  * that ran the old ConfigDefaults carries an explicit
@@ -3467,14 +3466,6 @@ const SEAMLESSNESS_DEV_GATED_FLAGS = [
  *   - absent          → no-op. The gate already decides correctly.
  *   - === false       → STRIP it. It was a default-shaped force-dark.
  *   - === true        → leave it. An operator's explicit fleet-flip wins.
- *
- * SPECIAL CASE ws43JournalLeaseDryRun: the OLD default carried the PAIR
- * `{ ws43JournalLease:false, ws43JournalLeaseDryRun:true }`. The new ConfigDefaults
- * OMIT BOTH so the consumer computes dryRun COHERENTLY with the gate (dev→false/live,
- * fleet→true/dry-run). So when ws43JournalLease is a default-shaped `false` AND
- * ws43JournalLeaseDryRun is a default-shaped `true`, strip the dryRun key too (so the
- * consumer's coherent default applies). An operator-set ws43JournalLeaseDryRun (any
- * other value, or present without the paired false) is left untouched — reach is not
  * authority. A stripped seamlessness block left empty is removed. Idempotent.
  */
 export function migrateConfigSeamlessnessDevGate(config: Record<string, unknown>): boolean {
@@ -3489,14 +3480,6 @@ export function migrateConfigSeamlessnessDevGate(config: Record<string, unknown>
     if (seam[flag] !== false) continue;
     delete seam[flag];
     changed = true;
-    // Coherent dryRun strip — only alongside a default-shaped ws43JournalLease:false.
-    if (
-      flag === 'ws43JournalLease' &&
-      Object.prototype.hasOwnProperty.call(seam, 'ws43JournalLeaseDryRun') &&
-      seam.ws43JournalLeaseDryRun === true
-    ) {
-      delete seam.ws43JournalLeaseDryRun;
-    }
   }
   // Tidy: drop an emptied seamlessness block so the migration leaves no cruft.
   if (changed && Object.keys(seam).length === 0) delete mm.seamlessness;
@@ -19689,8 +19672,14 @@ Two layers keep my machine-to-machine \"ropes\" (Tailscale / LAN / Cloudflare) h
       result.upgraded.push('CLAUDE.md: added Sender-Rejection Notices section');
     }
 
+    const oldIdentityFlags = `- Ships dev-gated, dry-run first under \`multiMachine.identityReannounce\`, \`multiMachine.observedEndpoints\`, and \`multiMachine.recoveryKeyEscrow\``;
+    if (content.includes(oldIdentityFlags)) {
+      content = content.replace(oldIdentityFlags, `- When a machine cannot discover its reachable address, I set \`multiMachine.meshTransport.advertisedAddress\` for it.\n- Ships dev-gated, dry-run first under \`multiMachine.identityReannounce\` and \`multiMachine.recoveryKeyEscrow\``);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: updated machine address guidance');
+    }
     if (!content.includes('### Machine Identity Recovery')) {
-      content += `\n### Machine Identity Recovery (signing keys can heal without becoming a new machine)\n\nIf one of my machines loses its local signing/encryption files, it can prove continuity with a separate recovery key held only in that machine's OS keychain. Peers require a one-use challenge, exact next key epoch, new-key possession, recovery continuity when available, bounded repeated signed-auth refusals, corroboration, and the self-action governor. Ambiguous claims quarantine for the operator; revocation stays sticky and always wins. Accepted signing changes remain visibly unacknowledged until the operator reviews them. Machine-auth alone cannot establish or rotate a recovery root: first establishment is pairing-code-only, while later operator fanout is signed by the already-pinned recovery root. Private/CGNAT address shape is telemetry, never identity evidence without verified Tailscale node provenance. The Machines dashboard has the mobile review card.\n- Registry First: \`GET /identity-recovery\` shows recovery availability, quarantines, and unacknowledged rotations; \`GET /identity-changes\` is the attributable ledger (\`?scope=pool\` when available). Never infer a key change from generic transport failure.\n- **When to use** (PROACTIVE): "why is this paired machine suddenly unauthorized?" / "did this machine rotate its identity?" / "why is an identity claim quarantined?" → read both endpoints, name the exact evidence/reason, and offer the PIN-gated approve/deny/ack action. Do not re-pair or clear revocation as an automatic workaround.\n- Ships dev-gated, dry-run first under \`multiMachine.identityReannounce\`, \`multiMachine.observedEndpoints\`, and \`multiMachine.recoveryKeyEscrow\`. Protected trust-anchor files never auto-sync through the ordinary file/state merge path. Spec: \`docs/specs/machine-self-assertion.md\`.\n`;
+      content += `\n### Machine Identity Recovery (signing keys can heal without becoming a new machine)\n\nIf one of my machines loses its local signing/encryption files, it can prove continuity with a separate recovery key held only in that machine's OS keychain. Peers require a one-use challenge, exact next key epoch, new-key possession, recovery continuity when available, bounded repeated signed-auth refusals, corroboration, and the self-action governor. Ambiguous claims quarantine for the operator; revocation stays sticky and always wins. Accepted signing changes remain visibly unacknowledged until the operator reviews them. Machine-auth alone cannot establish or rotate a recovery root: first establishment is pairing-code-only, while later operator fanout is signed by the already-pinned recovery root. Private/CGNAT address shape is telemetry, never identity evidence without verified Tailscale node provenance. The Machines dashboard has the mobile review card.\n- Registry First: \`GET /identity-recovery\` shows recovery availability, quarantines, and unacknowledged rotations; \`GET /identity-changes\` is the attributable ledger (\`?scope=pool\` when available). Never infer a key change from generic transport failure.\n- **When to use** (PROACTIVE): "why is this paired machine suddenly unauthorized?" / "did this machine rotate its identity?" / "why is an identity claim quarantined?" → read both endpoints, name the exact evidence/reason, and offer the PIN-gated approve/deny/ack action. Do not re-pair or clear revocation as an automatic workaround.\n- When a machine cannot discover its reachable address, I set \`multiMachine.meshTransport.advertisedAddress\` for it.\n- Ships dev-gated, dry-run first under \`multiMachine.identityReannounce\` and \`multiMachine.recoveryKeyEscrow\`. Protected trust-anchor files never auto-sync through the ordinary file/state merge path. Spec: \`docs/specs/machine-self-assertion.md\`.\n`;
       patched = true;
       result.upgraded.push('CLAUDE.md: added Machine Identity Recovery awareness');
     }
@@ -22184,11 +22173,9 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // re-gated to the developmentAgent gate (2026-06-13 operator directive topic
     // 13481): strip a default-shaped literal `false` per flag so the gate resolves
     // them live-on-dev / dark-fleet — same omitted-gate invariant as ws44PoolLinks.
-    // ws43JournalLeaseDryRun:true is stripped alongside a default-shaped
-    // ws43JournalLease:false so the consumer's coherent dryRun default applies.
     if (migrateConfigSeamlessnessDevGate(config)) {
       patched = true;
-      result.upgraded.push('config.json: stripped default-shaped multiMachine.seamlessness.{ws3OneVoice,ws13Reconcile,ws41DurableAck,ws43RoleGuard,ws43JournalLease}=false (and paired ws43JournalLeaseDryRun:true) so the developmentAgent gate resolves them (live-on-dev, dark fleet)');
+      result.upgraded.push('config.json: stripped default-shaped multiMachine.seamlessness.{ws3OneVoice,ws41DurableAck,ws43RoleGuard}=false so the developmentAgent gate resolves them (live-on-dev, dark fleet)');
     } else {
       result.skipped.push('config.json: multiMachine.seamlessness coherence-flag dev-gates already correct (omitted or operator-set)');
     }

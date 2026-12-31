@@ -7,7 +7,6 @@ import crypto from 'node:crypto';
 export const MACHINE_IDENTITY_ACCEPT_ROUTE_MIN_VERSION = '1.3.1217';
 export const MACHINE_IDENTITY_COHERENCE_FLAGS = [
   'identityReannounce.enabled',
-  'observedEndpoints.enabled',
   'recoveryKeyEscrow.enabled',
 ] as const;
 
@@ -35,7 +34,7 @@ export function evaluateMachineIdentityActivation(input: {
   now?: number;
   maxAdvertAgeMs?: number;
 }): { allowed: true; evidence: IdentityActivationPeerEvidence[] } | { allowed: false; reasons: string[] } {
-  if (!Object.values(input.localModes).includes('live')) return { allowed: true, evidence: [] };
+  if (!MACHINE_IDENTITY_COHERENCE_FLAGS.some(key => input.localModes[key] === 'live')) return { allowed: true, evidence: [] };
   const reasons: string[] = [];
   const now = input.now ?? Date.now();
   const maxAdvertAgeMs = input.maxAdvertAgeMs ?? 2 * 60_000;
@@ -92,7 +91,8 @@ export function recordMachineIdentityActivationProof(
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp.${process.pid}`;
   fs.writeFileSync(tmp, JSON.stringify({
-    version: 2, verifiedAt: new Date(now).toISOString(), localModes,
+    version: 2, verifiedAt: new Date(now).toISOString(),
+    localModes: Object.fromEntries(MACHINE_IDENTITY_COHERENCE_FLAGS.map(key => [key, localModes[key]])),
     verifiedPeers: [...verifiedPeers].sort((a, b) => a.machineId.localeCompare(b.machineId)),
   }, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, file);
@@ -111,7 +111,8 @@ export function hasFreshMachineIdentityActivationProof(
     return parsed?.version === 2
       && now - Date.parse(parsed.verifiedAt) >= 0
       && now - Date.parse(parsed.verifiedAt) <= maxAgeMs
-      && JSON.stringify(parsed.localModes) === JSON.stringify(localModes)
+      && MACHINE_IDENTITY_COHERENCE_FLAGS.every(key =>
+        localModes[key] !== undefined && parsed.localModes?.[key] === localModes[key])
       && Array.isArray(parsed.verifiedPeers)
       && JSON.stringify(parsed.verifiedPeers.map((row) => row.machineId).sort()) === JSON.stringify(expectedPeers)
       && parsed.verifiedPeers.every((row) => /^[a-f0-9]{64}$/.test(row.advertHash)
@@ -141,7 +142,7 @@ export async function activateMachineIdentityAfterAuthenticatedPull(input: {
     requiredPeerMachineIds: input.requiredPeerMachineIds,
     now,
   });
-  if (verdict.allowed && Object.values(input.localModes).includes('live')) {
+  if (verdict.allowed && MACHINE_IDENTITY_COHERENCE_FLAGS.some(key => input.localModes[key] === 'live')) {
     recordMachineIdentityActivationProof(input.stateDir, input.localModes, verdict.evidence, now);
   }
   return verdict;

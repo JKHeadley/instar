@@ -85,8 +85,6 @@ describe('LeaseLapseRecorder', () => {
     r.rec.onHoldingEdge(false);
     for (let i = 0; i < 30; i++) r.rec.onAcquireAttempt(false);
     r.rec.onAcquireAttempt(true);
-    r.rec.onDeferral({ phase: 'start', at: 1, epochAtDefer: 7, ingress: { ok: true, entries: [] } });
-    r.rec.onDeferral({ phase: 'end', at: 2, epochAtDefer: 7, resolution: 'reacquired', restart: false, missingEpochCount: 0, pausedMs: 120_000, episodePausedMs: 120_000, recoveryPath: 'new-epoch-acquire', ownAcquiredEpochs: [7, 8] });
     r.setState(state({ holds: true, epoch: 8 }));
     r.rec.onHoldingEdge(true);
     r.advance(LEASE_LAPSE_QUIET_CLOSE_MS - 1);
@@ -96,20 +94,19 @@ describe('LeaseLapseRecorder', () => {
     r.rec.tick();
     const resolved = r.lines.filter((l) => l.kind === 'resolved');
     expect(resolved).toHaveLength(1);
-    expect(resolved[0]).toMatchObject({ restart: 'deferred', resolution: 'reacquired', recoveryPath: 'new-epoch-acquire', ownAcquiredEpochs: [7, 8], episodePausedMs: 120_000 });
+    expect(resolved[0]).toMatchObject({ restart: 'none', resolution: 'no-demote' });
     const attempts = resolved[0].acquireAttempts as { first: unknown[]; last: unknown[]; total: number };
     expect(attempts.total).toBe(31);
     expect(attempts.first).toHaveLength(10);
     expect(attempts.last).toHaveLength(10);
     expect(resolved[0].acquireAttemptOutcomeCounts).toEqual({ acquired: 1, failed: 30 });
-    expect(resolved[0].ingressGate).toEqual({ ok: true, entries: [] });
     expect(r.rec.hasOpenEpisode()).toBe(false);
   });
 
-  it('closes immediately when the deferral ends with a restart, and records a throttled decision', () => {
+  it('records both immediate and throttled restart decisions', () => {
     const r = rig();
     r.rec.onHoldingEdge(false);
-    r.rec.onDeferral({ phase: 'end', at: 2, epochAtDefer: 7, resolution: 'failover-restart', restart: true });
+    r.rec.noteRoleRestartDecision('restart');
     expect(r.lines.filter((l) => l.kind === 'resolved')).toHaveLength(1);
     expect(r.lines.at(-1)).toMatchObject({ restart: 'immediate', resolution: 'failover-restart' });
 
@@ -119,11 +116,10 @@ describe('LeaseLapseRecorder', () => {
     expect(t.lines.at(-1)).toMatchObject({ kind: 'resolved', restart: 'throttled' });
   });
 
-  it('keeps a flapping episode bounded: exact outcome counts with head/tail samples', () => {
+  it('counts every edge while bounding the record size', () => {
     const r = rig();
     r.rec.onHoldingEdge(false);
     for (let i = 0; i < 40; i++) {
-      r.rec.onDeferral({ phase: 'end', at: i, epochAtDefer: 7, resolution: 'reacquired', restart: false });
       r.rec.onHoldingEdge(true);
       r.rec.onHoldingEdge(false);
     }
@@ -132,11 +128,7 @@ describe('LeaseLapseRecorder', () => {
     r.advance(LEASE_LAPSE_QUIET_CLOSE_MS + 1);
     r.rec.tick();
     const resolved = r.lines.find((l) => l.kind === 'resolved')!;
-    expect(resolved.deferralOutcomeCounts).toEqual({ reacquired: 40 });
-    const samples = resolved.deferralOutcomeSamples as { first: unknown[]; last: unknown[]; total: number };
-    expect(samples).toMatchObject({ total: 40 });
-    expect(samples.first).toHaveLength(5);
-    expect(samples.last).toHaveLength(5);
+    expect(resolved.edgeCount).toBe(82);
     expect(JSON.stringify(resolved).length).toBeLessThan(4_000);
   });
 
