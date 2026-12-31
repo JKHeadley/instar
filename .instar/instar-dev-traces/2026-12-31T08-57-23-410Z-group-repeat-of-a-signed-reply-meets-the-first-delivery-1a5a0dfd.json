@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-repeat-of-a-signed-reply-meets-the-first-delivery",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T08:57:23.410Z",
+  "artifactPath": "upgrades/side-effects/group-repeat-of-a-signed-reply-meets-the-first-delivery.md",
+  "artifactSha256": "266efa1bf29e624d9302ff82b57d5dc9c324d320c56806abc3520921fdec0102",
+  "coveredFiles": [
+    "tests/integration/threadline/local-signer-keeps-its-thread.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and no product code; a revert undoes it completely.",
+  "eli16Path": "upgrades/side-effects/repeat-of-a-signed-reply-meets-the-first-delivery.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-repeat-of-a-signed-reply-meets-the-first-delivery.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8285d7492b54334d950103b09c3f7e5d8c6697af0a77fabe7b86a1762d139817",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T08:57:23.508Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none. No restart, repeat, notice or message is added to the product"
+  }
+}
