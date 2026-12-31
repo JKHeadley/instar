@@ -23,6 +23,9 @@ import { DegradationReporter } from '../../monitoring/DegradationReporter.js';
 import type { FeedbackTriageRouteContext } from '../triage/buildFeedbackTriage.js';
 import type { AttentionInput } from '../triage/FeedbackTriageService.js';
 import { FeedbackExecuteStore } from './FeedbackExecuteStore.js';
+import { threadHomes } from '../../core/claudeResumeTranscript.js';
+import { readAgreedTexts } from '../agreedReports.js';
+import { AGREED_GROUP } from '../processor/types.js';
 import { OWN_FAULT_PREFIX, OwnFaultStore } from './ownFaults.js';
 import { FeedbackInitiativeConsumer } from '../drain/FeedbackInitiativeConsumer.js';
 import { FeedbackExecutorService, type ConfinedSessionPort, type ExecutorAdmission, type FeedbackExecutorServiceOptions, type IndependentReviewPort } from './FeedbackExecutorService.js';
@@ -248,6 +251,7 @@ export function buildFeedbackExecutor(input: {
       const session = await sm.spawnSession({ name: spawn.name, prompt: spawn.prompt, disableProjectMcp: true, maxDurationMinutes: spawn.maxDurationMinutes, triggeredBy: FEEDBACK_EXECUTOR_TRIGGER });
       return { sessionName: session.tmuxSession, sessionId: session.id };
     },
+    recordHomes: () => [...threadHomes(os.homedir())],
     isAlive: (name) => (sm ? sm.isSessionAlive(name) : false),
     async captureTail(name) { return sm ? sm.captureOutput(name, 30) : null; },
     async stop(name) {
@@ -297,6 +301,7 @@ export function buildFeedbackExecutor(input: {
   DegradationReporter.getInstance().setOwnFaultSink((fault) => { ownFaults.record(fault); });
 
   const service = new FeedbackExecutorService({
+    agreedTexts: () => readAgreedTexts(config.stateDir),
     ...(input.overrides?.reportsChecked ? { reportsChecked: true } : {}),
     triageStore: input.triage.store,
     store,
@@ -361,9 +366,9 @@ export async function disarmExecutorPrsWithoutExecutor(input: {
   const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='execution'").get();
   if (!table) return { checked: 0, disarmed: 0, failed: 0 };
   const states = [...OPEN_PR_STATES];
-  // The draft of an own fault has no merge ordered, so there is nothing to turn off (a row from before that may be armed).
+  // The draft of an own fault or an agreed report has no merge ordered, so there is nothing to turn off (a row from before that may be armed).
   const rows = db.prepare(`SELECT attempt_id AS attemptId, pr_number AS prNumber FROM execution WHERE pr_number IS NOT NULL AND state IN (${states.map(() => '?').join(',')})
-    AND (state = 'merge-armed' OR cluster_id NOT LIKE '${OWN_FAULT_PREFIX}%')`).all(...states) as Array<{ attemptId: string; prNumber: number }>;
+    AND (state = 'merge-armed' OR (cluster_id NOT LIKE '${OWN_FAULT_PREFIX}%' AND cluster_id NOT LIKE '${AGREED_GROUP}%'))`).all(...states) as Array<{ attemptId: string; prNumber: number }>;
   if (rows.length === 0) return { checked: 0, disarmed: 0, failed: 0 };
   const git = input.git ?? new SafeAttemptGit();
   const github = input.github ?? new GhGateway({ cwd: input.stateDir, safeMergeScript: installedSafeMergeScript() });

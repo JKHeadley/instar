@@ -103,7 +103,7 @@ function isRegularFile(p: string): boolean {
 }
 
 // Explicit login directories may be links or live outside the pool naming convention.
-function threadHomes(homeDir: string): Set<string> {
+export function threadHomes(homeDir: string): Set<string> {
   const homes = new Set([path.join(homeDir, '.claude')]);
   if (homeDir === os.homedir()) homes.add(path.resolve(expandHome(defaultClaudeConfigHome(), homeDir)));
   for (const home of claudeConfigHomes(homeDir)) homes.add(path.resolve(home));

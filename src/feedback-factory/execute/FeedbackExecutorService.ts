@@ -40,6 +40,9 @@ import {
   ChangeSetError, applyChangeSet, buildChangeSet, checkSpecDraft, readBaseFile, secretGate, sourcePaths, testEntries, toolingPathsTouched, type ChangeEntry, type ChangeSet,
 } from './changeSet.js';
 import { OWN_FAULT_PREFIX, ownFaultKey, ownFaultSentence, ownFaultTexts, type OwnFaultCounts, type OwnFaultFacts, type OwnFaultStore, type ReadyOwnFault } from './ownFaults.js';
+import type { AgreedTexts } from '../agreedReports.js';
+import { AGREED_GROUP } from '../processor/types.js';
+import { repeatsReport } from './reportWords.js';
 import type { FeedbackInitiativeConsumer } from '../drain/FeedbackInitiativeConsumer.js';
 import type { TriageBrief } from '../triage/triageFloors.js';
 import { buildExecutorPrompt, classifyBaseFailure, readSessionResult, filesNamingTest, relativeImports, shq, testNamePattern, vitestPassedTestCount, vitestFailureKeys, failuresAllPreexisting, type SessionResult } from './executorSession.js';
@@ -81,6 +84,8 @@ export interface ConfinedSessionPort {
   plannedSessionName?(name: string): string;
   /** Spawn a normal, trusted session (spec convergence, live proof). No MCP servers. */
   spawnTrusted(input: { name: string; prompt: string; maxDurationMinutes: number }): Promise<{ sessionName: string; sessionId: string }>;
+  /** Every Claude home on this machine a confined session may have run from; its record lies in one of them. */
+  recordHomes?(): string[];
   isAlive(sessionName: string): boolean;
   stop(sessionName: string): Promise<boolean>;
   /** Stop a session that ran on another machine (the existing remote-close route; needs the session's uuid). */
@@ -118,7 +123,9 @@ export interface ExecutorPaths {
 }
 
 export interface FeedbackExecutorServiceOptions {
-  /** Set only where every report given to a session or shown in public is one its sender agreed to. Unset: no work from reports is started. */
+  /** The reports whose owners agreed to exactly this use, read anew at every call. Work from reports starts from these alone. */
+  agreedTexts?: () => AgreedTexts;
+  /** For tests of the older rows: whoever sets it vouches for every report. The server never does. */
   reportsChecked?: boolean;
   triageStore: FeedbackTriageStore;
   store: FeedbackExecuteStore;
@@ -276,11 +283,24 @@ export function changeClassLine(kind: 'fix' | 'spec', initiativeId: string, comp
 }
 
 /** What an attempt works from. `fault` is set when the item is a fault of our own code; then nothing else about it is read. */
-interface WorkInputs { summary: string; brief: TriageBrief; fault: OwnFaultFacts | null }
+interface WorkInputs { summary: string; brief: TriageBrief; fault: OwnFaultFacts | null; agreed?: AgreedText }
+type AgreedText = { title: string; text: string; receivedAt?: string };
+/** An agreed report has a group of its own, named like its entry: the name holds the sender, the number and the exact text agreed to. */
+const agreedTextOf = (clusterId: string, texts: AgreedTexts): AgreedText | null => texts.get(`agreed_${clusterId.slice(AGREED_GROUP.length)}`) ?? null;
 interface Candidate { initiativeId: string; clusterId: string; triage: TriageRow | null; fault?: ReadyOwnFault; baseSha?: string }
 /** The evidence an attempt was started on is missing or altered. */
 class OriginUnprovenError extends Error {}
+const LIVE_STATES: ReadonlySet<ExecutionState> = new Set(['claimed', 'running', 'verifying']);
+const unprovenReason = (row: { clusterId: string }): string => (row.clusterId.startsWith(AGREED_GROUP) ? 'withdrawn' : 'origin-unproven');
 const isOwnFaultRow = (row: Pick<ExecutionRow, 'clusterId'>): boolean => row.clusterId.startsWith(OWN_FAULT_PREFIX);
+/** Work from a report its owner sent with a yes. Its words reach the locked session alone and leave with it. */
+const isAgreedRow = (row: { clusterId: string }): boolean => row.clusterId.startsWith(AGREED_GROUP);
+/** Nothing public tells more than the change itself: a draft with fixed wording, never merged from here, and the owner is asked nothing. */
+const isQuietRow = (row: Pick<ExecutionRow, 'clusterId'>): boolean => isOwnFaultRow(row) || isAgreedRow(row);
+/** What the reviewers and the pull request learn about such a report. */
+const AGREED_SUMMARY = 'A problem from a report somebody sent to Instar. Its words are not shown here: judge the change and its test by themselves.';
+const AGREED_TASK = 'Read the report in the evidence file. The change becomes public, the report does not: take over none of its sentences, names, paths or numbers, not into code, tests, comments, file names or your notes. Invent every example value.';
+const agreedRecordKey = (attemptId: string): string => `exec:agreed-record:${attemptId}`;
 /** Public, so no reviewer's words: a reviewer sees the fault's name and may quote it. */
 const OWN_FAULT_REFUSED_COMMENT = 'The independent review did not pass. The feedback executor will not merge this pull request as it stands. A new push is reviewed again.';
 const ownFaultMetaKey = (attemptId: string): string => `exec:own-fault:${attemptId}`;
@@ -550,6 +570,10 @@ export class FeedbackExecutorService {
     for (const row of this.opts.store.inStates('held')) {
       if (row.reason === 'publish-outcome-unknown') await this.repairPublishUnknown(row, epoch);
     }
+    // A crash between the end of an attempt and its clean-up must not leave a report's words behind.
+    for (const row of this.opts.store.all()) {
+      if (isAgreedRow(row) && !LIVE_STATES.has(row.state) && this.metaJson(agreedRecordKey(row.attemptId))) await this.settleAgreedRecord(row, epoch);
+    }
     for (const row of this.opts.store.inStates('claimed', 'running', 'verifying')) {
       const triage = this.opts.triageStore.get(row.initiativeId);
       const awayFromWork = !triage || triage.state === 'hold' || triage.state === 'ignored';
@@ -559,6 +583,7 @@ export class FeedbackExecutorService {
         acted.add(row.attemptId);
         continue;
       }
+      if (isAgreedRow(row) && !this.workInputs(row)) { acted.add(row.attemptId); await this.stopUnproven(row, epoch); continue; }
       const adoptable = this.adoptableOnThisMachine(row);
       if (row.ownerEpoch < epoch && !adoptable) {
         await this.stopSession(row);
@@ -581,6 +606,7 @@ export class FeedbackExecutorService {
       // A merge GitHub already performed is recorded by the normal path, never disarmed after the fact.
       const pr = slug ? await this.opts.github.prState(slug, row.prNumber) : null;
       if (pr?.mergedAt) continue;
+      if (isAgreedRow(row) && !this.workInputs(row)) { acted.add(row.attemptId); await this.stopUnproven(row, epoch); continue; }
       const triage = this.opts.triageStore.get(row.initiativeId);
       const awayFromWork = !triage || triage.state === 'hold' || triage.state === 'ignored';
       if (row.ownerEpoch < epoch) {
@@ -679,16 +705,25 @@ export class FeedbackExecutorService {
    */
   candidates(): Array<{ initiativeId: string; clusterId: string; triage: TriageRow }> {
     const out: Array<{ initiativeId: string; clusterId: string; triage: TriageRow }> = [];
+    const texts = this.agreedNow();
+    const vouched = this.opts.reportsChecked || this.opts.config().dryRun;
     for (const item of this.opts.rankedWork()) {
       const triage = this.opts.triageStore.get(item.initiativeId);
-      if (triage && this.mayStart(triage)) out.push({ ...item, triage });
+      if (triage && this.mayStart(triage) && (isAgreedRow(item) ? agreedTextOf(item.clusterId, texts) : vouched)) out.push({ ...item, triage });
     }
     return out;
+  }
+
+  /** The agreed reports of this moment. A folder that cannot be read holds none: then nothing starts, and what runs is stopped. */
+  private agreedNow(): AgreedTexts {
+    try { return this.opts.agreedTexts?.() ?? new Map(); } catch { return new Map(); } // @silent-fallback-ok: no proof of a yes counts as no
   }
 
   private mayStart(triage: TriageRow): boolean {
     const busy: ReadonlySet<ExecutionState> = new Set(['claimed', 'running', 'verifying', 'pr-open', 'spec-pr-open', 'merge-armed', 'merged']);
     if (triage.state !== 'work' || this.itemMeta(triage.initiativeId).blocked) return false;
+    // A design draft retells the problem in prose, and that prose would be public: such a report waits for a person.
+    if (isAgreedRow(triage) && triage.needsSpec) return false;
     // Two review-failed closes in the current recovery episode: the item is parked, never offered (the tick's repair writes the hold).
     if (this.needsReviewFailedPark(triage.initiativeId)) return false;
     const latest = this.opts.store.latestFor(triage.initiativeId);
@@ -753,8 +788,12 @@ export class FeedbackExecutorService {
     return this.opts.triageStore.ensureOwnFault(epoch, { initiativeId: made.initiativeId, clusterId: fault.id, feedbackWorkKey: ownFaultKey(fault.id), firstSeenAt: fault.sightings[0].at });
   }
 
-  /** What this attempt works from, checked anew at every call; null when an own fault's frozen evidence does not hold. */
+  /** What this attempt works from, checked anew at every call; null when an own fault's frozen evidence does not hold, or a report was taken back or its time is over. */
   private workInputs(row: ExecutionRow): WorkInputs | null {
+    if (isAgreedRow(row)) {
+      const agreed = agreedTextOf(row.clusterId, this.agreedNow());
+      return agreed && { summary: AGREED_SUMMARY, brief: { component: '', symptom: '', expected: '', reproduction: '' }, fault: null, agreed };
+    }
     if (!isOwnFaultRow(row)) {
       const triage = this.opts.triageStore.get(row.initiativeId);
       return { summary: triage?.summary ?? '', brief: triage?.brief ?? { component: '', symptom: '', expected: '', reproduction: '' }, fault: null };
@@ -765,18 +804,21 @@ export class FeedbackExecutorService {
 
   /** The evidence does not hold: the item is held first, so a failed disarm is repeated by the stop path of the next tick. */
   private async stopUnproven(row: ExecutionRow, epoch: number): Promise<void> {
-    await this.holdItem(epoch, row.initiativeId, 'origin-unproven');
-    if (row.prNumber && OPEN_PR_STATES.has(row.state) && !(await this.disarm(row, epoch, 'origin-unproven'))) return;
-    this.endAttempt(row, epoch, 'stopped', 'origin-unproven');
+    const reason = unprovenReason(row);
+    await this.holdItem(epoch, row.initiativeId, reason);
+    if (isAgreedRow(row)) await this.stopSession(row);
+    // An open draft from a report taken back stays: it holds none of its words, and from here nothing more happens to it.
+    if (row.prNumber && OPEN_PR_STATES.has(row.state) && !(await this.disarm(row, epoch, reason))) return;
+    this.endAttempt(row, epoch, 'stopped', reason);
   }
 
   private async startNew(epoch: number, out: ExecuteTickResult): Promise<number> {
     const cfg = this.opts.config();
-    // A session would read the texts of the reports, and the public pull request would repeat their summary. Nothing here
-    // asks whether their senders agreed to either, so a start is refused until something does.
-    if (cfg.source !== 'own-faults' && !cfg.dryRun && !this.opts.reportsChecked) { out.reason ??= 'reports-without-permission-check'; return 0; }
     const candidates: Candidate[] = cfg.source === 'own-faults' ? await this.ownFaultCandidates(epoch) : this.candidates();
-    if (candidates.length === 0) return 0;
+    if (candidates.length === 0) {
+      if (cfg.source !== 'own-faults' && !cfg.dryRun && !this.opts.reportsChecked) out.reason ??= 'no-agreed-report';
+      return 0;
+    }
     const admission = this.admissionVerdict(cfg);
     // Counted once per tick, on the tick's first admission check.
     if (admission === 'reroute-capacity') this.noteRerouteSaturated(); else this.rerouteSaturatedTicks = 0;
@@ -896,7 +938,7 @@ export class FeedbackExecutorService {
   private async prepareAndSpawn(row: ExecutionRow, triage: TriageRow, claimedEpoch: number, { fault, baseSha: compared }: Candidate): Promise<boolean> {
     const cfg = this.opts.config();
     const p = this.attemptPaths(row);
-    let spawned: { sessionName: string; sessionId: string } | null = null;
+    let spawned: Awaited<ReturnType<ConfinedSessionPort['spawnConfined']>> | null = null;
     let epoch = claimedEpoch;
     try {
       if (fault) this.setMeta(epoch, ownFaultMetaKey(row.attemptId), this.opts.ownFaults!.freeze(row.attemptId, row.initiativeId, fault));
@@ -917,7 +959,12 @@ export class FeedbackExecutorService {
       // No project hooks or settings may load in the confined session: .claude/ is removed (and write-denied).
       removeAttemptTree(path.join(p.workspace, '.claude'), this.trashRoot(), 'feedback-execute strip workspace .claude');
       fs.symlinkSync(path.join(deps.dir, 'node_modules'), path.join(p.workspace, 'node_modules'), 'dir');
-      this.writeEvidence(p.workspace, triage, this.provenInputs(row).fault);
+      // From here on a session may read the report: whatever happens next, its record is owed to the clean-up.
+      if (isAgreedRow(row)) {
+        epoch = this.carryPreparationEpoch(row, epoch);
+        this.setMeta(epoch, agreedRecordKey(row.attemptId), {});
+      }
+      this.writeEvidence(p.workspace, triage, this.provenInputs(row));
       const previousReviewFile = this.writePreviousReview(p.workspace, row);
       epoch = this.carryPreparationEpoch(row, epoch);
       this.opts.store.patch(epoch, row.attemptId, { baseSha, workspace: p.workspace, publishClone: p.publishClone, tmpDir: p.tmpDir });
@@ -932,7 +979,7 @@ export class FeedbackExecutorService {
       const specPath = `docs/specs/feedback-${safeSlug(row.initiativeId)}.md`;
       const inputs = this.provenInputs(row);
       const prompt = buildExecutorPrompt({
-        initiativeId: row.initiativeId, clusterId: row.clusterId, severity: triage.severity ?? 'unrated', summary: inputs.summary,
+        initiativeId: row.initiativeId, clusterId: row.clusterId, severity: triage.severity ?? 'unrated', summary: inputs.agreed ? AGREED_TASK : inputs.summary,
         brief: inputs.brief, evidenceComplete: triage.evidenceComplete !== false,
         needsSpec: row.needsSpec, workspace: p.workspace, specPath, previousReviewFile,
       });
@@ -944,6 +991,10 @@ export class FeedbackExecutorService {
       spawned = await this.opts.sessions.spawnConfined({ name: sessionBase, prompt, cwd: p.workspace, settingsPath, tmpDir: p.tmpDir,
         maxDurationMinutes: Math.min(cfg.maxDurationMinutes, EXECUTION_LEASE_MS / 60_000) });
       epoch = this.carryPreparationEpoch(row, epoch);
+      if (inputs.agreed) {
+        if (!spawned.transcript) throw new Error('the place of the session record is unknown');
+        this.setMeta(epoch, agreedRecordKey(row.attemptId), spawned.transcript);
+      }
       // transcriptRef = the session's uuid (its transcript and the remote-close key).
       this.opts.store.patch(epoch, row.attemptId, { state: 'running', sessionName: spawned.sessionName, sessionMachine: this.opts.selfMachineId, transcriptRef: spawned.sessionId });
       this.opts.audit.append('execute:spawned', { attemptId: row.attemptId, session: spawned.sessionName });
@@ -957,9 +1008,9 @@ export class FeedbackExecutorService {
       if (spawned) {
         const stopped = await this.opts.sessions.stop(spawned.sessionName).catch(() => false); // @silent-fallback-ok: the outcome is audited on the next line
         this.opts.audit.append('execute:unrecorded-session-stopped', { attemptId: row.attemptId, session: spawned.sessionName, stopped });
-      }
+      } else if (isAgreedRow(row)) await this.stopSession(this.opts.store.get(row.attemptId) ?? row); // a start that broke off may have left one that reads the report
       const reason = error instanceof DrainConflictError ? 'stale-epoch'
-        : error instanceof OriginUnprovenError ? 'origin-unproven'
+        : error instanceof OriginUnprovenError ? unprovenReason(row)
         : error instanceof RerouteRefusedError ? 'reroute-capacity'
         : error instanceof Error && /^(confinement|omit-auth-env|profile-unenforceable)/.test(error.message) ? 'profile-unenforceable' : 'prepare-failed';
       // The message says which step failed (clone, deps, symlink, …); without it every failure read "Error".
@@ -972,14 +1023,17 @@ export class FeedbackExecutorService {
       const step = prepareFailureStep(message && !message.error ? message.text : detail);
       this.opts.audit.append('execute:prepare-failed', { attemptId: row.attemptId, reason, error: error instanceof Error ? error.name : 'unknown', step });
       // Under a stale epoch every write below is refused; the new owner ends the row.
-      if (reason === 'stale-epoch') return false;
+      if (reason === 'stale-epoch') {
+        if (isAgreedRow(row)) this.cleanup(row); // the new owner may be another machine and cannot clean up here
+        return false;
+      }
       try { this.setMeta(epoch, 'exec:prepare_failed_last', { at: this.now(), attemptId: row.attemptId, reason, step, detail }); } catch { /* @silent-fallback-ok: the audit row above already records the failure and its step */ }
       try {
         if (reason === 'profile-unenforceable') await this.profileUnenforceable(epoch, [{ probe: 'confined-spawn', expect: 'succeed', ok: false, detail: error instanceof Error ? error.message.slice(0, 120) : 'refused' }]);
         // No capacity on the reroute lane is not the item's fault: stop, refund the start, no retry count.
         if (reason === 'reroute-capacity') this.opts.store.stopForRerouteCapacity(epoch, row.attemptId, this.opts.config().maxStartsPerDay);
         this.endAttempt(row, epoch, reason === 'prepare-failed' ? 'failed' : 'stopped', reason);
-        if (reason === 'origin-unproven') await this.holdItem(epoch, row.initiativeId, reason);
+        if (error instanceof OriginUnprovenError) await this.holdItem(epoch, row.initiativeId, reason);
         if (reason === 'prepare-failed') await this.afterFailure(this.opts.store.get(row.attemptId)!, epoch, 'failed');
       } catch (recordError) {
         this.opts.audit.append('execute:prepare-failed-unrecorded', { attemptId: row.attemptId, error: recordError instanceof Error ? recordError.name : 'unknown' });
@@ -994,14 +1048,14 @@ export class FeedbackExecutorService {
     return inputs;
   }
 
-  private writeEvidence(workspace: string, triage: TriageRow, fault: OwnFaultFacts | null): void {
+  private writeEvidence(workspace: string, triage: TriageRow, { fault, agreed }: WorkInputs): void {
     if (fault) {
       const facts = { note: 'Facts this server recorded about a fault in its own code. There is no report text.', file: fault.file, function: fault.fn, errorCode: fault.code, faultName: fault.name, version: fault.version };
       fs.writeFileSync(path.join(workspace, EVIDENCE_FILE), JSON.stringify(facts, null, 2), { mode: 0o444, flag: 'wx' });
       return;
     }
-    const reports = (this.opts.processing.feedbackByCluster().get(triage.clusterId) ?? [])
-      .slice().sort((a, b) => String(b.receivedAt ?? '').localeCompare(String(a.receivedAt ?? '')));
+    const reports: Array<Pick<FeedbackItem, 'title' | 'description' | 'receivedAt'>> = (agreed ? [{ title: agreed.title, description: agreed.text, receivedAt: agreed.receivedAt }]
+      : this.opts.processing.feedbackByCluster().get(triage.clusterId) ?? []).slice().sort((a, b) => String(b.receivedAt ?? '').localeCompare(String(a.receivedAt ?? '')));
     const selected = reports.slice(0, 8);
     const scrub = (text: string) => { const r = scrubForStore(text, { maxBytes: 64 * 1024 }); return r.error ? '[evidence withheld: scrub failed]' : r.text; };
     const evidence = {
@@ -1011,7 +1065,7 @@ export class FeedbackExecutorService {
       truncation: reports.length > selected.length ? `[evidence truncated: showing ${selected.length} of ${reports.length} reports]` : null,
       reports: selected.map((r, i) => {
         const text = String(r.description ?? '');
-        const cut = text.length > 4_000 ? `${text.slice(0, 2_600)}\n[evidence truncated: middle ${text.length - 4_000} of ${text.length} chars removed]\n${text.slice(-1_400)}` : text;
+        const cut = !agreed && text.length > 4_000 ? `${text.slice(0, 2_600)}\n[evidence truncated: middle ${text.length - 4_000} of ${text.length} chars removed]\n${text.slice(-1_400)}` : text;
         return { n: i + 1, receivedAt: r.receivedAt ?? null, title: scrub(String(r.title ?? '')).slice(0, 300), description: scrub(cut) };
       }),
     };
@@ -1029,7 +1083,7 @@ export class FeedbackExecutorService {
    * they are skipped rather than letting them silently drop the findings the rework was owed.
    */
   private writePreviousReview(workspace: string, row: ExecutionRow): string | null {
-    if (isOwnFaultRow(row)) return null; // an own fault is worked on from its frozen facts alone
+    if (isQuietRow(row)) return null; // worked on from the frozen facts, or the agreed report, alone
     const prior = this.opts.store.attemptsFor(row.initiativeId)
       .filter((a) => a.attempt < row.attempt && a.prNumber !== null)
       .sort((a, b) => b.attempt - a.attempt)[0];
@@ -1274,22 +1328,67 @@ export class FeedbackExecutorService {
 
   /** External publication may have succeeded without its DB receipt; preserve evidence and refuse an automatic retry. */
   private async parkPublishUnknown(row: ExecutionRow, epoch: number): Promise<void> {
-    const held = this.endAttempt(row, epoch, 'held', 'publish-outcome-unknown', true);
+    // The clones of an agreed report hold its words. The branch name in the row is enough to look the push up.
+    const held = this.endAttempt(row, epoch, 'held', 'publish-outcome-unknown', !isAgreedRow(row));
     await this.repairPublishUnknown(held, epoch);
   }
 
   private async repairPublishUnknown(row: ExecutionRow, epoch: number): Promise<void> {
     const decision = this.opts.triageStore.latestDecisionFor(row.initiativeId)?.sequence ?? null;
     await this.holdItem(epoch, row.initiativeId, 'publish-outcome-unknown', decision);
-    if (isOwnFaultRow(row)) return; // nobody is asked: the status counts it, and the log has the attempt
+    if (isQuietRow(row)) return; // nobody is asked: the status counts it, and the log has the attempt
     await this.attention({ id: `feedback-execute:publish-outcome-unknown:${row.attemptId}`,
       title: `Feedback publication needs reconciliation for ${row.attemptId}`,
       summary: `The executor may have pushed branch ${row.branch} or opened its PR before the owner changed. Check the fork and repository for that exact branch before retrying this item.`,
       category: 'monitoring', priority: 'HIGH', sourceContext: 'feedback-execute:publish-outcome-unknown' });
   }
 
+  /**
+   * The session's own record holds the report it read. Claude keeps it in a folder named after the attempt's workspace, in
+   * the home of the login the session ran on. Every home is looked through, so nothing depends on how far the start came.
+   * True when all of them could be looked at; the note that a record is owed goes later (settleAgreedRecord).
+   */
+  private removeAgreedRecord(row: Pick<ExecutionRow, 'attemptId'>, workspace: string): boolean {
+    const owed = this.metaJson<{ configHome?: string; sessionUuid?: string }>(agreedRecordKey(row.attemptId));
+    if (!owed) return true;
+    const folder = `-${path.basename(workspace).replace(/[^a-zA-Z0-9]/g, '-')}`;
+    const remove = (target: string): void => removeAttemptTree(target, this.trashRoot(), 'feedback-execute agreed session record');
+    let clean = true;
+    const tried = (work: () => void): void => {
+      try { work(); } catch (error) {
+        clean = false;
+        this.opts.audit.append('execute:cleanup-failed', { attemptId: row.attemptId, dir: 'session-record', error: error instanceof Error ? error.name : 'unknown' });
+      }
+    };
+    for (const home of new Set([...(owed.configHome ? [owed.configHome] : []), ...(this.opts.sessions.recordHomes?.() ?? [])])) tried(() => {
+      const projects = path.join(home, 'projects');
+      for (const name of fs.existsSync(projects) ? fs.readdirSync(projects) : []) {
+        if (!name.endsWith(folder)) continue;
+        for (const file of fs.readdirSync(path.join(projects, name))) if (file.endsWith('.jsonl')) remove(path.join(home, 'file-history', file.slice(0, -6)));
+        remove(path.join(projects, name));
+      }
+    });
+    // A very long path is shortened in the folder's name; then the known id of the session finds the file.
+    const { configHome, sessionUuid } = owed;
+    if (configHome && sessionUuid) tried(() => {
+      const rest = findSessionTranscript({ configHome, sessionUuid });
+      if (rest) for (const target of [rest, rest.replace(/\.jsonl$/, ''), path.join(configHome, 'file-history', sessionUuid)]) remove(target);
+    });
+    return clean;
+  }
+
+  /** One more look a round after the end: a session that outlived its stop may have written again. The note goes once the session is gone. */
+  private async settleAgreedRecord(row: ExecutionRow, epoch: number): Promise<void> {
+    if (row.sessionMachine && row.sessionMachine !== this.opts.selfMachineId) return; // the record lies there
+    await this.stopSession(row);
+    const alive = row.sessionName ? this.opts.sessions.isAlive(row.sessionName) : false;
+    this.cleanup(row); // a crash may have come between the end and its clean-up; what is gone costs nothing
+    if (this.removeAgreedRecord(row, this.attemptPaths(row).workspace) && !alive) this.setMeta(epoch, agreedRecordKey(row.attemptId), null);
+  }
+
   private cleanup(row: Pick<ExecutionRow, 'initiativeId' | 'attempt' | 'attemptId'>): void {
     const p = this.attemptPaths(row);
+    this.removeAgreedRecord(row, p.workspace);
     const settingsPrefix = this.settingsPrefix(row.attemptId);
     const settings = (() => { try { return fs.readdirSync(this.settingsDir()).filter((n) => n.startsWith(settingsPrefix)).map((n) => path.join(this.settingsDir(), n)); } catch { return []; } })(); // @silent-fallback-ok: no settings directory → nothing to remove
     for (const dir of [p.workspace, p.reviewDir, p.publishClone, p.baseClone, p.headClone, p.gateClone, p.referenceClone, p.reportsDir, p.tmpDir, ...settings]) {
@@ -1402,7 +1501,7 @@ export class FeedbackExecutorService {
         // generated file or checkout mismatch can be diagnosed without retaining file contents.
         this.opts.audit.append('execute:spec-shape-rejected', {
           attemptId: row.attemptId,
-          changes: changeSet.entries.map(({ path, kind }) => ({ path, kind })),
+          changes: isAgreedRow(row) ? [] : changeSet.entries.map(({ path, kind }) => ({ path, kind })),
         });
         this.endAttempt(row, epoch, 'failed', `spec-shape: ${shape.reason}`);
         await this.afterFailure(this.opts.store.get(row.attemptId)!, epoch, 'failed');
@@ -1417,7 +1516,7 @@ export class FeedbackExecutorService {
     if (tooling.length > 0) {
       this.endAttempt(row, epoch, 'held', 'needs-review-tooling');
       // The touched tooling paths ride the owner-note list (names only) for the action list.
-      this.opts.store.patch(epoch, row.attemptId, { codeownersOutside: tooling.slice(0, 20) });
+      if (!isAgreedRow(row)) this.opts.store.patch(epoch, row.attemptId, { codeownersOutside: tooling.slice(0, 20) });
       await this.holdItem(epoch, row.initiativeId, 'needs-review-tooling');
       return;
     }
@@ -1442,7 +1541,7 @@ export class FeedbackExecutorService {
    */
   private recordCheckFailure(epoch: number, row: ExecutionRow, reason: string, detail?: string): void {
     this.opts.audit.append('execute:check-failed', { attemptId: row.attemptId, reason });
-    if (!detail) return;
+    if (!detail || isAgreedRow(row)) return; // the output of a run can repeat what its test took from the report
     try {
       const scrubbed = scrubForStore(detail, { maxBytes: CANARY_PROBE_DETAIL_BUDGET.maxBytes });
       this.setMeta(epoch, 'exec:check_failed_last', {
@@ -1601,16 +1700,19 @@ export class FeedbackExecutorService {
     return { ok: true, relatedInconclusive };
   }
 
-  private prText(row: ExecutionRow, kind: 'fix' | 'spec', result: SessionResult, fault: OwnFaultFacts | null, relatedInconclusive: RelatedInconclusive = false): { title: string; body: string; message: string } {
+  private prText(row: ExecutionRow, kind: 'fix' | 'spec', result: SessionResult, fault: OwnFaultFacts | null, relatedInconclusive: RelatedInconclusive = false, files: string[] = []): { title: string; body: string; message: string } {
     // An own fault: fixed wording, the path inside this repository and the function's name. Nothing else about it is public.
     const place = fault && `\`${fault.fn}\` in \`${fault.file}\``;
-    const triage = fault ? null : this.opts.triageStore.get(row.initiativeId);
+    const agreed = isAgreedRow(row);
+    // An agreed report: fixed wording and the first changed file, which the change shows anyway.
+    const part = agreed ? files.find((f) => f.startsWith('src/')) ?? files[0] ?? 'Instar' : '';
+    const triage = fault || agreed ? null : this.opts.triageStore.get(row.initiativeId);
     // The triage schema already bounds the summary (400 printable chars); it is PR text, not model input.
-    const summary = place ? `the server's own code reported a fault from ${place}.` : untrustedInline(triage?.summary ?? 'a reported problem');
+    const summary = place ? `the server's own code reported a fault from ${place}.` : agreed ? `it is about \`${part}\`. The report itself is not shown.` : untrustedInline(triage?.summary ?? 'a reported problem');
     const brief = triage?.brief;
-    const landing = fault ? 'It is a draft: the executor never merges it, it lands like every other change.'
+    const landing = fault || agreed ? 'It is a draft: the executor never merges it, it lands like every other change.'
       : `This pull request merges only after the repository owner approves this exact version${this.opts.config().reviewGate === 'independent' ? ' or the independent reviewers pass it' : ''}.`;
-    const title = (fault ? `fix(feedback): fault reported by ${fault.fn} in ${fault.file}` : `${kind === 'fix' ? 'fix' : 'docs(spec)'}(feedback): ${summary.slice(0, 60)}`).slice(0, 120);
+    const title = (fault ? `fix(feedback): fault reported by ${fault.fn} in ${fault.file}` : agreed ? `fix(feedback): reported problem in ${part}` : `${kind === 'fix' ? 'fix' : 'docs(spec)'}(feedback): ${summary.slice(0, 60)}`).slice(0, 120);
     const eli16 = kind === 'fix'
       ? `${place ? `Instar's own server reported a fault from ${place}.` : `People using Instar reported a problem: ${summary}`} The feedback executor reproduced it with a test that failed before this change and passes after it, inside a sandbox with no network and no credentials. ${relatedInconclusive === 'timed-out' ? 'It also ran the repository\'s lint check. The tests related to the changed files ran out of time without a failure, so they are not a pass; CI has to pass before this merges.' : relatedInconclusive === 'preexisting' ? 'It also ran the repository\'s lint check. Some tests related to the changed files failed, and every one of those failures also happens on the unchanged code in the same sandbox, so they are not a pass; CI has to pass before this merges.' : 'It also ran the repository\'s lint check and the tests related to the changed files.'} ${landing}`
       : `People using Instar reported a problem that needs a design before anyone changes code: ${summary} This pull request adds only a first draft of that design. Once the repository owner approves it, a normal trusted session reviews and improves the draft before any build work starts.`;
@@ -1621,19 +1723,19 @@ export class FeedbackExecutorService {
       '',
       '## UX Impact',
       '',
-      brief ? `- What people saw: ${untrustedInline(brief.symptom).slice(0, 300)}\n- What should happen: ${untrustedInline(brief.expected).slice(0, 200)}` : place ? `- What was seen: the server reported a fault from ${place}.\n- What should happen: that function does its work without the fault.` : '- See the summary above.',
+      brief ? `- What people saw: ${untrustedInline(brief.symptom).slice(0, 300)}\n- What should happen: ${untrustedInline(brief.expected).slice(0, 200)}` : place ? `- What was seen: the server reported a fault from ${place}.\n- What should happen: that function does its work without the fault.` : agreed ? '- What people saw: a problem that somebody reported.\n- What should happen: what the test in this change describes.' : '- See the summary above.',
       '',
       // docs/specs/fix-classification.md §9: rendered here by the service, never by the sandboxed
       // session, with the honest class. A fix is a correction; a design draft changes no behaviour.
-      changeClassLine(kind, row.initiativeId, fault?.file ?? brief?.component, summary),
+      changeClassLine(kind, row.initiativeId, fault?.file ?? (agreed ? part : brief?.component), summary),
       '',
       '## Details',
       '',
       `- Initiative: \`${row.initiativeId}\` · cluster: \`${row.clusterId}\` · attempt ${row.attempt}`,
-      fault ? '- The failing-then-passing test is part of this change.' : kind === 'fix' ? `- Failing-then-passing test: \`${untrustedInline(result.testFiles.join(', '))}\` — ${untrustedInline(result.testName).slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
+      fault || agreed ? '- The failing-then-passing test is part of this change.' : kind === 'fix' ? `- Failing-then-passing test: \`${untrustedInline(result.testFiles.join(', '))}\` — ${untrustedInline(result.testName).slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
       `- Opened by the feedback executor (docs/specs/feedback-triage-and-execution.md §4). ${landing}`,
       '',
-      ...(fault ? [] : ['Session notes (untrusted, written by the sandboxed session):', '```', result.notes.replace(/```/g, "'''").slice(0, 1_000), '```', '']),
+      ...(fault || agreed ? [] : ['Session notes (untrusted, written by the sandboxed session):', '```', result.notes.replace(/```/g, "'''").slice(0, 1_000), '```', '']),
       PR_BODY_FOOTER,
     ].join('\n');
     const message = `${title}\n\nFeedback initiative ${row.initiativeId}, cluster ${row.clusterId}, attempt ${row.attempt}.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n`;
@@ -1643,15 +1745,26 @@ export class FeedbackExecutorService {
   private async gateAndPublish(row: ExecutionRow, epoch: number, changeSet: ChangeSet, result: SessionResult, kind: 'fix' | 'spec', slug: string, approver: string, relatedInconclusive: RelatedInconclusive = false): Promise<void> {
     const inputs = this.workInputs(row);
     if (!inputs) { await this.stopUnproven(row, epoch); return; }
-    const text = this.prText(row, kind, result, inputs.fault, relatedInconclusive);
+    if (inputs.agreed) {
+      const clone = row.publishClone!;
+      const sign = await repeatsReport(inputs.agreed, changeSet.entries, (rel) => readBaseFile(clone, rel), (words) => this.opts.git.anyWordAbsent(this.opts.config().sourceRepoPath!, row.baseSha!, words, this.attemptPaths(row).reportsDir));
+      if (sign) {
+        this.recordCheckFailure(epoch, row, `repeats-report:${sign}`);
+        this.endAttempt(row, epoch, 'failed', `repeats-report:${sign}`);
+        await this.afterFailure(this.opts.store.get(row.attemptId)!, epoch, 'failed');
+        return;
+      }
+    }
+    const text = this.prText(row, kind, result, inputs.fault, relatedInconclusive, changeSet.entries.map((e) => e.path));
     // The publish clone holds the base here and the session cannot reach it. A crash mid-publish can leave
     // already-gated bytes in it on re-verify, which exposes nothing new.
     const publishClone = row.publishClone;
     const secrets = secretGate(changeSet, { notes: result.notes, prTitle: text.title, prBody: text.body }, publishClone ? (rel) => readBaseFile(publishClone, rel) : undefined);
     if (secrets.length > 0) {
-      const ref = this.saveHeldChangeSet(row, changeSet, result, kind);
+      // A change made from an agreed report is not kept: it would outlive the report.
+      const ref = isAgreedRow(row) ? null : this.saveHeldChangeSet(row, changeSet, result, kind);
       this.endAttempt(row, epoch, 'held', 'needs-review-secret-shape');
-      this.opts.store.patch(epoch, row.attemptId, { secretFiles: secrets, heldChangesetRef: ref });
+      if (ref) this.opts.store.patch(epoch, row.attemptId, { secretFiles: secrets, heldChangesetRef: ref });
       await this.holdItem(epoch, row.initiativeId, 'needs-review-secret-shape');
       return;
     }
@@ -1774,7 +1887,7 @@ export class FeedbackExecutorService {
     // Release notes are the publisher's to write (publishEvidence.ts): drop any the session wrote.
     const notes = withoutSessionReleaseNotes(entriesIn);
     const entries = notes.entries;
-    if (notes.dropped.length > 0) this.opts.audit.append('execute:session-release-notes-dropped', { attemptId: row.attemptId, paths: notes.dropped.slice(0, 10) });
+    if (notes.dropped.length > 0) this.opts.audit.append('execute:session-release-notes-dropped', { attemptId: row.attemptId, paths: isAgreedRow(row) ? [] : notes.dropped.slice(0, 10) });
     let externalStarted = false;
     try {
       applyChangeSet(p.publishClone, entries, { removeFile: (full) => removeAttemptTree(full, this.trashRoot(), 'feedback-execute publish clone delete') });
@@ -1784,12 +1897,14 @@ export class FeedbackExecutorService {
       let codeowners: string | null = null;
       try { codeowners = fs.readFileSync(path.join(p.publishClone, '.github', 'CODEOWNERS'), 'utf8'); } catch { codeowners = null; } // @silent-fallback-ok: no CODEOWNERS file → no owner note
       const outside = codeownersOutsideApprover(codeowners, entries.map((e) => e.path), approver);
+      // The looks above took a moment. Nothing leaves this machine for a report taken back meanwhile.
+      if (isAgreedRow(row) && !this.workInputs(row)) { await this.stopUnproven(row, epoch); return false; }
       if (row.state === 'verifying') this.opts.store.patch(epoch, row.attemptId, { reason: 'publishing' });
-      if (isOwnFaultRow(row)) this.setMeta(epoch, draftFilesKey(row.attemptId), draftFiles(entries));
+      if (isQuietRow(row)) this.setMeta(epoch, draftFilesKey(row.attemptId), draftFiles(entries));
       externalStarted = true;
       const headSha = await this.opts.git.commitAndPush(p.publishClone, { branch: row.branch, message: text.message, remoteUrl: `https://github.com/${fork.slug}.git`,
         authorName: identity.name, authorEmail: identity.email, credentialHelper: this.opts.ghCredentialHelper });
-      const pr = await this.opts.github.createPr({ slug, head: `${fork.owner}:${row.branch}`, base: 'main', title: text.title, body: text.body, ...(isOwnFaultRow(row) ? { draft: true } : { label: HOLD_LABEL }) });
+      const pr = await this.opts.github.createPr({ slug, head: `${fork.owner}:${row.branch}`, base: 'main', title: text.title, body: text.body, ...(isQuietRow(row) ? { draft: true } : { label: HOLD_LABEL }) });
       if (!pr) throw new Error('pr-create-failed');
       this.opts.store.patch(epoch, row.attemptId, {
         state: kind === 'fix' ? 'pr-open' : 'spec-pr-open', reason: operatorDecisionRef ? `published:${operatorDecisionRef}` : 'published', prNumber: pr.number,
@@ -1817,7 +1932,7 @@ export class FeedbackExecutorService {
   private async disarm(row: ExecutionRow, epoch: number, reason: string): Promise<boolean> {
     if (!row.prNumber) return true;
     // No merge is ever ordered for the draft of an own fault. Only a row from before that can be armed.
-    if (isOwnFaultRow(row) && row.state !== 'merge-armed' && !row.disarmFailed) return true;
+    if (isQuietRow(row) && row.state !== 'merge-armed' && !row.disarmFailed) return true;
     // The disabled stop path refreshes no GitHub facts, so resolve the repository directly.
     const sourceRepo = this.opts.config().sourceRepoPath;
     const slug = this.availability?.slug ?? (sourceRepo ? (await this.opts.git.githubRemote(sourceRepo))?.slug : null);
@@ -1883,11 +1998,15 @@ export class FeedbackExecutorService {
     // review-failed-closed, never as the generic pr-closed park).
     if (row.closeIntentSha) { await this.reconcileCloseIntent(row, epoch, slug, approver, pr); return; }
     if (pr.state === 'CLOSED') {
-      if (isOwnFaultRow(row)) {
+      if (isQuietRow(row)) {
         const landed = await this.landedElsewhere(row);
         if (landed === null) { this.opts.audit.append('execute:landing-unknown', { attemptId: row.attemptId, pr: prNumber }); return; }
         if (landed) await this.recordMerged(row, epoch, approver, pr.headRefOid, landed, new Date(this.now()).toISOString());
-        else this.endAttempt(row, epoch, 'stopped', 'pr-closed');
+        else {
+          this.endAttempt(row, epoch, 'stopped', 'pr-closed');
+          // An own fault rests for a week by itself (ownFaultWaits); a report waits for a person.
+          if (isAgreedRow(row)) await this.holdItem(epoch, row.initiativeId, 'merge-unavailable');
+        }
         return;
       }
       this.endAttempt(row, epoch, 'stopped', 'pr-closed');
@@ -1952,7 +2071,7 @@ export class FeedbackExecutorService {
     }
     // Checked at the start of the tick too, but the review above takes minutes.
     if (!this.workInputs(row)) { await this.stopUnproven(row, epoch); return; }
-    if (isOwnFaultRow(row)) return; // a draft: the review was for its readers, and it lands with the other changes, never from here
+    if (isQuietRow(row)) return; // a draft: the review was for its readers, and it lands with the other changes, never from here
     const unlabeled = await this.opts.github.removeLabel(slug, prNumber, HOLD_LABEL);
     if (!unlabeled) { this.opts.audit.append('execute:gh-unknown', { attemptId: row.attemptId, pr: prNumber, what: 'remove-label' }); return; }
     const mergeRun = await this.opts.github.safeMerge(slug, prNumber, pr.headRefOid);
@@ -2093,14 +2212,14 @@ export class FeedbackExecutorService {
     const next: ReviewCommentNext | undefined = !(grace > 0) ? undefined
       : reaskLeft ? { closesAt: null, reaskAt: this.now() + MERGE_RETRY_DELAY_MS }
         : { closesAt: this.now() + grace * HOUR_MS, parksAfterClose: this.reviewFailedClosedInEpisode(row.initiativeId, this.currentDecisionId(row.initiativeId)).length >= 1 };
-    const commented = await this.opts.github.comment(slug, prNumber, isOwnFaultRow(row) ? OWN_FAULT_REFUSED_COMMENT : renderReviewComment(outcome, headSha, next));
+    const commented = await this.opts.github.comment(slug, prNumber, isQuietRow(row) ? OWN_FAULT_REFUSED_COMMENT : renderReviewComment(outcome, headSha, next));
     if (!commented) this.opts.audit.append('execute:gh-unknown', { attemptId: row.attemptId, pr: prNumber, what: 'comment' });
     // The executor's OWN reviewer output (never text read back from GitHub), scrubbed and bounded:
     // the rework attempt starts from it. Untrusted: the reviewer read a diff built partly from reports.
     const scrubbed = scrubForStore(reviewFindingsText(outcome), { maxBytes: 8 * 1024 });
     const findings = (scrubbed.error ? '[findings withheld: scrub failed]' : scrubbed.text).slice(0, 2_000);
     this.opts.store.patch(epoch, row.attemptId, { reviewSha: headSha, reviewVerdict: 'fail', reviewReason: outcome.reason, reviewedAt: this.now(), reason: `review-failed:${outcome.reason}`,
-      reviewRetries: retries, reviewFindings: findings, reviewFailedGraceFrom: this.now() });
+      reviewRetries: retries, reviewFindings: isAgreedRow(row) ? null : findings, reviewFailedGraceFrom: this.now() });
     return null;
   }
 
@@ -2300,7 +2419,7 @@ export class FeedbackExecutorService {
 
   /** Merge confirmed by mergedAt + headRefOid. A merge at any other head (or by anyone else) is merged-elsewhere. */
   private async recordMerged(row: ExecutionRow, epoch: number, approver: string, headRefOid: string, mergeCommit: string | null, mergedAt: string): Promise<void> {
-    const elsewhere = !isOwnFaultRow(row) && (!row.approvedSha || row.approvedSha !== headRefOid);
+    const elsewhere = !isQuietRow(row) && (!row.approvedSha || row.approvedSha !== headRefOid);
     // A pending review-failed close intent is dropped: the merge wins.
     this.opts.store.patch(epoch, row.attemptId, { state: 'merged', mergedAt, mergeCommit, mergedElsewhere: elsewhere, headSha: headRefOid, mergeDeadlineAt: null, reason: elsewhere ? 'merged-elsewhere' : 'merged',
       ...(row.closeIntentSha ? { closeIntentSha: null, closeIntentAt: null } : {}) });
@@ -2656,7 +2775,7 @@ export class FeedbackExecutorService {
     }
     const slug = avail?.slug;
     for (const row of this.opts.store.all()) {
-      if (isOwnFaultRow(row)) continue; // the owner is asked nothing about a fault of our own code; the status route shows it
+      if (isQuietRow(row)) continue; // the owner is asked nothing about these; the status route shows them
       const prLink = row.prNumber && slug ? `https://github.com/${slug}/pull/${row.prNumber}/files` : link;
       if ((row.state === 'pr-open' || row.state === 'spec-pr-open') && row.headSha) {
         const kind = row.state === 'spec-pr-open' ? 'Spec draft' : 'Fix';
@@ -2695,7 +2814,7 @@ export class FeedbackExecutorService {
       }
     }
     for (const row of this.opts.triageStore.inState('hold')) {
-      if (isOwnFaultRow(row)) continue;
+      if (isQuietRow(row)) continue;
       if (row.reason === 'execution-failed' || row.reason === 'not-reproducible') {
         const meta = this.itemMeta(row.initiativeId);
         items.push({ line: `For your information: the executor could not finish a feedback item (${row.reason}${meta.blocked ? ', now left for you' : ''}). It waits for new reports or your instruction: ${link}`,

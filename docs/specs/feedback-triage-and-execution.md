@@ -21,7 +21,7 @@ single-run-completable: true
 frontloaded-decisions: 9
 cheap-to-change-tags: 1
 contested-then-cleared: 1
-related-work-review-sha256: d50d54c8c196d7953a51938266a51aa7bdd0288e5fb4b9ba41988b2a636c7193
+related-work-review-sha256: 51d1d59bf2337e3e90b04933163eee24414018001ffc2eaf0318e122af5e91b9
 ---
 
 # Feedback Triage and Execution
@@ -60,6 +60,7 @@ The pipeline therefore only grows. Close the Loop is violated at the last edge: 
     "src/feedback-factory/execute/ownFaults.ts",
     "src/feedback-factory/execute/FeedbackExecutorService.ts",
     "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+    "src/feedback-factory/execute/reportWords.ts",
     "src/monitoring/DegradationReporter.ts",
     "src/feedback-factory/agreedReports.ts",
     "src/feedback-factory/triage/FeedbackTriageService.ts",
@@ -76,7 +77,7 @@ The pipeline therefore only grows. Close the Loop is violated at the last edge: 
     "agreed report texts",
     "permission of the sender"
   ],
-  "semanticScope": "The executor takes faults the server saw in its own code as work, without any report. The sorting and the readiness review give a model only texts whose senders agreed to it.",
+  "semanticScope": "The executor takes faults the server saw in its own code as work, without any report. The sorting and the readiness review give a model only texts whose senders agreed to it, and the executor starts from no other report.",
   "mergedLookbackHours": 336,
   "sources": {
     "open-projects": {
@@ -362,6 +363,13 @@ Runs only on the drain owner, and only where `feedbackFactory.execute.sourceRepo
 - *Evidence*: the facts are frozen for the attempt with a keyed checksum and are checked before each use: the start, the evidence file, the prompt, the pull request, the independent review and the merge order. An attempt starts from the revision on which the file was compared. Altered or missing evidence stops the attempt and holds the item (`origin-unproven`). A new sighting changes only the live count.
 - *Texts*: the session and the reviewers get the frozen facts without times or counts. The pull request names the file and the function in fixed sentences, without session notes, and a failed review leaves a fixed comment without the reviewers' words. Such an item is never sorted and does not count in the sorting figures.
 - *After a release*: seen again by a version that holds the repair, the item is held for a person (`seen-again-after-release`). The status route says with counts why faults are or are not taken.
+
+**Reports sent with a yes** (added 2026-12-29). With `source: reports` the executor starts only from a report whose owner approved exactly this text for exactly this use (`agreedReports.ts`). Such a report has a group of its own, and the group's name binds the sender, the number and the text; every other report stays where it is (`no-agreed-report`). What is said above about reports without a yes holds only for attempts that were open before.
+- *Who reads it*: the confined session alone, in its evidence file. The prompt, the reviewers and the pull request get fixed sentences; the reviewers judge the change and its test.
+- *Every use is a new question*: the yes is read again at each tick, before the evidence, the prompt, each review and right before the push. When it was taken back, or its 90 days are over, the session is stopped, the attempt ends as `withdrawn`, and the item is held. A draft that is already open holds none of the words and stays; the executor does nothing more with it. A running session is stopped at the next tick, not in the same second, and what a model has already read cannot be called back.
+- *What stays*: the row of the attempt with its state and reason. The work copies, the evidence and Claude's own record of the session go at every end of an attempt, taken back or not. The record is noted as owed before a session can read the report, looked for in every Claude home of the computer by the name of the attempt's folder, and looked for once more a round later, when the session is gone. The output of failed checks, the reviewers' words, the session's notes and a change held back for the shape of a secret are not stored.
+- *What becomes public*: a draft in fixed words with the name of the changed file. Before the first push the added lines and new file names are compared with the report: six words in a row, or one word of the report that stands nowhere in our code, alone or inside a longer name, and nothing is published (`repeats-report`). The session may try once more, then the item is held. An idea told in other words is not found by this.
+- *Limits*: the executor never merges such a draft. A report that needs a design first is not started, because a design retells the problem; it waits for a person.
 
 **Merging** happens only through the review gate: the executor merges a PR only at the exact head that was admitted, pinned with `--match-head-commit`; tooling and protected paths never reach a PR (diff gate). These PRs are code produced from untrusted external text, so the admission is a review by parties with no stake in the change: a cross-family model AND the Claude clean-door reviewer, both passing, or the owner's own approval. The self-unblock rung floor (policy-sensitive; capability ≠ authority) and Bounded Blast Radius still hold their floor where it matters: anything CODEOWNERS reserves (the constitution) waits for its owner; the sandbox, the diff gate, the secret gate, the fork-only publication and the full local-verify run are unchanged. The operator chose this on 2026-10-21 and 2026-10-23 (topic 18330): the human tap was the pipeline's bottleneck and carried no value judgment (that is triage's), only a safety read a reviewer model can give at the exact head. It costs no tap per PR.
 

@@ -12,7 +12,7 @@ import { FeedbackInitiativeConsumer } from '../../src/feedback-factory/drain/Fee
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { FeedbackExecuteStore } from '../../src/feedback-factory/execute/FeedbackExecuteStore.js';
 import { FeedbackExecutorService, type ConfinedSessionPort } from '../../src/feedback-factory/execute/FeedbackExecutorService.js';
-import { RESULT_FILE, type ExecuteLiveConfig } from '../../src/feedback-factory/execute/executePolicy.js';
+import { EVIDENCE_FILE, RESULT_FILE, type ExecuteLiveConfig } from '../../src/feedback-factory/execute/executePolicy.js';
 import type { ConfinedCommand, ConfinedResult, ConfinedRunner } from '../../src/feedback-factory/execute/ConfinedRunner.js';
 import { SESSION_CANARY_STEPS } from '../../src/feedback-factory/execute/confinementCanary.js';
 import type { AttemptGit, GitHubGateway } from '../../src/feedback-factory/execute/executorPorts.js';
@@ -76,13 +76,19 @@ export interface ExecHarness extends Harness {
   disarmWorks: { value: boolean };
   /** The newest revision of main at each question. */
   baseSha: { fn: () => string };
+  /** The agreed reports the fixer may read, by the name of their entry; whether some asked word stands nowhere in our code. */
+  agreed: Map<string, { title: string; text: string; receivedAt?: string }>;
+  readAgreed: { fn: () => ExecHarness['agreed'] };
+  wordAbsent: { fn: (words: readonly string[]) => boolean };
   runs: ConfinedCommand[];
   runScript: { fn: (cmd: ConfinedCommand) => Partial<ConfinedResult> | null };
   runnerAvailable: { value: boolean };
   deps: { ok: boolean; ensureCalls: number };
   sessions: { alive: Set<string>; spawned: Array<{ name: string; prompt: string; cwd: string; settingsPath?: string; trusted: boolean }>; behavior: { fn: (workspace: string, prompt: string) => void }; stopped: string[]; remoteStops: Array<{ machine: string; name: string }>; canaryReport: { fn: ((reportPath: string, workspace: string, prompt: string) => void) | null }; canaryTail: { value: string | null };
     /** The canary session's transcript lines (default: one tool result per step plus the report, no nonce). */
-    canaryTranscript: { fn: ((prompt: string) => string[] | null) | null }; claudeHome: string };
+    canaryTranscript: { fn: ((prompt: string) => string[] | null) | null }; claudeHome: string;
+    /** Runs when a build session has started and written its record: 'unknown-place' hides where that is, a throw stands for a crash. */
+    afterStart: { fn: (() => 'unknown-place' | void) | null }; stopWorks: { value: boolean } };
   attentionExec: AttentionInput[];
   /** Make a triage work item ready for the executor. */
   workItem(id: string, opts?: { reports?: number; needsSpec?: boolean; userFacing?: boolean }): Promise<string>;
@@ -150,12 +156,15 @@ export async function createExecHarness(opts: { own?: boolean; reportsChecked?: 
   h.broughtBy = { fn: () => null };
   h.disarmWorks = { value: true };
   h.baseSha = { fn: () => BASE_SHA };
+  h.agreed = new Map();
+  h.readAgreed = { fn: () => h.agreed };
+  h.wordAbsent = { fn: () => false };
   h.runs = [];
   h.runScript = { fn: () => null };
   h.runnerAvailable = { value: true };
   h.deps = { ok: true, ensureCalls: 0 };
   h.attentionExec = [];
-  h.sessions = { alive: new Set(), spawned: [], behavior: { fn: () => {} }, stopped: [], remoteStops: [], canaryReport: { fn: null }, canaryTail: { value: null }, canaryTranscript: { fn: null }, claudeHome: path.join(base.dir, 'claude-home') };
+  h.sessions = { alive: new Set(), spawned: [], behavior: { fn: () => {} }, stopped: [], remoteStops: [], canaryReport: { fn: null }, canaryTail: { value: null }, canaryTranscript: { fn: null }, afterStart: { fn: null }, stopWorks: { value: true }, claudeHome: path.join(base.dir, 'claude-home') };
 
   const git: AttemptGit = {
     fetchBase: async () => h.baseSha.fn(),
@@ -185,6 +194,7 @@ export async function createExecHarness(opts: { own?: boolean; reportsChecked?: 
     commitInBase: async (_src, commit, baseSha) => h.commitInBase.fn(commit, baseSha),
     fileAgainstRelease: async (_src, base, file, version) => h.fileOnMain.fn(file, version, base),
     commitThatBrought: async (_src, _since, _base, files) => h.broughtBy.fn(files),
+    anyWordAbsent: async (_src, _base, words) => h.wordAbsent.fn(words),
   };
   let nextPr = 100;
   const github: GitHubGateway = {
@@ -260,15 +270,23 @@ export async function createExecHarness(opts: { own?: boolean; reportsChecked?: 
       }
       h.sessions.alive.add(`tmux-${input.name}`);
       h.sessions.behavior.fn(input.cwd, input.prompt);
-      return { sessionName: `tmux-${input.name}`, sessionId: `uuid-${input.name}` };
+      // Claude keeps the record of a session in a folder named after its working directory.
+      const sessionUuid = canaryUuid(input.name);
+      const folder = path.join(h.sessions.claudeHome, 'projects', input.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, `${sessionUuid}.jsonl`), fs.readFileSync(path.join(input.cwd, EVIDENCE_FILE), 'utf8'));
+      if (h.sessions.afterStart.fn?.() === 'unknown-place') return { sessionName: `tmux-${input.name}`, sessionId: `uuid-${input.name}`, transcript: null };
+      return { sessionName: `tmux-${input.name}`, sessionId: `uuid-${input.name}`, transcript: { configHome: h.sessions.claudeHome, sessionUuid } };
     },
     spawnTrusted: async (input) => {
       h.sessions.spawned.push({ name: input.name, prompt: input.prompt, cwd: '', trusted: true });
       h.sessions.alive.add(`tmux-${input.name}`);
       return { sessionName: `tmux-${input.name}`, sessionId: `uuid-${input.name}` };
     },
+    plannedSessionName: (name) => `tmux-${name}`,
+    recordHomes: () => [h.sessions.claudeHome],
     isAlive: (name) => h.sessions.alive.has(name),
-    stop: async (name) => { h.sessions.stopped.push(name); h.sessions.alive.delete(name); return true; },
+    stop: async (name) => { h.sessions.stopped.push(name); if (h.sessions.stopWorks.value) h.sessions.alive.delete(name); return h.sessions.stopWorks.value; },
     remoteStop: async (machine, name) => { h.sessions.remoteStops.push({ machine, name }); return true; },
     frameworkVersion: async () => '2.1.295 (Claude Code)',
     captureTail: async (name) => {
@@ -284,6 +302,7 @@ export async function createExecHarness(opts: { own?: boolean; reportsChecked?: 
   }
   h.exec = new FeedbackExecutorService({
     reportsChecked: opts.reportsChecked ?? true,
+    agreedTexts: () => h.readAgreed.fn(),
     ...(opts.own ? { ownFaults: h.ownFaults, ownFaultItems: new FeedbackInitiativeConsumer(h.tracker) } : {}),
     triageStore: h.store, store: h.execStore, audit: h.audit,
     review: { run: async ({ prompt, lead }) => {
