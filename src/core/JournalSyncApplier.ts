@@ -12,7 +12,8 @@
  *
  * Replica layout (§3.1): peer copies of machine M's stream of kind K live at
  *   <stateDir>/state/coherence-journal/peers/<safeMachineId(M)>.<kind>.jsonl
- * with one sidecar
+ * Project Momentum also retains <safeMachineId(M)>.<kind>.<lastSeq>.jsonl archives.
+ * Each peer has one sidecar
  *   <stateDir>/state/coherence-journal/peers/<safeMachineId(M)>.meta.json
  * holding the stream-set incarnation token (top-level, mirroring the writer's
  * own meta so `CoherenceJournalReader.readIncarnation` parses it) plus per-kind
@@ -58,6 +59,7 @@ import { APP_PLACEMENT_KEY } from './CoherenceJournal.js';
 import {
   type ThreadlineConversationAction,
   type GuardLatchAction,
+  DEFAULT_RETENTION,
   JOURNAL_KINDS,
   sanitizeMachineId,
   readTailTolerant,
@@ -94,6 +96,9 @@ export const FLAP_RESET_THRESHOLD = 3;
 export const DEFAULT_MAX_BATCH_BYTES = 262144;
 /** Reverse-tail read ceiling when reading own stream to serve. */
 const SERVE_READ_BYTE_CEILING = 64 * 1024 * 1024;
+
+const PROJECT_KIND = 'project-momentum-record';
+const PROJECT_FILE_BYTES = DEFAULT_RETENTION[PROJECT_KIND].maxFileBytes;
 
 // ---- public types ----------------------------------------------------------
 
@@ -535,7 +540,7 @@ export class JournalSyncApplier {
     // A torn replica tail that could not be cut at load is retried; until it is cut, nothing is appended.
     const tailKey = `${senderMachineId}\0${kind}`;
     if (this.tailUnsafe.has(tailKey)) {
-      const seq = this.lastDurableSeq(this.replicaFilePath(senderMachineId, kind));
+      const seq = this.replicaTail(senderMachineId, kind);
       if (seq === 'unsafe') return;
       this.tailUnsafe.delete(tailKey);
       if (seq !== null && seq > ks.lastHeldSeq) ks.lastHeldSeq = seq;
@@ -863,20 +868,43 @@ export class JournalSyncApplier {
     }
   }
 
-  /**
-   * Rename a peer replica file aside as `<file>.quarantine.<stamp>`, keeping at
-   * most MAX_QUARANTINE_PER_STREAM per stream (oldest evicted). Bounded disk.
-   */
-  /** Move a replica aside; true when it is gone (moved, or there was none), false when the move failed. */
+  /** Only numeric archives of this exact stream. A listing error must fence a replacement. */
+  private projectArchives(file: string): string[] {
+    const dir = path.dirname(file);
+    const pattern = new RegExp('^' + escapeRegExp(path.basename(file, '.jsonl')) + '\\.(\\d+)\\.jsonl$');
+    const archives: { file: string; seq: number }[] = [];
+    let names: string[];
+    try {
+      names = this.io.readdirSync(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+    for (const name of names) {
+      const match = pattern.exec(name);
+      if (match) archives.push({ file: path.join(dir, name), seq: Number(match[1]) });
+    }
+    return archives.sort((a, b) => b.seq - a.seq).map(a => a.file);
+  }
+
+  /** Move all parts aside before publishing a new incarnation, including on retry. */
   private quarantineReplica(senderMachineId: string, kind: JournalKind): boolean {
     const file = this.replicaFilePath(senderMachineId, kind);
-    if (!this.io.existsSync(file)) return true;
-    const stamp = this.now().getTime();
-    const safe = sanitizeMachineId(senderMachineId);
-    const target = path.join(this.peersDirPath(), `${safe}.${kind}.quarantine.${stamp}.jsonl`);
+    const stem = file.slice(0, -'.jsonl'.length);
     try {
-      if (this.guardWrite) this.guardWrite(target);
-      this.io.renameSync(file, target);
+      const parts = kind === PROJECT_KIND ? this.projectArchives(file) : [];
+      if (this.io.existsSync(file)) parts.push(file);
+      if (!parts.length) return true;
+      let stamp = this.now().getTime();
+      const target = (part: string) => stem + '.quarantine.' + stamp + part.slice(stem.length);
+      // At most two prior generations are retained. Refuse an unresolved
+      // collision instead of overwriting one when the clock repeats.
+      for (let i = 0; i < MAX_QUARANTINE_PER_STREAM && parts.some(part => this.io.existsSync(target(part))); i++) stamp++;
+      if (parts.some(part => this.io.existsSync(target(part)))) throw new Error('quarantine name collision');
+      for (const part of parts) this.guardWrite?.(target(part));
+      for (const part of parts) {
+        this.io.renameSync(part, target(part));
+      }
     } catch (e) { /* @silent-fallback-ok: logged, and false keeps the peer in quarantinePending, so appends wait and the next apply retries */
       this.log('quarantine', `[journal-sync] quarantine rename failed for ${kind}: ${(e as Error)?.message}`);
       return false;
@@ -887,7 +915,7 @@ export class JournalSyncApplier {
 
   private pruneQuarantine(senderMachineId: string, kind: JournalKind): void {
     const safe = sanitizeMachineId(senderMachineId);
-    const re = new RegExp(`^${escapeRegExp(`${safe}.${kind}.quarantine.`)}(\\d+)\\.jsonl$`);
+    const re = new RegExp(`^${escapeRegExp(`${safe}.${kind}.quarantine.`)}(\\d+)(?:\\.\\d+)?\\.jsonl$`);
     let names: string[];
     try {
       names = this.io.readdirSync(this.peersDirPath()) as string[];
@@ -899,9 +927,8 @@ export class JournalSyncApplier {
       const m = re.exec(n);
       if (m) matched.push({ name: n, stamp: Number(m[1]) });
     }
-    if (matched.length <= MAX_QUARANTINE_PER_STREAM) return;
-    matched.sort((a, b) => a.stamp - b.stamp); // oldest first
-    const drop = matched.slice(0, matched.length - MAX_QUARANTINE_PER_STREAM);
+    const keep = new Set([...new Set(matched.map(m => m.stamp))].sort((a, b) => b - a).slice(0, MAX_QUARANTINE_PER_STREAM));
+    const drop = matched.filter(m => !keep.has(m.stamp));
     for (const d of drop) {
       const p = path.join(this.peersDirPath(), d.name);
       try {
@@ -913,6 +940,23 @@ export class JournalSyncApplier {
         this.log('quarantine-prune', `[journal-sync] quarantine prune failed for ${d.name}: ${(e as Error)?.message}`);
       }
     }
+  }
+
+  private replicaTail(machine: string, kind: JournalKind): number | null | 'unsafe' {
+    const file = this.replicaFilePath(machine, kind);
+    const tail = this.lastDurableSeq(file);
+    if (kind !== PROJECT_KIND || tail !== null) return tail;
+    try {
+      const newest = this.projectArchives(file)[0];
+      return newest ? this.lastDurableSeq(newest) : null;
+    } catch (e) { /* @silent-fallback-ok: tailUnsafe holds appends until the next successful recovery */
+      this.log('project-recovery', '[journal-sync] project replica recovery failed: ' + (e as Error).message);
+      return 'unsafe';
+    }
+  }
+
+  private projectArchive(file: string, seq: number): string {
+    return file.slice(0, -'.jsonl'.length) + '.' + seq + '.jsonl';
   }
 
   // ---- durable append (§4.1 — ack-after-fsync) ---------------------------
@@ -939,31 +983,49 @@ export class JournalSyncApplier {
     }
 
     let fd: number | null = null;
-    let bytesWritten = false;
     let committed = 0;
+    let beforeWrite: number | undefined;
     try {
-      fd = this.io.openSync(file, 'a');
-      for (const line of lines) {
+      let size = kind === PROJECT_KIND && this.io.existsSync(file) ? this.io.statSync(file).size : 0;
+      for (const [index, line] of lines.entries()) {
         const buf = Buffer.from(line + '\n', 'utf-8');
-        this.io.writeSync(fd, buf, 0, buf.length);
-        bytesWritten = true;
-        committed++;
+        if (kind === PROJECT_KIND && size && size + buf.length > PROJECT_FILE_BYTES) {
+          if (fd !== null) {
+            this.io.fdatasyncSync(fd);
+            committed = index;
+            beforeWrite = undefined;
+            this.io.closeSync(fd);
+            fd = null;
+          }
+          const seq = this.lastDurableSeq(file);
+          if (typeof seq !== 'number') throw new Error('missing project archive sequence');
+          const archive = this.projectArchive(file, seq);
+          this.guardWrite?.(archive);
+          if (this.io.existsSync(archive)) throw new Error('project archive already exists');
+          this.io.renameSync(file, archive);
+          size = 0;
+        }
+        fd ??= this.io.openSync(file, 'a');
+        if (kind === PROJECT_KIND) beforeWrite ??= size;
+        const written = this.io.writeSync(fd, buf, 0, buf.length);
+        if (kind === PROJECT_KIND && written !== buf.length) throw new Error('short replica write');
+        size += buf.length;
       }
-      // §4.1 — fsync BEFORE we report applied. This is the ack-after-durable
-      // boundary: nothing past this line treats the entries as committed until
-      // fdatasync has returned.
-      this.io.fdatasyncSync(fd);
+      if (fd !== null) this.io.fdatasyncSync(fd);
+      committed = lines.length;
     } catch (e) {
       this.degradation.appendErrors++;
       this.log('append', `[journal-sync] replica append/fsync failed for ${kind}: ${(e as Error)?.message}`);
       this.recordStateSyncRefusal(senderMachineId, kind, 'append-failed');
-      if (!bytesWritten) {
-        committed = 0; // nothing landed — caller advances nothing.
-      } else {
-        // Bytes landed but fsync did not confirm. We cannot prove durability,
-        // so we do NOT report them applied (ack-after-durable-commit). A torn
-        // tail is repaired by the tolerant reader; the caller will re-request.
-        committed = 0;
+      // A retry starts at the first unconfirmed row. Leave the already
+      // confirmed archive alone and roll back only this attempt's suffix.
+      if (beforeWrite !== undefined) {
+        try {
+          this.io.truncateSync(file, beforeWrite);
+        } catch (error) { /* @silent-fallback-ok: block appends pending tail repair */
+          this.tailUnsafe.add(senderMachineId + '\0' + kind);
+          this.log('project-tail', '[journal-sync] could not restore project tail: ' + (error as Error).message);
+        }
       }
     } finally {
       if (fd !== null) {
@@ -1019,14 +1081,14 @@ export class JournalSyncApplier {
     }
   }
 
-  // ---- SERVE side (§3.4 rule 5/7 — own stream only, durably-flushed only) -
+  // ---- SERVE side (§3.4 rules 5 and 7 — own stream only) ------------------
 
   /**
    * Build a delta batch from THIS machine's OWN stream for a peer that is
-   * behind (§3.4 rule 5). Reads the FILE (never any queue) so only
-   * durably-flushed entries are served — a §3.4-rule-3 corollary the writer
-   * guarantees by advertising only flushed seqs. First-hop only: this serves
-   * exactly one own stream of one kind.
+   * behind (§3.4 rule 5). Reads one kind of local journal directly from its
+   * files. The writer advertises confirmed sequence numbers, but this read
+   * does not cap the batch at that mark. A peer can receive a complete line
+   * while the disk is still confirming the write.
    *
    * @param kind          which own stream to serve.
    * @param fromSeq       serve entries with seq > fromSeq (the peer's lastSeq).
@@ -1149,7 +1211,7 @@ export class JournalSyncApplier {
    */
   private reconcileWithReplica(machineId: string, meta: PeerMeta): void {
     for (const kind of JOURNAL_KINDS) {
-      const seq = this.lastDurableSeq(this.replicaFilePath(machineId, kind));
+      const seq = this.replicaTail(machineId, kind);
       if (seq === 'unsafe') { this.tailUnsafe.add(`${machineId}\0${kind}`); continue; }
       if (seq === null || !meta.incarnation) continue;
       const ks = this.ensureKind(meta, kind);
