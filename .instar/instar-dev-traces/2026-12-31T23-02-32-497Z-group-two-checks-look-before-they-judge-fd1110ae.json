@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-two-checks-look-before-they-judge",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T23:02:32.497Z",
+  "artifactPath": "upgrades/side-effects/group-two-checks-look-before-they-judge.md",
+  "artifactSha256": "69a13c924512ef048d6656c0e5fc5f5449b7c8de7a3e5c266880c12f0d7426d2",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/IdentityDivergenceMonitor.ts",
+    "src/core/dangerousCommandAnchor.ts",
+    "src/core/deploymentCoherenceGuard.ts",
+    "src/server/identityProjectionRead.ts",
+    "src/server/machineRoutes.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/e2e/a2a-inbox-lifecycle.test.ts",
+    "tests/e2e/deployment-coherence.test.ts",
+    "tests/e2e/multi-machine-http.test.ts",
+    "tests/integration/identity-reannounce-routes.test.ts",
+    "tests/unit/IdentityDivergenceMonitor.test.ts",
+    "tests/unit/IdentityProjectionEnvelope.test.ts",
+    "tests/unit/dangerous-command-guard-clean.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-own-work.test.ts",
+    "tests/unit/permission-question-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of checks that exist. The identity comparison reads public fingerprints and epochs from active machines with the signed request between machines; it signs with the own key of the computer from the place where that key lies already, sends no private key and no longer sends the token for recovery. The command guard asks Git before it judges a clean and tells a silent server from a refusal; a clean that takes unsaved files it was not given by name stays refused, and a real refusal of the server stays one. No setting and no new authority for a person or a session.",
+  "eli16Path": "upgrades/side-effects/two-checks-look-before-they-judge.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-checks-look-before-they-judge.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c3b353b0fac1b5e8be177df8a9fb290d4961f9c6338178afb7b82cca29e1d92b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T23:02:33.379Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only in a check that runs already."
+  }
+}

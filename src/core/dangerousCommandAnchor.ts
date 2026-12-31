@@ -89,7 +89,7 @@ def python_inert(body):
     if sum(isinstance(n, ast.Name) and n.id == 'open' for n in nodes) != sum(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'open' for n in nodes): return None
     return files`;
 
-export const DANGEROUS_COMMAND_ANCHOR_CHECK = String.raw`# Refusal log: one line per refusal (time, session, rule, the command with credentials removed, at
+export const DANGEROUS_COMMAND_ANCHOR_CHECK = String.raw`# Refusal log: one line per refusal (time, session, call, rule, the command with credentials removed, at
 # most 500 characters) in logs/dangerous-command-refusals.jsonl, so refusals can be counted and a false
 # match checked afterwards. Recording only: it runs in a subshell, ignores every failure, and never
 # changes the decision.
@@ -135,6 +135,17 @@ def merge_form(text):
         result = candidate
     return result or 'none'
 
+ids = {}
+try:
+    # Which call this was, so that a reader finds the command in the session's own transcript. Plain identifiers only.
+    call = json.loads(raw)
+    for key, name in (('tool', 'tool_use_id'), ('talk', 'session_id')):
+        value = call.get(name)
+        if isinstance(value, str) and re.fullmatch('[A-Za-z0-9_-]{1,100}', value):
+            ids[key] = value
+except Exception:
+    pass  # Not an event: the row is written as before.
+
 form = ''
 if passed or rule.startswith('merge:'):
     original, raw = raw, ''
@@ -160,6 +171,7 @@ try:
     command = re.sub(r'(?i)((?:token|secret|password|passwd|pass|pwd|api[_-]?key|apikey|auth|key|credential|cookie)[A-Za-z_]*["' + chr(39) + r']?\s*[=:]\s*["' + chr(39) + r']?|(?:--(?:password|token|secret|api-key|auth)|-p|-u)[ =]|authorization:\s*(?:basic|bearer)\s+|bearer\s+)("[^"]*"|' + chr(39) + r'[^' + chr(39) + r']*' + chr(39) + r'|\S+)', lambda m: m.group(1) + '[REDACTED]', command)
     row = {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'session': os.environ.get('INSTAR_SESSION_NAME', ''),
            'rule': rule, 'command': command[:500]}
+    row.update(ids)
     if form:
         row['form'] = form
     if passed:
@@ -187,7 +199,7 @@ guard_log_refusal() {
   ( printf '%s' "$INPUT" | python3 -c "$GUARD_LOG_PY" "$1" "$INSTAR_DIR" ) >/dev/null 2>&1 || true
 }
 
-# One line per command that goes on although an older rule would have stopped it: time, session, rule and form, never the
+# One line per command that goes on although an older rule would have stopped it: time, session, call, rule and form, never the
 # command. A wrong yes can be found with it.
 guard_log_pass() {
   ( printf '%s' "$INPUT" | python3 -c "$GUARD_LOG_PY" "$1" "$INSTAR_DIR" passed ) >/dev/null 2>&1 || true
@@ -1083,7 +1095,8 @@ def dd_unsaid():
 DB_NAMES = r'(?:psql|sqlite3?|mysql|mariadb|mysqlsh|duckdb|sqlcmd|cockroach|clickhouse(?:-client)?|usql|pgcli|mycli|litecli|sqlplus|bq|prisma|turso|wrangler)'
 DB_PROGRAM = re.compile(DB_NAMES + r'\Z', re.I)
 DB_MARK = re.compile(r'(?<![\w-])' + DB_NAMES + r'(?![\w-])|better-sqlite3|DatabaseSync|psycopg|asyncpg|pymysql|aiosqlite|sqlalchemy|knex|sequelize|typeorm|drizzle|require\([^)]*pg[' + chr(39) + chr(34) + r']\)|from [' + chr(39) + chr(34) + r']pg', re.I)
-DB_CALL = re.compile(r'[.]\s*(?:exec|execute|executemany|executescript|prepare|query|run|raw|unsafe|[$]?(?:execute|query)Raw(?:Unsafe)?)\s*[(' + TICK + ']')
+# The names that only a database has count also without a call: a script may keep the method under another name.
+DB_CALL = re.compile(r'[.]\s*(?:(?:exec|prepare|query|run|raw|unsafe)\s*[(' + TICK + ']|(?:execute(?:many|script)?|[$]?(?:execute|query)Raw(?:Unsafe)?)(?!\w))')
 SCRIPTS = re.compile(r'(?:python[0-9.]*|perl|ruby|node|deno|bun|tsx|ts-node|php)\Z')
 SHELL_NAMES = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'source', '.', 'eval'}
 
@@ -1111,6 +1124,8 @@ def script_hands_words(name, body, plain):
         except (SyntaxError, ValueError, RecursionError): return True
         calls = False
         for n in ast.walk(tree):
+            # Also without a call: the method may be kept under another name and called by that.
+            if isinstance(n, ast.Attribute) and n.attr in ('execute', 'executemany', 'executescript', 'exec_driver_sql', 'read_sql'): calls = True
             if not isinstance(n, ast.Call): continue
             called = getattr(n.func, 'attr', None) or getattr(n.func, 'id', '')
             if called in ('execute', 'executemany', 'executescript', 'raw', 'exec_driver_sql', 'read_sql'): calls = True
@@ -1187,13 +1202,19 @@ def made_here(top):
     info = os.stat(os.path.join(top, '.git'))
     return bool(newest) and newest.get('session') == me and getattr(info, 'st_birthtime', info.st_mtime) >= newest.get('t', 1e99) - 1 and getattr(info, 'st_birthtime', info.st_mtime) <= newest['t'] + 600
 
-def nothing_lost(where, target, moved, touched=()):
+def own_copy(where, touched, act):
+    # The top folder of the work copy at this place, when this session made it and nothing in it was changed just now.
     code, out = asks_git(where, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir')
     if code or len(out.split('\n')) < 3: return False
     top, own, common = out.split('\n')[:3]
     if own == common: return no('this is a shared checkout, not a separate work copy')
-    if any((t + '/').startswith(os.path.realpath(top) + '/') for t in touched): return no('a file of the work copy is changed before the reset in the same command')
+    if any((t + '/').startswith(os.path.realpath(top) + '/') for t in touched): return no('a file of the work copy is changed before the ' + act + ' in the same command')
     if not made_here(top): return no('nothing shows that this session made the work copy; a new worktree that it adds is noted as its own')
+    return top
+
+def nothing_lost(where, target, moved, touched=()):
+    top = own_copy(where, touched, 'reset')
+    if not top: return False
     code, out = asks_git(where, 'status', '--porcelain', '--untracked-files=no', '--ignore-submodules=none')
     if code or out.strip(): return no('the work copy holds changes that are not committed')
     # A small letter or an S: Git was told not to look at this file, so the status does not show its edits.
@@ -1223,17 +1244,87 @@ def nothing_lost(where, target, moved, touched=()):
     code, left = asks_git(where, *args)
     return code == 0 and not left.strip() or no('the last commit is held by no other branch; save it under a branch name first')
 
-def resets_are_safe(plain):
+# -- a clean: in this session's own work copy, and only what the command names or what a build makes again
+BUILT = {'dist', 'coverage', 'node_modules', '__pycache__', '.next', '.turbo', '.nyc_output', '.pytest_cache', 'test-results', 'playwright-report', '.DS_Store'}
+BUILT_ENDS = ('.tsbuildinfo', '.pyc')
+
+def clean_form(rest):
+    # What the words of a clean say: only a look, a form that is read here, and the names it is given.
+    look, read, wide, names, words = False, True, False, [], list(rest)
+    while words:
+        w = words.pop(0)
+        if w == '--': names += words; break
+        if w.startswith('--'):
+            if w == '--dry-run': look = True
+            elif w == '--exclude': wide, words = True, words[1:]
+            elif w.startswith('--exclude='): wide = True
+            elif w not in ('--force', '--quiet'): read = False
+        elif w.startswith('-') and len(w) > 1:
+            for k, c in enumerate(w[1:], 2):
+                if c == 'n': look = True
+                elif c in 'xX': wide = True
+                elif c == 'e':
+                    wide = True
+                    if k == len(w): words = words[1:]
+                    break
+                elif c not in 'dfq': read = False
+        else: names.append(w)
+    return look and read, read and not wide, names
+
+def holds_a_copy(folder):
+    # A Git copy inside a folder may hold commits that are nowhere else. Too much to look through counts as one.
+    import time
+    end = time.monotonic() + 0.8
+    for _, folders, files in os.walk(folder):
+        if '.git' in folders or '.git' in files or time.monotonic() > end: return True
+    return False
+
+def only_named_goes(where, names, touched):
+    top = own_copy(where, touched, 'clean')
+    if not top: return False
+    if any(UNKNOWN in n for n in names): return no('the clean is given a variable, and its value could also be an option; write out the names of the files or folders')
+    # What a pattern hits is not worked out here. It names nothing, and everything unsaved in the copy counts as in its reach.
+    wide = any(n.startswith(('~', ':')) or re.search(r'[*?\[{]', n) for n in names)
+    if wide: where, names = top, []
+    code, out = asks_git(where, 'ls-files', '-o', '--exclude-standard', '--directory', '-z', '--', *names)
+    if code: return False
+    here = os.path.realpath(where)
+    named = {os.path.normpath(os.path.join(here, n)) for n in names}
+    goes = [os.path.normpath(os.path.join(here, f)) for f in out.split('\0') if f]
+    left = [f for f in goes if f not in named and os.path.basename(f) not in BUILT and not f.endswith(BUILT_ENDS)]
+    if left: return no('the clean ' + ('could' if wide else 'would') + ' also remove %d file(s) or folder(s) that git has never saved. Name the files or folders you want removed; a pattern, or a folder that also holds saved files, does not count as a name' % len(left))
+    if any(os.path.isdir(f) and not os.path.islink(f) and holds_a_copy(f) for f in goes): return no('another Git copy may lie in what the clean would remove; its commits could be nowhere else')
+    return True
+
+def cleans_only_look():
+    # git clean with -n removes nothing, wherever it runs and whatever ran before it.
+    if len(SOURCES) != 1 or half_read() or len(TOP) != 1: return False
+    seen = 0
+    for cmd in TOP[0]:
+        words = [w for w in cmd['w']]
+        if not words or base(words[0]) != 'git' or 'clean' not in words: continue
+        rest = words[words.index('clean') + 1:]
+        if not clean_form(rest)[0]: return False
+        seen += forced(rest)
+    return seen > 0 and seen == cleans_written()
+
+def forced(rest):
+    return any(re.match(r'-[A-Za-z]*f|--force', w) for w in rest)
+
+def cleans_written():
+    return len(re.findall(r'(?<![\w-])clean(?![\w-])[^\n;|&]*?\s(?:-[A-Za-z]*f|--force)', quotes_out(' '.join(SOURCES))))
+
+def own_work_is_safe(act):
     # Only a text that was read whole, whose commands before the reset leave every file as it is.
     if len(SOURCES) != 1 or half_read() or len(TOP) != 1: return False
     aside = re.compile(r'GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE\w*|NAMESPACE|EXEC_PATH|CONFIG\w*)(?![A-Za-z])')
     if aside.search(SOURCES[0]) or any(aside.match(k) for k in os.environ): return no('a setting for git (GIT_DIR and the like) can lead it to another folder than the one named here')
     for cmd in [c for group in INNER for c in group]:
         inner = [w for w in cmd['w'] if not re.match(r'[A-Za-z_]\w*=', w)]
-        if inner and base(inner[0]) not in CHANGES_NOTHING and not (base(inner[0]) == 'git' and (any(w in GIT_READS for w in inner[1:]) or inner[-2:] == ['branch', '--show-current'] or 'config' in inner and '--get' in inner)): return no('a command inside a substitution is not known to change nothing; run the reset as a command of its own')
-    # stale: why the look at the folder that is taken now would no longer be true when the next reset runs.
+        if inner and base(inner[0]) not in CHANGES_NOTHING and not (base(inner[0]) == 'git' and (any(w in GIT_READS for w in inner[1:]) or inner[-2:] == ['branch', '--show-current'] or 'config' in inner and '--get' in inner)): return no('a command inside a substitution is not known to change nothing; run the ' + act + ' as a command of its own')
+    # stale: why the look at the folder that is taken now would no longer be true when the next reset or clean runs.
     where, moved, seen, touched, stale, loop = os.getcwd(), False, 0, [], None, False
-    alone = '; run the reset as a command of its own'
+    alone = '; run the ' + act + ' as a command of its own'
     for cmd in TOP[0]:
         words = [w for w in cmd['w']]
         while words and re.match(r'[A-Za-z_]\w*=', words[0]): words.pop(0)
@@ -1244,7 +1335,7 @@ def resets_are_safe(plain):
         changed = [f for f in cmd['r'] if not re.match(r'/dev/null$|[0-9]$', f)]
         if name in CHANGES_NAMED and (name != 'sed' or any(w.startswith('-i') for w in words)): changed += [w for w in words[1:] if not w.startswith('-')]
         for f in changed:
-            if UNKNOWN in f or not f.startswith(('/', '~')) and where is None: stale = stale or 'a file is written before the reset, and this text does not say where'
+            if UNKNOWN in f or not f.startswith(('/', '~')) and where is None: stale = stale or 'a file is written before the ' + act + ', and this text does not say where'
             else: touched.append(os.path.realpath(os.path.join(where or '/', os.path.expanduser(f))))
         if not words: continue
         if name == 'cd':
@@ -1257,7 +1348,15 @@ def resets_are_safe(plain):
                 if rest[0] != '-C' or len(rest) < 2 or UNKNOWN in rest[1]: at = None; rest = rest[2:] if rest[0] in ('-C', '-c') else rest[1:]
                 else: at = os.path.join(at or '/', rest[1]) if at or rest[1].startswith('/') else None; rest = rest[2:]
             if not rest: continue
-            if rest[0] == 'reset' and '--hard' in rest:
+            if act == 'clean' and rest[0] == 'clean':
+                look, read, names = clean_form(rest[1:])
+                if not look:
+                    if stale or loop: return no(stale or 'it stands in a loop, and what the round before it left is not known' + alone)
+                    if at is None: return no('this text does not say in which folder; write it out')
+                    if not read: return no('a form of the clean that also takes ignored files, or that is not read here')
+                    if not only_named_goes(at, names, touched): return False
+                seen += forced(rest[1:])
+            elif act == 'reset' and rest[0] == 'reset' and '--hard' in rest:
                 aims = [w for w in rest[1:] if not w.startswith('-')]
                 if stale or loop: return no(stale or 'it stands in a loop, and what the round before it left is not known' + alone)
                 if at is None or any(UNKNOWN in w for w in rest): return no('this text does not say in which folder, or to which commit; write both out')
@@ -1265,12 +1364,20 @@ def resets_are_safe(plain):
                 if not nothing_lost(at, aims[0] if aims else 'HEAD', moved, touched): return False
                 seen += 1
             elif rest[0] == 'branch' and not any(re.match(r'-[A-Za-z]*[dDmMfC]|--(?:delete|move|force|copy)', w) for w in rest): continue
-            elif rest[0] == 'worktree' and rest[1:2] != ['list'] or rest[0] == 'reset' and any(not w.startswith('-') for w in rest[1:]) or rest[0] not in GIT_KEEPS: stale = stale or 'git ' + rest[0].replace(UNKNOWN, '?') + ' runs before the reset, and what it leaves is not known yet' + alone
+            elif rest[0] == 'worktree' and rest[1:2] != ['list'] or rest[0] == 'reset' and any(not w.startswith('-') for w in rest[1:]) or rest[0] not in (GIT_KEEPS if act == 'reset' else GIT_READS | {'fetch', 'worktree'}): stale = stale or 'git ' + rest[0].replace(UNKNOWN, '?') + ' runs before the ' + act + ', and what it leaves is not known yet' + alone
             moved = moved or rest[0] in ('fetch', 'checkout', 'switch', 'reset', 'remote')
-        elif name not in CHANGES_NOTHING | CHANGES_NAMED: stale = stale or name.replace(UNKNOWN, '?') + ' runs before the reset, and what it changes is not known yet' + alone
+        elif name not in CHANGES_NOTHING | CHANGES_NAMED: stale = stale or name.replace(UNKNOWN, '?') + ' runs before the ' + act + ', and what it changes is not known yet' + alone
     if stale and not seen: return no(stale)
     whole = quotes_out(' '.join(SOURCES))
+    if act == 'clean': return seen > 0 and seen == cleans_written() or no('the words of a clean stand in a part of this text that is not read')
     return seen > 0 and seen == len(re.findall(r'(?<![\w-])reset(?![\w-])[^\n;|&]*--hard', whole)) or no('the words of a reset stand in a part of this text that is not read')
+
+def own_work_passes(rule):
+    if 'reset' in rule and own_work_is_safe('reset'): PASSED.append('reset: own work copy, nothing unsaved')
+    elif 'clean' in rule and cleans_only_look(): PASSED.append('clean: only shows, removes nothing')
+    elif 'clean' in rule and own_work_is_safe('clean'): PASSED.append('clean: own work copy, only named or built files')
+    else: return False
+    return True
 
 def note_copies():
     # Who made a work copy: noted when the command that makes it is read and nothing stands at that place yet.
@@ -1312,9 +1419,7 @@ def is_real(rule):
         if found and not any(texts): PASSED.append('rm: a folder of its own, not the disk')
         elif found: WHY.append('words for removing the disk or a whole part of it, in a text that this check cannot follow to its end. If they are only words: write the file with the file tool, then run it')
     if any(plain.search(text) and (rule not in RM_RULES or plain.search(AS_WRITTEN.get(LEGACY[k], text))) for k, text in enumerate(texts)):
-        if 'reset' in rule and resets_are_safe(plain):
-            PASSED.append('reset: own work copy, nothing unsaved')
-            return False
+        if own_work_passes(rule): return False
         if rule == DD_RULE and not half_read() and not dd_unsaid() and all(dd_text_safe(quotes_out(t)) for t in LEGACY if plain.search(t)):
             PASSED.append('dd: writes no device')
         elif rule != DD_RULE or not dd_null_read_under_alarm(plain): return True
@@ -1324,9 +1429,7 @@ def is_real(rule):
     if rule == DD_RULE: return dd_unsaid() or any(dd_hits(words) for words in LIVE) or any(any(base(w).lower() == 'dd' for w in words) for words in LIVE) and any(DEV_WRITE.search(t) for t in SOURCES)
     if rule == MKFS_RULE: return any(base(w).lower().startswith('mkfs.') for words in LIVE for w in words)
     if not any(plain.search(' '.join(words)) for words in LIVE): return False
-    if 'reset' in rule and resets_are_safe(plain): PASSED.append('reset: own work copy, nothing unsaved')
-    else: return True
-    return False
+    return not own_work_passes(rule)
 
 def host_hit(words):
     # Four things on the code host that a session never types: they cannot be fetched back, or only our own programs may

@@ -40051,42 +40051,18 @@ export async function startServer(options: StartOptions): Promise<void> {
     // peer once the pool registry has had a moment to name them. Phones get no baseline until it settles.
     _conversationUnreadRef = server.startConversationUnread();    // Resolve the late-bound topic-operator getter (increment 2e): routing was
     const readIdentityProjectionPeerRows = async () => {
+      const { readIdentityPeer } = await import('../server/identityProjectionRead.js');
       const peers = _resolvePeerUrls?.() ?? [];
       const extra = (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-      return await Promise.all(peers.map(async (peer) => {
-        if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, extra).ok) {
-          return { machineId: peer.machineId, status: 'url-rejected' };
-        }
-        try {
-          const projectionNonce = randomBytes(32).toString('hex');
-          const fetchPeer = async () => {
-            const response = await fetch(`${peer.url.replace(/\/+$/, '')}/api/identity/projections?nonce=${projectionNonce}`, {
-              headers: { Authorization: `Bearer ${identityRecoveryBearerToken ?? ''}` },
-              signal: AbortSignal.timeout(5000),
-            });
-            if (!response.ok) throw Object.assign(new Error(`http-${response.status}`), { status: response.status });
-            return await response.json() as {
-              projections?: unknown[]; responderMachineId?: string; nonce?: string; signature?: string;
-            };
-          };
-          // A fresh nonce is part of the signed response. Reusing the ordinary
-          // pool response cache would turn an old signed view into a replayable
-          // security signal, so this monitor intentionally fetches directly.
-          const body = await fetchPeer();
-          const peerPublicKey = coordinator.managers.identityManager.getSigningPublicKeyPem(peer.machineId);
-          const projectionEnvelopeMod = await import('../core/IdentityProjectionEnvelope.js');
-          const projections = peerPublicKey ? projectionEnvelopeMod.acceptIdentityProjectionBatch({
-            wire: body, expectedResponderMachineId: peer.machineId, expectedNonce: projectionNonce,
-            responderSigningPublicKeyPem: peerPublicKey,
-          }) : null;
-          if (!projections) {
-            return { machineId: peer.machineId, status: 'signature-invalid' };
-          }
-          return { machineId: peer.machineId, status: 'ok', projections };
-        } catch (err) {
-          const status = (err as { status?: unknown })?.status;
-          return { machineId: peer.machineId, status: typeof status === 'number' ? `http-${status}` : err instanceof Error ? err.name : 'unreachable' };
-        }
+      const manager = coordinator.managers.identityManager;
+      return Promise.all(activeIdentityPeerIds().map(machineId => {
+        const peer = peers.find(p => p.machineId === machineId);
+        if (!peer) return { machineId, status: 'no-endpoint', projections: undefined };
+        return readIdentityPeer({
+          peer, extra, self: _meshSelfId,
+          peerKey: () => manager.getSigningPublicKeyPem(machineId),
+          signingKey: () => manager.loadSigningKey(),
+        });
       }));
     };
     const activeIdentityPeerIds = (): string[] => {
@@ -40548,25 +40524,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       const identityDivergenceMonitor = new divergenceMod.IdentityDivergenceMonitor({
         stateDir: config.stateDir,
         otherMachines: () => activeIdentityPeerIds().length,
-        readViews: async () => {
-          const views: import('../core/IdentityDivergenceMonitor.js').IdentityProjectionView[] = [{
+        readViews: async unread => {
+          const { comparisonViews } = await import('../server/identityProjectionRead.js');
+          return comparisonViews({
             sourceMachineId: _meshSelfId ?? 'local',
             projections: identityStore!.listProjections(),
-          }];
-          for (const row of await readIdentityProjectionPeerRows()) {
-            if (row.status !== 'ok' || !Array.isArray(row.projections)) continue;
-            const projections = row.projections.filter((candidate): candidate is import('../core/IdentityStore.js').IdentityProjection => {
-              if (!candidate || typeof candidate !== 'object') return false;
-              const value = candidate as Partial<import('../core/IdentityStore.js').IdentityProjection>;
-              return typeof value.machineId === 'string'
-                && Number.isSafeInteger(value.keyEpoch) && (value.keyEpoch ?? -1) >= 0
-                && typeof value.signingFingerprint === 'string'
-                && Number.isSafeInteger(value.recoveryEpoch) && (value.recoveryEpoch ?? -1) >= 0
-                && (value.recoveryFingerprint === undefined || typeof value.recoveryFingerprint === 'string');
-            });
-            views.push({ sourceMachineId: row.machineId, projections });
-          }
-          return views;
+          }, await readIdentityProjectionPeerRows(), unread);
         },
         // CMT-1119: one durable record per completed check.
         record: (row) => {

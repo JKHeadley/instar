@@ -78,10 +78,11 @@ function readVerdict(body) {
 
 function check(port, token, body) {
   return new Promise(resolveVerdict => {
+    const limit = AbortSignal.timeout(remaining());
     // Direct loopback only. Never follow redirects, consult proxy settings, or echo the response.
     const req = request({
       hostname: '127.0.0.1', port, path: '/coherence/check', method: 'POST', agent: false,
-      signal: AbortSignal.timeout(remaining()),
+      signal: limit,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
     }, res => {
       if (res.statusCode !== 200) {
@@ -102,7 +103,9 @@ function check(port, token, body) {
       res.on('end', () => resolveVerdict(res.complete ? readVerdict(data) : 'unavailable'));
     });
     req.on('error', (err) => {
-      resolveVerdict(err.code === 'ECONNREFUSED' || err.code === 'ECONNRESET' ? 'offline' : 'unavailable');
+      // No answer at all: nobody listens there, or the whole time passed. An answer that began, even with half a head,
+      // is no silence. That and everything else stays a failed check.
+      resolveVerdict(req.socket?.bytesRead > 0 ? 'unavailable' : limit.aborted ? 'timeout' : err.code === 'ECONNREFUSED' ? 'offline' : err.code === 'ECONNRESET' ? 'reset' : 'unavailable');
     });
     req.end(body);
   });
@@ -134,9 +137,11 @@ async function run() {
   const first = await check(port, token, body);
   if (first === 'refused' && held) {
     const fresh = currentToken(dir);
-    return fresh && fresh !== token ? check(port, fresh, body) : 'refused';
+    const second = fresh && fresh !== token ? await check(port, fresh, body) : 'refused';
+    // The server did refuse this session: its silence afterwards does not take that back.
+    return ['offline', 'reset', 'timeout'].includes(second) ? 'refused' : second;
   }
-  if (first === 'offline') {
+  if (first === 'offline' || first === 'reset') {
     await delay(Math.min(150, remaining()));
     return check(port, token, body);
   }
@@ -152,6 +157,10 @@ INSTAR_COHERENCE
     proceed) ;;
     unconfigured) COHERENCE_NOTICE='"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"No agent is set up here, so the deployment check did not run. Verify the project and destination."}' ;;
     warn) COHERENCE_NOTICE='"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"The deployment check returned a warning. Verify the project name and destination before proceeding."}' ;;
+    offline|timeout)
+      # Only our own server is silent. That says nothing against this command, so it goes on, with a notice and a record.
+      guard_log_pass "deployment check: server $VERDICT"
+      COHERENCE_NOTICE='"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"The deployment check did not run, because the local server did not answer. Verify the project and destination before proceeding."}' ;;
     block) echo "BLOCKED: The project check refused this command. Verify the project and destination." >&2; exit 2 ;;
     *) echo "BLOCKED: The deployment check could not run. Check the agent configuration and try again when the server answers." >&2; exit 2 ;;
   esac

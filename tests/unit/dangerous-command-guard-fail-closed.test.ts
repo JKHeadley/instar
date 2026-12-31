@@ -904,6 +904,33 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     expect(failure.command).toBe('');
     expect(failure.form).toBeUndefined();
   });
+  it('a row names the call and the session it came from, so that its command can be found again', () => {
+    const home = fs.mkdtempSync(path.join(tmp, 'call-'));
+    fs.mkdirSync(path.join(home, '.instar', 'logs'), { recursive: true });
+    const read = (name: string) => fs.readFileSync(path.join(home, '.instar', 'logs', `dangerous-command-${name}.jsonl`), 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line));
+    const ask = (command: string, call: object) => run(g, {
+      arg: JSON.stringify({ tool_name: 'Bash', ...call, tool_input: { command } }),
+      env: { GH_CHECKS: RED, GH_CHECKS_RC: '1', CLAUDE_PROJECT_DIR: home },
+    });
+    const call = { tool_use_id: 'toolu_01Garden-7', session_id: '00000000-1111-4222-8333-444444444444' };
+    const both = { tool: call.tool_use_id, talk: call.session_id };
+    const [, unread] = cases.find(([name]) => name === 'an action read from a record')!;
+    for (const [command, kept] of [[`${unread} --squash`, ''], ['git push --force', 'git push --force']]) {
+      const first = ask(command, call);
+      expect(first.rc).toBe(2);
+      // No such fields, a foreign sign, a line break, too long, not a text: the same refusal, and the row as before.
+      const others = [{}, { tool_use_id: 'a b', session_id: 'a/b' }, { tool_use_id: 'a\n', session_id: 'x'.repeat(101) }, { tool_use_id: 7, session_id: null }];
+      for (const other of others) expect(ask(command, other)).toEqual(first);
+      const [row, ...plain] = read('refusals').slice(-1 - others.length);
+      expect(row).toMatchObject({ ...both, command: kept });
+      const { tool: _tool, talk: _talk, ...rest } = row;
+      expect(plain.map((r) => ({ ...r, at: rest.at }))).toEqual(others.map(() => rest));
+    }
+    // What goes on and is recorded is found again the same way, still without its command.
+    expect(ask(unread, call).rc).toBe(0);
+    expect(read('passes').at(-1)).toEqual({ at: expect.any(String), session: expect.any(String), rule: 'merge:substitution', form: 'substitution', ...both });
+  });
   it('each merge-gate decision leaves one metadata line, without the command text', () => {
     const home = fs.mkdtempSync(path.join(tmp, 'logged-'));
     fs.mkdirSync(path.join(home, '.instar', 'logs'), { recursive: true });

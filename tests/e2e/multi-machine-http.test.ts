@@ -221,6 +221,18 @@ describe('Multi-Machine HTTP E2E', () => {
     cleanup(envB.stateDir);
   }, 10000);
 
+  it('compares public identities over the signed machine channel without a recovery bearer', async () => {
+    const body = { nonce: crypto.randomBytes(32).toString('hex') };
+    const res = await fetch(baseB + '/api/identity/projections', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(envA.machineId, envA.signingKeys.privateKey, body) },
+      body: JSON.stringify(body),
+    });
+    expect(res.status).toBe(200);
+    const wire = await res.json() as { nonce: string; projections: { machineId: string }[] };
+    expect(wire.nonce).toBe(body.nonce);
+    expect(wire.projections.map(row => row.machineId)).toContain(envB.machineId);
+  });
+
   // ── Health Check ────────────────────────────────────────────────
 
   it('both servers are listening and respond', async () => {
