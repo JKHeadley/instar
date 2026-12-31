@@ -170,6 +170,15 @@ describe('reading a Telegram topic', () => {
   });
 });
 
+describe('the lists of learnings, actions and knowledge sources', () => {
+  it.each(['/evolution/learnings', '/evolution/actions', '/knowledge/catalog'])('%s is closed to a member and open to the agent itself', async (url) => {
+    const { e, mia } = await withMember();
+    expect((await send(e, mia, 'GET', url)).status).toBe(403);
+    expect((await request(e.app).get(url)).status).toBe(401);
+    expect((await request(e.app).get(url).set('Authorization', 'Bearer tok-1')).status).toBe(200);
+  });
+});
+
 describe('reading over all machines while one of them is silent', () => {
   it('gives a member no topic and no message from what the owner has just read', async () => {
     let silent = false;
