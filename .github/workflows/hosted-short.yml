@@ -1,0 +1,37 @@
+# TRIAL, lives only on its own branch and is never merged. Short test runs of single changes, red and green side by side on one
+# free machine. Holds no secret and reports nothing to a pull request.
+name: Hosted short runs
+on:
+  push:
+    branches: ['echo/hosted-short-*']
+permissions:
+  contents: read
+jobs:
+  rows:
+    name: ${{ matrix.case }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        case: ["lettersaway6L"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+      - run: bash .github/scripts/setup-ci-tmux.sh
+      - name: Rows
+        run: |
+          cp -R .github/hosted-short "$RUNNER_TEMP/tools"
+          bash "$RUNNER_TEMP/tools/run-pair.sh" "$RUNNER_TEMP/tools/${{ matrix.case }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: short-${{ matrix.case }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
