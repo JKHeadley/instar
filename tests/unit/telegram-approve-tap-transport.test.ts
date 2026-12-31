@@ -25,24 +25,37 @@ function adapter(over: Record<string, unknown> = {}) {
   return { a, calls, taps, poll };
 }
 
-describe('TelegramAdapter.sendTopicCard', () => {
-  it('posts the card with one button in the topic and says where it went', async () => {
+describe('TelegramAdapter.sendTrustCard', () => {
+  const rows = [[{ text: 'Look at the file', url: 'https://example.com/file' }], [{ text: 'Approve', data: 'tj:a:ABC123' }, { text: 'Not now', data: 'tj:n:ABC123' }]];
+  const keyboard = [[{ text: 'Look at the file', url: 'https://example.com/file' }], [{ text: 'Approve', callback_data: 'tj:a:ABC123' }, { text: 'Not now', callback_data: 'tj:n:ABC123' }]];
+  it('posts plain text with its rows of buttons in the topic and says where it went', async () => {
     const { a, calls } = adapter();
-    expect(await a.sendTopicCard(42, 'card', { button: { text: 'Approve', data: 'tj:a:ABC123' } })).toEqual({ chatId: GROUP, messageId: 71, topicId: 42 });
-    expect(calls[0]).toMatchObject({ m: 'sendMessage', p: { chat_id: GROUP, message_thread_id: 42, reply_markup: { inline_keyboard: [[{ text: 'Approve', callback_data: 'tj:a:ABC123' }]] } } });
+    expect(await a.sendTrustCard(42, 'card', rows)).toEqual({ chatId: GROUP, messageId: 71, topicId: 42 });
+    expect(calls[0]).toMatchObject({ m: 'sendMessage', p: { chat_id: GROUP, message_thread_id: 42, _formatMode: 'legacy-passthrough', entities: [{ type: 'bold', offset: 0, length: 4 }], reply_markup: { inline_keyboard: keyboard } } });
+    expect(await a.sendTrustCard(OFFSET + 9, 'card', rows)).toMatchObject({ chatId: ISSUES, topicId: OFFSET + 9 });
   });
-  it('no topic is the general one, sent without a thread id; an issues topic reports the issues group', async () => {
-    const { a, calls } = adapter();
-    expect(await a.sendTopicCard(null, 'card', {})).toMatchObject({ chatId: GROUP, topicId: 1 });
-    expect(calls[0].p.message_thread_id).toBeUndefined();
-    expect(await a.sendTopicCard(OFFSET + 9, 'card', {})).toMatchObject({ chatId: ISSUES, topicId: OFFSET + 9 });
+  it('no topic is the owner\'s private chat, with the same buttons', async () => {
+    const { a, calls } = adapter({ config: { chatId: GROUP, ownerUserId: 777 } });
+    expect(await a.sendTrustCard(null, 'card', rows)).toEqual({ chatId: '777', messageId: 71 });
+    expect(calls[0].p).toMatchObject({ chat_id: 777, entities: [{ type: 'bold', offset: 0, length: 4 }], reply_markup: { inline_keyboard: keyboard } });
   });
-  it('a reply still lands in the topic when its thread is gone, and a refused send answers null', async () => {
-    const { a, calls } = adapter();
-    await a.sendTopicCard(42, 'done', { replyTo: 70 });
-    expect(calls[0].p.reply_parameters).toEqual({ message_id: 70, allow_sending_without_reply: true });
+  it('a refused send answers null, never a card that is not there', async () => {
     const bad = adapter({ apiCall: async () => { throw new Error('Forbidden'); } });
-    expect(await bad.a.sendTopicCard(42, 'card', {})).toBeNull();
+    expect(await bad.a.sendTrustCard(42, 'card', rows)).toBeNull();
+    expect(await bad.a.editTrustCard(GROUP, 71, 'No longer needed.')).toBe(false);
+  });
+  it('an answered card is replaced in its place and loses its buttons', async () => {
+    const { a, calls } = adapter();
+    expect(await a.editTrustCard(GROUP, 71, 'No longer needed.')).toBe(true);
+    expect(calls[0]).toMatchObject({ m: 'editMessageText', p: { chat_id: GROUP, message_id: 71, text: 'No longer needed.' } });
+    expect(calls[0].p.reply_markup).toBeUndefined();
+    await a.editTrustCard(GROUP, 71, 'card', rows);
+    expect(calls[1].p).toMatchObject({ message_id: 71, entities: [{ type: 'bold', offset: 0, length: 4 }], reply_markup: { inline_keyboard: keyboard } });
+  });
+  it('the owner reads alone only when Telegram says so: one reader, and that one is the owner', async () => {
+    const alone = (readers: number | null, creator: number | false | null) => adapter({ config: { chatId: GROUP, ownerUserId: 777 }, memoryPlaceKeyForTopic: () => 'telegram:group', memoryGroupReaderCount: async () => readers, memoryForumOwnerId: async () => creator }).a.ownerAloneReads(42);
+    expect(await alone(1, 777)).toBe(true);
+    expect(await Promise.all([alone(2, 777), alone(null, 777), alone(1, false), alone(1, null)])).toEqual([false, false, false, false]);
   });
 });
 

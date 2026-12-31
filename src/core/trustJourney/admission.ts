@@ -85,9 +85,9 @@ export function askSentence(reason: AskReason, sent: 'sent' | 'awaiting-acceptan
     'handover-pending': 'this machine has just taken over serving and is still receiving the previous machine\'s records',
   };
   const where = deliveryMessage ? `${deliveryMessage}${sent === 'sent' ? ' Run the identical call again after they approve it.' : ''}`
-    : (sent === 'sent' ? 'A card asking for approval is in their direct chat; run the identical call again after they approve it.'
+    : (sent === 'sent' ? 'They have a card asking for approval; run the identical call again after they approve it.'
     : sent === 'awaiting-acceptance' ? 'They have been asked for their one-time acceptance first; the card follows.'
-      : sent === 'undelivered' ? 'The approval card could not be delivered to their direct chat; tell them in this conversation.'
+      : sent === 'undelivered' ? 'The approval card could not be delivered; tell them in this conversation.'
         : 'Nothing was sent.');
   return `Waiting for the person's approval: ${why[reason]}. ${where} Continue with other work meanwhile.`;
 }

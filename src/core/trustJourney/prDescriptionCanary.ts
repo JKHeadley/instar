@@ -48,7 +48,7 @@ import path from 'node:path';
 import { accountHomeDir, canonicalPath, isUnderTempRoot } from '../ThrowawayAgentGuard.js';
 import type { JobDefinition, ModelTier } from '../types.js';
 import type { IntelligenceFramework } from '../intelligenceProviderFactory.js';
-import type { Receipt, RequestRecord } from './accountPath.js';
+import { APPROVE_TAP_PREFIX, type Receipt, type RequestRecord } from './accountPath.js';
 import { repoKeySegment, type PrDescriptionCanaryRecord, type PrDescriptionCanaryStep, type TrustJourneyStore } from './TrustJourneyStore.js';
 import { PR_DESCRIPTION_TUNING_DEFAULTS as D, tuned } from './prDescriptionTuning.js';
 
@@ -347,6 +347,8 @@ export interface PrDescriptionCanaryDeps {
   writeBreakerResetAt?: () => string | undefined;
   /** The account path's receipt intake (`TrustAccountPathRuntime.ingest`). Absent means the scripted approval is unavailable. */
   ingest?: (r: Receipt) => Promise<string>;
+  /** The same for a card with buttons (`TrustAccountPathRuntime.tap`); it answers the words the person sees. */
+  tap?: (t: Receipt) => Promise<string>;
   /**
    * The readback's next scheduled read for an approval, when it is waiting on GitHub's Retry-After or on its bounded
    * repair (`PrDescriptionReadback.nextReadAt`). Absent means a final settle never waits.
@@ -389,7 +391,7 @@ const RUN_ID = /^[A-Za-z0-9_.:-]{8,100}$/;
  * as it decides a typed reply: a reply to the delivered card, in the card's direct chat. Telegram only (the Slack path is
  * proven by the live test harness on the demo Slack channel); a card not yet delivered gives null. Pure.
  */
-export function demoOwnerReceipt(req: Pick<RequestRecord, 'requestId' | 'code' | 'adapter' | 'approverPlatformId' | 'cardMessageId' | 'cardChatId'>, runId: string, machineId: string, nowIso: string): Receipt | null {
+export function demoOwnerReceipt(req: Pick<RequestRecord, 'requestId' | 'code' | 'adapter' | 'approverPlatformId' | 'cardMessageId' | 'cardChatId' | 'cardButtons' | 'cardTopicId'>, runId: string, machineId: string, nowIso: string): Receipt | null {
   if (req.adapter !== 'telegram' || !req.approverPlatformId || !req.cardMessageId || !req.cardChatId) return null;
   // A reply to the card in the approver's direct chat, exactly as the demo channel would deliver it (receiptApproves).
   // Truthful provenance (decision 16): the receipt names its own origin, a scripted fixture approval by the test agent's
@@ -397,6 +399,12 @@ export function demoOwnerReceipt(req: Pick<RequestRecord, 'requestId' | 'code' |
   // Round 13: the scripted receipt has no chat message of its own, so its messageId is the card's. The account path
   // answers every reply with a threaded reply first ("Recording your approval now") and refuses the approval when that
   // reply cannot be sent; Telegram threads only to a real numeric message id, so `canary-<runId>` refused every run.
+  // A card with buttons is answered by a tap on it, in the chat and topic it stands in.
+  if (req.cardButtons) {
+    return { kind: 'tap', receiptId: `canary-receipt-${runId}`, adapter: 'telegram', senderId: req.approverPlatformId, chatId: req.cardChatId, chatType: req.cardTopicId ? 'supergroup' : 'private',
+      ...(req.cardTopicId ? { topicId: req.cardTopicId } : {}), messageId: req.cardMessageId, text: `${APPROVE_TAP_PREFIX}${req.code}`, senderIsBot: false, forwarded: false,
+      uniqueKey: `canary-approve:${req.requestId}`, receivedAt: nowIso, receivedBy: machineId, scriptedBy: CANARY_SCRIPTED_ORIGIN };
+  }
   return {
     receiptId: `canary-receipt-${runId}`, adapter: 'telegram', senderId: req.approverPlatformId, chatId: req.cardChatId, chatType: 'private',
     messageId: req.cardMessageId, replyToMessageId: req.cardMessageId, text: `approve ${req.code}`, senderIsBot: false, forwarded: false,
@@ -494,6 +502,10 @@ export class PrDescriptionCanary {
     }
     const receipt = demoOwnerReceipt(req, b.runId, this.d.machineId, new Date(this.now()).toISOString());
     if (!receipt) return { status: 409, body: { error: req.adapter !== 'telegram' ? 'scripted-approval-telegram-only' : 'card-not-delivered' } };
+    if (receipt.kind === 'tap') {
+      const said = await this.d.tap?.(receipt);
+      return said === 'Approved.' ? { status: 200, body: { approved: true } } : { status: 409, body: { error: 'not-approved', outcome: said ?? 'scripted-approval-unavailable' } };
+    }
     const outcome = await this.d.ingest(receipt);
     return outcome === 'approved' ? { status: 200, body: { approved: true } } : { status: 409, body: { error: 'not-approved', outcome } };
   }

@@ -1,5 +1,5 @@
 // Fallback page for permanent agent links (docs/specs/permanent-agent-links.md §1, §4).
-// Link v1: https://instar.sh/a#v=1&i=<64-hex agent id>&t=home|doc|conversation[&r=<ref>][&c=<comment key>]
+// Link v1: https://instar.sh/a#v=1&i=<64-hex agent id>&t=home|doc|conversation|card|trust[&r=<ref>][&c=<comment key>]
 // The fragment is never sent to this server in the page request. This script reads it locally,
 // never inserts it as HTML, and makes no network request (the page's CSP sets connect-src 'none').
 // It is a same-origin file, not an inline script: the page's CSP blocks inline scripts.
@@ -9,7 +9,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const TG_RE = /^tg:[1-9][0-9]{0,15}$/; // plus value <= Number.MAX_SAFE_INTEGER (checked below)
 // The server's comment-key pattern (src/documents/rows.ts isCommentKey): author key, ':', comment uuid.
 const COMMENT_RE = /^[A-Za-z0-9._:-]{1,200}:[0-9a-f-]{36}$/;
-const FIELDS = { home: [], doc: ['r', 'c'], conversation: ['r'], card: ['r'] };
+const FIELDS = { home: [], doc: ['r', 'c'], conversation: ['r'], card: ['r'], trust: ['r'] };
 /** The longest valid fragment, computed from the field patterns (no separately chosen cap). */
 export const MAX_FRAGMENT = 'v=1&i=&t=conversation&r=&c='.length + 64 + 36 + 3 * 237;
 // (3x: a comment key may arrive percent-encoded, ':' as %3A.)
@@ -47,6 +47,7 @@ export function parseAgentLink(hash) {
   if (target === 'doc' && (!ref || !UUID_RE.test(ref))) return null;
   if (target === 'conversation' && (!ref || !(UUID_RE.test(ref) || (TG_RE.test(ref) && Number(ref.slice(3)) <= Number.MAX_SAFE_INTEGER)))) return null;
   if (target === 'card' && (!ref || !/^wc_[0-9a-f]{16}$/.test(ref))) return null;
+  if (target === 'trust' && (!ref || !/^tr-[0-9a-f]{12}-[0-9A-HJKMNP-TV-Z]{6}$/.test(ref))) return null;
   if (comment !== null && !COMMENT_RE.test(comment)) return null;
   return { id, target, ref, comment };
 }
@@ -70,12 +71,12 @@ if (typeof document !== 'undefined') {
   else {
     const open = document.getElementById('open');
     if (open) open.setAttribute('href', appLink(parsed));
-    // An app build that does not know card links yet shows its invalid-link screen for them,
-    // so a card link also offers the agent's home in the app (telegram-card-approval-buttons §2).
+    // An app build that does not know card or request links yet shows its invalid-link screen for them,
+    // so such a link also offers the agent's home in the app (telegram-card-approval-buttons §2).
     const home = document.getElementById('open-home');
-    if (home && parsed.target === 'card') { home.setAttribute('href', appLink({ id: parsed.id, target: 'home', ref: null, comment: null })); home.hidden = false; const note = document.getElementById('open-home-note'); if (note) note.hidden = false; }
+    if (home && (parsed.target === 'card' || parsed.target === 'trust')) { home.setAttribute('href', appLink({ id: parsed.id, target: 'home', ref: null, comment: null })); home.hidden = false; const note = document.getElementById('open-home-note'); if (note) note.hidden = false; }
     const what = document.getElementById('what');
-    if (what) what.textContent = parsed.target === 'card' ? 'a work card' : parsed.target === 'doc' ? 'a document' : parsed.target === 'conversation' ? 'a conversation' : 'an agent';
+    if (what) what.textContent = parsed.target === 'trust' ? 'a request that waits for your decision' : parsed.target === 'card' ? 'a work card' : parsed.target === 'doc' ? 'a document' : parsed.target === 'conversation' ? 'a conversation' : 'an agent';
     const copy = document.getElementById('copy');
     if (copy) copy.addEventListener('click', () => {
       const done = () => { copy.textContent = 'Copied'; };

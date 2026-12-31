@@ -33,7 +33,7 @@ describe('App approval disclosure E2E', () => {
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
     const services = Object.fromEntries(['calendar', 'email', 'documents', 'tasks', 'contacts', 'messages', 'notes', 'files'].map(name => [name, { permissions: ['read', 'write', 'modify', 'delete'], requireApproval: ['delete'] }]));
     const patch = { externalOperations: { enabled: false, services } };
-    const opened = await s.bearer(request(s.app).post('/trust/requests')).send({ change: { kind: 'config-patch', patch } });
+    const opened = await s.bearer(request(s.app).post('/trust/requests')).send({ change: { kind: 'config-patch', patch }, reason: 'The invented test needs it today.' });
     expect(opened.status, JSON.stringify(opened.body)).toBe(202);
     expect(opened.body.via).toBe('device');
     const original = s.runtime.store.request(opened.body.requestId)!;
@@ -53,7 +53,9 @@ describe('App approval disclosure E2E', () => {
     })]);
     const decoded = (row.summary as string[]).slice(0, 40).map(line => [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(line)].slice(0, 400).map(part => part.segment).join(''));
     expect(decoded).toEqual(row.summary);
-    expect(decoded.join('')).toBe(original.summary.join('\n'));
+    expect(decoded[0]).toMatch(/^Trust-app would like to switch off the check before it uses outside services\.$/); // the app shows no title: the request itself comes first
+    expect(decoded.join('')).toContain('The exact request:');
+    expect(decoded.join('').endsWith(original.summary.join('\n'))).toBe(true);
     expect(decoded.join('')).toContain('"notes"');
     expect(decoded.join('')).toContain('"files"');
     const outcome = await mac.act({ action: 'approve-widening', target: row.requestId, proposalHash: row.proposalHash }, `/mobile/trust/requests/${row.requestId}/approve`,
@@ -125,7 +127,7 @@ describe('App approval disclosure E2E', () => {
     expect((v1.items ?? []).filter((i: { source?: string }) => i.source === 'accounts')).toEqual([]);
 
     const proposed = await s.bearer(request(s.app).post('/trust/requests'))
-      .send({ change: { kind: 'board-policy', policy: 'outward-only' } }).expect(202);
+      .send({ change: { kind: 'slack-role', slackUserId: 'U000SAMPLE', displayName: 'Maya', role: 'admin', mode: 'register' }, reason: 'The invented test needs it today.' }).expect(202);
     expect(proposed.body.status).toBe('awaiting-acceptance');
     expect((await needs()).body).toMatchObject({ items: [], couldNotCheckApprovalCount: 1 });
     await keptAsToday(proposed.body.requestId);
@@ -138,7 +140,7 @@ describe('App approval disclosure E2E', () => {
       source: 'trust-requests', ownerAction: 'approve', action: { kind: 'approval', requestId: proposed.body.requestId },
     })]);
     const settings = await s.bearer(request(s.app).post('/trust/requests'))
-      .send({ change: { kind: 'config-patch', patch: { externalOperations: { enabled: false } } } }).expect(202);
+      .send({ change: { kind: 'config-patch', patch: { externalOperations: { enabled: false } } }, reason: 'The invented test needs it today.' }).expect(202);
     expect((await needs()).body.items).toEqual(expect.arrayContaining([
       expect.objectContaining({ action: { kind: 'approval', requestId: proposed.body.requestId } }),
       expect.objectContaining({ action: { kind: 'approval', requestId: settings.body.requestId } }),

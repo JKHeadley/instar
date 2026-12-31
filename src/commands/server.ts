@@ -39396,6 +39396,19 @@ export async function startServer(options: StartOptions): Promise<void> {
           return resolveBoundCaller(bound, sessionManager.listRunningSessions().map((x) => ({ id: x.id, tmuxSession: x.tmuxSession })));
         } catch { return null; } // @silent-fallback-ok: not delivered; the caller retries with backoff and then reaches the Chief
       };
+      // Ownership-gated at delivery time: only to a session running on this machine right now, while it holds the lease.
+      const _tellBoundSession = (bound: string, subject: string, text: string): Promise<boolean> => _tellSession(_ownedBoundSession(bound), subject, text);
+      const _tellSession = async (session: string | null, subject: string, text: string): Promise<boolean> => {
+        if (!session) return false;
+        try {
+          const r = await messageRouter.send(
+            { agent: config.projectName, session: 'server', machine: _meshSelfId ?? 'self' },
+            { agent: config.projectName, session, machine: 'local' },
+            'request', 'high', subject, text,
+          );
+          return r.phase !== 'failed';
+        } catch { return false; } // @silent-fallback-ok: the caller records it as not delivered and retries or raises it
+      };
       const initializedTrust = await initializeTrustJourneyRuntime({
         outcomeSink: tjOutcomeSink,
         stateDir: config.stateDir,
@@ -39409,7 +39422,13 @@ export async function startServer(options: StartOptions): Promise<void> {
         telegram: telegram ? {
           sendOwnerDirect: (text: string, replyTo?: number) => telegram!.sendOwnerApproval(text, replyTo),
           getOwnerUserId: () => telegram!.getOwnerUserId(),
-          sendTopicCard: (topicId, text, opts) => telegram!.sendTopicCard(topicId, text, opts),
+          cards: {
+            send: (topicId, text, rows) => telegram!.sendTrustCard(topicId, text, rows),
+            edit: (chatId, messageId, text, rows) => telegram!.editTrustCard(chatId, messageId, text, rows),
+            ownerAlone: (topicId) => telegram!.ownerAloneReads(topicId),
+            groupChatOf: (topicId) => telegram!.memoryPlaceKeyForTopic(topicId)?.slice('telegram:'.length) ?? null,
+            privateLink: async (start) => { const u = (await telegram!.botIdentity())?.username; return u ? `https://t.me/${u}?start=${start}` : null; },
+          },
           topicForCaller: (raisedBy) => { const s = _ownedBoundSession(raisedBy); return s ? telegram!.getTopicForSession(s) : null; },
         } : null,
         slack: slackAdapter ? {
@@ -39506,6 +39525,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           const p = tm ? (tm.getProfileByFingerprint(ref) ?? tm.getProfile(ref)) : null;
           return p ? { displayName: p.agent ?? null, fingerprint: p.fingerprint ?? null } : null;
         },
+        // The same record that threadline_delete would remove; its peer is the verified one where there is one.
+        threadOf: (threadId: string) => {
+          const t = threadResumeMap.get(threadId);
+          return t ? { agent: t.peerFingerprint ?? t.remoteAgent, since: t.createdAt, subject: t.subject } : null;
+        },
         // Resolve threadline_ack receipt handles through RequiredAckService, never a caller-supplied name.
         ackPeerProfile: (input: Record<string, unknown>) => {
           if (!_requiredAckService || !Array.isArray(input.ackRefs) || input.ackRefs.length === 0) return null;
@@ -39538,17 +39562,15 @@ export async function startServer(options: StartOptions): Promise<void> {
         // Rounds 9 and 10: the re-invocation of the asking session for its approved kept or split edit (the approved body
         // travels only in this message; no capability). Ownership-gated at delivery time: only to a session running on
         // this machine right now, while this machine holds the lease; otherwise false (not delivered, retried, then Chief).
-        reinvoke: async (bound: string, text: string) => {
-          const session = _ownedBoundSession(bound);
-          if (!session) return false;
-          try {
-            const r = await messageRouter.send(
-              { agent: config.projectName, session: 'server', machine: _meshSelfId ?? 'self' },
-              { agent: config.projectName, session, machine: 'local' },
-              'request', 'high', 'Approved description edit: make it now', text,
-            );
-            return r.phase !== 'failed';
-          } catch { return false; } // @silent-fallback-ok: recorded not-delivered, retried with backoff, then raised to the Chief
+        reinvoke: (bound: string, text: string) => _tellBoundSession(bound, 'Approved description edit: make it now', text),
+        tellCaller: (bound: string, text: string) => _tellBoundSession(bound, 'Your request to the owner', text),
+        // The asking session is gone: whoever works in that topic now hears it, else one new session starts there with it.
+        tellTopic: async (topicId: number, text: string) => {
+          if (leaseCoordinatorRef && !leaseCoordinatorRef.holdsLease()) return false;
+          const live = telegram?.getSessionForTopic(topicId);
+          if (live && sessionManager.isSessionAlive(live)) return _tellSession(live, 'A request to the owner from this conversation', text);
+          const start = await _ordersBridge.startConversation?.(`telegram:${topicId}`, `[Approval request of this conversation] ${text}\nThis is internal: write nothing into the chat only because of it.`);
+          return start?.started === true;
         },
         log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
         // Description route: the description diff card reads the live pull request with the server's own GitHub credential.
@@ -39782,6 +39804,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Round 7: the operator's reset of the canary write breaker, a time in config; nothing else resets it but a readback match.
           writeBreakerResetAt: () => { const v = (canaryCfg() as { writeBreakerResetAt?: unknown }).writeBreakerResetAt; return typeof v === 'string' ? v : undefined; },
           ingest: (r) => tjr.ingest(r),
+          tap: (t) => tjr.tap(t, true),
           readbackNextReadAt: (approvalId) => readback.nextReadAt(approvalId),
           machineId: selfId,
           degrade: (message) => {

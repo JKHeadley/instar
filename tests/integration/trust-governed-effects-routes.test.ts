@@ -73,6 +73,12 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); ProcessIntegrity.res
 
 const evaluate = (tool_name: string, tool_input: Record<string, unknown>) => request(app).post('/operations/evaluate').set('Authorization', `Bearer ${AUTH}`)
   .send({ service: tool_name.split('__')[1], mutability: 'write', reversibility: 'irreversible', description: 'x', itemCount: 1, tool_name, tool_input });
+/** A tool without words of its own: the agent says what happens and why, and the holder then sends the request. */
+const evaluateNote = async (tool_input: { to: string; body: string }) => {
+  const r = await evaluate('mcp__newsvc__send_note', tool_input);
+  const ask = /"ask":"(ra-[0-9a-f]{16})"/.exec(r.body.reason ?? '')?.[1];
+  return ask ? request(app).post('/trust/requests/reason').set('Authorization', `Bearer ${AUTH}`).send({ ask, reason: 'The invented test needs one note.', action: `send a note to ${tool_input.to}`, target: 'to' }) : r;
+};
 it('allows only schedule creation and the exact schedule lookup without a new card', async () => {
   const call = (action: string) => request(app).post('/operations/evaluate').auth(AUTH, { type: 'bearer' })
     .send({ service: 'codex_apps', mutability: 'modify', reversibility: 'reversible', description: 'schedule',
@@ -637,13 +643,12 @@ describe('governed effects over HTTP', () => {
     await accept();
     const governedSuffixes = ['github__create_pull_request', 'github_push_files', 'github__comment_on_pr', 'github_merge_pull_request',
       'github__update_file', 'github_delete_file', 'github_fetch_and_push', 'github_read_then_comment', 'inspect_read', 'launch_get_status', 'github_opaque'];
-    for (const [index, suffix] of governedSuffixes.entries()) {
+    for (const suffix of governedSuffixes) {
       const response = await evaluate(`mcp__codex_apps__${suffix}`, {});
       expect(response.status).toBe(200);
       expect(response.body).toMatchObject({ trust: { verdict: 'ask', why: suffix === 'github_merge_pull_request' ? 'always-ask-item' : 'no-grant' } });
-      // The first MAX_OPEN_REQUESTS (3) are saved and their cards are sent, so they wait. From the fourth,
-      // the undelivered cap refuses a new request, and the gate says so plainly instead of claiming a wait.
-      expect(response.body.action).toBe(index < 3 ? 'ask' : 'block');
+      // These calls name nothing, so the owner could not see what they do: each goes back, and none waits.
+      expect(response.body).toMatchObject({ action: 'block', reason: expect.stringContaining('the owner could not see what this does') });
     }
   });
 
@@ -667,7 +672,7 @@ describe('governed effects over HTTP', () => {
     expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
     const code = runtime.store.request(pending.body.requestId)!.code;
     const card = sent.find((message) => message.text.includes(`approve ${code}`))!;
-    expect(card.text).toContain('including peers you pair later');
+    expect(card.text).toContain('This also counts for agents you connect later.');
     expect((await forward(`approve ${code}`, card.messageId)).body.trustAccountPath).toBe('approved');
     const last = runtime.store.lastChange('threadline.modify');
     expect(last?.direction).toBe('same');
@@ -685,7 +690,7 @@ describe('governed effects over HTTP', () => {
     expect(pooled.status).toBe(202);
     const pooledCode = runtime.store.request(pooled.body.requestId)!.code;
     const pooledCard = sent.find((message) => message.text.includes(`approve ${pooledCode}`))!;
-    expect(pooledCard.text).toContain('even after you revoke the pairing or narrow the send policy');
+    expect(pooledCard.text).toContain('After you take it back, a computer that has not heard of it yet may still send.');
     expect(runtime.threadlineStandingPolicyRevision?.(true)).toBeNull();
     expect((await forward(`approve ${pooledCode}`, pooledCard.messageId)).body.trustAccountPath).toBe('approved');
     expect(runtime.threadlineStandingPolicyRevision?.(true)).not.toBeNull();
@@ -713,16 +718,16 @@ describe('governed effects over HTTP', () => {
     expect(setup.body.trust).toEqual({ verdict: 'ask', why: 'no-grant' });
     const code = runtime.store.request(pending.body.requestId)!.code;
     const card = sent.find((message) => message.text.includes(`approve ${code}`))!;
-    expect(card.text).toContain('jkheadley/instar');
+    expect(card.text).toContain('add things in proposed changes to Instar from now on');
     expect((await forward(`approve ${code}`, card.messageId)).body.trustAccountPath).toBe('approved');
     expect((await evaluate(create, input)).body.trust).toEqual({ verdict: 'proceed', why: 'grant', level: 'log' });
     expect((await evaluate(create, { ...input, repository_full_name: 'owner/repo,other/repo' })).body.trust.why).toBe('unknown-scope');
     for (const action of ['update_pull_request', 'merge_pull_request']) {
-      // Still governed by the creation-only grant. The update request is the third delivered card (a real wait); the
-      // merge request finds the three-card allowance full, so the gate refuses plainly instead of claiming a wait.
+      // Still governed by the creation-only grant: each waits for its own yes. (The creation in two repositories above
+      // named no single one, so it went back and holds no place.)
       const governed = await evaluate(`mcp__codex_apps__github__${action}`, { repository_full_name: 'JKHeadley/instar', pr_number: 1 });
       expect(governed.body.trust.verdict).toBe('ask');
-      expect(governed.body.action).toBe(action === 'update_pull_request' ? 'ask' : 'block');
+      expect(governed.body.action).toBe('ask');
     }
     const other = { ...input, repository_full_name: 'other/repo' };
     expect((await evaluate(create, other)).body.trust.why).toBe('outside-repository');
@@ -743,7 +748,7 @@ describe('governed effects over HTTP', () => {
     expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
     const editCode = runtime.store.request(editPending.body.requestId)!.code;
     const editCard = sent.find((message) => message.text.includes(`approve ${editCode}`))!;
-    expect(editCard.text).toContain('jkheadley/instar');
+    expect(editCard.text).toContain('change things in proposed changes to Instar from now on');
     expect((await forward(`approve ${editCode}`, editCard.messageId)).body.trustAccountPath).toBe('approved');
     expect((await evaluate(edit, { ...input, pr_number: 1 })).body.trust.verdict).toBe('proceed');
     expect((await evaluate(edit, { ...other, pr_number: 1 })).body.trust.why).toBe('outside-repository');
@@ -758,7 +763,7 @@ describe('governed effects over HTTP', () => {
     vi.spyOn(runtime.store, 'allRequests').mockReturnValue([{ ...saved, adapter: 'device' }]);
     const response = await request(app).get('/trust/requests').set('Authorization', `Bearer ${AUTH}`).expect(200);
     const [row] = buildTrustRequests({ ok: true, data: response.body }).rows;
-    expect(row.summary).toEqual(['Send a message to an agent named "Scout".']);
+    expect(row.summary).toEqual(['Tj would like to send the agent "Scout" a message.', 'It begins: "draft for review"']);
     expect(row.exactRequest).toContain('draft for review');
     expect(response.body.requests[0].code).toBeUndefined();
   });
@@ -784,7 +789,7 @@ describe('governed effects over HTTP', () => {
     const { rows } = buildTrustRequests({ ok: true, data: listing.body });
     expect(rows).toHaveLength(2);
     for (const [i, message] of ['first message', 'second message'].entries()) {
-      expect(cards[i].text).toContain('Send a message to an agent named "Scout".');
+      expect(cards[i].text).toContain('Tj would like to send the agent "Scout" a message.');
       const code = /approve ([0-9A-Z]{6})/.exec(cards[i].text)![1];
       const matches = rows.filter((row: { main: string }) => row.main.includes(code));
       expect(matches).toHaveLength(1);
@@ -893,9 +898,11 @@ describe('governed effects over HTTP', () => {
     expect((await evaluate('mcp__codex_apps__github__fetch_pr', { url: 'https://github.com/public/repo/pull/1' })).body.action).toBe('proceed');
     expect(runtime.store.openRequests()).toHaveLength(0);
     await accept();
-    const write = await evaluate('mcp__codex_apps__github__fetch_pr_delete', {});
+    const lookAlike = await evaluate('mcp__codex_apps__github__fetch_pr_delete', {});
+    expect(lookAlike.body).toMatchObject({ action: 'block', trust: { verdict: 'ask' } }); expect(runtime.store.openRequests()).toHaveLength(0);
+    const write = await evaluate('mcp__codex_apps__github__merge_pull_request', { repository_full_name: 'JKHeadley/instar', pr_number: 1 });
     expect(write.body.action).toBe('ask'); expect(write.body.approval.status).toBe('sent'); expect(write.body.requestId).toBeUndefined();
-    // A real wait is not a refusal, so it may write no trace at all; whatever is there never carries the code.
+    // A real wait is not a refusal, so it writes no trace; whatever is there never carries the code.
     const traceFile = path.join(stateDir, 'logs/approval-refusals.jsonl');
     const rows = fs.existsSync(traceFile) ? fs.readFileSync(traceFile, 'utf8') : ''; expect(rows).not.toContain(runtime.store.openRequests()[0].code);
   });
@@ -922,11 +929,13 @@ describe('governed effects over HTTP', () => {
 
   it('a new kind asks; the owner approves that exact call once; a second or changed call asks again', async () => {
     await accept();
-    const first = await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'hi' });
-    expect(first.body.action).toBe('ask');
-    expect(first.body.approval).toEqual({ version: 1, status: 'sent', surface: 'direct-chat' });
+    const refused = await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'hi' });
+    expect(refused.body).toMatchObject({ action: 'block', approval: { status: 'not-opened' }, reason: expect.stringContaining('"action"') });
+    expect(runtime.store.openRequests()).toHaveLength(0);
+    const first = await evaluateNote({ to: 'a', body: 'hi' });
+    expect(first.status).toBe(202); expect(first.body).toMatchObject({ status: 'sent', via: 'chat' });
     // Decision 5 amendment, Change A: one plain sentence, never the raw input; the exact input stays on the record.
-    const card = sent.find((m) => m.text.includes('Use newsvc to do "send note" (details in the record).'))!;
+    const card = sent.find((m) => m.text.includes('Tj would like to send a note to a.'))!;
     expect(card).toBeDefined();
     expect(card.text).not.toContain('"body":"hi"');
     expect(runtime.store.allRequests().find((x) => x.change?.kind === 'one-action')?.change).toMatchObject({ kind: 'one-action', input: '{"to":"a","body":"hi"}' });
@@ -936,8 +945,8 @@ describe('governed effects over HTTP', () => {
     const retry = await evaluate('mcp__newsvc__send_note', { body: 'hi', to: 'a' }); // same input, any key order
     expect(retry.body.action).toBe('proceed');
     expect(retry.body.trust.verdict).toBe('proceed-once');
-    expect((await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'hi' })).body.action).toBe('ask');
-    expect((await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'changed' })).body.action).toBe('ask');
+    expect((await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'hi' })).body.trust.verdict).toBe('ask');
+    expect((await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'changed' })).body.trust.verdict).toBe('ask');
   });
 
   it('with the approval queue full, a standing approval and an earlier one-time approval still run', async () => {
@@ -951,12 +960,12 @@ describe('governed effects over HTTP', () => {
       .send({ change: { kind: 'trust-grant', service: 'codex_apps', operation: 'write', level: 'log' } });
     expect(standing.status).toBe(202);
     await approve(standing.body.requestId);
-    const note = (to: string) => evaluate('mcp__newsvc__send_note', { to, body: 'hi' });
-    expect((await note('a')).body.action).toBe('ask');
+    const note = (to: string) => evaluateNote({ to, body: 'hi' });
+    expect((await note('a')).status).toBe(202);
     await approve(runtime.store.openRequests()[0]!.requestId);
 
-    for (const to of ['b', 'c', 'd']) expect((await note(to)).body.action).toBe('ask');
-    expect((await note('e')).body.action).toBe('block'); // full: a new request is refused
+    for (const to of ['b', 'c', 'd']) expect((await note(to)).status).toBe(202);
+    expect((await note('e')).body.status).toBe('too-many-open'); // full: a new request is refused
     expect(runtime.store.openRequests()).toHaveLength(3);
 
     const create = await evaluate('mcp__codex_apps__github__create_pull_request', { repository_full_name: 'JKHeadley/instar', head: 'feature', base: 'main', title: 'Proposed change' });
@@ -973,10 +982,18 @@ describe('governed effects over HTTP', () => {
     expect(runtime.store.openRequests()).toHaveLength(0);
   });
 
-  it('signing in through the browser asks, even on an imported service', async () => {
+  it('signing in through the browser is never done alone, even on an imported service, and what is typed is shown to nobody', async () => {
     await accept();
-    const r = await evaluate('mcp__playwright__browser_type', { element: 'Password field', text: 'x' });
-    expect(r.body.action).toBe('ask');
+    const r = await evaluate('mcp__playwright__browser_type', { element: 'Password field', text: 'invented-word' });
+    expect(r.body.action).toBe('block');
+    expect(runtime.store.openRequests()).toHaveLength(0);
+    const ask = /"ask":"(ra-[0-9a-f]{16})"/.exec(r.body.reason)?.[1];
+    const answer = await request(app).post('/trust/requests/reason').set('Authorization', `Bearer ${AUTH}`).send({ ask, reason: 'The invented library card must be renewed.', action: 'sign in at library.example', target: 'library.example' });
+    expect(answer.status).toBe(202);
+    const list = (await request(app).get('/trust/requests').set('Authorization', `Bearer ${AUTH}`)).body;
+    expect(JSON.stringify([r.body.reason, answer.body, sent, list])).not.toContain('invented-word');
+    expect(runtime.store.openRequests()).toHaveLength(1);
+    expect(sent.at(-1)!.text).toContain('sign in at library.example');
     expect(r.body.trust.why).toBe('sign-in');
   });
 });

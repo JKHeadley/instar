@@ -18,7 +18,7 @@ function rig(opts: { noAdapter?: boolean } = {}) {
   const sent: string[] = [];
   const send = vi.fn(async (_to: string, text: string) => { expect(store.openRequests().length).toBeGreaterThan(0); sent.push(text); return { chatId: owner, messageId: String(sent.length) }; });
   const reply = vi.fn(async () => true);
-  const svc = new AccountPathService({ store, adapters: opts.noAdapter ? {} : { telegram: { sendDirect: send, replyTo: reply } }, ownerPlatformId: () => owner, installationId: 'test', raisesOf: () => ['raise'], summarize: () => ['One exact change'], apply: async () => ({ ok: true }), cardTtlDays: () => 7 });
+  const svc = new AccountPathService({ store, adapters: opts.noAdapter ? {} : { telegram: { sendDirect: send, replyTo: reply } }, ownerPlatformId: () => owner, installationId: 'test', words: () => ({ act: 'change one thing' }), raisesOf: () => ['raise'], summarize: () => ['One exact change'], apply: async () => ({ ok: true }), cardTtlDays: () => 7 });
   const change = { kind: 'trust-grant' as const, service: 'mail', operation: 'write', level: 'autonomous' };
   const accept = async () => svc.onReceipt({ receiptId: 'r-'+owner, uniqueKey: 'r-'+owner, adapter: 'telegram', senderId: owner, chatId: owner, chatType: 'private', messageId: '80', text: acceptanceStatement({ adapter: 'telegram', accountId: owner, installationId: 'test' }), senderIsBot: false, forwarded: false, receivedAt: new Date().toISOString(), receivedBy: 'local' });
   return { dir, store, svc, change, send, sent, reply, accept, owner: (v: string) => { owner = v; } };

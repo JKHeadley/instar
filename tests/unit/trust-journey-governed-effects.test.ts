@@ -141,7 +141,7 @@ describe('decideAdmission', () => {
     expect(decideAdmission(base({ unreadableHistory: () => true, provenLevel: () => 'autonomous' })).why).toBe('unreadable-history');
   });
   it('the refusal sentence says where the card is and to continue other work', () => {
-    expect(askSentence('no-grant', 'sent')).toMatch(/card asking for approval is in their direct chat/);
+    expect(askSentence('no-grant', 'sent')).toMatch(/card asking for approval; run the identical call again/);
     expect(askSentence('holder-unreachable', 'other')).toMatch(/serving lease/);
   });
 });

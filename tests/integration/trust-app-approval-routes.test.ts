@@ -16,7 +16,7 @@ describe('Approving a trust raise from the app (real AgentServer)', () => {
   it('no-approver, then the device accepts, the request is listed, approved once, and the raise applies', async () => {
     const s = await bootTrustAppServer('trust-app-int-');
     const change = { kind: 'trust-grant', service: 'gmail', operation: 'write', level: 'autonomous' };
-    const first = await s.bearer(request(s.app).post('/trust/requests')).send({ change });
+    const first = await s.bearer(request(s.app).post('/trust/requests')).send({ change, reason: 'The invented test needs it today.' });
     expect(first.status).toBe(409);
     expect(first.body.status).toBe('no-approver');
     expect(first.body.message).toMatch(/“Approvals”.*Older versions.*“Changes to approve”/);
@@ -28,7 +28,7 @@ describe('Approving a trust raise from the app (real AgentServer)', () => {
     expect(acc.status, JSON.stringify(acc.body)).toBe(200);
     expect(acc.body).toMatchObject({ status: 'recorded', via: 'local-install' });
 
-    const second = await s.bearer(request(s.app).post('/trust/requests')).send({ change });
+    const second = await s.bearer(request(s.app).post('/trust/requests')).send({ change, reason: 'The invented test needs it today.' });
     expect(second.status, JSON.stringify(second.body)).toBe(202);
     expect(second.body).toMatchObject({ status: 'sent', via: 'device' });
     expect(second.body.code).toBeUndefined();
@@ -63,7 +63,7 @@ describe('Approving a trust raise from the app (real AgentServer)', () => {
     // Withdrawing (the agent's route, at the person's request) turns device approvals off again.
     const w = await s.bearer(request(s.app).post('/trust/acceptance/withdraw')).send({ adapter: 'device' });
     expect(w.body).toMatchObject({ withdrawn: true, count: 1 });
-    const waiting = await s.bearer(request(s.app).post('/trust/requests')).send({ change: { ...change, service: 'calendar' } });
+    const waiting = await s.bearer(request(s.app).post('/trust/requests')).send({ change: { ...change, service: 'calendar' }, reason: 'The invented test needs it today.' });
     expect(waiting.status).toBe(202);
     expect(waiting.body).toMatchObject({ status: 'awaiting-acceptance', via: 'device' });
     expect(waiting.body.code).toBeUndefined();

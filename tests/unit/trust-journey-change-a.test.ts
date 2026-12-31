@@ -3,7 +3,7 @@
  *  (1) a tool's request while app approvals are in setup reaches the owner's configured private chat as today's
  *      typed-reply card once the owner has accepted that chat (SEC-229: before that, and with no adapter, the call is
  *      refused as "no-approver"; the board-policy-bound floor stays; a repeat ask stays on the chat carrier);
- *  (2) the one-action card says the action in one plain sentence naming effect and target, never the raw input,
+ *  (2) the one-action card says the action in one plain sentence naming effect and target (its words: trust-request-card.test.ts),
  *      while the exact input and its hash stay on the request record, so an approval still binds the exact action.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -14,7 +14,8 @@ import { AccountPathService, proofSubject } from '../../src/core/trustJourney/Ac
 import { LocalFileTrustSink, TrustJourneyStore, type TrustChange } from '../../src/core/trustJourney/TrustJourneyStore.js';
 import { acceptanceStatement, type Receipt } from '../../src/core/trustJourney/accountPath.js';
 import { approvalPresentation } from '../../src/core/trustJourney/approvalPresentation.js';
-import { oneActionSentence, summarizeChange, escapeForCard } from '../../src/core/trustJourney/TrustJourneyRuntime.js';
+import { summarizeChange, escapeForCard } from '../../src/core/trustJourney/TrustJourneyRuntime.js';
+import { cardLines, cardWords } from '../../src/core/trustJourney/requestCard.js';
 import { proposalHashOf } from '../../src/core/TrustRaiseGuard.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildTrustRequests } from '../../dashboard/console/allowed-model.js';
@@ -43,8 +44,8 @@ function rig(opts: { noAdapter?: boolean; setup?: boolean; realSummary?: boolean
   const applied: TrustChange[] = [];
   const svc = new AccountPathService({
     store, adapters: opts.noAdapter ? {} : { telegram: { sendDirect: send as never, replyTo: reply } }, ownerPlatformId: () => OWNER, installationId: 'test',
-    raisesOf: () => ['raise'],
-    summarize: opts.realSummary ? (c, surface) => summarizeChange(c, [], surface === 'chat' ? { peerProfile } : undefined) : () => ['One exact change'],
+    raisesOf: () => ['raise'], words: (c, title, act) => cardWords('Juno', c, ['raise'], { peerProfile }, title, act),
+    summarize: opts.realSummary ? (c, shown) => [...(shown ? cardLines('Juno', cardWords('Juno', c, [], { peerProfile })) : []), ...(!shown || shown.whole ? summarizeChange(c) : [])] : () => ['One exact change'],
     apply: async (c) => { applied.push(c); return { ok: true }; }, cardTtlDays: () => 7,
   });
   // A paired phone that has not turned approvals on: app delivery is in "setup".
@@ -158,102 +159,6 @@ describe('Change A (1): setup-state tool requests reach the owner chat', () => {
 });
 
 describe('Change A (2): the one-action card says the action in plain words', () => {
-  it('threadline_send names the peer by its trust-profile display name, with no raw JSON', () => {
-    const lines = summarizeChange(send(FP_LUNA, 'hello {"x":1}'), [], { peerProfile });
-    expect(lines).toEqual(["Send a message to Luna's agent."]);
-    const text = lines.join('\n');
-    expect(text).not.toContain('with exactly');
-    expect(text).not.toContain('{');
-    expect(text).not.toContain('hello');
-  });
-
-  it('falls back to the short fingerprint when the profile has no display name, or there is no profile', () => {
-    expect(oneActionSentence(send(FP_NOVA, 'hi') as never, { peerProfile })).toBe('Send a message to the agent with fingerprint ffee0011.');
-    expect(oneActionSentence(send('0123456789abcdef0123', 'hi') as never, { peerProfile })).toBe('Send a message to the agent with fingerprint 01234567.');
-    expect(oneActionSentence(send('0123456789abcdef0123', 'hi') as never)).toBe('Send a message to the agent with fingerprint 01234567.');
-  });
-
-  it('two similar actions to different targets read differently', () => {
-    expect(oneActionSentence(send(FP_LUNA, 'hi') as never, { peerProfile })).not.toBe(oneActionSentence(send(FP_NOVA, 'hi') as never, { peerProfile }));
-    const pr = (repo: string) => oneActionSentence(oneAction('mcp__codex_apps__github_create_pull_request', 'codex_apps.write', { repository_full_name: repo, title: 't', body: 'b' }) as never);
-    expect(pr('JKHeadley/instar')).toBe('Open a pull request on JKHeadley/instar.');
-    expect(pr('JKHeadley/other')).toBe('Open a pull request on JKHeadley/other.');
-    expect(pr('JKHeadley/instar')).not.toBe(pr('JKHeadley/other'));
-  });
-
-  describe('a Threadline action says what it does, and with whom', () => {
-    const say = (tool: string, input: unknown, lookups: Parameters<typeof oneActionSentence>[1] = { peerProfile }) =>
-      oneActionSentence(oneAction(`mcp__threadline__threadline_${tool}`, 'threadline.modify', input) as never, lookups);
-
-    it('a receipt names its one sender, and nobody when the sender is mixed, unknown or cannot be read', () => {
-      const refs = { ackRefs: ['ack-1'], threadId: 'thread-1' };
-      expect(say('ack', refs, { ackPeerProfile: () => ({ displayName: 'Paired Peer', fingerprint: FP_LUNA }) })).toBe('Tell Paired Peer that its message has arrived.');
-      expect(say('ack', refs, { ackPeerProfile: () => ({ fingerprint: FP_LUNA }) })).toBe('Tell the agent with fingerprint a1b2c3d4 that its message has arrived.');
-      expect(say('ack', refs, { ackPeerProfile: () => null })).toBe('Tell another agent that its message has arrived.');
-      expect(say('ack', refs, { ackPeerProfile: () => { throw new Error('unavailable'); } })).toBe('Tell another agent that its message has arrived.');
-      // A name in the call itself is never believed.
-      expect(say('ack', { ...refs, agent: "Luna's agent" })).toBe('Tell another agent that its message has arrived.');
-    });
-
-    it('a deletion and a link for a secret; the description of the secret is not shown', () => {
-      expect(say('delete', { threadId: 'thread-1' })).toBe('Delete a conversation with another agent for good.');
-      expect(say('request_secret', { label: 'Mail key', description: 'hidden' })).toBe('Make a one-time link for receiving a secret, titled "Mail key".');
-    });
-
-    it('a trust change by fingerprint names the agent that carries it, whatever name the call adds', () => {
-      expect(say('trust', { action: 'grant', fingerprint: FP_LUNA, level: 'trusted' })).toBe("Set the trust level of Luna's agent (fingerprint a1b2c3d4e5f60718) to \"trusted\".");
-      expect(say('trust', { action: 'revoke', fingerprint: FP_LUNA })).toBe("Take back the trust given to Luna's agent.");
-      expect(say('trust', { action: 'grant', agent: "Luna's agent", fingerprint: FP_NOVA, level: 'trusted' })).toBe('Set the trust level of the agent with fingerprint ffee001122334455 to "trusted".');
-      expect(say('trust', { action: 'revoke', agent: "Luna's agent", fingerprint: FP_NOVA })).toBe('Take back the trust given to the agent with fingerprint ffee0011.');
-    });
-
-    it('a trust change by name only names the entry, without a fingerprint it would not act on', () => {
-      expect(say('trust', { action: 'grant', agent: "Luna's agent", level: 'trusted' })).toBe('Set the trust level of the agent entry named "Luna\'s agent" to "trusted".');
-      expect(say('trust', { action: 'revoke', agent: 'No\u0000va' })).toBe('Take back the trust given to the agent entry named "No va".');
-    });
-
-    it('an entry that only has the fingerprint as its name does not lend its own name or fingerprint', () => {
-      const wrong = { peerProfile: () => ({ displayName: "Luna's agent", fingerprint: FP_LUNA }) };
-      expect(say('trust', { action: 'revoke', fingerprint: FP_NOVA }, wrong)).toBe('Take back the trust given to the agent with fingerprint ffee0011.');
-      expect(oneActionSentence(send(FP_NOVA, 'hi') as never, wrong)).toBe('Send a message to the agent with fingerprint ffee0011.');
-    });
-
-    it('pairing names the agent only by its fingerprint', () => {
-      expect(say('pair', { action: 'invite', fingerprint: FP_LUNA })).toBe("Make a pairing invite for Luna's agent (fingerprint a1b2c3d4e5f60718).");
-      expect(say('pair', { action: 'invite', agent: "Luna's agent" })).toBe('Make a pairing invite for another agent.');
-      expect(say('pair', { action: 'start', fingerprint: FP_LUNA })).toBe("Start pairing with Luna's agent (fingerprint a1b2c3d4e5f60718).");
-      expect(say('pair', { action: 'deny', fingerprint: FP_LUNA })).toBe("Show how to refuse the pairing with Luna's agent.");
-    });
-
-    it('a missing or odd field gives the general sentence with the action word', () => {
-      expect(say('trust', { action: 'grant', agent: "Luna's agent" })).toBe('Use threadline to do "trust grant" (details in the record).');
-      for (const fingerprint of [' odd ', FP_LUNA.slice(0, 16), `${FP_LUNA}a`, false, 0, '']) {
-        expect(say('trust', { action: 'revoke', agent: "Luna's agent", fingerprint })).toBe('Use threadline to do "trust revoke" (details in the record).');
-        expect(say('pair', { action: 'invite', fingerprint })).toBe('Use threadline to do "pair invite" (details in the record).');
-      }
-      expect(say('trust', { action: 'list' })).toBe('Use threadline to do "trust list" (details in the record).');
-      expect(say('pair', { action: 'verify', fingerprint: FP_LUNA })).toBe('Use threadline to do "pair verify" (details in the record).');
-      expect(say('pair', { action: 'start' })).toBe('Use threadline to do "pair start" (details in the record).');
-      expect(say('unknown', {})).toBe('Use threadline to do "unknown" (details in the record).');
-    });
-  });
-
-  it('GitHub pull-request effects name the verb and the repository', () => {
-    expect(oneActionSentence(oneAction('mcp__codex_apps__github_update_pull_request', 'codex_apps.modify', { repository_full_name: 'JKHeadley/instar', pr_number: 12, body: 'x' }) as never))
-      .toBe('Update pull request #12 on JKHeadley/instar.');
-    expect(oneActionSentence(oneAction('mcp__codex_apps__github_merge_pull_request', 'codex_apps.modify', { repository_full_name: 'JKHeadley/instar', pr_number: 7 }) as never))
-      .toBe('Merge pull request #7 on JKHeadley/instar.');
-  });
-
-  it('a tool with no template gets the fallback sentence; a hidden-text peer name is cleaned', () => {
-    expect(oneActionSentence(oneAction('mcp__newsvc__send_note', 'newsvc.write', { to: 'a', body: 'hi' }) as never)).toBe('Use newsvc to do "send note" (details in the record).');
-    expect(oneActionSentence(oneAction('mcp__newsvc__drop_note', 'newsvc.write', { to: 'a' }) as never)).toBe('Use newsvc to do "drop note" (details in the record).');
-    // A GitHub-looking tool with no valid repository is not guessed at.
-    expect(oneActionSentence(oneAction('mcp__codex_apps__github_create_pull_request', 'codex_apps.write', { repository_full_name: 'not a repo' }) as never)).toBe('Use codex_apps to do "github create pull request" (details in the record).');
-    const sneaky = oneActionSentence(send('x', 'hi') as never, { peerProfile: () => ({ displayName: 'Lu\u202ena\u0000', fingerprint: FP_LUNA }) });
-    expect(sneaky).toBe('Send a message to Lu na.');
-  });
-
   it('measures the full escaped input before rendering a short private card', async () => {
     const r = rig({ realSummary: true }); await r.accept();
     const change = send(FP_LUNA, '\u200b'.repeat(510));
@@ -271,9 +176,7 @@ describe('Change A (2): the one-action card says the action in plain words', () 
     const cards = r.sent.filter((m) => m.text.includes('approve '));
     expect(cards).toHaveLength(2);
     for (const c of cards) {
-      expect(c.text).toContain("Send a message to Luna's agent.");
-      expect(c.text).not.toContain('first message');
-      expect(c.text).not.toContain('second message');
+      expect(c.text).toContain("Juno would like to send Luna's agent a message.");
       expect(c.text).not.toContain('{');
     }
     const reqA = r.store.openRequests().find((x) => (x.change as { input?: string }).input === (a as { input: string }).input)!;
@@ -287,7 +190,8 @@ describe('Change A (2): the one-action card says the action in plain words', () 
     const device = r.svc.deviceListing();
     for (const [req, message] of [[reqA, 'first message'], [reqB, 'second message']] as const) {
       const lines = device.find(row => row.requestId === req.requestId)!.summary;
-      expect(lines).toEqual(summarizeChange(req.change!));
+      expect(lines[0]).toBe('Juno would like to send Luna\'s agent a message.');
+      expect(lines.slice(-summarizeChange(req.change!).length)).toEqual(summarizeChange(req.change!));
       expect(lines.join('')).toContain(message);
     }
     // Approving A's code on B's card does not apply anything; both stay open.

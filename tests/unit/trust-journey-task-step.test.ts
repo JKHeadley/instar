@@ -75,7 +75,7 @@ describe('one approval, two machines', () => {
     expect((await r.claim()).answer).toBe('ask');
     expect((await r.claim(desk)).answer).toBe('ask');
     expect(r.asked()).toHaveLength(1);
-    expect(r.asked()[0].text).toContain('Sign Example 2.0 with Example Signer for the release folder, valid until 2027-01-05 20:00 UTC?');
+    expect(r.asked()[0].text).toMatch(/ would like to release Example 2\.0 to the release folder, signed in the name of Example Signer\.\n[^]*An approval counts until January \d, \d+(:\d\d)? [AP]M\.\n/);
     expect(r.asked()[0].text).not.toContain('a'.repeat(64));
     await r.yes();
     const both = await Promise.all([r.claim(desk), r.claim(studio)]);

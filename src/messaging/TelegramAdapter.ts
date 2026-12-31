@@ -731,6 +731,12 @@ export const TELEGRAM_RETRIED_HOLD_REASONS: readonly string[] = Object.freeze([
   'credential-capacity-unavailable', 'lease-freshness-lapsed', 'lease-not-held-at-send',
 ]);
 
+/** Rows of buttons as Telegram takes them: a button either answers (data) or opens a page (url). */
+const inlineRows = (rows: Array<Array<{ text: string; data?: string; url?: string }>>) => rows.map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: b.data })));
+
+/** The request itself stands out from the reason and the rest; as a marking beside the text, never inside it. */
+const firstLineBold = (text: string) => [{ type: 'bold', offset: 0, length: text.split('\n', 1)[0]!.length }];
+
 export class TelegramAdapter implements MessagingAdapter {
   public selectivity: NotificationSelectivityGate | null = null;
   /** The mandatory origin dispatcher classifies local, relayed and recovery operations. */
@@ -1454,7 +1460,7 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   /** One offer list with its buttons, in the owner's conversation. The message id is the delivery proof the offer ledger records. */
-  async sendOfferList(topicId: number, text: string, buttons: Array<{ text: string; data: string }>, replyTo?: number): Promise<number | null> {
+  async sendOfferList(topicId: number, text: string, buttons: Array<{ text: string; data: string }>, replyTo?: number, card?: Array<Array<{ text: string; data?: string; url?: string }>>): Promise<number | null> {
     try {
       // Telegram allows up to 8 buttons a row; one per row keeps the names readable on a phone.
       // An unstamped offer is an owner-tap flow (Chief of Staff note and pause ask, machine enrolment): a
@@ -1465,7 +1471,8 @@ export class TelegramAdapter implements MessagingAdapter {
         chat_id: this.config.chatId,
         message_thread_id: isGeneralTopic(id) ? undefined : id,
         text,
-        reply_markup: { inline_keyboard: buttons.map((b) => [{ text: b.text, callback_data: b.data }]) },
+        reply_markup: { inline_keyboard: card ? inlineRows(card) : buttons.map((b) => [{ text: b.text, callback_data: b.data }]) },
+        ...(card ? { _formatMode: 'legacy-passthrough', entities: firstLineBold(text), link_preview_options: { is_disabled: true } } : {}),
         ...(replyTo !== undefined ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
       }));
       const sent = await (notificationContext.getStore() ? send() : withNotificationEnvelope(OWNER_DECISION_ENVELOPE, send));
@@ -1672,14 +1679,40 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   /**
-   * A message in one topic of the agent's own group for the trust account path: a card with one Approve button, or a
-   * reply to that card (posted unthreaded when the thread is gone). Null when Telegram did not take it.
+   * A card with rows of buttons for the trust account path: in one topic of the agent's own group, or (null) in the
+   * owner's private chat. The text goes out plain, so nothing in it can become a link. Null when Telegram did not take it.
    */
-  async sendTopicCard(topicId: number | null, text: string, opts: { button?: { text: string; data: string }; replyTo?: number }): Promise<{ chatId: string; messageId: number; topicId: number } | null> {
-    const topic = topicId ?? GENERAL_TOPIC_ID;
-    const messageId = await withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.sendOfferList(topic, text, opts.button ? [opts.button] : [], opts.replyTo));
-    const landedIn = this.presentTopic(topic); // the tap is accepted only from the topic the card stands in
+  async sendTrustCard(topicId: number | null, text: string, rows: Array<Array<{ text: string; data?: string; url?: string }>>): Promise<{ chatId: string; messageId: number; topicId?: number } | null> {
+    if (topicId === null) {
+      const owner = this.getOwnerUserId();
+      const r = await withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.sendToOwnerDM(text, undefined, { plain: true, rows }));
+      return r && owner ? { chatId: String(owner), messageId: r.messageId } : null;
+    }
+    const messageId = await withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.sendOfferList(topicId, text, [], undefined, rows));
+    const landedIn = this.presentTopic(topicId); // the tap is accepted only from the topic the card stands in
     return messageId === null ? null : { chatId: String(toWireParams({ chat_id: this.config.chatId, message_thread_id: landedIn }, this.topicSpace()).chat_id), messageId, topicId: landedIn };
+  }
+
+  /** Replaces the text of a trust card and its buttons; without `rows` none stay. */
+  async editTrustCard(chatId: string, messageId: number, text: string, rows: Array<Array<{ text: string; data?: string; url?: string }>> = []): Promise<boolean> {
+    try {
+      await this.apiCall('editMessageText', { chat_id: chatId, message_id: messageId, text, _formatMode: 'legacy-passthrough', link_preview_options: { is_disabled: true },
+        ...(rows.length ? { reply_markup: { inline_keyboard: inlineRows(rows) } } : {}),
+        ...(rows.flat().length > 1 ? { entities: firstLineBold(text) } : {}) }); // two answers: it asks again, and looks as it was sent
+      return true;
+    } catch (err) {
+      // @silent-fallback-ok — the caller logs it; the answer stands in the trust record whatever the card shows
+      console.warn(`[telegram] trust card not updated: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
+  /** True only when Telegram itself confirms that the owner is the one person who reads this topic's group. */
+  async ownerAloneReads(topicId: number): Promise<boolean> {
+    const owner = this.getOwnerUserId();
+    if (!owner) return false;
+    if (this.memoryPlaceKeyForTopic(topicId) === `telegram:${owner}`) return true;
+    return (await this.memoryGroupReaderCount(topicId)) === 1 && (await this.memoryForumOwnerId(topicId)) === owner;
   }
 
   /**
@@ -3316,7 +3349,7 @@ export class TelegramAdapter implements MessagingAdapter {
     return this.sendToOwnerDM(text, replyToMessageId);
   }
 
-  async sendToOwnerDM(text: string, replyToMessageId?: number, o: { plain?: boolean; buttons?: Array<{ text: string; data: string }> } = {}): Promise<SendResult | null> {
+  async sendToOwnerDM(text: string, replyToMessageId?: number, o: { plain?: boolean; buttons?: Array<{ text: string; data: string }>; rows?: Array<Array<{ text: string; data?: string; url?: string }>> } = {}): Promise<SendResult | null> {
     const owner = this.getOwnerUserId();
     if (!owner) {
       console.warn('[telegram] sendToOwnerDM called but no ownerUserId is configured');
@@ -3329,6 +3362,7 @@ export class TelegramAdapter implements MessagingAdapter {
       };
       if (o.plain) { params._formatMode = 'legacy-passthrough'; params.link_preview_options = { is_disabled: true }; }
       if (o.buttons?.length) params.reply_markup = { inline_keyboard: [o.buttons.map((b) => ({ text: b.text, callback_data: b.data }))] };
+      if (o.rows) { params.reply_markup = { inline_keyboard: inlineRows(o.rows) }; params.entities = firstLineBold(text); }
       // A threaded reply only: never falls back to an unthreaded send when the target is refused.
       if (replyToMessageId !== undefined) params.reply_parameters = { message_id: replyToMessageId, allow_sending_without_reply: false };
       const result = await this.apiCall('sendMessage', params) as { message_id: number };

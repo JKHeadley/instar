@@ -70,6 +70,8 @@ describe('buildAgentLink', () => {
     expect(withComment.ok && withComment.url).toContain('&c=p1%3A12345678');
     const card = buildAgentLink(ID, { target: 'card', ref: 'wc_0123456789abcdef' });
     expect(card.ok && parseAgentLink(card.url.split('#')[1])).toEqual({ id: ID, target: 'card', ref: 'wc_0123456789abcdef', comment: null });
+    const trust = buildAgentLink(ID, { target: 'trust', ref: 'tr-0123456789ab-ABC123' });
+    expect(trust.ok && trust.url).toBe(`https://instar.sh/a#v=1&i=${ID}&t=trust&r=tr-0123456789ab-ABC123`);
     expect(buildAgentLink(ID, { target: 'card', ref: 123 })).toEqual({ ok: false, error: 'bad-target' });
     const tg = buildAgentLink(ID, { target: 'conversation', ref: 144473 });
     expect(tg.ok && tg.link.ref).toBe('tg:144473');

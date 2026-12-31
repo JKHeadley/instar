@@ -130,20 +130,24 @@ function isSignIn(service: string, action: string, input: Record<string, unknown
  * tool. Read from the source of the Google Workspace connector (gdrive/drive_tools.py): `revoke` deletes the one
  * permission it names, `link_sharing: off` deletes the permissions of "anyone with the link". `update` is not here:
  * it can also raise a role or extend a date, and its input does not say what the role was before.
+ * Two Threadline calls are of the same kind: `revoke` sets another agent to the lowest trust level, and `deny` only
+ * answers how a person refuses a pairing. `oneOf`: exactly one of these names the target, so it cannot be two at once.
  */
-const ACCESS_REMOVALS: Readonly<Record<string, { value: readonly [field: string, value: string]; names: readonly string[] }>> = Object.freeze({
-  'mcp__google-workspace__manage_drive_access': { value: ['action', 'revoke'], names: ['file_id', 'permission_id'] },
-  'mcp__google-workspace__set_drive_file_permissions': { value: ['link_sharing', 'off'], names: ['file_id'] },
+const ACCESS_REMOVALS: Readonly<Record<string, { value: readonly [field: string, value: string]; names: readonly string[]; oneOf?: readonly string[]; note?: string; account?: true }>> = Object.freeze({
+  'mcp__threadline__threadline_trust': { value: ['action', 'revoke'], names: [], oneOf: ['agent', 'fingerprint'], note: 'reason' },
+  'mcp__threadline__threadline_pair': { value: ['action', 'deny'], names: ['fingerprint'] },
+  'mcp__google-workspace__manage_drive_access': { value: ['action', 'revoke'], names: ['file_id', 'permission_id'], account: true },
+  'mcp__google-workspace__set_drive_file_permissions': { value: ['link_sharing', 'off'], names: ['file_id'], account: true },
 });
 
 /** Does this exact call only take access away? Read from the tool name and the input alone, never from a description. */
 export function onlyTakesAccessAway(toolName: string, toolInput: unknown): boolean {
   if (!Object.hasOwn(ACCESS_REMOVALS, toolName) || !toolInput || typeof toolInput !== 'object' || Array.isArray(toolInput)) return false;
-  const { value: [field, value], names } = ACCESS_REMOVALS[toolName];
+  const { value: [field, value], names, oneOf, note, account } = ACCESS_REMOVALS[toolName];
   const input = toolInput as Record<string, unknown>;
-  // The account the connector signs in with may be named; it changes nothing about what the call does.
-  return Object.hasOwn(input, field) && names.every((n) => Object.hasOwn(input, n)) && Object.entries(input).every(([k, v]) =>
-    k === field ? v === value : (names.includes(k) || k === 'user_google_email') && typeof v === 'string' && /^\S+$/.test(v));
+  // The Google account the connector signs in with may be named; it changes nothing about what the call does.
+  return Object.hasOwn(input, field) && names.every((n) => Object.hasOwn(input, n)) && (!oneOf || oneOf.filter((n) => Object.hasOwn(input, n)).length === 1) && Object.entries(input).every(([k, v]) =>
+    k === field ? v === value : oneOf?.includes(k) || k === note ? typeof v === 'string' && v.trim().length > 0 : (names.includes(k) || (account === true && k === 'user_google_email')) && typeof v === 'string' && /^\S+$/.test(v));
 }
 
 /** Instar's own internal services: not person kinds (spec decision 9). A code constant, never config. */
@@ -267,38 +271,6 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
     ...(onlyTakesAccessAway(toolName, toolInput) ? { onlyTakesAccessAway: true as const } : {}),
     actionIdentity: actionIdentityOf(toolName, input),
   };
-}
-
-/**
- * The only actions one Telegram tap may approve, with the effect each is expected to have. An explicit list: a new
- * entry in the effect table is never eligible by itself. The owner's everyday list names merges, so a merge's floor item
- * is expected here; it still asks every time.
- */
-const TAP_ACTIONS: Readonly<Record<string, { kind: string; floor: readonly FloorItem[]; existing: boolean }>> = Object.freeze({
-  github_create_pull_request: { kind: 'codex_apps.write', floor: [], existing: false },
-  github_update_pull_request: { kind: 'codex_apps.modify', floor: [], existing: true },
-  github_merge_pull_request: { kind: 'codex_apps.modify', floor: ['irreversible-outside-role'], existing: true },
-});
-
-/**
- * May one Telegram tap approve this recorded request? The owner agreed that a tap is enough for everyday decisions
- * (work, plans, merges), never for sensitive ones: lasting access, private data, spending, deletion, secrets. Decided
- * only from the request the server recorded: one listed action, on Instar's own repository, on a named pull request
- * when it changes one, with exactly the effect the list expects. Everything else keeps the typed reply; so does a pull
- * request description card, which shows its full difference in the owner's private chat.
- */
-export function tapMayApprove(change: { kind: string; toolName?: string; effectKind?: string; input?: string } | undefined): boolean {
-  if (change?.kind !== 'one-action' || typeof change.toolName !== 'string' || typeof change.input !== 'string') return false;
-  let input: Record<string, unknown> | null;
-  try { input = JSON.parse(change.input) as Record<string, unknown> | null; } catch { return false; } // @silent-fallback-ok: an unreadable input keeps the typed reply
-  const effect = deriveEffect(change.toolName, input);
-  if (!input || !effect || effect.service !== 'codex_apps' || !effect.matched || !Object.hasOwn(TAP_ACTIONS, effect.action)) return false;
-  const expected = TAP_ACTIONS[effect.action];
-  if (effect.kind !== expected.kind || change.effectKind !== expected.kind || effect.floor.some((f) => !expected.floor.includes(f))) return false;
-  if (!Array.isArray(effect.audience) || effect.audience.length !== 1 || effect.audience[0] !== INSTAR_GITHUB_REPOSITORY) return false;
-  // The card names the pull request from one of these fields; they must name exactly one.
-  const numbers = [input.pr_number, input.pull_number, input.number].filter((n) => n !== undefined);
-  return !expected.existing || (numbers.length > 0 && numbers.every((n) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n === numbers[0]));
 }
 
 /** Exact tool names the table marks as reads, per service (written into the hook's fallback file). */

@@ -33,7 +33,7 @@ beforeEach(() => {
   store = new TrustJourneyStore(new LocalFileTrustSink(path.join(dir, 'trust-journey.jsonl')));
   svc = new AccountPathService({
     store, adapters: { telegram: chat }, ownerPlatformId: (a) => (a === 'telegram' ? OWNER : null), installationId: 'inst-1',
-    raisesOf: (c) => ((c as { kind: string }).kind === 'board-policy' ? ['work board policy outward-only'] : [`${(c as { level?: string }).level ?? 'x'}`]),
+    words: () => ({ act: 'change one thing' }), raisesOf: (c) => ((c as { kind: string }).kind === 'board-policy' ? ['work board policy outward-only'] : [`${(c as { level?: string }).level ?? 'x'}`]),
     summarize: (c) => [`change ${JSON.stringify(c)}`], apply: async () => ({ ok: true }), cardTtlDays: () => 7,
   });
 });

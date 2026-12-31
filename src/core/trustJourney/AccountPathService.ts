@@ -4,17 +4,20 @@
  * The agent proposes an exact change. The server writes the request card, sends it into the
  * person's own direct chat, and waits. Only a platform receipt from the adapter's own inbound path,
  * replying `approve <code>` to that card from the person's account under a current acceptance, is
- * consumed. Consumption is recorded durably first; then the proof is issued and the change applied
+ * consumed. In Telegram the card has two buttons, Approve and Not now, and stands in the conversation the request came
+ * from; where others read along and something private is shown, it stands in the private chat instead. Consumption is recorded durably first; then the proof is issued and the change applied
  * through its owner; then the person gets a threaded reply carrying the disclosure.
  */
 import crypto from 'node:crypto';
-import { newApprovalCode, acceptanceStatement, isAcceptanceReply, parseApproveCommand, receiptApproves, renderRequestCard, tapApproves, APPROVE_TAP_PREFIX, DISCLOSURE, TAP_NOTICE,
+import { newApprovalCode, acceptanceStatement, isAcceptanceReply, parseApproveCommand, receiptApproves, renderRequestCard, tapAnswers, parseCardTap, parseConsentTap, consentCard, APPROVE_TAP_PREFIX, NOT_NOW_TAP_PREFIX, AGAIN_TAP_PREFIX, CONSENT_TAP_PREFIX, DISCLOSURE,
   deviceApprovalDisclosure, SET_UP_APPROVALS_TEXT, UNKNOWN_OUTCOME_TEXT,
   type AdapterKind, type Receipt, type RequestRecord } from './accountPath.js';
-import { tapMayApprove, trustGrantProofSubject } from '../../data/effect-kinds.js';
+import { trustGrantProofSubject } from '../../data/effect-kinds.js';
 import { issueOperatorProofFromConsumedReceipt, proposalHashOf, type OperatorProof } from '../TrustRaiseGuard.js';
 import { openRequestCap, PR_DESCRIPTION_TUNING_DEFAULTS } from './prDescriptionTuning.js';
 import { recordConversation } from './TrustJourneyStore.js';
+import { AGAIN_LABEL, APPROVE_LABEL, CANNOT_ASK_AGAIN, NOT_NOW_LABEL, NO_LONGER_NEEDED, NOT_APPROVED, TIME_RAN_OUT, OTHERS_READ_BUTTON, OTHERS_READ_TEXT, approvedText, cardLines, cleanReason, FAILED_TEXT, settledText, statedAction, typedValues, type CardWords, type StatedAction } from './requestCard.js';
+import { TASK_STEP_TOOL } from './taskStep.js';
 import type { DeviceAcceptanceRecord, TrustChange, TrustJourneyStore } from './TrustJourneyStore.js';
 
 /**
@@ -92,16 +95,49 @@ function boundStaleText(s: { detail: string; refreshed: string }): string {
 }
 const HOLDER_MESSAGE = 'This machine is not the one deciding approvals right now. Try again in a moment.';
 
+export interface CardButton { text: string; data?: string; url?: string }
+
+/** Cards with buttons. Only Telegram has them; a port without them keeps the typed reply. */
+export interface ButtonCardPort {
+  /** Posts plain text with rows of buttons in one topic of the agent's own group, or (null) in the owner's private chat. */
+  send(topicId: number | null, text: string, rows: CardButton[][]): Promise<{ chatId: string; messageId: string; topicId?: string } | null>;
+  /** Replaces a posted card's text and its buttons; without `rows` none stay. */
+  edit(chatId: string, messageId: string, text: string, rows?: CardButton[][]): Promise<boolean>;
+  /** Where the request came from: a topic, a conversation that is not in Telegram ('private'), or unknown (null). */
+  origin(raisedBy?: string, originConversation?: string): { topicId: number } | 'private' | null;
+  /** True only when it is certain that nobody but the owner reads this topic. */
+  ownerAlone(topicId: number): Promise<boolean>;
+  /** The chat a topic of the agent's own belongs to. */
+  groupChatOf?(topicId: string): string | null;
+  /** The link that opens the private chat and hands `start` to the bot there, or null when it is not known. */
+  privateLink(start: string): Promise<string | null>;
+}
+
 export interface DirectChatPort {
   /** Sends into the person's direct chat. Returns the chat id and message id, or null when it could not be delivered. */
   sendDirect(platformUserId: string, text: string): Promise<{ chatId: string; messageId: string } | null>;
-  /** Posts a card with one Approve button in the conversation of the session that asked (its general topic when none). */
-  sendWithApproveButton?(platformUserId: string, text: string, data: string, raisedBy?: string): Promise<{ chatId: string; messageId: string; topicId: string } | null>;
-  /**
-   * A threaded reply to one message in that chat. Returns false when the platform refused it. With `topicId` it goes
-   * to that topic of the agent's own conversation, unthreaded when the thread is refused.
-   */
-  replyTo(chatId: string, messageId: string, text: string, topicId?: string): Promise<boolean>;
+  /** A threaded reply to one message in that chat. Returns false when the platform refused it. */
+  replyTo(chatId: string, messageId: string, text: string): Promise<boolean>;
+  cards?: ButtonCardPort;
+}
+
+/** Who asks, from where and why. `raisedBy` is absent when no session stands behind the request (a program). */
+export interface ProposeOptions {
+  raisedBy?: string;
+  originConversation?: string;
+  /** The agent's own sentence why, already given. */
+  reason?: string;
+  /** Its words for what happens and to what, for an action this program has none for. */
+  act?: StatedAction;
+  /** Passed on by another machine of this agent: where the card belongs, and that a session made the call. */
+  cardPlace?: string;
+  fromSession?: boolean;
+  /** No session stands behind the request: the session of the conversation it belongs to is asked for the reason. */
+  noSession?: true;
+  /** The owner asked for this on a surface of their own (the app, the dashboard): it needs no conversation. */
+  ownerSurface?: boolean;
+  /** Runs on the final answer, also when the request waited for its reason first. */
+  finish?: (r: ProposeResult) => Promise<ProposeResult>;
 }
 
 export interface AccountPathDeps {
@@ -113,11 +149,24 @@ export interface AccountPathDeps {
   /** What this change would widen right now; empty means it is not a raise. */
   raisesOf: (change: TrustChange) => string[];
   /** Plain sentences the card shows, written by the server from the change. */
-  summarize: (change: TrustChange, surface?: 'chat') => string[];
+  /** The exact change for the record; with `shown`, the words a person reads: the request itself first, or what an approval did. */
+  summarize: (change: TrustChange, shown?: ShownAs) => string[];
   /** Applies the change through its owner with the proof. Throws or returns ok:false on failure. */
   apply: (change: TrustChange, proof: OperatorProof) => Promise<{ ok: boolean; detail?: string }>;
   cardTtlDays: () => number;
-  /** `trustJourney.telegramApproveTap`: may a Telegram card carry an Approve button, and may a tap count. Absent: no. */
+  /** The words of a card, from the change alone (requestCard.ts). */
+  words: (change: TrustChange, title?: string, act?: StatedAction) => CardWords;
+  /** A day and hour as the owner reads it. */
+  sayWhen?: (iso: string) => string;
+  /** The agent's name as the owner knows it. */
+  agentName: () => string;
+  /** The name of the thing a change acts on, when the call only has its number (a pull request's title). */
+  titleOf?: (change: TrustChange) => Promise<string | undefined>;
+  /** One message to the session that asked. False when it could not be delivered. */
+  tellCaller?: (raisedBy: string, text: string) => Promise<boolean>;
+  /** One message to whoever works in that conversation now, or to one new session there. False when neither is possible. */
+  tellWork?: (conversation: string, text: string) => Promise<boolean>;
+  /** `trustJourney.telegramApproveTap`: may a Telegram card have buttons, and may a tap count. Absent: no. */
   approveTap?: () => boolean;
   /** Is this machine the serving-lease holder (absent: a single machine, always true). */
   holdsLease?: () => boolean;
@@ -136,6 +185,14 @@ export interface AccountPathDeps {
   now?: () => Date;
   log?: (event: string, detail: Record<string, unknown>) => void;
 }
+
+const sha256 = (s: string): string => crypto.createHash('sha256').update(s).digest('hex');
+/** Binds one request to the words it was shown with. The change keeps its own hash, by which a repeat is recognised. */
+export const cardHashOf = (proposalHash: string, reason?: string, title?: string, act?: StatedAction): string => sha256(JSON.stringify([proposalHash, reason ?? null, title ?? null, act?.act ?? null, act?.target ?? null]));
+/** What "Open it" hands to the bot: it only finds a card, never answers one. */
+const openToken = (requestId: string): string => sha256(`open:${requestId}`).slice(0, 32);
+const OPEN_CARD = /^\/start r-([0-9a-f]{32})$/;
+const conversationOf = (o: ProposeOptions): string | undefined => o.originConversation ?? o.cardPlace;
 
 /** The exact value a proof names for a change: the same shape the trust owners hash. */
 export function proofSubject(change: TrustChange): unknown {
@@ -163,6 +220,10 @@ export type ProposeResult =
   | { status: 'undelivered' | 'delivery-unconfirmed'; message: string; requestId?: string }
   | { status: 'not-recorded'; message: string }
   | { status: 'too-large' | 'too-many-open' | 'too-many-undelivered' | 'withdrawn-recently'; message: string }
+  /** No card yet: the agent first says in one sentence why (`answerReason` with this `ask`). */
+  | { status: 'needs-reason'; ask: string; message: string }
+  /** No card: it is not known which conversation asked, or the owner already said "Not now". */
+  | { status: 'no-origin' | 'declined' | 'unclear'; message: string }
   /** Description route: a description diff that does not fit a card, and a description that could not be read. */
   | { status: 'too-large-change' | 'baseline-unreadable' | 'baseline-taken' | 'no-change' | 'handover-pending'; message: string }
   /** Round 8: a description request the server could not make durable, refused with its reason (never held in memory). */
@@ -171,8 +232,16 @@ export type ProposeResult =
    *  consumed and applied on the holder, so it would change the holder's settings, not this machine's. */
   | { status: 'other-machine'; message: string };
 
+/** `settled`: the request is over, so its effect may no longer be readable. `approved`: the sentence after a yes. */
+/** `whole`: for the paired app, whose Face ID confirms exactly what it shows, the exact change follows the plain words. */
+export interface ShownAs { whole?: boolean; reason?: string; title?: string; act?: StatedAction; settled?: boolean; approved?: 'may' | 'done' }
+/** What the words of a request are rebuilt from. */
+type ShownRequest = { change?: TrustChange; proposalHash: string; requestId: string; status?: RequestRecord['status']; cardReason?: string; cardTitle?: string; cardAct?: StatedAction; cardHash?: string };
+
 /** The card's change lines may not exceed this (the card must fit whole in one message). */
 export const MAX_CARD_SUMMARY = 3000;
+/** The whole card with buttons; Telegram takes 4,096 characters. */
+const MAX_BUTTON_CARD = 3900;
 
 /** Compatibility with the shipped native decoder: 40 lines of 400 Characters.
  * Code points are at least as numerous as Swift grapheme clusters. Never truncate
@@ -206,9 +275,17 @@ export const MAX_OPEN_REQUESTS = PR_DESCRIPTION_TUNING_DEFAULTS.openRequestCap;
 export type ReceiptOutcome =
   | 'duplicate' | 'not-recorded' | 'acceptance-recorded' | 'not-for-us' | 'instruction-sent' | 'refused' | 'approved' | 'apply-failed';
 
-export const TAP_OFF_TEXT = 'This button is not turned on. Send approve and the code to me in our private chat instead.';
-export const TAP_NOT_OWNER_TEXT = 'Only the owner can approve this.';
+export const TAP_OFF_TEXT = 'Buttons are switched off right now, so nothing was changed.';
+const OTHER_MACHINE_TEXT = 'Approvals are handled on another of my machines right now; this tap did nothing. Tap again in a minute.';
+export const TAP_NOT_OWNER_TEXT = 'Only the owner can answer this.';
+/** How long a request waits for the agent's reason before it is recorded as not asked. */
+export const REASON_WAIT_MS = 30 * 60_000;
+/** After "Not now" the same request needs this much time and a new reason. */
+export const DECLINED_REST_MS = 24 * 60 * 60_000;
+const restEnds = (r: RequestRecord): number => new Date(r.declinedAt ?? r.expiresAt).getTime() + DECLINED_REST_MS;
+const NEEDS_REASON_TEXT = 'No card was sent yet. Say in one sentence what happens and why, so that the owner can decide (name the file or the thing if the call only has its number)';
 const TAP_ALREADY_TEXT = 'This request was already approved, so nothing more changed.';
+const TAP_THE_CARD_TEXT = 'Please tap Approve or Not now on the card.';
 const TAP_PROCESSING_TEXT = 'I am still processing this request.';
 
 export class AccountPathService {
@@ -250,14 +327,85 @@ export class AccountPathService {
     }
   }
 
-  async propose(change: TrustChange, principal = 'owner', opts: { raisedBy?: string; originConversation?: string } = {}): Promise<ProposeResult> {
-    return this.proposeRecorded(change, principal, opts, false);
+  /** Requests that still wait for the agent's reason. In memory: after a restart the agent simply asks again. */
+  private readonly waitingForReason = new Map<string, { change: TrustChange; principal: string; opts: ProposeOptions; forAdmission: boolean; at: number }>();
+  private readonly notAsked: Array<{ raisedBy: string | null; what: string; at: string }> = [];
+
+  async propose(change: TrustChange, principal = 'owner', opts: ProposeOptions = {}): Promise<ProposeResult> {
+    return this.finishWith(opts, await this.proposeRecorded(change, principal, opts, false));
   }
 
-  private async proposeRecorded(change: TrustChange, principal: string, opts: { raisedBy?: string; originConversation?: string }, forAdmission: boolean): Promise<ProposeResult> {
-    const result = await this.proposeLocal(change, principal, forAdmission, opts.raisedBy, opts.originConversation);
+  private async finishWith(opts: ProposeOptions, r: ProposeResult): Promise<ProposeResult> {
+    return opts.finish && r.status !== 'needs-reason' ? opts.finish(r) : r;
+  }
+
+  private async proposeRecorded(change: TrustChange, principal: string, opts: ProposeOptions, forAdmission: boolean): Promise<ProposeResult> {
+    const result = await this.proposeLocal(change, principal, forAdmission, opts);
     if (opts.raisedBy && 'requestId' in result && result.requestId) await this.recordOrigin(result.requestId, opts.raisedBy);
     return result;
+  }
+
+  /** The agent's sentence for a request that waits for it. The card goes out from here. */
+  async answerReason(ask: string, reason: unknown, action?: unknown, target?: unknown): Promise<ProposeResult | { status: 'unknown-ask' | 'bad-reason'; message: string }> {
+    const waiting = this.waitingForReason.get(ask);
+    if (!waiting) return { status: 'unknown-ask', message: 'No request waits for this reason any more. Make the original call again.' };
+    const clean = cleanReason(reason);
+    if (!clean) return { status: 'bad-reason', message: 'Say it in one plain sentence of 8 to 240 characters, without a password or key.' };
+    if (typedValues(waiting.change).some((v) => [reason, action, target].some((x) => String(x).toLowerCase().includes(v.toLowerCase())))) return { status: 'bad-reason', message: 'Your answer repeats something that this call types into the sign-in page. Say it without that.' };
+    const act = statedAction(action, target) ?? undefined;
+    const unclear = this.d.words(waiting.change, undefined, act).unclear;
+    if (unclear?.ask) return { status: 'bad-reason', message: `Nothing was sent, because ${unclear.why}. Send { ask, reason, action, target } with ${unclear.ask}. The action has 8 to 160 characters.` };
+    this.waitingForReason.delete(ask);
+    const opts = { ...waiting.opts, reason: clean, ...(act ? { act } : {}) };
+    const r = await this.proposeRecorded(waiting.change, waiting.principal, opts, waiting.forAdmission);
+    return this.finishWith(opts, waiting.forAdmission ? await this.presentLocal(r) : r);
+  }
+
+  /** Requests no owner ever saw because the agent gave no reason, newest last. */
+  notAskedRequests(): ReadonlyArray<{ raisedBy: string | null; what: string; at: string }> { return this.notAsked; }
+
+  private async waitForReason(change: TrustChange, principal: string, opts: ProposeOptions, forAdmission: boolean, proposalHash: string): Promise<ProposeResult> {
+    // Two conversations can ask for the same thing at once: each has its own answer to give.
+    const ask = `ra-${sha256(JSON.stringify([proposalHash, opts.raisedBy ?? '', conversationOf(opts) ?? ''])).slice(0, 16)}`;
+    this.waitingForReason.set(ask, { change, principal, opts, forAdmission, at: this.now().getTime() });
+    const also = this.d.words(change).unclear?.ask;
+    const message = `${NEEDS_REASON_TEXT}: POST /trust/requests/reason with {"ask":"${ask}","reason":"…"${also ? ',"action":"…","target":"…"' : ''}}. The server then sends the card itself.${also ? ` It also needs ${also}.` : ''}`;
+    if (opts.noSession) void this.tell(undefined, conversationOf(opts), `A program of yours asked for the owner's approval to ${this.d.words(change).act} and gave no reason. If the work of this conversation needs it: ${message} If not, do nothing; after 30 minutes it counts as not asked.`);
+    return { status: 'needs-reason', ask, message };
+  }
+
+  /**
+   * Once a minute on the machine that decides: cards whose time is over say so, and a request whose reason never came is
+   * recorded as not asked and told to the session, so nothing waits in silence.
+   */
+  async tick(): Promise<void> {
+    if (!this.holds()) return;
+    const now = this.now().getTime();
+    for (const r of this.d.store.allRequests()) {
+      if (r.status !== 'open' || new Date(r.expiresAt).getTime() > now || this.inFlight.has(r.requestId) || this.d.store.requestConsumedOrPending(r.requestId)) continue;
+      const w = await this.d.store.write('request-status', { requestId: r.requestId, status: 'expired' });
+      if (w.ok) await this.settleCard(r, TIME_RAN_OUT);
+    }
+    for (const [ask, x] of this.waitingForReason) {
+      if (now - x.at < REASON_WAIT_MS) continue;
+      this.waitingForReason.delete(ask);
+      const what = this.d.words(x.change).act;
+      this.notAsked.push({ raisedBy: x.opts.raisedBy ?? null, what, at: new Date(now).toISOString() });
+      if (this.notAsked.length > 50) this.notAsked.shift();
+      this.d.log?.('trust-request-not-asked', { ask, kind: x.change.kind, raisedBy: x.opts.raisedBy });
+      await this.tell(x.opts.raisedBy, conversationOf(x.opts), `Not asked: the owner has not seen your request to ${what}, because no reason came within 30 minutes. If it is still needed, make the call again and give the reason.`);
+    }
+  }
+
+  /** The session that asked hears it; if it is gone, whoever carries on the work of its conversation does. */
+  private async tell(raisedBy: string | undefined, conversation: string | undefined, text: string): Promise<void> {
+    let ok = false;
+    if (raisedBy && this.d.tellCaller) try { ok = await this.d.tellCaller(raisedBy, text); } catch { ok = false; } // @silent-fallback-ok: the conversation is told next
+    if (!ok && conversation && this.d.tellWork) try { ok = await this.d.tellWork(conversation, text); } catch { ok = false; } // @silent-fallback-ok: logged just below; the answer stands on the card and in the record
+    if (!ok && (raisedBy || conversation)) this.d.log?.('trust-caller-not-told', { raisedBy, conversation });
+  }
+  private tellAsker(req: RequestRecord, text: string): Promise<void> {
+    return this.tell(this.d.store.requestOrigin(req.requestId)?.raisedBy, this.d.store.requestConversation(req.requestId)?.originConversation ?? req.cardConversation, text);
   }
 
   /**
@@ -265,11 +413,11 @@ export class AccountPathService {
    * approval surfaces, so the asking session hears "waiting" only for a request the owner can act on now. Other
    * callers (the app setup flow, /trust/requests) keep `propose`'s answers.
    */
-  async proposeForAdmission(change: TrustChange, principal = 'owner', opts: { raisedBy?: string; originConversation?: string } = {}): Promise<ProposeResult> {
+  async proposeForAdmission(change: TrustChange, principal = 'owner', opts: ProposeOptions = {}): Promise<ProposeResult> {
     // Bug B (Chief 546e7628): the setup-state refusal is decided inside the serialized proposal, on the same
     // delivery read that chooses where a request would be stored (Identity hold b276a66c), never by a separate
     // earlier read that a state change could slip past.
-    return this.presentLocal(await this.proposeRecorded(change, principal, opts, true));
+    return this.finishWith(opts, await this.presentLocal(await this.proposeRecorded(change, principal, opts, true)));
   }
 
   /** Who raised the request, as the calling session named itself. A label only; a failure changes nothing about the request. */
@@ -309,18 +457,23 @@ export class AccountPathService {
     return { status: result.status === 'undelivered' ? 'undelivered' : 'delivery-unconfirmed', requestId: req.requestId, message: ('message' in result && result.message) || 'The request is saved, but delivery of an actionable approval request to the current owner could not be confirmed. Nothing was approved.' };
   }
 
-  private async proposeLocal(change: TrustChange, principal = 'owner', forAdmission = false, raisedBy?: string, originConversation?: string): Promise<ProposeResult> {
+  private async proposeLocal(change: TrustChange, principal: string, forAdmission: boolean, opts: ProposeOptions): Promise<ProposeResult> {
+    // Looked up outside the serialized part, and only once the agent has said why: the first answer to a tool call is quick.
+    const title = opts.reason && this.buttons() ? await this.d.titleOf?.(change).catch(() => undefined) : undefined; // @silent-fallback-ok: the card then names the number
     // Reserve fresh-request admission through the durable write, never across an external chat call.
+    const prepared = await this.oneAtATime(() => this.prepareProposal(change, principal, forAdmission, opts, title));
+    return typeof prepared === 'function' ? prepared() : prepared;
+  }
+  /** Everything that opens a request runs here, one after the other. */
+  private async oneAtATime<T>(open: () => Promise<T>): Promise<T> {
     const before = this.proposalTail;
     let release!: () => void;
     this.proposalTail = new Promise<void>((done) => { release = done; });
     await before;
-    let prepared: ProposeResult | (() => Promise<ProposeResult>);
-    try { prepared = await this.prepareProposal(change, principal, forAdmission, raisedBy, originConversation); } finally { release(); }
-    return typeof prepared === 'function' ? prepared() : prepared;
+    try { return await open(); } finally { release(); }
   }
 
-  private async prepareProposal(change: TrustChange, principal: string, forAdmission = false, raisedBy?: string, originConversation?: string): Promise<ProposeResult | (() => Promise<ProposeResult>)> {
+  private async prepareProposal(change: TrustChange, principal: string, forAdmission: boolean, opts: ProposeOptions, title?: string): Promise<ProposeResult | (() => Promise<ProposeResult>)> {
     if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
     if (this.d.raisesOf(change).length === 0) return { status: 'not-a-raise' };
     const delivery = await this.approvalDelivery(principal);
@@ -334,12 +487,28 @@ export class AccountPathService {
     // Decision 5 amendment, Change A: while app approvals are still being set up, a tool's request goes to the owner's
     // configured private chat as today's typed-reply card (the same carrier as state "none"). Decided here, once, so
     // the repeat-ask branch below keeps the same carrier (correction 3). An owner-raised request (forAdmission false)
-    // keeps the device carrier through setup, so turning approvals on still shows it.
-    const app = delivery.state === 'accepted' || (delivery.state === 'setup' && !(forAdmission && adapter));
+    // keeps the device carrier through setup, so turning approvals on still shows it, unless the owner's chat has cards
+    // with buttons: a phone that is paired but was never set up to approve is then no dead end.
+    // A phone that does approve keeps its Face ID.
+    const { raisedBy, originConversation } = opts;
+    const cards = adapter === 'telegram' ? this.buttons() : null;
+    const app = delivery.state === 'accepted' || (delivery.state === 'setup' && !(adapter && (forAdmission || cards)));
     const proposalHash = proposalHashOf(proofSubject(change));
-    const dup = this.d.store.openRequests().find((r) => r.proposalHash === proposalHash && r.principal === principal && new Date(r.expiresAt) > this.now());
+    let dup = this.d.store.openRequests().find((r) => r.proposalHash === proposalHash && r.principal === principal && new Date(r.expiresAt) > this.now());
+    // An older request that sits on the device route while no phone approves could never be answered: it ends here, and
+    // the card below replaces it, so there are never two.
+    // The same goes for one from an older version that does not say what happens, for an older card that asks for a typed code, and, once the buttons are switched off, for one that has them.
+    const vague = !!dup?.change && !!this.d.words(dup.change, dup.cardTitle, dup.cardAct).unclear;
+    const outdated = !!dup && (vague || !app && (cards ? dup.adapter === 'device' || (dup.adapter === 'telegram' && !!dup.cardMessageId && !dup.cardButtons && !dup.cardTopicId)
+      : dup.adapter === 'telegram' && (!!dup.cardButtons || !!dup.cardTopicId)));
+    if (dup && outdated && !this.inFlight.has(dup.requestId) && !this.d.store.requestConsumedOrPending(dup.requestId)) {
+      const w = await this.d.store.write('request-status', { requestId: dup.requestId, status: 'superseded' });
+      if (!w.ok) return { status: 'not-recorded', message: 'The older request could not be closed, so no card was sent. Try again.' };
+      if (dup.adapter === 'telegram') await this.d.adapters.telegram?.cards?.edit(dup.cardChatId, dup.cardMessageId, this.settled(dup, NO_LONGER_NEEDED)).catch(() => false); // @silent-fallback-ok: the old card is closed in the record and approves nothing
+      dup = undefined;
+    }
     if (dup) {
-      const derived = app ? this.derivedSummary(dup) : null;
+      const derived = app ? this.derivedSummary(dup, true) : null;
       if (app && !derived) return { status: 'not-recorded', message: 'This request does not match the change it would make. The existing request is unchanged; ask for a fresh request.' };
       if (app && !appApprovalSummaryLines(derived!)) return { status: 'too-large', message: 'This request cannot be shown whole in this app. The existing request is unchanged; split the change into smaller requests.' };
       if (app) {
@@ -350,6 +519,11 @@ export class AccountPathService {
           if (w.ok && this.holds()) this.notifyDevices('trust-request', `trust-request:${dup.requestId}`);
         }
         return { status: delivery.state === 'accepted' ? 'sent' : 'awaiting-acceptance', via: 'device', requestId: dup.requestId, code: dup.code, expiresAt: dup.expiresAt, deduped: true, message: delivery.message };
+      }
+      // A card that did not reach the chat is sent again by the same request.
+      if (cards && !dup.cardMessageId && !this.deliveryReservations.has(dup.requestId) && this.d.store.acceptance(principal, 'telegram')?.accountId === dup.approverPlatformId) {
+        const again = dup;
+        return () => this.sendCard(again, false, delivery.state === 'accepted');
       }
       if (dup.adapter === 'device') return { status: 'no-approver', requestId: dup.requestId, message: delivery.message };
       return { status: dup.cardMessageId ? 'sent' : 'awaiting-acceptance', via: 'chat', requestId: dup.requestId, code: dup.code, expiresAt: dup.expiresAt, deduped: true,
@@ -373,8 +547,38 @@ export class AccountPathService {
     if (!app && !adapter) return { status: 'no-approver', message: `Nothing can approve this yet. ${delivery.message} ${SET_UP_APPROVALS_TEXT}` };
     const recentlyWithdrawn = this.d.store.allRequests().find((r) => r.proposalHash === proposalHash && r.principal === principal && r.status === 'withdrawn' && new Date(r.expiresAt) > this.now());
     if (recentlyWithdrawn) return { status: 'withdrawn-recently', message: `This exact change was withdrawn by the agent and cannot be asked again until ${recentlyWithdrawn.expiresAt}.` };
+    // A "Not now" holds on every way a request can take: in Telegram and on the phone. Only the owner's own
+    // switch (their PIN or Face ID stands before it) asks anew at once: then the owner is asking, not the agent.
+    // A "Not now" that the owner took back themselves ("Ask me again") counts no more; what they answered then does.
+    const same = this.d.store.allRequests().filter((r) => r.proposalHash === proposalHash && r.principal === principal);
+    const refused = opts.ownerSurface ? [] : same.filter((r) => r.status === 'declined' && !same.some((x) => x.againOf === r.requestId));
+    const resting = refused.find((r) => this.now().getTime() < restEnds(r));
+    if (resting) {
+      return { status: 'declined', message: `The owner said "Not now" to exactly this. ${this.ifStillWanted(resting)}` };
+    }
+    if (refused.length > 0 && !opts.reason) return this.waitForReason(change, principal, opts, forAdmission, proposalHash);
+    if (refused.some((r) => (r.cardReason ?? '').toLowerCase() === (opts.reason ?? '').toLowerCase())) {
+      return { status: 'declined', message: 'The owner said "Not now" to exactly this with the same reason. Only a new reason makes a new request.' };
+    }
+    // What happens, or to what, is not known: no request on any surface, whatever the reason says.
+    const unclear = this.d.words(change, title, opts.act).unclear;
+    if (unclear && !unclear.ask) return { status: 'unclear', message: unclear.answer ?? `Nothing was asked: the owner could not see what this does, because ${unclear.why}. Make a call that shows it, or do this another way. Do not ask for a wider permission because of this.` };
+    if (unclear) return this.waitForReason(change, principal, opts, forAdmission, proposalHash);
+    // Without a session behind it, the one that works in its conversation is asked (`noSession`). The owner's own switch needs no reason.
+    // The text change of a pull request and the list of waiting work cards are their own explanation.
+    const sessionCanSay = !!(raisedBy || opts.fromSession || opts.noSession) && change.kind !== 'pr-description-diff' && change.kind !== 'board-policy-bound';
+    if (app && !opts.reason && sessionCanSay) return this.waitForReason(change, principal, opts, forAdmission, proposalHash);
+    let cardConversation: string | undefined;
+    if (cards && !app) {
+      const place = opts.ownerSurface ? 'private' as const : cards.origin(raisedBy, originConversation ?? opts.cardPlace);
+      if (!place) return { status: 'no-origin', message: 'No card was sent: it is not known which conversation this request belongs to, so the owner could not see what it is about. Make the call from the conversation the work belongs to.' };
+      cardConversation = place === 'private' ? 'private' : `telegram:topic:${place.topicId}`;
+      const words = this.d.words(change, title, opts.act);
+      if (!opts.reason && sessionCanSay) return this.waitForReason(change, principal, opts, forAdmission, proposalHash);
+      if (cardLines(this.d.agentName(), words, opts.reason).join('\n').length > MAX_BUTTON_CARD) return { status: 'too-large', message: 'This change is too large to show whole on one card, so no card was sent. Split it into smaller changes.' };
+    }
     const summary = this.d.summarize(change);
-    if (summary.join('\n').length > MAX_CARD_SUMMARY || (app && !appApprovalSummaryLines(summary))) return { status: 'too-large', message: 'This change is too large to show whole on one card, so no card was sent. Split it into smaller changes.' };
+    if (summary.join('\n').length > MAX_CARD_SUMMARY || (app && !appApprovalSummaryLines(this.d.summarize(change, { reason: opts.reason, title, act: opts.act, whole: true })))) return { status: 'too-large', message: 'This change is too large to show whole on one card, so no card was sent. Split it into smaller changes.' };
     const live = this.d.store.openRequests().filter((r) => r.principal === principal && new Date(r.expiresAt) > this.now());
     // Chief 97f33cbd addition 1: a device request no accepted device can show neither counts nor holds a place.
     const deviceShowable = delivery.state === 'accepted';
@@ -392,6 +596,7 @@ export class AccountPathService {
     // Description route: a description diff request is stamped minReader 3. An older reader accepts `request`
     // records but cannot show this kind, so it closes the request as superseded instead of failing to render it.
     const base = { requestId, code, proposalHash, principal, adapter: carrier, approverPlatformId: ownerId, expiresAt, status: 'open' as const, change, summary, cardMessageId: '', cardChatId: '',
+      ...(opts.reason ? { cardReason: opts.reason } : {}), ...(title ? { cardTitle: title } : {}), ...(opts.act ? { cardAct: opts.act } : {}), ...(cardConversation ? { cardConversation } : {}), cardHash: cardHashOf(proposalHash, opts.reason, title, opts.act),
       ...(change.kind === 'board-policy-bound' ? { minReader: 2 } : change.kind === 'pr-description-diff' ? { minReader: change.split || change.fullDiff ? 4 : 3 } : {}) };
     if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
     // Reserve before the durability await so an independent acceptance flush cannot take this slot.
@@ -418,25 +623,37 @@ export class AccountPathService {
       try {
       if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
       if (this.d.store.acceptance(principal, adapter!)?.accountId !== ownerId) {
-        if (!(await this.sendAcceptanceStatement(principal, adapter!, ownerId))) return { status: 'undelivered', requestId, message: 'The acceptance message could not be delivered to the owner’s private chat. The request remains visible in Needs-you and in the Instar app. Nothing was approved.' };
+        const asked = await this.sendAcceptanceStatement(principal, adapter!, ownerId);
+        if (asked === 'declined') {
+          await this.d.store.write('request-status', { requestId, status: 'superseded' });
+          return { status: 'no-approver', message: 'The owner does not want approvals in Telegram for now, so no card was sent.' };
+        }
+        if (!asked) return { status: 'undelivered', requestId, message: 'The acceptance message could not be delivered to the owner’s private chat. The request remains visible in Needs-you and in the Instar app. Nothing was approved.' };
         return { status: 'awaiting-acceptance', via: 'chat', requestId, code, expiresAt };
       }
-      return await this.sendCard(base, creatorReserved, deviceShowable, raisedBy);
+      return await this.sendCard(base, creatorReserved, deviceShowable);
       } finally { if (creatorReserved) this.deliveryReservations.delete(requestId); }
     };
   }
 
   /** True when the statement is in the person's chat (sent now, or within the last day). */
-  private async sendAcceptanceStatement(principal: string, adapter: AdapterKind, ownerId: string): Promise<boolean> {
+  private async sendAcceptanceStatement(principal: string, adapter: AdapterKind, ownerId: string): Promise<boolean | 'declined'> {
     const sent = this.d.store.acceptanceStatementSent(principal, adapter);
-    if (sent?.accountId === ownerId && this.now().getTime() - new Date(sent.at).getTime() < 86_400_000) return true;
+    const cards = adapter === 'telegram' ? this.buttons() : null;
+    if (sent?.accountId === ownerId && this.now().getTime() - new Date(sent.at).getTime() < 86_400_000) return sent.declined ? 'declined' : true;
+    if (cards) {
+      const card = this.consent(ownerId);
+      const r = await cards.send(null, card.text, [[{ text: 'I agree', data: `${CONSENT_TAP_PREFIX}y:${card.hash}` }, { text: NOT_NOW_LABEL, data: `${CONSENT_TAP_PREFIX}n:${card.hash}` }]]).catch(() => null); // @silent-fallback-ok: caller reports it as not delivered
+      if (r) return (await this.d.store.write('acceptance-sent', { principal, adapter, accountId: ownerId, statementMessageId: r.messageId })).ok;
+      this.d.log?.('trust-acceptance-undelivered', { adapter });
+      return false;
+    }
     const statement = acceptanceStatement({ adapter, accountId: ownerId, installationId: this.d.installationId });
     const text = [
       'Before I can ask you to approve changes to what I may do on my own, I need your acceptance once.',
       'If you agree, send this sentence back to me exactly as written:',
       '',
       statement,
-      ...(adapter === 'telegram' && this.tapReady() ? ['', TAP_NOTICE] : []),
     ].join('\n');
     let r: { chatId: string; messageId: string } | null;
     try { r = await this.d.adapters[adapter]!.sendDirect(ownerId, text); } catch { return false; } // @silent-fallback-ok: caller reports uncertain delivery, never approval
@@ -445,8 +662,75 @@ export class AccountPathService {
     return false;
   }
 
+  private consent(ownerId: string): { text: string; hash: string } {
+    return consentCard({ who: this.d.agentName(), accountId: ownerId, installationId: this.d.installationId });
+  }
+
+  /**
+   * The card with its two buttons, in the conversation the request came from. Where somebody else may read along and the
+   * card shows anything private, only a neutral line stands there and the card itself goes to the owner's private chat.
+   */
+  private async postButtonCard(cards: ButtonCardPort, req: RequestRecord & { change?: TrustChange }): Promise<{ chatId: string; messageId: string; topicId?: string; notice?: { topicId: string; messageId: string } } | null> {
+    const words = this.d.words(req.change!, req.cardTitle, req.cardAct);
+    const { text, rows } = this.cardFace(req, words);
+    const topic = Number(/^telegram:topic:(\d+)$/.exec(req.cardConversation ?? '')?.[1] ?? NaN);
+    if (!Number.isSafeInteger(topic)) return cards.send(null, text, rows);
+    // The agent's reason and what a change contains are private, also where the project itself is public.
+    const whole = await cards.ownerAlone(topic).catch(() => false); // @silent-fallback-ok: not certain means somebody may read along
+    if (whole) return cards.send(topic, text, rows);
+    const sent = await cards.send(null, text, rows);
+    if (!sent) return null;
+    const link = await cards.privateLink(`r-${openToken(req.requestId)}`).catch(() => null); // @silent-fallback-ok: the line then stands without a button
+    const notice = await cards.send(topic, link ? OTHERS_READ_TEXT : `${OTHERS_READ_TEXT} It is in our private chat.`, link ? [[{ text: OTHERS_READ_BUTTON, url: link }]] : []).catch(() => null); // @silent-fallback-ok: the card itself is delivered; logged below
+    if (!notice) this.d.log?.('trust-notice-undelivered', { requestId: req.requestId });
+    return { ...sent, ...(notice?.topicId ? { notice: { topicId: notice.topicId, messageId: notice.messageId } } : {}) };
+  }
+
+  private cardFace(req: RequestRecord, words: CardWords): { text: string; rows: CardButton[][] } {
+    return { text: cardLines(this.d.agentName(), words, req.cardReason).join('\n'), rows: [
+      ...(words.link ? [[{ text: words.link.text, url: words.link.url }]] : []),
+      [{ text: APPROVE_LABEL, data: `${APPROVE_TAP_PREFIX}${req.code}` }, { text: NOT_NOW_LABEL, data: `${NOT_NOW_TAP_PREFIX}${req.code}` }],
+    ] };
+  }
+
+  /**
+   * Whether the owner can take this "Not now" back with one tap: for a day, once, and on the card itself. Not for a text
+   * change or a signing step: what they were shown for belongs to that hour, and their own tools ask anew.
+   */
+  private canAskAgain(req: RequestRecord & { change?: TrustChange }): boolean {
+    const c = req.change;
+    return req.status === 'declined' && !req.againOf && !!req.cardButtons && !!req.cardMessageId && !!this.buttons() && this.now().getTime() < restEnds(req)
+      && !!c && c.kind !== 'pr-description-diff' && c.kind !== 'board-policy-bound' && !(c.kind === 'one-action' && c.toolName === TASK_STEP_TOOL);
+  }
+  /** What the agent does, and says, when the owner still wants what they said "Not now" to. */
+  private ifStillWanted(req: RequestRecord & { change?: TrustChange }): string {
+    const ends = new Date(restEnds(req)).toISOString();
+    return this.canAskAgain(req) ? `Do not ask again by yourself today. If the owner still wants it, answer: Tap "${AGAIN_LABEL}" under the request, then tap Approve on the new request if you want it to go ahead.`
+      : `You can ask again from ${this.d.sayWhen?.(ends) ?? ends}, with a new reason. If the owner wants it sooner, tell them that time.`;
+  }
+
+  /** A result that grants nothing, under the sentence it answers. */
+  private settled(req: RequestRecord & { change?: TrustChange }, result: string): string {
+    return settledText(this.d.agentName(), req.change ? this.d.words(req.change, req.cardTitle, req.cardAct) : null, result);
+  }
+
+  /** The card says what became of the request, and its buttons go. The answer stands in the record whether or not this works. */
+  private async settleCard(req: RequestRecord, text: string): Promise<boolean> {
+    const cards = req.adapter === 'telegram' ? this.d.adapters.telegram?.cards : undefined;
+    const cur = this.d.store.request(req.requestId) ?? req;
+    if (!cards || !cur.cardMessageId || (!cur.cardButtons && !cur.cardTopicId)) return false;
+    const granted = ![NO_LONGER_NEEDED, TIME_RAN_OUT, NOT_APPROVED, FAILED_TEXT].includes(text);
+    const ok = await cards.edit(cur.cardChatId, cur.cardMessageId, granted ? text : this.settled(cur, text), text === NOT_APPROVED && this.canAskAgain(cur) ? [[{ text: AGAIN_LABEL, data: `${AGAIN_TAP_PREFIX}${cur.code}` }]] : undefined).catch(() => false); // @silent-fallback-ok: logged just below
+    if (!ok) this.d.log?.('trust-card-not-updated', { requestId: req.requestId });
+    if (cur.noticeMessageId) {
+      const group = cards.groupChatOf?.(cur.noticeTopicId!) ?? null;
+      if (group) await cards.edit(group, cur.noticeMessageId, text === NO_LONGER_NEEDED || text === TIME_RAN_OUT ? text : 'Answered.').catch(() => false); // @silent-fallback-ok: the neutral line names nothing; its button still opens the chat
+    }
+    return ok;
+  }
+
   /** `deviceShowable` is read by the caller before any reservation check, so the check and the reservation below run with no await between them. */
-  private async sendCard(req: RequestRecord & { summary: string[]; change?: TrustChange }, creatorReserved: boolean, deviceShowable: boolean, raisedBy = this.d.store.requestOrigin(req.requestId)?.raisedBy): Promise<ProposeResult> {
+  private async sendCard(req: RequestRecord & { summary: string[]; change?: TrustChange }, creatorReserved: boolean, deviceShowable: boolean): Promise<ProposeResult> {
     if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
     if (req.adapter === 'device') return { status: 'sent', via: 'device', requestId: req.requestId, code: req.code, expiresAt: req.expiresAt };
     if (!creatorReserved && this.deliveryReservations.has(req.requestId)) return { status: 'awaiting-acceptance', via: 'chat', requestId: req.requestId, code: req.code, expiresAt: req.expiresAt, deduped: true, message: 'Delivery of this existing request is already in progress.' };
@@ -457,32 +741,28 @@ export class AccountPathService {
     }
     try {
       const port = this.d.adapters[req.adapter]!;
-      const live = this.verified(req, 'chat');
+      const live = this.verified(req);
       if (!live.ok) return { status: 'undelivered', message: 'This request does not match the change it would make, so no card was sent and nothing was approved.' };
       const card = {
         summary: { lines: live.summary }, code: req.code, expiresAt: req.expiresAt,
         ...(req.change?.kind === 'one-action' ? { record: 'Names may be shortened. Match this code to the exact request on the dashboard.' } : {}),
       };
-      let sent: { chatId: string; messageId: string; topicId?: string } | null = null;
-      // A card that already stands in a topic is being replaced by the typed one the owner asked for (process, below).
-      const wantsButton = req.adapter === 'telegram' && !req.cardTopicId && this.tapReady();
-      if (wantsButton && tapMayApprove(req.change)) {
-        const notice = !this.d.store.allRequests().some((x) => x.cardTopicId);
-        try { sent = await port.sendWithApproveButton!(req.approverPlatformId, renderRequestCard({ ...card, button: { notice } }), `${APPROVE_TAP_PREFIX}${req.code}`, raisedBy); }
-        catch { sent = null; } // @silent-fallback-ok: the typed-code card in the private chat follows
-        if (!sent) this.d.log?.('trust-approve-button-undelivered', { requestId: req.requestId });
-      } else if (wantsButton && req.change?.kind === 'one-action') this.d.log?.('trust-approve-button-not-offered', { tool: req.change.toolName }); // counts the table's gaps; never the input
-      if (!sent) try { sent = await port.sendDirect(req.approverPlatformId, renderRequestCard(card)); } catch { sent = null; } // @silent-fallback-ok: ambiguous send is reported unconfirmed, not retried
-      if (!sent) return { status: 'undelivered', requestId: req.requestId, message: 'The request card could not be delivered to the owner’s private chat. The pending request remains visible; nothing was approved.' };
-      const { cardTopicId: replaced, ...cardless } = req;
-      if (replaced) {
-        // Move the binding only from the card that was current when this send began, never under a tap being consumed.
-        const cur = this.d.store.request(req.requestId);
-        if (cur?.status !== 'open' || cur.cardMessageId !== req.cardMessageId || cur.cardChatId !== req.cardChatId || this.inFlight.has(req.requestId)) {
-          return { status: 'delivery-unconfirmed', requestId: req.requestId, message: 'The request changed while its card was being sent, so that card approves nothing.' };
+      const cards = req.adapter === 'telegram' ? this.buttons() : null;
+      if (cards) {
+        const posted = await this.postButtonCard(cards, req).catch(() => null); // @silent-fallback-ok: reported as undelivered just below; there is no typed way instead
+        if (!posted) {
+          this.d.log?.('trust-approve-button-undelivered', { requestId: req.requestId });
+          return { status: 'undelivered', requestId: req.requestId, message: 'Telegram did not take the card, so the owner has not seen this request. It stays open: make the same call again to send the card. Nothing was approved.' };
         }
+        const w = await this.d.store.write('request', { ...req, cardMessageId: posted.messageId, cardChatId: posted.chatId, cardButtons: true, ...(posted.topicId ? { cardTopicId: posted.topicId } : {}),
+          ...(posted.notice ? { noticeTopicId: posted.notice.topicId, noticeMessageId: posted.notice.messageId } : {}), status: 'open' }, `tj:request:${req.requestId}:card`);
+        if (!w.ok) return { status: 'delivery-unconfirmed', requestId: req.requestId, message: 'The chat took the card, but its delivery could not be recorded, so its buttons do nothing. The request stays open.' };
+        return { status: 'sent', via: 'chat', requestId: req.requestId, code: req.code, expiresAt: req.expiresAt };
       }
-      const w = await this.d.store.write('request', { ...cardless, cardMessageId: sent.messageId, cardChatId: sent.chatId, ...(sent.topicId ? { cardTopicId: sent.topicId } : {}), status: 'open' }, `tj:request:${req.requestId}:card${replaced ? '-private' : ''}`);
+      let sent: { chatId: string; messageId: string } | null = null;
+      try { sent = await port.sendDirect(req.approverPlatformId, renderRequestCard(card)); } catch { sent = null; } // @silent-fallback-ok: ambiguous send is reported unconfirmed, not retried
+      if (!sent) return { status: 'undelivered', requestId: req.requestId, message: 'The request card could not be delivered to the owner’s private chat. The pending request remains visible; nothing was approved.' };
+      const w = await this.d.store.write('request', { ...req, cardMessageId: sent.messageId, cardChatId: sent.chatId, status: 'open' }, `tj:request:${req.requestId}:card`);
       if (!w.ok) return { status: 'delivery-unconfirmed', requestId: req.requestId, message: 'The chat accepted the card but its delivery record is unconfirmed. The pending request remains visible; a reply to that unrecorded card cannot approve anything.' };
       return { status: 'sent', via: 'chat', requestId: req.requestId, code: req.code, expiresAt: req.expiresAt };
     } finally { if (ownsReservation) this.deliveryReservations.delete(req.requestId); }
@@ -498,7 +778,7 @@ export class AccountPathService {
     const ownerId = this.d.ownerPlatformId(r.adapter);
     const direct = r.adapter === 'telegram' ? (r.chatType === 'private' && r.chatId === r.senderId) : r.chatType === 'im';
     if (!ownerId || r.senderId !== ownerId || !direct || r.senderIsBot || r.forwarded) return false;
-    if (isAcceptanceReply(r.text, acceptanceStatement({ adapter: r.adapter, accountId: ownerId, installationId: this.d.installationId }))) return true;
+    if (OPEN_CARD.test(r.text) || isAcceptanceReply(r.text, acceptanceStatement({ adapter: r.adapter, accountId: ownerId, installationId: this.d.installationId }))) return true;
     if (parseApproveCommand(r.text)) return true;
     return !!(r.replyToMessageId && this.d.store.requestByCard(r.adapter, r.replyToMessageId, r.chatId));
   }
@@ -514,27 +794,29 @@ export class AccountPathService {
     return this.process(r);
   }
 
-  /** A button can be sent and a tap can count: the flag is on and the Telegram port can post one. */
-  private tapReady(): boolean { return this.d.approveTap?.() === true && !!this.d.adapters.telegram?.sendWithApproveButton; }
+  /** The cards with buttons, when the switch is on and the Telegram port can post them. */
+  private buttons(): ButtonCardPort | null { return this.d.approveTap?.() === true ? this.d.adapters.telegram?.cards ?? null : null; }
 
-  /** Every check a tap must pass on the recorded request, read fresh: once when it arrives, and again at consumption. */
+  /** Every check a tap must pass on the recorded request, read fresh: once when it arrives, and again just before it counts. */
   private judgeTap(t: Receipt, arriving: boolean) {
     const req = this.d.store.requestByCard('telegram', t.messageId, t.chatId);
     if (!req) return { ok: false as const, reason: 'not-the-card' };
-    if (!tapMayApprove(req.change)) return { ok: false as const, reason: 'typed-reply-only', req };
+    if (req.change?.kind === 'board-policy-bound') return { ok: false as const, reason: 'device-only', req };
     // "Already approved" only for a recorded approval: one still being written may yet fail.
     if (req.status !== 'consumed' && ((arriving && this.inFlight.has(req.requestId)) || this.d.store.requestConsumedOrPending(req.requestId))) return { ok: false as const, reason: 'still-processing', req };
     const acceptance = this.d.store.acceptance(req.principal, 'telegram');
-    const verdict = tapApproves(t, req, acceptance, this.now(), (k) => arriving && !!this.d.store.receipt(k));
+    const verdict = tapAnswers(t, req, acceptance, this.now(), (k) => arriving && !!this.d.store.receipt(k));
     if (!verdict.ok) return { ok: false as const, reason: verdict.reason, req };
-    const live = this.verified(req, 'chat');
-    return live.ok ? { ok: true as const, req: { ...req, summary: live.summary }, acceptance: acceptance! } : { ok: false as const, reason: 'request-altered', req };
+    const yes = parseCardTap(t.text)!.yes;
+    const live = this.verified(req);
+    if (!live.ok && yes) return { ok: false as const, reason: 'request-altered', req };
+    return { ok: true as const, yes, req: { ...req, summary: live.ok ? live.summary : [] }, acceptance };
   }
 
   /**
-   * An Approve tap (decision 5). Every check runs before anything is written, so a tap by anyone but the owner, or on
-   * anything but the current card, leaves the request as it was. A tap that passes goes through the typed reply's own
-   * `consume`, with the same in-flight claim. Returns the words that answer the tap.
+   * A tap on Approve or Not now. Every check runs before anything is written, so a tap by anyone but the owner, or on
+   * anything but the current card, leaves the request as it was. Returns the words that answer the tap; the card itself
+   * then says what became of the request, so there is no second message.
    */
   async onTap(t: Receipt, verified: boolean): Promise<string> {
     const refuse = (reason: string, text: string): string => { this.d.log?.('trust-tap-refused', { reason, senderId: t.senderId, messageId: t.messageId }); return text; };
@@ -542,37 +824,162 @@ export class AccountPathService {
     if (!verified) return refuse('unverified', 'This tap could not be confirmed as coming from Telegram, so nothing was approved.');
     const ownerId = this.d.ownerPlatformId('telegram');
     if (!ownerId || t.senderId !== ownerId) return refuse('not-the-approver', TAP_NOT_OWNER_TEXT);
-    if (!this.holds()) return refuse('not-holder', 'Approvals are handled on another of my machines right now; this tap did nothing. Tap again in a minute.');
+    if (!this.holds()) return refuse('not-holder', OTHER_MACHINE_TEXT);
+    if (t.text.startsWith(CONSENT_TAP_PREFIX)) return this.onConsentTap(t, ownerId, refuse);
+    if (t.text.startsWith(AGAIN_TAP_PREFIX)) return this.oneAtATime(() => this.onAgainTap(t, refuse));
     const judged = this.judgeTap(t, true);
     if (!judged.ok) {
       const { reason, req } = judged;
-      if (reason === 'request-expired') await this.d.store.write('request-status', { requestId: req!.requestId, status: 'expired' });
+      if (reason === 'request-expired') {
+        await this.d.store.write('request-status', { requestId: req!.requestId, status: 'expired' });
+        await this.settleCard(req!, TIME_RAN_OUT);
+      }
       if (reason === 'no-current-acceptance') {
         const sent = await this.sendAcceptanceStatement(req!.principal, 'telegram', ownerId);
-        return refuse(reason, sent ? 'Nothing was approved yet. First send back the acceptance sentence in your private chat with me, then tap again.' : 'Nothing was approved: I need your acceptance first, and could not send it to your private chat.');
+        return refuse(reason, sent === true ? 'Nothing was approved yet. I sent you one question in our private chat. Answer it first, then tap again.' : 'Nothing was approved: approvals in Telegram are switched off.');
       }
       return refuse(reason, reason === 'not-the-card' ? 'This is not the current card for a request, so nothing was approved. Use the newest card.'
-        : reason === 'typed-reply-only' ? 'A tap cannot approve this kind of request, so nothing was approved. Reply to its card in your private chat with me instead.'
+        : reason === 'device-only' ? 'This one needs Face ID in the Instar app, so nothing was approved.'
         : reason === 'request-consumed' ? TAP_ALREADY_TEXT
         : reason === 'still-processing' ? TAP_PROCESSING_TEXT
-        : reason === 'request-expired' ? 'This request has expired, so nothing was approved. The agent can send a fresh one.'
-        : reason === 'request-altered' ? 'This request does not match the change it would make, so nothing was approved. The agent can send a fresh one.'
+        : reason === 'request-expired' ? 'This request has expired, so nothing was approved.'
+        : reason === 'request-altered' ? 'This request does not match the change it would make, so nothing was approved.'
         : reason.startsWith('request-') ? 'This request is closed, so nothing was approved.'
-        // An older lifeline forwards no chat type until it restarts; the typed way needs none.
-        : reason === 'unknown-chat-type' ? 'I could not read this tap completely, so nothing was approved. Typing still works: send approve and the code to me in our private chat.'
+        // An older lifeline forwards no chat type until it restarts.
+        : reason === 'unknown-chat-type' ? 'I could not read this tap completely, so nothing was approved. Please tap again in a minute.'
         : 'This tap does not match the card it was sent with, so nothing was approved.');
     }
     const { req, acceptance } = judged;
-    this.inFlight.add(req.requestId); // claimed before any wait, exactly as for a typed reply
+    this.inFlight.add(req.requestId); // claimed before any wait, so two quick taps count once
     try {
       const w = await this.d.store.write('receipt', { ...t }, `tj:receipt:${t.uniqueKey}`);
-      if (!w.ok) return refuse('not-recorded', 'Your tap could not be recorded, so nothing was approved. Tap again.');
-      const outcome = await this.consume(t, req, acceptance);
-      this.d.log?.('trust-tap-taken', { requestId: req.requestId, outcome, messageId: t.messageId });
-      return outcome === 'approved' ? 'Approved.'
-        : outcome === 'apply-failed' ? 'Your approval was recorded, but the change did not take effect. See the reply to the card.'
-        : 'Nothing was approved. See the reply to the card.';
+      if (!w.ok) return refuse('not-recorded', 'Your tap could not be recorded, so nothing was changed. Tap again.');
+      // The wait above gave the request, its card or the acceptance time to change: no wait separates this from the claim.
+      // A new acceptance does not carry a tap made under the old one.
+      const now = this.judgeTap(t, false);
+      // A card that expired or was withdrawn meanwhile does not become a fresh "Not now" either.
+      if (!now.ok || (judged.yes && now.acceptance?.acceptanceId !== acceptance?.acceptanceId)) return refuse('changed', 'This request changed while your tap was being recorded, so nothing was approved.');
+      if (!judged.yes) return await this.recordDecline(req) ? NOT_APPROVED : refuse('not-recorded', 'Your answer could not be recorded, so the request is still open. Tap again.');
+      const words = this.d.words(req.change, req.cardTitle, req.cardAct); // before the change: afterwards it widens nothing any more
+      const done = await this.consumeAndApply(req, { consumptionId: `c:${t.receiptId}`, receiptId: t.receiptId, acceptanceId: acceptance!.acceptanceId });
+      if (!done.recorded) return refuse('not-recorded', done.alreadyApproved ? TAP_ALREADY_TEXT : 'Your approval could not be recorded, so nothing changed. The request is still open; tap Approve again.');
+      this.d.log?.('trust-tap-taken', { requestId: req.requestId, outcome: done.applied.ok ? 'approved' : 'apply-failed', messageId: t.messageId });
+      await this.afterApproval(req, done.applied, words);
+      return done.applied.ok ? 'Approved.' : FAILED_TEXT;
     } finally { this.inFlight.delete(req.requestId); }
+  }
+
+  /**
+   * "Ask me again" on a declined card. It approves nothing: the same change, words and reason stand on the same card once
+   * more as a new request, and only a fresh Approve on it is a yes. Runs in the one place where requests are opened.
+   */
+  private async onAgainTap(t: Receipt, refuse: (reason: string, text: string) => string): Promise<string> {
+    const wrong = () => refuse('again-not-the-card', 'This button belongs to an older message, so nothing was changed.');
+    const cards = this.buttons(), all = this.d.store.allRequests(), code = t.text.slice(AGAIN_TAP_PREFIX.length);
+    const old = all.find((r) => r.code === code && r.adapter === 'telegram' && r.cardMessageId === t.messageId && r.cardChatId === t.chatId);
+    if (!cards || !old?.change || old.status !== 'declined') return wrong();
+    // The same checks as for Approve on this very card: owner, chat, message, its time, the current agreement and one use.
+    const judge = (r: RequestRecord, c: string, used = (k: string): boolean => !!this.d.store.receipt(k)) =>
+      tapAnswers({ ...t, text: `${APPROVE_TAP_PREFIX}${c}` }, r, this.d.store.acceptance(r.principal, 'telegram'), this.now(), used);
+    const show = async (r: RequestRecord & { change?: TrustChange }): Promise<string> => {
+      const face = this.cardFace(r, this.d.words(r.change!, r.cardTitle, r.cardAct));
+      const ok = await cards.edit(r.cardChatId, r.cardMessageId, face.text, face.rows).catch(() => false); // @silent-fallback-ok: said to the person who tapped
+      return ok ? 'Here it is again.' : refuse('again-not-shown', 'The message could not be changed. Tap again.');
+    };
+    const over = async (reason: string): Promise<string> => {
+      if (reason === 'not-holder') return refuse(reason, OTHER_MACHINE_TEXT);
+      if (reason === 'not-the-approver') return refuse(reason, TAP_NOT_OWNER_TEXT);
+      await cards.edit(old.cardChatId, old.cardMessageId, this.settled(old, `${NOT_APPROVED} ${CANNOT_ASK_AGAIN}`)).catch(() => false); // @silent-fallback-ok: the answer to the tap says the same
+      return refuse(reason, CANNOT_ASK_AGAIN);
+    };
+    const mine = (): string | null => (!this.holds() ? 'not-holder' : this.d.ownerPlatformId('telegram') !== t.senderId ? 'not-the-approver' : null);
+    const before = all.find((r) => r.againOf === old.requestId);
+    if (before) {
+      // Asked again already, but the message may not show it. A recorded "open" alone is not enough to show it.
+      if (before.status !== 'open' || this.d.store.requestConsumedOrPending(before.requestId)) return wrong();
+      const live = judge(before, before.code), not = mine() ?? (live.ok ? null : live.reason);
+      if (not === 'not-holder' || not === 'not-the-approver') return over(not);
+      if (not && not !== 'request-expired' && not !== 'no-current-acceptance') return wrong();
+      if (!not && this.verified(before).ok) return show(before);
+      // It can no longer be answered on this message, so it does not stay open behind it.
+      await this.d.store.write('request-status', { requestId: before.requestId, status: 'expired' });
+      return over(not ?? 'again-not-askable');
+    }
+    // Why it cannot be asked again now, or null. Only the day of the "Not now" stands in place of the request's own time.
+    const whyNot = (used?: (k: string) => boolean): string | null => {
+      const v = judge({ ...old, status: 'open', expiresAt: new Date(restEnds(old)).toISOString() }, code, used);
+      if (!v.ok) return v.reason;
+      if (!this.canAskAgain(old)) return 'again-too-late';
+      // A newer request for the same thing decides alone; a change that is in force, altered or no longer readable is not asked.
+      if (this.d.store.allRequests().some((r) => r.requestId !== old.requestId && r.proposalHash === old.proposalHash && r.principal === old.principal && (r.status === 'open' || new Date(r.expiresAt) > new Date(old.expiresAt)))) return 'again-newer-request';
+      return this.verified(old).ok && this.d.raisesOf(old.change!).length > 0 && !this.d.words(old.change!, old.cardTitle, old.cardAct).unclear ? null : 'again-not-askable';
+    };
+    const first = mine() ?? whyNot();
+    if (first) return first.startsWith('again-') || ['request-expired', 'no-current-acceptance', 'not-holder', 'not-the-approver'].includes(first) ? over(first) : wrong();
+    const w = await this.d.store.write('receipt', { ...t }, `tj:receipt:${t.uniqueKey}`);
+    if (!w.ok) return refuse('not-recorded', 'Your tap could not be recorded, so nothing was changed. Tap again.');
+    const fresh = newApprovalCode((c) => this.d.store.codeTaken(c)), requestId = `tr-${old.proposalHash.slice(0, 12)}-${fresh}`;
+    const conversation = this.d.store.requestConversation(old.requestId)?.originConversation;
+    if (conversation) await recordConversation(this.d.store, requestId, conversation, this.d.log);
+    // The two records above took time: everything is looked at once more, right before the request itself is recorded.
+    const late = mine() ?? whyNot(() => false);
+    if (late) return over(late);
+    const { declinedAt: _declined, ...kept } = old;
+    const next = { ...kept, requestId, code: fresh, status: 'open' as const, againOf: old.requestId, expiresAt: new Date(this.now().getTime() + this.d.cardTtlDays() * 86_400_000).toISOString() };
+    if (!(await this.d.store.write('request', next, `tj:request-again:${old.requestId}`)).ok) return refuse('not-recorded', 'Your tap could not be recorded, so nothing was changed. Tap again.');
+    const by = this.d.store.requestOrigin(old.requestId)?.raisedBy;
+    if (by) await this.recordOrigin(requestId, by);
+    this.d.log?.('trust-request-asked-again', { requestId, againOf: old.requestId });
+    return show(next);
+  }
+
+  /** "Not now" ends this request; the session that asked hears it. */
+  private async recordDecline(req: RequestRecord & { change: TrustChange }): Promise<boolean> {
+    // An older reader sees a withdrawn request and refuses its card.
+    const w = await this.d.store.write('request-status', { requestId: req.requestId, status: 'withdrawn', declinedBy: 'owner' }, `tj:request-declined:${req.requestId}`);
+    if (!w.ok) return false;
+    this.d.log?.('trust-request-declined', { requestId: req.requestId });
+    await this.settleCard(req, NOT_APPROVED);
+    void this.tellAsker(req, `The owner said "Not now" to your request to ${this.d.words(req.change, req.cardTitle, req.cardAct).act}. Do not make this call. ${this.ifStillWanted(this.d.store.request(req.requestId) ?? req)} Continue without it, or do other work.`);
+    return true;
+  }
+
+  /** One approved action still has to be made by the agent; every other kind the server applies itself. */
+  private agentsTurn(change: TrustChange): boolean { return change.kind === 'one-action' || change.kind === 'pr-description-diff'; }
+  private doneText(req: { change: TrustChange; cardTitle?: string }): string { return this.d.summarize(req.change, { title: req.cardTitle, approved: this.agentsTurn(req.change) ? 'may' : 'done' }).join(' '); }
+
+  /** The card and the session that asked hear about an approval, whichever way it came. */
+  private async afterApproval(req: RequestRecord & { change: TrustChange }, applied: { ok: boolean; detail?: string }, words: CardWords): Promise<void> {
+    const agentsTurn = this.agentsTurn(req.change);
+    await this.settleCard(req, applied.ok ? approvedText(this.d.agentName(), words, !agentsTurn) : FAILED_TEXT);
+    if (req.change.kind === 'pr-description-diff') return; // its own re-invocation follows (reinvokeApproved)
+    void this.tellAsker(req, applied.ok
+      ? `The owner approved your request to ${words.act}.${agentsTurn ? ' Make exactly the same call again now; it goes through once.' : ' It is in force now.'}`
+      : `The owner approved your request to ${words.act}, but it did not take effect (${applied.detail ?? 'unknown reason'}). Look whether anything changed, then tell the owner in the next ordinary message.`);
+  }
+
+  /** The first consent: only the owner's own tap, in the private chat, on exactly the message that was recorded, with the words as they are now. */
+  private async onConsentTap(t: Receipt, ownerId: string, refuse: (reason: string, text: string) => string): Promise<string> {
+    const tap = parseConsentTap(t.text);
+    const sent = this.d.store.acceptanceStatementSent('owner', 'telegram');
+    if (!tap || t.senderIsBot || t.forwarded || t.chatType !== 'private' || t.chatId !== ownerId || !sent || sent.accountId !== ownerId || sent.statementMessageId !== t.messageId || sent.declined
+      || tap.hash !== this.consent(ownerId).hash) return refuse('consent-not-current', 'This question is no longer current, so nothing was changed.');
+    const cards = this.buttons();
+    const say = async (text: string): Promise<void> => { if (!(await cards?.edit(t.chatId, t.messageId, text).catch(() => false))) this.d.log?.('trust-card-not-updated', { consent: true }); }; // @silent-fallback-ok: logged
+    if (!tap.yes) {
+      const w = await this.d.store.write('acceptance-sent', { principal: 'owner', adapter: 'telegram', accountId: ownerId, statementMessageId: t.messageId, declinedBy: 'owner' });
+      if (!w.ok) return refuse('not-recorded', 'Your answer could not be recorded. Tap again.');
+      for (const r of this.d.store.openRequests()) if (r.principal === 'owner' && r.adapter === 'telegram' && !r.cardMessageId) await this.d.store.write('request-status', { requestId: r.requestId, status: 'superseded' });
+      await say('All right. I will not ask for approvals here.');
+      return 'All right. Nothing was changed.';
+    }
+    if (this.d.store.acceptance('owner', 'telegram')?.accountId !== ownerId) {
+      const w = await this.d.store.write('acceptance', { acceptanceId: `acc-${t.uniqueKey}`, principal: 'owner', adapter: 'telegram', accountId: ownerId, acceptedAt: this.now().toISOString(), messageId: t.messageId });
+      if (!w.ok) return refuse('not-recorded', 'Your answer could not be recorded, so nothing was changed. Tap again.');
+    }
+    await say('Agreed. You can take this back at any time by saying so.');
+    await this.flushUndelivered('owner', 'telegram', ownerId);
+    return 'Agreed.';
   }
 
   /**
@@ -587,11 +994,24 @@ export class AccountPathService {
     const direct = r.adapter === 'telegram' ? (r.chatType === 'private' && r.chatId === r.senderId) : r.chatType === 'im';
     if (!ownerId || r.senderId !== ownerId || !direct || r.senderIsBot || r.forwarded) return 'not-for-us';
     const statement = acceptanceStatement({ adapter: r.adapter, accountId: ownerId, installationId: this.d.installationId });
-    const wouldAct = isAcceptanceReply(r.text, statement)
+    const wouldAct = OPEN_CARD.test(r.text) || isAcceptanceReply(r.text, statement)
       || (!!r.replyToMessageId && !!this.d.store.requestByCard(r.adapter, r.replyToMessageId, r.chatId))
       || parseApproveCommand(r.text) !== null;
     if (!wouldAct) return 'not-for-us';
     return this.instruct(r, 'That reply reached one of my machines that is not handling approvals right now, so nothing changed. Please send the same reply again in a minute.');
+  }
+
+  private async flushUndelivered(principal: string, adapter: AdapterKind, ownerId: string): Promise<void> {
+    // The flush is bounded (agent-work-cards-default §5): min(cap − delivered open, undelivered), newest first; the
+    // rest stay undelivered and expire at `cardTtlDays`.
+    // Read once, before the synchronous room/selection/reservation steps, so no await separates them.
+    const deviceShowable = (await this.approvingDevices(principal)).length > 0;
+    const open = this.d.store.openRequests().filter((x) => x.principal === principal && new Date(x.expiresAt) > this.now());
+    const room = Math.max(0, openRequestCap() - this.deliveryCount(principal, deviceShowable));
+    const undelivered = open.filter((x) => x.adapter === adapter && x.approverPlatformId === ownerId && !x.cardMessageId && !this.deliveryReservations.has(x.requestId)).sort((a, b) => (a.expiresAt < b.expiresAt ? 1 : a.expiresAt > b.expiresAt ? -1 : 0));
+    for (const q of undelivered.slice(0, room)) {
+      await this.sendCard(q, false, deviceShowable);
+    }
   }
 
   private async process(r: Receipt): Promise<ReceiptOutcome> {
@@ -599,6 +1019,13 @@ export class AccountPathService {
     const ownerId = this.d.ownerPlatformId(adapter);
     const direct = adapter === 'telegram' ? (r.chatType === 'private' && r.chatId === r.senderId) : r.chatType === 'im';
     if (!ownerId || r.senderId !== ownerId || !direct || r.senderIsBot || r.forwarded) return 'not-for-us';
+
+    // 0. "Open it" from another conversation: the bot points at exactly that card. It shows and approves nothing by itself.
+    const open = OPEN_CARD.exec(r.text)?.[1];
+    if (open) {
+      const card = this.d.store.openRequests().find((x) => openToken(x.requestId) === open && x.cardMessageId && x.cardChatId === r.chatId && new Date(x.expiresAt) > this.now());
+      return card && await this.d.adapters[adapter]?.replyTo(r.chatId, card.cardMessageId, 'This is the request.') ? 'instruction-sent' : this.instruct(r, 'This request is closed. Nothing is waiting for you there.');
+    }
 
     // 1. Acceptance: the person sends the statement back unchanged in their direct chat.
     const statement = acceptanceStatement({ adapter, accountId: ownerId, installationId: this.d.installationId });
@@ -609,16 +1036,7 @@ export class AccountPathService {
         if (!recorded.ok) return this.instruct(r, 'Your acceptance could not be saved, so it has not taken effect. Nothing was approved.');
       }
       await this.d.adapters[adapter]?.replyTo(r.chatId, r.messageId, 'Recorded. Your replies from this account now count as your approval. You can withdraw this at any time by saying so.');
-      // The flush is bounded (agent-work-cards-default §5): min(cap − delivered open, undelivered), newest first; the
-      // rest stay undelivered and expire at `cardTtlDays`.
-      // Read once, before the synchronous room/selection/reservation steps, so no await separates them.
-      const deviceShowable = (await this.approvingDevices(principal)).length > 0;
-      const open = this.d.store.openRequests().filter((x) => x.principal === principal && new Date(x.expiresAt) > this.now());
-      const room = Math.max(0, openRequestCap() - this.deliveryCount(principal, deviceShowable));
-      const undelivered = open.filter((x) => x.adapter === adapter && x.approverPlatformId === ownerId && !x.cardMessageId && !this.deliveryReservations.has(x.requestId)).sort((a, b) => (a.expiresAt < b.expiresAt ? 1 : a.expiresAt > b.expiresAt ? -1 : 0));
-      for (const q of undelivered.slice(0, room)) {
-        await this.sendCard(q, false, deviceShowable);
-      }
+      await this.flushUndelivered(principal, adapter, ownerId);
       return 'acceptance-recorded';
     }
 
@@ -627,24 +1045,10 @@ export class AccountPathService {
     if (!req) {
       const code = parseApproveCommand(r.text);
       if (!code) return 'not-for-us';
-      // The code of a card that stands in a topic: this message approves nothing, but it brings the ordinary typed card
-      // here, which replaces the one in the topic. A reply to that card approves as always.
-      const inTopic = this.d.store.requestByCode(code);
-      if (inTopic?.cardTopicId && inTopic.approverPlatformId === ownerId && new Date(inTopic.expiresAt) > this.now()) {
-        const id = inTopic.requestId;
-        const taken = () => (this.d.store.request(id)?.status === 'consumed' ? TAP_ALREADY_TEXT
-          : this.inFlight.has(id) || this.d.store.requestConsumedOrPending(id) ? TAP_PROCESSING_TEXT : null);
-        const before = taken();
-        if (before) return this.instruct(r, before);
-        if (this.deliveryReservations.has(id)) return this.instruct(r, 'That card is already on its way here.');
-        this.deliveryReservations.set(id, inTopic.principal);
-        try {
-          if ((await this.sendCard(inTopic, true, false)).status === 'sent') return 'instruction-sent';
-        } finally { this.deliveryReservations.delete(id); }
-        return this.instruct(r, taken() ?? 'I could not send that request here, so nothing changed. Please send the same message again in a minute.');
-      }
+      if (this.d.store.requestByCode(code)?.cardButtons) return this.instruct(r, TAP_THE_CARD_TEXT);
       return this.instruct(r, 'To approve, reply to the request card itself with the code it shows.');
     }
+    if (req.cardButtons) return this.instruct(r, TAP_THE_CARD_TEXT);
     const acceptance = this.d.store.acceptance(req.principal, adapter);
     const verdict = receiptApproves(r, req, acceptance, this.now(), (k) => this.d.store.receiptConsumed(k));
     if (!verdict.ok) {
@@ -669,7 +1073,7 @@ export class AccountPathService {
     }
 
     // SEC-141: approve only a request whose change still matches its hash; the reply names the change itself.
-    const live = this.verified(req, 'chat');
+    const live = this.verified(req);
     if (!live.ok) {
       await this.d.adapters[adapter]?.replyTo(r.chatId, r.messageId, 'This request does not match the change it would make, so nothing was approved. The agent can send a fresh one.');
       return 'refused';
@@ -687,20 +1091,13 @@ export class AccountPathService {
 
   private async consume(r: Receipt, req: RequestRecord & { summary: string[]; change: TrustChange }, acceptance: { acceptanceId: string }): Promise<ReceiptOutcome> {
     const adapter = r.adapter;
-    const say = (text: string) => this.d.adapters[adapter]!.replyTo(r.chatId, r.messageId, text, r.topicId);
-    // Threaded "recording" first; no unthreaded fallback (spec section 5, One transaction). A tap already has its card
-    // and its toast, so a reply that cannot be posted never turns an accepted tap into a refusal.
-    if (!(await say('Recording your approval now.')) && r.kind !== 'tap') {
+    const say = (text: string) => this.d.adapters[adapter]!.replyTo(r.chatId, r.messageId, text);
+    // Threaded "recording" first; no unthreaded fallback (spec section 5, One transaction).
+    if (!(await say('Recording your approval now.'))) {
       this.d.log?.('trust-approval-reply-refused', { requestId: req.requestId });
       return 'refused';
     }
-    // The waits above gave the request, its card or the acceptance time to change: no wait separates this from the claim.
-    // A new acceptance does not carry a tap made under the old one.
-    const now = r.kind === 'tap' ? this.judgeTap(r, false) : null;
-    if (now && (!now.ok || now.acceptance.acceptanceId !== acceptance.acceptanceId)) {
-      await say('This request changed while your tap was being recorded, so nothing was approved.');
-      return 'refused';
-    }
+    const doneText = this.doneText(req); // before the change: afterwards it widens nothing any more
     const done = await this.consumeAndApply(req, { consumptionId: `c:${r.receiptId}`, receiptId: r.receiptId, acceptanceId: acceptance.acceptanceId });
     if (!done.recorded) {
       if (done.stale) {
@@ -711,7 +1108,7 @@ export class AccountPathService {
         await say('This request was already approved, so nothing more changed.');
         return 'refused';
       }
-      await say(`Your approval could not be recorded, so nothing changed. The request is still open; ${r.kind === 'tap' ? 'tap Approve' : 'reply'} again to try once more.`);
+      await say(`Your approval could not be recorded, so nothing changed. The request is still open; reply again to try once more.`);
       return 'not-recorded';
     }
     const applied = done.applied;
@@ -719,7 +1116,7 @@ export class AccountPathService {
       await say(`Your approval was recorded, but the change did not take effect (${applied.detail ?? 'unknown reason'}). Nothing else changed; the agent will need to ask again.`);
       return 'apply-failed';
     }
-    await say(`Done: ${req.summary.join('; ')}. This was ${DISCLOSURE}.`);
+    await say(`${doneText} This was ${DISCLOSURE}.`);
     return 'approved';
   }
 
@@ -808,9 +1205,9 @@ export class AccountPathService {
     this.d.log?.('trust-request-withdrawn', { requestId, proposalHash: req.proposalHash });
     let cardTold = false;
     if (req.adapter !== 'device' && req.cardMessageId) {
-      const port = this.d.adapters[req.adapter];
-      // The port has no edit verb: the card is told in a threaded reply, which every reader of the card sees.
-      cardTold = !!(await port?.replyTo(req.cardChatId, req.cardMessageId, req.cardTopicId ? 'The agent withdrew this request. Approving it does nothing now.' : 'The agent withdrew this request. Replying to it approves nothing now.', req.cardTopicId).catch(() => false));
+      // A card with buttons changes itself; a typed card is told in a threaded reply.
+      cardTold = req.cardButtons || req.cardTopicId ? await this.settleCard(req, NO_LONGER_NEEDED)
+        : !!(await this.d.adapters[req.adapter]?.replyTo(req.cardChatId, req.cardMessageId, 'The agent withdrew this request. Replying to it approves nothing now.').catch(() => false));
     }
     return { ok: true, status: 'withdrawn', cardTold };
   }
@@ -1021,19 +1418,24 @@ export class AccountPathService {
    * change, is treated as altered and is neither listed as approvable nor approved.
    */
   /** SEC-141: the text for a request rebuilt from its change, or null when the request is altered. */
-  derivedSummary(req: { change?: TrustChange; proposalHash: string; requestId: string }, surface?: 'chat'): string[] | null {
-    const v = this.verified(req, surface);
+  derivedSummary(req: ShownRequest, whole = false): string[] | null {
+    const v = this.verified(req, whole);
     return v.ok ? v.summary : null;
   }
 
-  private verified<R extends { change?: TrustChange; proposalHash: string; requestId: string }>(req: R, surface?: 'chat'): { ok: true; summary: string[] } | { ok: false } {
+  private verified(req: ShownRequest, whole = false): { ok: true; summary: string[] } | { ok: false } {
     if (!req.change) return { ok: false };
     try {
       if (proposalHashOf(proofSubject(req.change)) !== req.proposalHash) {
         this.d.log?.('trust-request-altered', { requestId: req.requestId });
         return { ok: false };
       }
-      return { ok: true, summary: this.d.summarize(req.change, surface) };
+      // Also when a word was lost or emptied. A request from before these fields has none of them.
+      if ([req.cardHash, req.cardReason, req.cardTitle, req.cardAct].some((x) => x !== undefined) && req.cardHash !== cardHashOf(req.proposalHash, req.cardReason, req.cardTitle, req.cardAct)) {
+        this.d.log?.('trust-request-altered', { requestId: req.requestId, reason: 'words' });
+        return { ok: false };
+      }
+      return { ok: true, summary: this.d.summarize(req.change, { reason: req.cardReason, title: req.cardTitle, act: req.cardAct, whole, settled: req.status !== undefined && req.status !== 'open' }) };
     } catch {
       // @silent-fallback-ok — an unreadable change is refused (ok:false), and logged
       this.d.log?.('trust-request-altered', { requestId: req.requestId, reason: 'summarize-failed' });
@@ -1055,7 +1457,7 @@ export class AccountPathService {
       return refuse('request-expired', 'This request has expired, so nothing was approved. The agent can send a fresh one.');
     }
     if (req.proposalHash !== auth.proposalHash) return refuse('proposal-changed', 'This request is not the one shown on the card, so nothing was approved. Look again.');
-    const live = this.verified(req);
+    const live = this.verified(req, true);
     if (!live.ok) return refuse('request-altered', 'This request does not match the change it would make, so nothing was approved. The agent can send a fresh one.');
     if (!appApprovalSummaryLines(live.summary)) return refuse('disclosure-too-large', 'This request cannot be shown whole in this app, so nothing was approved. Ask the agent to split it into smaller requests.');
     const onRecord = this.d.store.deviceAcceptance(auth.deviceId);
@@ -1079,6 +1481,8 @@ export class AccountPathService {
     if (this.inFlight.has(req.requestId)) return { status: 'already-approved', reason: 'already-approved', message: 'This request is already being approved.' };
     this.inFlight.add(req.requestId);
     try {
+      const words = req.cardButtons ? this.d.words(req.change, req.cardTitle, req.cardAct) : null;
+      const doneText = this.doneText(req);
       const done = await this.consumeAndApply(req, {
         consumptionId: `c:dev:${auth.challengeId}`, receiptId: `device:${auth.deviceId}:${auth.challengeId}`,
         acceptanceId: acceptance.acceptanceId, kind: 'accepted-device', deviceId: auth.deviceId,
@@ -1090,12 +1494,29 @@ export class AccountPathService {
           : { status: 'not-recorded', reason: 'not-recorded', message: 'Your approval could not be recorded, so nothing changed. The request is still open; try again.' };
       }
       const name = this.devices?.get(auth.deviceId)?.name ?? null;
+      if (words) await this.afterApproval(req, done.applied, words);
       if (!done.outcomeRecorded) return { status: 'unknown', requestId: req.requestId, message: UNKNOWN_OUTCOME_TEXT };
       if (!done.applied.ok) return { status: 'not-applied', requestId: req.requestId, message: `Your approval was recorded, but the change did not take effect (${done.applied.detail ?? 'unknown reason'}). Nothing else changed; the agent will need to ask again.` };
-      return { status: 'applied', requestId: req.requestId, message: `Done: ${live.summary.join('; ')}. ${deviceApprovalDisclosure(name)}`, ...(done.applied.detail ? { detail: done.applied.detail } : {}) };
+      return { status: 'applied', requestId: req.requestId, message: `${doneText} ${deviceApprovalDisclosure(name)}`, ...(done.applied.detail ? { detail: done.applied.detail } : {}) };
     } finally {
       this.inFlight.delete(req.requestId);
     }
+  }
+
+  /** The owner's paired phone says no to one open request. It ends the request and gives nothing, so it needs no Face ID. */
+  async onDeviceDecline(deviceId: string, requestId: string, proposalHash: string): Promise<{ status: 'declined' } | { status: 'refused' | 'not-holder' | 'not-recorded'; reason: string; message: string }> {
+    if (!this.holds()) return { status: 'not-holder', reason: 'not-holder', message: HOLDER_MESSAGE };
+    const device = this.devices?.get(deviceId) ?? null;
+    if (!device?.active || !device.keyFingerprint) return { status: 'refused', reason: 'device-not-active', message: 'This device is not an active paired device of the owner.' };
+    const req = this.d.store.request(requestId);
+    if (!req || req.principal !== 'owner') return { status: 'refused', reason: 'unknown-request', message: 'There is no such request.' };
+    if (req.proposalHash !== proposalHash) return { status: 'refused', reason: 'proposal-changed', message: 'This request is not the one shown. Look again.' };
+    if (req.status === 'declined') return { status: 'declined' };
+    if (req.status !== 'open' || !req.change || new Date(req.expiresAt).getTime() <= this.now().getTime() || this.inFlight.has(requestId) || this.d.store.requestConsumedOrPending(requestId)) return { status: 'refused', reason: 'request-closed', message: 'This request is no longer open.' };
+    this.inFlight.add(requestId);
+    try {
+      return await this.recordDecline({ ...req, change: req.change }) ? { status: 'declined' } : { status: 'not-recorded', reason: 'not-recorded', message: 'Your answer could not be recorded. Try again.' };
+    } finally { this.inFlight.delete(requestId); }
   }
 
   /** Recognize a pending approval for a paired owner even while approval consent is unavailable. */
@@ -1121,7 +1542,7 @@ export class AccountPathService {
       this.d.store.requestConsumedOrPending(requestId) || this.inFlight.has(requestId) ||
       !acceptance || acceptance.principal !== request.principal || this.acceptanceMismatch(acceptance, device)) return null;
 
-    const verified = this.verified(request);
+    const verified = this.verified(request, true);
     const summary = verified.ok ? appApprovalSummaryLines(verified.summary) : null;
     return summary ? { requestId, proposalHash: request.proposalHash, summary } : null;
   }
@@ -1137,7 +1558,7 @@ export class AccountPathService {
     const out: DeviceRequestRow[] = [];
     for (const r of this.d.store.allRequests()) {
       // SEC-141: list only requests whose change matches their hash, with text rebuilt from the change.
-      const live = this.verified(r);
+      const live = this.verified(r, true);
       if (!live.ok) continue;
       const consumption = this.d.store.consumptionOf(r.requestId);
       const expired = new Date(r.expiresAt).getTime() <= now;

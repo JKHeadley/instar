@@ -448,6 +448,7 @@ import { mountOwnerPresenceRoutes, mountPhoneSessionBinding } from './mobileOwne
 import { PR_ADMISSION_DEADLINE_FORWARDED_MS, PR_ADMISSION_DEADLINE_LOCAL_MS } from '../core/trustJourney/prDescriptionDiff.js';
 import { parseRawEditReport } from '../core/trustJourney/prDescriptionReadiness.js';
 import { bindCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
+import { cleanReason } from '../core/trustJourney/requestCard.js';
 import { readbackResultsList, readbackResultsPage, readbackResultsVisibleTo } from '../core/trustJourney/prDescriptionReadback.js';
 import { tuned as prDescriptionTuned } from '../core/trustJourney/prDescriptionTuning.js';
 import { joinTelegramHistory, withTelegramMediaForDevice } from './mobileConversationRoutes.js';
@@ -43019,8 +43020,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const pausing = forwardedAdmission ? null : reminderToPause(req.body.tool_name, req.body.tool_input);
         const ownReminderPause = forwardedAdmission ? req.body.ownReminderPause === true
           : !!pausing && !!boundCaller && isOwnReminder(ctx.config.stateDir, pausing, { thread: req.body.nativeSessionId, account: ctx.sessionManager.getSessionById(req.body.sessionId)?.subscriptionAccountId });
+        // On a call another machine passed on, its session does not run here: that machine named the conversation, for the card's place only.
+        const cardPlace = forwardedAdmission && typeof req.body.cardPlace === 'string' && /^(?:telegram:topic:\d{1,15}|(?:app|slack):[\w:.-]{1,150})$/.test(req.body.cardPlace) ? req.body.cardPlace as string : undefined;
         const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {}, {
           raisedBy: boundCaller,
+          ...(cardPlace ? { cardPlace } : {}), ...(forwardedAdmission && req.body.fromSession === true ? { fromSession: true } : {}),
           ownReminderPause,
           ...(resolveConversation ? { resolveConversation } : {}),
           deadlineMs: forwardedAdmission ? PR_ADMISSION_DEADLINE_FORWARDED_MS : PR_ADMISSION_DEADLINE_LOCAL_MS,
@@ -43042,11 +43046,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (holderUrl && !selfUrl) {
             try {
               const ac = new AbortController();
+              const place = await resolveConversation?.();
               const t = setTimeout(() => ac.abort(), TRUST_ADMISSION_FORWARD_TIMEOUT_MS);
               const fr = await fetch(`${holderUrl.replace(/\/$/, '')}/operations/evaluate`, {
                 method: 'POST', signal: ac.signal,
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ctx.config.authToken ?? ''}`, [TRUST_ADMISSION_FORWARDED_HEADER]: '1' },
-                body: JSON.stringify({ ...req.body, ownReminderPause }),
+                body: JSON.stringify({ ...req.body, ownReminderPause, cardPlace: place, fromSession: !!boundCaller }),
               }).finally(() => clearTimeout(t));
               const body = await fr.json() as Record<string, unknown>;
               if (fr.ok && typeof body.action === 'string') return res.json({ ...body, ...(unverified && (body.approval as { status?: unknown } | undefined)?.status === 'not-opened' ? { reason: unverified } : {}), handledBy: 'holder-proxy' });
@@ -43661,21 +43666,46 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // ── Trust journey: the account path (docs/specs/trust-journey.md decision 5) ──
   // The agent proposes an exact change; the server writes the card and sends it to the person's own
-  // direct chat. Nothing here approves: only the person's `approve <code>` reply to that card does.
+  // direct chat. Nothing here approves: only the person's own answer to that card does.
   router.post('/trust/requests', async (req, res) => {
     if (!ctx.trustAccountPath) return res.status(503).json({ error: 'trust-account-path-unavailable' });
     const change = parseTrustChange((req.body ?? {}).change);
     if (!change) return res.status(400).json({ error: 'invalid-change', message: 'change must be one of: {kind:"trust-grant",service,operation,level} | {kind:"autonomy-profile",from,to} | {kind:"config-patch",patch} | {kind:"slack-role",slackUserId,displayName,role,mode} | {kind:"board-policy",policy} | {kind:"trust-recovery",incidentId}' });
     const caller = await callerSession(req, res);
-    const r = await ctx.trustAccountPath.propose(change, caller?.placeKey ? { originConversation: caller.placeKey } : {});
-    const status = r.status === 'sent' || r.status === 'awaiting-acceptance' ? 202
-      : r.status === 'not-a-raise' || r.status === 'no-approver' || r.status === 'not-holder' || r.status === 'too-large' || r.status === 'other-machine' ? 409
+    const raisedBy = bindCaller(req.get('X-Instar-Session-Id'), req.get('X-Session-Name'), runningSessionRefs());
+    const given = (req.body ?? {}).reason;
+    const reason = cleanReason(given);
+    if (given !== undefined && !reason) return res.status(400).json({ error: 'bad-reason', message: 'reason is one plain sentence of 8 to 240 characters: what happens and why.' });
+    const r = await ctx.trustAccountPath.propose(change, { ...(caller?.placeKey ? { originConversation: caller.placeKey } : {}), ...(raisedBy ? { raisedBy } : { noSession: true as const }), ...(reason ? { reason } : {}) });
+    const status = r.status === 'needs-reason' ? 422 : r.status === 'sent' || r.status === 'awaiting-acceptance' ? 202
+      : r.status === 'not-a-raise' || r.status === 'no-approver' || r.status === 'not-holder' || r.status === 'too-large' || r.status === 'other-machine' || r.status === 'no-origin' || r.status === 'declined' || r.status === 'unclear' ? 409
       : r.status === 'too-many-open' ? 429 : 503;
     // The approval code is for the person's card only; the agent never needs it.
     const { code: _code, ...body } = r as typeof r & { code?: string };
     res.status(status).json(r.status === 'not-a-raise'
       ? { ...body, message: 'This change does not widen anything, so it needs no approval: apply it directly.' }
       : body);
+  });
+
+  // The agent's one sentence why, for a request that waits for it: the server then sends the card itself. Held on the
+  // machine that decides, so another machine passes it on once.
+  router.post('/trust/requests/reason', async (req, res) => {
+    const path_ = ctx.trustAccountPath;
+    if (!path_) return res.status(503).json({ error: 'trust-account-path-unavailable' });
+    const { ask, reason, action, target } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof ask !== 'string' || !/^ra-[0-9a-f]{16}$/.test(ask)) return res.status(400).json({ error: 'bad-ask', message: 'Send { ask, reason }: ask is the value the refused call named.' });
+    if (!path_.holdsLease() && !req.get(TRUST_ADMISSION_FORWARDED_HEADER)) {
+      const holderUrl = ctx.resolveRouterUrl?.() ?? null;
+      if (!holderUrl) return res.status(503).json({ error: 'holder-unreachable', message: 'The machine that decides approvals cannot be reached right now. Try again in a minute.' });
+      try {
+        const fr = await fetch(`${holderUrl.replace(/\/$/, '')}/trust/requests/reason`, { method: 'POST', signal: AbortSignal.timeout(20_000),
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ctx.config.authToken ?? ''}`, [TRUST_ADMISSION_FORWARDED_HEADER]: '1' }, body: JSON.stringify({ ask, reason, action, target }) });
+        return res.status(fr.status).json(await fr.json());
+      } catch { return res.status(503).json({ error: 'holder-unreachable', message: 'The machine that decides approvals did not answer. Try again in a minute.' }); } // @silent-fallback-ok: told to the caller, nothing was sent
+    }
+    const r = await path_.service.answerReason(ask, reason, action, target);
+    const { code: _code, ...body } = r as typeof r & { code?: string };
+    res.status(r.status === 'sent' || r.status === 'awaiting-acceptance' ? 202 : r.status === 'bad-reason' ? 400 : r.status === 'unknown-ask' ? 404 : r.status === 'too-many-open' ? 429 : 409).json(body);
   });
 
   // One approved task step (src/core/trustJourney/taskStep.ts): is this step approved, and is it mine to do? On another
@@ -43724,7 +43754,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const status = r.reason === 'not-found' ? 404 : r.reason === 'not-recorded' ? 503 : 409;
       return res.status(status).json({ error: r.reason, ...(r.reason === 'board-policy-not-withdrawable' ? { message: 'The request to start internal cards without asking is the owner\'s path; the agent cannot withdraw it.' } : {}), ...(r.reason === 'wrong-conversation' ? { message: 'Only the conversation that raised this request can withdraw it. The request is still waiting for the owner.' } : {}) });
     }
-    res.json({ requestId: id, status: 'withdrawn', cardTold: r.cardTold, message: 'Withdrawn. A reply with its code approves nothing now, and the same change cannot be asked again until the card would have expired.' });
+    res.json({ requestId: id, status: 'withdrawn', cardTold: r.cardTold, message: 'Withdrawn. Its card approves nothing now, and the same change cannot be asked again until the card would have expired.' });
   });
 
   router.get('/trust/requests', async (_req, res) => {
@@ -43734,23 +43764,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // SEC-141: only requests whose change matches their hash, with text rebuilt from the change (the listing's).
     const svc = ctx.trustAccountPath.service;
     const rows = ctx.trustAccountPath.store.allRequests().flatMap((r) => {
-      const summary = svc.derivedSummary(r, 'chat');
+      const summary = svc.derivedSummary(r);
       return summary ? [{ r, summary }] : [];
     }).map(({ r, summary }) => {
       const d = results.get(r.requestId);
       return {
         // A request past its expiry reads 'expired' here even before anything records it (Bug B); reading changes nothing.
         requestId: r.requestId, status: r.status === 'open' && Date.parse(r.expiresAt) <= Date.now() ? 'expired' : r.status, adapter: r.adapter, changeKind: r.change?.kind ?? null, summary, expiresAt: r.expiresAt,
-        delivered: r.adapter === 'device' ? true : !!r.cardMessageId,
+        delivered: r.adapter === 'device' ? true : !!r.cardMessageId, ...(r.cardButtons ? { cardButtons: true } : {}),
         // Decision 5 amendment, Change A: the card shows one plain sentence; the exact tool call stays on the record and
         // is readable here behind "Show the exact request" (hash-checked above, SEC-141).
-        ...(r.change?.kind === 'one-action' ? { exactRequest: `${r.change.toolName} ${r.change.input}`, ...(r.adapter === 'device' ? {} : { code: r.code }) } : {}),
+        ...(r.change?.kind === 'one-action' ? { exactRequest: r.change.effectKind.endsWith('.sign-in') ? `${r.change.toolName} (what it types is not shown)` : `${r.change.toolName} ${r.change.input}`, ...(r.adapter === 'device' || r.cardButtons || r.cardConversation ? {} : { code: r.code }) } : {}),
         ...(d && d.status !== 'open' ? { result: d.status } : {}),
         ...(d?.disclosure ? { disclosure: d.disclosure } : {}),
         ...(d?.message ? { message: d.message } : {}),
       };
     });
-    res.json({ requests: rows, approvalDelivery: await ctx.trustAccountPath.service.approvalDelivery(), store: ctx.trustAccountPath.store.sinkDescription });
+    res.json({ requests: rows, notAsked: svc.notAskedRequests(), approvalDelivery: await ctx.trustAccountPath.service.approvalDelivery(), store: ctx.trustAccountPath.store.sinkDescription });
   });
 
   // Withdrawing an acceptance is a narrowing: it stops new approvals and keeps committed grants.
@@ -55543,6 +55573,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     featureId: string,
     userId: string,
     newState: string,
+    /** Who asks when the setting needs the owner's approval: the owner's own switch, or the session that called. */
+    asker: import('../core/trustJourney/AccountPathService.js').ProposeOptions,
   ): Promise<import('../core/FeatureActionApplier.js').FeatureApplyResult | null> => {
     const reg = ctx.featureRegistry!;
     if (newState !== 'enabled' && newState !== 'disabled') return null;
@@ -55564,7 +55596,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       && action?.method === 'PATCH' && action.path === '/config' && action.body && typeof action.body === 'object') {
       const change = parseTrustChange({ kind: 'config-patch', patch: action.body });
       if (change) {
-        const opened = await ctx.trustAccountPath.propose(change).catch(() => null);
+        const opened = await ctx.trustAccountPath.propose(change, asker).catch(() => null);
         // The approval code is for the person's card only; the agent never sees it (same rule as POST /trust/requests).
         if (opened) { const { code: _code, ...shown } = opened as typeof opened & { code?: string }; (result as unknown as Record<string, unknown>).approvalRequest = shown; }
       }
@@ -55588,7 +55620,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!result.success) return { result, apply: null };
       // The transition landed; now make the setting follow it. The recorded choice
       // stays even if the setting change is refused — `apply` and `effective` say so.
-      const apply = await applyFeatureSetting(req, featureId, userId, result.newState ?? '');
+      const apply = await applyFeatureSetting(req, featureId, userId, result.newState ?? '', { ownerSurface: true });
       return { result, apply };
     });
   /** The transition route's answer for an outcome (shared with the owner phone's switch). */
@@ -55787,7 +55819,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (!result.success) return { result, apply: null };
         // The transition landed; now make the setting follow it. The recorded choice
         // stays even if the setting change is refused — `apply` and `effective` say so.
-        const apply = await applyFeatureSetting(req, req.params.id, userId, result.newState ?? '');
+        const place = (await callerSession(req, res))?.placeKey ?? undefined;
+        const raisedBy = bindCaller(req.get('X-Instar-Session-Id'), req.get('X-Session-Name'), runningSessionRefs());
+        const apply = await applyFeatureSetting(req, req.params.id, userId, result.newState ?? '', { ...(place ? { originConversation: place } : {}), ...(raisedBy ? { raisedBy } : { noSession: true as const }) });
         return { result, apply };
       });
     const r = featureTransitionAnswer(outcome, req.params.id, userId, operatorSwitch);

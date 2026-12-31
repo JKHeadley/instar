@@ -20,6 +20,7 @@
  *   POST /mobile/accounts/add                       — add a Claude or Codex account and start its sign-in here (docs/specs/account-add-face-id.md)
  *   GET  /mobile/trust/requests                     — trust raises waiting for the person, and the last 7 days' results (docs/specs/app-trust-approval.md)
  *   POST /mobile/trust/requests/:id/approve         — approve one trust raise with a presence signature (`approve-widening`)
+ *   POST /mobile/trust/requests/:id/decline         — "Not now" to one trust raise from the owner's own device (no presence: it only narrows)
  *   POST /mobile/trust/device-acceptance            — a device records its own acceptance, or an accepted device approves a new one (`accept-device`)
  *   POST /mobile/trust/device-acceptance/withdraw   — withdraw a device's acceptance (a narrowing)
  *   POST /mobile/work-board/cards                   — make a card from a message (`work-card-create`, docs/specs/phone-work-cards.md)
@@ -489,7 +490,7 @@ export class ActionChallengeStore {
 
 // ── audit ─────────────────────────────────────────────────────────────────────
 
-export type PermissionAuditEvent = 'github-approval' | 'project-tap' | 'trust-approved' | 'trust-acceptance' | 'trust-withdrawn' | 'work-card-tap' | 'work-card-created' | 'work-card-replayed' | 'group-project-confirmed' | 'account-sign-in' | 'account-add' | 'team-changed' | 'challenge' | 'approved' | 'declined' | 'feature-set' | 'secret-requested' | 'secret-cancelled' | 'session-action' | 'endorsed' | 'endorsement-refused' | 'refused';
+export type PermissionAuditEvent = 'github-approval' | 'project-tap' | 'trust-approved' | 'trust-declined' | 'trust-acceptance' | 'trust-withdrawn' | 'work-card-tap' | 'work-card-created' | 'work-card-replayed' | 'group-project-confirmed' | 'account-sign-in' | 'account-add' | 'team-changed' | 'challenge' | 'approved' | 'declined' | 'feature-set' | 'secret-requested' | 'secret-cancelled' | 'session-action' | 'endorsed' | 'endorsement-refused' | 'refused';
 export interface PermissionAuditRow { at: string; event: PermissionAuditEvent; deviceId: string | null; route?: string; personId?: string | null; action?: string; target?: string; requestKey?: string; value?: string; reason?: string; status?: number; proof?: 'device' }
 
 /** Metadata-only trail of every phone permission write (never a decline text, never a secret). A record, not a gate. */
@@ -1445,6 +1446,7 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
       actions: actionsState(req, deps),
       holder: port.holdsLease(),
       requests: store.deviceListing(),
+      supportsDecline: true, // POST /mobile/trust/requests/:id/decline exists here
       approvalDelivery: await store.approvalDelivery(),
       // The calling device's own key fingerprint, so the app signs exactly what the server will check.
       thisDeviceKey: self ? (port.devices.get(self)?.keyFingerprint ?? null) : null,
@@ -1553,6 +1555,30 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
     });
     r = { status: trustAnswerStatus(out), body: out.status === 'recorded' || out.status === 'already-accepted' ? out : { error: out.reason, status: out.status, detail: out.message } };
     finish(res, 'trust-acceptance', a, g, r);
+  }));
+
+  // "Not now" on the phone: a no only narrows, so it needs the owner's signed device over local TLS and no Face ID. The
+  // body names the exact proposal the phone shows, so a changed request is never declined unseen.
+  router.post('/mobile/trust/requests/:id/decline', guarded('POST /mobile/trust/requests/:id/decline records a no', async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    const port = trustPort(res);
+    if (!port) return;
+    const deviceId = principalDevice(req);
+    const svc = deps.pairing();
+    const refuse = (reason: string, status: number, detail?: string) => {
+      audit.record({ event: 'refused', deviceId: deviceId ?? null, route: auditRoute(req), reason, status });
+      res.status(status).json({ error: reason, ...(detail ? { detail } : {}) });
+    };
+    if (!deviceId || !svc) { refuse('device-signature-required', 403); return; }
+    if (!overLocalTls(req)) { refuse('secure-transport-required', 403); return; }
+    if (!activeOwnerPhone(svc, deviceId)) { refuse('owner-phone-required', 403); return; }
+    const proposalHash = rec(req.body).proposalHash;
+    if (typeof proposalHash !== 'string' || !/^[0-9a-f]{64}$/.test(proposalHash)) { refuse('bad-proposal-hash', 400); return; }
+    const id = String(req.params.id);
+    const out = await port.service.onDeviceDecline(deviceId, id, proposalHash);
+    if (out.status !== 'declined') { refuse(out.reason, out.reason === 'unknown-request' ? 404 : out.status === 'not-recorded' ? 503 : 409, out.message); return; }
+    audit.record({ event: 'trust-declined', deviceId, route: auditRoute(req), target: id, status: 200 });
+    res.json({ status: 'declined' });
   }));
 
   // Withdrawing is a narrowing: a device-signed request from an owner device over local TLS, no Face ID needed.
