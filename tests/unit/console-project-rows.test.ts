@@ -336,3 +336,31 @@ it('shows neutral words for waiting and unread project states on the Work list',
     { stateWords: 'Unknown', tone: 'quiet' },
   ]);
 });
+
+it('links the decision once and leaves unknown steps out of the project summary', async () => {
+  installDom();
+  const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
+  const p = composeProjects([row()], null, ctxNow).projects[0];
+  const text = p.waitingOnYou.why;
+  const summary = (nextStep) => projectsSection({ projects: [{ ...p, nextStep,
+    cards: [{ id: 'a/b', title: text, lane: 'waiting-on-you' }] }] });
+  const s = summary({ text, cardId: 'a/b' });
+  const link = s.querySelector('a.project-next');
+  expect(link).not.toBeNull();
+  expect(link.getAttribute('href')).toBe('#/work/board?card=a%2Fb');
+  expect(link.closest('details')).toBeNull();
+  expect(link.textContent).toBe('Next: ' + text);
+  const fold = s.querySelector('.project-summary');
+  expect(fold.textContent).not.toContain(text);
+  const details = fold.closest('details');
+  details.open = false;
+  link.click();
+  expect(details.open).toBe(false);
+  fold.click();
+  expect(details.open).toBe(true);
+  fold.click();
+  expect(summary({ text: 'Sow beans' }).querySelector('span.project-next').textContent).toBe('Next: Sow beans');
+  expect(summary(null).querySelector('.project-next').textContent).toBe('No next step yet');
+  expect(summary(undefined).querySelector('.project-next')).toBeNull();
+  expect(summary({ text, cardId: 'gone' }).querySelector('.project-next')).toBeNull();
+});
