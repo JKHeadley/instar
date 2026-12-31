@@ -1,5 +1,5 @@
 import { publicationOnly } from '../../src/server/projectMomentumMetricCheck.js';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import { readListMomentum } from '../../src/server/workProjectsRoutes.js';
 import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
@@ -11,6 +11,10 @@ import { ProjectMetricsService, parseReaderOutput, type ProjectMetricsDeps } fro
 import { mountProjectMetricsRoutes } from '../../src/server/projectMetricsRoutes.js';
 import { otherMachines } from '../../src/server/projectMetricsWiring.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { buildCaptureRuntime } from '../../src/server/projectMomentumCaptureRuntime.js';
+import { stepMarkSources } from '../../src/server/projectMomentumMetricCheck.js';
+import { latestFreshness, openEpisode } from '../../src/core/MomentumCaptureService.js';
+import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 
 const KEY = 'telegram:1234'; const MIN = 60_000;
 let home: string; let now: number; let printed: Record<string, string>; let ran: string[];
@@ -113,6 +117,150 @@ it('shares the journal only within one metrics overview and keeps each projectâ€
   expect(reads).toBe(8);
   expect(local).toEqual(projects.map(p => service.view(p.key, p.title)));
   expect(reads).toBe(11);
+});
+
+describe('a number that moves toward its goal counts as progress of its step, once', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  const TASTINGS = { id: 'tastings', name: 'Graded tastings', unit: 'tastings', better: 'up', target: 10, minCases: 1, freshForMinutes: 120, steps: { tasted: 6, season: 10 } };
+  /** The real capture runtime over the real numbers; `held` puts a judged wait on the step, `pr` gives it a pull request. */
+  const project = ({ held = false, pr = false } = {}) => {
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let metrics = make({ milestones: () => [] }); let seq = 0;
+    const entries: MomentumUnionEntry[] = [];
+    const add = (recordType: string, writerRole: string, body: object, recordKey = recordType) => { entries.push({ origin: 'm1', data: { recordType, writerRole, conversationKey: KEY, recordKey, op: 'put', hlc: { physical: now, logical: ++seq, node: 'm1' }, body: { conversationKey: KEY, ...body } } } as MomentumUnionEntry); };
+    add('milestone-node', 'project-session', { nodeId: 'tasted', parentId: null, title: 'Taste six jams', result: 'Six graded tastings', check: pr ? { type: 'pr-merged', spec: '2', artifactRefs: [] } : { type: 'command', spec: '["npx","vitest","run","jam.test.ts"]', artifactRefs: [] }, target: '2026-12-31T00:00:00Z', forecast: 'f', status: 'active' });
+    let revision = '';
+    const judge = (tasted: 'blocks' | 'not-blocking') => add('wait-judgment', 'judge', { waitId: 'w', waitRevision: revision, dispositions: { tasted }, category: 'external', recheckAt: null });
+    if (held) {
+      add('momentum-wait', 'project-session', { waitId: 'w', objective: 'o', accountableParty: 'outside-party', reason: 'external', holds: ['tasted'], evidence: [{ type: 'pr', ref: '1' }], reviewDeadline: '2027-01-01T00:00:00Z' });
+      revision = `${now}.${seq}.m1`; judge('blocks');
+    }
+    const sources = stepMarkSources(() => metrics); let draft = 'DRAFT:a'; let journal = 'emitted';
+    const start = () => { const made = buildCaptureRuntime({ stateDir: path.join(home, 'momentum'), enabled: () => true, holdsLease: () => true, union: () => ({ complete: true, entries }),
+      write: (r) => { add(r.type, 'server', r.body as object, `${r.type}:${r.keyParts.join('/')}`); return { outcome: 'emitted' }; },
+      subscribeStop: null, runningSessions: () => [], readers: { metric: sources.read, pr: async () => ({ ok: true, state: 'open', fingerprint: draft }) } as never, stepMarks: sources.stepMarks,
+      scrub: (text) => ({ text }), checkpointRef: () => null, linkedProgressAttempt: () => ({ key: 'owner', attemptKey: null }), recordLinkedProgress: () => ({ outcome: journal }), cosClaim: null, isOwnerPaused: () => false, isParked: () => false, intervalMs: 3 * MIN }); made.stop(); return made.capture; };
+    let capture = start(); let turn = 0;
+    const seen = () => latestFreshness(entries, KEY)?.verdict;
+    /** The reader prints this count for a sample `age` old. */
+    const measure = async (value: number | null, age = 0) => { printed.list = JSON.stringify({ value, at: new Date(now - age).toISOString(), cases: 5 }); await metrics.tick(); };
+    const end = async () => { await capture.handle({ id: `t${++turn}`, conversationKey: KEY, tmuxSession: 's', framework: 'claude-code', at: now } as never); return seen(); };
+    return {
+      measure, end,
+      restart: () => { metrics = make({ milestones: () => [] }); capture = start(); },
+      later: (minutes: number) => { now += minutes * MIN; },
+      /** The scheduled look between two turns. */
+      between: async () => { await capture.reassess(KEY); return seen(); },
+      release: async () => { judge('not-blocking'); await capture.released(KEY, ['tasted']); return seen(); },
+      again: () => { turn--; return end(); },
+      journal: (outcome: string) => { journal = outcome; },
+      openPr: () => { draft = 'OPEN:a'; },
+      waking: () => openEpisode(entries, KEY) !== null,
+      /** An hour later the reader prints this count, a turn ends, and Momentum looks. */
+      look: async (value: number | null, age = 0) => { now += 61 * MIN; await measure(value, age); return end(); },
+    };
+  };
+
+  it('a new graded tasting counts although the loss stays the same; a repeat, a restart, an older, worse or stale reading does not', async () => {
+    define({ metrics: [metric(TASTINGS), counter] });
+    const p = project();
+    expect(await p.look(3)).toBe('stalled'); // the start is no movement
+    expect(await p.look(4)).toBe('progress');
+    expect(await p.look(4)).toBe('stalled');
+    p.restart();
+    expect(await p.look(4)).toBe('stalled');
+    expect(await p.look(3)).toBe('stalled'); // an older sample, and then the same high count again
+    expect(await p.look(4)).toBe('stalled');
+    expect(await p.look(5, 3 * 60 * MIN)).toBe('stalled'); // three hours old when it was read
+    expect(await p.look(null)).toBe('stalled');
+    expect(await p.look(5)).toBe('progress');
+  });
+
+  it('only a newer sample can raise the count, and an improvement seen too late waits for a new sample', async () => {
+    define({ metrics: [metric(TASTINGS), counter] });
+    const p = project();
+    await p.look(3);
+    expect(await p.look(4, 61 * MIN)).toBe('stalled'); // taken at the very time of the 3
+    await p.look(3);
+    expect(await p.look(4, 62 * MIN)).toBe('stalled'); // read later, but taken before the newest sample
+    expect(await p.look(4)).toBe('progress');
+    p.later(61); await p.measure(5); p.later(180);
+    expect(await p.end()).toBe('stalled'); // the 5 was fresh when it was read, three hours before anybody looked
+    expect(await p.look(5)).toBe('progress');
+    expect(await p.look(5)).toBe('stalled');
+  });
+
+  it('a number that should fall counts when it falls', async () => {
+    define({ metrics: [metric({ ...TASTINGS, better: 'down', target: 1, steps: { tasted: 2 } }), counter] });
+    const p = project();
+    await p.look(5);
+    expect(await p.look(6)).toBe('stalled');
+    expect(await p.look(4)).toBe('progress');
+    expect(await p.look(4)).toBe('stalled');
+    expect(await p.look(2)).toBe('progress');
+    expect(await p.look(1)).toBe('stalled'); // the step asked for 2
+  });
+
+  it('one improvement counts once over looks between turns, a restart and the next turn', async () => {
+    define({ metrics: [metric(TASTINGS), counter] });
+    const p = project();
+    await p.look(3); await p.look(3);
+    p.later(61); await p.measure(4);
+    expect(await p.between()).toBe('progress');
+    p.later(5);
+    expect(await p.between()).toBe('stalled');
+    expect(p.waking()).toBe(true);
+    p.restart();
+    expect(await p.end()).toBe('stalled');
+    expect(await p.look(5)).toBe('progress');
+  });
+
+  it('a turn end tried again after its progress was written neither counts it twice nor calls the step stalled', async () => {
+    define({ metrics: [metric(TASTINGS), counter] });
+    const p = project();
+    await p.look(3);
+    p.journal('failed');
+    expect(await p.look(4)).toBe('progress');
+    p.journal('emitted');
+    expect(await p.again()).toBe('couldnt-check');
+    expect(await p.look(4)).toBe('stalled');
+  });
+
+  it.each([false, true])('a quiet step wakes, also when its first number (%s) has just come', async (withNumber) => {
+    define({ metrics: [metric({ ...TASTINGS, steps: { season: 10 } }), counter] });
+    const p = project({ pr: true });
+    await p.look(3); await p.look(3);
+    p.openPr();
+    expect(await p.look(3)).toBe('progress');
+    expect(p.waking()).toBe(false);
+    if (withNumber) define({ metrics: [metric(TASTINGS), counter] });
+    p.later(5);
+    expect(await p.between()).toBe('stalled');
+    expect(p.waking()).toBe(true);
+  });
+
+  it('another grader or another definition starts anew, and past the value of the step nothing more counts for it', async () => {
+    define({ metrics: [metric(TASTINGS), counter] });
+    const p = project();
+    await p.look(3);
+    fs.writeFileSync(path.join(home, 'read.py'), '# a stricter grader');
+    expect(await p.look(4)).toBe('stalled');
+    expect(await p.look(5)).toBe('progress');
+    define({ metrics: [metric({ ...TASTINGS, minCases: 2 }), counter] });
+    expect(await p.look(6)).toBe('stalled');
+    expect(await p.look(8)).toBe('stalled');
+  });
+
+  it('a step that a judged wait holds stays held, whatever its number does', async () => {
+    define({ metrics: [metric(TASTINGS), counter] });
+    const p = project({ held: true });
+    await p.look(3);
+    expect(await p.look(4)).toBe('idle');
+    // What was seen while it was held is not saved up for the release.
+    p.later(5);
+    expect(await p.release()).toBe('stalled');
+    expect(await p.look(5)).toBe('progress');
+  });
 });
 
 describe('readings', () => {

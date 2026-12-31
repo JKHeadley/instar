@@ -84,6 +84,8 @@ export interface CaptureDeps {
    * end recorded, so any machine can assess any turn from the replicated freshness records.
    */
   readFingerprints: (sourceIds: string[]) => Promise<Map<string, string | null>>;
+  /** The project's own numbers that count for one of its steps. Absent or unreadable: none, the other sources decide alone. */
+  stepMarks?: (conversationKey: string) => StepMark[];
   /**
    * The GitHub logins that are this agent's own (§6: progress is output the project's session authored or pushed).
    * A push to a PR opened by anyone else is churn, not progress; a PR's state change (merged, closed) still counts.
@@ -184,12 +186,23 @@ export function openEpisode(entries: ReadonlyArray<MomentumUnionEntry>, key: str
   return best ? (best.value as unknown as StopEpisode) : null;
 }
 
-/** The linked source ids for a node: its own named check target, and the evidence of waits holding it. */
-export function linkedSources(node: { nodeId: string; check: { type: string; spec: string } }, waits: ReadonlyArray<{ holds: string[]; evidence: Array<{ type: string; ref: string }> }>): string[] {
+/** One of the project's own numbers, linked to the step it counts for (ProjectMetricsService.stepMarks). */
+export interface StepMark {
+  nodeId: string;
+  sourceId: string;
+  /** The best value was measured recently enough to count now. An old one waits for a new reading. */
+  fresh: boolean;
+}
+
+const isNumber = (id: string): boolean => id.startsWith('metric:');
+
+/** The linked source ids for a node: its own named check target, its measured numbers, and the evidence of waits holding it. */
+export function linkedSources(node: { nodeId: string; check: { type: string; spec: string } }, waits: ReadonlyArray<{ holds: string[]; evidence: Array<{ type: string; ref: string }> }>, marks: ReadonlyArray<StepMark> = []): string[] {
   const ids: string[] = [];
   if (node.check.type === 'pr-merged' && /^\d{1,7}$/.test(node.check.spec)) ids.push(`pr:${node.check.spec}`);
   if (node.check.type === 'ci-green' && /^\d{1,20}$/.test(node.check.spec)) ids.push(`ci-run:${node.check.spec}`);
   for (const w of waits) if (w.holds.includes(node.nodeId)) for (const ev of w.evidence) if (ev.type !== 'message-ref') ids.push(`${ev.type}:${ev.ref}`);
+  for (const m of marks) if (m.nodeId === node.nodeId) ids.push(m.sourceId);
   return [...new Set(ids)];
 }
 
@@ -400,7 +413,9 @@ export class MomentumCaptureService {
     // Each snapshot belongs to one binding and restart attempt. A retry starts a fresh observation.
     const fpOf = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, string>;
     const retryingTurn = !!turn && (latest?.eventId === turn.eventId || this.failures.has(turn.eventId));
-    const rawLinked = new Map(view.nodes.map((n) => [n.nodeId, linkedSources(n, view.waits)]));
+    let marks: StepMark[] = [];
+    try { marks = this.d.stepMarks?.(key) ?? []; } catch { marks = []; } // @silent-fallback-ok: without the numbers a step is judged by its other sources, as before
+    const rawLinked = new Map(view.nodes.map((n) => [n.nodeId, linkedSources(n, view.waits, marks)]));
     const rawIds = [...new Set([...rawLinked.values()].flat())];
     const readAttempt = () => {
       if (!this.d.linkedProgressAttempt) return { key: 'unbound', attemptKey: null };
@@ -420,6 +435,14 @@ export class MomentumCaptureService {
     const turnBase = canCompare ? fpOf(latest?.turnFingerprints ?? latest?.fingerprints) : {};
     const lastFp = canCompare ? fpOf(latest?.fingerprints) : {};
     const prevFp = turn ? turnBase : { ...lastFp, ...turnBase };
+    // A measured number has its own start value: the best one a look has already used, in a turn or between two. So one
+    // step forward counts once. An improvement too old to count is not used up, and neither is one no look could read.
+    // The same turn end tried again after its progress was written: its number is used, so nothing new can be said.
+    const creditedTurn = !!turn && latest?.eventId === turn.eventId && latest?.verdict === 'progress';
+    const usedNumbers = sameScope ? fpOf(latest?.fingerprints) : {};
+    const before = (id: string): string | undefined => (isNumber(id) ? usedNumbers[id] : prevFp[id]);
+    const freshNumbers = new Set(marks.filter((m) => m.fresh).map((m) => boundSourceId(m.sourceId)));
+    const progressOf = (id: string): boolean | 'unknown' => (!isNumber(id) || freshNumbers.has(id)) && sourceProgressed(id, before(id)!, cur.get(id)!, own);
     const prevTurnEndAt = canCompare ? latest?.lastTurnEndAt : null;
     const cur = new Map<string, string | null>((scope ? [...rawCur] : []).map(([id, fp]) => [boundSourceId(id), fp]));
     const linked = new Map([...rawLinked].map(([n, ids]) => [n, ids.map(boundSourceId)]));
@@ -438,8 +461,8 @@ export class MomentumCaptureService {
       // A node held only by waits no look has settled yet is unknown (§4.1), never covered: the next look stays scheduled.
       if (n.heldUnjudged) {
         const hids = linked.get(n.nodeId) ?? [];
-        const chIds = hids.filter((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]);
-        const ch = chIds.map((id) => sourceProgressed(id, prevFp[id], cur.get(id)!, own));
+        const chIds = hids.filter((id) => before(id) !== undefined && !!cur.get(id) && cur.get(id) !== before(id));
+        const ch = chIds.map(progressOf);
         const moved = ch.includes(true);
         if ((n.status === 'planned' || n.status === 'active') && !n.inCycle) noteProgress(chIds, ch);
         // Runnable for the verdict whatever its dependencies say: a root-idle wait holds a node that is not runnable by
@@ -447,10 +470,12 @@ export class MomentumCaptureService {
         return { nodeId: n.nodeId, runnable: (n.status === 'planned' || n.status === 'active') && !n.inCycle, coveredByWait: false, linkedOutputsAt: [], progressed: moved, unknown: !moved };
       }
       if (nids.length === 0) return { nodeId: n.nodeId, runnable: n.runnable, coveredByWait: n.heldByWait, linkedOutputsAt: [] };
-      const failed = nids.some((id) => !cur.get(id));
-      const noBaseline = nids.some((id) => prevFp[id] === undefined);
-      const changedIds = nids.filter((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]);
-      const changes = changedIds.map((id) => sourceProgressed(id, prevFp[id], cur.get(id)!, own));
+      // A number only ever adds progress: without a reading or a start value yet, the step reads as it did before.
+      const others = nids.filter((id) => !isNumber(id));
+      const failed = others.some((id) => !cur.get(id));
+      const noBaseline = others.some((id) => prevFp[id] === undefined) || (creditedTurn && others.length < nids.length);
+      const changedIds = nids.filter((id) => before(id) !== undefined && !!cur.get(id) && cur.get(id) !== before(id));
+      const changes = changedIds.map(progressOf);
       const moved = changes.includes(true);
       if (n.runnable && !n.heldByWait) noteProgress(changedIds, changes);
       // Progress is decided by fingerprint alone (no clock comparison across machines). Otherwise a failed read,
@@ -485,20 +510,29 @@ export class MomentumCaptureService {
     const turnFingerprints: Record<string, string> = {};
     for (const id of ids) {
       const fp = cur.get(id);
-      if (!fp) continue;
+      if (!fp || isNumber(id)) continue;
       fingerprints[id] = fp.slice(0, 200);
       const turnFp = turn ? fp : turnBase[id];
       if (turnFp) turnFingerprints[id] = turnFp.slice(0, 200);
+    }
+    // The used numbers: a fresh improvement moves the value on, everything else leaves it, also a look that read no number.
+    for (const id of (marks.length ? ids : Object.keys(usedNumbers)).filter(isNumber)) {
+      const was = usedNumbers[id], fp = cur.get(id);
+      const used = was === undefined || (!!fp && progressOf(id) === true) ? fp : was;
+      if (used) fingerprints[id] = used.slice(0, 200);
     }
     const lastTurnEndAt = turn ? turn.at : (typeof latest?.lastTurnEndAt === 'number' ? latest.lastTurnEndAt : now);
     // Re-assessments back off: one interval after a turn end, then doubling to an hour while nothing changes.
     // The backoff resets at a turn end, or when this look saw a change since the LAST look (not since the turn
     // baseline, which a re-assessment never moves: comparing to it would keep reading progress every interval).
-    const changedSinceLastLook = ids.some((id) => !!cur.get(id) && lastFp[id] !== undefined && cur.get(id) !== lastFp[id]);
+    const changedSinceLastLook = ids.some((id) => {
+      const fp = isNumber(id) ? fingerprints[id] : cur.get(id);
+      return !!fp && lastFp[id] !== undefined && fp !== lastFp[id];
+    });
     const step = turn || changedSinceLastLook ? 0 : Math.min((typeof latest?.reassessStep === 'number' ? latest.reassessStep : 0) + 1, 5);
     const nextAssessmentAt = a.scheduleNext ? now + Math.min(this.d.intervalMs * 2 ** step, REASSESS_MAX_MS) : null;
     const priorBaseline = turn ? prevFp : canCompare ? fpOf(latest?.baseFingerprints) : {};
-    const baseFingerprints = Object.fromEntries(Object.entries(priorBaseline).filter(([id]) => !!cur.get(id)));
+    const baseFingerprints = Object.fromEntries(Object.entries(priorBaseline).filter(([id]) => !!cur.get(id) && !isNumber(id)));
     // ── s10 §3: receipt first. The receipt is written (and must be emitted) before the freshness and the stop-record. ──
     const mode = turn ? this.s10ModeFor(key, turn.event) : null;
     const s10Turn = !!turn?.event && (mode === 's10' || mode === 'draining') && !!this.d.s10;
@@ -574,7 +608,7 @@ export class MomentumCaptureService {
       // turn end there is nothing to compare that turn against, so quiet after it is not a stall since the previous
       // turn end (§6), and it never opens an episode.
       const prevBase = baseFingerprints;
-      const turnBaselined = canCompare && typeof latest?.baseLastTurnEndAt === 'number' && a.stalledNodes.every((nid) => (linked.get(nid) ?? []).every((id) => prevBase[id] !== undefined));
+      const turnBaselined = canCompare && typeof latest?.baseLastTurnEndAt === 'number' && a.stalledNodes.every((nid) => (linked.get(nid) ?? []).every((id) => isNumber(id) || prevBase[id] !== undefined));
       if (!next && !curEpisode && opts.openOnStall && quietSinceTurnEnd && turnBaselined && (a.verdict === 'stalled' || a.verdict === 'drifting')) {
         next = nextEpisode(null, { conversationKey: key, tmuxSession: '', at: now, framework: '', eventId: `reassess:${now}` }, a);
       }
@@ -673,7 +707,8 @@ export class MomentumCaptureService {
 /**
  * Does a changed fingerprint count as the project's progress? For a PR (`STATE:HEAD:AUTHOR`, the author being the
  * head commit's): a state change always does; a new head when its commit is by one of the agent's own logins, and
- * `unknown` while that can't be told (login not known yet, or no author on the commit). Every other source: any change.
+ * `unknown` while that can't be told (login not known yet, or no author on the commit). A measured number (`up:VALUE` or
+ * `down:VALUE`, its best so far): only a better value. Every other source: any change.
  * Known limit: every session of one agent shares its GitHub login, so another session of the same agent pushing to
  * a PR this node names counts too; per-session push attribution is not recorded by any source today.
  */
@@ -683,6 +718,10 @@ export function authorToken(author: string): string {
 }
 
 export function sourceProgressed(id: string, before: string, after: string, ownLogins: ReadonlySet<string> | null): boolean | 'unknown' {
+  if (id.startsWith('metric:')) {
+    const [way, was] = before.split(':'), [now, is] = after.split(':');
+    return way === now && (way === 'up' ? Number(is) > Number(was) : way === 'down' && Number(is) < Number(was));
+  }
   if (!id.startsWith('pr:')) return true;
   const [s0, h0 = ''] = before.split(':');
   const [s1, h1 = '', author = ''] = after.split(':');

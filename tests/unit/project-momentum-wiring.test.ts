@@ -76,6 +76,9 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     expect(src).toContain('writeProbe: _pmRecords.gatedMomentumWrite(() => d.s12GateOpen?.() === true,');
     expect(src).toContain('recordLinkedProgress: (k, c, scope) =>');
     expect(src).toContain('cosActivity: (k) =>');
+    // A project's own numbers: the turn-end look and the chain baseline read them through the same marks.
+    expect(src).toContain('stepMarks: _pmMarks.stepMarks,');
+    expect(src).toContain('flatMap((n) => _s10Linked(n, v.waits, marks))');
     expect(src).toContain('return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, pacingSettings, ownerFix, ownerWait, s10 };');
   });
   it('every fold of a project\'s pacing in the loop goes through the one CheckStateConfig helper', () => {

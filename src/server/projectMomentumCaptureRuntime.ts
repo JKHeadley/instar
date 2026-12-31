@@ -66,6 +66,8 @@ export interface CaptureRuntimeDeps {
     /** Those of its own projects this machine can read just now. */
     readable: (conversationKeys: ReadonlyArray<string>) => ReadonlySet<string>;
   };
+  /** The project's own numbers that count for one of its steps (stepMarkSources). */
+  stepMarks?: (conversationKey: string) => import('../core/MomentumCaptureService.js').StepMark[];
   recordLinkedProgress?: (conversationKey: string, change: { changeKey: string; firstObservedAt: string; attemptKey: string | null }, scopeKey: string) => { outcome: string };
   /** s12 §6: the project's Chief of Staff progress evidence (ChiefOfStaffLoop.progressActivity), null when unreadable. */
   cosActivity?: (conversationKey: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
@@ -162,6 +164,7 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     readUnion: d.union,
     write: d.write,
     readFingerprints: (ids) => captureFingerprints(d.readers, ids),
+    stepMarks: d.stepMarks,
     scrub: d.scrub,
     ownLogins: d.ownLogins,
     checkpointRef: d.checkpointRef,
