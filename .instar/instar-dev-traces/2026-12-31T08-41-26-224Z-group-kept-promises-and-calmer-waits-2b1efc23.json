@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-kept-promises-and-calmer-waits",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T08:41:26.224Z",
+  "artifactPath": "upgrades/side-effects/group-kept-promises-and-calmer-waits.md",
+  "artifactSha256": "e97dbd4745846737a355b9f05e9e51e04d48beaac3198c405cf81ad5d2b2406d",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/maturation-board-model.js",
+    "dashboard/console/promises-model.js",
+    "dashboard/console/promises.js",
+    "src/core/CircuitBreakingIntelligenceProvider.ts",
+    "src/core/llmErrorClass.ts",
+    "src/data/awareness/long-wait-lines.md",
+    "src/monitoring/CommitmentSentinel.ts",
+    "src/monitoring/PresenceProxy.ts",
+    "tests/e2e/decision-quality-alive.test.ts",
+    "tests/unit/CircuitBreakingIntelligenceProvider.test.ts",
+    "tests/unit/CommitmentSentinel.test.ts",
+    "tests/unit/console-maturation-board.test.ts",
+    "tests/unit/console-promises.test.ts",
+    "tests/unit/presence-proxy-recheck-delay.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Five small corrections. After three hours of waiting a line that nothing is new comes every ninety minutes, while the look every half hour stays. The list of promises shows when an overdue one was due. The summary of the features names the group it counts. An error text that only repeats our own words no longer pauses the other AI checks. Every message of the agent is read once for promises, which are only written down. No setting and no permission changes, and a revert is enough for each.",
+  "eli16Path": "upgrades/side-effects/kept-promises-and-calmer-waits.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-kept-promises-and-calmer-waits.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cec277e75f4a45e94b605f1ff03421d998de30051c3a7e9aa288ce1efd439b4e",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2026-12-31T08:41:27.365Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The look at a waiting person and the reading of promises keep the rhythm they have."
+  }
+}

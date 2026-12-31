@@ -58,8 +58,37 @@ function stripEchoedCommand(msg: string): string {
   return msg.replace(/(Command failed:)[^\n—]*/g, '$1 ');
 }
 
-/** Classify a thrown provider error into a fixed label. Never returns message text. */
-export function classifyLlmError(err: unknown): LlmErrorClass {
+/** A shorter run can stand in both texts by chance, or be the provider's own short refusal. */
+const SENT_RUN = 20;
+
+/**
+ * Drop every part of an error text that repeats what we sent. A provider program can print the
+ * instructions back when it fails, and those may speak of limits. Words of our own say nothing
+ * about the provider; only what the provider added may be read as its answer.
+ */
+export function withoutSentText(message: string, sent: string | undefined): string {
+  if (!sent || message.length < SENT_RUN) return message;
+  const text = message.replace(/\s+/g, ' ');
+  const ours = sent.replace(/\s+/g, ' ');
+  const runs = new Set<string>();
+  for (let i = 0; i + SENT_RUN <= ours.length; i += 1) runs.add(ours.slice(i, i + SENT_RUN));
+  let kept = '';
+  let at = 0;
+  while (at < text.length) {
+    let end = at + SENT_RUN;
+    if (end > text.length || !runs.has(text.slice(at, end))) { kept += text[at++]; continue; }
+    while (end < text.length && runs.has(text.slice(end - SENT_RUN + 1, end + 1))) end += 1;
+    kept += ' ';
+    at = end;
+  }
+  return kept;
+}
+
+/**
+ * Classify a thrown provider error into a fixed label. Never returns message text. `sent` is the
+ * text of the call that failed: with it, words the error only repeats from there do not count.
+ */
+export function classifyLlmError(err: unknown, sent?: string): LlmErrorClass {
   try {
     if (err instanceof RateLimitError) return 'rate-limit';
     // Provider HTTP failures can carry a neutral message. A process exit code
@@ -84,7 +113,7 @@ export function classifyLlmError(err: unknown): LlmErrorClass {
     // `--max-turns 1 --output-format json`, so reading it labelled every failure a turn limit (M5,
     // 2026-11-29: 100% "max-turns" on PromptGate was an expired login), and a prompt word could
     // pick any label. The echoed command never counts: only what follows it does.
-    const msg = stripEchoedCommand(messageOf(err));
+    const msg = withoutSentText(stripEchoedCommand(messageOf(err)), sent);
     // Some providers report an explicit billing refusal as a bad request.
     if (status === 400 && isBillingRefusal(msg)) return 'rate-limit';
     if (!httpError && classifyRateLimit(msg).isLimit) return 'rate-limit';

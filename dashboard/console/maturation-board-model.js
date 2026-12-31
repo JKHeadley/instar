@@ -151,9 +151,16 @@ export function subline(board) {
   if (ready) bits.push(`${ready} ready to move up.`);
   if (a.need) {
     const parts = [];
-    if (a.nobody) parts.push(`${a.nobody} have no fix planned`);
-    if (a.plannedOnly) parts.push(`${a.plannedOnly} have a fix planned that hasn’t started`);
-    bits.push(parts.length ? `Of those, ${parts.join(', and ')}.` : 'Each of those has a fix in progress.');
+    const count = (n) => `${n} ${n === 1 ? 'has' : 'have'}`;
+    if (a.nobody) parts.push(`${count(a.nobody)} no fix planned`);
+    if (a.plannedOnly) parts.push(`${count(a.plannedOnly)} a fix planned that hasn’t started`);
+    if (a.need === 1) {
+      const fix = a.nobody ? 'no fix planned' : a.plannedOnly ? 'a fix planned that hasn’t started' : 'a fix in progress';
+      bits.push(`The feature that needs attention has ${fix}.`);
+    } else {
+      bits.push(parts.length ? `Of the ${a.need} features that need attention, ${parts.join(', and ')}.`
+        : `All ${a.need} features that need attention have a fix in progress.`);
+    }
     const delayed = fs.filter((f) => ATTENTION.has(groupOf(f).id) && f.schedule && f.schedule.moved >= 3).length;
     if (delayed) bits.push(`${delayed} of the ${a.need} had their date moved later three times or more.`);
   }

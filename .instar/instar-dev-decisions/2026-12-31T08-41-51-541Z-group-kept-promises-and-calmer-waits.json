@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-31T08:41:51.541Z",
+  "slug": "group-kept-promises-and-calmer-waits",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 382,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/maturation-board-model.js",
+      "dashboard/console/promises-model.js",
+      "dashboard/console/promises.js",
+      "src/core/CircuitBreakingIntelligenceProvider.ts",
+      "src/core/llmErrorClass.ts",
+      "src/data/awareness/long-wait-lines.md",
+      "src/monitoring/CommitmentSentinel.ts",
+      "src/monitoring/PresenceProxy.ts"
+    ],
+    "addedLines": 293,
+    "deletedLines": 89
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cec277e75f4a45e94b605f1ff03421d998de30051c3a7e9aa288ce1efd439b4e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The look at a waiting person and the reading of promises keep the rhythm they have."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Five small corrections. After three hours of waiting a line that nothing is new comes every ninety minutes, while the look every half hour stays. The list of promises shows when an overdue one was due. The summary of the features names the group it counts. An error text that only repeats our own words no longer pauses the other AI checks. Every message of the agent is read once for promises, which are only written down. No setting and no permission changes, and a revert is enough for each.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T08-41-26-224Z-group-kept-promises-and-calmer-waits-2b1efc23.json",
+      "hash": "7473d28bc7f2176703a7ed5efa0b60987c83cb1c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-kept-promises-and-calmer-waits.md",
+      "hash": "b9874930d1d62e17addd1acda5b829fa9f8b2b65",
+      "stagedHash": "b9874930d1d62e17addd1acda5b829fa9f8b2b65"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 214
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 842
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1265
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "34323ca00f18d67e4b42a3cd4002fcb2ef60d1fa",
+        "stagedBlob": "9c32ce3e525cf55985e2eadcf4eed9f6e59e9f12"
+      },
+      {
+        "path": "dashboard/console/maturation-board-model.js",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "433ef285ff084b520d841b10d9cb109ba6839c20",
+        "stagedBlob": "938fead3b0b0a14b50b23e8068f57dc9c801c17a"
+      },
+      {
+        "path": "dashboard/console/promises-model.js",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "93953047010d6223d60f2f5bb713a8a40f5baa30",
+        "stagedBlob": "186b8332a04674a140f63ef4d76f0edb0b57fd2f"
+      },
+      {
+        "path": "dashboard/console/promises.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7a5cb45bf083e0d3e1a52307ad53a468cbc59f67",
+        "stagedBlob": "f82a42d58fcd35e52ce5d1a208fcbdff2e1a3ffb"
+      },
+      {
+        "path": "src/core/CircuitBreakingIntelligenceProvider.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "d68ddef640f7148853fa1bbb47d77a6ed08a3578",
+        "stagedBlob": "b34efbfa06f7992430bcf2772c614956fbd2d745"
+      },
+      {
+        "path": "src/core/llmErrorClass.ts",
+        "added": 32,
+        "deleted": 3,
+        "baseBlob": "e2a8135bbf10ce824ece55cdaf9458bfb284dc04",
+        "stagedBlob": "ece4f63fd2b4b3064cbeb9c2f8a3a6d6be89f526"
+      },
+      {
+        "path": "src/data/awareness/long-wait-lines.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a67eeef86883d61995c75c70d3c064ff5f3bacf7"
+      },
+      {
+        "path": "src/monitoring/CommitmentSentinel.ts",
+        "added": 199,
+        "deleted": 73,
+        "baseBlob": "4ca35e0db1201e68af59e336f98fb5620c29853f",
+        "stagedBlob": "124835b0c071e51d0ecdaf404c0ea11ef7b24d78"
+      },
+      {
+        "path": "src/monitoring/PresenceProxy.ts",
+        "added": 30,
+        "deleted": 3,
+        "baseBlob": "ed06fd8cffd4a1c2ec7db20d8f5e5d1075a34145",
+        "stagedBlob": "4158ec6ae6f0c20988ebc39a7560590cadeb6db6"
+      }
+    ]
+  }
+}

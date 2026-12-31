@@ -110,7 +110,7 @@ export async function renderPromises(main, ctx) {
     }),
     page.coverage ? note(page.coverage) : null,
     filterRow,
-    el('div', { class: 'page-sections' },
+    el('div', { class: 'page-sections promise-rows' },
       // When nothing waits on the operator the headline already says so; an empty card would repeat it.
       // warning-path: row
       s.waiting.length ? section({ id: 'waiting', title: 'Waiting on you', rows: s.waiting.map((r) => ({ ...r, tone: 'attn' })), empty: 'Nothing is waiting on you.', onRow: open }) : null,

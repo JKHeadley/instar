@@ -71,9 +71,11 @@ export function toRow(c, now = Date.now(), names = {}, topicNames = {}) {
   if (c.closedBy === 'promise-review' && !open) bits.push('closed by my review');
   if (waiting && waitsOnOperator(c)) bits.push(`waiting on ${waiting}`);
   else if (waiting === 'something outside') bits.push('waiting on something outside');
-  if (!waitsOnOperator(c) && isMissed(c, now)) bits.push('due date passed · outcome unverified');
-  else if (isMissed(c, now)) bits.push(`due ${new Date(Date.parse(c.hardDeadlineAt)).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`);
-  else if (needsPromiseReview(c, now)) bits.push('needs an update · no due date recorded');
+  if (isMissed(c, now)) {
+    const date = new Date(c.hardDeadlineAt).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    bits.push(`was due ${date}`);
+    if (!waitsOnOperator(c)) bits.push('outcome unverified');
+  } else if (needsPromiseReview(c, now)) bits.push('needs an update · no due date recorded');
   else if (due && due > now) bits.push(`due ${until(due, now)}`);
   if (c.beaconPaused) bits.push('reminders paused');
   if (c.viewSource === 'replica') {
