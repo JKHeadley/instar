@@ -701,7 +701,8 @@ export class ServerSupervisor extends EventEmitter {
     const cooldownRemainingMs = coolingDown
       ? Math.max(0, this.retryCooldownMs - (Date.now() - this.maxRetriesExhaustedAt))
       : 0;
-    const inMaintenanceWait = this.maintenanceWaitStartedAt > 0;
+    // A quick planned restart is never seen as down, so nothing clears its mark: it holds for its window only.
+    const inMaintenanceWait = Date.now() - this.maintenanceWaitStartedAt <= this.maintenanceWaitMs;
     const inWakeTransition = Date.now() < this.wakeTransitionUntil;
     return {
       running: this.isRunning,

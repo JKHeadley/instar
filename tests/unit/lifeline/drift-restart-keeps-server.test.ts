@@ -220,6 +220,23 @@ describe('a reader older than the installed version renews itself', () => {
     expect(r.orchestrator.requestRestart).toHaveBeenCalledTimes(1);
   });
 
+  it('a planned restart that was over at once holds it up for its window, not for good', () => {
+    vi.useFakeTimers();
+    try {
+      const s = makeSupervisor();
+      s.isRunning = true; // the server was back before a check found it down
+      s.maintenanceWaitStartedAt = T0;
+      const r = reader({ supervisor: s });
+      const until = (from: number, to: number) => {
+        for (let t = from; t <= to; t += MIN / 2) { vi.setSystemTime(T0 + t); s.lastHealthy = T0 + t; r.renewAfterUpdate(T0 + t); }
+      };
+      until(0, 9.5 * MIN);
+      expect(r.orchestrator.requestRestart).not.toHaveBeenCalled();
+      until(10 * MIN, 12 * MIN);
+      expect(r.orchestrator.requestRestart).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each([
     ['a message is being taken', { updateInHand: true }],
     ['a message waits', { queue: { messageCount: 1 } }],
