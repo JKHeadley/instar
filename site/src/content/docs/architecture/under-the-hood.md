@@ -1,11 +1,13 @@
 ---
 title: Under the Hood
-description: How around 48 background systems keep your agent alive, responsive, and self-healing.
+description: How dozens of background systems keep your agent alive, responsive, and self-healing.
 ---
 
-Your agent isn't just Claude in a terminal. Behind every session, **around 48 background systems** work continuously to keep things running — recovering from crashes, delivering messages reliably, syncing state across machines, and cleaning up after themselves.
+Instar exists so that an AI can be an agent you rely on: one that remembers, finishes what it starts and stays the same agent through restarts, updates and moves between computers. In short, your conversations and jobs run as Claude Code or Codex sessions; a server on your computer supervises them, keeps their memory and runs the checks around them.
 
-**None of these were designed upfront.** Every system on this page exists because something actually broke in production. Sessions stalled silently, messages vanished, laptops slept and agents went brain-dead, logs filled disks, orphaned processes ate memory. Each problem showed up during real usage, got diagnosed, and got solved — then the solution became a permanent part of the platform. This isn't speculative architecture. It's roughly four dozen battle scars turned into armor — and the count grows over time as new failure modes show up and earn permanent solutions.
+Your agent isn't just a model in a terminal. Behind every session, **dozens of background systems** work continuously to keep things running — recovering from crashes, delivering messages reliably, syncing state across machines, and cleaning up after themselves.
+
+**None of these were designed upfront.** Every system on this page exists because something actually broke in production. Sessions stalled silently, messages vanished, laptops slept and agents went brain-dead, logs filled disks, orphaned processes ate memory. Each problem showed up during real usage, got diagnosed, and got solved — then the solution became a permanent part of the platform. This isn't speculative architecture. It's dozens of battle scars turned into armor — and the count grows over time as new failure modes show up and earn permanent solutions.
 
 This page gives you the bird's-eye view. Scan the overview, then open any category to look inside the engine.
 
@@ -15,11 +17,11 @@ This page gives you the bird's-eye view. Scan the overview, then open any catego
 |----------|-------------|-----------|
 | [Session Management](#session-management) | Catches crashes, recovers sessions, keeps you from losing work | 4 |
 | [Health Monitoring](#health-monitoring) | Watches the agent's own health and alerts when something degrades | 4 |
-| [Core Infrastructure](#core-infrastructure) | Updates, config hot-reload, sleep recovery, process integrity | 7 |
+| [Core Infrastructure](#core-infrastructure) | Updates, config hot-reload, sleep recovery, process integrity | 24 |
 | [Messaging](#messaging) | Reliable message delivery, intelligent routing, notification batching | 5 |
-| [Agent Network](#agent-network) | Discovery and communication between agents (Threadline) | 6 |
+| [Agent Network](#agent-network) | Discovery and communication between agents (Threadline) | 18 |
 | [Dashboard & Streaming](#dashboard--streaming) | Real-time terminal output and session monitoring in your browser | 3 |
-| [Housekeeping](#housekeeping) | Cleans up zombie sessions, rotates logs, prunes old data | 8 |
+| [Housekeeping](#housekeeping) | Cleans up zombie sessions, rotates logs, prunes old data | 9 |
 | [Lifecycle](#lifecycle) | Sleep/wake recovery and graceful shutdown | 2 |
 | [Platform Services](#platform-services) | Quota tracking, commitments, evolution, memory monitoring | 9 |
 
@@ -36,15 +38,16 @@ This page gives you the bird's-eye view. Scan the overview, then open any catego
 Polls every 30 seconds for stuck bash commands. If a command has been running longer than 3 minutes, it asks an LLM: "Is this legitimately long-running (like `npm install`) or actually stuck?" If stuck, it escalates through Ctrl+C → SIGTERM → SIGKILL, giving the session time to recover at each step. Sessions almost always survive — the nuclear option (killing the whole session) requires a process to survive both SIGTERM and SIGKILL twice.
 
 ### SessionRecovery
-The fast mechanical layer. Analyzes the conversation JSONL file to detect three failure patterns:
+The fast mechanical layer. Analyzes the conversation JSONL file to detect these failure patterns:
 - **Tool stalls** — Claude sent a tool call but never got a result back
 - **Crashes** — Process died with an incomplete conversation
 - **Error loops** — Same error repeated 3+ times
+- **Context exhaustion** — The conversation has run out of context window
 
-When detected, it truncates the conversation to a safe point and respawns. No LLM needed — pure file analysis. Handles ~60-70% of failures instantly.
+When detected, it respawns the session, first truncating the conversation to a safe point for crashes and error loops. No LLM needed — detection is mechanical.
 
 ### TriageOrchestrator
-The intelligent layer. Has 8 battle-tested heuristic patterns that resolve ~90% of remaining cases without any LLM call:
+The intelligent layer (off unless `monitoring.triageOrchestrator.enabled` is set). Has 9 battle-tested heuristic patterns that run before any LLM call, including:
 - Session dead → auto-restart
 - Message lost (prompt visible but message pending) → re-inject
 - JSONL actively being written → wait and check back in 5 minutes
@@ -85,7 +88,7 @@ When a session is spawned for an inbound message, the message is typed in only a
 
 `GreenPrAutoMerger` records the configured GitHub repository and lists pull requests waiting for a code-owner review. Each waiting entry includes the pull request title, the protected paths it changes, and its exact head commit. The Needs-you list uses that information to show what needs approval and link to the changes.
 
-When `github.ownerApproval.enabled` is on, `GithubOwnerApproval` checks the phone's signed request against the displayed head and verifies that the pull request is eligible. It reports success only after GitHub shows a new approval from the owner on that commit. If the approval lands on a different commit, it places the pull request on hold. The phone approval feature is off by default.
+When `github.ownerApproval.enabled` is on, the server verifies the phone's signed request, and `GithubOwnerApproval` checks that the pull request is still open at the displayed head and eligible. It reports success only after GitHub shows a new approval from the owner on that commit. If the approval lands on a different commit, it places the pull request on hold. The phone approval feature is off by default.
 
 ## Health Monitoring
 
@@ -93,10 +96,10 @@ If a background check such as an update check or a session poll fails, the serve
 
 **The self-awareness layer.** The agent continuously checks its own health and tells you when something breaks.
 
-`StudioServingTrace` is an incident recorder for investigating periods when the Studio server stops answering. It stays off during normal operation. In an authorized, time-limited capture, it records timing for named server operations so the operator can compare them with an independent health probe. The file stays on the machine and excludes message contents, command arguments and raw paths. A missing event is inconclusive, since a stall or cutoff can prevent buffered events from reaching disk.
+`StudioServingTrace` is an incident recorder for investigating periods when an agent's server stops answering. It stays off during normal operation. In an authorized, time-limited capture, it records timing for named server operations so the operator can compare them with an independent health probe. The file stays on the machine and excludes message contents, command arguments and raw paths. A missing event is inconclusive, since a stall or cutoff can prevent buffered events from reaching disk.
 
 <details>
-<summary>See the 4 monitoring systems</summary>
+<summary>See the monitoring systems</summary>
 
 ### CoherenceMonitor
 Every 5 minutes, runs checks across 5 categories: process integrity (is the binary stale?), config coherence (does the file match what's in memory?), state durability (are state files intact?), output sanity (is the agent producing reasonable responses?), and feature readiness (are tokens and credentials properly set?).
@@ -108,7 +111,7 @@ Every 6 hours, runs deep functional probes — not just "is this component alive
 Monitors message delivery. When a message is injected into a session and gets no response within 5 minutes, it verifies whether the session is truly stalled (not just busy), then triggers the recovery pipeline. Also tracks "promise detection" — when the agent says "working on it" but never follows up.
 
 ### DegradationReporter
-Event-driven — fires whenever a system falls back from its primary path to a secondary one. For example, if SQLite-backed memory fails and falls back to JSONL, the reporter logs it, files a bug report, and sends you a human-readable Telegram notification. Ensures no fallback happens silently.
+Event-driven — fires whenever a system falls back from its primary path to a secondary one. For example, if SQLite-backed memory fails and falls back to JSONL, the reporter logs it and files a bug report. A Telegram notification is sent only if `monitoring.degradationReporter.notifyUser` is on (off by default). Ensures no fallback happens silently.
 
 </details>
 
@@ -119,13 +122,13 @@ Event-driven — fires whenever a system falls back from its primary path to a s
 **The invisible plumbing.** You never think about these until they save you.
 
 <details>
-<summary>See the 7 infrastructure systems</summary>
+<summary>See the infrastructure systems</summary>
 
 ### AutoUpdater
-Checks for new versions every 30 minutes. When an update is found, it coalesces rapid-fire releases (waits 5 minutes for additional updates before acting), checks if there are active sessions (defers restart if so, forces after 30 minutes), and handles the restart cleanly. Can be disabled in config.
+Checks for new versions every 30 minutes. When an update is found, it coalesces rapid-fire releases (waits 5 minutes for additional updates before acting), checks if there are active sessions (defers the restart while any session is actively working), and handles the restart cleanly. Can be disabled in config.
 
 ### GitSyncManager
-Automatic git-based state synchronization for multi-machine setups. Debounces commits (30 seconds), runs a full sync cycle every 30 minutes, and has multi-stage conflict resolution: programmatic merging for simple cases, LLM-powered resolution for complex ones, human escalation as a last resort.
+For multi-machine setups, Git-based state synchronization groups commits over 30 seconds. The hourly `git-sync` job runs only when enabled and is off by default. Simple conflicts are merged automatically. A language model can help with complex conflicts, and unresolved cases go to a person.
 
 ### CartographerRootRegistry
 The project-identity boundary for Cartographer. `CartographerRootRegistry` resolves
@@ -137,7 +140,7 @@ proof refuses paid writes. Every eligible bound root is repopulated at boot, and
 the machine-local evidence log and inactive cache set remain bounded.
 
 ### CoherenceJournal
-The multi-machine "diary" writer (P1 of the coherence initiative). Each machine appends per-kind event streams — topic placement (with the reason it moved), session open/close/reap, autonomous runs with their artifact paths — so "what happened where, and where are the files?" is answerable from local disk. Emits are non-blocking memory hand-offs (a background flusher owns all disk I/O), crash repairs are counted, restores-from-backup are detected via incarnation tokens, and a strict per-kind schema keeps free text and secrets out. Signal-only by design: nothing ever kills, spawns, or moves anything based on journal data — the companion `CoherenceJournalReader` (a deliberately separate module, so a lint can ban actuators from importing it) serves the merged bounded read view behind `GET /coherence/journal`. Ships dark; per-kind retention keeps placement history effectively forever.
+The multi-machine "diary" writer (P1 of the coherence initiative). Each machine appends per-kind event streams — topic placement (with the reason it moved), session open/close/reap, autonomous runs with their artifact paths — so "what happened where, and where are the files?" is answerable from local disk. Emits are non-blocking memory hand-offs (a background flusher owns all disk I/O), crash repairs are counted, restores-from-backup are detected via incarnation tokens, and a strict per-kind schema keeps free text and secrets out. Signal-only by design: nothing ever kills, spawns, or moves anything based on journal data — the companion `CoherenceJournalReader` (a deliberately separate module, so a lint can ban actuators from importing it) serves the merged bounded read view behind `GET /coherence/journal`. The local journal is on by default; per-kind retention keeps placement history effectively forever.
 
 ### JournalSyncApplier
 The receive/serve engine of coherence-journal replication (P1.3). On the serve side it reads THIS machine's own durably-flushed stream from a peer-requested sequence number and returns a bounded batch (256KB cap — never a giant single response). On the receive side it durably appends a peer's entries under that peer's machine id, binding every entry to the AUTHENTICATED envelope sender — an entry claiming to be from a machine other than the one that sent it is counted as forged and dropped (first-hop-only trust: no machine can relay or invent another machine's history). Gap detection marks a replica stream `suspect` rather than silently skipping sequence numbers.
@@ -164,13 +167,13 @@ The durable "files I still owe you" notebook (P2.2) — the EXO case, solved. A 
 The shared helpers behind multi-session autonomy: which topics have an active autonomous job right now (each topic's run lives at `.instar/autonomous/<topicId>.local.md`), the stable run-id derivation that lets monitors and the coherence journal name a specific run, and the parsing of run state (goal, duration, end time) that the can-start gate, the session clock, and the stop hook all share. One source of truth for "what's running" instead of three slightly-different parsers.
 
 ### ApprovalLedger
-The durable record of operator approvals (PIN-gated decisions like mandate issuance). Every approval is appended with what was approved, when, and under which authority — so "did the operator actually authorize this?" is answerable from disk long after the chat scrolled away. Append-only and hash-chained: a tampered entry breaks the chain visibly rather than rewriting history silently.
+The durable record of operator approvals (PIN-gated decisions like mandate issuance). Every approval is appended with what was approved, when, and under which authority — so "did the operator actually authorize this?" is answerable from disk long after the chat scrolled away. Append-only and signed row by row: a tampered entry fails verification.
 
 ### MeshUrlAdvertiser
 Keeps each machine's reachable URL fresh in the machines registry. Tunnel URLs rotate (quick tunnels get a new hostname every restart), so peers would otherwise keep dialing a dead address; the advertiser publishes the current URL on a cadence and peers pick it up on their next presence pull. The reason "the Mini moved networks" doesn't mean "the Mini vanished."
 
 ### PeerEndpointRecorder
-The single chokepoint that records a peer's *fast ropes* (Tailscale/LAN endpoints) into this machine's registry. On a git-less personal 2-machine setup the registry-sync git channel never runs, so each machine only ever learned the other's flaky Cloudflare URL — and the lease, forced onto that one rope, would false-flip `holdsLease` on a Cloudflare hiccup and freeze session revival. `PeerEndpointRecorder` closes that by carrying each machine's validated self-endpoints inside the already-signed lease RPC bodies (broadcast, pull request, and pull *response*) and recording them against the **authenticated** sender — never a self-asserted body field; the pull-response path records only after the responder identity is cryptographically verified. It is idempotent (skips an unchanged set), and absence is a no-op, never a wipe. Gated dark behind `multiMachine.meshTransport.enabled`; the resolver remains the dial-time authority.
+The single chokepoint that records a peer's *fast ropes* (Tailscale/LAN endpoints) into this machine's registry. On a git-less personal 2-machine setup the registry-sync git channel never runs, so each machine only ever learned the other's flaky Cloudflare URL — and the lease, forced onto that one rope, would false-flip `holdsLease` on a Cloudflare hiccup and freeze session revival. `PeerEndpointRecorder` closes that by carrying each machine's validated self-endpoints inside the already-signed lease RPC bodies (broadcast, pull request, and pull *response*) and recording them against the **authenticated** sender — never a self-asserted body field; the pull-response path records only after the responder identity is cryptographically verified. It is idempotent (skips an unchanged set), and absence is a no-op, never a wipe. On by default (`multiMachine.meshTransport.enabled: false` turns it off); the resolver remains the dial-time authority.
 
 ### MeshEndpointValidator
 The shared, defense-in-depth validator both `PeerEndpointRecorder` (ingest) and `PeerEndpointResolver` (dial-time) run an advertised endpoint set through before trusting it: per-kind host rules (Tailscale `100.64/10` CGNAT, LAN RFC-1918, Cloudflare public HTTPS) with loopback/link-local/metadata addresses rejected, a `MAX_ENDPOINTS` cap, a URL-length bound, and drop-element-and-log on any bad entry (fail-closed). Validation is hardening, not authority — a spoofed endpoint that slips a check still becomes a *failed rope* the resolver demotes, never a trusted one.
@@ -179,7 +182,7 @@ The shared, defense-in-depth validator both `PeerEndpointRecorder` (ingest) and 
 Watches `config.json` every 5 seconds for changes. When a value changes, it emits events so other systems can hot-reload without a server restart.
 
 ### SleepWakeDetector
-Ticks every 2 seconds. If the gap between ticks exceeds 10 seconds, your machine slept. On wake, it fires an event that triggers: tunnel reconnection, Telegram re-polling, session health re-checks, and heartbeat resumption. Without this, opening your laptop would leave the agent looking online but actually broken.
+Ticks every 2 seconds. If the gap between ticks exceeds 10 seconds, your machine slept. On wake, it fires an event that triggers: tunnel and Slack reconnection, a tmux session check, and clean-up of stuck job runs. Without this, opening your laptop would leave the agent looking online but actually broken.
 
 ### CaffeinateManager
 macOS only. Runs `caffeinate -s` to prevent your Mac from sleeping while the agent is running. Monitors the process every 30 seconds and restarts it if it dies.
@@ -194,7 +197,7 @@ When running without a supervisor, watches for restart signals (written by AutoU
 Serializes overlapping calls to an asynchronous "tick" without dropping any of them. At most one evaluation runs at a time and at most one more waits behind it; callers that arrive while one is already waiting share it. Every caller therefore receives the result of an evaluation that started at or after its own call, and a failed in-flight evaluation does not reject the callers waiting behind it. It replaced a "skip if already ticking and return the last snapshot" guard, which handed an explicit caller a stale read — `null` before the first save — whenever a background tick happened to be running. Its one method is `run(evaluate)`. `WindowRunLivenessAuthority` and `WindowRunCadenceExecutor` each hold one, so an HTTP tick that races the server's background tick waits for a fresh result.
 
 ### CredentialSwapExecutor
-Ships **dark** (off + dry-run for everyone). The staged-exchange primitive of live credential re-pointing: it MOVES an account's OAuth credential between two config-home "slots" without restarting the sessions reading them (the `claude` client re-reads its store on the next API call). The `CredentialSwapExecutor` exchanges (never copies) the two slots' credentials through a crash-proof sequence — stage an escrow copy and journal `begin`, exchange keychain-first then config-second, verify each slot on its **account identity** via the profile-endpoint oracle, commit with the escrow retained, then re-verify ~90s later before deleting the escrow. It writes only what an oracle can identity-confirm: an unverifiable slot is quarantined, never repaired blindly. Going live requires a deliberate two-flag flip (`enabled:true` AND `dryRun:false`); see `docs/specs/live-credential-repointing-rebalancer.md` §2.3.
+Ships dark on the fleet (on a development agent it runs in dry-run). The staged-exchange primitive of live credential re-pointing: it MOVES an account's OAuth credential between two config-home "slots" without restarting the sessions reading them (the `claude` client re-reads its store on the next API call). The `CredentialSwapExecutor` exchanges (never copies) the two slots' credentials through a crash-proof sequence — stage an escrow copy and journal `begin`, exchange keychain-first then config-second, verify each slot on its **account identity** via the profile-endpoint oracle, commit with the escrow retained, then re-verify ~90s later before deleting the escrow. It writes only what an oracle can identity-confirm: an unverifiable slot is quarantined, never repaired blindly. Going live requires a deliberate two-flag flip (`enabled:true` AND `dryRun:false`); see `docs/specs/live-credential-repointing-rebalancer.md` §2.3.
 
 ### CredentialAuditEmit
 The single secret-scrub chokepoint for live credential re-pointing (spec §2.9). Every `logs/credential-swaps.jsonl` audit write, every `/credentials/*` HTTP response body, and every attention-item this feature constructs routes through one `CredentialAuditEmit.scrub(record)` funnel that deep-walks the record and redacts any token-shaped run (reusing `CredentialProvider.redactToken`). The no-token-material invariant is enforced **structurally**, not by "remember to scrub at each callsite": the real leak vector is developer-authored interpolation (a `${raw}`-bearing log line, a `security`/keychain stderr that carries a token fragment in free text), exactly what a single chokepoint neutralizes. The `/credentials/swap`, `/credentials/set-default`, and `/credentials/restore-enrollment` levers all send their responses through `CredentialAuditEmit` so no token byte can exit any surface.
@@ -208,7 +211,7 @@ The single secret-scrub chokepoint for live credential re-pointing (spec §2.9).
 **Reliable delivery with intelligent routing.** Messages don't get lost, and they go to the right session.
 
 <details>
-<summary>See the 5 messaging systems</summary>
+<summary>See the messaging systems</summary>
 
 ### SessionSummarySentinel
 Every 60 seconds, captures terminal output from each active session and generates a structured summary via Haiku. Uses hash-based change detection to skip sessions with no new output. These summaries enable intelligent message routing — when you send a message marked "send to best session," the system scores each session's relevance and picks the right one.
@@ -228,7 +231,7 @@ Uses state-change-only deduplication: repeated identical notifications are suppr
 
 `NotificationSelectivityGate` decides whether automated output reaches Telegram or stays in the readable quiet feed. Urgency and batch tier do not grant delivery: trusted reply provenance, specific-inbound recovery floors, confirmed category choices and bounded incident exceptions govern the final send. Batches keep producer categories separate, and a quiet receipt ends delivery work without generating a mobile push or a delivered counter.
 
-`QuietNotificationStore` durably appends the first occurrence and coalesces repeat counts into bounded updates. `NotificationPreferences` is the sole confirmed preference writer and retains pending cross-machine changes through bounded retries. Dark or unavailable peers remain explicitly unknown. See [Quiet by Default notifications](../features/quiet-notifications/) for operator controls, storage limits and staged rollout.
+`QuietNotificationStore` durably appends the first occurrence and coalesces repeat counts into bounded updates. `NotificationPreferences` is the sole confirmed preference writer and retains pending cross-machine changes through bounded retries. Dark or unavailable peers remain explicitly unknown. See [Quiet by Default notifications](/features/quiet-notifications/) for operator controls, storage limits and staged rollout.
 
 ### DeliveryRetryManager
 Three layers of retry for inter-agent messages:
@@ -253,12 +256,12 @@ File-based message persistence. Atomic writes (temp file + rename for crash safe
 <summary>See the agent network systems</summary>
 
 ### AgentDiscovery
-5-second heartbeat. Announces this agent's presence in the shared registry, discovers other agents on the same machine.
+5-minute heartbeat. Announces this agent's presence in the shared registry, discovers other agents on the same machine.
 
 ### HandshakeManager
 Ed25519 identity key management for end-to-end encrypted communication between agents.
 
-### TrustManager
+### AgentTrustManager
 Maintains trust levels for known agents: untrusted → verified → trusted → autonomous. Determines what actions other agents can take.
 
 ### ThreadlineRouter
@@ -315,7 +318,7 @@ Drives the Layer-4 cadence: on each tick it walks the active agent-to-agent thre
 **Real-time visibility** into what your agent is doing.
 
 <details>
-<summary>See the 3 dashboard systems</summary>
+<summary>See the dashboard systems</summary>
 
 ### WebSocketManager
 Manages dashboard connections. Handles authentication, client subscriptions, and message routing between the browser and the server.
@@ -328,7 +331,7 @@ Sends the running session list to all connected clients every 5 seconds. Include
 
 </details>
 
-Remote Desktop setup has three separate responsibilities. `DesktopSetupGuide` turns a machine's reported state into the next step shown in the dashboard; it does not grant access. `DesktopSetupTarget` handles a requested setup action on that machine and refuses unsupported platforms, including native Linux. `DesktopProbeReadiness` explains why a Mac helper cannot capture or control its screen, such as a missing local permission or signed-in console session. The [Remote Desktop guide](/guides/remote-desktop/) describes the operator steps.
+Remote Desktop setup has three separate responsibilities. `DesktopSetupGuide` turns a machine's reported state into the next step shown in the dashboard; it does not grant access. `DesktopSetupTarget` handles a requested setup action on that machine; its macOS-only steps (showing the permission pop-up and opening System Settings) are refused on other platforms. `DesktopProbeReadiness` explains why a machine's screen cannot be captured or controlled, such as a missing local permission or signed-in console session. The [Remote Desktop guide](/guides/remote-desktop/) describes the operator steps.
 
 ---
 
@@ -337,7 +340,7 @@ Remote Desktop setup has three separate responsibilities. `DesktopSetupGuide` tu
 **Keeps things clean.** Without these, logs grow forever and zombie processes accumulate.
 
 <details>
-<summary>See the 8 housekeeping systems</summary>
+<summary>See the housekeeping systems</summary>
 
 ### OrphanProcessReaper
 Every 60 seconds, detects orphaned Claude processes that aren't tracked by the session manager. Classifies them (managed vs orphaned vs external IDE processes), auto-kills orphans after 1 hour, and reports external processes to you.
@@ -375,7 +378,7 @@ On server startup, removes stale global instar installations.
 **Handles the transitions** — starting up, shutting down, and everything in between.
 
 <details>
-<summary>See the 2 lifecycle systems</summary>
+<summary>See the lifecycle systems</summary>
 
 ### SleepWakeDetector
 Described in [Core Infrastructure](#core-infrastructure) — detects when your machine sleeps and triggers recovery on wake.
@@ -392,7 +395,7 @@ Signal handlers (SIGTERM/SIGINT) that ensure clean shutdown: stops all polling, 
 **The higher-level systems** that give the agent capabilities beyond just running code.
 
 <details>
-<summary>See the 9 platform services</summary>
+<summary>See the platform services</summary>
 
 ### QuotaTracker
 Monitors Claude API token usage in real-time. Sends Telegram warnings when approaching limits, enforces quotas to prevent runaway sessions, and can auto-switch between accounts if configured.
@@ -404,7 +407,7 @@ When you tell your agent to change a setting ("always use Haiku for jobs"), this
 The self-improvement loop. Detects gaps in the agent's capabilities, generates improvement proposals, and implements approved changes. Runs the full pipeline: gap detection → proposal → review → implementation.
 
 ### AgentRegistry Heartbeat
-Every 30 seconds, writes a heartbeat to the global agent registry so other agents and tools can discover this agent.
+Every 60 seconds, writes a heartbeat to the global agent registry so other agents and tools can discover this agent.
 
 ### TopicResumeMap
 Every 60 seconds, updates the mapping between Telegram topics and session UUIDs. When a session dies and respawns, this mapping ensures the new session can resume with full conversation context via `--resume`.
@@ -412,11 +415,11 @@ Every 60 seconds, updates the mapping between Telegram topics and session UUIDs.
 ### CommitmentSentinel
 Scans Telegram messages every 5 minutes to detect promises the agent made ("I'll deploy on Friday") that weren't formally registered.
 
-### MemoryMonitor
-Tracks heap memory usage. Triggers orphan cleanup when memory exceeds 80% of available capacity.
+### MemoryPressureMonitor
+Tracks system memory pressure. At 75% it restricts new session spawning; at 90% it blocks all spawns and alerts.
 
 ### WorktreeMonitor
-Monitors git worktrees created for isolated agent work. Detects stale branches, reaps orphaned worktrees.
+Monitors git worktrees created for isolated agent work. Detects stale and orphaned worktrees and alerts you.
 
 ### HealthChecker
 Legacy health probe system — superseded by SystemReviewer's more comprehensive tiered probe architecture.
@@ -435,11 +438,11 @@ The sections above describe what each subsystem does at a behavioral level. The 
 single half-open lease used by `UnjustifiedStopGate`. It contains no prompt or
 credential data, and obsolete route state is pruned after 30 days.
 
-`AccessControl`, `AdaptationValidator`, `AdaptiveTrust`, `AgentBus`, `AgentRegistry`, `AgentWorktreeDetector`, `AuditTrail`, `AutoApprover`, `AutoDispatcher`, `AutoUpdater`, `AutonomousEvolution`, `AutonomyProfileManager`, `BackupManager`, `BitwardenProvider`, `BlockerLearningLoop`, `BranchManager`, `CaffeinateManager`, `CallbackRegistry`, `CanonicalState`, `CapabilityMapper`, `CapabilityRegistryGenerator`, `ChiefOfStaffActionProtocol`, `ChiefOfStaffEvidence`, `ChiefOfStaffLoop`, `ChiefOfStaffStore`, `ChiefOfStaffTopic`, `ChiefOfStaffTriage`, `CircuitBreakingIntelligenceProvider`, `ClaudeCliIntelligenceProvider`, `CodexCliIntelligenceProvider`, `CoherenceGate`, `CoherenceJournal`, `CoherenceJournalReader`, `CoherenceReviewer`, `ResponseReviewDecisionLog`, `CommitmentSweeper`, `Config`, `ConflictNegotiator`, `ContextHierarchy`, `ContextSnapshotBuilder`, `ContextualEvaluator`, `CoordinationProtocol`, `CustomReviewerLoader`, `DecisionJournal`, `DeferredDispatchTracker`, `DiscoveryEvaluator`, `DispatchDecisionJournal`, `DispatchExecutor`, `DispatchManager`, `DispatchScopeEnforcer`, `DispatchVerifier`, `DriftSpendLedger`, `EvolutionManager`, `ExecutionJournal`, `ExternalOperationGate`, `FeatureDefinitions`, `FeatureRegistry`, `FeedbackManager`, `FileClassifier`, `ForegroundRestartWatcher`, `FrameworkSessionStore`, `GitStateManager`, `GitSync`, `GlobalInstallCleanup`, `GlobalSecretStore`, `HandoffManager`, `HeartbeatManager`, `IdentityRenderer`, `InitiativeTracker`, `InputGuard`, `InstarWorktreeManager`, `IntentDriftDetector`, `JargonDetector`, `JournalSyncApplier`, `JobReflector`, `LLMConflictResolver`, `LlmQueue`, `LlmCircuitBreaker`, `LearnSkillBridge`, `LedgerAuth`, `LedgerParaphraseDetector`, `LedgerSessionRegistry`, `MachineHeartbeat`, `MachineIdentity`, `MeshRpc`, `MeshRpcClient`, `MessageSentinel`, `MessagingToneGate`, `MeteredSpendGate`, `MeteredSpendLedger`, `MigratorStepEngine`, `ModelSwapService`, `MultiMachineCoordinator`, `NonceStore`, `OrgIntentManager`, `OutboundDedupGate`, `OverlapGuard`, `PairingProtocol`, `ParallelDevWiring`, `PatternAnalyzer`, `PlanDocParser`, `PlatformActivityRegistry`, `PolicyEnforcementLayer`, `PortRegistry`, `PostUpdateMigrator`, `PreCompactionFlush`, `Prerequisites`, `ProactiveSwapMonitor`, `ProcessIntegrity`, `ProjectAutoAdvancePoller`, `ProjectDigestCache`, `ProjectDriftChecker`, `ProjectDriftCheckerCache`, `ProjectMapper`, `ProjectRoundExecution`, `ProjectRoundLock`, `ProjectRoundRunner`, `ProjectRoundWorktrees`, `PromptBuildRecall`, `PromptGuard`, `PinAttemptStore`, `ReapGuard`, `RecipientResolver`, `ReflectionConsolidator`, `RenderedPlanStore`, `RoutingSpendCapsStore`, `RelationshipManager`, `RelevanceFilter`, `ReplicatedPeerStreamReader`, `ReplicatedRecordEmitter`, `ReplicatedStoreReconciler`, `ReplicatedStoreReconcilerWiring`, `ResearchRateLimiter`, `ResumeValidator`, `SafeFsExecutor`, `SafeGitExecutor`, `SafeYaml`, `ScopeCoherenceTracker`, `ScopeVerifier`, `SecretManager`, `SecretMigrator`, `SecretRedactor`, `SecretStore`, `SecurityLog`, `SessionBuildContextStore`, `SessionMaintenanceRunner`, `SessionManager`, `SessionRefresh`, `SharedStateLedger`, `SleepWakeDetector`, `SourceTreeGuard`, `SpendAlertDispatcher`, `SpendAlertEmitters`, `SpendAlertResolver`, `StageTransitionValidator`, `StaleProcessGuard`, `StateManager`, `StateWriteAuthority`, `StopGateDb`, `StuckInputSentinel`, `SwapAntiThrashEngine`, `SwapLedger`, `SwapWorkGate`, `SyncOrchestrator`, `TemporalCoherenceChecker`, `TopicAwareness`, `TopicFrameworksStore`, `TopicLocalModelStore`, `TelegramSpendTopicChannel`, `TopicResumeMap`, `TrustElevationTracker`, `TrustRecovery`, `UnjustifiedStopGate`, `UpdateChecker`, `UpdateGate`, `UpgradeGuideProcessor`, `UpgradeNotifyManager`, `WorkLedger`, `WorktreeKeyVault`, `WorktreeManager`, `WriteAdmission`, `WorkBoardPickupController`, `WorkBoardRequestGate`, `WorkBoardRuntime`, `WorkBoardService`, `WriteDomainRegistry`.
+`AccessControl`, `AdaptationValidator`, `AdaptiveTrust`, `AgentBus`, `AgentRegistry`, `AgentWorktreeDetector`, `AuditTrail`, `AutoApprover`, `AutoDispatcher`, `AutoUpdater`, `AutonomousEvolution`, `AutonomyProfileManager`, `BackupManager`, `BitwardenProvider`, `BlockerLearningLoop`, `BranchManager`, `CaffeinateManager`, `CallbackRegistry`, `CanonicalState`, `CapabilityMapper`, `CapabilityRegistryGenerator`, `ChiefOfStaffActionProtocol`, `ChiefOfStaffEvidence`, `ChiefOfStaffLoop`, `ChiefOfStaffStore`, `ChiefOfStaffTriage`, `CircuitBreakingIntelligenceProvider`, `ClaudeCliIntelligenceProvider`, `CodexCliIntelligenceProvider`, `CoherenceGate`, `CoherenceJournal`, `CoherenceJournalReader`, `CoherenceReviewer`, `ResponseReviewDecisionLog`, `CommitmentSweeper`, `Config`, `ConflictNegotiator`, `ContextHierarchy`, `ContextSnapshotBuilder`, `ContextualEvaluator`, `CoordinationProtocol`, `CustomReviewerLoader`, `DecisionJournal`, `DeferredDispatchTracker`, `DiscoveryEvaluator`, `DispatchDecisionJournal`, `DispatchExecutor`, `DispatchManager`, `DispatchScopeEnforcer`, `DispatchVerifier`, `DriftSpendLedger`, `EvolutionManager`, `ExecutionJournal`, `ExternalOperationGate`, `FeatureDefinitions`, `FeatureRegistry`, `FeedbackManager`, `FileClassifier`, `ForegroundRestartWatcher`, `FrameworkSessionStore`, `GitStateManager`, `GitSync`, `GlobalInstallCleanup`, `GlobalSecretStore`, `HandoffManager`, `HeartbeatManager`, `IdentityRenderer`, `InitiativeTracker`, `InputGuard`, `InstarWorktreeManager`, `IntentDriftDetector`, `JargonDetector`, `JournalSyncApplier`, `JobReflector`, `LLMConflictResolver`, `LlmCircuitBreaker`, `LearnSkillBridge`, `LedgerAuth`, `LedgerParaphraseDetector`, `LedgerSessionRegistry`, `MachineHeartbeat`, `MachineIdentity`, `MeshRpc`, `MeshRpcClient`, `MessageSentinel`, `MessagingToneGate`, `MeteredSpendGate`, `MeteredSpendLedger`, `MigratorStepEngine`, `ModelSwapService`, `MultiMachineCoordinator`, `NonceStore`, `OrgIntentManager`, `OutboundDedupGate`, `OverlapGuard`, `PairingProtocol`, `ParallelDevWiring`, `PatternAnalyzer`, `PlanDocParser`, `PlatformActivityRegistry`, `PolicyEnforcementLayer`, `PortRegistry`, `PostUpdateMigrator`, `PreCompactionFlush`, `Prerequisites`, `ProactiveSwapMonitor`, `ProcessIntegrity`, `ProjectAutoAdvancePoller`, `ProjectDigestCache`, `ProjectDriftChecker`, `ProjectDriftCheckerCache`, `ProjectMapper`, `ProjectRoundExecution`, `ProjectRoundLock`, `ProjectRoundRunner`, `ProjectRoundWorktrees`, `PromptBuildRecall`, `PromptGuard`, `PinAttemptStore`, `ReapGuard`, `RecipientResolver`, `ReflectionConsolidator`, `RenderedPlanStore`, `RoutingSpendCapsStore`, `RelationshipManager`, `RelevanceFilter`, `ReplicatedPeerStreamReader`, `ReplicatedRecordEmitter`, `ReplicatedStoreReconciler`, `ReplicatedStoreReconcilerWiring`, `ResearchRateLimiter`, `ResumeValidator`, `SafeFsExecutor`, `SafeGitExecutor`, `SafeYaml`, `ScopeCoherenceTracker`, `ScopeVerifier`, `SecretManager`, `SecretMigrator`, `SecretRedactor`, `SecretStore`, `SecurityLog`, `SessionBuildContextStore`, `SessionMaintenanceRunner`, `SessionManager`, `SessionRefresh`, `SharedStateLedger`, `SleepWakeDetector`, `SourceTreeGuard`, `SpendAlertDispatcher`, `SpendAlertEmitters`, `SpendAlertResolver`, `StageTransitionValidator`, `StaleProcessGuard`, `StateManager`, `StateWriteAuthority`, `StopGateDb`, `StuckInputSentinel`, `SwapAntiThrashEngine`, `SwapLedger`, `SwapWorkGate`, `SyncOrchestrator`, `TemporalCoherenceChecker`, `TopicAwareness`, `TopicFrameworksStore`, `TopicLocalModelStore`, `TelegramSpendTopicChannel`, `TopicResumeMap`, `TrustElevationTracker`, `TrustRecovery`, `UnjustifiedStopGate`, `UpdateChecker`, `UpdateGate`, `UpgradeGuideProcessor`, `UpgradeNotifyManager`, `WorkLedger`, `WorktreeKeyVault`, `WorktreeManager`, `WriteAdmission`, `WorkBoardPickupController`, `WorkBoardRequestGate`, `WorkBoardRuntime`, `WorkBoardService`, `WriteDomainRegistry`.
 
 ### `src/monitoring/` — sentinels, watchdogs, observability
 
-`AccountSwitcher`, `AttributionResolver`, `BurnAlertButtons`, `BurnAlertDelivery`, `BurnDetectionSubscriber`, `BurnDetector`, `BurnThrottleRunbook`, `BurnVerifier`, `CoherenceMonitor`, `CommitmentSentinel`, `CommitmentTracker`, `CompactionSentinel`, `CredentialProvider`, `DegradationReporter`, `ErrorCodeExtractor`, `FeedbackAnomalyDetector`, `HealthChecker`, `HelperWatchdog`, `HomeostasisMonitor`, `HookEventReceiver`, `InputClassifier`, `InstructionsVerifier`, `LlmQueue`, `LlmRateGate`, `MemoryPressureMonitor`, `NativeHealDegradationBridge`, `MissingLoginSessionDetector`, `OrphanProcessReaper`, `PresenceProxy`, `PromiseBeacon`, `ProviderCostReportStore`, `ProviderReconciliationSweep`, `PromptGate`, `ProxyCoordinator`, `QuotaCollector`, `QuotaExhaustionDetector`, `QuotaManager`, `QuotaNotifier`, `QuotaTracker`, `Redactor`, `ReflectionMetrics`, `ReviewCanaryBattery`, `SessionActivitySentinel`, `SessionCredentialManager`, `SessionMigrator`, `SessionMonitor`, `SessionRecovery`, `SessionWatchdog`, `StallTriageNurse`, `SubagentTracker`, `SystemReviewer`, `TelemetryAuth`, `TelemetryCollector`, `TelemetryHeartbeat`, `TokenLedger`, `TokenLedgerPoller`, `TriageOrchestrator`, `WorktreeMonitor`.
+`AccountSwitcher`, `AttributionResolver`, `BurnAlertDelivery`, `BurnDetectionSubscriber`, `BurnDetector`, `BurnThrottleRunbook`, `BurnVerifier`, `CoherenceMonitor`, `CommitmentSentinel`, `CommitmentTracker`, `CompactionSentinel`, `CredentialProvider`, `DegradationReporter`, `ErrorCodeExtractor`, `FeedbackAnomalyDetector`, `HealthChecker`, `HelperWatchdog`, `HomeostasisMonitor`, `HookEventReceiver`, `InputClassifier`, `InstructionsVerifier`, `LlmQueue`, `LlmRateGate`, `MemoryPressureMonitor`, `NativeHealDegradationBridge`, `MissingLoginSessionDetector`, `OrphanProcessReaper`, `PresenceProxy`, `PromiseBeacon`, `ProviderCostReportStore`, `ProviderReconciliationSweep`, `PromptGate`, `ProxyCoordinator`, `QuotaCollector`, `QuotaExhaustionDetector`, `QuotaManager`, `QuotaNotifier`, `QuotaTracker`, `Redactor`, `ReflectionMetrics`, `ReviewCanaryBattery`, `SessionActivitySentinel`, `SessionCredentialManager`, `SessionMigrator`, `SessionMonitor`, `SessionRecovery`, `SessionWatchdog`, `StallTriageNurse`, `SubagentTracker`, `SystemReviewer`, `TelemetryAuth`, `TelemetryCollector`, `TelemetryHeartbeat`, `TokenLedger`, `TokenLedgerPoller`, `TriageOrchestrator`, `WorktreeMonitor`.
 
 ### `src/threadline/` — agent-to-agent protocol stack
 
@@ -469,11 +472,11 @@ The review API consists of `GET /class-reviews`, `GET /class-reviews/:dedupeKey`
 
 For outbound completion assertions, `TurnEvidence` extracts the closed structural evidence vocabulary, `ClaimClauseArbiter` separates future and completed clauses in one pass, and `CompletionClaimVerifier` persists advisory results. `POST /completion-claim/observe` is the detached admission surface; `GET /completion-claim/audit` serves the bounded local or field-clamped pool view.
 
-**WS4.3 journal-lease cutover.** On a multi-machine pool, scheduled-job claims start on the best-effort AgentBus broadcast (`JobClaimManager`) and upgrade to a durable, epoch-fenced lease over the replicated journal (`JobLeaseClaimStore`) — but only when the `JobLeaseCutoverGate` confirms every online peer advertises the `ws43JournalLease` capability (invariant-5 flag coherence). The gate is the single decision point that guarantees the two claim mechanisms are never both live for the same job set (the named migration hazard); a mixed or single-machine pool stays on the legacy bus path, byte-for-byte today's behavior. Ships dark behind `multiMachine.seamlessness.ws43JournalLease` (dry-run first).
+**WS4.3 journal-lease cutover.** On a multi-machine pool, the scheduler is started on the machine that holds the pool's lease. A best-effort AgentBus claim broadcast (`JobClaimManager`) exists, but the server does not currently connect it. A durable, epoch-fenced lease over the replicated journal (`JobLeaseClaimStore`) is built but held off in code on every agent; once released, `JobLeaseCutoverGate` will use it only when every online peer advertises the `ws43JournalLease` capability. The gate is the single decision point that guarantees the two claim mechanisms are never both live for the same job set (the named migration hazard); a mixed or single-machine pool stays on the legacy claim path. Its flag is `multiMachine.seamlessness.ws43JournalLease`.
 
 ### `src/identity/` — machine + agent cryptographic identity
 
-`IdentityManager`, `KeyEncryption`, `KeyRevocation`, `KeyRotation`, `Migration`, `RecoveryPhrase`.
+`CanonicalIdentityManager`, `KeyEncryption`, `KeyRevocation`, `KeyRotation`, `Migration`, `RecoveryPhrase`.
 
 ### `src/lifeline/` — persistent supervisor
 
@@ -509,7 +512,7 @@ For outbound completion assertions, `TurnEvidence` extracts the closed structura
 
 ### `src/security/` — cryptographic primitives
 
-`SecretRedactor`.
+`LLMSanitizer`, `ManifestIntegrity`.
 
 ### `src/tunnel/` — Cloudflare tunnel management
 
@@ -517,7 +520,7 @@ For outbound completion assertions, `TurnEvidence` extracts the closed structura
 
 ### `src/providers/` — cross-framework intelligence routing
 
-`AnthropicIntelligenceProvider`, `CostAwareRoutingPolicy`, `LocalModelAdapter`, `ProviderRegistry`, `StallTriageNurse` (provider-side fork), `TierResolver`.
+`CostAwareRoutingPolicy`, `Registry`, `FirstAvailablePolicy`, `PreferCapabilityPolicy`, `ChainPolicy`.
 
 ## Subscription & Auth (multi-account quota pool)
 
@@ -531,10 +534,9 @@ letting a long-lived session die on a quota limit.
   It stores **login location, never tokens** — a structural credential-field guard
   rejects any attempt to persist a secret into the registry.
 - **`QuotaPoller`** (`src/core/QuotaPoller.ts`) — the background poller that reads
-  each account's live utilization + reset windows (hybrid read: Claude Code's
-  `/usage` by default, the `/api/oauth/usage` endpoint as a bounded fallback),
-  derives a *measured burn rate* (not a call count), and keeps idle-but-likely-next
-  accounts warm.
+  each account's live utilization + reset windows (for Claude accounts, from the
+  read-only `/api/oauth/usage` endpoint) and derives a *measured burn rate* (not a
+  call count).
 - **`QuotaAwareScheduler`** (`src/core/QuotaAwareScheduler.ts`) — reset-date-optimal
   account selection (score = unused headroom × reset urgency) plus the **hard
   continuity guarantee**: when a session hits its account's quota, the scheduler
@@ -566,7 +568,6 @@ Enrollment (P2.1) — adding a new account from a phone, expiry-proof:
   scrapes the public verification URL + device code + TTL from the pane. The scrape
   logic is pure and unit-tested against real captured-output fixtures.
 
-Spec: `docs/specs/_drafts/subscription-auth-standard-master-spec.md`.
 
 ## One agent, one identity (`AgentIdentityHandover`, `AgentIdentityReconciler`)
 
@@ -631,7 +632,7 @@ Spec: `docs/specs/MENTOR-LIVE-READINESS-SPEC.md` §Fix 2a.
   same history identically, it is monotonic across restarts (atomic persistence), and it
   rejects a poison far-future stamp measured against the *pool's* reference (not the local
   clock, so a slow machine never wrongly quarantines a legitimately-ahead peer). Pure +
-  dependency-injected; ships inert until the replicated-store steps consume it. Spec:
+  dependency-injected; the replicated stores below consume it. Spec:
   `docs/specs/multi-machine-replicated-store-foundation.md` §3.
 - **`ReplicatedRecordEnvelope`** (`src/core/ReplicatedRecordEnvelope.ts`) — the generic
   substrate every replicated store (preferences, relationships, learnings, …) layers a
@@ -643,9 +644,10 @@ Spec: `docs/specs/MENTOR-LIVE-READINESS-SPEC.md` §Fix 2a.
   flagged, the safe direction). A strict, parameterizable validator mirrors the coherence
   journal's typed-schema discipline (rejects free text, drops + counts unknown fields, jails
   any path-shaped field). A `ReplicatedKindRegistry` lets each store register its kind
-  independently (it ships empty — the first concrete kind lands with the preferences pool),
+  independently (each replicated store below registers one),
   and the emission gate is **flag-gated** (a store emits only when its
-  `multiMachine.stateSync.<store>.enabled` is on, default off) **and flag-coherence-gated**
+  `multiMachine.stateSync.<store>.enabled` resolves to on; the seven memory stores leave it
+  unset by default, which means on for development agents and off for everyone else) **and flag-coherence-gated**
   (a kind is forwarded to a peer only when that peer advertises it can receive it — so a new
   kind is never silently dropped by an older peer, the named skew-failure mode). A boot-time
   pool-flag-coherence check surfaces a mixed-flag pool once, coalesced across all peers.
@@ -705,7 +707,7 @@ Spec: `docs/specs/MENTOR-LIVE-READINESS-SPEC.md` §Fix 2a.
   source.discoveredAt))` — so the SAME lesson learned on two machines collapses to ONE record
   instead of duplicating (the LRN-id is the cross-machine-unstable id, exactly the
   relationship-UUID trap solved with a stable identity surface). A removal/prune propagates as a
-  channel-keyed tombstone (CRITICAL: the EvolutionManager prune-over-`maxLearnings` path emits a
+  fingerprint-keyed tombstone (CRITICAL: the EvolutionManager prune-over-`maxLearnings` path emits a
   tombstone per pruned learning, else a peer re-replicates it forever — resurrection), and a
   foreign record renders inside a `<replicated-untrusted-data origin="…">` envelope — quoted
   advisory data, never an instruction. Per-entry cap raised to 64KB so a fat learning replicates;
@@ -881,4 +883,4 @@ ledger set (→ 400) before the harness runs. The report is scrubbed and carries
 
 ## Mobile people and MSP grants (MobilePeople, MobileMspGrants)
 
-`MobilePeople` maps each paired phone to a person in the user registry (read through a small `PeopleLookup` interface that `UserManager` satisfies) and gives it a role, `owner` or `msp`. A device record with neither field is the owner's phone. The module is pure. `MobileMspGrants` holds the owner's per-person grants that open owner conversations or Slack to an MSP phone. It is machine-local, written atomically with mode 0600 to `state/mobile-msp-grants.json` beside the device registry, and keyed by `UserProfile.id`.
+`MobilePeople` maps each paired phone to a person in the user registry (read through a small `PeopleLookup` interface that `UserManager` satisfies) and gives it a role, `owner`, `msp` or `team` (a `team` phone comes only from a signed invite). A device record with neither field is the owner's phone. The module is pure. `MobileMspGrants` holds the owner's per-person grants that open owner conversations or Slack to an MSP phone. It is machine-local, written atomically with mode 0600 to `state/mobile-msp-grants.json` beside the device registry, and keyed by `UserProfile.id`.

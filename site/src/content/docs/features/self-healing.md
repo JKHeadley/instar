@@ -7,7 +7,7 @@ Your agent recovers from problems on its own. No silent failures, no stale sessi
 
 ## Stall Detection
 
-If a Telegram message goes unanswered for 2+ minutes, an LLM-powered triage nurse activates:
+If a Telegram message goes unanswered for 5+ minutes (`stallTimeoutMinutes`), it is checked for a stall. With the triage nurse enabled (`monitoring.triage.enabled`, off by default), an LLM-powered nurse activates:
 
 1. **Diagnoses** the problem (session crashed, session stalled, session busy)
 2. **Treats** it (nudge the session, interrupt, or restart)
@@ -39,7 +39,7 @@ still a separate dark stage; observation never silently grants actuation.
 
 ## Promise Tracking
 
-When the agent says "working on it" or "give me a minute," a timer starts. If no follow-up arrives within the expected window, the agent is nudged and the user is notified.
+When the agent says "working on it" or "give me a minute," a timer starts. If no follow-up arrives within 10 minutes (default), the triage nurse (if enabled) tries to recover the session; otherwise the user may be notified.
 
 ## Orphaned Work Detection
 

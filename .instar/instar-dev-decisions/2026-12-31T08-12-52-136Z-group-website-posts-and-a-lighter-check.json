@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-31T08:12:52.136Z",
+  "slug": "group-website-posts-and-a-lighter-check",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 66,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "site/src/layouts/Layout.astro",
+      "site/src/pages/blog/index.astro",
+      "site/src/pages/exo3.astro",
+      "site/src/pages/index.astro",
+      "site/src/pages/join.astro",
+      "site/src/pages/pair.astro",
+      "src/monitoring/PostCompactStore.ts",
+      "src/monitoring/compactionCanary.ts"
+    ],
+    "addedLines": 56,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "066151f57370f148dd8c49103eacd9dcb61e8ea240af909609d9b2685e057731",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The website is built once for each publication, and the check keeps its times."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small repairs. The public website lists its posts again and describes what people really see, and its list of exact package versions is in line with the packages it names. In the agent, a regular check reads the names of records instead of opening them, and its answers stay the same. No setting and no message to a person is added, and a revert is enough for each.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T08-12-23-874Z-group-website-posts-and-a-lighter-check-4f846bf5.json",
+      "hash": "5d941528f605398508c767fc2f8649bfe6f0b4ff",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-website-posts-and-a-lighter-check.md",
+      "hash": "efc23c99768c56d6a36b134cd537c0fbb0cb7aed",
+      "stagedHash": "efc23c99768c56d6a36b134cd537c0fbb0cb7aed"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 131
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1981
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2226
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "site/src/layouts/Layout.astro",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "66443bfe68d84d9afc69367b0027cec94f5e06f0",
+        "stagedBlob": "a387502b94dbf07e068c8b01f7fe06867f127d72"
+      },
+      {
+        "path": "site/src/pages/blog/index.astro",
+        "added": 35,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "43d3dfb19349f32cbdb30313d11fb21f210a1fef"
+      },
+      {
+        "path": "site/src/pages/exo3.astro",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "e13c98220bf1f656ce101110dda678fac29f1b06",
+        "stagedBlob": "0495bffae7818973d7dc2b571daeb77df7c2895e"
+      },
+      {
+        "path": "site/src/pages/index.astro",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "843cac4975620c35467832d0fd37fe7572febdbf",
+        "stagedBlob": "701dd65a6569ea00e8cd23f45c2b834720590327"
+      },
+      {
+        "path": "site/src/pages/join.astro",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8724dd1d106e4c2f021fbcb9e514926318f6b655",
+        "stagedBlob": "99acf324986fdf923f65efce7de12c4a77b7178a"
+      },
+      {
+        "path": "site/src/pages/pair.astro",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "81a64aa86082508bb97f36e7c4544e030d1157c0",
+        "stagedBlob": "78c01283585fa70498c6f5ac6c4a16c38b2610c8"
+      },
+      {
+        "path": "src/monitoring/PostCompactStore.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "01fd1bb6b2c67bf72bb1288ad27c55e50ab0e48f",
+        "stagedBlob": "29a365cc2148168560c6eb71adf5efedc54e7f89"
+      },
+      {
+        "path": "src/monitoring/compactionCanary.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "bb4eff9152c30ff2d7cfe1881f958c8501ac0acb",
+        "stagedBlob": "9b966b3c4e7f93e5dc476bd9031030e9f813213b"
+      }
+    ]
+  }
+}

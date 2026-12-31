@@ -29,7 +29,5 @@ Both routes are development-agent gated: on installs where the gate resolves dar
 ## Maturation status
 
 Version 1 ships the normalized shape, deterministic ranking, duplicate collapsing, and the
-gated read/rescore routes. The source adapters that feed real backlog items and the server
-wiring that constructs the registry land as the follow-up increment — until then the routes
-answer honestly that the queue is unavailable rather than pretending an empty ranking is a
-real one.
+gated read/rescore routes. The server also wires the four source adapters (commitments, evolution actions,
+feedback clusters, topic activity), so on a development agent the routes return a live ranking.

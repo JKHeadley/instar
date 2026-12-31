@@ -30,15 +30,20 @@ quality call (did the mentor truly internalize the lessons?) stays with the over
 verdict is appended to `logs/apprenticeship-decisions.jsonl`.
 
 - **The retro-gate** — a `pending → active` transition is refused until the *prior* instance's
-  retro-harvest exists at its canonical path and passes the harvest validator. The first instance
-  is seeded by the Echo→Codey bootstrap harvest. This is "review the last round before you start
+  retro-harvest exists at its canonical path and passes the harvest validator, and that prior
+  instance is `complete`. The first instance must have its own seed harvest at the expected path.
+  Resuming a `blocked`
+  instance runs the same gate again. This is "review the last round before you start
   the next" made unskippable.
 - **The doc-as-required-artifact gate** — an `active → complete` transition is refused until the
   instance's required artifacts (its own retro-harvest, an instance-scoped ledger entry, the
   detector audit) are **verified present from live state** — a stored checklist boolean is never
   treated as evidence.
 
-`complete` is a terminal status; illegal transitions are rejected with a reason.
+A stall-coverage matrix check also runs with these gates, but it only reports warnings and never
+refuses a transition.
+
+`complete` and `abandoned` are terminal statuses; illegal transitions are rejected with a reason.
 
 ## API
 
@@ -52,7 +57,8 @@ All routes require a Bearer token.
   duplicate ids are rejected; `harvestFrom`/`harvestTo` are normalized at create).
 - `POST /apprenticeship/instances/:id/transition` — the **only** way status changes. `pending→active`
   runs the retro-gate and refuses if it fails; `active→complete` runs the doc-gate; `active↔blocked`
-  is allowed; `complete` is terminal.
+  is allowed; `pending→abandoned` disposes of an instance that never started; `complete` and
+  `abandoned` are terminal.
 - `POST /apprenticeship/instances/:id/rung-transition` — move one adjacent independence rung up or
   down with `{ "to": 1, "evidenceRef": "cycles:...; prs:..." }`. Evidence is required, history is
   append-only, and both accepted and refused attempts are audited.
@@ -77,7 +83,8 @@ vocabulary `mentor-mentee-differential`, `overseer-apprentice-devreview`, or
 program never fabricates coverage it cannot prove.
 
 - `POST /apprenticeship/cycles` — record one cycle. Required fields are `instanceId`,
-  `cycleNumber`, `task`, and `menteeOutput`; array fields are optional arrays of strings.
+  `cycleNumber`, `task`, and `menteeOutput`; array fields are optional arrays of strings. The
+  instance must exist and be `active`.
 - `GET /apprenticeship/cycles?instanceId=&limit=` — list recent cycles, optionally scoped to one
   instance and bounded by `limit`.
 - `GET /apprenticeship/cycles/overdue?instanceId=` — read the observe-only overdue-cycle SLA
@@ -109,11 +116,11 @@ does not add a new background timer.
 ```bash
 # Preview whether an instance may start (the retro-gate)
 curl -X POST -H "Authorization: Bearer $AUTH" \
-  http://localhost:4042/apprenticeship/instances/codey-to-gemini-mentorship/can-start
+  http://localhost:4040/apprenticeship/instances/INSTANCE_ID/can-start
 
 # Transition it active (refused unless the prior harvest validates)
 curl -X POST -H "Authorization: Bearer $AUTH" -H 'Content-Type: application/json' \
-  http://localhost:4042/apprenticeship/instances/codey-to-gemini-mentorship/transition \
+  http://localhost:4040/apprenticeship/instances/INSTANCE_ID/transition \
   -d '{"to":"active"}'
 ```
 

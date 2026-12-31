@@ -1,0 +1,35 @@
+---
+import Layout from '../../layouts/Layout.astro';
+
+// Built from the post files themselves, so a new post lists itself.
+const sources = import.meta.glob(['./*.astro', '!./index.astro'], { query: '?raw', import: 'default', eager: true });
+
+const posts = Object.entries(sources)
+  .map(([file, source]) => {
+    const field = (name: string) =>
+      new RegExp(`const ${name} = '((?:[^'\\\\]|\\\\.)*)'`).exec(source as string)?.[1]?.replace(/\\'/g, "'") ?? '';
+    return {
+      href: `/blog/${file.slice(2, -'.astro'.length)}/`,
+      title: field('title'),
+      date: field('publishDate'),
+      summary: field('description'),
+    };
+  })
+  .sort((a, b) => b.date.localeCompare(a.date));
+---
+
+<Layout title="Blog | Instar" description="Writing about Instar and agents that keep running.">
+  <main class="max-w-3xl mx-auto px-6 py-16 text-slate-300">
+    <a href="/" class="text-sm text-teal-400 hover:text-teal-300">instar</a>
+    <h1 class="text-3xl font-bold text-slate-100 mt-6 mb-10">Blog</h1>
+    <ul class="space-y-8">
+      {posts.map((post) => (
+        <li>
+          <a href={post.href} class="text-xl font-semibold text-slate-100 hover:text-teal-400">{post.title}</a>
+          <p class="text-sm text-slate-500 mt-1">{post.date}</p>
+          <p class="mt-2">{post.summary}</p>
+        </li>
+      ))}
+    </ul>
+  </main>
+</Layout>

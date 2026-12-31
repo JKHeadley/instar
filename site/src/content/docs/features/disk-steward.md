@@ -17,8 +17,8 @@ every machine that runs an agent server, standby machines included, looks after 
   transcripts over 2 GiB are cleared only when their own switch is on. The cleanup runs in a separate, deadline-supervised child process
   so it can never freeze the agent, and it skips while an npm install or an Xcode build is running.
 - **Then warns.** If space is still low after cleanup, it posts in the "Disk space (all machines)"
-  topic: which machine, how much is free, since when, what was cleared, what is being
-  kept and why. One shortage is told when it begins, once when it is serious (under 10% or 60 GiB),
+  topic: which machine, how much is free, and whether clearing is under way or switched off there,
+  with a link to that machine's page when a public dashboard address is available. One shortage is told when it begins, once when it is serious (under 10% or 60 GiB),
   once when the disk is full, and once when it has been over for a day. Cleaning rounds in between
   are only recorded. At the floor itself the warning always gets through.
 - **One voice.** Only the machine holding the Telegram lease sends. It reads each machine's due
@@ -35,12 +35,12 @@ every machine that runs an agent server, standby machines included, looks after 
 
 You can request a cleanup by writing "clear disk on \<machine\>" in the Disk space topic, even
 when automatic cleanup is on. Such a request also clears Xcode build files, which are built again; old
-transcripts still need their own switch. The notice itself asks for nothing. When automatic cleanup is off or
-in preview mode and at least 0.5 GiB could be cleared, it says how much, that cleanup is off or in
-preview, and that you can ask there if you want to know more.
+transcripts still need their own switch. A request sent on to another machine clears only the npm
+cache and Xcode build files there. The notice itself asks for nothing. When automatic cleanup is off
+or in preview mode, it says that automatic clearing is off on that machine.
 
 Disk posts follow the "Disk space" notification choice (quiet by default); floor
-posts always come through. Every sample, post and cleanup is recorded in `logs/disk-steward.jsonl`.
+posts always come through. Posts and cleanup runs are recorded in `logs/disk-steward.jsonl`.
 
 ## Components
 

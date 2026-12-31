@@ -4,15 +4,16 @@ description: Durable proof that a Codex message was accepted and answered, with 
 ---
 
 Sending paste and Enter keystrokes to a terminal proves only that Instar tried
-to dispatch a message. It does not prove Codex accepted it. Codex session
-delivery reliability records every inbound delivery durably and distinguishes
-dispatch, composer clearing, matching-turn consumption, and response.
+to dispatch a message. It does not prove Codex accepted it. When its observer
+is active, Codex session delivery reliability records each inbound delivery
+durably and distinguishes dispatch, composer clearing, matching-turn
+consumption, and response.
 
 If a rollout event or composer view is clipped, malformed, resized, or
 ambiguous, the result is `unknown`. Instar does not turn absence into success
 and does not blindly replay uncertain work.
 
-A separate recovery path handles a Codex session wedged at its prompt: `SessionRecoveryChannel` durably passes a restart request from the server to the lifeline, and `SessionRecoveryConsumer` checks its cooldown and attempt identity before acting. A pending message remains queued for replay across that restart.
+A separate recovery path handles a Codex session wedged at its prompt: `SessionRecoveryChannel` durably passes a restart request from the server to the lifeline, and `SessionRecoveryConsumer` checks its cooldown and attempt identity before acting. A pending message remains queued for replay across that restart. This path is off by default (`monitoring.codexWedgeRecovery.enabled`), starts in dry-run mode, and performs a real restart only when `codexSessionLifecycle.stageCRecoveryEnabled` is also on.
 
 `PresenceProxy` can send a standby heartbeat when a user's message remains unanswered past its threshold. `HelperWatchdog` separately signals a stalled or failed helper; its consumer decides whether to retry or tell the user. These signals are visible progress checks, not proof that Codex consumed an inbound message.
 
@@ -24,7 +25,8 @@ curl -H "Authorization: Bearer $AUTH" http://localhost:4040/sessions/inbound-del
 
 The response contains state counts, observer backlog and lag, startup
 activation status, breaker state, and uncertain-effect counts. It never
-contains message bodies.
+contains message bodies. When the observer is not active it answers with
+`enabled: false`.
 
 ## Component map
 

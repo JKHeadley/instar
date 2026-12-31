@@ -15,7 +15,7 @@ npx instar
 
 The guided setup wizard handles everything:
 
-1. **Discovers your environment** -- Node.js version, which AI CLI you have (Claude Code, Codex or Gemini CLI), existing projects
+1. **Discovers your environment** -- Node.js version, which AI CLI you have (Claude Code or Codex), existing projects
 2. **Configures messaging** -- usually a Telegram bot it helps you create; without Telegram the agent works from its dashboard and the Instar app
 3. **Creates identity files** -- `AGENT.md`, `USER.md`, `MEMORY.md` with guided prompts
 4. **Starts your agent** -- Server running, messaging connected, ready to talk

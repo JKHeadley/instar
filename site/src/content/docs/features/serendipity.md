@@ -29,7 +29,7 @@ Sub-agent (worktree)              Main agent
 1. Sub-agent notices something valuable while working
 2. Runs a one-line shell command to capture it
 3. Finding gets validated, signed, and stored
-4. When the worktree is torn down, findings copy to the main tree
+4. When a session ends, findings left in worktrees are copied to the main tree
 5. Parent agent gets notified on next session start
 6. Parent triages: promote to [Evolution](/features/evolution/) proposal, dismiss, or flag for review
 
@@ -103,6 +103,7 @@ The capture script blocks (not warns) findings containing:
 - OpenAI-style API keys (`sk-...`)
 - Private keys (`-----BEGIN PRIVATE KEY-----`)
 - Password assignments
+- Long base64-style strings ending in `=`
 
 Findings with detected secrets are rejected. The sub-agent must remove the secret and retry.
 
@@ -124,7 +125,7 @@ When findings are copied from worktrees to the main tree:
 
 ### Rate Limiting
 
-Default 5 findings per session. Configurable via `serendipity.maxPerSession` in config. Counted per `CLAUDE_SESSION_ID`, not globally.
+Default 5 findings per session. Configurable via `serendipity.maxPerSession` in config. Counted per `CLAUDE_SESSION_ID`; if that variable is not set, all pending findings count toward the limit.
 
 ## Triage
 
@@ -141,10 +142,12 @@ Failed HMAC verification routes findings to `.instar/state/serendipity/invalid/`
 
 ```bash
 # Stats: pending, processed, invalid counts
-curl localhost:4040/serendipity/stats
+curl localhost:4040/serendipity/stats \
+  -H 'Authorization: Bearer YOUR_AUTH_TOKEN'
 
 # Full pending findings
-curl localhost:4040/serendipity/findings
+curl localhost:4040/serendipity/findings \
+  -H 'Authorization: Bearer YOUR_AUTH_TOKEN'
 ```
 
 ## Configuration

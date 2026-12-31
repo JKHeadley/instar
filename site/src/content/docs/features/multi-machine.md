@@ -11,9 +11,11 @@ Each machine gets:
 - **Ed25519 signing keys** -- for authentication and commit signing
 - **X25519 encryption keys** -- for encrypted state sync
 
-## Secure Pairing
+## Adding a computer
 
-Word-based pairing codes (WORD-WORD-NNNN) with ECDH key exchange and SAS verification. 3 attempts, 2-minute expiry.
+Ask your agent to add another computer. It tells you what it needs from you and runs the pairing itself.
+
+Underneath, pairing uses a short-lived, single-use code with a limited number of attempts, and an ECDH key exchange. These are the terminal commands, for people setting it up by hand:
 
 ```bash
 # On machine A

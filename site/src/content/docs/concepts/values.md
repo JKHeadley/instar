@@ -38,11 +38,11 @@ Constraints that enforce shared rules across multiple agents. The same way a tea
 
 ```markdown
 # Organizational Intent
-## Mandatory Constraints
+## Constraints
 - Never send emails without human review
 - All deployments require passing tests
 
-## Default Goals
+## Goals
 - Prioritize security over speed
 - Document architectural decisions
 ```
@@ -54,7 +54,7 @@ Values aren't hardcoded. Through the [evolution system](/features/evolution), an
 1. The agent encounters a situation where its values are insufficient
 2. It records the insight in the learning registry
 3. An insight-harvest job proposes an evolution
-4. The evolution-review job evaluates and implements it
+4. The evolution-proposal-evaluate job accepts or rejects it, and evolution-proposal-implement carries it out
 
 The agent's sense of self deepens through genuine interaction, not static configuration.
 
@@ -64,9 +64,9 @@ Identity isn't just files. It's infrastructure:
 
 | Mechanism | What it does |
 |-----------|-------------|
-| Session-start hook | Re-injects AGENT.md, USER.md, MEMORY.md at every session start |
+| Session-start hook | Shows the agent's name and personality from AGENT.md and points to USER.md and MEMORY.md at session start |
 | Compaction recovery | Restores identity when context compresses |
 | Grounding hook | Forces identity re-read before external communication |
-| Instructions verifier | Alerts if critical identity files fail to load |
+| Instructions verifier | Records which instruction files loaded and reports on request whether CLAUDE.md or AGENTS.md is missing |
 
 These are structural guarantees, not behavioral suggestions. Structure over willpower.
