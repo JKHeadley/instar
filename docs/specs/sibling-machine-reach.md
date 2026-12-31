@@ -22,6 +22,8 @@ contested-then-cleared: 1
 
 # Sibling-machine reach
 
+> Removed. This document describes the former peer list and second review. The local review remains, and agents still check available access across machines before asking for help.
+
 ## 1. The problem (the case study)
 
 After the Mac Studio rebuild on 2026-11-20, four subscription accounts were missing on the

@@ -414,7 +414,7 @@ export class PlaywrightProfileRegistry {
   // ── Reads ─────────────────────────────────────────────────────────────────────
 
   /**
-   * The LIGHT accounts view (sibling-machine-reach §3.2): each profile's accounts with
+   * The lightweight accounts view: each profile's accounts with
    * service, identity, owner and the last-asserted login state ONLY. Reads the registry
    * file and nothing else: NO vault read (no keychain call), NO seeding, NO write. An
    * absent file answers []. A corrupt file throws like every other read.

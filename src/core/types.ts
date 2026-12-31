@@ -5337,8 +5337,6 @@ export interface InstarConfig {
     strongCheck?: { enabled?: boolean };
     /** Before a reply goes out, one short question on the Claude or Codex subscription: does it only correct an earlier message? Unset = on for every agent; where strongCheck runs, only when its model gives no answer in time. `false` turns it off. */
     correctionCheck?: { enabled?: boolean };
-    /** sibling-machine-reach (CMT-2073): the outbound check sees what the agent's OTHER machines hold. Unset = live on development agents, dark on the fleet. */
-    siblingReach?: { enabled?: boolean };
   };
   /**
    * L0 zombie-free delivery invariant arm flag (drive12 UX-first enforcement
