@@ -61,6 +61,32 @@ describe('GET /preferences (integration)', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/integration/preferences-list-route.test.ts:afterEach' });
   });
 
+  it('removes the words and closes only the matching open memory suggestion', async () => {
+    const { EvolutionManager } = await import('../../src/core/EvolutionManager.js');
+    const ctx = ctxFor(stateDir, true);
+    const actions = new EvolutionManager({ stateDir });
+    ctx.evolution = actions;
+    const manager = new PreferencesManager(stateDir);
+    const key = 'shell:blue';
+    const entry = manager.recordPreference({ learning: 'Blue shells first.', ownWords: 'Start with the blue ones.', dedupeKey: key });
+    for (const k of [key, key + '-other']) actions.addAction({
+      title: 'Durable-memory candidate: Shell order', tags: ['correction-learning', 'preference'],
+      description: `The correction loop recorded this as a preference (${k}). Consider converting to a durable feedback_* memory entry.`,
+    });
+    const route = '/preferences/' + encodeURIComponent(key);
+    const app = appWith(ctx);
+    expect((await request(app).delete(route)).status).toBe(401);
+    expect((await request(appWith(ctxFor(stateDir, false))).delete(route).set(auth())).status).toBe(503);
+    expect(manager.read().preferences).toHaveLength(1);
+    expect((await request(app).delete(route).set(auth())).status).toBe(200);
+    const saved = JSON.parse(fs.readFileSync(manager.getPath(), 'utf8'));
+    expect(saved.preferences).toEqual([]);
+    expect(saved.removed).toEqual([{ dedupeKey: key, at: expect.any(String) }]);
+    expect(saved.replicationSeq).toBe(entry.lastMutatedSeq! + 1);
+    expect(actions.listActions().map(a => a.status)).toEqual(['cancelled', 'pending']);
+    expect((await request(app).delete(route).set(auth())).status).toBe(404);
+  });
+
   it('401 without a bearer token', async () => {
     const res = await request(appWith(ctxFor(stateDir, true))).get('/preferences');
     expect(res.status).toBe(401);

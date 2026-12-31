@@ -211,6 +211,32 @@ describe('what I’ve learned, in a DOM', () => {
     _resetLearnedState();
   });
 
+  it('removes the selected preference only after confirmation and refreshes the list', async () => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/dashboard/console/' });
+    const doc = dom.window.document;
+    const entries = [{ dedupeKey: 'shell:blue', learning: 'Show blue shells.' }];
+    const send = vi.fn(async () => { entries.length = 0; return { ok: true, json: async () => ({ removed: true }) }; });
+    Object.assign(globalThis, { window: dom.window, document: doc, localStorage: dom.window.localStorage,
+      requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0), fetch: send });
+    vi.resetModules();
+    const { renderLearned } = await import('../../dashboard/console/learned.js');
+    await renderLearned(doc.querySelector('main')!, { get: async (url: string) => url === '/preferences' ? ok({ entries }) : off() });
+    doc.querySelector<HTMLButtonElement>('.pref-card')!.click();
+    const buttons = (text: string) => [...doc.querySelectorAll('button')].filter((b) => b.textContent === text);
+    expect(buttons('Remove')).toHaveLength(1);
+    buttons('Remove')[0]!.click();
+    expect(doc.querySelector('.confirm-text')?.textContent).toContain('from future conversations?');
+    buttons('Cancel')[0]!.click();
+    expect(send).not.toHaveBeenCalled();
+    buttons('Remove')[0]!.click();
+    const sure = buttons('Remove')[0]!;
+    sure.click();
+    sure.click();
+    await vi.waitFor(() => expect(doc.querySelector('.pref-card')).toBeNull());
+    expect(send).toHaveBeenCalledWith('/preferences/shell%3Ablue', expect.objectContaining({ method: 'DELETE' }));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('one tap on a correction shows the owner’s own words, exactly and newest first; nothing is read before the tap or without a sign-in', async () => {
     dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/settings/learned' });
     const g = globalThis as Record<string, unknown>;

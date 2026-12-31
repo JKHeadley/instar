@@ -51,7 +51,7 @@ function makeMachine(id: string, active: () => string[]) {
   const ops = new TopicOperatorStore(dir);
   ops.setOperatorReplicationEmitter({ emitPut: (topicId, record) => { emitter.emit(TOPIC_OPERATOR_STORE_KEY, deriveTopicOperatorRecordKey(topicId, record.uid), (hlc, origin, observed) => buildTopicOperatorRecordData({ topicId, record, hlc, origin, observed })); } });
   const deps: PeerMemoryDeps = { streams: () => reader, activePeers: () => new Set(active().filter((m) => m !== id)) };
-  const records = (s: string) => (s === PREF_STORE_KEY ? readPreferenceRecords(id, prefs.getAllForSync(), deps) : new Map());
+  const records = (s: string) => (s === PREF_STORE_KEY ? readPreferenceRecords(id, prefs.getAllForSync(), deps, prefs.read().removed) : new Map());
   const preferencesUnionReader = new ReplicatedStoreReader({
     registry, stores: stores as never, tierOf: prefTierOf, loadAllOriginRecords: records,
     loadOriginRecords: (s, k) => records(s).get(k) ?? [], listRecordKeys: (s) => [...records(s).keys()],
@@ -99,7 +99,7 @@ describe('what one machine knows about its person reaches the session start of a
     const app = express();
     app.use(express.json());
     app.use(createRoutes({
-      config, stateDir: b.dir, meshSelfId: b.id, topicOperatorStore: b.ops, preferencesUnionReader: b.preferencesUnionReader,
+      config, stateDir: b.dir, meshSelfId: b.id, topicOperatorStore: b.ops, preferencesUnionReader: b.preferencesUnionReader, replicatedRecordEmitter: b.emitter,
       peerOperatorContext: (topicId: string) => peerOperatorContext(topicId, CHAT, b.deps),
     } as never));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -114,6 +114,33 @@ describe('what one machine knows about its person reaches the session start of a
   });
   const wishes = async () => (await (await fetch(`${url}/preferences/session-context`)).json()) as { present: boolean; block: string };
   const owner = async (topicId: number) => (await (await fetch(`${url}/topic-operator/session-context?topicId=${topicId}`)).json()) as { present: boolean; block?: string };
+
+  it('removing a peer wish hides it before flush and sends the withdrawal without restarting', async () => {
+    a.prefs.recordPreference({ learning: 'Put shells first.', dedupeKey: 'shells', recordedAt: '2026-01-01T00:00:00.000Z' });
+    send(a, b);
+    expect((await wishes()).block).toContain('Put shells first.');
+    await fetch(`${url}/preferences/shells`, { method: 'DELETE' });
+    expect((await wishes()).block).not.toContain('Put shells first.');
+    send(b, a);
+    expect(a.preferencesUnionReader.readAll(PREF_STORE_KEY).has('shells')).toBe(false);
+    expect(a.prefs.read().preferences).toHaveLength(1);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    a.prefs.recordPreference({ learning: 'Delayed shell order.', dedupeKey: 'shells', recordedAt: '2026-01-02T00:00:00.000Z' });
+    send(a, b);
+    expect((await wishes()).block).not.toContain('Delayed shell order.');
+    expect(a.preferencesUnionReader.readAll(PREF_STORE_KEY).has('shells')).toBe(false);
+    const recordedAt = new Date().toISOString();
+    a.prefs.recordPreference({ learning: 'Put shells last.', dedupeKey: 'shells', recordedAt });
+    send(a, b);
+    expect((await wishes()).block).toContain('Put shells last.');
+    // A third machine's old wording arrives last: it neither comes back nor hides the new one.
+    await new Promise(resolve => setTimeout(resolve, 5));
+    c.prefs.recordPreference({ learning: 'Forgotten shell order.', dedupeKey: 'shells', recordedAt: '2026-01-03T00:00:00.000Z' });
+    send(c, b);
+    const after = (await wishes()).block;
+    expect(after).toContain('Put shells last.');
+    expect(after).not.toContain('Forgotten shell order.');
+  });
 
   it('a wish learned on A stands in the session start of B', async () => {
     a.prefs.recordPreference({ learning: 'Lead with the outcome.', dedupeKey: 'outcome-first', confidence: 0.9 });
