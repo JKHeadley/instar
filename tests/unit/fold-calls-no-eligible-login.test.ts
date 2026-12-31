@@ -1,5 +1,5 @@
 /**
- * Unit — the fold's three call sites under a login refusal (docs/specs/internal-call-pool-login.md
+ * Unit — the fold's call sites under a login refusal (docs/specs/internal-call-pool-login.md
  * §2.2): each marks its call with its kind, maps NoEligibleLoginError to no-judge with the reason,
  * and keeps every other failure exactly as before. The shadow-log row keeps the reason as a code.
  */
@@ -8,9 +8,9 @@ import type { IntelligenceProvider, IntelligenceOptions } from '../../src/core/t
 import { NoEligibleLoginError, foldCallKind, NO_ELIGIBLE_REASONS, type NoEligibleReason } from '../../src/core/internalCallLogin.js';
 import { auditHandoff } from '../../src/monitoring/foldAudit.js';
 import { generateProbeQuestions } from '../../src/monitoring/foldProbe.js';
-import { gradeAnswer, applyGradeRules } from '../../src/monitoring/foldGrade.js';
+import { gradeAnswer, applyGradeRules, settleQuestions } from '../../src/monitoring/foldGrade.js';
 import { codesOnly } from '../../src/monitoring/foldShadowLog.js';
-import { foldHandoff as h, foldItems as items, foldMaterial, foldGradeInput as gradeInput } from '../helpers/foldCallFixtures.js';
+import { foldHandoff as h, foldItems as items, foldMaterial, foldGradeInput as gradeInput, foldQuestion } from '../helpers/foldCallFixtures.js';
 
 const none = { contested: [], unmentioned: [] };
 const material = foldMaterial();
@@ -45,6 +45,16 @@ describe('FoldProbe (question generation)', () => {
   it('any other failure is still error', async () => {
     const out = await generateProbeQuestions({ intelligence: failing([]) }, material, items, { foldId: 'f1' });
     expect(out.status).toBe('error');
+  });
+});
+
+describe('FoldProbe (the check before the quiz)', () => {
+  const all = [{ question: foldQuestion, evidence: 'Never cut an operator quote.' }];
+  it('marks its call as probe, maps a refusal to no-judge with the reason, and any other failure to error', async () => {
+    const seen: IntelligenceOptions[] = [];
+    expect(await settleQuestions({ intelligence: refusing('all-cooling-down', seen) }, all)).toEqual({ status: 'no-judge', calls: 0, reason: 'all-cooling-down' });
+    expect(foldCallKind(seen[0])).toBe('probe');
+    expect(await settleQuestions({ intelligence: failing([]) }, all)).toEqual({ status: 'error', calls: 1 });
   });
 });
 

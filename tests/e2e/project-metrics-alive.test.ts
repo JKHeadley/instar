@@ -59,6 +59,18 @@ describe('project metrics are alive', () => {
     expect([401, 403]).toContain((await request(server.getApp()).get(one)).status);
     expect((await request(server.getApp()).post(one).set(AUTH).send({ value: 1 })).status).toBe(404);
   });
+  it('tells a complete count that found none from a program that forgot its value', async () => {
+    const key = 'telegram:4567';
+    const count = (id: string, value: string) => ({ id, name: 'Ripe pears', role: 'cause', kind: 'climb', unit: '%', better: 'up', target: 100, noneText: 'None seen yet', freshForMinutes: 120, minCases: 8, steps: {},
+      reader: { program: reader(`${id}.mjs`, `console.log(JSON.stringify({ ${value} at: new Date().toISOString(), cases: 10 }));`) } });
+    const { noneText: _, ...result } = count('size', 'value: 5,');
+    fs.writeFileSync(path.join(stateDir, 'project-metrics/telegram-4567.json'), JSON.stringify({ conversationKey: key, picture: 'band', metrics: [{ ...result, role: 'result' },
+      { ...result, id: 'missing', name: 'Missed plants', role: 'counter', kind: 'hold', better: 'down', target: 5 }, count('none', 'value: null,'), count('forgot', '')] }));
+    service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token', ...{ acting: () => true }, projects: () => [{ key, title: 'Orchard' }], milestones: () => [] });
+    expect(await service.tick()).toBe(4);
+    const page = (await request(server.getApp()).get(`/work/projects/${encodeURIComponent(key)}/metrics`).set(AUTH)).body;
+    expect(page.metrics.map((m: any) => [m.id, m.verdict.why, m.noneText])).toEqual([['size', 'too-early', undefined], ['missing', 'at-target', undefined], ['none', 'none-yet', 'None seen yet'], ['forgot', 'unreadable', 'None seen yet']]);
+  });
   it('shows verified words only on the authenticated project page and omits them from peer measurements', async () => {
     const words = 'Shorter garden waits.';
     const timestamp = '2026-12-01T02:00:00Z';

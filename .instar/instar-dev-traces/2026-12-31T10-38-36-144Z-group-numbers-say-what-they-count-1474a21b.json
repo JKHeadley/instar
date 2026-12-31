@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-numbers-say-what-they-count",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T10:38:36.144Z",
+  "artifactPath": "upgrades/side-effects/group-numbers-say-what-they-count.md",
+  "artifactSha256": "cb8c226b4959e22be77c7d214d18c75376f6379ae74c20dd83b4a108a6819dcc",
+  "coveredFiles": [
+    "dashboard/console/project-metrics-model.js",
+    "src/core/ProjectMetricMilestone.ts",
+    "src/core/ProjectMetrics.ts",
+    "src/data/awareness/project-metrics.md",
+    "src/monitoring/foldGrade.ts",
+    "src/monitoring/foldProbe.ts",
+    "src/monitoring/foldShadowLog.ts",
+    "src/monitoring/foldShadowRunner.ts",
+    "src/server/ProjectMetricsService.ts",
+    "tests/e2e/context-budget-fold-shadow-alive.test.ts",
+    "tests/e2e/project-metrics-alive.test.ts",
+    "tests/helpers/foldCallFixtures.ts",
+    "tests/unit/ProjectMetricMilestone.test.ts",
+    "tests/unit/ProjectMetrics.test.ts",
+    "tests/unit/ProjectMetricsService.test.ts",
+    "tests/unit/fold-calls-no-eligible-login.test.ts",
+    "tests/unit/fold-grade.test.ts",
+    "tests/unit/fold-probe.test.ts",
+    "tests/unit/fold-shadow-runner.test.ts",
+    "tests/unit/project-metrics-model.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small corrections of numbers. One optional sentence tells the judge of a milestone what a case must have. A few optional words let the page say that a complete count found nothing. A project that adds neither sees no difference. The practice quiz about a shortened conversation drops questions whose original words do not give the expected answer; the real shortening stays switched off. No setting and no permission changes, and a revert is enough for each.",
+  "eli16Path": "upgrades/side-effects/numbers-say-what-they-count.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-numbers-say-what-they-count.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "56dbf9c915c56b2bd337bb9f878cfd6abc25699e7c8b11d6ee9c503524de9968",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-31T10:38:37.265Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The judge, the page and the practice runs keep the rhythm they have."
+  }
+}
