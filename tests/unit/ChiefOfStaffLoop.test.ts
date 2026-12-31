@@ -14,6 +14,8 @@ import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, applyV
 import { resolveOwnerNeedsWaitIdentity } from '../../src/core/ChiefOfStaffWaitCards.js';
 import { ownerNeedsAskKey } from '../../src/core/OwnerNeedsWithdrawal.js';
 import { chiefOfStaffRestartList } from '../../src/core/chiefOfStaffOwner.js';
+// @ts-expect-error — plain-JS console module
+import { chiefOfStaffNeedRows } from '../../dashboard/console/needs-model.js';
 
 const CK = 'telegram:141014';
 const T0 = Date.parse('2026-11-10T08:05:00Z'); // 08:xx so the note clock is "due" when localHour says 8
@@ -897,9 +899,13 @@ describe('ChiefOfStaffLoop — durable note state (CMT-1416)', () => {
     await loop(w).tick(); // a brand-new instance: no pendingNote from the tick that parked it
     expect(w.notes).toHaveLength(1); expect(w.notes[0]).toContain('parked'); expect(w.notes[0]).toContain('Unpark');
   });
-  it('a project outside restartProjects is not offered as parked in the note; the summary keeps the fact', async () => {
-    for (const [restartProjects, asked] of [[['telegram:1'], false], [[CK], true], [null, true]] as const) {
+  it('a project outside restartProjects is not offered as parked in the note or on the owner list; the summary keeps the fact', async () => {
+    for (const [restartProjects, asked, resumed] of [[['telegram:1'], false, false], [[CK], true, false], [null, true, false], [['telegram:1'], true, true]] as const) {
       const w = world({ hour: 8 }); bind(w); renew(w, T0 - H);
+      if (resumed) for (const [i, event] of (['owner-pause', 'owner-resume'] as const).entries()) {
+        const binding = boundProjects(w.j.entries)[0]!.binding.bindingHlc!;
+        w.j.emit('m_a')(`lc:${event}`, buildOwnerPauseEvent(CK, event, binding, { who: 'Owner', at: new Date(T0 - (6 - i) * H).toISOString(), quote: event, messageRef: 'telegram:1:' + i }, String(i).repeat(16)));
+      }
       for (let s = 1; s <= 3; s++) {
         w.j.emit('m_a')(`${CK}:1:${s}`, buildIntent({ conversationKey: CK, action: 'restart-run', leaseEpoch: 1, sequence: s, claimedAt: new Date(T0 - (4 - s) * H).toISOString(), machine: 'm_a', holderSignature: 's' }));
         w.j.emit('m_a')(`${CK}:1:${s}:outcome:executing`, buildOutcome({ intentKey: `${CK}:1:${s}`, transition: 'executing', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString() }));
@@ -908,7 +914,14 @@ describe('ChiefOfStaffLoop — durable note state (CMT-1416)', () => {
       w.judge = { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' };
       const l = loop(w, { restartProjects: restartProjects ? [...restartProjects] : null }); await l.tick();
       expect(w.claims).toEqual([]); expect(/Unpark/.test(w.notes.join('\n'))).toBe(asked);
-      expect(l.projectsSummary()[0]!.parked).toBe(true); // Project Momentum brakes on this one
+      const [row] = l.projectsSummary();
+      expect(row!.parked).toBe(true); // Project Momentum brakes on this one
+      const needs = (project: object) => chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects: [project] } }, T0).map((r: { key: string }) => r.key);
+      expect(needs(row!)).toEqual(asked ? ['need:cos:parked:' + CK] : []);
+      expect(needs({ ...row, breakerTripped: true })).toEqual(asked ? ['need:cos:breaker:' + CK] : []);
+      // A question that really waits for the owner is asked either way.
+      expect(needs({ ...row, parked: false, lastVerdict: 'waiting-on-user' })).toEqual(['need:cos:waiting:' + CK]);
+      if (!asked) expect(needs({ ...row, lastVerdict: 'waiting-on-user' })).toEqual(['need:cos:waiting:' + CK]);
       expect(l.projectsOverview()![0]!.parked).toBe(asked);
     }
   });

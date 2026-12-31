@@ -148,8 +148,10 @@ export function chiefOfStaffNeedRows(cos, now) {
     const ref = parseConversationRef(conversation.includes(':') ? conversation : `app:${conversation}`);
     const target = ref ? hashFor(ref) : key ? projectHref(key) : href;
     const id = conversation || key;
-    if (p.breakerTripped) out.push(row(`cos:breaker:${id}`, `${title(p)} hit its weekly restart limit`, 'Unpark it or close it.', target));
-    else if (p.parked) out.push(row(`cos:parked:${id}`, `${title(p)} is parked after ${p.restartsWithoutProgress || 0} restarts without progress`, 'Unpark it or close it.', target));
+    // Unparking helps only where the agent may start the work again; elsewhere the stop asks nothing of the owner.
+    const mayUnpark = p.restartAllowed !== false;
+    if (mayUnpark && p.breakerTripped) out.push(row(`cos:breaker:${id}`, `${title(p)} hit its weekly restart limit`, 'Unpark it or close it.', target));
+    else if (mayUnpark && p.parked) out.push(row(`cos:parked:${id}`, `${title(p)} is parked after ${p.restartsWithoutProgress || 0} restarts without progress`, 'Unpark it or close it.', target));
     else if (p.lastVerdict === 'waiting-on-user' && !(p.waitKind === 'confirm' && p.waitDone === true)) out.push({ ...row(`cos:waiting:${id}`, `${title(p)} is waiting on you`, ref ? 'The project is waiting for your reply in its conversation.' : 'Open the project to review the request.', target),
       // The current wait's kind from the Chief of Staff's own record (needs-you-owner-source-adapters §6); data, never shown.
       ...(p.waitKind === 'confirm' || p.waitKind === 'answer' ? { waitKind: p.waitKind } : {}),

@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-unpark-asked-only-where-we-restart",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T18:44:18.548Z",
+  "artifactPath": "upgrades/side-effects/group-unpark-asked-only-where-we-restart.md",
+  "artifactSha256": "8176b28b33f5f9324aa9ba3a1a315f9338d98b57f79e4d0835840a7651e6a6d2",
+  "coveredFiles": [
+    "dashboard/console/needs-model.js",
+    "src/core/ChiefOfStaffLoop.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/unit/ChiefOfStaffLoop.test.ts",
+    "tests/unit/needs-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It leaves out one question that has no effect. Nothing is started, stopped, deleted or spent differently.",
+  "eli16Path": "upgrades/side-effects/unpark-asked-only-where-we-restart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-unpark-asked-only-where-we-restart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9a310dcf62427641a276085d94751210aafe8029998c63e4aa3242844cd1caa9",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-31T18:44:19.074Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

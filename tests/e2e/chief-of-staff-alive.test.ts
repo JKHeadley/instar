@@ -380,9 +380,10 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       seq: i + 1, kind: 'project-momentum-record', machine: 'm1',
       data: { ...record, conversationKey: key, recordKey: 'entry' + i, hlc: hlc(i), op: 'put', origin: 'm1' },
     }) + '\n').join(''));
+    let restartProjects: string[] | null = null;
     const loop = new ChiefOfStaffLoop({
       now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true,
-      config: () => ({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS, maxRestartsWithoutProgress: 1 }),
+      config: () => ({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS, maxRestartsWithoutProgress: 1, restartProjects }),
       dashboardMomentumPacing: () => ({}), journal: { readDashboard: () => reader.read(true) },
     } as unknown as ConstructorParameters<typeof ChiefOfStaffLoop>[0]);
     const parked = async () => {
@@ -398,6 +399,11 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(await parked()).toEqual(visible);
       clock.mockReturnValue(now + 11 * 60_000);
       expect(await parked()).toEqual(['need:cos:parked:' + key, ...visible]);
+      // The owner list drops a project the agent may not start again at the next read; the answer still says parked.
+      restartProjects = [other];
+      clock.mockReturnValue(now + 12 * 60_000);
+      expect(await parked()).toEqual(visible);
+      expect((await loop.dashboardSnapshot()).projects.map((p: { parked: boolean }) => p.parked)).toEqual([true, true]);
     } finally { clock.mockRestore(); }
   });
 
