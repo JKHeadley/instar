@@ -4,8 +4,9 @@
  * shipped page in jsdom (sections, detail sheet, conversation link, deliver).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { buildPromisesPage, storyOf, backstoryOf, updateQuestionOf, nextStepOf, actionsFor, until, nextDue } from '../../dashboard/console/promises-model.js';
+import { toRow, buildPromisesPage, storyOf, backstoryOf, updateQuestionOf, nextStepOf, actionsFor, until, nextDue } from '../../dashboard/console/promises-model.js';
 import { buildPromised } from '../../dashboard/console/home-model.js';
 import { topicLink, renderPromises, takePromiseQuestion } from '../../dashboard/console/promises.js';
 import { promiseActionLinks } from '../../dashboard/console/promise-actions.js';
@@ -18,6 +19,18 @@ const c = (over: Record<string, unknown>) => ({ id: `CMT-${Math.random().toStrin
 const mesh = (rows: unknown[]) => ok({ enabled: true, scope: 'mesh', commitments: rows });
 
 describe('promises page model', () => {
+  it('shows the local deadline on both overdue rows and only on open promises with a deadline', () => {
+    const hardDeadlineAt = minsAgo(90);
+    const date = new Date(hardDeadlineAt).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const row = (over: Record<string, unknown>) => toRow(c(over), NOW).sub;
+    expect(row({ hardDeadlineAt })).toContain(`was due ${date} · outcome unverified`);
+    const waiting = row({ hardDeadlineAt, owner: 'user', blockedOn: 'user-input' });
+    expect(waiting).toContain(`was due ${date}`);
+    expect(waiting).not.toContain('outcome unverified');
+    expect(row({})).not.toContain('was due');
+    expect(row({ hardDeadlineAt, status: 'delivered' })).not.toContain(date);
+  });
+
   it('fails honestly', () => {
     expect(buildPromisesPage({ ok: false, reason: 'no answer within 8 seconds' }, NOW).ok).toBe(false);
     expect(buildPromisesPage(ok({ enabled: false, commitments: [] }), NOW).reason).toContain('switched off');
@@ -187,6 +200,24 @@ describe('promises page in a DOM', () => {
   // drift with the day the suite runs. Only Date is faked — timers stay real.
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: NOW }));
   afterEach(() => { vi.useRealTimers(); dom?.window.close(); });
+  it('wraps both overdue dates instead of clipping them on narrow screens', async () => {
+    dom = new JSDOM('<main></main>', { url: 'http://localhost/#/work/promises' });
+    const doc = dom.window.document;
+    Object.assign(globalThis, { window: dom.window, document: doc, location: dom.window.location,
+      history: dom.window.history, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+    const style = doc.createElement('style');
+    style.textContent = readFileSync(new URL('../../dashboard/console/console.css', import.meta.url), 'utf8');
+    doc.head.append(style);
+    const rows = [c({ hardDeadlineAt: minsAgo(90) }), c({ hardDeadlineAt: minsAgo(90), owner: 'user', blockedOn: 'user-input' })];
+    await renderPromises(doc.querySelector('main')!, { getCommitments: async () => mesh(rows), get: async () => ok({ machines: [] }), post: vi.fn() });
+    for (const id of ['waiting', 'carrying']) {
+      const sub = doc.querySelector('#sec-' + id + ' .row-sub');
+      expect(sub).toBeTruthy();
+      expect(dom.window.getComputedStyle(sub!).whiteSpace).toBe('normal');
+      expect(sub!.textContent).toContain('was due');
+    }
+  });
+
   it('offers an editable question only to the intended empty chat without sending', async () => {
     dom = new JSDOM('<main></main>', { url: 'http://localhost/#/work/promises' });
     const doc = dom.window.document;

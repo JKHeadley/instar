@@ -7,7 +7,7 @@
  * inner provider, plus the trip/close/probe transitions and error typing.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   CircuitBreakingIntelligenceProvider,
   wrapIntelligenceWithCircuitBreaker,
@@ -77,6 +77,68 @@ describe('CircuitBreakingIntelligenceProvider', () => {
     await expect(provider.evaluate('two')).rejects.toBeInstanceOf(LlmCircuitOpenError);
     expect(classifyLlmError(error)).toBe('rate-limit');
     expect(inner.calls).toBe(1);
+  });
+
+  // A program that fails may print our own instructions back. Invented texts; no account is used.
+  const SENT = 'Read the note.\nRule 4: never talk about quota.\nDoes the note mention a usage limit or a 429?';
+  it.each([
+    ['one rule', 'Tool error (exit 1): user: Rule 4: never talk about quota.'],
+    ['a question', 'Tool error (exit 1): Does the note mention a usage limit or a 429?'],
+    ['all of it, broken into other lines', 'Tool error (exit 1): Read the note. Rule 4: never talk\nabout quota. Does the note mention a usage limit or a 429?'],
+  ])('keeps the next call available when the error only repeats %s that we sent', async (_, text) => {
+    const error = new Error(text);
+    const inner = new FakeProvider(async () => { throw error; });
+    const provider = new CircuitBreakingIntelligenceProvider(inner, breaker);
+    await expect(provider.evaluate(SENT)).rejects.toBe(error);
+    expect(breaker.status().state).toBe('closed');
+  });
+
+  // The two refusals are what Codex really prints.
+  it.each(['exceeded retry limit, last status: 429 Too Many Requests', 'You’ve hit your usage limit. Try again in 2 days.'])(
+    'still pauses when the provider adds its own refusal to our words: %s', async (refusal) => {
+      const inner = new FakeProvider(async () => { throw new Error(`Tool error (exit 1): ${SENT} ${refusal}`); });
+      const provider = new CircuitBreakingIntelligenceProvider(inner, breaker);
+      await expect(provider.evaluate(SENT)).rejects.toBeInstanceOf(RateLimitError);
+      expect(breaker.status().state).toBe('open');
+    });
+
+  // What we send can hold the very words of a refusal, for example the text of a screen that shows one.
+  const REFUSAL = 'You’ve hit your usage limit. Try again in 2 days.';
+  const SCREEN = `Is this session stuck? Its screen says: ${REFUSAL}`;
+  it('neither ends nor renews a pause when a refusal cannot be told from our own words', async () => {
+    const inner = new FakeProvider(async () => { throw new Error(REFUSAL); });
+    const provider = new CircuitBreakingIntelligenceProvider(inner, breaker);
+    await expect(provider.evaluate('hi')).rejects.toBeInstanceOf(RateLimitError);
+    nowMs += 1001;
+    await expect(provider.evaluate(SCREEN)).rejects.toThrow(REFUSAL);
+    expect(breaker.status().state).toBe('half-open');
+    // The next call is asked at once, and its words settle it.
+    await expect(provider.evaluate('hi')).rejects.toBeInstanceOf(RateLimitError);
+    expect(breaker.status().state).toBe('open');
+    expect(inner.calls).toBe(3);
+  });
+
+  it('leaves the pause of the login that served such a call as it is', async () => {
+    const login = breaker.forLogin('login-a');
+    login.onRateLimited('usage limit');
+    const inner: IntelligenceProvider = {
+      evaluate: async (_, options) => {
+        options?.onModel?.({ model: 'model-a', accountId: 'login-a' });
+        throw new Error(REFUSAL);
+      },
+    };
+    await expect(new CircuitBreakingIntelligenceProvider(inner, breaker).evaluate(SCREEN)).rejects.toThrow(REFUSAL);
+    expect(login.status().state).toBe('open');
+  });
+
+  it('still counts a time limit that comes with our own words', async () => {
+    const onTimedOut = vi.spyOn(breaker, 'onTimedOut');
+    const inner = new FakeProvider(async () => { vi.setSystemTime(Date.now() + 60_000); throw new Error(`Tool timed out. ${SENT}`); });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await expect(new CircuitBreakingIntelligenceProvider(inner, breaker).evaluate(SENT)).rejects.toThrow('timed out');
+    } finally { vi.useRealTimers(); }
+    expect(onTimedOut).toHaveBeenCalledTimes(1);
   });
 
   it('passes through when the breaker is closed', async () => {

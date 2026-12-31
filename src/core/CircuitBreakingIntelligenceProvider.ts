@@ -40,7 +40,7 @@ import {
   bumpProvenanceStrippedAtBreaker,
   bumpInboundCorrelationIdDiscarded,
 } from './decisionQualityTypes.js';
-import { classifyLlmError } from './llmErrorClass.js';
+import { classifyLlmError, withoutSentText } from './llmErrorClass.js';
 
 /**
  * Minimal structural recorder the funnel writes per-call metrics to. Kept as a
@@ -405,7 +405,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
       return result;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const errorClass = classifyLlmError(err);
+      const errorClass = classifyLlmError(err, prompt);
       // A fold call that never started (no eligible login) or whose pool account alone is out of
       // usage says nothing about the provider: no round-trip ran for a refusal, so it is a 'shed'
       // row, not an error of the feature, and the slot goes back without closing a half-open
@@ -448,7 +448,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         jobSlug: options?.attribution?.jobSlug ?? null, runId: options?.attribution?.runId ?? null,
       });
       if (errorClass === 'rate-limit') {
-        const { retryAfterMs } = classifyRateLimit(message);
+        const { retryAfterMs } = classifyRateLimit(withoutSentText(message, prompt));
         // CMT-3286: a limit from a known login opens that login's breaker only, so one bad
         // login never pauses every call on this framework; the framework slot goes back
         // unchanged. An unknown login keeps today's per-framework trip.
@@ -466,6 +466,14 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         }
         if (err instanceof RateLimitError) throw err;
         throw new RateLimitError(message, err);
+      }
+      // Limit words that all stand in our own text too: an echo, or the provider's refusal in the
+      // same words. Nobody knows which, so this neither starts a pause nor ends one. A time limit
+      // is known without those words and keeps its own way below.
+      if (errorClass !== 'timeout' && classifyLlmError(err) === 'rate-limit') {
+        this.breaker.release(gate.probe);
+        namedLoginBreaker?.release();
+        throw err;
       }
       // The caller ended the call itself, or the call was only given a short time: that says
       // nothing about the provider. A time limit is not an answer: the breaker counts it and opens
