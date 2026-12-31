@@ -83,6 +83,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'commitments-sync': { cls: 'read', why: 'pulls commitment pages' },
   'preferences-sync': { cls: 'read', why: 'pulls preference pages' },
   'state-snapshot': { cls: 'read', why: 'reads a state snapshot' },
+  'project-list-pull': { cls: 'read', why: "reads the home machine's own project list for display" },
   'topic-profile-pull': { cls: 'read', why: 'reads topic profiles' },
   'topic-history-pull': { cls: 'read', why: 'reads topic history' },
   'topic-row-pull': { cls: 'read', why: 'reads a topic row' },

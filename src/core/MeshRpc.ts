@@ -443,6 +443,11 @@ export type MeshCommand =
       type: 'subscription-pool-pull';
     }
   | {
+      type: 'project-list-pull';
+      mayLead: true;
+      have?: string;
+    }
+  | {
       // pool-route-get (src/core/poolRouteGet.ts). Read/observe class: a registered same-operator peer
       // asks for ONE of this machine's own read-only GET routes, from an exact allowlist both sides
       // check. The answer is that route's body, read here with this machine's own token and redacted.
@@ -923,6 +928,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'topic-profile-token-check':
     case 'session-transcript-pull':
     case 'line-episodes-pull':
+    case 'project-list-pull':
     case 'subscription-pool-pull':
     case 'pool-route-get':
     // A registered sibling may request a cache cleanup. The recipient fixes the scope.
