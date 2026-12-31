@@ -27458,7 +27458,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           : undefined,
         refreshFn: async (o) => {
           if (!_sessionRefresh) return false;
-          // swap-verify-resume: the single restart after a resume that did not come up.
+          // swap-verify-resume: a restart after a resume that did not come up.
           const r = o.restore ? await _sessionRefresh.restoreAfterFailedResume({
             sessionName: o.sessionName,
             reason: o.reason,
@@ -27496,6 +27496,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           return checkResumedSession({
             alive: () => sessionManager.isSessionAliveNonBlocking(tmuxSession),
             pane: () => sessionManager.captureOutput(tmuxSession, 30),
+            ended: () => sessionManager.describeSessionEnd(tmuxSession),
           });
         },
         onNoAlternate: telegramRef ? (sessionName, exhaustedAccountId) => {

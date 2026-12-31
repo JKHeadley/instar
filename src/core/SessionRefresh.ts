@@ -1055,13 +1055,14 @@ export class SessionRefresh {
 
   /**
    * swap-verify-resume: restart a session whose account-move resume did not come
-   * up (it exited during startup, or never drew its prompt). Called once per
-   * failed swap by QuotaAwareScheduler, never in a loop.
+   * up (it exited during startup, or never drew its prompt). Called at most
+   * twice per failed swap by QuotaAwareScheduler (one more resume, then a fresh
+   * start), never in a loop.
    *
    * Unlike refreshSession it does not need a running record (the failed session
    * has usually exited and been closed already) and skips the work gate (there
    * is no live work to protect) and the rate guard (the swap that led here was
-   * already counted; this is its single follow-up, bounded by that swap). Any
+   * already counted; this is its follow-up, bounded by that swap). Any
    * remnant pane under the name is stopped first. With `fresh`, the
    * conversation's resume entry is dropped so the session starts new; without
    * it, the conversation the move resumed is resumed again under `configHome`.
@@ -1164,6 +1165,8 @@ export class SessionRefresh {
         newSessionName = await this.deps.unboundRespawner(prior, conversationId, undefined, accountSwap);
       }
       this.movedConversation.delete(sessionName);
+      // A second resume can fail too: the fresh start after it must know this session as its own, not as a successor.
+      this.rememberMove(newSessionName, accountSwap, fresh, conversationId);
       console.log(`[SessionRefresh] resume-failed restore of "${sessionName}" → "${newSessionName}" on ${opts.accountId}${fresh ? ' (fresh, no resume)' : ''}${opts.reason ? ` reason="${opts.reason}"` : ''}`);
       return { ok: true, newSessionName, topicId: topicId ?? (slackRoutingKey !== null ? slackRoutingKeySyntheticId(slackRoutingKey) : 0) };
     } finally {
