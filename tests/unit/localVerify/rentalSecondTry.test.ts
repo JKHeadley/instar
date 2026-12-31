@@ -167,8 +167,10 @@ type Answer = { run: string; tree: string; node: string; reports: Array<Record<s
 /** `red`, `skips`: files that fail or leave a case out outside; `again`: those that fail here as well. `answer` changes what outside says; null: nothing.
  * `mac`: another Mac runs what needs one, and this changes what it says. */
 async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; changed?: Record<string, string>; leaves?: string; answer?: (a: Answer) => Answer | null; mac?: (a: Answer) => Answer | null;
-  base?: Record<string, string>; testsReaching?: NonNullable<ReturnType<typeof realSeams>['testsReaching']> } = {}) {
+  base?: Record<string, string>; testsReaching?: NonNullable<ReturnType<typeof realSeams>['testsReaching']>; leftOut?: string } = {}) {
   const f = buildStalePreviewFixture({ sourceClone: 'none' });
+  const leftOut = path.join(f.verifyRoot, 'left-out-outside.txt');
+  if (o.leftOut !== undefined) { fs.mkdirSync(f.verifyRoot, { recursive: true }); fs.writeFileSync(leftOut, o.leftOut); }
   const write = (files: Record<string, string>, message: string) => {
     for (const [file, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(f.remote, file)), { recursive: true });
@@ -226,7 +228,7 @@ async function outside(o: { red?: string[]; again?: string[]; skips?: string[]; 
     outside: program, ...(o.mac ? { outsideMac: macProgram } : {}), isolation: { allowed: true, notCleanOnGreenMain: [] },
   };
   const result = await runVerify(input, { ...seams, ...(o.testsReaching ? { testsReaching: o.testsReaching } : {}), exec, foreignSuiteHolders: () => [], holdSuiteSlot: async () => null, unhandledErrorsReporter: () => '/reporter.js' });
-  return { result, logs, asked, askedMac, ran, home, tree: f.git(['rev-parse', headSha + '^{tree}']), headSha, baseSha };
+  return { result, logs, asked, askedMac, ran, home, leftOut: fs.existsSync(leftOut) ? fs.readFileSync(leftOut, 'utf8').split('\n') : null, tree: f.git(['rev-parse', headSha + '^{tree}']), headSha, baseSha };
 }
 
 const darwin = "export const a = process.platform === 'darwin' ? 2 : 1;\n";
@@ -287,6 +289,17 @@ describe('the bulk of the tests runs outside', () => {
     expect(green.result).toMatchObject({ kind: 'record', record: { outcome: 'success', outside: { again: 1 } } });
     const red = await outside({ skips: [linuxUnit], again: [linuxUnit] });
     expect(red.result).toMatchObject({ kind: 'requeue', reason: 'outside-red' });
+  });
+
+  it('remembers the files that left a case out there: from the next run on they run here from the start', async () => {
+    const first = await outside({ skips: [linuxUnit] });
+    expect(first.leftOut).toEqual([linuxUnit]);
+    const next = await outside({ skips: [linuxUnit, e2e], leftOut: `${linuxUnit}\ntests/unit/gone.test.ts` });
+    expect(next.asked[0].files.flatMap(g => g.files).sort()).toEqual([e2e, linuxIntegration].sort());
+    expect(next.home.map(files => files.sort())).toEqual([[linuxUnit, macUnit].sort(), [macIntegration], [e2e]]);
+    expect(next.result).toMatchObject({ kind: 'record', record: { outcome: 'success', outside: { files: 2, home: 3, again: 1 } } });
+    expect(next.leftOut).toEqual([linuxUnit, e2e]);
+    expect((await outside()).leftOut).toBeNull();
   });
 
   it('has another Mac run what needs one, and what was left out outside, when its program is named', async () => {
