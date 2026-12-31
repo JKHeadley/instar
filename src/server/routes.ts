@@ -498,6 +498,7 @@ import {
 import { buildTopicProfileOptions, validateDashboardProfileChoice, seedTopicProfileAtCreation, claimDashboardCreatedTopic, settleDashboardCreatedTopic, frameworkLabel } from '../core/dashboardTopicProfile.js';
 import { createDesktopSetupRoutes } from './desktopSetupRoutes.js';
 import { hasMachinePick, resolveCreateMachineChoice, safeMachineLabel, type CreateMachineChoice, type DashboardCreateStart } from '../core/dashboardMachineChoice.js';
+import { repeatsReviewedAdvice } from '../core/MessagingToneGate.js';
 import { reviewWithinBudget } from './outboundGateBudget.js';
 import { resolveToneRecipientClass } from './toneRecipientClass.js';
 import { recentSpecConstitutionChecks, judgeSpecApprovalAsk, SpecCheckPeerCache } from '../core/specConstitutionCheckLedger.js';
@@ -5906,7 +5907,7 @@ export function createRoutes(ctx: RouteContext): Router {
   // silently discard exactly the compliances worth recording.
   const ADVISORY_PENDING_TTL_MS = 10 * 60 * 1000;
   const ADVISORY_PENDING_MAX = 500;
-  const pendingAdvisories = new Map<number, { rule: string; decisionRef?: string; textSha: string; at: number }>();
+  const pendingAdvisories = new Map<number, { channel: string; rule: string; decisionRef?: string; textSha: string; at: number }>();
 
   /** Texts whose writer named the harm of waiting: the correction rule is not asked about them again in the same window. */
   const harmNamedFor = new Map<string, number>();
@@ -5915,14 +5916,14 @@ export function createRoutes(ctx: RouteContext): Router {
     return createHash('sha256').update(s).digest('hex').slice(0, 32);
   }
 
-  function notePendingAdvisory(topicId: number | undefined, rule: string, decisionRef: string | undefined, text: string): void {
+  function notePendingAdvisory(topicId: number | undefined, channel: string, rule: string, decisionRef: string | undefined, text: string): void {
     if (typeof topicId !== 'number') return;
     // Bounded: drop the oldest rather than grow without limit.
     if (pendingAdvisories.size >= ADVISORY_PENDING_MAX) {
       const oldest = [...pendingAdvisories.entries()].sort((a, b) => a[1].at - b[1].at)[0];
       if (oldest) pendingAdvisories.delete(oldest[0]);
     }
-    pendingAdvisories.set(topicId, { rule, decisionRef, textSha: sha256Short(text), at: Date.now() });
+    pendingAdvisories.set(topicId, { channel, rule, decisionRef, textSha: sha256Short(text), at: Date.now() });
   }
 
   /** Returns the reaction to record, if this passing send revises a pending advisory. */
@@ -6678,6 +6679,12 @@ export function createRoutes(ctx: RouteContext): Router {
       const earlierAnswer = (channel === 'telegram' || channel === 'slack' || channel === 'app') && kindForSignals === 'reply'
         && options.liveArtefactSignals === true && options.noReactionPossible !== true && recipientClass === 'operator'
         && !answersHint ? ownerAnsweredBefore(text, options.topicId, channel, options.attributionConversation, hit => { standing.hit = hit; }) : null;
+      // Keep the original decision across the await. Another reply can
+      // replace or consume it while the gate reviews the full revised text.
+      const pendingRevision = options.topicId !== undefined && kindForSignals === 'reply'
+        && options.liveArtefactSignals === true && !options.noReactionPossible
+        && options.toneAdvisoryComplied && !options.toneAdvisoryAck
+        ? pendingAdvisories.get(options.topicId) : undefined;
       const reviewStartedAt = Date.now();
       const runGateReview = (reviewReach: AgentReach | undefined, budgetMs: number) => reviewWithinBudget(
         ctx.messagingToneGate!.review(text, {
@@ -6854,6 +6861,19 @@ export function createRoutes(ctx: RouteContext): Router {
         signals,
         result,
       });
+
+      // Preserve the actual verdict in the log above. Credit one corrected
+      // reply through the existing compliance path, which consumes the decision.
+      if (pendingRevision?.decisionRef && options.topicId !== undefined
+        && pendingAdvisories.get(options.topicId) === pendingRevision
+        && pendingRevision.channel === channel && pendingRevision.rule === options.toneAdvisoryComplied
+        && pendingRevision.decisionRef === options.toneAdvisoryDecisionRef
+        && Date.now() - pendingRevision.at <= ADVISORY_PENDING_TTL_MS
+        && pendingRevision.textSha !== sha256Short(text)
+        && repeatsReviewedAdvice(result, pendingRevision.rule, pendingRevision.decisionRef)) {
+        logToneGateDecision({ text, channel, topicId: options.topicId, signals, result: { ...result, pass: true }, reason: 'repeat-after-correction' });
+        result = { pass: true, rule: '', issue: '', suggestion: '', latencyMs: result.latencyMs, decisionRef: result.decisionRef };
+      }
 
       // ── Compliance credit ────────────────────────────────────────────────
       // The revised re-send passed → the ORIGINAL verdict is graded `right`.
@@ -7067,7 +7087,7 @@ export function createRoutes(ctx: RouteContext): Router {
           }
           // Remember it so a later revised send is credited WITHOUT the agent
           // having to carry metadata back (the asymmetry fix).
-          notePendingAdvisory(options.topicId, result.rule, result.decisionRef, text);
+          notePendingAdvisory(options.topicId, channel, result.rule, result.decisionRef, text);
           return {
             ok: false,
             status: 422,

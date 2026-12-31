@@ -52,7 +52,11 @@ describe('B26_WAITING_ASK_UNLINKED through POST /telegram/reply', () => {
     const prompts: string[] = [];
     const aborted: boolean[] = [];
     const verdict = o.verdict ?? (() => PASS);
-    const provider = { evaluate: vi.fn(async (prompt: string) => { prompts.push(prompt); return JSON.stringify(verdict(prompt)); }) } as unknown as IntelligenceProvider;
+    const provider = { evaluate: vi.fn(async (prompt: string, opts?: Parameters<IntelligenceProvider['evaluate']>[1]) => {
+      opts?.provenance?.onCorrelationId?.('review-' + prompts.length);
+      prompts.push(prompt);
+      return JSON.stringify(verdict(prompt));
+    }) } as unknown as IntelligenceProvider;
     const app = express();
     app.use(express.json());
     const chatId = o.chatId ?? CHAT;
@@ -108,6 +112,18 @@ describe('B26_WAITING_ASK_UNLINKED through POST /telegram/reply', () => {
     };
     return { reply, get, sent, prompts, aborted, url };
   }
+
+  it('reviews a corrected reminder once more and sends it when only the same advice repeats', async () => {
+    const h = await start({ verdict: () => NUDGE });
+    const held = await h.reply(BARE);
+    expect(held.status).toBe(422);
+    expect(held.body.decisionRef).toBeTruthy();
+    const corrected = await h.reply(FIXED, { toneAdvisoryComplied: NUDGE.rule, toneAdvisoryDecisionRef: held.body.decisionRef });
+    expect(h.prompts).toHaveLength(2);
+    expect(h.prompts[1]).toContain(ASK_LINK);
+    expect(corrected.status).toBe(200);
+    expect(h.sent).toEqual([FIXED]);
+  });
 
   it('a bare waiting reference is handed back as a nudge, unsent, with the facts in the prompt', async () => {
     const h = await start({ verdict: () => NUDGE });

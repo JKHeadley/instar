@@ -305,3 +305,24 @@ describe('B26 card facts (waiting-in-app-checked-links §2)', () => {
     expect(TONE_GATE_PROMPT_ID_B26_SUFFIX).toBe('-b26v2');
   });
 });
+
+
+it('recognizes repeated advice only after a distinct completed review of the same rule', async () => {
+  const gate = await import('../../src/core/MessagingToneGate.js');
+  const repeatsReviewedAdvice = Reflect.get(gate, 'repeatsReviewedAdvice');
+  expect(repeatsReviewedAdvice).toBeTypeOf('function');
+  for (const rule of ['B21_USER_TASK_SUBSTITUTION', 'B22_SURFACE_REFERRAL', 'B26_WAITING_ASK_UNLINKED', 'B27_HISTORY_SCOPE']) {
+    const result = { pass: false, rule, issue: 'Check this', suggestion: 'Revise', latencyMs: 1, advisory: true, decisionRef: 'second' };
+    expect(repeatsReviewedAdvice(result, rule, 'first')).toBe(true);
+    expect(repeatsReviewedAdvice(result, rule, 'second')).toBe(false);
+    expect(repeatsReviewedAdvice(result, rule, '')).toBe(false);
+    expect(repeatsReviewedAdvice(result, 'different', 'first')).toBe(false);
+    for (const flags of [{ advisory: false }, { decisionRef: '' }, { failedClosed: true }, { failedOpen: true },
+      { budgetExceeded: true }, { degradedToDeterministic: true }, { invalidRule: true }, { pass: true }]) {
+      expect(repeatsReviewedAdvice({ ...result, ...flags }, rule, 'first')).toBe(false);
+    }
+    for (const other of ['B15_CONTEXT_DEATH_STOP', 'B17_FALSE_BLOCKER', 'B25_SPEC_APPROVAL_UNCHECKED', 'B18_AUTONOMY_STOP']) {
+      expect(repeatsReviewedAdvice({ ...result, rule: other }, other, 'first')).toBe(false);
+    }
+  }
+});
