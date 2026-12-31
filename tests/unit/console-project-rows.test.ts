@@ -98,6 +98,22 @@ describe('a row that says something', () => {
   });
 });
 
+describe('check deadline wording', () => {
+  it.each([-1, 0, 1])('distinguishes a future, due and overdue check at offset %s', (offset) => {
+    const now = Date.now() + 14 * 24 * 60 * MIN;
+    const deadline = now - offset;
+    const value = row({ lastCheckAt: new Date(now - 60 * MIN).toISOString(), nextCheckAt: new Date(deadline).toISOString() });
+    const v = projectsView(composeProjects([value], null, { ...ctxNow, now }), now).active[0];
+    expect(v.checksLine).toContain(offset < 0 ? 'next check ' : offset === 0 ? 'automatic check due now' : 'automatic check overdue since ');
+    expect(v.checksLine).toContain('Last checked ');
+  });
+  it('preserves an explicit request and a pause instead of calling either overdue', () => {
+    const past = new Date(ctxNow.now - MIN).toISOString();
+    expect(viewOf(row({ nextCheckAt: past, checkRequested: true })).checksLine).toContain('You asked for an update');
+    expect(viewOf(row({ nextCheckAt: past, pausedBy: { who: 'owner', at: past, quote: 'Take a break.', messageRef: 'app:pause' } })).checksLine).toContain('Paused, so it is not checked');
+  });
+});
+
 describe('what Ask for an update answered', () => {
   it('checked now, queued with the server\'s words, or the refusal\'s words', () => {
     expect(checkAnswerWords(200, { ok: true, queued: false })).toEqual({ ok: true, words: 'Checked just now.' });

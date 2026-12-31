@@ -1417,13 +1417,17 @@ export class ChiefOfStaffLoop {
       // Inspections remain visible on the page but never influence the gate.
       const unknownTime = local !== undefined && (typeof enrollment === 'string' ||
         (enrollment !== null && (!local || !enrollment.observation || !this.safe(() => this.d.momentumOwnedLocally?.(p.conversationKey), false))));
+      // The check deadline follows tick(): inspections count toward check cadence.
+      // Wake permission still uses only the action evidence, without inspections.
+      const checkTiming = unknownTime ? null : local && local !== union
+        ? foldProjectCheckState(local, p.conversationKey, { ...config, includeInspections: true }, now, p.binding, own) : st;
       const timing = unknownTime ? null
         : local && enrollment && (local !== union || inspected.has(p.conversationKey)) ? foldProjectCheckState(local, p.conversationKey, config, now, p.binding, own) : st;
       const waiting = st.lastVerdict === 'waiting-on-user';
       const waitKind = waiting ? waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) : null;
       const ref = waiting ? this.safe(() => currentWaitRef(union, p.conversationKey), null) : null;
       const done = waitKind === 'confirm' && this.confirmationDone(p, ref);
-      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: timing?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
+      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: checkTiming?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
         ...(waitKind ? { waitKind } : {}), ...(ref ? { waitEpisode: waitEpisodeId(ref) } : {}),
         ...(done ? { waitDone: true as const } : {}) };
     });
