@@ -216,13 +216,24 @@ export class PromiseReview {
       && c.priority !== 'high' && !c.everHigh && !c.checkInAt;
   }
 
+  /**
+   * A confirmed, open work order whose day is still ahead. The order pass follows it and speaks up
+   * once that day is past; from then on it is reviewed like any promise, as is one without a readable day
+   * and one whose day was moved twice: moving the day never keeps an order out of the review for good.
+   */
+  private restsAsOrder(c: Commitment, now: number): boolean {
+    if (!c.order || c.priority === 'high' || c.everHigh || c.checkInAt) return false;
+    const order = replayOrder(c.order);
+    return order.state === 'open' && !order.unconfirmed && order.moves < 2 && Date.parse(order.dueAt) > now;
+  }
+
   /** Rows due for review: own pending one-time-action/behavioral rows not reviewed within their window. */
   private dueRows(): Commitment[] {
     const now = this.now();
     return this.deps.tracker.getAll().filter((c) => {
       if (c.status !== 'pending') return false;
       if (c.type !== 'one-time-action' && c.type !== 'behavioral') return false;
-      if (this.filedByItself(c)) return false;
+      if (this.filedByItself(c) || this.restsAsOrder(c, now)) return false;
       if (!c.lastReviewedAt) return true;
       const last = Date.parse(c.lastReviewedAt);
       if (!Number.isFinite(last)) return true;
