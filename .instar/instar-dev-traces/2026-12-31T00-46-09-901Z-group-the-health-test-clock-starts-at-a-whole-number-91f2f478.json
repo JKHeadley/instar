@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-the-health-test-clock-starts-at-a-whole-number",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T00:46:09.901Z",
+  "artifactPath": "upgrades/side-effects/group-the-health-test-clock-starts-at-a-whole-number.md",
+  "artifactSha256": "c5988d513c916b0a4f8616695e3e8778e59c185d9a5e533a1727e37a130ff69c",
+  "coveredFiles": [
+    "tests/integration/health-stale-job-failures.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One number in one test, no product code; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/the-health-test-clock-starts-at-a-whole-number.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-health-test-clock-starts-at-a-whole-number.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d96c0b104a1320efc0134ac069d7bae0d98fc0863aa043b406ebb1890736d8b0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T00:46:10.022Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
