@@ -145,7 +145,7 @@ const onlyMetrics = (list: unknown[]) => list.filter((a) => (a as { appRef?: unk
 export const UNTRACKED_WHY = "This status uses the last message and the last work in the conversation. It doesn't confirm that work was completed.";
 export const UNTRACKED_UNKNOWN_WORDS = "Couldn't check: the last message in its conversation is not known here";
 /** The registry's active topics with the name to show (null: none known), the recorded purpose, and what could not be read, in words. */
-export interface RegistryTopics { topics: Array<{ conversationKey: string; name?: string | null; title: string | null; goal?: string; lastMessageAt?: string | null; paused?: { at: string | null } }>; couldNotCheck: string[];
+export interface RegistryTopics { projectsAsOf?: number; topics: Array<{ conversationKey: string; name?: string | null; title: string | null; goal?: string; lastMessageAt?: string | null; paused?: { at: string | null } }>; couldNotCheck: string[];
   /** Conversations that go on under another project: conversation key → that project's key (`continuedTopics`). */
   partOf?: ReadonlyMap<string, string>;
   workLinks?: ReadonlyMap<string, { topic: number } | { job: string }> }
@@ -163,6 +163,7 @@ interface WorkLinks {
 }
 
 export interface ProjectsAnswer {
+  projectsAsOf?: number;
   schemaVersion: number; viewer: { role: NeedsViewerRole };
   projects: Array<ProjectRow | UntrackedProjectRow>; notInProject: ProjectCard[];
   sources: Array<{ id: 'chiefOfStaff' | 'workBoard'; label: string; state: 'ok' | 'off' | 'failed'; detail?: string }>;
@@ -780,6 +781,7 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
       try { registry = deps.registryTopics?.(); } catch { registry = { topics: [], couldNotCheck: [REGISTRY_UNREAD] }; } // @silent-fallback-ok — named in couldNotCheck, never shown as no projects
       const board = deps.boardFor(req);
       const composed = composeProjects(cos, board, ctxNow(), registry);
+      if (registry?.projectsAsOf && composed.projects.length) composed.projectsAsOf = registry.projectsAsOf;
       const appsFor = deps.appsFor;
       if (appsFor) {
         const reads = createListReads();
