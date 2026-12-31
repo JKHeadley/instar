@@ -15,19 +15,22 @@ const series = (days, merges = 1) => ({ status: 200, body: { repo: 'example/repo
   rows: Array.from({ length: days }, (_, i) => ({ day: new Date(Date.UTC(2026, 11, 25 - days + i + 1)).toISOString().slice(0, 10), authors: {}, team: { merges, medianLatencyH: 1, reworkLoops: 0, reverts: 0, medianPushIters: 1, medianLoc: 5, index: 50 } })) } });
 const failure = { status: 500, body: {} };
 
-async function open() {
+async function open(wait = false, others = {}) {
   dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/work/development?s=pace' });
   const w = dom.window;
   w.Element.prototype.scrollIntoView = () => {};
   const reads = [];
+  let gate = Promise.resolve();
   const answerOf = ({ status, body }) => ({ ok: status < 400, status, json: async () => body });
   for (const [k, v] of Object.entries({
     window: w, document: w.document, location: w.location, history: w.history, localStorage: w.localStorage, Node: w.Node, HTMLElement: w.HTMLElement,
     requestAnimationFrame: (f) => setTimeout(f, 0),
     fetch: (url) => {
       const days = /^\/throughput\/series\?days=(\d+)$/.exec(url)?.[1];
-      if (!days) return Promise.resolve(answerOf({ status: 404, body: {} }));
-      return new Promise((resolve) => { reads.push({ days: Number(days), resolve }); });
+      if (!days) return gate.then(() => answerOf(others[url] ? { status: 200, body: others[url] } : { status: 404, body: {} }));
+      return new Promise((resolve, reject) => {
+        reads.push({ days: Number(days), resolve, timeout: () => reject(new w.DOMException('timeout', 'AbortError')) });
+      });
     },
   })) vi.stubGlobal(k, v);
   vi.resetModules();
@@ -35,6 +38,9 @@ async function open() {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
   const page = {
     main: w.document.querySelector('main'),
+    /** Holds every other reading of the page back until the returned function is called. */
+    holdOthers: () => { let go; gate = new Promise((resolve) => { go = resolve; }); return async () => { go(); await settle(); }; },
+    timeout: async () => { reads[0].timeout(); await settle(); },
     asked: () => reads.map((r) => r.days),
     /** Answers the read with this place in the order they were sent. */
     answer: async (place, value) => { reads[place - 1].resolve(answerOf(value)); await settle(); },
@@ -48,6 +54,7 @@ async function open() {
     leave: () => { page.main.remove(); page.main = w.document.createElement('main'); w.document.body.append(page.main); },
   };
   await page.startRefresh();
+  if (wait) return page;
   await page.answer(1, series(14));
   expect(page.said()).toBe('Last 14 days: 14 merges, 0 reverts.');
   return page;
@@ -122,6 +129,18 @@ describe('Pace: a choice while the page reads itself again', () => {
     shows(p, 7);
   });
 
+  it('a refresh still waiting for the other sections does not drop the answer to the choice', async () => {
+    const p = await open();
+    await p.tap(7);
+    const others = p.holdOthers();
+    await p.startRefresh();
+    await p.answer(2, series(7));
+    shows(p, 7);
+    await others();
+    await p.answer(3, series(7, 2));
+    shows(p, 7, 14);
+  });
+
   it('a refresh that began after the choice is newer than it', async () => {
     const p = await open();
     await p.tap(7);
@@ -178,5 +197,70 @@ describe('Pace: one choice', () => {
     expect(p.asked()).toEqual([14, 7, 7]);
     await p.answer(3, series(7, 2));
     shows(p, 7, 14);
+  });
+});
+
+describe('Development while the first chart is pending', () => {
+  it('shows the other sections immediately and keeps a timeout inside Pace', async () => {
+    const p = await open(true);
+    expect(p.main.querySelector('#sec-shipping')).toBeTruthy();
+    expect(p.main.querySelector('#sec-feedback')).toBeTruthy();
+    reading(p, 14);
+    await p.timeout();
+    expect(p.main.querySelector('#sec-feedback')).toBeTruthy();
+    expect(p.main.querySelector('#sec-pace').textContent).toContain('no answer within 15 seconds');
+  });
+
+  it('keeps a newer window and names a missing date without a zero bar', async () => {
+    const p = await open(true);
+    await p.tap(7);
+    const partial = series(7);
+    const missing = partial.body.rows.splice(2, 1)[0].day;
+    partial.body.missingDays = [missing];
+    await p.answer(2, partial);
+    await p.answer(1, series(14));
+    expect(p.chip()).toBe('7 days');
+    expect(p.said()).toContain(missing);
+    expect(p.fold()).toBe('6 of 7 days reported');
+    expect(p.bars()).toBe(6);
+    expect([...p.main.querySelectorAll('.pace-bar')].some(b => b.title.includes(missing))).toBe(false);
+  });
+
+  it('leaves a half-typed limit, its focus and the open form alone when the chart arrives', async () => {
+    const p = await open(true, { '/feedback-factory/triage/authority/proposal': { status: 'unapproved', approveAction: 'create', blockers: [], summary: 'Example', current: null,
+      proposal: { maxBatch: 50, maxTokens: 1200, maxDailySpendUsd: 5, modelFamily: 'example-model', provider: 'example' } } });
+    const limits = p.main.querySelector('.need-card details.limits');
+    expect(limits).toBeTruthy();
+    limits.open = true;
+    const field = limits.querySelector('input');
+    field.focus();
+    field.value = '7'; // typed, not left yet: no change event
+    await p.answer(1, series(14));
+    shows(p, 14);
+    expect(dom.window.document.activeElement).toBe(field);
+    expect(field.isConnected && field.value).toBe('7');
+    expect(limits.open).toBe(true);
+  });
+
+  it('keeps the focus and an opened "More" inside Pace when a refresh brings new figures', async () => {
+    const p = await open();
+    p.main.querySelector('#sec-pace .more-detail').open = true;
+    p.main.querySelector('#sec-pace [data-focus-key="days:14"]').focus();
+    await p.startRefresh();
+    await p.answer(2, series(14, 2));
+    shows(p, 14, 28);
+    expect(p.main.querySelector('#sec-pace .more-detail').open).toBe(true);
+    expect(dom.window.document.activeElement.dataset.focusKey).toBe('days:14');
+  });
+
+  it('leaves a detached first page alone when its chart arrives', async () => {
+    const p = await open(true);
+    reading(p, 14);
+    const old = p.main;
+    p.leave();
+    const before = old.innerHTML;
+    await p.answer(1, series(14));
+    expect(old.innerHTML).toBe(before);
+    expect(p.main.innerHTML).toBe('');
   });
 });
