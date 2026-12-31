@@ -20,7 +20,7 @@ import type { AgentTrustProfile } from '../threadline/AgentTrustManager.js';
 import type { BackupSnapshot, BackupConfig } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { copyDatabaseFile, copyFileCloningLarge } from './cloneLargeFile.js';
-import { JOB_FOLDERS, describeJobFiles, inJobFolder, planJobFiles } from './jobFilesForBackup.js';
+import { JOB_FOLDERS, describeJobFiles, inJobFolder, planJobFiles, staysInside, withNewHome } from './jobFilesForBackup.js';
 import { writeRestoreMarker } from './restoreMarker.js';
 import { mergeDefaults } from './mergeDefaults.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
@@ -400,6 +400,9 @@ function restoreTrustProfiles(src: string, dest: string): RestoreResult {
     SafeFsExecutor.safeUnlinkSync(tmp, { operation: 'src/core/BackupManager.ts:restoreTrustProfiles' });
   }
 }
+
+/** Folder in a snapshot for job programs that lie outside the state folder's own lists. */
+const BESIDE = 'beside';
 
 const DEFAULT_CONFIG: BackupConfig = {
   enabled: true,
@@ -957,6 +960,20 @@ export class BackupManager {
       moveStagedIn(relative, stagedPath);
     }
 
+    // Not in `files`: a restore by an older version would put them into the state folder.
+    const besideFiles: string[] = [];
+    for (const { relative, absolute, size } of jobFiles.beside) {
+      if (staysInside(path.relative(stateRoot, absolute)) && !backupSource(stateRoot, absolute)) continue;
+      const dest = path.join(snapshotDir, BESIDE, relative);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      try { fs.copyFileSync(absolute, dest); } catch (error) {
+        if (goneDuringCopy(error)) continue;
+        throw error;
+      }
+      totalBytes += size;
+      besideFiles.push(relative);
+    }
+
     const integrityHash = this.computeIntegrityHash(files, totalBytes);
 
     const snapshot: BackupSnapshot = {
@@ -966,7 +983,9 @@ export class BackupManager {
       files,
       totalBytes,
       integrityHash,
-      jobFiles: describeJobFiles(this.stateDir, jobFiles, files),
+      jobFiles: describeJobFiles(this.stateDir, jobFiles, files, besideFiles),
+      ...(besideFiles.length > 0 ? { besideFiles } : {}),
+      agentHome: path.dirname(path.resolve(this.stateDir)),
     };
 
     // Write manifest
@@ -1217,8 +1236,9 @@ export class BackupManager {
 
     // Checked before anything is written: a restore that skipped a missing file would report success for a file it never brought back.
     const missing = manifest.files.filter((file) => !isDeniedForBackup(file) && !fs.existsSync(path.join(snapshotDir, file)));
+    missing.push(...(manifest.besideFiles ?? []).filter((file) => staysInside(path.normalize(file)) && !fs.existsSync(path.join(snapshotDir, BESIDE, file))));
     if (missing.length > 0) {
-      throw new Error(`Backup ${id} is incomplete, nothing was restored: ${missing.length} of ${manifest.files.length} files are missing, the first is ${missing[0]}`);
+      throw new Error(`Backup ${id} is incomplete, nothing was restored: ${missing.length} of ${manifest.files.length + (manifest.besideFiles?.length ?? 0)} files are missing, the first is ${missing[0]}`);
     }
 
     // Create a pre-restore backup. Its clean-up must not remove the one being restored, which can be the oldest.
@@ -1228,6 +1248,7 @@ export class BackupManager {
     const restoreRoot = fs.realpathSync(this.stateDir);
     let result: RestoreResult = {};
     let jobFilesBack = false;
+    const toNewHome = this.pathTurner(manifest.agentHome);
     let noConversations: string | null = null;
     // Publish trust last so a later file copy cannot fail before the route gets the reload signal.
     const isTrustFile = (file: string) => stagedKey(file).toLowerCase() === TRUST_PROFILES;
@@ -1284,11 +1305,15 @@ export class BackupManager {
       }
       fs.copyFileSync(src, dest);
       jobFilesBack ||= inJobFolder(file);
+      if (inJobFolder(file) || file === 'jobs.json') toNewHome(dest);
       // Promises that come back older than they were: with this number the next start takes a new identity
       // (CommitmentTracker, rewind detection). In an empty home no side file would say so, and the other machines
       // would never ask for what is promised next. The first save writes the real number.
       if (stagedKey(file) === 'state/commitments.json') fs.writeFileSync(`${dest}.meta.json`, JSON.stringify({ highWaterSeq: Number.MAX_SAFE_INTEGER })); /* state-registry: commitments */
     }
+
+    this.restoreBesideFiles(snapshotDir, manifest.besideFiles ?? [], toNewHome);
+    if (jobFilesBack && !manifest.agentHome) console.warn(`[BackupManager] Backup ${id} does not say which folder it was made in. If that was another one, jobs that name it by its full path still point there.`);
 
     // Built-in job files and scripts came back as old as the snapshot. The next start renews them only when it
     // does not find the installed version noted here as done.
@@ -1311,6 +1336,47 @@ export class BackupManager {
     }
     if (noConversations) result = { ...result, notRestored: [...(result.notRestored ?? []), CONVERSATIONS], warning: [result.warning, noConversations].filter(Boolean).join(' ') };
     return result;
+  }
+
+  /** Turns the folder a snapshot was made in into this one, in a job file or program just put back. */
+  private pathTurner(oldHome: string | undefined): (file: string) => void {
+    const newHome = path.dirname(path.resolve(this.stateDir));
+    if (typeof oldHome !== 'string' || !path.isAbsolute(oldHome) || path.dirname(oldHome) === oldHome || oldHome === newHome) return () => {};
+    return (file) => {
+      const bytes = fs.readFileSync(file);
+      const text = bytes.toString('utf-8');
+      if (!Buffer.from(text, 'utf-8').equals(bytes)) return; // not a text
+      const turned = withNewHome(text, oldHome, newHome);
+      if (turned === text) return;
+      const { mode } = fs.statSync(file);
+      fs.chmodSync(file, mode | 0o200); // a read-only program came back read-only
+      fs.writeFileSync(file, turned);
+      fs.chmodSync(file, mode);
+    };
+  }
+
+  /** Job programs from outside the saved folders: only where nothing lies yet, and never through a link. */
+  private restoreBesideFiles(snapshotDir: string, besideFiles: string[], toNewHome: (file: string) => void): void {
+    const home = path.dirname(fs.realpathSync(this.stateDir));
+    const root = fs.realpathSync(this.stateDir);
+    for (const file of besideFiles) {
+      const relative = path.normalize(file);
+      const dest = path.join(home, relative);
+      const inState = path.relative(root, dest);
+      const source = path.join(snapshotDir, BESIDE, relative);
+      if (!staysInside(relative) || isDeniedForBackup(staysInside(inState) ? inState : relative)
+        || resolveRestoreTarget(home, dest) !== relative || !fs.lstatSync(source).isFile()) {
+        console.warn(`[BackupManager] Skipping a job program whose place is not in the agent's folder: ${file}`);
+        continue;
+      }
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      try { fs.copyFileSync(source, dest, fs.constants.COPYFILE_EXCL); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if (!fs.readFileSync(source).equals(fs.readFileSync(dest))) console.warn(`[BackupManager] Kept the job program that lies here already: ${file}`);
+        continue;
+      }
+      toNewHome(dest);
+    }
   }
 
   /**

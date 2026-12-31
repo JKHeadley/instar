@@ -87,6 +87,9 @@ describe('the nightly backup copy on another computer', () => {
     const paper = `documents/blobs/${'a'.repeat(64)}/${'b'.repeat(64)}.json`; // the texts of the documents travel along
     put(homes.old.dir, paper, '{"salt":"made up","text":"Invented."}');
     fs.mkdirSync(path.join(homes.old.dir, 'documents/rows'));
+    // A job program that lies beside the saved folders travels along.
+    put(base, 'tools/count-shells.sh', 'echo 7\n');
+    put(homes.old.dir, 'jobs/schedule/count-shells.json', JSON.stringify({ slug: 'count-shells', enabled: true, execute: { type: 'script', value: 'tools/count-shells.sh' } }));
     await night();
     const [held] = homes.near.copy.held();
     expect(homes.old.copy.status()).toMatchObject({ last: { id: held.id, to: 'near' }, waiting: false });
@@ -96,6 +99,8 @@ describe('the nightly backup copy on another computer', () => {
     expect(opened.notInCopy).toEqual(['config.json', 'madeUp.word', 'other.word']);
     const manager = new BackupManager(homes.near.dir);
     expect(manager.listSnapshots()[0].jobFiles?.leftOut).toEqual({ 'credential-inside': 1 });
+    expect(manager.listSnapshots()[0].besideFiles).toEqual(['tools/count-shells.sh']);
+    expect(fs.readFileSync(path.join(homes.near.dir, 'backups', held.id, 'beside/tools/count-shells.sh'), 'utf-8')).toBe('echo 7\n');
     manager.restoreSnapshot(held.id);
     for (const name of ['AGENT.md', 'MEMORY.md', 'relationships/größe und ü.json', 'hooks/custom/look first.sh']) {
       expect(fs.readFileSync(path.join(homes.near.dir, name)).equals(fs.readFileSync(path.join(homes.old.dir, name))), name).toBe(true);
