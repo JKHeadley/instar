@@ -188,6 +188,52 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
     });
   });
 
+  it('leaves one note for the agent when an accepted invitation has waited three days', async () => {
+    const { SharedStateLedger } = await import('../../src/core/SharedStateLedger.js');
+    const dir = path.join(tmpDir, 'waiting-invite');
+    const manager = new AgentTrustManager({ stateDir: dir });
+    const key = makePeer().idPub.toString('hex');
+    expect(manager.recordInviteAccepted(key.slice(0, 32), { peerIdentityPub: key })).toBe(true);
+    const due = Date.parse(manager.getProfileByFingerprint(key.slice(0, 32))!.pairingRecordedAt!) + 72 * 60 * 60_000;
+    const ledger = new SharedStateLedger({ stateDir: dir, config: {}, salt: 'fixture' });
+    // Optional call: without the reminder this case says what is missing, the empty ledger.
+    await manager.remindUnfinishedInvites?.(ledger, () => true, due);
+    expect((await ledger.recent()).map((entry) => entry.subject)).toEqual(['Unfinished Threadline pairing']);
+  });
+
+  it('records one internal reminder at three days across standby and restart and skips closed, paused and undated invitations', async () => {
+    const { SharedStateLedger } = await import('../../src/core/SharedStateLedger.js');
+    const dir = path.join(tmpDir, 'aged-invites');
+    const open = () => new AgentTrustManager({ stateDir: dir });
+    const notes = () => new SharedStateLedger({ stateDir: dir, config: {}, salt: 'fixture' });
+    const manager = open();
+    const accept = () => {
+      const key = makePeer().idPub.toString('hex');
+      const fp = key.slice(0, 32);
+      expect(manager.recordInviteAccepted(fp, { peerIdentityPub: key })).toBe(true);
+      return { key, fp };
+    };
+    const finished = accept();
+    expect(manager.markInviteVerified(finished.fp, { peerIdentityPub: finished.key, via: 'fixture' })).toBe(true);
+    expect(manager.demoteInvitePairing(accept().fp, 'duplicate')).toBe(true);
+    delete manager.getProfileByFingerprint(accept().fp)!.pairingRecordedAt;
+    const pending = accept();
+    const profile = manager.getProfileByFingerprint(pending.fp)!;
+    const before = { level: profile.level, source: profile.source };
+    const due = Date.parse(profile.pairingRecordedAt!) + 72 * 60 * 60_000;
+    const ledger = notes();
+    expect(await manager.remindUnfinishedInvites(ledger, () => true, due - 1)).toBe(0);
+    expect(await manager.remindUnfinishedInvites(ledger, () => false, due)).toBe(0);
+    expect(await manager.remindUnfinishedInvites(ledger, () => true, due)).toBe(1);
+    const restarted = open();
+    expect(await restarted.remindUnfinishedInvites(notes(), () => true, due + 1)).toBe(0);
+    expect(restarted.getProfileByFingerprint(pending.fp)).toMatchObject({ ...before, pairingState: 'invite-accepted' });
+    expect(await notes().recent()).toEqual([expect.objectContaining({
+      kind: 'note', summary: expect.stringContaining('first check that no new invitation is already open'),
+      dedupKey: expect.stringContaining(pending.fp),
+    })]);
+  });
+
   afterAll(async () => {
     await server.stop();
     SafeFsExecutor.safeRmSync(tmpDir, {
