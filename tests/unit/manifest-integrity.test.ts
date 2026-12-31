@@ -99,6 +99,22 @@ describe('ManifestIntegrity', () => {
     expect(result.manifest!.schemaVersion).toBe(1);
   });
 
+  it('a list with fields that have no value passes after saving, and a changed one does not', () => {
+    integrity.ensureKey();
+    const manifestPath = path.join(tmpDir, 'capability-manifest.json');
+    integrity.writeAndSign(manifestPath, {
+      schemaVersion: 1,
+      entries: { 'skill:one': { provenance: 'user', evolutionProposal: undefined, parts: ['a', undefined, 'b'] } },
+    });
+    expect(integrity.readAndVerify(manifestPath).verified).toBe(true);
+
+    const content = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+    expect(content.entries['skill:one']).toEqual({ provenance: 'user', parts: ['a', null, 'b'] });
+    content.entries['skill:one'].provenance = 'instar';
+    fs.writeFileSync(manifestPath, JSON.stringify(content, null, 2));
+    expect(integrity.readAndVerify(manifestPath).verified).toBe(false);
+  });
+
   it('detects tampered file on disk', () => {
     integrity.ensureKey();
 
