@@ -7,11 +7,13 @@ import {
   decide,
   writeRateLimitState,
   isRestartStorm,
+  markLatestRestartExited,
   statePath,
   WATCHDOG_COOLDOWN_MS,
   VERSION_SKEW_DAILY_CAP,
   RESTART_STORM_THRESHOLD,
   RESTART_STORM_WINDOW_MS,
+  type RateLimitState,
 } from '../../../src/lifeline/rateLimitState.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 
@@ -116,6 +118,7 @@ describe('decide', () => {
       at: new Date(now - (i + 1) * 60 * 60 * 1000).toISOString(),
       reason: 'version-skew',
       bucket: 'versionSkew' as const,
+      exited: true,
     }));
     const state = { lastRestartAt: oldEnough, lastReason: 'x', history };
     const r = decide({ kind: 'ok', state }, 'versionSkew', now);
@@ -208,5 +211,23 @@ describe('isRestartStorm', () => {
       })),
     };
     expect(isRestartStorm(state, now)).toBe(false);
+  });
+
+  it('refused version tries never push real restarts out of the record', () => {
+    const start = Date.now() - 6 * 3600_000;
+    let state: RateLimitState | null = null;
+    const go = (minute: number, really: boolean): boolean => {
+      const now = start + minute * 60_000;
+      const outcome = readRateLimitState(tmp, now);
+      if (!decide(outcome, 'plannedUpgrade', now).allowed) return false;
+      state = writeRateLimitState(tmp, 'version crossing', 'plannedUpgrade', outcome.state, now);
+      if (really) markLatestRestartExited(tmp);
+      return true;
+    };
+    expect(go(0, true) && go(1, true)).toBe(true);
+    for (let i = 0; i < 60; i++) expect(go(2 + i, false)).toBe(true);
+    expect(isRestartStorm(state, start + 62 * 60_000)).toBe(false);
+    expect(go(63, true)).toBe(true);
+    expect(go(64, true)).toBe(false); // the third real one was the last
   });
 });

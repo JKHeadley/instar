@@ -22,8 +22,8 @@ export interface RestartHistoryEntry {
   /**
    * True once the process really exited for this attempt. The entry is written when a restart
    * is allowed (it starts the cooldown), but the orchestrator can still decline to exit
-   * (unsupervised, shadow install updating). Only exited entries count toward the watchdog
-   * daily cap; entries from older versions carry no flag and do not count.
+   * (unsupervised, shadow install updating). Only exited entries count toward the daily
+   * caps; entries from older versions carry no flag and do not count.
    */
   exited?: boolean;
 }
@@ -147,10 +147,11 @@ export function decide(
 
   if (isHardSkewBucket) {
     // Both buckets count toward the same daily cap so a misbehaving signal
-    // can't sneak past via bucket-hopping.
+    // can't sneak past via bucket-hopping. Only restarts that really happened count:
+    // a refused one (nobody would start this process again) must not use up the way to the new version.
     const recentHardSkew = state.history.filter(
       h => (h.bucket === 'versionSkew' || h.bucket === 'plannedUpgrade') &&
-           now - Date.parse(h.at) < 24 * 60 * 60 * 1000
+           h.exited === true && now - Date.parse(h.at) < 24 * 60 * 60 * 1000
     ).length;
     if (recentHardSkew >= VERSION_SKEW_DAILY_CAP) {
       return { allowed: false, reason: 'version-skew-daily-cap' };
@@ -182,7 +183,11 @@ export function writeRateLimitState(
   now = Date.now(),
 ): RateLimitState {
   const nowIso = new Date(now).toISOString();
-  const history = [...(prior?.history ?? []), { at: nowIso, reason, bucket }].slice(-HISTORY_CAP);
+  const past = prior?.history ?? [];
+  const last = past.at(-1);
+  // Version tries have no cooldown: a refused one is replaced by the next, or they would push real restarts out of the record.
+  const kept = bucket !== 'watchdog' && last && last.exited !== true && last.bucket !== 'watchdog' ? past.slice(0, -1) : past;
+  const history = [...kept, { at: nowIso, reason, bucket }].slice(-HISTORY_CAP);
   const next: RateLimitState = {
     lastRestartAt: nowIso,
     lastReason: reason,

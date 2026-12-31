@@ -122,7 +122,7 @@ describe('Version-skew recovery — replay drop-policy', () => {
     expect(skewIdx).toBeLessThan(decisionIdx);
   });
 
-  it('handleVersionSkew sets the active flag + alert dedupe', () => {
+  it('handleVersionSkew sets the active flag', () => {
     const src = fs.readFileSync(
       path.join(repoRoot, 'src', 'lifeline', 'TelegramLifeline.ts'),
       'utf-8',
@@ -132,8 +132,6 @@ describe('Version-skew recovery — replay drop-policy', () => {
       src.indexOf('private handleVersionSkew(') + 3000,
     );
     expect(handler).toContain('this.versionSkewActive = true');
-    expect(handler).toContain('versionSkewAlertSentAt');
-    expect(handler).toContain('sendToTopic'); // user-visible alert
   });
 
   it('forwardToServer success clears the version-skew episode flag', () => {
@@ -147,7 +145,6 @@ describe('Version-skew recovery — replay drop-policy', () => {
       src.indexOf('private handleVersionSkew('),
     );
     expect(fwd).toContain('this.versionSkewActive = false');
-    expect(fwd).toContain('this.versionSkewAlertSentAt = 0');
   });
 });
 

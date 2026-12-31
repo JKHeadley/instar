@@ -13,7 +13,7 @@
  * server has to actually surface the diff for the lifeline to act on it.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -22,9 +22,12 @@ import os from 'node:os';
 import { createRoutes } from '../../src/server/routes.js';
 import type { RouteContext } from '../../src/server/routes.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
+import { OLD_READER_AFTER_MS, OLD_READER_NOTICE_ID } from '../../src/server/OldReaderNotice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const AUTH_TOKEN = 'test-auth-token-deadbeef';
+const seen: string[] = [];
+let delivery: string[] = [];
 
 function createMinimalContext(stateDir: string): RouteContext {
   return {
@@ -37,7 +40,7 @@ function createMinimalContext(stateDir: string): RouteContext {
       sessions: {} as never,
       scheduler: {} as never,
     } as never,
-    sessionManager: { listRunningSessions: () => [] } as never,
+    sessionManager: { listRunningSessions: () => [], spawnSession: async (o: { name: string }) => { seen.push(o.name); } } as never,
     state: {
       getJobState: () => null,
       getSession: () => null,
@@ -48,6 +51,9 @@ function createMinimalContext(stateDir: string): RouteContext {
       // forwardToServer requires onTopicMessage; mock as a noop accepter.
       onTopicMessage: () => {},
       logInboundMessage: () => {},
+      createAttentionItem: async (item: { id: string }) => { seen.push(`open ${item.id}`); },
+      attentionDelivery: () => delivery.shift() ?? 'sent',
+      clearAttentionCondition: (match: { id?: string }) => { seen.push(`close ${match.id}`); },
     } as never,
     relationships: null,
     feedback: null,
@@ -141,5 +147,33 @@ describe('/internal/telegram-forward X-Instar-Lifeline-Patch-Drift header', () =
     const res = await forward('1.1.0');
     expect(res.status).toBe(426);
     expect(res.headers['x-instar-lifeline-patch-drift']).toBeUndefined();
+  });
+
+  it('a reader without the secret that stays on another main version: repair, one notice, closed by the next message', async () => {
+    const due: Array<() => void> = [];
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== OLD_READER_AFTER_MS) return real(fn, ms, ...rest);
+      due.push(fn);
+      return real(() => {}, 0);
+    }) as typeof setTimeout);
+    seen.length = 0;
+    delivery = ['pending'];
+    try {
+      const pin = await request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH_TOKEN}`)
+        .send({ topicId: 118, fromUserId: 1, pinOnly: true, pinnedMessageId: 5, lifelineVersion: '1.1.0' });
+      expect([pin.status, due.length]).toEqual([426, 0]); // a pin is not kept, so nobody waits for it
+      expect((await forward('1.1.0')).status).toBe(426);
+      expect((await forward('1.1.0')).status).toBe(426);
+      expect(due).toHaveLength(1);
+      due[0]();
+      await vi.waitFor(() => expect(seen).toEqual(['telegram-receiver-repair', `open ${OLD_READER_NOTICE_ID}`]));
+      await vi.waitFor(() => expect(due).toHaveLength(2)); // it had to wait, so it is offered again, without a second repair
+      due[1]();
+      await vi.waitFor(() => expect(seen).toEqual(['telegram-receiver-repair', `open ${OLD_READER_NOTICE_ID}`, `open ${OLD_READER_NOTICE_ID}`]));
+      expect((await forward('1.2.36')).status).toBe(200);
+      expect(due).toHaveLength(2); // the second time it went out
+      expect(seen.at(-1)).toBe(`close ${OLD_READER_NOTICE_ID}`);
+    } finally { spy.mockRestore(); }
   });
 });

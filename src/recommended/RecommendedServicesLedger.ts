@@ -341,8 +341,8 @@ export class RecommendedServicesLedger {
   }
 
   /** When the newest list was sent to this owner, or null. Pending rows count: a list in flight is a list. */
-  lastListAt(owner: string): number | null {
-    const ats = this.offerRows(owner).map((r) => Date.parse(r.at)).filter((n) => Number.isFinite(n));
+  lastListAt(owner: string, without: ReadonlySet<string> = new Set()): number | null {
+    const ats = this.offerRows(owner).filter((r) => r.state === 'offered' || !without.has(r.listId)).map((r) => Date.parse(r.at)).filter((n) => Number.isFinite(n));
     return ats.length ? Math.max(...ats) : null;
   }
 

@@ -1,0 +1,224 @@
+{
+  "ts": "2026-12-31T08:03:20.037Z",
+  "slug": "group-waiting-messages-come-through-and-offers-fit",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 18,
+  "loc": 476,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard-pair/service-yes.js",
+      "src/core/SessionManager.ts",
+      "src/core/componentCategories.ts",
+      "src/data/awareness/first-service-offers.md",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/lifeline/rateLimitState.ts",
+      "src/messaging/attentionHubPolicy.ts",
+      "src/recommended/RecommendedServicesLedger.ts",
+      "src/recommended/confirmStats.ts",
+      "src/recommended/offerChoice.ts",
+      "src/recommended/offerList.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/OldReaderNotice.ts",
+      "src/server/appServiceOffers.ts",
+      "src/server/recommendedServiceRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 398,
+    "deletedLines": 78
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "177088d270c4966911aeeabc6f2fc0b9b3a25732a66637e37ab8cb542c6d5f67",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One timer of five minutes is added for messages that wait; it ends when a message comes through and starts one repair and one notice for each case."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small repairs. The first counts only real restarts of the part that receives Telegram messages, and after five minutes of waiting starts one repair and tells the owner once. The second offers a new person at most three outside services that fit what they wrote, and nothing if none fits. The third lets a message come again that a session refused for certain. No setting, no permission and no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T08-02-28-471Z-group-waiting-messages-come-through-and-offers-fit-142f9ff4.json",
+      "hash": "b22a6edc555eabe11504363f853387fb2b45e57c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-waiting-messages-come-through-and-offers-fit.md",
+      "hash": "53c760a7cdf3835b3464f4d2e2360f433412d3af",
+      "stagedHash": "53c760a7cdf3835b3464f4d2e2360f433412d3af"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 164
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 565
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 852
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard-pair/service-yes.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "6b6895eef57d6f06283e843424dbdc2d18af8f50",
+        "stagedBlob": "733ccab9702cac4d70fb8d204c7f598ec310b4fd"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "54fde393869096740d10ddfe623fe0770a79de0b",
+        "stagedBlob": "6cccdeb9c4667fb014e707afe98d48bc6d25a1c4"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "d55bfe7e5692462d92bf3825d34d5742492a7193",
+        "stagedBlob": "95ff0fb3dd24291100dd161ca817637ae862979c"
+      },
+      {
+        "path": "src/data/awareness/first-service-offers.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a4dc30266c6e3a53370469f5647197c0e10db128"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "57e3a449eb8e7cd98302541590cec20a9fc64456",
+        "stagedBlob": "e484f7f4cae411b089099c85537115a5b8999ed8"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "d557dc3a5facaf18cc9c1503b96355eb47f5654f",
+        "stagedBlob": "f21fa3bec065bb4a828a76af6e1fe79802abddb1"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 5,
+        "deleted": 48,
+        "baseBlob": "12091ff7271f65167e3a9ac998dfe95655946864",
+        "stagedBlob": "864adf4510e85ae6883f645a1e362c4414dcdb22"
+      },
+      {
+        "path": "src/lifeline/rateLimitState.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "69d52fe08307adb882c933661bfc53db03053de9",
+        "stagedBlob": "316dc1a4880705b51c2342c78f5e37f35cfd1ee1"
+      },
+      {
+        "path": "src/messaging/attentionHubPolicy.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "d101fe74d621d6f7becfa74b3a9823537f5010d1",
+        "stagedBlob": "26c28399b9bd1dd5d56a69488e0f5d109516aea8"
+      },
+      {
+        "path": "src/recommended/RecommendedServicesLedger.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "eee82f92b3b9564179feccc484dfb92503329625",
+        "stagedBlob": "6b0277eabbeb67b6273dc562e7e4a9124cce5f24"
+      },
+      {
+        "path": "src/recommended/confirmStats.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "7bd6b0f54c58f01ff3e582ae786b7904b1ddf602",
+        "stagedBlob": "036df6d5a756d00d47fea92938d27f9fedbf230b"
+      },
+      {
+        "path": "src/recommended/offerChoice.ts",
+        "added": 82,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "111790644c69ff98beb8a9c64210786282dbdd62"
+      },
+      {
+        "path": "src/recommended/offerList.ts",
+        "added": 19,
+        "deleted": 1,
+        "baseBlob": "86a2ebe1c456f0ac75b778f7e8fd94821175ef45",
+        "stagedBlob": "ebbc7f1aff60ed178d27039516046e3224e28383"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "7f80b7dcdb470d6c07db8abfe61c91f45db93d5a",
+        "stagedBlob": "aa6f54b09e17bbe73c966d1b2c9e1894657df376"
+      },
+      {
+        "path": "src/server/OldReaderNotice.ts",
+        "added": 74,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1f4efeffd56dd319721dc7c22a0f148bac6fb8d5"
+      },
+      {
+        "path": "src/server/appServiceOffers.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "c0a23283837734f725689f979b17ba153d5478df",
+        "stagedBlob": "bdca0ade462967fdab98bdc45d022b1d674ae18f"
+      },
+      {
+        "path": "src/server/recommendedServiceRoutes.ts",
+        "added": 133,
+        "deleted": 13,
+        "baseBlob": "015441e57d4387ed9b370345be16168d617a128b",
+        "stagedBlob": "9650136dc786313c288e7370ee0b65bd740344b9"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 35,
+        "deleted": 4,
+        "baseBlob": "b44b854cad789f0358a927501d2f92de6e71eb77",
+        "stagedBlob": "d293b3b1422206f87f99a031e45a8eee1dfbff9e"
+      }
+    ]
+  }
+}

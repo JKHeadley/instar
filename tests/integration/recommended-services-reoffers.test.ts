@@ -260,7 +260,8 @@ describe('recommended services: re-offers after a real problem', () => {
       conversationKey: '10000000-0000-4000-8000-000000000001',
     }));
     const lists: string[] = [];
-    build({ offersEnabled: () => true, appOffer: () => ({ send: text => { lists.push(text); return 'am-list'; } }) });
+    build({ offersEnabled: () => true, appOffer: () => ({ send: text => { lists.push(text); return 'am-list'; } }),
+      ownMessages: () => ({ texts: ['May I send you voice notes?'], newest: 'e1' }), chooseOffers: async () => [VOICE] });
     await tick!();
     expect(sent).toEqual([]);
     expect(ledger.offerState(VOICE, 'owner', clock)).toBe('offered');
@@ -276,7 +277,7 @@ describe('recommended services: re-offers after a real problem', () => {
     expect(ledger.reofferRows('42').map(r => r.state)).toEqual(['event', 'pending', 'offered']);
     expect(ledger.reofferRows('owner')).toEqual([]);
     expect(lists).toHaveLength(1);
-    expect(lists[0]).toContain('To choose: http://10.0.0.5:4042/dashboard/service-yes?service=voice-transcription');
+    expect(lists[0]).toContain('I can set up voice notes here.');
   });
 
   it('a problem after a no is sent once, pending before and offered from the message id, and the no stands', async () => {
