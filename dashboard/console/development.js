@@ -165,7 +165,7 @@ function fold({ id, title, line, tone, body }) {
   const open = view.open === id;
   const wrap = el('section', { class: `list-section dev-fold${tone === 'attn' || tone === 'bad' ? ' ' + tone : ''}`, id: `sec-${id}`, 'data-tone': tone || 'ok' });
   const head = el('button', { class: 'list-head', type: 'button', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': `fold-${id}`, 'data-focus-key': `fold:${id}` },
-    el('span', { class: 'dot' }), el('h2', { class: 'eyebrow', text: title }), el('span', { class: 'fold-line', text: line }), el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }));
+    el('span', { class: 'dot' }), el('h2', { class: 'eyebrow', text: title }), el('span', { class: 'fold-line', text: (line || '').replace(`${title}: `, '') }), el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }));
   head.addEventListener('click', () => { view.open = open ? 'none' : id; paint(); });
   const b = el('div', { class: 'fold-body', id: `fold-${id}`, hidden: !open });
   if (open) setKids(b, body());

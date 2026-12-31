@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-own-switch-and-honest-feedback-line",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T01:21:31.006Z",
+  "artifactPath": "upgrades/side-effects/group-own-switch-and-honest-feedback-line.md",
+  "artifactSha256": "0e441bbd1a581367f62019458f2d181523df3970b462fb21cd2254ff47589846",
+  "coveredFiles": [
+    "dashboard/console/development-model.js",
+    "dashboard/console/development.js",
+    "src/core/standingEngineRule.ts",
+    "src/core/topicProfileWriteSurface.ts",
+    "src/core/types.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "tests/integration/standing-engine-rule-real-parts.test.ts",
+    "tests/unit/console-development.test.ts",
+    "tests/unit/console-pace-window.test.ts",
+    "tests/unit/standing-engine-rule.test.ts",
+    "tests/unit/telegram-standing-rule-log.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small repairs. The agent may switch the engine or model of a conversation in which only it and its owner wrote, when no message waits, nobody else chose the engine and the target has room; an engine of the owner stays. The Development page says when problems wait and no repair is running. No setting and no message to a person is added, and a revert is enough for each.",
+  "eli16Path": "upgrades/side-effects/own-switch-and-honest-feedback-line.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-own-switch-and-honest-feedback-line.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3fa93d793542f190d65272f0762be8a00f7464d5f93ca8d1451e750e000b3b54",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-31T01:21:31.709Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both read what is there when they are asked."
+  }
+}

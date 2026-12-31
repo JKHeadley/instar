@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-31T01:21:56.523Z",
+  "slug": "group-own-switch-and-honest-feedback-line",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 175,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/development-model.js",
+      "dashboard/console/development.js",
+      "src/core/standingEngineRule.ts",
+      "src/core/topicProfileWriteSurface.ts",
+      "src/core/types.ts",
+      "src/messaging/TelegramAdapter.ts"
+    ],
+    "addedLines": 102,
+    "deletedLines": 73
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3fa93d793542f190d65272f0762be8a00f7464d5f93ca8d1451e750e000b3b54",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both read what is there when they are asked."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small repairs. The agent may switch the engine or model of a conversation in which only it and its owner wrote, when no message waits, nobody else chose the engine and the target has room; an engine of the owner stays. The Development page says when problems wait and no repair is running. No setting and no message to a person is added, and a revert is enough for each.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T01-21-31-006Z-group-own-switch-and-honest-feedback-line-404c6e87.json",
+      "hash": "389ab61031de9f4969598d02e58524716b4cda8c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-switch-and-honest-feedback-line.md",
+      "hash": "d77fa08decd92dae62e8edbdbd3beb1b2309e799",
+      "stagedHash": "d77fa08decd92dae62e8edbdbd3beb1b2309e799"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 89
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 632
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 961
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/development-model.js",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "d61837924048f31ef2ea56a92c9cc7de547042f8",
+        "stagedBlob": "e752e2bfa3f810b02e192cace1a8f03e99217898"
+      },
+      {
+        "path": "dashboard/console/development.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ddace73526472afc4dd5f62403feec872861d038",
+        "stagedBlob": "d72ce11f6523c797cab978ab5c9160a521aa36db"
+      },
+      {
+        "path": "src/core/standingEngineRule.ts",
+        "added": 76,
+        "deleted": 61,
+        "baseBlob": "57d73192c8008914867302902720c6e52474029e",
+        "stagedBlob": "bb7e8d600841302582c494020029b605b8eb54cb"
+      },
+      {
+        "path": "src/core/topicProfileWriteSurface.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "6c5d648168149d54c6a4173f80200c133e4b3a91",
+        "stagedBlob": "05c9ffe66d275e10ac27db1a74c9c49b21981219"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "c6aae359f1cfeac0732e29866e2cbd9904f9cf25",
+        "stagedBlob": "5b74a372d8d1642e1817e5899046c62d154af758"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "9fbd0f4513bbcded4bc82af3cd20f4d66582727e",
+        "stagedBlob": "eb2840a05fed6be00944e65a4a35bc9fb2c4dcab"
+      }
+    ]
+  }
+}

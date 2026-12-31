@@ -5924,7 +5924,7 @@ export class TelegramAdapter implements MessagingAdapter {
    * first message has to be the older one, so that one added late to a trimmed log proves nothing. Throws when the log cannot
    * be opened, or when a row that cannot be parsed contains the conversation's number; such a row without it goes unnoticed.
    */
-  async readForStandingRule(topicId: number, wanted: { topicId: number; messageId: number }): Promise<{ instruction: LogEntry | null; rows: number; others: number; reachesBack: boolean }> {
+  async readForStandingRule(topicId: number, wanted: { topicId: number; messageId: number }): Promise<{ instruction: LogEntry | null; rows: number; others: number; people: LogEntry[]; answered: boolean; reachesBack: boolean }> {
     let found: LogEntry | null = null;
     const own: LogEntry[] = [];
     let olderBefore = false;
@@ -5944,8 +5944,11 @@ export class TelegramAdapter implements MessagingAdapter {
       if (at === topicId) own.push(entry);
       if (at === wanted.topicId && entry.messageId === wanted.messageId) found = entry;
     }
-    const others = own.filter((e) => e.fromUser !== false).length;
-    return { instruction: found ? this.authorshipJoin.join([found])[0] ?? found : null, rows: own.length, others, reachesBack: own.length ? olderBefore : first !== null && first < topicId };
+    const people = own.filter((e) => e.fromUser !== false);
+    // Answered = the agent itself wrote after the last of them. A notice the server sends by itself is no answer.
+    const last = people.at(-1);
+    const answered = !last || own.slice(own.lastIndexOf(last) + 1).some((e) => e.fromUser === false && e.provenance !== 'automation' && (e.provenance === 'agent' || !!e.sessionName));
+    return { instruction: found ? this.authorshipJoin.join([found])[0] ?? found : null, rows: own.length, others: people.length, people, answered, reachesBack: own.length ? olderBefore : first !== null && first < topicId };
   }
 
   /**

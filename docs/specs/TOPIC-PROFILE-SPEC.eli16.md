@@ -81,13 +81,13 @@ recorded with who made it and announced in the topic, so a change you didn't mak
 - Pinning a framework that isn't installed, or a Claude model on a Codex topic, is **refused with
   a clear reason** — never a crash.
 - A program can't change the settings of a conversation nobody is known to own. There is **one
-  exception**, and it is off until it is set up: if you have once told me in writing to move working
-  conversations off Codex when it runs out, I may do that for the worker conversations named in the
-  settings, and only from Codex to Claude. The server checks your original message each time, and checks
-  that no person has written there. If anything can't be checked, the answer stays no. Every such move is
-  written down with its source and can be taken back in one step. The check reads this machine's record: a
+  exception**: I may change the engine (Claude Code or Codex, in either direction) and the model myself where
+  nobody but you ever wrote, no message of yours waits for an answer, and nobody chose the engine. The new
+  engine must have room right now, or the conversation could not answer. If anything can't be checked, the
+  answer stays no. Every such change is written down and can be taken back in one step; after that I leave it
+  alone. A message of yours is not read as an order to switch. The check reads this machine's record: a
   message that only a switched-off machine has seen can be missed.
-- In those worker conversations I may also set the model, the thinking mode and the effort myself, on the
+- In the worker conversations named in the settings I may also set the thinking mode and the effort myself, on the
   engine they have. Nobody writes there, so there is nobody I could ask. Anything a person chose stays.
 - If you once told me to replace a model everywhere, I may make exactly that change in a conversation where only I
   write, if the model there was set before you said it. A model chosen later stays. Nothing else opens by it.

@@ -62,7 +62,7 @@ const reading = (page, days) => {
   expect(page.chip()).toBe(`${days} days`);
   expect(page.said()).toBe(`Reading the last ${days} days…`);
   expect(page.bars()).toBe(0);
-  expect(page.fold()).toBe(`Pace: reading the last ${days} days…`);
+  expect(page.fold()).toBe(`reading the last ${days} days…`);
 };
 
 describe('Pace: two choices, answers in any order', () => {
