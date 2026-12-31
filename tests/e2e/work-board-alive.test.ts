@@ -349,6 +349,11 @@ describe('Work Board E2E (feature is alive)', () => {
       const otherSource = await request(app).get('/work-board?sourceConversationKey=telegram%3A4').set(auth());
       expect(otherSource.status).toBe(200); expect(otherSource.body.cards).toEqual([]);
 
+      const assigned = await request(app).post(`/work-board/cards/${id}/records`).set(auth()).send({ kind: 'owner', previous: null, to: 'owner', pin: PIN });
+      expect(assigned.status).toBe(200);
+      const owned = await request(app).get(`/work-board/cards/${id}`).set(auth());
+      expect(owned.body.card).toMatchObject({ ownerRevision: assigned.body.recordId, cardOwner: { personKey: expect.any(String) }, approved: false });
+
       // It is in the owner's first lane, and nothing was handed over.
       const board = await request(app).get('/work-board').set(auth());
       expect(board.status).toBe(200);
@@ -400,6 +405,12 @@ describe('Work Board E2E (feature is alive)', () => {
       const leaked = await request(app).post(`/work-board/cards/${id}/records`).set(auth()).send({ kind: 'evidence', itemId: 'd1', text: 'key sk-ant-abcdefghijklmnop' });
       expect(leaked.status).toBe(422); expect(leaked.body.error).toBe('credential-refused');
 
+      const waitPath = `/work-board/cards/${inward.body.cardId}`;
+      const link = await request(app).post(`${waitPath}/records`).set(auth()).send({ kind: 'blocked-by', blockerCardId: id });
+      expect(link.status).toBe(200);
+      const waitingFor = async () => (await request(app).get(waitPath).set(auth())).body.card.blockedBy;
+      expect(await waitingFor()).toEqual([{ cardId: id, title: created.body.card.title }]);
+
       // Evidence, claim, confirm.
       const ev = await request(app).post(`/work-board/cards/${id}/records`).set(auth()).send({ kind: 'evidence', itemId: 'd1', text: 'Booked venue B, confirmation 4471' });
       expect(ev.status).toBe(200);
@@ -410,6 +421,8 @@ describe('Work Board E2E (feature is alive)', () => {
       const confirmed = await request(app).post(`/work-board/cards/${id}/tap`).set(auth()).send({ action: 'confirm-done', claimId: claim.body.claimId, materialHash: hash, titleHash: created.body.card.titleHash, pin: PIN });
       expect(confirmed.status).toBe(200);
       expect(confirmed.body.card.status).toBe('done');
+      expect(await waitingFor()).toBeUndefined();
+      expect(confirmed.body.card.blocks).toBeUndefined();
 
       // The agent cannot unfinish it; the owner reopens it.
       const sneaky = await request(app).post(`/work-board/cards/${id}/records`).set(auth()).send({ kind: 'edited', need: 'Changed after the fact' });
@@ -417,6 +430,7 @@ describe('Work Board E2E (feature is alive)', () => {
       const reopened = await request(app).post(`/work-board/cards/${id}/tap`).set(auth()).send({ action: 'reopen', claimId: claim.body.claimId, pin: PIN });
       expect(reopened.status).toBe(200);
       expect(reopened.body.card.status).not.toBe('done');
+      expect(await waitingFor()).toEqual([{ cardId: id, title: created.body.card.title }]);
 
       // An unknown card does not exist.
       expect((await request(app).get('/work-board/cards/wc_ffffffffffffffff').set(auth())).status).toBe(404);
