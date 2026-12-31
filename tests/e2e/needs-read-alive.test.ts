@@ -140,6 +140,8 @@ describe('Needs-you read — production wiring', () => {
     // A feature switched off on this agent (here: plan tracking and the blocker list) is off, never
     // "could not check", even when its 503 also says "not initialized".
     expect(first.body.couldNotCheck).not.toContain('plans');
+    // Nor is a test line a new agent never had. Only the board is named: this test never starts it.
+    expect(first.body.couldNotCheck).toEqual(['the work board']);
     expect(health.status).toBe(200);
     expect(health.body.issues).toContainEqual(expect.objectContaining({id:'health:sessions-full',requiresUserAction:false}));
     expect(health.body.issues).toContainEqual(expect.objectContaining({ id: feature, requiresUserAction: false }));

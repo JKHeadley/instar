@@ -234,6 +234,10 @@ describe('peer-status (extended)', () => {
     const res = await request(app(null)).get('/local-verify/peer-status').set(auth()).expect(503);
     expect(res.body.error).toContain('not configured');
     await request(app(null)).post('/local-verify/peer/fence').set(auth()).send({ reasonCode: 'operator', clearsWhen: 'manual' }).expect(404);
+    for (const view of ['skew', 'out-of-line']) {
+      await request(app(null)).get(`/local-verify/${view}`).expect(401);
+      expect((await request(app(null)).get(`/local-verify/${view}?scope=pool`).set(auth()).expect(503)).body.error).toBe('line-steward-off');
+    }
   });
 });
 
