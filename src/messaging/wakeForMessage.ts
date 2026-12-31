@@ -130,6 +130,20 @@ export function savedStopHolds(
   return stop > sinceMs && !(d.operatorWroteAt(topicId) > stop + STOP_MESSAGE_MARGIN_MS);
 }
 
+/**
+ * The computer that has the named conversation now and is up, or null. Null too while a stop of the owner known here
+ * holds, also one from before the letter: the other computer may not know of it and would start the conversation.
+ * Throws when the stops cannot be read.
+ */
+export function conversationElsewhere(
+  d: Pick<MessageWakerDeps, 'lastStop' | 'operatorWroteAt'> & { topicForListedName: (name: string) => number | null; ownerUp: (topicId: number) => string | null },
+  target: string,
+): string | null {
+  const topicId = d.topicForListedName(target);
+  const machine = topicId === null ? null : d.ownerUp(topicId);
+  return topicId !== null && machine && !savedStopHolds(d, topicId, 0) ? machine : null;
+}
+
 interface Wake { topicId: number; at: number; firstMessageId?: string }
 interface WakeState { wakes: Wake[]; toldAt?: number }
 
@@ -217,14 +231,28 @@ export class MessageWaker {
     return (own.length > 0 || recorded !== topicId) && own.every((s) => s.status !== 'running');
   }
 
+  /** True when this machine knows the conversation only from the topic list: its sessions ran on another computer, or long ago. */
+  private onlyListed(target: string): boolean {
+    const sessions = this.d.sessions();
+    if (topicOfTarget(target, sessions, this.d.prefix) !== undefined) return false;
+    const topicId = this.d.topicForListedName?.(target) ?? undefined;
+    return topicId !== undefined && !sessions.some((s) => s.telegramTopicId === topicId && !s.jobSlug);
+  }
+
   private decide(envelope: MessageEnvelope): string | null {
     const m = envelope.message;
     if (m.type === 'delivery-notice') return null;
     delete envelope.delivery.waitsForPlace; // judged anew on every try
+    delete envelope.delivery.waitsForSession;
     if (m.report === true) {
       // A report starts nobody. It waits for the next session of a sleeping conversation, within its own time limit.
       if (this.asleep(m.to.session)) envelope.delivery.waitsForPlace = true;
       return 'This message is marked as a report. Reports do not request a conversation start. If it asks for work, omit report:true.';
+    }
+    if (this.onlyListed(m.to.session)) {
+      // How its last session ended is not known here, so nothing is started. The letter waits within its own time limit.
+      envelope.delivery.waitsForPlace = envelope.delivery.waitsForSession = true;
+      return 'this computer has no record of a session of it, so this message does not start one';
     }
     const start = this.d.start();
     if (!start || this.d.serverUptimeMs() < QUIET_AFTER_SERVER_START_MS) return null;

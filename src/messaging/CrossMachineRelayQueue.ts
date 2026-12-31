@@ -22,10 +22,14 @@ export const RELAY_ATTEMPT_TIMEOUT_MS = 10_000;
 /** The relay route's JSON answer: a signed ack or nack. */
 export interface RelayResponseBody { ack?: RelayAnswer; nack?: RelayAnswer; sig?: string; error?: string; code?: string }
 
+/** Failures before anything was sent: the letter certainly did not arrive. A connection cut later says nothing about that. */
+const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/** `mayHaveArrived`: at one address at least it is not certain that the letter was not stored. */
 export type RelayPassOutcome =
   | { kind: 'received'; via: string }
-  | { kind: 'refused'; code: string; via: string }
-  | { kind: 'unreachable'; reason: string };
+  | { kind: 'refused'; code: string; via: string; mayHaveArrived?: boolean }
+  | { kind: 'unreachable'; reason: string; mayHaveArrived?: boolean };
 
 export interface CrossMachineRelayQueueDeps {
   localMachine: string;
@@ -85,7 +89,7 @@ export class CrossMachineRelayQueue {
         const env = q.shift()!;
         let outcome: RelayPassOutcome;
         try { outcome = await this.onePass(env); } catch (err) {
-          outcome = { kind: 'unreachable', reason: `relay error: ${err instanceof Error ? err.message : String(err)}` };
+          outcome = { kind: 'unreachable', mayHaveArrived: true, reason: `relay error: ${err instanceof Error ? err.message : String(err)}` };
         }
         try { await this.deps.onOutcome(env, outcome); } catch (err) {
           this.deps.log?.(`[relay-queue] outcome handling failed for ${env.message.id}: ${err instanceof Error ? err.message : err}`);
@@ -106,6 +110,7 @@ export class CrossMachineRelayQueue {
     const readings: string[] = [];
     let timedOut = false;
     let acklessSuccess = false;
+    let mayHaveArrived = false;
     for (const base of addresses) {
       let reqNonce = '';
       let status = 0;
@@ -130,6 +135,8 @@ export class CrossMachineRelayQueue {
         try { body = (await res.json()) as RelayResponseBody; } catch { body = null; } // @silent-fallback-ok: a non-JSON body is an unsigned answer; the pass moves on
       } catch (err) {
         const name = err instanceof Error ? err.name : '';
+        const { code, cause } = (err ?? {}) as { code?: string; cause?: { code?: string } };
+        if (!NOT_CONNECTED.has(cause?.code ?? code ?? '')) mayHaveArrived = true;
         if (name === 'TimeoutError' || name === 'AbortError') { timedOut = true; readings.push(`${base}: timed out`); }
         else readings.push(`${base}: ${err instanceof Error ? err.message : String(err)}`);
         continue;
@@ -138,14 +145,16 @@ export class CrossMachineRelayQueue {
         const answer = body.ack ?? body.nack;
         const verdict = verifyRelayAnswer(answer, body.sig, machine, envelope.message.id, reqNonce, peerKey);
         if (verdict === 'ack' && status >= 200 && status < 300) return { kind: 'received', via: base };
-        if (verdict === 'nack') return { kind: 'refused', code: answer!.code!, via: base };
+        if (verdict === 'nack') return { kind: 'refused', code: answer!.code!, via: base, mayHaveArrived };
       }
       if (status >= 200 && status < 300) acklessSuccess = true;
+      // A server that is starting (503) or refuses (4xx) stored nothing. One that stopped waiting (408), or any other page, may have.
+      if (status !== 503 && !(status >= 400 && status < 500 && status !== 408)) mayHaveArrived = true;
       readings.push(`${base}: HTTP ${status}${body ? '' : ' (no JSON)'} without a verified answer`);
     }
     const notes: string[] = [];
     if (acklessSuccess) notes.push(`a server stored it without confirming (an older version of ${machine}, or something in between)`);
-    const prefix = timedOut ? 'unconfirmed: may have arrived; ' : '';
-    return { kind: 'unreachable', reason: `${prefix}${machine} not reachable now (resend later)${notes.length ? `; ${notes.join('; ')}` : ''} [${readings.join(' | ')}]` };
+    const prefix = timedOut || (mayHaveArrived && !acklessSuccess) ? 'unconfirmed: may have arrived; ' : '';
+    return { kind: 'unreachable', mayHaveArrived, reason: `${prefix}${machine} not reachable now (resend later)${notes.length ? `; ${notes.join('; ')}` : ''} [${readings.join(' | ')}]` };
   }
 }
