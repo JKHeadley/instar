@@ -14,7 +14,7 @@ import {
   type WorkBoardSettings, type CardView, type WorkPrincipal, type Refusal,
 } from './WorkBoardService.js';
 import { WorkBoardPickupController, type DeliverOutcome } from './WorkBoardPickupController.js';
-import { WorkBoardRequestGate, type RequestGateDeps } from './WorkBoardRequestGate.js';
+import { DELIVERY_QUESTION, WorkBoardRequestGate, type RequestGateDeps } from './WorkBoardRequestGate.js';
 import { WORK_CARD_RECORD_KIND, cardConversationKey, workCardRecordStoreSchema, isAgentInternalCard, type CardFold, type UnionEntry, type WorkRecordType, type Build } from './WorkCardStore.js';
 import type { AppCreationContext } from './AppCreationContext.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
@@ -42,8 +42,8 @@ export function recordingSessionName(conversationKey: string, running: readonly 
   return name && running.some((s) => s.tmuxSession === name) ? name : null;
 }
 
-/** After a last letter that did not arrive, the next one goes out this much later. */
-const LETTER_AGAIN_MS = 60 * 60_000;
+const LETTER_DAY = 24 * 60 * 60_000;
+type HoldLine = { card: CardFold; ending: number; day: number; delivered: boolean };
 
 /** How long another machine's answer counts. Longer than the slowest tick, so an answer is there to be used by the next look. */
 const PEER_ANSWER_MS = 10 * 60_000;
@@ -324,7 +324,7 @@ export class WorkBoardRuntime {
     this.seedPendingNotes();
     budget -= this.drainNotes(Math.min(s.noteDrainPerTick, Math.max(0, budget)));
     // 3. one hold lift, then one quiet re-pickup, each only while no work pickup is pending or in a capacity wait
-    if (budget > 0 && !this.workPickupPending()) { if (this.liftOneHold()) budget--; }
+    if (budget > 0 && !this.workPickupPending()) { budget -= this.liftOneHold(budget); }
     if (budget > 0 && !this.workPickupPending()) { if (this.repickupOneQuiet()) budget--; }
   }
 
@@ -377,88 +377,109 @@ export class WorkBoardRuntime {
    * A session that still runs is asked first: one reminder that names the card, and after a second quiet time a letter
    * that its hold ends. The hold ends only once that letter has arrived, so two sessions never answer the same person.
    */
-  private liftOneHold(): boolean {
-    const s = this.settings();
-    const quietMs = s.quietAfterHours * 3_600_000;
-    const held: Array<{ id: string; at: string; reason: 'quiet' | 'person-cause' | 'remind' }> = [];
+  private liftOneHold(budget: number): number {
+    const quietMs = this.settings().quietAfterHours * 3_600_000;
+    const status = this.gate?.holdStatus();
+    const held: Array<{ id: string; at: string; reason: 'quiet' | 'person-cause' }> = [];
+    const groups = new Map<string, HoldLine[]>();
+    const recent = new Set<string>();
     for (const id of this.svc.cardIds()) {
-      const v = this.svc.view(id); if (!v) continue;
-      const c = v.card;
+      const c = this.svc.view(id)?.card;
+      if (!c) continue;
+      const recording = recordingConversation(c);
+      if (recording && c.holdReminders.some(h => this.now() - Date.parse(h.at) < LETTER_DAY)) recent.add(recording);
       if (!c.created || !c.pickupHeld || c.redacted || c.archives.length || c.done) continue;
       if (!this.seams.conversation.serves(c.conversationKey)) continue;
-      const recording = recordingConversation(c);
       const live = recording ? (this.seams.conversation.recordingSessionLive?.(recording) ?? null) : false;
       const quiet = this.now() - c.newestAgentRecordAt > quietMs;
       // A person's cause (an approve or an answer after creation) lifts the hold only when no live session can take it.
       const personCause = c.taps.some((t) => t.by.kind === 'person' && (t.action === 'approve' || t.action === 'answer' || t.action === 'retry') && Date.parse(t.at) >= Date.parse(c.createdAt ?? ''));
       if (personCause && live === false) { held.push({ id, at: c.createdAt ?? '', reason: 'person-cause' }); continue; }
-      // No cause: the hold lifts only when the recording conversation has gone quiet (a long silent tool run is not a dead session, so `live === true` waits).
       if (!quiet || live === 'asking') continue;
+      const { day, delivered } = status?.(c) ?? { day: 0, delivered: false };
+      if (day > this.now()) continue;
       if (live !== true) { held.push({ id, at: c.createdAt ?? '', reason: 'quiet' }); continue; }
-      // A card that waits for a person is not the session's to move.
-      if (this.holdWaitsForPerson(c)) continue;
-      const reminder = c.holdReminders.find((h) => h.newestAgentRecordId === c.newestAgentRecordId);
-      if (!reminder) held.push({ id, at: c.createdAt ?? '', reason: 'remind' });
-      else if (this.now() - Date.parse(reminder.at) > quietMs) this.sayHoldEnds(id); // beside the one place per look: a letter that does not arrive holds up no other card
+      if (!recording || this.holdWaitsForPerson(c)) continue;
+      const reminder = [...c.holdReminders].reverse().find(h => h.newestAgentRecordId === c.newestAgentRecordId && Date.parse(h.at) >= day);
+      if (reminder && this.now() - Date.parse(reminder.at) <= quietMs) continue;
+      if (!groups.has(recording)) groups.set(recording, []);
+      groups.get(recording)!.push({ card: c, ending: reminder ? Date.parse(reminder.at) : 0, day, delivered });
     }
-    if (!held.length) return false;
-    held.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
-    const pick = held[0];
-    if (pick.reason === 'remind') return this.remindHold(pick.id);
-    const r = this.svc.liftHold(pick.id, pick.reason);
-    if (r.ok) { this.holderStats.holdsLifted++; this.seams.log?.('work-board-hold-lifted', { cardId: pick.id, reason: pick.reason }); }
-    return r.ok;
+    let used = 0;
+    if (held.length) {
+      held.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
+      const pick = held[0];
+      const r = this.svc.liftHold(pick.id, pick.reason);
+      if (r.ok) { used++; this.holderStats.holdsLifted++; this.seams.log?.('work-board-hold-lifted', { cardId: pick.id, reason: pick.reason }); }
+    }
+    for (const [key, lines] of groups) {
+      if (used >= budget) break;
+      used += this.holdLetter(key, lines, recent.has(key), budget - used);
+    }
+    return used;
   }
 
   private holdWaitsForPerson(c: CardFold): boolean {
     return (!!c.openQuestion && typeof c.openQuestion.principal === 'object') || (c.approvalRequired && !c.approvalValid);
   }
 
-  /** The record first, then the letter: a restart in between loses the reminder, it never doubles it. */
-  private remindHold(id: string): boolean {
-    const c = this.svc.view(id)!.card;
-    const r = this.svc.remindHold(id);
-    if (!r.ok || r.duplicate) return false;
-    this.holderStats.holdReminders++;
-    this.seams.log?.('work-board-hold-reminder', { cardId: id });
-    const letter = this.seams.conversation.letterToRecordingSession?.(recordingConversation(c)!, 'A card you hold has had no word for a while',
-      `You recorded the card "${c.title}" (${id}) in this conversation and still hold it. Nothing has been written on it for a while. `
-      + 'If you are working on it, write on the card what is different now, what comes next and by when. If it is done, write the result with its evidence. '
-      + 'To give it back, write nothing: the hold then ends by itself after the same time again and another session takes the card. Send the person nothing because of this letter.');
-    void letter?.catch((err: unknown) => { this.seams.log?.('work-board-hold-letter-failed', { cardId: id, error: (err as Error)?.message }); }); // @silent-fallback-ok — logged here, and the last letter comes before the hold ends
-    return true;
-  }
+  // Keep each receipt bound to exactly the revisions named in its letter.
+  private readonly lastLetters = new Map<string, { at: number; ending: Array<{ cardId: string; newestAgentRecordId: string | null; remindedAt: number }>; letter?: string; busy?: boolean }>();
 
-  /** The last letters: which one is on its way for which card, and from when on another may be sent after a failure. */
-  private readonly lastLetters = new Map<string, { newest: string | null; letter?: string; busy?: boolean; notBefore?: number }>();
-
-  /** One step per look: send the letter, or read whether it has arrived. Only then the hold ends. */
-  private sayHoldEnds(id: string): void {
-    const c = this.svc.view(id)!.card;
-    const newest = c.newestAgentRecordId;
+  private holdLetter(key: string, lines: HoldLine[], recent: boolean, budget: number): number {
     const { letterToRecordingSession, letterState } = this.seams.conversation;
-    if (!letterToRecordingSession || !letterState) return;
-    let mine = this.lastLetters.get(id);
-    if (mine?.busy) return;
-    if (!mine || mine.newest !== newest) this.lastLetters.set(id, mine = { newest });
-    if (this.now() < (mine.notBefore ?? 0)) return;
-    const step = mine;
-    const again = (): void => { step.letter = undefined; step.notBefore = this.now() + LETTER_AGAIN_MS; };
-    step.busy = true;
+    if (!letterToRecordingSession || !letterState) return 0;
+    let step = this.lastLetters.get(key);
+    if (step?.busy) return 0;
+    if (step?.letter && !step.ending.some(p => lines.some(l => l.ending === p.remindedAt && l.card.cardId === p.cardId &&
+        l.card.newestAgentRecordId === p.newestAgentRecordId))) step.letter = undefined;
+    const body: string[] = [];
+    let used = 0;
+    if (!step?.letter) {
+      if (recent || (step && this.now() - step.at < LETTER_DAY)) return 0;
+      step = { at: this.now(), ending: [] };
+      for (const { card, ending, day, delivered } of lines) {
+        if (used >= budget) break;
+        if (ending) step.ending.push({ remindedAt: ending, cardId: card.cardId, newestAgentRecordId: card.newestAgentRecordId });
+        else {
+          const r = this.svc.remindHold(card.cardId, day);
+          if (!r.ok || r.duplicate) continue;
+          this.holderStats.holdReminders++;
+          this.seams.log?.('work-board-hold-reminder', { cardId: card.cardId });
+        }
+        used++;
+        const action = ending ? 'Your hold ends. Stop work and do not answer the person. Write any result, and where an unfinished part lies, on the card.'
+          : delivered ? DELIVERY_QUESTION : 'Write progress and the next date, or the result with proof. Without an update the hold ends after another quiet period.';
+        body.push(`"${card.title.replace(/[\r\n]+/g, ' ')}" (${card.cardId}) — ${action}`);
+      }
+      if (!body.length) return 0;
+      this.lastLetters.set(key, step);
+    }
+    const batch = step;
+    batch.busy = true;
     void (async () => {
-      step.letter ??= await letterToRecordingSession(recordingConversation(c)!, 'Your hold on a card ends',
-        `Your hold on the card "${c.title}" (${id}) ends now, because nothing was written on it for a long time. Another session takes it. `
-        + 'Do no more work on it and do not answer the person about it. If you have a result already, write it on the card. If a part is done, write on the card where it lies, so that nobody builds it a second time. Send the person nothing because of this letter.') ?? undefined;
-      const state = step.letter ? await letterState(step.letter) : 'lost';
-      if (state === 'lost') again();
-      if (state !== 'told') return;
-      // The session may have written while the letter was on its way: then the card is still its own.
-      const now = this.svc.view(id)?.card;
-      if (!now?.pickupHeld || now.newestAgentRecordId !== newest || !this.holdsLease() || this.holdWaitsForPerson(now)) return;
-      const r = this.svc.liftHold(id, 'quiet');
-      if (r.ok) { this.lastLetters.delete(id); this.holderStats.holdsLifted++; this.seams.log?.('work-board-hold-lifted', { cardId: id, reason: 'quiet' }); }
-    })().catch((err: unknown) => { again(); this.seams.log?.('work-board-hold-letter-failed', { cardId: id, error: (err as Error)?.message }); })
-      .finally(() => { step.busy = false; });
+      if (!batch.letter) {
+        const id = await letterToRecordingSession(key, 'Cards you hold. Send the person nothing because of this letter.', body.join('\n'));
+        if (!id || !batch.ending.length) return;
+        batch.letter = id;
+      }
+      const state = await letterState(batch.letter);
+      if (state === 'waiting') return;
+      if (state === 'lost') { batch.letter = undefined; return; }
+      const status = this.gate?.holdStatus();
+      for (const prior of batch.ending) {
+        const id = prior.cardId;
+        const now = this.svc.view(id)?.card;
+        if (!now?.pickupHeld || now.newestAgentRecordId !== prior.newestAgentRecordId || now.done || now.redacted ||
+            now.archives.length || !this.holdsLease() || !this.seams.conversation.serves(now.conversationKey) ||
+            this.holdWaitsForPerson(now) || (status?.(now).day ?? 0) > prior.remindedAt) continue;
+        const r = this.svc.liftHold(id, 'quiet');
+        if (r.ok) { this.holderStats.holdsLifted++; this.seams.log?.('work-board-hold-lifted', { cardId: id, reason: 'quiet' }); }
+      }
+      batch.letter = undefined;
+    })().catch((err: unknown) => { this.seams.log?.('work-board-hold-letter-failed', { error: (err as Error)?.message }); })
+      .finally(() => { batch.busy = false; });
+    return used;
   }
 
   /**

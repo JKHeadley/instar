@@ -34,6 +34,10 @@ export interface GateCommitmentRow {
   id: string;
   originMachineId: string;
   status: string;
+  nextUpdateDueAt?: string;
+  checkInAt?: string;
+  softDeadlineAt?: string;
+  hardDeadlineAt?: string;
   createdAt: string;
   source?: 'agent' | 'sentinel' | 'manual';
   userRequest: string;
@@ -162,6 +166,8 @@ function requestTitle(text: string, sourceMessageId?: string): string {
     }).trim();
   return /[\p{L}\p{N}]/u.test(title) ? title : text;
 }
+
+export const DELIVERY_QUESTION = "Is everything the person asked for done? Then send this delivery's proof with the item. Is something left? Open this promise again with the rest in the reason, and set its next day.";
 
 export class WorkBoardRequestGate {
   /** Replica commitments the sweep skipped as stale backfill (the origin's bookkeeping is not ours to write). */
@@ -519,6 +525,26 @@ export class WorkBoardRequestGate {
     return out;
   }
 
+  /** One local snapshot per look. Own rows precede replicas. Missing rows have no date. */
+  holdStatus() {
+    const rows = new Map<string, GateCommitmentRow>();
+    for (const row of this.d.commitments.list()) {
+      const id = commitmentRefId(row.originMachineId, row.id);
+      if (!rows.has(id)) rows.set(id, row);
+    }
+    return (card: CardView['card']) => {
+      const linked = card.refs.filter(r => r.kind === 'commitment').map(r => rows.get(r.id));
+      let day = 0;
+      for (const p of linked) {
+        if (!p || !OPEN_STATUSES.has(p.status)) continue;
+        const dates = p.nextUpdateDueAt ? [p.nextUpdateDueAt] : [p.checkInAt, p.softDeadlineAt, p.hardDeadlineAt];
+        const times = dates.map(d => Date.parse(d ?? '')).filter(Number.isFinite);
+        if (times.length) day = Math.max(day, Math.min(...times));
+      }
+      return { day, delivered: linked.length > 0 && linked.every(p => p?.status === 'delivered') };
+    };
+  }
+
   private promiseStates(rows: GateCommitmentRow[]) {
     const statusOf = new Map<string, string>();
     // Own rows come first in the list; an own row wins over a replica of it.
@@ -558,9 +584,12 @@ export class WorkBoardRequestGate {
 
   /**
    * Delivering a commitment (§2 "Delivering a commitment"): the gate first when the commitment has no card; then a note
-   * "Delivered: …"; evidence ONLY when the body names the item (and carries text); a claim only if that was the last item.
+   * "Delivered: …"; evidence only for a named item with proof; a claim only if that was the last item.
    */
-  onDeliver(c: GateCommitmentRow, input: { deliveryMessageId?: string; evidence?: string; itemId?: string }): { cardId: string | null; noted: boolean; evidenced: boolean; claimed: boolean; refusal?: string } {
+  onDeliver(c: GateCommitmentRow, input: { deliveryMessageId?: string; evidence?: string; itemId?: string }, followUp = false): {
+    cardId: string | null; noted: boolean; evidenced: boolean; claimed: boolean; refusal?: string;
+    request?: string; openItems?: { id: string; text: string }[]; question?: string;
+  } {
     if (!this.d.settings().requestCards.enabled) return { cardId: null, noted: false, evidenced: false, claimed: false };
     let cardId = this.cardFor(c);
     if (!cardId) {
@@ -568,24 +597,45 @@ export class WorkBoardRequestGate {
       cardId = r.written || r.linked || this.d.svc.view(r.cardId)?.card.created ? r.cardId : null;
       if (!cardId) return { cardId: null, noted: false, evidenced: false, claimed: false, refusal: r.reason };
     }
-    const summary = input.deliveryMessageId ? `message ${String(input.deliveryMessageId).slice(0, 120)}` : (input.evidence ? cutAtWord(input.evidence, 300) : 'the reply was sent');
-    let noted = false;
-    if (this.d.writeNote) { const n = this.d.writeNote(cardId, `Delivered: ${summary}`, 'server:commitment-deliver'); noted = n.ok; }
+    const message = input.deliveryMessageId?.trim().slice(0, 120);
+    const proof = input.evidence?.trim() ? input.evidence.slice(0, SCHEMA_MAX.evidence) : message ? `message ${message}` : '';
+    const summary = message ? `message ${message}` : proof ? cutAtWord(proof, 300) : 'the reply was sent';
+    const server = { kind: 'agent', server: true } as const;
+    const noted = !followUp && !!this.d.writeNote?.(cardId, `Delivered: ${summary}`, 'server:commitment-deliver').ok;
     let evidenced = false; let claimed = false; let refusal: string | undefined;
-    if (typeof input.itemId === 'string' && input.itemId && typeof input.evidence === 'string' && input.evidence.trim()) {
-      const e = this.d.svc.addEvidence({ kind: 'agent', server: true }, cardId, { itemId: input.itemId, text: input.evidence.slice(0, SCHEMA_MAX.evidence) });
-      evidenced = e.ok;
-      if (!e.ok) refusal = e.error;
-    }
-    if (!refusal) {
-      const card = this.d.svc.view(cardId)!.card;
-      const delivered = commitmentRefId(c.originMachineId, c.id);
-      const shared = card.refs.some(r => r.kind === 'commitment' && r.id !== delivered);
-      if (evidenced || shared) {
-        const cl = this.finish(card, shared ? this.promiseStates(this.d.commitments.list()) : new Map(), delivered);
-        if (cl) { claimed = cl.ok; if (!cl.ok) refusal = cl.error; }
+    let card = this.d.svc.view(cardId)!.card;
+    if (input.itemId && proof && !(followUp && (card.currentClaim || card.done))) {
+      // A retry may still need the claim if a prior write stopped after the evidence.
+      const isResult = this.d.svc.resultTest(card);
+      const recorded = followUp && card.evidence.some(e => e.counts && e.itemId === input.itemId &&
+        e.text === proof && (!card.approvalValid || isResult(e)));
+      if (recorded) evidenced = true;
+      else {
+        const result = this.d.svc.addEvidence(server, cardId, { itemId: input.itemId, text: proof });
+        evidenced = result.ok;
+        if (!result.ok) refusal = result.error;
+        else card = this.d.svc.view(cardId)!.card;
       }
     }
-    return { cardId, noted, evidenced, claimed, ...(refusal ? { refusal } : {}) };
+    const delivered = commitmentRefId(c.originMachineId, c.id);
+    const others = card.refs.filter(r => r.kind === 'commitment' && r.id !== delivered);
+    const states = others.length ? this.promiseStates(this.d.commitments.list()) : new Map<string, string>();
+    if (!refusal && !card.currentClaim && (evidenced || others.length)) {
+      const cl = this.finish(card, states, delivered);
+      if (cl) {
+        claimed = cl.ok;
+        if (!cl.ok) refusal = cl.error;
+        else card = this.d.svc.view(cardId)!.card;
+      }
+    }
+    const ask = !card.done && !card.currentClaim && !card.withdrawn && !card.redacted && !card.archives.length &&
+      others.every(r => OVER_STATUSES.has(states.get(r.id) ?? 'unknown'));
+    const counts = this.d.svc.resultTest(card);
+    const covered = new Set(card.evidence.filter(e => e.counts && counts(e)).map(e => e.itemId));
+    return { cardId, noted, evidenced, claimed, ...(refusal ? { refusal } : {}), ...(ask ? {
+      request: card.need,
+      openItems: card.doneWhen.filter(d => !covered.has(d.id)).map(({ id, text }) => ({ id, text })),
+      question: DELIVERY_QUESTION,
+    } : {}) };
   }
 }
