@@ -228,7 +228,6 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
 
   type MonitorSeam = {
     isSessionAliveAsync(): Promise<boolean>;
-    recordBuildContextMaybeAsync(): Promise<void>;
     detectCompletionMaybeAsync(): Promise<boolean>;
     captureMeaningfulTailMaybeAsync(): Promise<string | null>;
     hasActiveProcessesMaybeAsync(): Promise<boolean>;
@@ -251,7 +250,6 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
 
     const seam = manager as unknown as MonitorSeam;
     seam.isSessionAliveAsync = async () => true;
-    seam.recordBuildContextMaybeAsync = async () => {};
     seam.detectCompletionMaybeAsync = async () => false;
     seam.captureMeaningfulTailMaybeAsync = async () => 'bypass permissions on';
     seam.hasActiveProcessesMaybeAsync = async () => false;
@@ -1152,7 +1150,6 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
     state.saveSession(protectedSession);
     const seam = manager as unknown as MonitorSeam;
     seam.isSessionAliveAsync = async () => true;
-    seam.recordBuildContextMaybeAsync = async () => {};
     seam.detectCompletionMaybeAsync = async () => false;
     seam.captureMeaningfulTailMaybeAsync = async () => 'bypass permissions on';
     seam.hasActiveProcessesMaybeAsync = async () => false;
@@ -1283,7 +1280,6 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
     setStanding([s.tmuxSession]);
     const seam = manager as unknown as MonitorSeam;
     seam.isSessionAliveAsync = async () => true;
-    seam.recordBuildContextMaybeAsync = async () => {};
     seam.detectCompletionMaybeAsync = async () => true; // pane shows a completion pattern
     seam.captureMeaningfulTailMaybeAsync = async () => 'working';
     seam.hasActiveProcessesMaybeAsync = async () => true;

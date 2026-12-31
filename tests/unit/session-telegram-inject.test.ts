@@ -218,7 +218,6 @@ describe('SessionManager.injectTelegramMessage', () => {
       pendingInjections: Map<string, { topicId: number; injectedAt: number; text: string }>;
       isSessionAliveAsync: (tmuxSession: string) => Promise<boolean>;
       captureOutput: (tmuxSession: string, lines?: number) => string | null;
-      recordBuildContext: () => void;
     };
     smAny.pendingInjections.set('gemini-topic-1', {
       topicId: 1,
@@ -226,7 +225,6 @@ describe('SessionManager.injectTelegramMessage', () => {
       text: 'mentor prompt',
     });
     smAny.isSessionAliveAsync = async () => true;
-    smAny.recordBuildContext = () => {};
     smAny.captureOutput = () => [
       '[telegram:1 "topic-1" from Codey mentor] stop and report',
       '',
