@@ -374,3 +374,19 @@ it('carries the judge allowance through the running server to the wait status', 
   expect(r.status).toBe(200);
   expect(r.body.allowanceWaits).toMatchObject([{ wait: KEY + '/w1', nextLookAt: '2026-11-30T00:00:00.000Z' }]);
 });
+
+it('shows the consecutive unreadable assessments on the project without exposing letter details', async () => {
+  const { app, entries } = boot(true);
+  const now = Date.now();
+  for (const at of [now, now, now + 1, now + 2]) entries.push({ origin: 'm1', data: {
+    recordType: 'momentum-freshness', conversationKey: KEY, writerRole: 'server',
+    hlc: { physical: at, logical: 0, node: 'm1' }, body: { at, assessment: { at, first: now, count: at - now + 1, owner: true, chief: false }, verdict: 'couldnt-check', eventId: 'one-turn' },
+  } });
+  entries.push({ origin: 'm2', data: { recordType: 'momentum-freshness', conversationKey: KEY,
+    writerRole: 'server', hlc: { physical: now + 7, logical: 0, node: 'm2' },
+    body: { at: now + 7, assessment: { at: now, first: now, count: 1, owner: false, chief: false }, verdict: 'couldnt-check' } } });
+  const response = await request(app).get(`/work/projects/${KEY}/momentum`).set(auth);
+  expect(response.status).toBe(200);
+  expect(response.body.unreadableAssessments).toBe(3);
+  expect(response.body).not.toHaveProperty('receipts');
+});

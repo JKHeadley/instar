@@ -13,7 +13,7 @@
 **How it stays honest.**
 - A missing or old reading shows as "can't tell", with the reason (signed out, checks backed off, not checked yet), never as empty or full.
 - Each forecast is a best guess at the current pace, plus a range from the slowest to the fastest recent pace. Only readings since the last reset count. If usage appears to fall, we leave that rate out of the estimate.
-- The same account seen from several machines is counted once, matched by who it actually belongs to, not by its label. If two machines disagree about it, it shows as "machines disagree" instead of an average.
+- The same account seen from several machines is counted once, matched by who it actually belongs to, not by its label. The forecast comes from the machine that has watched the account longest, as long as its reading is fresh and from the same week. If several have watched it about equally long, the newest reading counts. If two machines disagree about it, it shows as "machines disagree" instead of an average.
 - Claude and Codex are never added together, and the five-hour, weekly and Fable windows are kept apart.
 - It leads with the group ("9 of 14 accounts have room"), because one account running out early is fine as long as the group has room.
 

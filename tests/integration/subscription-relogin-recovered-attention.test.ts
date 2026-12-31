@@ -90,7 +90,7 @@ function setup() {
     triageNurse: null, topicMemory: null, discoveryEvaluator: null, startTime: new Date(),
     mentorRunner: null, currentInboundByTopic: new Map(),
   } as unknown as RouteContext));
-  return { app, service, store, setHealthy: (v: boolean) => { healthy = v; }, episodeId: ep.id };
+  return { app, adapter, service, store, setHealthy: (v: boolean) => { healthy = v; }, episodeId: ep.id };
 }
 const auth = () => ({ Authorization: `Bearer ${AUTH}` });
 const reloginRows = (items: Array<{ category?: string }>) => items.filter((i) => i.category === 'subscription-relogin');
@@ -137,5 +137,20 @@ describe('a failed sign-in repair attention row closes itself when the account i
     await h.service.tick();
     const all = await request(h.app).get('/attention').set(auth());
     expect(reloginRows(all.body.items)).toHaveLength(0);
+  });
+
+  it('closes a recovered setup alert once through the hourly sweep', async () => {
+    const h = setup();
+    const id = `agent:account-follow-me-email:${h.store.get(h.episodeId)!.accountId}:this-machine`;
+    await h.adapter.createAttentionItem({ id, conditionKey: id, title: 'Check account setup',
+      summary: 'Enrollment pending', category: 'account-follow-me', priority: 'HIGH',
+      sourceContext: 'account-follow-me-email-gate' }, { recordOnly: true });
+    const sweep = async () => (await request(h.app).post('/attention/lifecycle/sweep').set(auth()).send({}).expect(200)).body;
+    expect((await sweep()).causeCleared).toBe(0);
+    h.setHealthy(true);
+    expect((await sweep()).causeCleared).toBe(1);
+    expect((await sweep()).causeCleared).toBe(0);
+    const row = await request(h.app).get(`/attention/${id}`).set(auth()).expect(200);
+    expect(row.body).toMatchObject({ status: 'DONE', closedBy: 'cause-cleared' });
   });
 });

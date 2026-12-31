@@ -10,7 +10,7 @@ review-convergence: "2026-12-20T05:08:17.521Z"
 review-iterations: 4
 review-completed-at: "2026-12-20T05:08:17.521Z"
 review-report: "docs/specs/reports/local-verify-ordinary-peer-silent-takeback-convergence.md"
-related-work-review-sha256: f5ba41fa44b47dce405cea4ac981784b32b9773a2528687348b2bf330cbf6f83
+related-work-review-sha256: 3aacacc5462bb02120213db3f413fd224654e10479fe9b16b272cb4f3a976c48
 cross-model-review: "codex-cli:gpt-6.3-astra"
 single-run-completable: true
 frontloaded-decisions: 3
@@ -47,6 +47,8 @@ All of these must hold at that poll:
 5. **The lease fence holds.** A fresh `leaseState()` read: this machine holds the lease, at the same epoch it read before the poll, and `markerCurrent(m, leaseNow, …)` is true (the parent's single current-marker test, including adoption). If any part fails, nothing is retired and the rest of that poll is skipped; the parent spec's lease-change rules (section C.3) decide on later ticks, and the run bound is checked again on the next tick.
 
 **Order in `pollPeers`.** The take-back is checked after the main-peer-silent rule (rule 10) and before the `unknown`-grace and run-bound branches. So an attempt that has been silent for 10 minutes and then answers `unknown` is retired by this rule (`ordinary-peer-silent`, `failure: false`) rather than as `unknown-attempt` (`failure: true`); every earlier poll with no answer has already counted against the peer's breaker (below; an `unknown` answer does not).
+
+> Replaced on 29 December 2026: an `unknown` answer no longer ends an attempt after two minutes, and it no longer counts as a failure. The sentence above stays as it was approved. See "Amendment of 30 December 2026" at the end.
 
 ### B. How it is taken back (save first)
 
@@ -156,7 +158,7 @@ This spec adds a coordinator-side rule to `docs/specs/local-verify-peer-works-th
 
 ```related-work-json
 {
-  "observedAt": "2026-12-20T03:39:18Z",
+  "observedAt": "2026-12-31T02:40:05Z",
   "paths": [
     "src/localVerify/LocalVerifyService.ts",
     "src/localVerify/peer.ts"
@@ -167,23 +169,27 @@ This spec adds a coordinator-side rule to `docs/specs/local-verify-peer-works-th
     "ordinarySilentMs",
     "unreachable-past-run-bound",
     "silent peer",
-    "take back"
+    "take back",
+    "unknown-attempt",
+    "unknownGraceMs",
+    "giveUpForgotten"
   ],
-  "semanticScope": "When the coordinator may stop waiting for an accepted ordinary PR on a peer that stopped answering, retire that attempt and run the PR itself, and what keeps a late peer result out.",
+  "semanticScope": "When the coordinator may stop waiting for an accepted ordinary PR on a peer that stopped answering, retire that attempt and run the PR itself, and what keeps a late peer result out. For the amendment of 30 December 2026: what happens to an attempt that a reachable peer no longer knows.",
   "mergedLookbackHours": 168,
   "sources": {
     "open-projects": {
-      "coverage": "checked",
-      "evidence": "GET /projects on the Studio agent server at 03:39Z returned 2 projects; neither mentions Local Verify peers, travel fallback or taking an attempt back.",
-      "locator": "evidence:studio-get-projects-20261220T0339Z",
+      "coverage": "partial",
+      "evidence": "GET /projects searched at 02:40Z for Local Verify, silent peers, take-back, travel fallback and unknown attempts. The test line as a whole has its project; none is about giving up an attempt that a peer no longer knows.",
+      "locator": "evidence:get-projects-20261231T0240Z",
+      "limit": "Keyword match over the stored text of each project.",
       "matchCount": 0,
       "matches": []
     },
     "open-specs": {
       "coverage": "partial",
-      "evidence": "docs/specs on main 5d654d16 listed by name for local-verify and peer; read in full: local-verify-peer-works-through-restart.md and the main-on-peer silence rule (local-verify-main-on-peer.md rule 10). local-verify-routine-main-dispatch is the policy #4806 extended.",
-      "locator": "repo:docs/specs/local-verify-peer-works-through-restart.md",
-      "matchCount": 3,
+      "evidence": "All docs/specs/local-verify* on main e9aa82c7 searched for \"unknown attempt\", \"unknown answer\", unknown-attempt, unknownGraceMs and ordinarySilentMs; the passages found were read. The three specs matched on 20 December stay matched.",
+      "locator": "repo:docs/specs/local-verify-capacity.md",
+      "matchCount": 4,
       "matches": [
         {
           "ref": "repo:docs/specs/local-verify-peer-works-through-restart.md",
@@ -192,68 +198,61 @@ This spec adds a coordinator-side rule to `docs/specs/local-verify-peer-works-th
         },
         {
           "ref": "repo:docs/specs/local-verify-main-on-peer.md",
-          "decision": "reuse",
-          "reason": "Rule 10 already takes a main reservation back from a silent peer after 5 minutes and states the partition outcome (cancel lost, the peer's run ends at its own bound, unimported). This spec reuses that outcome and the same abandon path for ordinary PRs, behind a narrower gate."
+          "decision": "extend",
+          "reason": "Rule 10 takes a main reservation back from a silent peer after 5 minutes; this spec reuses that outcome for ordinary PRs. Its sentence that an \"unknown attempt\" answer takes the reservation back after 2 minutes is replaced by #5688 as well, because the new check comes first for main too."
         },
         {
-          "ref": "repo:docs/specs/local-verify-routine-main-dispatch.md",
-          "decision": "reuse",
-          "reason": "Defines the routine dispatch policy and its preferred peer, which #4806 extended with reserveOrdinaryForPreferredPeer. This spec only reads that setting, as the explicit travel-fallback confirmation."
+          "ref": "repo:docs/specs/local-verify-capacity.md",
+          "decision": "extend",
+          "reason": "The first place of the replaced rule: an unknown answer more than 2 minutes after sending clears the marker, and its breaker paragraph counts an unknown attempt as a failure. The amendment states what #5688 does instead."
+        },
+        {
+          "ref": "repo:docs/specs/local-verify-merge-authority.md",
+          "decision": "set-aside",
+          "reason": "Names this spec as related work for its own retry allowance; it says nothing about an unknown answer."
         }
       ],
-      "limit": "Name match plus reading the three specs above; no-literal-match is not proof of no related work."
+      "limit": "Word search plus reading the passages found. The routine main dispatch spec matched on 20 December is no longer in docs/specs; its setting is still read by the code."
     },
     "open-prs": {
-      "coverage": "partial",
-      "evidence": "gh pr list (80 newest open PRs) filtered to those touching the two source files: #4442, #4379, #4007, #3893.",
+      "coverage": "checked",
+      "evidence": "gh pr list, all open PRs at 02:40Z with their files: none touches the two source files or this spec.",
       "locator": "https://github.com/JKHeadley/instar/pulls",
-      "matchCount": 4,
-      "matches": [
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/4442",
-          "decision": "set-aside",
-          "reason": "Commit-check wording; not peer attempt handling."
-        },
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/4379",
-          "decision": "set-aside",
-          "reason": "Release-fragment refusal cleanup; not peer attempt handling."
-        },
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/4007",
-          "decision": "set-aside",
-          "reason": "When main turns red; not peer attempt handling."
-        },
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/3893",
-          "decision": "set-aside",
-          "reason": "Refuses source PRs without a release fragment before dispatch; not peer attempt handling."
-        }
-      ],
-      "limit": "Only the 80 newest open PRs were listed (a larger page returned HTTP 502)."
+      "matchCount": 0,
+      "matches": []
     },
     "recently-merged-prs": {
       "coverage": "checked",
-      "evidence": "git log on main 5d654d16 since 2026-12-12 for the two files. Peer-related: #4806 (reserve ordinary changes for the nominated peer), #4822 (re-offer a retained pass), #4780, #4737, #4728.",
-      "locator": "https://github.com/JKHeadley/instar/pull/4806",
-      "matchCount": 2,
+      "evidence": "git log on main e9aa82c7 for the two files since 2026-12-24T02:40Z, every title read, and the changes to these two files opened for #5688, #5577, #5097 and #5589.",
+      "locator": "https://github.com/JKHeadley/instar/pull/5688",
+      "matchCount": 4,
       "matches": [
         {
-          "ref": "https://github.com/JKHeadley/instar/pull/4806",
-          "decision": "reuse",
-          "reason": "Added reserveOrdinaryForPreferredPeer. While it is true, ordinary PRs are reserved for the preferred peer, so taking them back would fight the reservation; this spec acts only when it is explicitly false."
+          "ref": "https://github.com/JKHeadley/instar/pull/5688",
+          "decision": "extend",
+          "reason": "The change this amendment records: a forgotten attempt is given up without a failure after two answers, an accepted cancellation and an empty place."
         },
         {
-          "ref": "https://github.com/JKHeadley/instar/pull/4822",
+          "ref": "https://github.com/JKHeadley/instar/pull/5577",
           "decision": "set-aside",
-          "reason": "Pass re-offer path in the same file; hunks are disjoint. Its dispatch guard reads entry.remote, which a take-back clears."
+          "reason": "Gives up a FINISHED run that an older version of the coordinator had sent; the peer still knows that run."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5097",
+          "decision": "set-aside",
+          "reason": "A peer paused because it did not answer is used again after its first answer; the pause itself, not an attempt."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5589",
+          "decision": "set-aside",
+          "reason": "While the preferred peer rests, the coordinator may let the bulk of a change be tested outside. It reads the same travel-fallback setting, but changes nothing about an accepted attempt."
         }
       ]
     },
     "project-registry": {
       "coverage": "partial",
-      "evidence": "GET /initiatives (3227 items) searched for the keywords. Matches were feedback about peers idling after version skew (feedback-4b74f4e7, feedback-bd5fbe68) and unrelated relay and rebuild items.",
-      "locator": "evidence:studio-get-initiatives-20261220T0339Z",
+      "evidence": "GET /initiatives searched for unknown attempts, peers that restart and peers that stop taking work. The two reports matched on 20 December are still there; nothing new.",
+      "locator": "evidence:get-initiatives-20261231T0240Z",
       "limit": "Keyword match over item titles and descriptions; an item worded differently could be missed.",
       "matchCount": 2,
       "matches": [
@@ -289,3 +288,19 @@ This spec adds a coordinator-side rule to `docs/specs/local-verify-peer-works-th
 ## Open questions
 
 *(none)*
+
+## Amendment of 30 December 2026
+
+This amendment records a change that is already on main: #5688, commit `3129de3a6885306f5a7cc6efd9836c9d60a53c85`, landed on 29 December 2026. It asks for nothing new. The approval at the top of this document covers the text above, not this section.
+
+**What is replaced.** The paragraph "Order in `pollPeers`" says that an attempt whose peer answers `unknown` is retired as `unknown-attempt` with `failure: true` once the grace of two minutes (`PEER_LIMITS.unknownGraceMs`) is over. That no longer happens.
+
+**What happens now.** `unknown` means that the peer can be reached and does not know the attempt, for example because it restarted. The attempt is given up without a failure (`unknown-attempt`, `failure: false`) only when all of this is true:
+
+1. The peer answered `unknown` in two rounds in a row, and the grace is over. No answer at all starts the count again.
+2. The peer accepted the cancellation, so a late request can no longer start the run there.
+3. The peer's status shows that its place is empty, and the coordinator still holds the lease at the same epoch.
+
+If one of these is missing, the attempt stays, and the next round asks again. If it stays until the run bound, it ends as `unknown-attempt`, also without a failure.
+
+**What stays.** The take-back after 10 minutes of silence works as described above, with the same conditions; an `unknown` answer still counts as a failed poll for it. The check for a forgotten attempt comes before the take-back and before the main-peer-silent rule. Polls with no answer count against the peer's breaker as before.

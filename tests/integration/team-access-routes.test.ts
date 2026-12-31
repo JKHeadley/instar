@@ -1217,6 +1217,17 @@ describe('the Needs-you list through the real middleware (work-front-doors decis
     expect(r.body.sources.find((x: { id: string }) => x.id === 'attention').state).toBe('not-for-viewer');
   });
 
+  it('nobody but the owner puts off, settles or summarizes from a phone', async () => {
+    const e = await setup();
+    expect((await send(e, phone(e), 'POST', '/mobile/team/invites', firstInvite('p-1'))).status).toBe(200);
+    for (const other of [phone(e, { userId: 'p-1', role: 'team' }), phone(e, { userId: 'mo', role: 'msp' })]) {
+      for (const door of ['/mobile/needs/reminder', '/mobile/work/projects/settle', '/mobile/inbox/summary']) {
+        const r = await send(e, other, 'POST', door, {});
+        expect([door, r.status, r.body.error]).toEqual([door, 403, 'owner-phone-required']);
+      }
+    }
+  });
+
   it('the canary\'s state is not a phone route', async () => {
     const e = await setup();
     const owner = phone(e);

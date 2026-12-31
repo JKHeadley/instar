@@ -35,3 +35,5 @@ When an Instar update is waiting for a test run to finish, both machines wait in
 What you need to decide: nothing to turn this on; it ships switched off and I turn it on once it's merged. The only open question is whether to drop batching.
 
 The coordinator reads `monitoring.localVerify.queueCap` live. It accepts integers from 10 through 30 and defaults to 10. Lowering the limit slows new admissions while the existing queue drains. Entries already admitted stay eligible for restoration after a restart.
+
+**Added on 30 December 2026.** One detail has changed since this was written. If a helper answers "I don't know this test", for example after a restart, its test is no longer taken back after two minutes, and this no longer counts as a fault of the helper. The coordinator asks twice, tells the helper to cancel, and checks that the helper's place is really empty. Only then does it take the test back. This change has been on main since 29 December 2026 (#5688).

@@ -124,3 +124,11 @@ With this policy active, a second change can start on the Studio only through ex
 - **Rights.** The program uses the agent's own login and stops without one. The workflow refuses every branch but main, and the two tools that split the files and write the results come from main; the tmux setup, npm's install scripts, the build and the test configuration are those of the joined change. The workflow may only read, knows no secret, shares no cache and is no required check. A change's own code runs there as it runs here, so a change that forges its test results could do so there too.
 
 Not covered: a hand-off that GitHub answers only after the hold's time limit can still land during a run, as any hand-off can today.
+
+## Amendment of 30 December 2026
+
+This records a change that is already on main (#5688, landed on 29 December 2026). The approval at the top of this document does not cover this section, and no sentence above was edited.
+
+Rule 10 says that an answer of "unknown attempt" takes a `main` reservation back once the attempt is more than 2 minutes old. Now the peer must also give that answer twice in a row, accept the cancellation and show an empty place; then the reservation ends without a failure. The full rule is in `docs/specs/local-verify-ordinary-peer-silent-takeback.md`, "Amendment of 30 December 2026".
+
+The exception: if the peer does not accept the cancellation or its place is not empty, the reservation is still taken back after 5 minutes as `main-peer-silent`, with a failure.
