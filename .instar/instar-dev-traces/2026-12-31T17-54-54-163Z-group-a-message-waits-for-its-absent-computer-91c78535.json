@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-a-message-waits-for-its-absent-computer",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T17:54:54.163Z",
+  "artifactPath": "upgrades/side-effects/group-a-message-waits-for-its-absent-computer.md",
+  "artifactSha256": "f872268696c2285505be48ba2bc0f90b1b9e57bbf0dd79420fd52beb9574b456",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PendingInboundStore.ts",
+    "src/core/QueueDrainLoop.ts",
+    "src/core/stillWaitingNotice.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+    "src/monitoring/neverSilent/NeverSilentStore.ts",
+    "tests/e2e/message-waits-for-absent-machine.test.ts",
+    "tests/unit/queue-drain-loop.test.ts",
+    "tests/unit/still-waiting-notice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes when the limits of an existing queue count and adds one sentence; no new store, no new timer, no setting.",
+  "eli16Path": "upgrades/side-effects/a-message-waits-for-its-absent-computer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-message-waits-for-its-absent-computer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c2d4e88e40cb805fc05f0e83d559ccc802b174cce7d130cfda809e914f38630a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T17:54:54.706Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

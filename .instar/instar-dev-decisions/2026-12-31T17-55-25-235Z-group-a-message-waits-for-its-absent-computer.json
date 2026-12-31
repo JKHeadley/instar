@@ -1,0 +1,151 @@
+{
+  "ts": "2026-12-31T17:55:25.235Z",
+  "slug": "group-a-message-waits-for-its-absent-computer",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 286,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PendingInboundStore.ts",
+      "src/core/QueueDrainLoop.ts",
+      "src/core/stillWaitingNotice.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+      "src/monitoring/neverSilent/NeverSilentStore.ts"
+    ],
+    "addedLines": 272,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c2d4e88e40cb805fc05f0e83d559ccc802b174cce7d130cfda809e914f38630a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It changes when the limits of an existing queue count and adds one sentence; no new store, no new timer, no setting.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T17-54-54-163Z-group-a-message-waits-for-its-absent-computer-91c78535.json",
+      "hash": "aea106b1edc1d761cd358b53cb1c361158bbb393",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-message-waits-for-its-absent-computer.md",
+      "hash": "f181bf23c9f5ab824dcf99a7ce12aa2118bfddb2",
+      "stagedHash": "f181bf23c9f5ab824dcf99a7ce12aa2118bfddb2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 181
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 363
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 198
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 133
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 485
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 139
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 281
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 128
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1586
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "2a8915357c3dd891d6730951156900e7c87a2374",
+        "stagedBlob": "879ac6222bcde38d6e54abb524c10dfbd1557606"
+      },
+      {
+        "path": "src/core/PendingInboundStore.ts",
+        "added": 38,
+        "deleted": 1,
+        "baseBlob": "eae6c3a3c87e98ce9f9badf9750e9e850c9188c8",
+        "stagedBlob": "5be4cb8ccb1fa5dd694f411d7c41f016a11f97f1"
+      },
+      {
+        "path": "src/core/QueueDrainLoop.ts",
+        "added": 104,
+        "deleted": 8,
+        "baseBlob": "5123bda22302fc22f40a1ff263a5363b1816dfc6",
+        "stagedBlob": "765dd88348f9b957bf187ed16679025007c23ebb"
+      },
+      {
+        "path": "src/core/stillWaitingNotice.ts",
+        "added": 90,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b65078e53f0c58254b13a751ac82336b942c7539"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "9fbd0f4513bbcded4bc82af3cd20f4d66582727e",
+        "stagedBlob": "90f0a78a1b64171762c49d9fc0a7b18b703bfc70"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "7c69537a6947c3950a798fb0ead0ed4540245fd7",
+        "stagedBlob": "9ad8f813ab9a48d72407093150b45b80938276c7"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentStore.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "8991878be5d1943d1d289a3ae5b5dabe63291fb9",
+        "stagedBlob": "6059e9a6b5fe4c5cabe74a1b71d5778ee70efb28"
+      }
+    ]
+  }
+}
