@@ -99,10 +99,85 @@ describe('server MessageDelivery → SessionManager inject wiring', () => {
     expect(exec.mock.calls.filter(([, args]) => args[0] === 'send-keys')).toEqual([]);
   });
 
-  it('a dead pane never shows the name of the program that ended in it', () => {
+  it('a dead pane never shows the name of the program that ended in it', async () => {
     const exec = vi.fn((_f: string, _args: string[]) => 'unknown\n');
-    createMessageDeliveryTmuxOps({ sessionManager: fakeSessionManager('claude-code'), tmuxBin: '/usr/bin/tmux', exec }).getForegroundProcess('ended');
+    await createMessageDeliveryTmuxOps({ sessionManager: fakeSessionManager('claude-code'), tmuxBin: '/usr/bin/tmux', exec }).getForegroundProcess('ended');
     expect(exec.mock.calls[0][1]).toContain('#{?pane_dead,unknown,#{pane_current_command}}');
+  });
+
+  describe('the question before typing does not hold up the server', () => {
+    const typed = (exec: ReturnType<typeof vi.fn>) => exec.mock.calls.filter(([, args]) => args[0] === 'send-keys' && args.includes('-l')).map(([, args]) => String(args.at(-1)));
+    const build = (over: Partial<MessageDeliverySessionManager> = {}) => {
+      const answers: Array<(program: string) => void> = [];
+      const exec = vi.fn((_f: string, args: string[]) => (args[0] === 'list-panes' ? 'claude\n' : ''));
+      const ask = vi.fn(() => new Promise<string>((resolve) => { answers.push((program) => resolve(`${program}\n`)); }));
+      const delivery = new MessageDelivery(new MessageFormatter(), createMessageDeliveryTmuxOps({
+        sessionManager: { ...fakeSessionManager('claude-code'), ...over }, tmuxBin: '/usr/bin/tmux', exec, ask,
+      }));
+      return { answers, exec, ask, delivery };
+    };
+    const letter = (session: string, body: string) => { const env = envelope(session); env.message.body = body; return env; };
+
+    it('nothing blocking is started while the answer is on its way, and a second letter keeps its place behind the first', async () => {
+      const { answers, exec, ask, delivery } = build();
+      const first = delivery.deliverToSession('one', letter('one', 'the first letter'));
+      const second = delivery.deliverToSession('one', letter('one', 'the second letter'));
+      const elsewhere = delivery.deliverToSession('two', letter('two', 'another session'));
+      await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+      expect(exec).not.toHaveBeenCalled();
+
+      answers[1]('claude');
+      expect((await elsewhere).success).toBe(true);
+      answers[0]('claude');
+      expect((await first).success).toBe(true);
+      await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(3));
+      answers[2]('claude');
+      expect((await second).success).toBe(true);
+      expect(typed(exec).map((text) => ['another session', 'the first letter', 'the second letter'].find((body) => text.includes(body))))
+        .toEqual(['another session', 'the first letter', 'the second letter']);
+      expect(exec.mock.calls.some(([, args]) => args[0] === 'list-panes')).toBe(false);
+    });
+
+    it('a menu that opens between the question and the typing still stops every key', async () => {
+      let menuOpen = false;
+      const { answers, exec, ask, delivery } = build({ holdForOpenMenu: () => (menuOpen ? 'refused' : 'free') });
+      const result = delivery.deliverToSession('one', envelope('one'));
+      await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+      menuOpen = true;
+      answers[0]('claude');
+      expect((await result).success).toBe(false);
+      expect(exec).not.toHaveBeenCalled();
+    });
+
+    it('a session replaced between the question and the typing gets nothing typed', async () => {
+      let id = 'before';
+      const { answers, exec, ask, delivery } = build({ listRunningSessions: () => [{ tmuxSession: 'one', id }] });
+      const env = envelope('one'); env.delivery.resolvedSessionId = 'before';
+      const result = delivery.deliverToSession('one', env);
+      await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+      id = 'after';
+      answers[0]('claude');
+      expect(await result).toMatchObject({ success: false, failureReason: 'resolved-session-ended' });
+      expect(exec).not.toHaveBeenCalled();
+    });
+
+    it('an answer that took too long is not trusted: the pane is asked directly', async () => {
+      const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(1_001);
+      const exec = vi.fn((_f: string, _args: string[]) => 'zsh\n');
+      const ops = createMessageDeliveryTmuxOps({ sessionManager: fakeSessionManager('claude-code'), tmuxBin: '/usr/bin/tmux', exec, ask: async () => 'claude\n' });
+      try { expect(await ops.getForegroundProcess('one')).toBe('zsh'); } finally { clock.mockRestore(); }
+      expect(exec).toHaveBeenCalledTimes(1);
+    });
+
+    it('an unanswered question reads as unknown, and an ended session gets nothing typed', async () => {
+      const exec = vi.fn(() => '');
+      const delivery = new MessageDelivery(new MessageFormatter(), createMessageDeliveryTmuxOps({
+        sessionManager: { ...fakeSessionManager('claude-code'), isSessionAlive: () => false }, tmuxBin: '/usr/bin/tmux', exec,
+        ask: async () => { throw new Error('timed out'); },
+      }));
+      expect(await delivery.deliverToSession('one', envelope('one'))).toMatchObject({ success: false, failureReason: 'Session not alive', shouldRetry: true });
+      expect(exec).not.toHaveBeenCalled();
+    });
   });
 
   it('a failed codex inject surfaces as an unconfirmed delivery (boolean contract kept)', async () => {
