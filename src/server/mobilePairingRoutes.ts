@@ -68,6 +68,7 @@ import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
 import { MachineIdentityManager } from '../core/MachineIdentity.js';
 import { ownMachineId } from '../core/localOwnerTicket.js';
 import type { RouteContext } from './routes.js';
+import { readThrowawayRecord } from '../core/ThrowawayAgentGuard.js';
 import { MobileOwnNames, normalizeRequestHost, type TailscaleExec } from '../core/MobileOwnNames.js';
 import { MobileChatRequestStore, payloadHash, requestIdAgeOk, requestIdTime } from '../core/MobileChatRequests.js';
 import type { MobilePushService, PushTrigger, InfoSubject } from '../core/MobilePush.js';
@@ -462,6 +463,8 @@ export class MobilePairingService {
       siblingClaims: (host) => this.siblingClaiming(host) !== null,
       pingPath: MOBILE_PING_PATH,
       active: () => this.enabled(),
+      // Startup may have backfilled the record on disk after loading the config.
+      throwaway: !!deps.config.throwawayAgent || !!(deps.config.projectDir && readThrowawayRecord(deps.config.projectDir)),
       exec: deps.tailscaleExec ?? null,
       isWsl: deps.isWsl,
       fetchFn: deps.fetchFn,
