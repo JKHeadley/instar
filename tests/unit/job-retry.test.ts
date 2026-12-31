@@ -11,7 +11,8 @@ describe('JobScheduler retry on skip', () => {
   let jobsFile: string;
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    // A fixed day: no test here may wind its clock past the start time of a yearly job.
+    vi.useFakeTimers({ now: new Date(2026, 5, 10, 1, 0) });
     project = createTempProject();
     mockSM = createMockSessionManager();
   });
@@ -172,7 +173,7 @@ describe('JobScheduler retry on skip', () => {
       slug: 'failing-script',
       name: 'Failing Script',
       description: 'Fails every direct execution',
-      // Keep a fresh cron window outside this test's ~8-hour fake-time span.
+      // The next start is months away from the fixed day of this file.
       schedule: '0 0 1 1 *',
       priority: 'medium',
       expectedDurationMinutes: 30,
