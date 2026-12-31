@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-30T03:23:00.213Z",
+  "slug": "group-an-idle-codex-conversation-moves-at-once",
+  "headCommit": "b1abcebdf5afddbc8c447b1cd33d898b88829f76",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 40,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 30,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "21644936e5afdfd66b3d48320ce21ffc1909e5d1376485163398c9e02d519781",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One question in one file and two callers. No route, no setting, no stored format.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T03-22-37-770Z-group-an-idle-codex-conversation-moves-at-once-4160dc47.json",
+      "hash": "69e4009513b3f0bdc46b13fc5fb5d89026e49479",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-an-idle-codex-conversation-moves-at-once.md",
+      "hash": "15da6d6573d7a09ca8115be581c79144cbf0ae24",
+      "stagedHash": "15da6d6573d7a09ca8115be581c79144cbf0ae24"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 300
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 216
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 153
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 23
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 271
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 118
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 124
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 65
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1464
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "251ff534d82e43a0b6cd187a12992c99d4a1a11f",
+        "stagedBlob": "1dc784b2a7b8d46c8c83f5285a6220237fa1b7f4"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 28,
+        "deleted": 8,
+        "baseBlob": "5f69a5b9e0f19fe5fd1af79f1eed07207a0e5369",
+        "stagedBlob": "2ec182523d4924deaee951fcbbfc52b9466fe178"
+      }
+    ]
+  }
+}
