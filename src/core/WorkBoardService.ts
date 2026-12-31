@@ -1,3 +1,4 @@
+import { versionAtLeast } from './poolSignedReads.js';
 /**
  * WorkBoardService — the Work Board's one in-memory index and its write rules
  * (docs/specs/work-board-asks.md §3–§5, Fixed limits).
@@ -20,7 +21,7 @@ import type { HlcTimestamp } from './HybridLogicalClock.js';
 import {
   buildRecord, toFoldRecords, partitionRecords, foldCard, deriveStatus, laneFor, derivePickupCauses, foldPickups,
   materialHashOf, cardConversationKey, sameValue, sha256Hex, isCardId, isRecordId, mintRecordKey, isRestrictingTap, SHOWN_CARD_TAPS, foldOrder, compareHlc, workCardRecordStoreSchema,
-  normalizeRequestText, isAgentInternalCard, agentArchiveBar, AGENT_WRITER_BINDING_MAX, boundPolicyAt, cohortDigestOf, BOUND_KEY_PREFIX, voidedConsumptions, isPlainStrictBase, BOUND_COHORT_MAX, type BoundInForce,
+  normalizeRequestText, isAgentInternalCard, mayPutAwayWork, agentArchiveBar, AGENT_WRITER_BINDING_MAX, boundPolicyAt, cohortDigestOf, BOUND_KEY_PREFIX, voidedConsumptions, isPlainStrictBase, BOUND_COHORT_MAX, type BoundInForce,
   MATERIAL_FIELDS, WORK_BOARD_STORE_KEY, CLOSE_AS, SCHEMA_MAX, GATE_ONLY_FIELDS, MAX_REFS, NOTE_EVENT_PREFIX,
   type UnionEntry, type FoldRecord, type CardFold, type EvidenceState, type CardStatus, type Lane, type PickupState, type TapAction,
   type WorkRecordType, type SystemRecordType, type By, type ApprovalPolicy, type DoneWhenItem, type CardLink, type Carrier, type Principal, type CardRef, type HoldLiftReason, type QuestionWriter,
@@ -178,42 +179,45 @@ export const TERMINAL_CARD_REASONS: ReadonlySet<string> = new Set(['not-operator
 /** agent-withdraw-own-card: the route's cap on an agent withdrawal's reason (the store accepts up to SCHEMA_MAX.reason). */
 export const AGENT_WITHDRAW_REASON_MAX = 500;
 /** agent-withdraw-own-card: whether every peer runs the reader that accepts an agent archive (the writer's gate, from each machine's own capability report). */
-export type PeerReadiness = { ok: true } | { ok: false; reason: 'peer-without-reader' | 'peer-advert-stale' | 'peer-advert-unknown' | 'peers-unreadable'; machines?: string[] };
+export type PeerReadiness = { ok: true } | { ok: false; reason: 'peer-without-reader' | 'peer-advert-unknown' | 'peers-unreadable'; machines?: string[] };
 /**
- * How old another machine's last capability report may be and still count: 15 minutes. Installs roll back on their
- * own, so a report older than this may describe a build that is gone. A sleeping machine keeps the gate closed; a
- * withdrawal is rare and is simply tried again.
+ * A sleeping computer keeps its reader. A report without the reader blocks
+ * changes for seven days. Unknown support or an undated report still blocks them.
  */
-export const AGENT_ARCHIVE_ADVERT_MAX_AGE_MS = 15 * 60_000;
-/**
- * agent-withdraw-own-card: the writer's gate, from each OTHER active machine's own capability report
- * (`seamlessnessFlags`). Every one must advertise `agentArchiveReader: true` in a report received (by this machine's
- * clock) within `maxAgeMs`. No report, or a report time missing or unparseable ⇒ unknown; an older report ⇒ stale;
- * a report without the flag ⇒ that machine lacks the reader. Any of them refuses: the writer never writes blind.
- * No other machine ⇒ ready (nothing to copy the record to).
- */
+export const AGENT_ARCHIVE_ADVERT_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 export function agentArchivePeerReadiness(peers: Array<{ machineId: string; advertised: boolean | undefined; reportedAt: string | undefined }>, nowMs: number, maxAgeMs = AGENT_ARCHIVE_ADVERT_MAX_AGE_MS): PeerReadiness {
-  const unknown: string[] = []; const stale: string[] = []; const without: string[] = [];
+  const unknown: string[] = []; const without: string[] = [];
   for (const p of peers) {
     const at = p.reportedAt ? Date.parse(p.reportedAt) : NaN;
     if (p.advertised === undefined || !Number.isFinite(at)) unknown.push(p.machineId);
-    else if (nowMs - at > maxAgeMs) stale.push(p.machineId);
-    else if (p.advertised !== true) without.push(p.machineId);
+    else if (!p.advertised && nowMs - at <= maxAgeMs) without.push(p.machineId);
   }
   if (unknown.length) return { ok: false, reason: 'peer-advert-unknown', machines: unknown };
-  if (stale.length) return { ok: false, reason: 'peer-advert-stale', machines: stale };
   if (without.length) return { ok: false, reason: 'peer-without-reader', machines: without };
   return { ok: true };
 }
 /** The same gate read from the live machine registry. No registry on a machine with a mesh identity, or a throw ⇒ refused. */
 export function agentArchivePeersFrom(
-  reg: { getCapacities(): Array<{ machineId: string; seamlessnessFlags?: { agentArchiveReader?: boolean }; seamlessnessFlagsReceivedAt?: string }> } | null | undefined,
-  selfId: string | null, nowMs: number,
+  reg: { getCapacities(): Array<{ machineId: string; seamlessnessFlags?: { agentArchiveReader?: boolean; agentDestinationReader?: boolean }; seamlessnessFlagsReceivedAt?: string }>; lastReportedVersion?(machineId: string): string | null } | null | undefined,
+  selfId: string | null, nowMs: number, destination = false,
 ): PeerReadiness {
   if (!reg) return selfId ? { ok: false, reason: 'peers-unreadable' } : { ok: true };
-  let caps: ReturnType<typeof reg.getCapacities>;
-  try { caps = reg.getCapacities(); } catch { return { ok: false, reason: 'peers-unreadable' }; } // @silent-fallback-ok — fail closed: refused, never written blind
-  return agentArchivePeerReadiness(caps.filter((c) => c.machineId !== selfId).map((c) => ({ machineId: c.machineId, advertised: c.seamlessnessFlags ? c.seamlessnessFlags.agentArchiveReader === true : undefined, reportedAt: c.seamlessnessFlagsReceivedAt })), nowMs);
+  try {
+    // Capability reports live in memory. After a restart, use the last direct
+    // version for this pairing only if no flags are present. The reader first
+    // shipped in 1.3.2216. A present report always takes precedence.
+    const peers = reg.getCapacities().filter(c => c.machineId !== selfId
+      // Until its first release is known, only an explicit report proves destination support.
+      && (destination || c.seamlessnessFlags || !versionAtLeast(reg.lastReportedVersion?.(c.machineId), '1.3.2216')));
+    return agentArchivePeerReadiness(peers.map(c => ({
+      machineId: c.machineId,
+      advertised: c.seamlessnessFlags ? c.seamlessnessFlags.agentArchiveReader === true &&
+        (!destination || c.seamlessnessFlags.agentDestinationReader === true) : undefined,
+      reportedAt: c.seamlessnessFlagsReceivedAt,
+    })), nowMs);
+  } catch {
+    return { ok: false, reason: 'peers-unreadable' }; // @silent-fallback-ok — unreadable evidence refuses the write
+  }
 }
 function askKindRefusal(field: string): Refusal {
   return refuse(400, 'ask-kind-invalid', { field, min: ASK_KIND_MIN, max: ASK_KIND_MAX, message: `Name the kind of question in one line of ${ASK_KIND_MIN} to ${ASK_KIND_MAX} characters, for example "restarting our own machines". Not one case, like "restart the laptop today". Nothing was recorded.` });
@@ -223,7 +227,7 @@ function withdrawMessage(code: string): Record<string, unknown> {
     case 'person-acted': return { message: 'A person has acted on this card, so it stays as they left it. Only a card no person has touched can be withdrawn by the agent.' };
     case 'not-agent-opened': return { message: 'This card was opened by a person or from a person\'s request; only the person can close it.' };
     case 'already-withdrawn': return { message: 'This card is already withdrawn.' };
-    default: return { message: 'This card cannot be withdrawn by the agent (it is the agent\'s own inward work that has started, or it is server-owned, phone-only, archived or finished).' };
+    default: return { message: 'This card cannot be withdrawn by the agent (started work needs a destination, and held, protected or finished work stays in place).' };
   }
 }
 export const RETRYABLE_CARD_REASONS: ReadonlySet<string> = new Set(['mixed-versions', 'daily-card-ceiling', 'store-unavailable', 'rate-limited', 'crash-before-gate']);
@@ -1348,17 +1352,24 @@ export class WorkBoardService {
   /**
    * agent-withdraw-own-card: the agent withdraws a card it opened that no person has touched. Allowed only when the fold's
    * rule (`agentArchiveBar`) passes for the card as it stands: opened by the agent (not a person, not a person's request),
-   * outward, carried by a person, or inward and never started, not server-owned, not phone-only, and no person-written record at all. Otherwise 409 `not-agent-opened`,
+   * outward, carried by a person, or inward and either unstarted or filed with a destination, not server-owned, not phone-only, and no person-written record at all. Otherwise 409 `not-agent-opened`,
    * `person-acted` or `not-withdrawable`. The check runs again inside the journal append (the write's fence), so a
    * person's tap that landed first always wins; one that lands after overrides the withdrawal in the fold on every machine.
    * `peers`: every peer runs the reader that accepts this record; otherwise 409 `mixed-versions` and nothing is written.
    * The record is kept; nothing is deleted.
    */
-  agentWithdraw(p: WorkPrincipal, cardId: string, input: { reason?: unknown; writerBinding?: unknown }, opts: { phoneOnly: boolean; peers: () => PeerReadiness }): Result<{ recordId: string }> {
+  agentWithdraw(p: WorkPrincipal, cardId: string, input: { reason?: unknown; destination?: unknown; writerBinding?: unknown }, opts: { phoneOnly: boolean; peers: (destination?: boolean) => PeerReadiness }): Result<{ recordId: string }> {
     if (p.kind !== 'agent' || p.server) return refuse(403, 'agent-only');
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
     if (!reason) return refuse(400, 'reason-required', { message: 'Say in a line why this card is withdrawn (for example: the work is done, or it is no longer needed). The reason is kept in the card\'s history.' });
     if (reason.length > AGENT_WITHDRAW_REASON_MAX) return refuse(413, 'over-limit', { field: 'reason', limit: AGENT_WITHDRAW_REASON_MAX, length: reason.length });
+    const destination = typeof input.destination === 'string' ? input.destination.trim() : '';
+    if (input.destination !== undefined && (!destination || destination === cardId)) {
+      return refuse(400, 'destination-required', { message: 'Name another card, a plan or the proof of the work.' });
+    }
+    if (destination.length > AGENT_WITHDRAW_REASON_MAX) return refuse(413, 'over-limit', { field: 'destination', limit: AGENT_WITHDRAW_REASON_MAX, length: destination.length });
+    const secret = destination && this.deps.detectCredential(destination);
+    if (secret) return refuse(422, 'credential-refused', { field: 'destination', credentialKind: secret });
     const kind = this.deps.detectCredential(reason);
     if (kind) return refuse(422, 'credential-refused', { field: 'reason', credentialKind: kind });
     const label = this.writerLabel(input.writerBinding);
@@ -1367,22 +1378,23 @@ export class WorkBoardService {
       const v = this.view(cardId);
       if (!v || !v.card.created) return 'not-found';
       if (v.card.agentWithdrawal) return 'already-withdrawn';
-      const b = agentArchiveBar(v.card, v.card.personActed, opts.phoneOnly || this.isPhoneOnlyCard(cardId));
+      const b = agentArchiveBar(v.card, v.card.personActed, opts.phoneOnly || this.isPhoneOnlyCard(cardId), destination || undefined);
       if (b) return b;
       // An archived or finished card is not on the owner's list; there is nothing to withdraw.
       if (v.card.archives.length || v.card.done) return 'not-withdrawable';
-      // The agent's own inward work: only a card that never started. One that was opened with a recommendation reads
+      if (destination) return mayPutAwayWork(v.card) ? null : 'not-withdrawable';
+      // Without a destination, only inward work that never started. One that was opened with a recommendation reads
       // `needs-approval` instead of `not-started`, also when nothing ever happened on it.
-      const neverStarted = v.status === 'not-started' || (v.status === 'needs-approval' && this.startedAt(cardId) === null);
+      const neverStarted = (v.status === 'not-started' || v.status === 'needs-approval') && this.startedAt(cardId) === null;
       if (!v.card.outward && v.card.carrier === 'agent' && !neverStarted) return 'not-withdrawable';
       return null;
     };
     const first = bar();
     if (first === 'not-found') return refuse(404, 'not-found');
     if (first) return refuse(409, first, withdrawMessage(first));
-    const gate = opts.peers();
+    const gate = destination ? opts.peers(true) : opts.peers();
     if (!gate.ok) return refuse(409, 'mixed-versions', { ...gate, message: 'Not every other machine has reported, recently, that it runs a build which understands an agent withdrawal, so nothing was written. It works once every machine has updated and reported in.' });
-    const w = this.write('tap', cardId, { action: 'archive', reason, ...label, by: { kind: 'agent' }, at: new Date(this.deps.now()).toISOString() }, undefined, bar);
+    const w = this.write('tap', cardId, { action: 'archive', reason, ...(destination ? { destination } : {}), ...label, by: { kind: 'agent' }, at: new Date(this.deps.now()).toISOString() }, undefined, bar);
     if (!w.ok) return w;
     return { ok: true, recordId: w.recordId };
   }
@@ -1651,6 +1663,7 @@ export function transcriptLineFor(recordType: WorkRecordType, data: Record<strin
         case 'confirm-done': return `Work board: confirmed done by ${who} · ${when}`;
         case 'reopen': return `Work board: reopened by ${who} · ${when}`;
         case 'archive': {
+          if (by?.kind === 'agent' && data.destination) return `The agent put this card away. Its record is on the card. ${when}`;
           if (by?.kind === 'agent') { const r = String(data.reason ?? ''); return `Work board: withdrawn by the agent: "${r.length > 200 ? `${r.slice(0, 200)}…` : r}" · ${when}`; }
           const n = String(data.note ?? ''); const note = n.length > 200 ? `${n.slice(0, 200)}…` : n;
           if (data.closeAs === 'done') return `Work board: ${who} closed this as done: "${note}" · ${when}`;

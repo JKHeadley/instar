@@ -73,6 +73,7 @@ function setup(opts: { conversationAvailable?: WorkBoardRouteDeps['conversationA
   const requirePin = createMandatePinCheck({ dashboardPin: () => PIN });
   const shared = new Set<string>();
   const routeDeps: WorkBoardRouteDeps = {
+    agentArchivePeers: () => ({ ok: true }),
     enabled: () => true, svc: () => svc, controller: () => null, settings: () => settings,
     caller: (req) => {
       const forced = opts.testCaller?.(req); if (forced) return forced;
@@ -135,6 +136,23 @@ function agentCard(svc: WorkBoardService, over: Record<string, unknown> = {}) {
   const card = svc.view(r.cardId)!.card;
   return { id: r.cardId, conversationKey: r.conversationKey, materialHash: card.materialHash, titleHash: sha256Hex(card.title) };
 }
+
+it('rejects a blank, self or oversized destination without changing a started card', async () => {
+  const c = setup();
+  const card = agentCard(c.svc);
+  const record = (body: Record<string, unknown>) => request(c.app).post(`/work-board/cards/${card.id}/records`).set(bearer()).send(body);
+  await record({ kind: 'evidence', itemId: 'd1', text: 'A sample was collected' }).expect(200);
+  const before = c.svc.recordsOf(card.id).length;
+  for (const destination of ['  ', card.id, 4]) {
+    await record({ kind: 'archive', reason: 'Filed', destination }).expect(400);
+  }
+  await record({ kind: 'archive', reason: 'Filed', destination: 'x'.repeat(501) }).expect(413);
+  await record({ kind: 'archive', destination: 'Sample report' }).expect(400);
+  await record({ kind: 'archive', reason: 'Filed' }).expect(409);
+  expect(c.svc.recordsOf(card.id)).toHaveLength(before);
+  await record({ kind: 'archive', reason: 'Filed', destination: 'Sample report' }).expect(200);
+  expect(c.svc.view(card.id)!.card.agentWithdrawal?.destination).toBe('Sample report');
+});
 
 describe('phone taps (Face ID over the exact action line)', () => {
   async function tapFlow(c: ReturnType<typeof setup>, phone: Phone, cardId: string, fields: Record<string, string>, signOver?: Record<string, string>) {
