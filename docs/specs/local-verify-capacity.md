@@ -79,3 +79,9 @@ The first review (Codex, 2026-10-26) showed that batching as drafted is unsound 
 ## Tests
 
 Unit: peer-run refusals (each reason) and idempotent acceptance; a queued entry whose base advanced is refreshed before dispatch; dispatch while an unrelated suite occupies the local slot, including when main stays local; dispatch intent persisted before send; import checks (each mismatch, wrong attempt, wrong base, lease epoch changed, late earlier attempt) drop and keep the entry; lost acceptance resolved by `unknown`; per-entry bound then local only; run bound and cancel; breaker; restart resumes polling; peer restart reclaims; held and `main` entries never dispatched. Integration: the three peer routes over HTTP on a non-holder, refused on the holder, and a busy coordinator dispatches through the real HTTP client. E2E: coordinator and peer services built through the production wiring dispatch while the coordinator slot is occupied, with the peer reservation visible through `/local-verify`.
+
+## Amendment of 30 December 2026
+
+This records a change that is already on main (#5688, landed on 29 December 2026). The approval at the top of this document does not cover this section, and no sentence above was edited.
+
+An `unknown` answer more than 2 minutes after sending no longer clears the marker by itself, and an `unknown` attempt no longer counts as a failure of the peer. The attempt is given up only after two such answers in a row, an accepted `peer-cancel` and an empty place on the peer. The full rule is in `docs/specs/local-verify-ordinary-peer-silent-takeback.md`, "Amendment of 30 December 2026".

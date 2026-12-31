@@ -22,6 +22,10 @@ The main-line test can now go to whichever machine is free first. This is a sett
 - If the helper stops answering for five minutes, the coordinator takes the test back and runs it itself.
 - If the helper three times in a row cannot confirm the version it was asked to test, it gets no main-line test for 30 minutes and you are told.
 
+## Added on 30 December 2026
+
+One detail has changed since this was written. If the helper answers "I don't know this test", for example after a restart, the coordinator used to take the main-line test back after two minutes. Now it first asks twice, tells the helper to cancel, and checks that the helper's place is really empty; this does not count as a fault. If the helper does not accept the cancellation, or its place is not empty, the coordinator still takes the test back after five minutes, and that does count as a fault. This change has been on main since 29 December 2026 (#5688).
+
 ## What you will notice
 
 Nothing until you turn the setting on. With it on and two test machines, the main-line test starts sooner and changes waiting to be tested get the coordinator back more often. With one machine, or with the setting off, nothing changes.
