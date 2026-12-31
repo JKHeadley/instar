@@ -59,7 +59,7 @@ function reading(d: WatchSources, key: string) {
 }
 
 export async function projectWatch(d: WatchSources, req: Request, paused: ((key: string) => boolean) | undefined,
-    entries: readonly MomentumUnionEntry[], enrolled: ReadonlySet<string>, now: number) {
+    entries: readonly MomentumUnionEntry[], enrolled: ReadonlySet<string>, now: number, onlyKey?: string) {
   const unknown = { couldNotCheck: ['the active projects'], watched: null, missing: null, projects: [] };
   let source: Record<string, unknown> | null = null;
   try {
@@ -96,6 +96,7 @@ export async function projectWatch(d: WatchSources, req: Request, paused: ((key:
     const couldNotCheck = source ? [] : ['the shared milestones'];
     let watched = 0, missing = 0;
     for (const key of active) {
+      if (onlyKey !== undefined && key !== onlyKey) continue;
       const native = enrolled.has(key) && foldProjectMomentum(key, entries, now).nodes
         .filter((n) => n.status === 'active' || n.status === 'planned')
         .sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || Date.parse(a.target) - Date.parse(b.target))[0];
@@ -111,8 +112,12 @@ export async function projectWatch(d: WatchSources, req: Request, paused: ((key:
         continue;
       }
       watched++;
-      const at = native ? latestFreshness(entries, key)?.at : null;
-      const observation = { measurement: reading(d, key), lastAssessmentAt: typeof at === 'number' ? at : null };
+      const review = record(row) ? row.reviewedAt : null;
+      const reviewedAt = typeof review === 'string' && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(review)
+        ? Date.parse(review) : review;
+      const at = native ? latestFreshness(entries, key)?.at
+        : typeof reviewedAt === 'number' && Number.isSafeInteger(reviewedAt) && reviewedAt > 0 && reviewedAt <= now ? reviewedAt : null;
+      const observation = { measurement: onlyKey === undefined ? reading(d, key) : undefined, lastAssessmentAt: typeof at === 'number' ? at : null };
       // Keep a native node's free text in its existing owner view. A shared date never labels a native node.
       projects.push(native ? {
         key, source: 'native', ...observation,

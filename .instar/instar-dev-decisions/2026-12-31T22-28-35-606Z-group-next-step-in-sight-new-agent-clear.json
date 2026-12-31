@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-31T22:28:35.606Z",
+  "slug": "group-next-step-in-sight-new-agent-clear",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 105,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/projects.js",
+      "src/server/projectMomentumRoutes.ts",
+      "src/server/projectMomentumStopgapRoutes.ts",
+      "src/server/projectMomentumWatch.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 95,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "642de1cbf2faedecf745a072cc20b7e91b7953b522f3273c1f492d1135f58236",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only when a page is opened."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two changes for people who use an agent. The Work page gets one more reading for one opened project, through the way and the check of the reader that exist: only the owner gets the words of a step. A new agent answers off to two questions it could not answer before. No setting is added, nothing is stored anew, and nobody gets new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T22-28-04-193Z-group-next-step-in-sight-new-agent-clear-7ff8b49a.json",
+      "hash": "ccfad07daa18e244c21f29b280285f1a6e70553b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-next-step-in-sight-new-agent-clear.md",
+      "hash": "118d07d1965225a76f69846d50336f76cdd0b018",
+      "stagedHash": "118d07d1965225a76f69846d50336f76cdd0b018"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 180
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 4499
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 4042
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 52,
+        "deleted": 7,
+        "baseBlob": "5b215ff0012c3513dc4b315c514259507435ead7",
+        "stagedBlob": "07b5344560d0346db1627700947de6c4e7cd1dfc"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": "cad38a369e0eafdecae3adeb3227eb91ef746f47",
+        "stagedBlob": "f718b90a5f9ceeb28e94fb20f91ce7f9f3bf8673"
+      },
+      {
+        "path": "src/server/projectMomentumStopgapRoutes.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "9d13d88496a09f7fcbea73084d3b29e6ba7a9d74",
+        "stagedBlob": "123fcfa9eb6ab9110d59532404ddd7fedc6ea579"
+      },
+      {
+        "path": "src/server/projectMomentumWatch.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "95eaf353cea050bd688ce3cbc6518004dd3402ef",
+        "stagedBlob": "8fc35b86a7f24727b7f189c16195e75451c370e1"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "a23178744eb914174ddaa0a934d2228e98daf23d",
+        "stagedBlob": "ce3de259093a82f0c88e321ce8360b099adadb22"
+      }
+    ]
+  }
+}
