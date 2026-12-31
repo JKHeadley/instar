@@ -5,6 +5,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClaudeCliIntelligenceProvider } from '../../src/core/ClaudeCliIntelligenceProvider.js';
 import { configureClaudeChildAuth, setClaudeCallOutcomeListener, writeClaudeKeyToConfig } from '../../src/core/claudeChildAuth.js';
+import { PAID_SESSION_KEYS } from '../../src/core/credentialEnvNames.js';
+import { createOneShotCompletion } from '../../src/providers/adapters/anthropic-headless/transport/oneShotCompletion.js';
 
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -70,6 +72,21 @@ describe('ClaudeCliIntelligenceProvider on a key-only agent', () => {
     const err = await new ClaudeCliIntelligenceProvider(bin).evaluate('hi').catch((e: Error) => e);
     expect(String((err as Error).message)).toContain('auth: rejected');
     expect(String((err as Error).message)).not.toContain(KEY);
+  });
+});
+
+describe('a short question to Claude', () => {
+  it('starts without the paid keys of other providers on both paths, and the server keeps them', async () => {
+    const bin = path.join(tempDir('fake-claude-'), 'claude');
+    const values = PAID_SESSION_KEYS.map((name) => `$${name}`).join('');
+    fs.writeFileSync(bin, `#!/bin/sh
+if [ -z "${values}" ]; then said=none; else said=some; fi
+case "$*" in *json*) echo '{"is_error":false,"result":"'$said'"}' ;; *) echo $said ;; esac
+`, { mode: 0o755 });
+    for (const name of PAID_SESSION_KEYS) vi.stubEnv(name, 'made-up');
+    await expect(new ClaudeCliIntelligenceProvider(bin).evaluate('hi')).resolves.toBe('none');
+    expect((await createOneShotCompletion({ claudePath: bin }).evaluate('hi')).text).toBe('none');
+    expect(PAID_SESSION_KEYS.map((name) => process.env[name])).toEqual(PAID_SESSION_KEYS.map(() => 'made-up'));
   });
 });
 

@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import { sendWithSteadyTag } from '../../src/server/conversationPeerPages.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type Row = Record<string, unknown>;
@@ -32,6 +33,7 @@ async function machine(machineId: string, first: { topics?: Row[]; serving?: boo
   const m = { machineId, url: '', topics: first.topics ?? [], serving: first.serving === true, messages: first.messages ?? {}, status: 200, delayMs: 0, hold: false, asked: [] as string[], release: () => { m.hold = false; for (const go of held.splice(0)) go(); } };
   const held: Array<() => void> = [];
   m.url = await listen((req, res) => {
+    if (m.status === 0) { req.socket.destroy(); return; }
     m.asked.push(req.url!);
     const answer = () => {
       const chat = /^\/telegram\/topics\/(\d+)\/messages/.exec(req.url!);
@@ -51,6 +53,7 @@ async function here(machines: Machine[], own: { topics?: Row[]; holdsLease?: boo
   const app = express();
   app.use(createRoutes({
     config: { projectName: 'echo', authToken: 'tok-1', stateDir: dir, projectDir: dir, port: 0, sessions: {} }, startTime: new Date(), scheduler: null, meshSelfId: 'm_here',
+    machinePoolRegistry: { getCapacity: () => ({ nickname: 'Quiet', selfReportedLastSeen: new Date().toISOString() }), getCapacities: () => [] },
     resolvePeerUrls: () => pool.map(({ machineId, url }) => ({ machineId, url, kind: 'lan' })),
     telegramOrigin: { options: { bot: { chatId: '-1001' }, holdsLease: () => own.holdsLease === true }, attachSendPolicy: () => undefined },
     sessionManager: { listRunningSessions: () => [] }, state: { listSessions: () => [], getSession: () => null },
@@ -63,7 +66,13 @@ async function here(machines: Machine[], own: { topics?: Row[]; holdsLease?: boo
     const body = await r.json() as Body;
     return { body, ms: performance.now() - from };
   };
-  return { pool, topics: (q = '') => read(`/telegram/topics?scope=pool${q}`), chat: (id: number, q = '') => read(`/telegram/topics/${id}/messages?scope=pool&limit=30${q}`) };
+  /** As an app that keeps its last answer: it sends that answer's ETag back. */
+  const again = async (p: string, tag?: string): Promise<{ status: number; tag: string; body: Body | null }> => {
+    const r = await fetch(url + p, { headers: { 'Cache-Control': 'max-age=0', ...(tag ? { 'If-None-Match': tag } : {}) } });
+    const text = await r.text();
+    return { status: r.status, tag: r.headers.get('etag')!, body: text ? JSON.parse(text) as Body : null };
+  };
+  return { pool, again, topics: (q = '') => read(`/telegram/topics?scope=pool${q}`), chat: (id: number, q = '') => read(`/telegram/topics/${id}/messages?scope=pool&limit=30${q}`) };
 }
 
 const topic = (topicId: number, topicName: string) => ({ topicId, topicName, sessionName: null });
@@ -280,5 +289,82 @@ describe('the newest page of a chat while a machine is silent', () => {
     at.pool.push(other);
     other.status = 503;
     expect((await at.chat(1234)).body.messages).toEqual([]);
+  });
+});
+
+describe('an app that sends back the ETag of its last answer', () => {
+  const LIST = '/telegram/topics?scope=pool&waiting=1';
+  const CHAT = '/telegram/topics/1234/messages?scope=pool&limit=30&waiting=1';
+  const rowsAt = (r: { body: Body | null }) => r.body!.pool.waiting![0].rowsAt;
+
+  it.each([['the topic list', LIST], ['the newest page of a chat', CHAT]])('%s is not sent again when only a clock time of a silent machine is new', async (_name, path) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const quiet = await machine('m_quiet', { topics: [topic(1234, 'Garden')], messages: { 1234: [message(1, 'first', 1)] } });
+    const at = await here([quiet], { messages: [message(2, 'mine', 2)] });
+    await at.again(path);
+    quiet.status = 0;
+    const before = await at.again(path);
+    expect(before.body!.pool.waiting).toEqual([{ machineId: 'm_quiet', state: 'failed', rowsAt: expect.any(String) }]);
+    // It answers once more with the same rows and is silent again: the kept rows are younger, nothing else is new.
+    vi.setSystemTime(Date.now() + 60_000);
+    quiet.status = 200;
+    await until(async () => !(await at.again(path)).body!.pool.waiting);
+    quiet.status = 0;
+    const after = await at.again(path);
+    expect(after.status).toBe(200);
+    expect(rowsAt(after)).not.toBe(rowsAt(before));
+    expect(await at.again(path, before.tag)).toMatchObject({ status: 304, body: null });
+  });
+
+  it('gets the whole answer for a new message, and when a machine drops out or comes back', async () => {
+    const own = { messages: [message(2, 'mine', 2)] };
+    const quiet = await machine('m_quiet', { messages: { 1234: [message(1, 'first', 1)] } });
+    const at = await here([quiet], own);
+    const all = await at.again(CHAT);
+    expect((await at.again(CHAT, all.tag)).status).toBe(304);
+    quiet.status = 0;
+    const out = await at.again(CHAT, all.tag);
+    expect(out).toMatchObject({ status: 200, body: { pool: { waiting: [{ machineId: 'm_quiet', state: 'failed' }] } } });
+    own.messages.push(message(3, 'new', 3));
+    const more = await at.again(CHAT, out.tag);
+    expect(more.status).toBe(200);
+    expect(texts(more.body!)).toEqual(['first', 'mine', 'new']);
+    quiet.status = 200;
+    await until(async () => { const back = await at.again(CHAT, more.tag); return back.status === 200 && !back.body!.pool.waiting; });
+  });
+
+  it('gets the whole answer when a machine has kept rows for the first time, although they are none', async () => {
+    const quiet = await machine('m_quiet');
+    const at = await here([quiet], { messages: [message(2, 'mine', 2)] });
+    quiet.status = 0;
+    const none = await at.again(CHAT);
+    expect(rowsAt(none)).toBeNull();
+    quiet.status = 200;
+    await at.again(CHAT);
+    quiet.status = 0;
+    const kept = await at.again(CHAT, none.tag);
+    expect(kept.status).toBe(200);
+    expect(rowsAt(kept)).toEqual(expect.any(String));
+  });
+
+  it('reads one machine alone as before', async () => {
+    const at = await here([], { messages: [message(2, 'mine', 2)] });
+    const alone = '/telegram/topics/1234/messages?limit=30';
+    const first = await at.again(alone);
+    expect(texts(first.body!)).toEqual(['mine']);
+    expect((await at.again(alone, first.tag)).status).toBe(304);
+  });
+
+  it('never shares an ETag with a reader who may see other rows', async () => {
+    const app = express();
+    app.get('/:reader', (req, res) => sendWithSteadyTag(res, {
+      messages: req.params.reader === 'owner' ? ['shared', 'private'] : ['shared'],
+      pool: { waiting: [{ machineId: 'm_quiet', state: 'failed', rowsAt: null }] },
+    }));
+    const url = await listen(app);
+    const read = (reader: string, tag = '') => fetch(`${url}/${reader}`, { headers: { 'Cache-Control': 'max-age=0', 'If-None-Match': tag } });
+    const owner = (await read('owner')).headers.get('etag')!;
+    expect((await read('owner', owner)).status).toBe(304);
+    expect((await read('guest', owner)).status).toBe(200);
   });
 });

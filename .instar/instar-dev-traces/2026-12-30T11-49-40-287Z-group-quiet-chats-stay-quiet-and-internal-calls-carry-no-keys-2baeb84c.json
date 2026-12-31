@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-quiet-chats-stay-quiet-and-internal-calls-carry-no-keys",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T11:49:40.287Z",
+  "artifactPath": "upgrades/side-effects/group-quiet-chats-stay-quiet-and-internal-calls-carry-no-keys.md",
+  "artifactSha256": "8dc1e1efe2f72e89a5f3d5c0873d40401c035daa95cfeec0b5fbbf276c80c549",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/claudeChildAuth.ts",
+    "src/data/stageBCertifiedSet.ts",
+    "src/server/conversationPeerPages.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/conversation-list-pins-alive.test.ts",
+    "tests/e2e/verified-topic-names-lifecycle.test.ts",
+    "tests/integration/telegram-reads-silent-machine.test.ts",
+    "tests/unit/ClaudeCliIntelligenceProvider-key.test.ts",
+    "tests/unit/claudeChildAuth.test.ts",
+    "tests/unit/localVerify/peerWorkerSlots.test.ts",
+    "tests/unit/metered-key-blanked-at-spawn.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small repairs. The first leaves two moving clock times out of the mark by which an app knows an answer again; the content of the answer stays the same. The second sets five fixed names of paid keys empty for internal Claude calls and two sign-in windows; no key is read out, stored or sent, and signing in stays as it is. The third holds a clock still in one test file. No setting, no stored form and no new authority.",
+  "eli16Path": "upgrades/side-effects/quiet-chats-stay-quiet-and-internal-calls-carry-no-keys.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quiet-chats-stay-quiet-and-internal-calls-carry-no-keys.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f27b6c4a334d28f6774b230a7e6eec36108a8e9f56bbce75efc0e6f7497aa1b3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T11:49:40.939Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; one test clock stands still."
+  }
+}

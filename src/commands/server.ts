@@ -11,6 +11,7 @@ import { installPoolRouteGet, signedPoolRouteGet } from '../server/poolPeerFetch
 import { postFollowMeAction } from '../core/followMeAction.js';
 import { resolveFollowMeBudgets } from '../server/middleware.js';
 import { meteredKeyTmuxArgs } from '../core/meteredAnthropicKey.js';
+import { paidSessionKeyTmuxArgs } from '../core/credentialEnvNames.js';
 import { publishRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { configuredMaxSessions } from '../core/configuredMaxSessions.js';
 import { creationPlacementSourceVersion } from '../core/CreationPlacementSnapshot.js';
@@ -2731,7 +2732,7 @@ function wireTelegramCallbacks(
         ? `${cliPath} auth login --email "${email}"`
         : `${cliPath} auth login`;
 
-      execFileSync(tmuxPath, ['new-session', '-d', '-s', loginSession, ...meteredKeyTmuxArgs(), loginCmd], {
+      execFileSync(tmuxPath, ['new-session', '-d', '-s', loginSession, ...meteredKeyTmuxArgs(), ...paidSessionKeyTmuxArgs(), loginCmd], {
         timeout: 10000,
       });
 
@@ -19822,7 +19823,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           try {
             execFileSync(tmuxPath, ['kill-session', '-t', `=${session}`], { stdio: 'ignore' });
           } catch { /* @silent-fallback-ok: no prior enroll session for this slot */ }
-          execFileSync(tmuxPath, ['new-session', '-d', '-s', session, ...meteredKeyTmuxArgs(), cmd], { timeout: 10000 });
+          execFileSync(tmuxPath, ['new-session', '-d', '-s', session, ...meteredKeyTmuxArgs(), ...paidSessionKeyTmuxArgs(), cmd], { timeout: 10000 });
           return { session };
         },
         logger: { log: (m) => console.log(m), warn: (m) => console.warn(m) },
