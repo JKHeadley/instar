@@ -208,12 +208,17 @@ export class IntentReview {
     // 4. verify every open request.
     const link = this.linkCommitments(fold);
     const isOld = oldRequests(fold);
-    // New ones first; then the ones checked longest ago, so a day's share for old ones reaches all of them in turn.
+    // Check proofs first. Within each group keep new requests first, then those checked longest ago.
+    const proofs = this.s.reads.checked();
     const toCheck = [...fold.requests.values()].filter((r) => isOpen(r) || r.state === 'done' || r.state === 'over' || (r.state === 'standing-rule' && !r.standingRule))
-      .sort((a, b) => Number(isOld(a)) - Number(isOld(b)) || Date.parse(a.checkedAt ?? '1970-01-01') - Date.parse(b.checkedAt ?? '1970-01-01'));
-    for (const r of toCheck) {
-      if (isOld(r) && this.s.mayJudgeOld && !this.s.mayJudgeOld()) break; // only old ones are left
-      await this.evaluate(r, fold, link, true);
+      .map((r) => ({ r, priority: !!proofs?.has(r.id) && !!this.proofStatus(r, fold).checked }))
+      .sort((a, b) => Number(b.priority) - Number(a.priority) || Number(isOld(a.r)) - Number(isOld(b.r))
+        || Date.parse(a.r.checkedAt ?? '1970-01-01') - Date.parse(b.r.checkedAt ?? '1970-01-01'));
+    let notReached = 0;
+    for (const [i, { r, priority }] of toCheck.entries()) {
+      const outOfShare = isOld(r) && !!this.s.mayJudgeOld && !this.s.mayJudgeOld();
+      if (outOfShare && !priority) { notReached += toCheck.length - i; break; }
+      if (await this.evaluate(r, fold, link, true, outOfShare) === 'deferred') notReached++;
     }
     fold = this.s.store.fold();
     // 5. rank.
@@ -232,6 +237,7 @@ export class IntentReview {
     const summary = await this.s.upsertSummary('What you have asked for', this.summaryMarkdown(fold, metrics));
     const counts = this.counts(fold);
     counts.routed = routed;
+    counts.notReached = notReached;
     return { counts, metrics, summary };
   }
 
@@ -325,8 +331,18 @@ export class IntentReview {
     return texts.length ? { count: texts.length, text: `the person wrote:\n${theirs.join('\n')}\nthe agent wrote after it:\n${texts.join('\n').slice(0, 4000)}` } : null;
   }
 
+  private proofStatus(req: IntentRequest, fold: LedgerFold) {
+    // The person's own confirmation counts as an outcome read (newer than his latest challenge and any promise of further work).
+    const lastFurtherPromise = req.promises.filter((p) => !p.claim).map((p) => p.at).sort().pop() ?? null;
+    const confirmed = !!req.confirmedAt && (!req.challengedAt || req.confirmedAt > req.challengedAt) && (!lastFurtherPromise || req.confirmedAt > lastFurtherPromise);
+    // Somebody who did not do the work opened the proof of every part. It is never called the person's own word. A later word of theirs, or a later promise of further work, ends it.
+    const lastSaidAt = [req.createdAt, ...req.sources.map((s) => s.at), ...(lastFurtherPromise ? [lastFurtherPromise] : [])].sort().pop()!;
+    const checked = confirmed || req.withdrawnAt ? null : this.s.reads.checkedResult([req.id, ...req.aliases], lastSaidAt, (id, ck) => this.laterWord(req, fold, id, ck));
+    return { confirmed, checked };
+  }
+
   /** Re-check one request; writes a state record only when something changed. */
-  async evaluate(req: IntentRequest, fold: LedgerFold, link: ReturnType<IntentReview['linkCommitments']>, full: boolean): Promise<void> {
+  async evaluate(req: IntentRequest, fold: LedgerFold, link: ReturnType<IntentReview['linkCommitments']>, full: boolean, proofOnly = false): Promise<void | 'deferred'> {
     const now = this.now();
     const prev = fold.receipts.length ? this.prevState(req.id) : null;
     if (req.standingRule && req.state !== 'withdrawn') return; // ends only by his later words
@@ -352,13 +368,9 @@ export class IntentReview {
     const surfaceHashes: Record<string, string | null> = {};
     let surfaceIncomplete = false;
     for (const sid of surfaces) { const s = await this.s.reads.surface(sid); reads.push(s.read); surfaceHashes[sid] = s.hash; if (!s.complete) surfaceIncomplete = true; }
-    // The person's own confirmation counts as an outcome read (newer than his latest challenge and any promise of further work).
-    const lastFurtherPromise = req.promises.filter((p) => !p.claim).map((p) => p.at).sort().pop() ?? null;
-    const confirmed = !!req.confirmedAt && (!req.challengedAt || req.confirmedAt > req.challengedAt) && (!lastFurtherPromise || req.confirmedAt > lastFurtherPromise);
+    const { confirmed, checked: result } = this.proofStatus(req, fold);
+    let checked = result;
     if (confirmed) reads.push({ readId: 'person-confirmed', kind: 'outcome', measured: true, summary: 'the person confirmed it is done' });
-    // Somebody who did not do the work opened the proof of every part. It is never called the person's own word. A later word of theirs, or a later promise of further work, ends it.
-    const lastSaidAt = [req.createdAt, ...req.sources.map((s) => s.at), ...(lastFurtherPromise ? [lastFurtherPromise] : [])].sort().pop()!;
-    let checked = confirmed || req.withdrawnAt ? null : this.s.reads.checkedResult([req.id, ...req.aliases], lastSaidAt, (id, ck) => this.laterWord(req, fold, id, ck));
     // What the check knew of: a message that was read late changes this number, whatever time it carries.
     const said = `said-${req.sources.length}-${req.promises.length}`;
     // A landed change to something people see is no proof yet that it works for them: somebody uses it first and names the
@@ -429,6 +441,8 @@ export class IntentReview {
     let state: RequestState; let cite: string[] = []; let expectedHours: number | null = null; let reason = ''; let fallback = false; let picked: string | null = null;
     if (allowed.length === 1) { state = allowed[0]; reason = state === 'withdrawn' ? 'withdrawn by the person' : checked ? reads.find((r) => r.readId === CHECKED)!.summary : 'confirmed done by the person'; cite = confirmed ? ['person-confirmed'] : checked ? [CHECKED] : []; }
     else {
+      // A proof can still fail the screen check or disappear. Keep the old limit on state judgments.
+      if (proofOnly) return 'deferred';
       const facts = [
         `requester role: ${req.role}`, `asked in: ${req.conversationKey}`, `created: ${req.createdAt}`,
         `repeats: ${req.repeats}, check-ins: ${req.checkIns}`, req.challengedAt ? `challenged "still not right" at ${req.challengedAt}` : '',

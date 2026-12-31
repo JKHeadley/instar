@@ -120,25 +120,33 @@ export class LlmQueue {
    * `costCents` is the caller's best estimate of the call cost. Used only
    * for the daily cap — if the cap is already exceeded the call is rejected.
    * `signal` covers both time in the queue and provider execution.
+   *
+   * `ownBrake`: the caller already holds a daily token ceiling of its own and runs on a
+   * subscription, so its call neither counts against the shared cents nor stops at them.
+   * It still waits for a slot and still yields to interactive work. Interactive calls are
+   * always counted.
    */
   async enqueue(
     lane: LlmLane,
     fn: (signal: AbortSignal) => Promise<string>,
     costCents = 0,
     signal?: AbortSignal,
+    opts: { ownBrake?: boolean } = {},
   ): Promise<string> {
     signal?.throwIfAborted();
     this.rollDateIfNeeded();
+    const counted = lane === 'interactive' || opts.ownBrake !== true;
+    if (!counted) costCents = 0;
 
     // Daily cap check.
-    if (this.dailySpendCents + costCents > this.maxDailyCents) {
+    if (counted && this.dailySpendCents + costCents > this.maxDailyCents) {
       throw new LlmQueueAdmissionError('daily-spend-cap', 'LLM daily spend cap exceeded');
     }
     // Per-lane reserve: interactive lane is guaranteed ≥ reservePct; background
     // lane cannot push total into the reserved portion once interactive floor
     // is unmet.
     const reservedForInteractive = Math.floor(this.maxDailyCents * this.interactiveReservePct);
-    if (lane === 'background') {
+    if (counted && lane === 'background') {
       const remainingAfter = this.maxDailyCents - (this.dailySpendCents + costCents);
       if (remainingAfter < reservedForInteractive - this.dailyInteractiveCents) {
         throw new LlmQueueAdmissionError('lane-reserve', 'LLM background lane would breach interactive reserve');
