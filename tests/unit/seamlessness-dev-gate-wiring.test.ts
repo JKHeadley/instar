@@ -1,14 +1,12 @@
 /**
- * mm-pool-seamlessness-devgate (operator directive 2026-06-13, topic 13481): the 5
+ * mm-pool-seamlessness-devgate (operator directive 2026-06-13, topic 13481): the four
  * multiMachine.seamlessness coherence flags (ws3OneVoice, ws13Reconcile, ws41DurableAck,
- * ws43RoleGuard, ws43JournalLease) moved from hardcoded `false` in ConfigDefaults to the
+ * ws43RoleGuard) moved from hardcoded `false` in ConfigDefaults to the
  * developmentAgent gate — config OMITS them, the runtime resolves via resolveDevAgentGate
  * (flag-on-dev / dark-fleet), mirroring the ws44PoolLinks/ws44PoolCache precedent.
- * WS4.3 journal claiming also needs its separate pool-authority readiness floor.
  *
  * This test enforces the TWO halves the PR1 lesson taught us NOT to skip:
- *   A. RESOLUTION — each flag resolves true on a dev agent, false on the fleet (and the
- *      ws43JournalLeaseDryRun coherence: dev → false, fleet → true).
+ *   A. RESOLUTION — each flag resolves true on a dev agent, false on the fleet.
  *   B. NO-MISSED-CONSUMER — every production read-site routes the raw config value through
  *      resolveDevAgentGate. A consumer left on the old raw `=== true` read would keep the
  *      feature DARK on a dev agent even though ConfigDefaults omits it (the exact "still-
@@ -27,7 +25,6 @@ const FLAGS = [
   'ws13Reconcile',
   'ws41DurableAck',
   'ws43RoleGuard',
-  'ws43JournalLease',
 ] as const;
 
 const srcDir = path.join(process.cwd(), 'src');
@@ -45,8 +42,6 @@ describe('seamlessness dev-gate — A. resolution (live-on-dev / dark-fleet)', (
     for (const f of FLAGS) {
       expect(seam[f], `${f} omitted from ConfigDefaults`).toBeUndefined();
     }
-    // ws43JournalLeaseDryRun is ALSO omitted (computed coherently at the consumer).
-    expect(seam.ws43JournalLeaseDryRun, 'ws43JournalLeaseDryRun omitted').toBeUndefined();
   });
 
   it('each flag resolves LIVE on a dev agent and DARK on the fleet', () => {
@@ -60,18 +55,6 @@ describe('seamlessness dev-gate — A. resolution (live-on-dev / dark-fleet)', (
       expect(resolveDevAgentGate(devSeam[f], dev), `${f} live on dev`).toBe(true);
       expect(resolveDevAgentGate(fleetSeam[f], fleet), `${f} dark on fleet`).toBe(false);
     }
-  });
-
-  it('ws43JournalLeaseDryRun resolves COHERENTLY: false (live) on dev, true (dry-run) on fleet', () => {
-    const dev: Record<string, any> = { developmentAgent: true };
-    applyDefaults(dev, getMigrationDefaults('standalone'));
-    const fleet: Record<string, any> = { developmentAgent: false };
-    applyDefaults(fleet, getMigrationDefaults('standalone'));
-    // The consumer formula: cfg?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)
-    const devDry = (dev.multiMachine?.seamlessness?.ws43JournalLeaseDryRun) ?? !resolveDevAgentGate(undefined, dev);
-    const fleetDry = (fleet.multiMachine?.seamlessness?.ws43JournalLeaseDryRun) ?? !resolveDevAgentGate(undefined, fleet);
-    expect(devDry, 'dev → live cutover (dryRun false)').toBe(false);
-    expect(fleetDry, 'fleet → dry-run (dryRun true)').toBe(true);
   });
 
   it('an explicit operator config value still wins (force-dark false / fleet-flip true)', () => {
@@ -106,27 +89,10 @@ describe('seamlessness dev-gate — B. no-missed-consumer (every read routes thr
     expect(serverSrc).not.toMatch(/enabled:\s*config\.multiMachine\?\.seamlessness\?\.ws43RoleGuard === true/);
   });
 
-  it('ws43JournalLease — setJournalLeaseCutover enabled reads through resolveDevAgentGate; dryRun is coherent', () => {
-    expect(serverSrc).toMatch(/enabled:\s*JOB_LEASE_POOL_AUTHORITY_READY\s*&&\s*resolveDevAgentGate\(config\.multiMachine\?\.seamlessness\?\.ws43JournalLease,\s*config\)/);
-    expect(serverSrc).toMatch(/resolveDevAgentGate\(config\.multiMachine\?\.seamlessness\?\.ws43JournalLease,\s*config\)/);
-    // The dryRun consumer formula (cfg ?? !resolveDevAgentGate(undefined, config)).
-    expect(serverSrc).toMatch(/ws43JournalLeaseDryRun \?\? !resolveDevAgentGate\(undefined,\s*config\)/);
-    // The old raw cutover-input read must be GONE.
-    expect(serverSrc).not.toMatch(/enabled:\s*config\.multiMachine\?\.seamlessness\?\.ws43JournalLease === true,/);
-  });
-
-  it('ws43JournalLease — the heartbeat capability advert resolves through the gate (not the raw read)', () => {
-    // The seamlessnessFlags advert advertises journal-lease only when the gate resolves
-    // it live AND it is not dry-run — both via resolveDevAgentGate, never the raw === true.
-    const advert = serverSrc.match(/seamlessnessFlags:\s*\{[\s\S]{0,400}?ws43JournalLease:[\s\S]{0,260}?stateSyncReceive/)![0];
-    expect(advert).toMatch(/ws43JournalLease:\s*JOB_LEASE_POOL_AUTHORITY_READY\s*&&/);
-    expect(advert).toMatch(/resolveDevAgentGate\(config\.multiMachine\?\.seamlessness\?\.ws43JournalLease,\s*config\)/);
-    expect(advert).not.toMatch(/ws43JournalLease:\s*config\.multiMachine\?\.seamlessness\?\.ws43JournalLease === true/);
-  });
 });
 
 describe('seamlessness dev-gate — registry coherence', () => {
-  it('all 5 flags are registered in DEV_GATED_FEATURES by configPath', () => {
+  it('all four flags are registered in DEV_GATED_FEATURES by configPath', () => {
     for (const f of FLAGS) {
       const entry = DEV_GATED_FEATURES.find((e) => e.configPath === `multiMachine.seamlessness.${f}`);
       expect(entry, `${f} registered in DEV_GATED_FEATURES`).toBeDefined();
@@ -134,7 +100,7 @@ describe('seamlessness dev-gate — registry coherence', () => {
     }
   });
 
-  it('none of the 5 flags are in DARK_GATE_EXCLUSIONS (they are dev-gated, not dark-for-everyone)', () => {
+  it('none of the four flags are in DARK_GATE_EXCLUSIONS (they are dev-gated, not dark-for-everyone)', () => {
     for (const f of FLAGS) {
       const excl = DARK_GATE_EXCLUSIONS.find((e) => e.configPath === `multiMachine.seamlessness.${f}`);
       expect(excl, `${f} NOT in DARK_GATE_EXCLUSIONS`).toBeUndefined();

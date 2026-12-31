@@ -16,7 +16,6 @@ const { waitForActivationAtStart, createActivationRounds } = gate as unknown as 
 
 const modes = {
   'identityReannounce.enabled': 'live' as const,
-  'observedEndpoints.enabled': 'dry-run' as const,
   'recoveryKeyEscrow.enabled': 'live' as const,
 };
 const NOW = 1_800_000_000_000;

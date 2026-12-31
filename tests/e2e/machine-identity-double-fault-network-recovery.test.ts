@@ -47,7 +47,6 @@ function config(root: string, token: string, bearer: string): InstarConfig {
     version: '1.3.1217', developmentAgent: true,
     multiMachine: {
       identityReannounce: { enabled: true, dryRun: false, sharedBearerToken: bearer },
-      observedEndpoints: { enabled: true, dryRun: false },
       recoveryKeyEscrow: { enabled: true, dryRun: false },
     },
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 2, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
@@ -169,7 +168,6 @@ describe('E2E total machine-key loss across a real peer', () => {
 
     const modes = {
       'identityReannounce.enabled': 'live' as const,
-      'observedEndpoints.enabled': 'live' as const,
       'recoveryKeyEscrow.enabled': 'live' as const,
     };
     let capacities: MachineCapacity[] = [];
