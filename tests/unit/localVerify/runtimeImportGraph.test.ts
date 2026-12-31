@@ -4,7 +4,7 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runtimeImportGraph, runtimeSpecifiers, opaqueRuntimeReach, testSideRuntimeReach, LANE_ALIASES } from '../../../src/localVerify/runtimeImportGraph.js';
+import { runtimeImportGraph, runtimeSpecifiers, opaqueRuntimeReach, testSideRuntimeReach, testsReaching, LANE_ALIASES } from '../../../src/localVerify/runtimeImportGraph.js';
 import { localImportGraph } from '../../../src/localVerify/verifierVersion.js';
 import { loadTypescript } from '../../../src/localVerify/skipRatchet.js';
 
@@ -317,5 +317,46 @@ describe('runtimeImportGraph: the aliases of each lane (workspace packages and t
     write('loose/a.ts', "import { w } from 'instar-witness';\nvoid w;\n");
     SafeFsExecutor.safeRmSync(path.join(dir, 'vitest.config.ts'), { force: true, operation: 'tests/unit/localVerify/runtimeImportGraph.test.ts:no-checkout' });
     expect(() => runtimeImportGraph([path.join(dir, 'loose/a.ts')], ts)).not.toThrow();
+  });
+});
+
+describe('testsReaching: which of many tests can reach a source', () => {
+  it('finds the test of a source that is only started by its place, and of what only that one imports; a list of file names starts nothing', () => {
+    write('src/scan.worker.ts', "import './deep.js';");
+    write('src/deep.ts', 'export const d = 1;');
+    write('src/scanMain.ts', 'export {};');
+    write('src/list.ts', "import './starts.js'; export const files = ['src/x.ts', 'src/scanMain.ts'];");
+    write('src/starts.ts', "new Worker(new URL('./scan.worker.js', import.meta.url));");
+    write('src/other/runs.ts', "fork(path.join(here, '..', 'scanMain.js')); // see './list.worker.js'");
+    const tests = ['starts', 'other/runs', 'list', 'x'].map((n) => write(`tests/unit/${path.basename(n)}.test.ts`, `import '../../src/${n}.js';`)).map((f) => path.relative(dir, f));
+    const names = (source: string) => testsReaching(dir, tests, [source], ts).map((f) => path.basename(f, '.test.ts'));
+    expect(names('src/scan.worker.ts')).toEqual(['starts', 'list']);
+    expect(names('src/deep.ts')).toEqual(['starts', 'list']);
+    expect(names('src/scanMain.ts')).toEqual(['runs']);
+    expect(names('src/x.ts')).toEqual(['x']);
+  });
+
+  it('answers nothing for a source that no test reaches, also beside one that is reached', () => {
+    write('src/nobody.ts', 'export const n = 1;');
+    const tests = [write('tests/unit/x.test.ts', "import '../../src/x.js';")].map((f) => path.relative(dir, f));
+    expect(() => testsReaching(dir, tests, ['src/x.ts', 'src/nobody.ts'], ts)).toThrow('no test reaches src/nobody.ts');
+  });
+
+  const tests = { direct: "import '../../src/x.js';", second: "import './helper.js';", other: "import '../../src/y.js';", type: "import type { Y } from '../../src/x.js';" };
+  const ask = (more: Record<string, string> = {}) => {
+    for (const [name, text] of Object.entries({ ...tests, ...more })) write(`tests/unit/${name}.test.ts`, text);
+    write('tests/unit/helper.ts', "export * from '../../src/between.js';");
+    write('src/between.ts', "import { x } from './x.js'; export const b = x;");
+    return testsReaching(dir, Object.keys({ ...tests, ...more }).map((n) => `tests/unit/${n}.test.ts`), ['src/x.ts'], ts).map((f) => path.basename(f, '.test.ts'));
+  };
+
+  it('finds it directly and through other files, and no test that only names a type or another source', () => {
+    expect(ask()).toEqual(['direct', 'second']);
+  });
+
+  it('counts what it cannot rule out: an import nobody can follow, also in a source, and the built program', () => {
+    write('src/loads.ts', 'export const load = (n: string) => import(n);');
+    expect(ask({ computed: 'const n = process.argv[2]; await import(n);', behind: "import '../../src/loads.js';", built: "const cli = join(root, 'dist', 'cli.js');", gone: "import './nowhere.js';", comment: '// the server writes dist/cli.js' }))
+      .toEqual(['direct', 'second', 'computed', 'behind', 'built', 'gone']);
   });
 });

@@ -64,6 +64,8 @@ interface Watermark {
    * unknown was first seen, a lower bound for the 3-hour signal. Never beside `oldestUnverifiedAt`.
    */
   unknownSince?: number;
+  /** Present = main is suspect for one reason only: another machine led meanwhile. This machine's own last word on main was green. */
+  newLeaderOnly?: true;
 }
 
 /** Why the age of the oldest unverified merge is unknown (the `main-age-unknown` audit line). */
@@ -385,6 +387,8 @@ export class MainHealth {
   private bootUnknownReason: MainAgeUnknownReason | null = null;
   /** `main-age-unknown` is audited once per process start. */
   private unknownAudited = false;
+  /** See Watermark.newLeaderOnly. Every other change of the state ends it (set). */
+  private newLeaderOnly = false;
 
   constructor(stateDir: string, machineId: string, seams: MainHealthSeams) {
     this.file = path.join(stateDir, 'state', 'local-verify', 'main-health.json');
@@ -398,6 +402,9 @@ export class MainHealth {
   snapshot(): MainHealthSnapshot { return { ...this.snap }; }
 
   isHealthy(): boolean { return this.snap.state === 'healthy'; }
+
+  /** Main is suspect, and only because another machine led meanwhile: that says nothing about main itself. */
+  suspectOnlyByNewLeader(): boolean { return this.newLeaderOnly; }
 
   /**
    * Boot, or lease (re-)acquisition. `foreignHolder` is true when a different
@@ -422,12 +429,14 @@ export class MainHealth {
       this.oldestUnverifiedAt = null;
       this.bootUnknownReason = null;
       this.auditUnknown('other-machine');
-      this.set({ state: 'main-suspect', redHead: w?.redHead ?? null, reason: epochGap ? 'lease-epoch-gap' : 'lease-foreign', lastGreenHead: w?.lastGreenHead ?? null });
+      this.set({ state: 'main-suspect', redHead: w?.redHead ?? null, reason: epochGap ? 'lease-epoch-gap' : 'lease-foreign', lastGreenHead: w?.lastGreenHead ?? null },
+        w?.machineId === this.machineId && !w.redHead && !!w.lastGreenHead && (w.state === 'healthy' || w.newLeaderOnly === true));
     } else if (!w || w.machineId !== this.machineId) {
       this.set({ state: 'main-suspect', redHead: w?.redHead ?? null, reason: w ? 'watermark-other-machine' : 'boot-unknown', lastGreenHead: w?.lastGreenHead ?? null });
     } else {
       // A readable watermark of this machine: kept as-is (healthy stays healthy, a freeze survives).
-      this.set({ state: w.state, redHead: w.redHead, reason: w.state === 'healthy' ? 'watermark-healthy' : w.reason, lastGreenHead: w.lastGreenHead });
+      this.set({ state: w.state, redHead: w.redHead, reason: w.state === 'healthy' ? 'watermark-healthy' : w.reason, lastGreenHead: w.lastGreenHead },
+        w.state === 'main-suspect' && !w.redHead && w.newLeaderOnly === true);
     }
     return this.snapshot();
   }
@@ -511,6 +520,7 @@ export class MainHealth {
     const age = this.seams.now() - oldestUnverifiedAt;
     if (age <= (opts.limitMs ?? MAIN_HEALTH_LIMITS.unverifiedSuspectMs)) return;
     if (this.snap.state === 'healthy') this.set({ ...this.snap, state: 'main-suspect', reason: 'unverified-too-long' });
+    else if (this.newLeaderOnly) { this.newLeaderOnly = false; this.writeWatermark(); } // a second reason has come
     this.raise('local-verify:main-unverified', { ageMs: age, ...(opts.atLeast ? { atLeast: true } : {}) });
   }
 
@@ -574,8 +584,9 @@ export class MainHealth {
     try { this.seams.signal?.(key, detail); } catch { /* @silent-fallback-ok: a signal sink failure never changes the state */ }
   }
 
-  private set(next: Omit<MainHealthSnapshot, 'since'>): void {
+  private set(next: Omit<MainHealthSnapshot, 'since'>, newLeaderOnly = false): void {
     const prev = this.snap;
+    this.newLeaderOnly = newLeaderOnly;
     const changed = prev.state !== next.state || prev.redHead !== next.redHead;
     this.snap = { ...next, since: changed ? this.seams.now() : prev.since };
     // Watermark first, then the synchronous withdrawal hook.
@@ -605,6 +616,7 @@ export class MainHealth {
         v: 1, machineId: this.machineId, state: this.snap.state, redHead: this.snap.redHead,
         lastGreenHead: this.snap.lastGreenHead, reason: this.snap.reason, updatedAt: new Date(this.seams.now()).toISOString(),
         leaseEpoch: this.leaseEpoch, holderMachineId: this.machineId,
+        ...(this.newLeaderOnly ? { newLeaderOnly: true as const } : {}),
         ...(this.seams.untestedLandings ? { untestedLandings: this.seams.untestedLandings() } : {}),
         ...(this.unknownSince !== null ? { unknownSince: this.unknownSince } : this.oldestUnverifiedAt !== null ? { oldestUnverifiedAt: this.oldestUnverifiedAt } : {}),
       };

@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-more-tests-run-at-the-same-time",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T01:51:09.470Z",
+  "artifactPath": "upgrades/side-effects/group-more-tests-run-at-the-same-time.md",
+  "artifactSha256": "170f3663d6683d3efb95ef0347f98a2ecf373a292dccd44dbbb83735158b12f4",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/landingApart.ts",
+    "src/localVerify/mainHealth.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "src/localVerify/outsideRun.ts",
+    "src/localVerify/runtimeImportGraph.ts",
+    "tests/unit/localVerify/landingApart.test.ts",
+    "tests/unit/localVerify/mainHealth.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/rentalSecondTry.test.ts",
+    "tests/unit/localVerify/runtimeImportGraph.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two repairs of the machine that tests changes. One splits a run by what really needs a Mac, the other keeps the second lane open when the only doubt about main is a new leader. What a green result needs stays the same. One optional field in a record, no setting, no permission and no new authority.",
+  "eli16Path": "upgrades/side-effects/more-tests-run-at-the-same-time.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-more-tests-run-at-the-same-time.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "aefa81fd6dd1bc74ea6ea0b60309b397a6eac4e280e88a9cde22e1d5eb642a5d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T01:51:10.174Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer or job is added. The run and the check of main existed and end as before."
+  }
+}

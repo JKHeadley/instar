@@ -60,6 +60,8 @@ export interface OutsideOptions {
   tree: string;
   node: string;
   textOf: (path: string) => string | null;
+  /** Test files that stay on a Mac because of the change itself, beside those that ask for the platform. */
+  staysHome?: readonly string[];
   /** Ends every process of both parts. */
   stop: AbortController;
   /** Starts the program and waits for its answer (raw JSON). */
@@ -73,8 +75,8 @@ export interface OutsideOptions {
  * Both parts, joined. Null: more than OUTSIDE_RED_MAX files are red. Throws on every doubt: silence, another tree or
  * Node version, a file missing, double or unknown. No process of either part runs any more when it returns or throws.
  */
-export async function runOutside({ inventory, tree, node, textOf, stop, askOutside, runHome, askMac }: OutsideOptions): Promise<{ lanes: LaneRunInput[]; note: OutsideNote } | null> {
-  const assignments = rentalPartition(inventory, homeFiles(inventory, textOf));
+export async function runOutside({ inventory, tree, node, textOf, staysHome = [], stop, askOutside, runHome, askMac }: OutsideOptions): Promise<{ lanes: LaneRunInput[]; note: OutsideNote } | null> {
+  const assignments = rentalPartition(inventory, [...new Set([...homeFiles(inventory, textOf), ...staysHome])]);
   const away = assignments.filter((a) => a.host === 'linux');
   const outside = new Set(away.flatMap((a) => a.files));
   const readAnswer = (raw: string, host: 'linux' | 'mac'): OutsideAnswer => {

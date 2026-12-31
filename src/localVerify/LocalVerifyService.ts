@@ -7858,7 +7858,11 @@ export class LocalVerifyService {
     return this.ordinaryRuns(0).find((r) => (second && r.machine === second) || this.givenToSecondLane(r.entry, r.machine))?.entry ?? null;
   }
 
-  private mainIsHealthy(): boolean { return this.health.isHealthy() && this.health.snapshot().redHead === null; }
+  /**
+   * For the second lane and the machines outside only. A new leader alone does not close them: the first lane starts and
+   * lands then as well, and the change of the lead says nothing about main. A red check closes them.
+   */
+  private mainIsHealthy(): boolean { return (this.health.isHealthy() || this.health.suspectOnlyByNewLeader()) && this.health.snapshot().redHead === null; }
 
   /** While main is red nothing waits here: a repair must land as it does without a second lane. */
   private secondLaneGreen(record: LocalVerifyRecord): boolean {
