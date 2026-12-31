@@ -41,6 +41,8 @@ export interface ProjectMetric {
   caseName?: [string, string];
   /** One sentence in the project's own words about what the number does not show. */
   note?: string;
+  /** What one case must have to count, for whoever judges a milestone on this number: the name alone can't say it. Part of the check's hash. */
+  counts?: string;
   /** The goal counts only when held for this many days or weeks in a row (src/core/ProjectMetricRuns.ts). */
   inARow?: RunRule;
   /**
@@ -212,9 +214,12 @@ export function checkDefinitions(defs: ReadonlyArray<ProjectMetric>): string[] {
     if (!Number.isFinite(d.target)) out.push(`${d.id}: the target is not a number.`);
     if (!(d.freshForMinutes >= 15) || !Number.isFinite(d.freshForMinutes)) out.push(`${d.id}: a reading must count for at least 15 minutes.`);
     if (!(d.minCases >= 1) || !Number.isFinite(d.minCases)) out.push(`${d.id}: say how many cases a reading needs, at least one.`);
+    if (d.counts !== undefined && (typeof d.counts !== 'string' || !d.counts.trim())) out.push(`${d.id}: counts is one sentence about what one case must have.`);
     for (const [node, on] of Object.entries(d.stepDays ?? {})) if (!Object.hasOwn(d.steps ?? {}, node) || typeof on !== 'string' || new Date(Date.parse(on) || 0).toISOString().slice(0, 10) !== on) out.push(`${d.id}: stepDays names a day like 2026-01-31 for one of its steps (${node}).`);
     for (const [node, v] of Object.entries(d.steps ?? {})) if (!Number.isFinite(v)) out.push(`${d.id}: the step ${node} has no value.`);
   }
+  // The judge skips a rule longer than 2,000 characters (MomentumJudgment.ts), and that rule holds a number and all counter-numbers.
+  if (defs.reduce((n, d) => n + (typeof d.counts === 'string' ? d.counts.length : 0), 0) > 1200) out.push('All counts sentences together have at most 1200 characters: the judge of a milestone reads no more.');
   return out.length ? out : provesColours(defs);
 }
 

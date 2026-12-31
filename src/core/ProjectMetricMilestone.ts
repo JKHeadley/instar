@@ -16,7 +16,7 @@ export interface MilestoneMetric { metric: ProjectMetric & { reader: { program: 
 const SPEC = /^([a-z0-9-]{1,40})#([a-f0-9]{16})$/;
 export function parseMetricSpec(spec: string): { metricId: string; hash: string } | null { const m = SPEC.exec(spec.trim()); return m ? { metricId: m[1], hash: m[2] } : null; }
 
-const rules = (m: MilestoneMetric['metric']) => [m.id, m.role, m.kind, m.unit, m.better, m.target, m.freshForMinutes, m.minCases, Object.entries(m.steps ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), m.reader ? [m.reader.program, m.reader.args ?? []] : null, ...(m.goalFrom === undefined ? [] : [m.goalFrom]), ...(m.inARow === undefined ? [] : [['in a row', m.inARow.count, m.inARow.unit, m.inARow.with ?? [], Object.entries(m.inARow.steps ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))]])];
+const rules = (m: MilestoneMetric['metric']) => [m.id, m.role, m.kind, m.unit, m.better, m.target, m.freshForMinutes, m.minCases, Object.entries(m.steps ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), m.reader ? [m.reader.program, m.reader.args ?? []] : null, ...(m.goalFrom === undefined ? [] : [m.goalFrom]), ...(m.inARow === undefined ? [] : [['in a row', m.inARow.count, m.inARow.unit, m.inARow.with ?? [], Object.entries(m.inARow.steps ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))]]), ...(m.counts === undefined ? [] : [['counts', m.counts]])];
 /** Everything that decides whether the number is reached: its own rules and every counter-number's. Names are left out. */
 export function definitionHash(all: ReadonlyArray<MilestoneMetric['metric']>, metricId: string): string | null {
   const own = all.find((m) => m.id === metricId);
@@ -35,7 +35,7 @@ export function milestoneRule(all: ReadonlyArray<MilestoneMetric['metric']>, nod
   const counters = all.filter(m => m.role === 'counter' && m !== own);
   if (!Number.isFinite(step) || [own, ...counters].some(m => 'goalFrom' in m && m.goalFrom !== undefined)) return null;
   const describe = (m: MilestoneMetric['metric'], value: number) =>
-    `${m.name}, ${value} ${m.unit} or ${m.better === 'down' ? 'less' : 'more'}, at least ${m.minCases} cases, no older than ${m.freshForMinutes} minutes`;
+    `${m.name}, ${value} ${m.unit} or ${m.better === 'down' ? 'less' : 'more'}, at least ${m.minCases} cases, no older than ${m.freshForMinutes} minutes${m.counts === undefined ? '' : `, counted only when: ${m.counts.trim().replace(/\.$/, '')}`}`;
   const times = rowFor(own, nodeId);
   return [`${describe(own, step)}${times ? `, held for ${times} ${own.inARow!.unit}${times === 1 ? '' : 's'} in a row` : ''}`, ...counters.map(m => describe(m, m.target))].join('. Also ');
 }
