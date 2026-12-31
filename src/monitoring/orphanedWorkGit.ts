@@ -52,6 +52,7 @@ export function makeOrphanedWorkSentinelDeps(opts: {
   inboundLinks?: () => Promise<Set<string> | null>;
   notifyReader?: (events: OrphanedWorkEvent[], olderThan72Hours?: number) => Promise<boolean>;
   readerName?: () => string | null;
+  fileOnly?: boolean;
   deferSurface?: boolean;
   passesInWorker?: boolean;
   record?: (event: OrphanedWorkEvent) => void;
@@ -74,20 +75,32 @@ export function makeOrphanedWorkSentinelDeps(opts: {
     const out = new Set<string>();
     try {
       for (const line of fs.readFileSync(eventsLog, 'utf8').split('\n')) {
-        try { const e = JSON.parse(line) as OrphanedWorkEvent; if (e?.deliveredTo && e.path && e.workSig) out.add(`${e.path}::${e.workSig}`); } catch { /* skip malformed history */ }
+        try { const e = JSON.parse(line) as OrphanedWorkEvent; if ((e?.deliveredTo || (opts.fileOnly && e?.recordedLocally === true)) && e.path && e.workSig) out.add(`${e.path}::${e.workSig}`); } catch { /* skip malformed history */ }
       }
     } catch { /* first pass has no history */ }
     return out;
   };
 
-  const porcelain = (p: string): string => {
-    try { return readGit(['-C', p, 'status', '--porcelain'], p); }
-    catch { /* @silent-fallback-ok: best-effort porcelain ENRICHMENT for the captured detail/patch — the orphaned-work DETECTION itself runs through base.isClean()/hasUncommittedWork, never this helper; a failed status read just omits the detailed listing, it can never suppress a detection */ return ''; }
+  // The classifier inspects one path at a time. Use the same status for
+  // recency, signature and counts, refreshing it on every evaluation.
+  let inspected: { path: string; status: string | null } | undefined;
+  const stillPresent = (p: string) => {
+    try { fs.lstatSync(p); return true; }
+    catch (err) { return (err as NodeJS.ErrnoException).code !== 'ENOENT'; }
   };
+  const readStatus = (p: string): string | null => {
+    try {
+      fs.lstatSync(path.join(p, '.git')); // never fall through to a parent checkout
+      return readGit(['-C', p, 'status', '--porcelain'], p);
+    } catch { return null; } // unknown status still protects the copy
+  };
+  const porcelain = (p: string) => inspected?.path === p ? inspected.status : readStatus(p);
 
   const slug = (p: string): string => path.basename(p).replace(/[^a-z0-9-]+/gi, '-');
   const workDetails = (p: string) => {
-    const lines = porcelain(p).split('\n').filter(Boolean);
+    const status = porcelain(p);
+    if (status === null) return { statusUnknown: true as const, lastChangeAt: null };
+    const lines = status.split('\n').filter(Boolean);
     let newest = 0;
     for (const line of lines) {
       const rel = line.slice(3).trim();
@@ -99,7 +112,8 @@ export function makeOrphanedWorkSentinelDeps(opts: {
 
   return {
     preparePass: base.preparePass,
-    notifyReader: opts.notifyReader,
+    fileOnly: opts.fileOnly,
+    notifyReader: opts.fileOnly ? async () => true : opts.notifyReader,
     readerName: opts.readerName,
     deferSurface: opts.deferSurface,
     passesInWorker: opts.passesInWorker,
@@ -126,11 +140,19 @@ export function makeOrphanedWorkSentinelDeps(opts: {
     },
 
     hasUncommittedWork: (p: string): boolean => {
+      inspected = undefined;
+      // Do not let Git discover the parent repository for an unregistered folder.
+      try { fs.lstatSync(path.join(p, '.git')); }
+      catch {
+        inspected = { path: p, status: null };
+        return stillPresent(p);
+      }
       if (base.isClean(p)) return false;
-      // isClean answers "may this checkout be deleted", so an ignored file alone makes it say no.
-      // Work left behind is a changed or a new file; the reaper still keeps the rest.
-      try { return readGit(['-C', p, 'status', '--porcelain'], p).trim() !== ''; }
-      catch { return true; /* @silent-fallback-ok: a checkout that cannot be read stays reported, never passed over */ }
+      const status = readStatus(p);
+      inspected = { path: p, status };
+      if (status !== null) return status.trim() !== '';
+      // Removal can race the worker listing. Only confirmed absence is safe to skip.
+      return stillPresent(p);
     },
 
     isInUse: (p: string): boolean => base.isInUse(p),
@@ -141,7 +163,7 @@ export function makeOrphanedWorkSentinelDeps(opts: {
       // new signature and re-surfaces, while an unchanged frozen state dedupes.
       let diff = '';
       try { diff = readGit(['-C', p, 'diff', 'HEAD'], p); } catch { /* best-effort */ }
-      return crypto.createHash('sha256').update(porcelain(p) + '\x00' + diff).digest('hex').slice(0, 12);
+      return crypto.createHash('sha256').update((porcelain(p) ?? 'unknown') + '\x00' + diff).digest('hex').slice(0, 12);
     },
 
     lastActivityMs: (p: string): number | null => {
@@ -154,7 +176,7 @@ export function makeOrphanedWorkSentinelDeps(opts: {
         catch { /* missing/unreadable → ignore */ }
       };
       consider(path.join(p, '.git', 'index'));
-      for (const line of porcelain(p).split('\n')) {
+      for (const line of (porcelain(p) ?? '').split('\n')) {
         const rel = line.slice(3).trim(); // strip the 2-char status + space
         if (!rel) continue;
         // Rename lines look like "old -> new"; stat the new path.
@@ -185,10 +207,21 @@ export function makeOrphanedWorkSentinelDeps(opts: {
     },
 
     record: opts.record ?? ((event: OrphanedWorkEvent): void => {
-      try {
-        fs.mkdirSync(opts.stateDir, { recursive: true });
+      fs.mkdirSync(opts.stateDir, { recursive: true });
+      if (opts.fileOnly) {
+        // Do not concatenate a new finding with an interrupted append.
+        const fd = fs.openSync(eventsLog, 'a+');
+        try {
+          const size = fs.fstatSync(fd).size;
+          const last = Buffer.alloc(1);
+          if (size && (fs.readSync(fd, last, 0, 1, size - 1) !== 1 || last[0] !== 10)) {
+            throw new Error('The last abandoned work record is incomplete');
+          }
+          fs.appendFileSync(fd, JSON.stringify(event) + '\n', 'utf-8');
+        } finally { fs.closeSync(fd); }
+      } else {
         fs.appendFileSync(eventsLog, JSON.stringify(event) + '\n', 'utf-8');
-      } catch { /* recording is best-effort; never throw the scan pass */ }
+      }
     }),
 
     raiseAttention: opts.raiseAttention,

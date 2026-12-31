@@ -105,4 +105,17 @@ describe('OrphanedWorkSentinel lifecycle (e2e)', () => {
       enumerationFails = false;
     }
   });
+  it('wires file-only delivery to the worker and keeps the record without a session', async () => {
+    const { makeOrphanedWorkSentinelDeps } = await import('../../src/monitoring/orphanedWorkGit.js');
+    const options = { instarRepo: tmpDir, worktreesDir: path.join(tmpDir, 'copies'), stateDir, fileOnly: true, passesInWorker: true };
+    const watcher = new OrphanedWorkSentinel(makeOrphanedWorkSentinelDeps(options), { enabled: true });
+    const event = { path: 'kept', branch: null, ts: 100, workSig: 'test', preserved: false };
+    expect(await watcher.acceptWorkerEvents([event])).toBe(true);
+    const entry = JSON.parse(fs.readFileSync(path.join(stateDir, 'orphaned-work.jsonl'), 'utf8'));
+    expect(entry).toMatchObject({ path: 'kept', recordedLocally: true });
+    expect(entry.deliveredTo).toBeUndefined();
+    const serverCode = fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf8');
+    expect(serverCode).toContain("orphanedReader === 'file-only'");
+    expect(serverCode.match(/fileOnly: orphanedFileOnly/g)).toHaveLength(2);
+  });
 });

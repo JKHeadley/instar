@@ -96,6 +96,8 @@ export interface OrphanedWorkEvent {
   preserved: boolean;
   preserveError?: string;
   headSha?: string;
+  statusUnknown?: boolean;
+  recordedLocally?: true;
   changedFiles?: number;
   newFiles?: number;
   lastChangeAt?: number | null;
@@ -113,10 +115,12 @@ export interface OrphanedWorkSentinelDeps {
   notifyReader?: (events: OrphanedWorkEvent[], olderThan72Hours?: number) => Promise<boolean>;
   /** Previously delivered path/signature keys, read from the durable log. */
   loadReported?: () => Set<string>;
-  workDetails?: (path: string) => Pick<OrphanedWorkEvent, 'changedFiles' | 'newFiles' | 'lastChangeAt'>;
+  workDetails?: (path: string) => Pick<OrphanedWorkEvent, 'changedFiles' | 'newFiles' | 'lastChangeAt' | 'statusUnknown'>;
   readerName?: () => string | null;
   /** The passes run in the worker: snapshot() answers from the last one and starts no look here. */
   passesInWorker?: boolean;
+  /** The local ledger is the delivery destination. */
+  fileOnly?: boolean;
   /** Worker mode returns candidates without recording or emitting evidence. */
   deferSurface?: boolean;
   /**
@@ -324,9 +328,15 @@ export class OrphanedWorkSentinel extends EventEmitter {
     this.lastEnumerationOk = true;
     this.lastEnumerationError = null;
     if (!events.length) return true; // the count of old copies travels with a report, it is none by itself
-    const reportable = events.slice(0, this.cfg.maxFlagsPerPass);
+    const candidates = this.deps.fileOnly
+      ? events.filter(e => !this.flagged.has(`${e.path}::${e.workSig}`))
+      : events;
+    const reportable = candidates.slice(0, this.cfg.maxFlagsPerPass);
     if (!this.deps.notifyReader || !(await this.deps.notifyReader(reportable, olderThan72Hours))) return false;
-    reportable.forEach((event) => this.surface(event));
+    for (const event of reportable) {
+      this.surface(event);
+      if (!this.lastEnumerationOk) return false;
+    }
     return true;
   }
 
@@ -340,16 +350,26 @@ export class OrphanedWorkSentinel extends EventEmitter {
   surface(event: OrphanedWorkEvent): boolean {
     const key = `${event.path}::${event.workSig}`;
     if (this.flagged.has(key)) return false;
+    if (this.deps.fileOnly) {
+      // The ledger is the only delivery. A failed append must leave the key retryable.
+      try { this.deps.record({ ...event, recordedLocally: true }); }
+      catch (err) {
+        this.recordWorkerFailure('Could not save abandoned edits: ' + summarizeEnumerationError(err));
+        return false;
+      }
+    }
     this.flagged.add(key);
     featureEvidence.record('monitoring.orphanedWorkSentinel', {
       kind: event.preserveError ? 'error' : 'fired',
       reason: event.preserveError ? 'preserve-commit-failed' : 'orphaned-work-flagged',
       context: { worktreePath: event.path, branch: event.branch ?? null, workSig: event.workSig, preserved: event.preserved, preserveWork: this.cfg.preserveWork, flaggedThisProcess: this.flagged.size },
     });
-    const recorded = this.deps.readerName?.() ? { ...event, deliveredTo: this.deps.readerName!()! } : event;
-    try { this.deps.record(recorded); } catch (err) {
-      // @silent-fallback-ok — named in the server log; the reader already has the report.
-      this.warn(`[orphaned-work-sentinel] recording a report FAILED: ${summarizeEnumerationError(err)}`);
+    if (!this.deps.fileOnly) {
+      const recorded = this.deps.readerName?.() ? { ...event, deliveredTo: this.deps.readerName!()! } : event;
+      try { this.deps.record(recorded); } catch (err) {
+        // @silent-fallback-ok — the named reader already has the report.
+        this.warn(`[orphaned-work-sentinel] recording a report FAILED: ${summarizeEnumerationError(err)}`);
+      }
     }
     try { this.deps.raiseAttention?.(event); } catch { /* attention must never throw the pass */ }
     this.emit('orphaned-work-detected', event);

@@ -38,3 +38,13 @@ Unit (classifier both sides of every gate; dedupe; preserve-gating; real-git dep
 ## Hardening note (the partner fix)
 
 This is the structural backstop for the *recovery* side of the "follow-through dies with its session" class. The *prevention* side — a build/autonomous session must run its tests in the FOREGROUND and commit before yielding, never "stand by" for a background run — is enforced through the build/autonomous skill discipline and the autonomous completion-condition (which judges surfaced evidence, so a session that yields without committing does not satisfy "PR open + green"). The sentinel guarantees that even when prevention fails, the loss is detected and surfaced rather than silent.
+
+## Local delivery when a cleanup process reads the list
+
+An operator can set `monitoring.orphanedWorkSentinel.reader` to `file-only` if the cleanup process already reads the list. A named session still receives its grouped handoff. An omitted reader continues to leave findings available for a later pass. No default changes.
+
+The worker continues to evaluate copies and return candidates. Only the server writes to `state/orphaned-work.jsonl`. Local delivery succeeds when the append succeeds. Do not mark a local row as a message sent to a session. Preserve existing path and signature deduplication across restarts. If writing fails, expose the failure through the existing scan status and retry the unsaved finding. Keep the 72-hour cutoff for letters. Include older findings in local delivery and expose all evaluations to the cleanup process. Local entries suppress duplicate local records after restart. They do not suppress an actual message if a named reader is restored.
+
+A copy can disappear between listing and inspection. Skip a confirmed missing path. If Git cannot report status for an existing copy, keep it under review and mark counts unknown. Do not treat an unreadable checkout as clean. This change grants no authority to remove files.
+
+Confirm that a local consumer protects a changed copy, including when the list or scan is unavailable. Roll back by restoring the original session name. The list and old entries remain in place.

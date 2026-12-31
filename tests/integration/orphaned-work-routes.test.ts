@@ -80,4 +80,18 @@ describe('GET /orphaned-work (integration)', () => {
     expect(res.body.orphanedCount).toBe(1);
     expect(res.body.evaluations[0]).toMatchObject({ path: '/wt/stranded', verdict: 'orphaned' });
   });
+  it('reports an unsuccessful scan over HTTP if the local list cannot be written', async () => {
+    const ctx = baseContext();
+    const options = { instarRepo: '/unused', worktreesDir: '/unused', stateDir: '/unused', fileOnly: true, passesInWorker: true,
+      record: () => { throw new Error('no space'); }, now: () => 1234567 };
+    const { makeOrphanedWorkSentinelDeps } = await import('../../src/monitoring/orphanedWorkGit.js');
+    const sentinel = new OrphanedWorkSentinel(makeOrphanedWorkSentinelDeps(options), { enabled: true });
+    await sentinel.acceptWorkerEvents([{ path: 'project', branch: null, ts: 1, workSig: 'a', preserved: false }]);
+    (ctx as any).orphanedWorkSentinel = sentinel;
+    const app = express();
+    app.use('/', createRoutes(ctx));
+    const res = await request(app).get('/orphaned-work');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ lastPassAt: 1234567, enumerationOk: false, orphanedCount: null });
+  });
 });
