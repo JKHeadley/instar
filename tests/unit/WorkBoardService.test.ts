@@ -3,7 +3,12 @@
  * the owner-set limits, the credential check, the daily ceiling and the soft budget, stale-tap
  * refusals, restricting taps always accepted, and the index staying in step with replicated applies.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { feedbackLink, feedbackRepo, report, standard } from '../fixtures/feedbackCardRepo.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardService, resolveWorkBoardSettings, validateSettingsPatch, transcriptLineFor, lineIdFor, type WorkPrincipal } from '../../src/core/WorkBoardService.js';
 import { workCardRecordStoreSchema, buildRecord, sha256Hex, type UnionEntry } from '../../src/core/WorkCardStore.js';
@@ -39,6 +44,111 @@ function makeService(over: Partial<{ maxAgentCardsPerDay: number; softOpenCards:
 }
 
 const card = { title: 'Pick a venue', need: 'Choose one', doneWhen: [{ id: 'd1', text: 'Booked', certify: 'agent-may-certify' }], outward: false };
+
+describe('Design feedback closure', () => {
+  it('keeps the feedback link when an edit would remove the check and leaves unrelated cards alone', () => {
+    const { svc } = makeService();
+    const linked = svc.createCard(OWNER, { ...card, links: [feedbackLink] });
+    const other = svc.createCard(OWNER, { ...card, title: 'Discuss DF-8765', links: [{ label: 'Notes', url: 'https://example.com' }] });
+    if (!linked.ok || !other.ok) throw new Error('create');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'feedback-edit-'));
+    try {
+      const repo = feedbackRepo(root);
+      repo.publish(report(linked.cardId));
+      expect(svc.edit(AGENT, linked.cardId, { links: [] })).toMatchObject({ error: 'design-feedback-required' });
+      repo.publish(report(other.cardId));
+      expect(svc.edit(AGENT, linked.cardId, { links: [] }).ok).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'design feedback fixture' });
+    }
+    expect(svc.addEvidence(AGENT, other.cardId, { itemId: 'd1', text: 'Checked.' }).ok).toBe(true);
+    expect(svc.view(other.cardId)!.card.done).toBe(false);
+    expect(svc.claimDone(AGENT, other.cardId).ok).toBe(true);
+  }, 60_000);
+
+  it('leaves closure to the request gate when another promise is outstanding', () => {
+    const { svc } = makeService();
+    const made = svc.createCard(OWNER, { ...card, links: [feedbackLink],
+      refs: ['unit:first', 'unit:second'].map(id => ({ kind: 'commitment', id })) });
+    if (!made.ok) throw new Error(made.error);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'feedback-promises-'));
+    try {
+      feedbackRepo(root).publish(report(made.cardId));
+      expect(svc.addEvidence(AGENT, made.cardId, { itemId: 'd1', text: 'First result.' }))
+        .toMatchObject({ ok: true, evidenceId: expect.any(String), message: expect.stringContaining('promises') });
+      expect(svc.view(made.cardId)!.card.done).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'design feedback fixture' });
+    }
+  }, 30_000);
+
+  it('returns the saved evidence id when an earlier item predates approval', () => {
+    const { svc } = makeService();
+    const made = svc.createCard(AGENT, { ...card, links: [feedbackLink],
+      doneWhen: [...card.doneWhen, { ...card.doneWhen[0], id: 'd2', text: 'Compare tabs' }] });
+    if (!made.ok) throw new Error(made.error);
+    const id = made.cardId;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'feedback-progress-'));
+    try {
+      feedbackRepo(root).publish(report(id));
+      expect(svc.addEvidence(AGENT, id, { itemId: 'd1', text: 'Initial result.' }).ok).toBe(true);
+      expect(svc.tap(OWNER, id, { action: 'approve', materialHash: svc.view(id)!.card.materialHash }).ok).toBe(true);
+      const saved = svc.addEvidence(AGENT, id, { itemId: 'd2', text: 'Compared.' });
+      const current = svc.view(id)!.card;
+      expect(current.done).toBe(false);
+      expect(current.evidence).toHaveLength(2);
+      expect(saved).toMatchObject({ ok: true, evidenceId: current.evidence.find(x => x.itemId === 'd2')!.id,
+        message: expect.stringContaining('older than the approval') });
+    } finally {
+      vi.unstubAllEnvs();
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'design feedback fixture' });
+    }
+  }, 30_000);
+
+  it('checks the diagnosis, earned rule, web page and version, shipped comparison and regression file before closing', () => {
+    const { svc } = makeService();
+    const made = svc.createCard(OWNER, { ...card, links: [feedbackLink] });
+    if (!made.ok) throw new Error(made.error);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'feedback-card-'));
+    try {
+      const repo = feedbackRepo(root);
+      const full = report(made.cardId);
+      const cases = [
+        ['', standard, 'this card'],
+        [full.replace('Web, iPhone, Mac', 'All'), standard, 'by name'],
+        [full.replace('2.4 | 2.4', '2.10 | 2.9'), standard, 'Web'],
+        [full.replace('tests/tabs.test.ts', 'App: mobile/labels (stated, not checked)'), standard, 'regression'],
+        [full.replace('## Diagnosis', '## Notes'), standard, 'diagnosis'],
+        [full, standard.replace('Earned from', 'Source'), 'Earned from'],
+        [full.replace('| Web | /tabs |', '| Web | |'), standard, 'Web'],
+        [full.replace('2.4 | 2.4', ' | '), standard, 'Web'],
+        [full.replace('shipped 7 | shipped 7', 'shipped 7 | shipped 6'), standard, 'iPhone'],
+        [full.replace('shipped 9 | shipped 9', '9 | 9'), standard, 'Mac'],
+        [full.replace('tabs.test.ts', 'absent.test.ts'), standard, 'regression'],
+        [full.replace('Regression check', 'Notes'), standard, 'regression'],
+        [full.replace(made.cardId, 'wc_aaaaaaaaaaaaaaaa'), standard, 'this card'],
+      ];
+      for (const [text, rules, reason] of cases) {
+        repo.publish(text, rules);
+        expect(svc.addEvidence(AGENT, made.cardId, { itemId: 'd1', text: 'Checked.' }), reason)
+          .toMatchObject({ ok: true, message: expect.stringContaining(reason) });
+        expect(svc.view(made.cardId)!.card.done).toBe(false);
+      }
+      expect(svc.view(made.cardId)!.card.evidence).toHaveLength(cases.length);
+      const app = full.replace('Web, iPhone, Mac', 'Mac').replace('shipped 9 | shipped 9', 'shipped 9 | shipped 10')
+        .replace('tests/tabs.test.ts', 'App: mobile/labels');
+      repo.publish(app);
+      expect(svc.claimDone(AGENT, made.cardId).ok).toBe(false);
+      repo.publish(app.replace('mobile/labels', 'mobile/labels (stated, not checked)'));
+      expect(svc.claimDone(AGENT, made.cardId).ok).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'design feedback fixture' });
+    }
+  }, 60_000);
+});
 
 describe('WorkBoardService — who may write what', () => {
   let t: ReturnType<typeof makeService>;

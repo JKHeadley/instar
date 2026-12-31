@@ -11,6 +11,7 @@
  * claimed, confirmed, reopened; a stale tap refused; and a restart (a fresh index from the
  * journal, across a rotation) that still shows the approval.
  */
+import { feedbackLink, feedbackRepo, report } from '../fixtures/feedbackCardRepo.js';
 import { describe, it, expect, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -115,6 +116,38 @@ function mkRuntime(stateDir: string, opts: { rotateBytes?: number } = {}): Rig {
 }
 
 describe('Work Board E2E (feature is alive)', () => {
+  it('keeps the card open until Mac joins Web and iPhone on main and then closes without a tap', () => {
+    const { stateDir } = mkConfig(true);
+    const rig = mkRuntime(stateDir);
+    rig.runtime.start();
+    try {
+      const repo = feedbackRepo(stateDir);
+      const svc = rig.runtime.svc;
+      const need = 'Show labels on tabs.';
+      const made = svc.createCard({ kind: 'agent', server: true }, {
+        title: 'Tab labels', need, links: [feedbackLink], outward: false,
+        requester: { personKey: 'owner', isOwner: true }, requestTextHash: sha256Hex(need),
+        doneWhen: [{ id: 'fix', text: 'Check the labels', certify: 'agent-may-certify' }],
+      });
+      if (!made.ok) throw new Error(made.error);
+      const id = made.cardId;
+      const evidence = () => svc.addEvidence({ kind: 'agent' }, id, { itemId: 'fix', text: 'Reviewed the tabs.' });
+      const full = report(id).replace('2.4 | 2.4', '2.9 | 2.10');
+      repo.publish(full.replace(/^\| Mac .+$/m, ''));
+      fs.writeFileSync(repo.file, full);
+      expect(evidence()).toMatchObject({ ok: true, message: expect.stringContaining('Mac') });
+      expect(svc.view(id)!.card).toMatchObject({ done: false, evidence: [expect.objectContaining({ itemId: 'fix' })], requestApproved: true });
+      repo.publish(full);
+      expect(evidence().ok).toBe(true);
+      expect(svc.view(id)!.card).toMatchObject({ done: true, needsConfirm: false, taps: [] });
+      expect(rig.lines).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      rig.runtime.stop();
+      rig.journal.close();
+    }
+  }, 30_000);
+
   it('with the feature off every route answers an honest 503', async () => {
     const { config, stateDir } = mkConfig(false);
     const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir) });
