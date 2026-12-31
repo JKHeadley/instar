@@ -14,7 +14,7 @@ import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, s12bGateOpen as 
 import { metricCheckGateOpen, PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY } from '../core/ProjectMomentumRecords.js';
 import { getProjectMetrics } from './projectMetricsWiring.js';
 import { readListMomentum } from './projectListMomentum.js';
-import { publicationOnly, metricCheckReader, setMetricCheckGate } from './projectMomentumMetricCheck.js';
+import { publicationOnly, metricCheckReader, setMetricCheckGate, stepMarkSources } from './projectMomentumMetricCheck.js';
 import { PURPOSE_REVIEW_CAPABILITY } from '../core/PurposeReviewRecords.js';
 
 /** S11 §12: a purpose-review call's cost in cents from its reported tokens ($3 per million input, $15 per million output). */
@@ -361,6 +361,9 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   checks.start();
   // ── Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md): dark behind the switch and its own gate. ──
   const { buildCaptureRuntime, captureSourceReadings } = await import('./projectMomentumCaptureRuntime.js');
+  // A step's own measured numbers are linked sources too; both looks read them through the same reader map.
+  const _pmMarks = stepMarkSources();
+  const _pmCaptureReaders = { ..._pmReaders, metric: _pmMarks.read };
   let s10: import('./projectMomentumS10Runtime.js').S10Runtime | null = null;
   let _s10TickOne: ((k: string) => Promise<unknown>) | null = null;
   let _s10QueuePending: ((k: string) => boolean) | null = null;
@@ -383,8 +386,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({ type: r.type as import('../core/ProjectMomentumRecords.js').MomentumRecordType, writerRole: 'server', conversationKey: r.conversationKey, recordKey, body: r.body })) as { outcome: string };
       },
       runningSessions: d.runningSessions, ...(d.sessionWorkState ? { sessionWorkState: d.sessionWorkState } : {}),
-      readSources: (ids) => captureSourceReadings(_pmReaders as never, ids),
-      linkedSourceIds: (k) => { const r = _pmRead(); if (!r.complete) return []; const v = _s10Fold(k, r.entries, Date.now()); return [...new Set(v.nodes.filter((n) => n.runnable && !n.heldByWait).flatMap((n) => _s10Linked(n, v.waits)))]; },
+      readSources: (ids) => captureSourceReadings(_pmCaptureReaders as never, ids),
+      linkedSourceIds: (k) => { const r = _pmRead(); if (!r.complete) return []; const v = _s10Fold(k, r.entries, Date.now()); const marks = _pmMarks.stepMarks(k); return [...new Set(v.nodes.filter((n) => n.runnable && !n.heldByWait).flatMap((n) => _s10Linked(n, v.waits, marks)))]; },
       cos: {
         recordChainLink: (k, link) => { const cos = cosOf(); return cos?.recordChainLink ? cos.recordChainLink(k, link) : { outcome: 'disabled' }; },
         recordBackgroundLive: (k, a, v) => { const cos = cosOf(); return cos?.recordBackgroundLive ? cos.recordBackgroundLive(k, a, v) : { outcome: 'disabled' }; },
@@ -422,7 +425,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     subscribeStop: d.subscribeStop,
     runningSessions: d.runningSessions,
     sessionWorkState: d.sessionWorkState,
-    readers: _pmReaders as never,
+    readers: _pmCaptureReaders as never,
+    stepMarks: _pmMarks.stepMarks,
     ownLogins: (() => {
       // The agent's own identities (§6): its GitHub login (read through the PR reader's runner, retried with backoff
       // 1, 2, 4 ... up to 30 minutes) and its git commit email (`git config user.email` in the project directory; an

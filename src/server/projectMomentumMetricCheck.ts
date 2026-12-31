@@ -3,6 +3,7 @@
  * the gate, the write route asks it, and the metrics service answers the reader.
  */
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
+import type { StepMark } from '../core/MomentumCaptureService.js';
 import { getProjectMetrics } from './projectMetricsWiring.js';
 
 export interface MetricCheckNode { conversationKey: string; nodeId: string; spec: string }
@@ -19,6 +20,21 @@ export function publicationOnly(key: string, nodeId: string, metrics = getProjec
   const project = metrics?.project(key);
   if (!project || (project.state !== 'ok' && project.state !== 'not-measured-yet')) return null;
   return !project.metrics.some(m => m.steps.some(step => step.nodeId === nodeId));
+}
+
+/**
+ * The project's own numbers for Momentum's turn-end look: which step each one counts for, and the reader of their sources.
+ * The look asks for the marks first and reads them right after, so the reader answers from that same answer.
+ */
+export function stepMarkSources(metrics = getProjectMetrics): { stepMarks: (key: string) => StepMark[]; read: (ref: string) => Promise<SourceReading> } {
+  const asked = new Map<string, SourceReading>();
+  return {
+    stepMarks: (key) => (metrics()?.stepMarks(key) ?? []).map((m) => {
+      asked.set(m.sourceId.slice('metric:'.length), { ok: true, state: 'measured', eventAt: m.at, fingerprint: `${m.better}:${m.best}` });
+      return { nodeId: m.nodeId, sourceId: m.sourceId };
+    }),
+    read: async (ref) => asked.get(ref) ?? { ok: false, reason: 'metric-not-asked' },
+  };
 }
 
 export const metricCheckReader: MetricCheckReader & { definition: (n: MetricCheckNode) => string | null } = {

@@ -386,6 +386,28 @@ export class ProjectMetricsService {
     });
   }
 
+  /**
+   * The project's results as sources of the steps they count for (Momentum's turn-end look). The value is the best one this
+   * program version read under this definition, cut off at the step's own value: a repeated, older, stale or worse reading
+   * leaves it as it is, and a changed definition or program is another source with a new start.
+   */
+  stepMarks(key: string): Array<{ nodeId: string; sourceId: string; best: number; better: 'up' | 'down'; at: number }> {
+    const metrics = this.definition(key)?.def?.metrics ?? [];
+    return metrics.filter((m) => m.role === 'result' && m.steps).flatMap((m) => {
+      const reader = this.fingerprint(m);
+      if (!reader) return [];
+      const good = (this.load().get(`${key} ${m.id}`) ?? []).filter((r) => r.reader === reader && typeof r.value === 'number' && Number.isFinite(r.value) &&
+        r.cases >= m.minCases && Number.isFinite(r.at) && r.recordedAt - r.at <= m.freshForMinutes * 60_000);
+      if (!good.length) return [];
+      const start = crypto.createHash('sha256').update(JSON.stringify([key, reader, definitionHash(metrics, m.id)])).digest('hex').slice(0, 16);
+      return Object.entries(m.steps!).filter(([, goal]) => Number.isFinite(goal)).map(([nodeId, goal]) => {
+        const capped = (r: StoredReading): number => (m.better === 'up' ? Math.min(r.value!, goal) : Math.max(r.value!, goal));
+        const first = good.reduce((a, r) => ((m.better === 'up' ? capped(r) > capped(a) : capped(r) < capped(a)) ? r : a));
+        return { nodeId, sourceId: `metric:${m.id}/${nodeId}#${start}`, best: capped(first), better: m.better, at: first.at };
+      });
+    });
+  }
+
   /** Is this project measured here? */
   here(key: string): boolean { return this.definition(key) !== null; }
 
