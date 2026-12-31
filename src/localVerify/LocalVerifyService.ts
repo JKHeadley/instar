@@ -3319,6 +3319,10 @@ export class LocalVerifyService {
             : !receiptHistoryValid ? 'prior-main-not-clean-or-unknown' : 'receipt-mismatch';
         this.mainStartupReceiptRefused = { headSha: sha, at: new Date(now).toISOString(), reason: receiptRefusal };
         this.audit({ event: 'main-startup-receipt-rejected', headSha: sha, reason: receiptRefusal });
+        if (receiptRefusal === 'prior-main-not-clean-or-unknown' && this.missesReceiptOnlyBySecondTry(sha)) {
+          this.audit({ event: 'main-check-left-to-clock', headSha: sha, reason: 'second-try' });
+          return;
+        }
         // A stale or unusable receipt requires a local baseline, even when a peer
         // already has this same head reserved. `rerun` bypasses remote-main dedupe;
         // a peer's green cannot establish this machine's independent baseline.
@@ -3541,10 +3545,34 @@ export class LocalVerifyService {
    * Harm prevented: a restart restoring a credit over a suspicion-driven check that never ran.
    */
   private voidMainCreditReceiptForMustRun(head: string): void {
+    const secondTry = this.trust();
+    if (secondTry.mainSecondTry?.head === head) {
+      delete secondTry.mainSecondTry;
+      if (!this.saveTrust()) this.failEqualTreeRetryHistoryPersistence('main-second-try-delete-failed');
+    }
     const receipt = this.trust().mainCredit;
     if (receipt?.head !== head && receipt?.followingRelease?.head !== head && this.openingCredit?.release !== head) return;
     this.audit({ event: 'main-credit-receipt-voided', headSha: head, reason: 'must-run-check-owed' });
     if (!this.saveMainCreditReceipt(null)) this.failEqualTreeRetryHistoryPersistence('main-credit-receipt-delete-failed');
+  }
+
+  /** Main is green at `head`, only not at the first try. If this cannot be written, a restart checks the head at once. */
+  private rememberMainSecondTry(head: string): void {
+    this.trust().mainSecondTry = { head, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion };
+    this.saveTrust();
+  }
+
+  /**
+   * Does the receipt of `head` miss for no other reason than a second try? Then the clock's check covers
+   * it, as it covers every landing without a credit. Any other or unreadable history, or another leader
+   * in between: no.
+   */
+  private missesReceiptOnlyBySecondTry(head: string): boolean {
+    const { mainSecondTry: known, holding } = this.trust();
+    const lease = this.leaseState();
+    if (!holding || !lease.holds || holdingDecision(holding, lease, this.cfg.machineId) !== 'keep') return false;
+    return known?.head === head && known.verifierVersion === this.cfg.verifierVersion && known.policyHash === this.policyHash
+      && known.nodeVersion === this.cfg.nodeVersion && !this.readFlakyHistory().unreadable && this.clockBringsMainBaseline();
   }
 
   /**
@@ -4297,8 +4325,10 @@ export class LocalVerifyService {
         !!entry && entry.kind === 'main' && !entry.remote && entry.headSha === sha && entry.explicitRerun === true;
       // A release-carried credit keeps a receipt bound to its own evidence key (the tested base) and tested
       // tree, separate from the release parent and the landing tree; a restart re-proves it before restoring.
-      const receiptKept = !this.retriedMainBaseline && !record.flakyRetried?.length && !!creditTrust.holding
-        && !this.queue.some(mustRunOwed) && !mustRunOwed(this.starting ?? undefined) && !mustRunOwed(this.inFlight?.entry)
+      const nothingOwed = !!creditTrust.holding && !this.queue.some(mustRunOwed)
+        && !mustRunOwed(this.starting ?? undefined) && !mustRunOwed(this.inFlight?.entry);
+      if (nothingOwed && record.flakyRetried?.length) this.rememberMainSecondTry(sha);
+      const receiptKept = !this.retriedMainBaseline && !record.flakyRetried?.length && nothingOwed
         && (localRunFinishedAt !== null || ((!!proofAttemptId || !!carried) && anchorIsBaseline));
       this.saveMainCreditReceipt(receiptKept ? {
         head: landingSha, tree: landingTree, pr, prHead: headSha, proofBaseSha: carried ? carried.testedBase : proofBaseSha,
@@ -4395,6 +4425,11 @@ export class LocalVerifyService {
         && !this.parentResultPending(sha, true) && !this.parentResultPending(parent, true)) {
       // Preserve the tested commit and its clock. The new head owns no debit.
       this.saveMainCreditReceipt({ ...receipt, followingRelease: { head: sha, tree: info.tree, delta: info.releaseDelta } });
+    }
+    const secondTry = this.trust().mainSecondTry;
+    if (secondTry?.head === parent) {
+      secondTry.head = sha; // the rest stays: a release proves nothing about the program that noted it
+      this.saveTrust();
     }
     this.audit({ event: 'main-release-credit', headSha: sha, parent, delta: info.releaseDelta });
     return true;
@@ -14618,6 +14653,7 @@ export class LocalVerifyService {
       : null;
     const repeatedMainFiles = mainRetryState.repeats.map((file) => ({ file, firstSeenAt: this.equalTreeRepeatRetryFiles.get(file) ?? null }));
     const repeatedMainRetry = mainRetryState.repeats.length > 0;
+    const cleanButForSecondTry = record.outcome === 'success' && source === 'local' && !retryHistory?.unreadable;
     const cleanLocalMainCandidate = record.outcome === 'success' && source === 'local'
       && mainRetryState.files.length === 0;
     // Missing history is unknown. A damaged file could hide a recorded repeat.
@@ -14630,6 +14666,7 @@ export class LocalVerifyService {
     }
     if (repeatedMainRetry) {
       this.invalidateMainBaselineForRepeatRetry();
+      if (cleanButForSecondTry) this.rememberMainSecondTry(head);
       this.audit({ event: 'main-equal-tree-repeat-retry', headSha: head, reason: 'repeat-retry', files: repeatedMainFiles,
         windowMs: EQUAL_TREE_REPEAT_RETRY_WINDOW_MS });
       this.reportEqualTreeRepeatRetry(mainRetryState.repeats, { headSha: head, phase: 'main' });
