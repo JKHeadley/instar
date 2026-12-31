@@ -68,6 +68,7 @@ import { peerReadAllowed, poolPeerFetch } from './poolPeerFetch.js';
 import { MachineIdentityManager } from '../core/MachineIdentity.js';
 import { ownMachineId } from '../core/localOwnerTicket.js';
 import type { RouteContext } from './routes.js';
+import { readThrowawayRecord } from '../core/ThrowawayAgentGuard.js';
 import { MobileOwnNames, normalizeRequestHost, type TailscaleExec } from '../core/MobileOwnNames.js';
 import { MobileChatRequestStore, payloadHash, requestIdAgeOk, requestIdTime } from '../core/MobileChatRequests.js';
 import type { MobilePushService, PushTrigger, InfoSubject } from '../core/MobilePush.js';
@@ -452,6 +453,8 @@ export class MobilePairingService {
     this.confirm = new ConfirmationCodes(now);
     this.replay = new ReplayGuard(now);
     this.now = now;
+    // Startup may have backfilled the record on disk after loading the config. A kept agent is a lasting one.
+    const trial = deps.config.throwawayAgent ?? (deps.config.projectDir ? readThrowawayRecord(deps.config.projectDir) : null);
     this.ownNames = isMobileMultiRouteEnabled(deps.config) ? new MobileOwnNames({
       stateDir: deps.stateDir,
       port: deps.config.port,
@@ -462,6 +465,7 @@ export class MobilePairingService {
       siblingClaims: (host) => this.siblingClaiming(host) !== null,
       pingPath: MOBILE_PING_PATH,
       active: () => this.enabled(),
+      throwaway: !!trial && !trial.keep,
       exec: deps.tailscaleExec ?? null,
       isWsl: deps.isWsl,
       fetchFn: deps.fetchFn,
