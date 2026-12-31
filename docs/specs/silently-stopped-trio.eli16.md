@@ -18,7 +18,7 @@ All three are the same failure class: agent silently stopped doing work, nobody 
 
 **A — WorktreeManager uses clone instead of worktree for cross-project work.** When I need a separate working copy of the instar repo (or any project outside agent home), the manager now does `git clone` instead of `git worktree add`. A clone is a fully self-contained repo with its own .git folder living entirely under agent home. macOS can revoke the source path and the clone keeps working. A one-time migration converts existing worktrees to clones on next update — your branches and uncommitted work survive.
 
-**B — A new SocketDisconnectSentinel watches every active session for "socket connection closed unexpectedly" and similar disconnect strings.** When it fires, you get a plain-English Telegram message immediately ("name lost its connection to Claude Code, trying to recover"), then a recovery staircase — send Ctrl+C + Enter, wait, see if the session comes back. Four attempts; if it can't recover, one final notice says so. Mirrors the RateLimitSentinel pattern that already protects us against the rate-limit case.
+**B — A new SocketDisconnectSentinel watches every active session for "socket connection closed unexpectedly" and similar disconnect strings.** When it fires, a recovery staircase begins: press Enter, wait, see if the session comes back. Nobody is told before that. Four attempts; if it can't recover, one final notice says so, in the conversation of the session that lost its connection. Mirrors the RateLimitSentinel pattern that already protects us against the rate-limit case.
 
 **C — A new ActiveWorkSilenceSentinel watches every session in the registry, regardless of topic binding.** If a session had output recently and then hasn't produced output for 15 minutes, it tries one gentle nudge (an empty tmux send-keys to wake the pane), waits 30 seconds, and either sees the session unstick OR sends a notice that names the session and says how long it has been quiet.
 
@@ -30,7 +30,7 @@ Per the no-deferrals rule we just shipped in PR #331 — and per your directive 
 
 ## What gets safer for every agent, not just for me
 
-- Any agent on any machine whose Claude Code connection drops gets self-recovery + a Telegram heads-up within 15 seconds.
+- Any agent on any machine whose Claude Code connection drops starts its own recovery within 15 seconds. Only if that fails does the person get a notice, in the conversation of that session.
 - Any agent that's working and then freezes for any reason gets an alert within 15 minutes — no need for the freeze to be "long-running process stuck" or "user is waiting."
 - Any agent doing cross-project work in a worktree gets a self-contained checkout that the macOS sandbox can't kill mid-session.
 

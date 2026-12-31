@@ -22,8 +22,10 @@ import {
   buildContextWedgeDeps,
   OutputActivityTracker,
   looksActivelyWorking,
+  openLostConnections,
   type SentinelSessionSurface,
 } from '../../../src/monitoring/sentinelWiring.js';
+import { detectSocketDisconnect } from '../../../src/monitoring/SocketDisconnectSentinel.js';
 
 interface Call { tmuxSession: string; key?: string; lines?: number; }
 
@@ -93,7 +95,7 @@ describe('makeAttentionPoster', () => {
 
 describe('buildSocketDisconnectDeps — wiring integrity', () => {
   it('all deps are real functions, not null/no-op', () => {
-    const deps = buildSocketDisconnectDeps({ sessions: makeSurface(), escalate: async () => {} });
+    const deps = buildSocketDisconnectDeps({ sessions: makeSurface() });
     expect(typeof deps.getRecentOutput).toBe('function');
     expect(typeof deps.resumeFn).toBe('function');
     expect(typeof deps.notifyFn).toBe('function');
@@ -103,7 +105,7 @@ describe('buildSocketDisconnectDeps — wiring integrity', () => {
   it('getRecentOutput delegates to captureOutput and coerces null → empty string', () => {
     const captureCalls: Call[] = [];
     const surface = makeSurface({ output: null, captureCalls });
-    const deps = buildSocketDisconnectDeps({ sessions: surface, escalate: async () => {} });
+    const deps = buildSocketDisconnectDeps({ sessions: surface });
     expect(deps.getRecentOutput('agent-1')).toBe('');
     expect(captureCalls.length).toBe(1);
     expect(captureCalls[0].tmuxSession).toBe('agent-1');
@@ -112,20 +114,23 @@ describe('buildSocketDisconnectDeps — wiring integrity', () => {
   it('hands the tick the read that does not block, and the server supplies it', async () => {
     const calls: Call[] = [];
     const captureOutputAsync = async (tmuxSession: string, lines?: number) => { calls.push({ tmuxSession, lines }); return 'frame'; };
-    const deps = buildSocketDisconnectDeps({ sessions: { ...makeSurface(), captureOutputAsync }, escalate: async () => {} });
+    const deps = buildSocketDisconnectDeps({ sessions: { ...makeSurface(), captureOutputAsync } });
     expect(await deps.getRecentOutputAsync!('agent-1')).toBe('frame');
     expect(calls).toEqual([{ tmuxSession: 'agent-1', lines: 40 }]);
-    expect(buildSocketDisconnectDeps({ sessions: makeSurface(), escalate: async () => {} }).getRecentOutputAsync).toBeUndefined();
+    expect(buildSocketDisconnectDeps({ sessions: makeSurface() }).getRecentOutputAsync).toBeUndefined();
 
     const server = fs.readFileSync(new URL('../../../src/commands/server.ts', import.meta.url), 'utf-8');
     const wired = server.slice(server.indexOf('new SocketDisconnectSentinel('));
-    expect(wired.slice(0, wired.indexOf('socketCfg,'))).toContain('sessionManager.captureOutputAsync(');
+    const supplied = wired.slice(0, wired.indexOf('socketCfg,'));
+    expect(supplied).toContain('sessionManager.captureOutputAsync(');
+    for (const part of ['telegram?.getTopicForSession(name)', "sendAutomationReply('socket-disconnect-sentinel'", ".outcome === 'delivered'", 'openLostConnections(', 'startHour: 21, endHour: 8', 'kind, sentinel:']) expect(supplied).toContain(part);
+    expect(supplied).not.toContain('notifier.escalate('); // that one writes into the common topic
   });
 
   it('resumeFn returns false when the session is not alive (no key sent)', async () => {
     const keyCalls: Call[] = [];
     const surface = makeSurface({ alive: false, keyCalls });
-    const deps = buildSocketDisconnectDeps({ sessions: surface, escalate: async () => {} });
+    const deps = buildSocketDisconnectDeps({ sessions: surface });
     expect(await deps.resumeFn('agent-1')).toBe(false);
     expect(keyCalls.length).toBe(0);
   });
@@ -133,24 +138,48 @@ describe('buildSocketDisconnectDeps — wiring integrity', () => {
   it('resumeFn sends a bare Enter (not Ctrl+C) when alive', async () => {
     const keyCalls: Call[] = [];
     const surface = makeSurface({ alive: true, keyCalls });
-    const deps = buildSocketDisconnectDeps({ sessions: surface, escalate: async () => {} });
+    const deps = buildSocketDisconnectDeps({ sessions: surface });
     expect(await deps.resumeFn('agent-1')).toBe(true);
     expect(keyCalls).toEqual([{ tmuxSession: 'agent-1', key: 'Enter' }]);
   });
 
-  it('notifyFn delegates the (sessionName, text) pair to the escalate callback', async () => {
-    const calls: Array<{ name: string; text: string }> = [];
-    const deps = buildSocketDisconnectDeps({
+  it('a lost connection is told in the session\'s own conversation, or in the one named, and nowhere else', async () => {
+    const sent: Array<[number, string]> = [];
+    const at = (mapped: number | null, proven = true, topic?: number) => buildSocketDisconnectDeps({
       sessions: makeSurface(),
-      escalate: async (name, text) => { calls.push({ name, text }); },
-    });
-    await deps.notifyFn('agent-1', 'lost its connection');
-    expect(calls).toEqual([{ name: 'agent-1', text: 'lost its connection' }]);
+      getTopicForSession: () => mapped,
+      deliverToTopic: async (id, text) => { sent.push([id, text]); return proven; },
+    }).notifyFn('agent-1', 'gone', topic);
+    expect(await at(7)).toBe(7);
+    expect(await at(7, false)).toBeNull();
+    expect(await at(null)).toBeNull();
+    expect(await at(8, true, 7)).toBe(7);
+    expect(sent).toEqual([[7, 'gone'], [7, 'gone'], [7, 'gone']]);
+  });
+
+  it('the record names the claimed cases that are still open, and the conversation that has the line', () => {
+    const row = (kind: string, sessionName: string, detail?: string, sentinel = 'socket-disconnect') => JSON.stringify({ kind, sentinel, sessionName, detail });
+    const TOLD = 'told in its own conversation 7';
+    const { lost, back } = openLostConnections([
+      row('telling', 'told'), row('escalation-sent', 'told', TOLD),
+      row('telling', 'claimed'),
+      row('telling', 'over'), row('escalation-sent', 'over', TOLD), row('recovered', 'over'), row('telling-end', 'over'),
+      row('telling', 'end-waits'), row('escalation-sent', 'end-waits', TOLD), row('recovered', 'end-waits'),
+      row('telling', 'not-told'), row('recovered', 'not-told'),
+      row('telling', 'back-first'), row('recovered', 'back-first'), row('escalation-sent', 'back-first', TOLD),
+      row('telling', 'lost-again'), row('escalation-sent', 'lost-again', TOLD), row('recovered', 'lost-again'), row('telling', 'lost-again'),
+      row('escalated', 'only-recorded'),
+      row('escalation-sent', 'another-guard', TOLD, 'active-silence'),
+      '{"sentinel":"socket-disconnect","kind":"telli',
+    ].join('\n'));
+    expect([...lost]).toEqual([['told', 7], ['claimed', null], ['lost-again', null]]);
+    expect([...back]).toEqual([['end-waits', 7], ['back-first', 7], ['lost-again', 7]]);
+    expect(openLostConnections('')).toEqual({ lost: new Map(), back: new Map() });
   });
 
   it('listSessionNames maps running sessions to their tmux names', () => {
     const surface = makeSurface({ sessions: [{ tmuxSession: 'a' }, { tmuxSession: 'b' }] });
-    const deps = buildSocketDisconnectDeps({ sessions: surface, escalate: async () => {} });
+    const deps = buildSocketDisconnectDeps({ sessions: surface });
     expect(deps.listSessionNames!()).toEqual(['a', 'b']);
   });
 });
@@ -417,7 +446,7 @@ describe('buildActiveWorkSilenceDeps — wiring integrity', () => {
       const keyCalls: Call[] = [];
       const sessions = makeSurface({ output, keyCalls });
       const silent = buildActiveWorkSilenceDeps({ tracker: new OutputActivityTracker(sessions), sessions, escalate: async () => {} });
-      const dropped = buildSocketDisconnectDeps({ sessions, escalate: async () => {} });
+      const dropped = buildSocketDisconnectDeps({ sessions });
       expect(await silent.nudgeFn('agent-1')).toBe(false);
       expect(await dropped.resumeFn('agent-1')).toBe(false);
       expect(keyCalls).toEqual([]);
@@ -537,7 +566,6 @@ it('the socket scanner uses a grouped frame and checks directly before sending E
   const deps = buildSocketDisconnectDeps({
     sessions: { ...makeSurface({ captureCalls: calls, output: null }),
       observeScreens: async () => (_name, lines) => 'rows ' + lines },
-    escalate: async () => {},
   });
   expect(deps.observePass).toBeTypeOf('function');
   const read = await deps.observePass!(['agent-1']);
