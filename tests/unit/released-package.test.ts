@@ -127,6 +127,16 @@ describe('the proof of a released package', () => {
     await expect(released.statementFor(file, { passed: true, sha512: 'd'.repeat(128) }, LANDING, env, CUT)).rejects.toThrow('smoke test');
     await expect(released.statementFor(file, { passed: true, sha512: sum }, CUT, env, CUT)).rejects.toThrow('later commit');
   });
+
+  it('signs only the file that was packed AND started, whatever the storage between the jobs holds', async () => {
+    const env = { GITHUB_SHA: LANDING, GITHUB_RUN_ID: '1234', GITHUB_RUN_ATTEMPT: '1' };
+    const other = 'd'.repeat(128);
+    expect(released).toHaveProperty('offeredStatement');
+    expect(await released.offeredStatement(file, sum, sum, LANDING, env, CUT)).toMatchObject({ predicate: { smoke: { passed: true, sha512: sum }, cutSha: CUT } });
+    await expect(released.offeredStatement(file, other, sum, LANDING, env, CUT)).rejects.toThrow('not the file that the release job packed');
+    for (const started of [other, '']) await expect(released.offeredStatement(file, sum, started, LANDING, env, CUT)).rejects.toThrow('smoke test');
+    await expect(released.offeredStatement(file, sum, sum, LANDING, env, '')).rejects.toThrow('release commit');
+  });
 });
 
 describe('fetching a release', () => {
@@ -269,13 +279,34 @@ describe('storing', () => {
   });
 });
 
-describe('packing', () => {
-  it.each(['smoke', 'offer'])('%s has nothing to do when packing failed, and says so in one line', (verb) => {
-    const done = spawnSync(process.execPath, [SCRIPT, verb, '', path.join(dir, 'smoke.json'), LANDING, CUT], { cwd: dir, encoding: 'utf8', timeout: scaled(30_000) });
-    expect(done).toMatchObject({ status: 0, stderr: '', stdout: `${verb}: no packed file in this release, nothing to do\n` });
-    expect(fs.existsSync(path.join(dir, 'smoke.json'))).toBe(false);
+describe('waiting for the packed file', () => {
+  const env = { GITHUB_RUN_ID: '1234', GITHUB_RUN_ATTEMPT: '2' };
+  /** Each round: does the file exist, has the release job ended? null = no answer. */
+  async function wait(rounds: Array<{ file: boolean; ended: boolean } | null>) {
+    expect(released).toHaveProperty('waitForPackage');
+    let round = 0;
+    const ask = async (question: string) => {
+      const now = rounds[Math.min(round, rounds.length - 1)];
+      if (!now) throw new Error('no answer');
+      if (question.includes('/artifacts')) return { artifacts: now.file ? [{ name: 'packed' }] : [{ name: 'another' }] };
+      expect(question).toContain('runs/1234/attempts/2/jobs');
+      return { jobs: [{ name: 'Another job', status: 'completed' }, { name: 'Bump & Publish', status: now.ended ? 'completed' : 'in_progress' }] };
+    };
+    return { there: await released.waitForPackage('packed', env, ask, async () => { round += 1; }), round };
+  }
+
+  it('goes on as soon as the file is there, also after a question without an answer', async () => {
+    expect(await wait([{ file: false, ended: false }, null, { file: true, ended: false }])).toEqual({ there: true, round: 2 });
+    expect(await wait([{ file: true, ended: true }])).toEqual({ there: true, round: 0 });
   });
 
+  it('ends when the release job ended without a file, and in any case, because the next release waits for it', async () => {
+    expect(await wait([{ file: false, ended: false }, { file: false, ended: true }])).toEqual({ there: false, round: 1 });
+    expect(await wait([null])).toEqual({ there: false, round: 60 });
+  });
+});
+
+describe('packing', () => {
   it('writes the landing into the package, because npm does so only for a folder, and puts package.json back', () => {
     const before = '{ "name": "made-up",\n  "version": "1.0.0" }\n';
     fs.writeFileSync(path.join(dir, 'package.json'), before);

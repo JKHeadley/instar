@@ -3,11 +3,11 @@
  * The released package with a proof of its own, so that a machine can install a release before npm lists it
  * (npm keeps an accepted version invisible for minutes, at times for close to an hour).
  *
- * In the release job (publish.yml, job "publish"):
- *   pack SOURCE_SHA OUTDIR        pack once; the same file goes to npm and to the machines
- *   smoke FILE RESULT             install that file into an empty folder and start it
- *   offer FILE RESULT SOURCE_SHA CUT_SHA  after npm accepted it and main has the release commit (CUT_SHA, the one its
- *                                 tag names): sign, then upload both
+ * In publish.yml, in three jobs, because a clean install runs code from outside:
+ *   pack SOURCE_SHA OUTDIR        "publish": pack once; the same file goes to npm and to the machines
+ *   wait ARTIFACT, smoke FILE     "start-package", which can only read: install that file into an empty folder, start it
+ *   offer FILE PACKED_SHA512 STARTED_SHA512 SOURCE_SHA CUT_SHA  "offer-package", which installs nothing: after npm
+ *                                 accepted it and main has the release commit (CUT_SHA): sign, then upload both
  * On a machine:
  *   fetch VERSION SOURCE_SHA OUTDIR [RUN_ID]   0 = proven, 3 = not there yet (use npm as before), 4 = there but not valid
  *   verify FILE STATEMENT EXPECTED.json        the same proof for files that are already here
@@ -34,7 +34,7 @@ const ISSUER = 'https://token.actions.githubusercontent.com';
 /** One standing pre-release that only stores files. The Mac app keeps the place of the "latest" release. */
 export const SHELF = 'machine-packages';
 export const STATEMENT_TYPE = `${REPOSITORY_URL}/ordinary-release/v1`;
-/** The job of publish.yml that publishes and signs. Installers know it by this name too. */
+/** The job of publish.yml that packs and publishes. Installers know it by this name too. */
 const JOB = 'Bump & Publish';
 const KEEP = 100;
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
@@ -301,14 +301,35 @@ export function pack(sourceSha, outdir) {
 
 /**
  * A clean install of exactly this file that starts and names its version. Without dependency scripts, as every machine installs.
- * Its folder stays: this runs only in the release job, whose machine is thrown away afterwards.
+ * It runs code that came from outside, so only in a job that cannot publish or sign. Its folder stays: that machine is
+ * thrown away afterwards. The limits are short because the next release waits for the end of this run; a version that
+ * misses them comes from npm.
  */
 export async function smoke(file) {
   const { version } = manifestOf(file);
   const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-file-smoke-'));
-  execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', prefix, path.resolve(file)], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 150_000 });
-  const said = execFileSync(process.execPath, [path.join(prefix, 'node_modules', PACKAGE, 'dist', 'cli.js'), '--version'], { encoding: 'utf8', timeout: 30_000 });
+  execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', prefix, path.resolve(file)], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 70_000 });
+  const said = execFileSync(process.execPath, [path.join(prefix, 'node_modules', PACKAGE, 'dist', 'cli.js'), '--version'], { encoding: 'utf8', timeout: 20_000 });
   return { passed: said.split(/\s+/).includes(version), sha512: await sha512Of(file) };
+}
+
+/**
+ * Waits until the release job of this run and attempt has handed over the packed file; false when it ended without one.
+ * An unanswered question counts as "not yet". After ten minutes our machines wait for npm with this version.
+ */
+export async function waitForPackage(name, env, ask, pause = () => new Promise((resolve) => setTimeout(resolve, 10_000))) {
+  const run = `actions/runs/${env.GITHUB_RUN_ID}`;
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      // The job first: a file that comes between the two questions is still seen.
+      const { jobs } = await ask(`${run}/attempts/${env.GITHUB_RUN_ATTEMPT}/jobs?per_page=100`);
+      const ended = jobs.some((job) => job.name === JOB && job.status === 'completed');
+      if ((await ask(`${run}/artifacts?name=${name}`)).artifacts.some((one) => one.name === name)) return true;
+      if (ended) return false;
+    } catch (error) { console.log(`not answered, asking again: ${error?.message ?? error}`); }
+    await pause();
+  }
+  return false;
 }
 
 /** What the job signs. `git` names the release cut by its tag, not by what main holds now. */
@@ -343,12 +364,17 @@ export function store(gh, file, statement, cutSha) {
   } catch (error) { console.log(`::warning::old packages were not removed: ${error?.message ?? error}`); }
 }
 
-async function offer(file, resultFile, sourceSha, cutSha) {
+/** `packed` is the sum that the release job gave to npm, `started` the sum that the other job started. */
+export async function offeredStatement(file, packed, started, sourceSha, env, cutSha) {
   if (!SHA_RE.test(cutSha ?? '')) throw new Error('the release commit was not named');
-  for (let i = 0; i < 60 && !fs.existsSync(resultFile); i += 1) await new Promise((resolve) => setTimeout(resolve, 1000));
-  if (!fs.existsSync(resultFile)) throw new Error('the smoke test gave no result in time');
+  // The file came through storage that the starting job can write to as well.
+  if (await sha512Of(file) !== packed) throw new Error('this is not the file that the release job packed');
+  return statementFor(file, { passed: started === packed, sha512: started }, sourceSha, env, cutSha);
+}
+
+async function offer(file, packed, started, sourceSha, cutSha) {
+  const statement = await offeredStatement(file, packed, started, sourceSha, process.env, cutSha);
   const { version } = manifestOf(file);
-  const statement = await statementFor(file, JSON.parse(fs.readFileSync(resultFile, 'utf8')), sourceSha, process.env, cutSha);
   const bundle = await npmSigstore().attest(Buffer.from(JSON.stringify(statement)), 'application/vnd.in-toto+json');
   const out = path.join(path.dirname(file), statementFile(version));
   fs.writeFileSync(out, JSON.stringify(bundle));
@@ -356,10 +382,18 @@ async function offer(file, resultFile, sourceSha, cutSha) {
   console.log(`offered ${PACKAGE}@${version}`);
 }
 
+/** One output of this step, for the jobs behind it. */
+const tellJob = (name, value) => { console.log(`${name}=${value}`); fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`); };
+
 const VERBS = {
   pack: async ([sourceSha, outdir]) => console.log(pack(sourceSha, outdir)),
-  smoke: async ([file, result]) => { const said = JSON.stringify(await smoke(file)); fs.writeFileSync(`${result}.part`, said); fs.renameSync(`${result}.part`, result); },
-  offer: async ([file, result, sourceSha, cutSha]) => offer(file, result, sourceSha, cutSha),
+  wait: async ([name]) => tellJob('there', await waitForPackage(name, process.env, askHost)),
+  smoke: async ([file]) => {
+    const { passed, sha512 } = await smoke(file);
+    if (!passed) throw new Error('the installed release does not name its own version');
+    tellJob('sha512', sha512);
+  },
+  offer: async (given) => offer(...given),
   fetch: async ([version, sourceSha, outdir, runId]) => console.log(JSON.stringify(await fetchRelease(version ?? '', sourceSha ?? '', outdir ?? '', runId))),
   verify: async ([file, statement, expected]) => {
     let facts;
@@ -372,11 +406,8 @@ const VERBS = {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   const verb = VERBS[process.argv[2]];
-  if (!verb) { console.error('usage: released-package.mjs pack|smoke|offer|fetch|verify|newest|compare ...'); process.exit(2); }
-  // Packing failed: the release went to npm from the folder, so there is nothing to start or to offer.
-  const nothing = ['smoke', 'offer'].includes(process.argv[2]) && process.argv[3] === '';
-  if (nothing) console.log(`${process.argv[2]}: no packed file in this release, nothing to do`);
-  else verb(process.argv.slice(3)).catch((error) => {
+  if (!verb) { console.error('usage: released-package.mjs pack|wait|smoke|offer|fetch|verify|newest|compare ...'); process.exit(2); }
+  verb(process.argv.slice(3)).catch((error) => {
     console.error(error instanceof NotValid ? `not valid: ${error.message}` : error?.message ?? String(error));
     process.exitCode = error instanceof NotThereYet ? 3 : error instanceof NotValid ? 4 : 1;
   });

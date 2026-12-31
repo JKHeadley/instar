@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-release-job-isolation",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T11:08:41.697Z",
+  "artifactPath": "upgrades/side-effects/group-release-job-isolation.md",
+  "artifactSha256": "61d721200c1df50dfd95bd99f78def103514a36ed4dcd3374aa074452e40ffef",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "scripts/released-package.mjs",
+    "tests/unit/release-commit-before-smoke.test.ts",
+    "tests/unit/released-package.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes the workflow that makes every release. Identity and Security read the design and the code, and Safe Build read the whole difference.",
+  "eli16Path": "upgrades/side-effects/release-job-isolation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-release-job-isolation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "280ad5728e611b67f445264c5f7feb34de8596ad7d81810437f6db9cd6156000",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T11:08:42.055Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

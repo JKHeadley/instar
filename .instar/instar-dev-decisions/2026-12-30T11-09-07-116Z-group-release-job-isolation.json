@@ -1,0 +1,103 @@
+{
+  "ts": "2026-12-30T11:09:07.116Z",
+  "slug": "group-release-job-isolation",
+  "headCommit": "d80cb9f140e13c3eb889020b64218a30de5f2997",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "migration / fleet-rollout surface: scripts/released-package.mjs touches release script (fleet publish path)"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 71,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/released-package.mjs"
+    ],
+    "addedLines": 51,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "280ad5728e611b67f445264c5f7feb34de8596ad7d81810437f6db9cd6156000",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It changes the workflow that makes every release. Identity and Security read the design and the code, and Safe Build read the whole difference.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-30T11-08-41-697Z-group-release-job-isolation-b3e8f820.json",
+      "hash": "250cf5a0d11ec1dae2528ea5fba7bf4234617203",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-release-job-isolation.md",
+      "hash": "93dbe86aca8d052369ae8d66178cc0717b07ea2b",
+      "stagedHash": "93dbe86aca8d052369ae8d66178cc0717b07ea2b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 153
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 127
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 95
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 112
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 243
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 119
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 111
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1189
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/released-package.mjs",
+        "added": 51,
+        "deleted": 20,
+        "baseBlob": "d589b2fb759e57485bc17a0d761b446d25ea2242",
+        "stagedBlob": "72818bea8f57ecb47a7788ecc119498da397b1bf"
+      }
+    ]
+  }
+}
