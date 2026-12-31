@@ -1,3 +1,4 @@
+import { isPeerBooting } from '../server/BootReadiness.js';
 import { syncCommand, syncGateInvocation, syncHintFrom, type SyncHint } from '../core/gitSyncGate.js';
 import { SecurityReviewPreflight, securityPreflightFlags } from './SecurityReviewPreflight.js';
 import { isQuietReceipt, verifiedJobEnvelope } from '../messaging/NotificationSelectivityGate.js';
@@ -1419,6 +1420,10 @@ export class JobScheduler {
       // before it reaches a claim, script launch, or session spawn.
       if (this.paused || this.state.readOnly) {
         this.skipLedger.recordSkip(slug, 'role-guard');
+        return 'skipped';
+      }
+      if (gatePassed === 'part-off') {
+        this.clearRetryState(slug);
         return 'skipped';
       }
       if (!gatePassed) {
@@ -4322,7 +4327,7 @@ export class JobScheduler {
    * Synchronous gate execution was causing health-check timeouts under startup load (many gates
    * firing concurrently after a restart would block the event loop for 30-300+ seconds).
    */
-  private async runGateAsync(job: JobDefinition, onHint: (value: SyncHint) => void): Promise<boolean> {
+  private async runGateAsync(job: JobDefinition, onHint: (value: SyncHint) => void): Promise<boolean | 'part-off'> {
     const maxAttempts = this.config.gateRetries ?? 3;
     const retryDelayMs = this.config.gateRetryDelayMs ?? 5000;
     let lastErr: unknown;
@@ -4381,6 +4386,15 @@ export class JobScheduler {
 
     // A gate that ran and exited 1 answered "nothing to do this time" (the shell's false), which is
     // how polling jobs work. Only an error, a timeout or another exit code means the check is broken.
+    if (exitCode === 22 && await this.gatePartOff(job.gate!, gatePort)) {
+      this.skipLedger.recordSkip(job.slug, 'part-off', undefined, true);
+      this.moveNextTimeOn(job.slug);
+      if (!this.state.readOnly) this.state.appendEvent({
+        type: 'job_gate_skip', summary: 'The part this job needs is switched off.', timestamp: new Date().toISOString(),
+        metadata: { slug: job.slug, exitCode, attempts: maxAttempts, reason: 'part-off' },
+      });
+      return 'part-off';
+    }
     const answeredNoWork = !errShape?.signal && errShape?.code === 1;
     this.skipLedger.recordSkip(job.slug, 'gate', undefined, answeredNoWork);
     // Nothing to do and no error text: the saved next time moves on, or the job shows as late since its
@@ -4393,6 +4407,34 @@ export class JobScheduler {
       metadata: { slug: job.slug, exitCode, stderr: stderr.slice(0, 500), gate: gateCmd, attempts: maxAttempts },
     });
     return false;
+  }
+
+  /** curl -f loses the response body. Repeat only a single, literal local read, never the shell. */
+  private async gatePartOff(command: string, port?: number): Promise<boolean> {
+    if (!port || command.match(/:\/\//g)?.length !== 1) return false;
+    const expanded = command.replace(/\$\{INSTAR_PORT(?::-\d+)?\}|\$INSTAR_PORT\b/g, String(port));
+    const match = /(?:^|[\s'"])http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d+)(\/[\w./?=&~-]*)(?=$|[\s'"<>;|)])/i.exec(expanded);
+    if (!match || Number(match[1]) !== port) return false;
+    const url = new URL(`http://127.0.0.1:${port}${match[2]}`);
+    if (/^\/health(?:\/|$)/i.test(url.pathname)) return false;
+    try {
+      const response = await fetch(url, {
+        redirect: 'error', signal: AbortSignal.timeout(3000),
+        headers: {
+          ...(this.config.authToken ? { Authorization: `Bearer ${this.config.authToken}` } : {}),
+          ...(this.config.projectName ? { 'X-Instar-AgentId': this.config.projectName } : {}),
+        },
+      });
+      if (response.status !== 503 || isPeerBooting(response) || response.headers.has('retry-after')) {
+        await response.body?.cancel();
+        return false;
+      }
+      const body = await response.json() as { bootReadiness?: { state?: string } } | null;
+      return body !== null && typeof body === 'object' && body.bootReadiness?.state !== 'starting';
+    } catch {
+      // @silent-fallback-ok — the original gate failure stays visible and counts toward its alarm.
+      return false;
+    }
   }
 
   /**
@@ -4659,7 +4701,7 @@ export class JobScheduler {
    * do" is the job working as designed (a poller with an empty inbox), so it counts as a healthy check.
    */
   private observeContinuitySkip(slug: string, reason: SkipReason, noWork?: boolean): void {
-    if (reason === 'gate' && noWork) { this.noteContinuitySuccess(slug); return; }
+    if (reason === 'part-off' || (reason === 'gate' && noWork)) { this.noteContinuitySuccess(slug); return; }
     if (this.state.readOnly || (reason !== 'gate' && reason !== 'machine-scope' && reason !== 'machine-too-small' && reason !== 'definition-changed')) return;
     const job = this.jobs.find((candidate) => candidate.slug === slug);
     if (!job?.enabled) return;

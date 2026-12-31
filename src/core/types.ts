@@ -1708,6 +1708,7 @@ export type SkipReason =
   | 'script-cap'      // job-cost-reduction F8: 3 scripts already running on this server (retried in 1 min)
   | 'script-supervision-census-unavailable'
   | 'definition-changed' // The job's definition changed while its gate ran; the next fire uses the new one
+  | 'part-off'       // This job needs a part of the local server that is switched off
   | 'gate';           // The pre-flight check did not start the job; `SkipEvent.noWork` says why
 
 /**
