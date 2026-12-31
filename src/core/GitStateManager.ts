@@ -69,6 +69,7 @@ config.json
 config.json*
 ${SETTINGS_GITIGNORE_STATE.join('\n')}
 secrets/
+state/chat-copies/
 ${KEY_MATERIAL_GITIGNORE_STATE.join('\n')}
 
 # Derived data -- reconstructable
@@ -90,7 +91,7 @@ ${REMEDIATION_GITIGNORE_BLOCK}
 const OWN_IGNORE_RULES = [...new Set(DEFAULT_GITIGNORE.split('\n').filter(line => line && !line.startsWith('#')))];
 /** Files that stay on this machine, as path prefixes from the root of the copy. */
 const PRIVATE_DECISIONS = 'state/judgment-provenance/';
-const LOCAL_ONLY_PATHS = [PRIVATE_DECISIONS, 'secrets/', ...KEY_MATERIAL_PATHS];
+const LOCAL_ONLY_PATHS = [PRIVATE_DECISIONS, 'state/chat-copies/', 'secrets/', ...KEY_MATERIAL_PATHS];
 
 /**
  * F-7 / A35 — exported for the F-7 atomic step that patches the user's
@@ -116,7 +117,7 @@ const DEFAULT_CONFIG: GitStateConfig = {
 
 /** The same files as Git patterns, to ask a history for them. */
 export const LOCAL_ONLY_HISTORY = ['log', '--full-history', '-m', '--format=', '--name-only', '--no-renames', '-z'];
-export const LOCAL_ONLY_PATTERNS = [PRIVATE_DECISIONS, ...SETTINGS_FILE_GLOBS.map((p) => `:(glob)${p}`), 'secrets/', ...KEY_MATERIAL_GITIGNORE_STATE];
+export const LOCAL_ONLY_PATTERNS = [PRIVATE_DECISIONS, 'state/chat-copies/', ...SETTINGS_FILE_GLOBS.map((p) => `:(glob)${p}`), 'secrets/', ...KEY_MATERIAL_GITIGNORE_STATE];
 
 function localOnly(namesNul: string): string[] {
   return [...new Set(namesNul.split('\0'))].filter(name => isSettingsFile(name) || LOCAL_ONLY_PATHS.some(prefix => name.startsWith(prefix)));

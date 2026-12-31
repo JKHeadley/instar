@@ -3998,6 +3998,8 @@ export interface ExternalServicePermissions {
 // ── Server Configuration ────────────────────────────────────────────
 
 export interface InstarConfig {
+  /** `home`: machine id of the sole source for project list display. `copies`: on the home only, the machine ids that may receive it. */
+  projects?: { home?: string; copies?: string[] };
   /** Needs You shows only what the owner must do. On when absent; `enabled: false` brings back the unfiltered list. */
   needsYou?: { ownerAdmission?: { enabled?: boolean } };
   /**
