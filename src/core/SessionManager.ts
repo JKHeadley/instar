@@ -34,10 +34,10 @@ import { createAgyRunLog, ensureAgyJobScratchRoot, isAgyRunLogPath, sweepAgyJobS
 import { agyModelSnapshot } from '../providers/adapters/antigravity-cli/models.js';
 import { agyBoxHoldsMessage } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
 import { AGY_GATES_NOT_READY, AgyCapacityWaitError, AgyHeldMessageStore, AgyJobWalledError, AGY_REPLAY_STAGGER_MS, AGY_RESUME_LOST_NOTICE, agyCapacityWaitNotice, agyGroupSwitchNotice, agyHeldReplayDecision, agyHeldReplayPending, agyNoticeOnce, agyWithdrawnNoticeKey } from './agyCapacityWait.js';
-import { type AgyPlacementDecision, finishAgyPlacement, wallAgyAccount } from '../providers/adapters/antigravity-cli/placement.js';
+import { AGY_DEFAULT_HOME_GATE_ID, type AgyPlacementDecision, finishAgyPlacement, wallAgyAccount } from '../providers/adapters/antigravity-cli/placement.js';
 import { antigravityQuotaGate } from '../providers/adapters/antigravity-cli/quotaFailover.js';
 import { checkAgyRunLog, quotaGroupForModel, type AgyWorkOrigin } from '../providers/adapters/antigravity-cli/admission.js';
-import { agyLogRunPid, captureAgyConversationId } from '../providers/adapters/antigravity-cli/observability/sessionId.js';
+import { agyLogLastWall, agyLogRanTurn, agyLogRunPid, captureAgyConversationId } from '../providers/adapters/antigravity-cli/observability/sessionId.js';
 import { agyWallUntilMs, classifyAgyJobOutput, extractAgyResultJson } from '../providers/adapters/antigravity-cli/errors.js';
 import { pruneAgyToolsHome } from '../providers/adapters/antigravity-cli/toolsHomeRetention.js';
 import { agyJobOutputPath, isAgyJobWrapperScript } from '../providers/adapters/antigravity-cli/transport/agyHeadless.js';
@@ -1100,6 +1100,9 @@ const AGY_TIER_WORDS: ReadonlySet<string> = new Set(['fast', 'balanced', 'capabl
 
 /** A first message that was typed, or begun, without proof that it was taken: it may have arrived. */
 export const INITIAL_MESSAGE_UNSETTLED = 'initial-message-unsettled';
+
+/** Typed into a session that its usage limit stopped, once that limit is over. */
+const AGY_LIMIT_OVER_LINE = 'The usage limit is over, please go on.';
 
 export class SessionManager extends EventEmitter {
   private pendingHeadlessSpawns = 0;
@@ -3163,7 +3166,77 @@ rm()  { "${shimRunner}" rm  "$@"; }
     } finally {
       this.agyHeldReplaying = false;
     }
+    await this.wakeAgyStoppedByLimit();
     return started;
+  }
+
+  /** The wall each session was last woken for (one line per limit), and how many lines in a row met only a new refusal. */
+  private readonly agyLimitWoken = new Map<string, { record: string; atMs: number; tries: number }>();
+  private agyLimitWaking = false;
+
+  /** Is this conversation (`telegram:<id>`) paused by its owner? Unwired: no. */
+  private agyConversationPaused?: (key: string) => boolean;
+  setAgyConversationPaused(fn: (key: string) => boolean): void { this.agyConversationPaused = fn; }
+
+  /**
+   * A running session that its usage limit stopped gets ONE typed line when the limit is over;
+   * Enter alone does nothing at an empty prompt. Stopped = its own run log shows the wall after its last
+   * turn, so this holds after a restart too, and the typed line is itself the newer turn.
+   */
+  private async wakeAgyStoppedByLimit(): Promise<void> {
+    if (this.agyLimitWaking) return;
+    this.agyLimitWaking = true;
+    let woken = 0;
+    try {
+      for (const s of this.state.listSessions({ status: 'running' }, true)) {
+        if (s.framework !== ANTIGRAVITY_CLI_FRAMEWORK) continue;
+        try {
+          // agyTopics(), not the field: after a restart nothing else may have opened the record yet.
+          const key = this.agyTopics().keyForSession(s.tmuxSession);
+          const logFile = key ? this.agyTopics().get(key)?.logFile : undefined;
+          if (!key || !logFile) continue;
+          const stopped = (): { record: string; atMs: number; tries: number } | null => {
+            const nowMs = Date.now();
+            if (antigravityQuotaGate().wallUntil(s.subscriptionAccountId ?? AGY_DEFAULT_HOME_GATE_ID, nowMs, quotaGroupForModel(s.model ?? null)) !== null) return null;
+            const log = this.readAgyLogEnd(logFile);
+            const wall = agyLogLastWall(log, nowMs);
+            const last = this.agyLimitWoken.get(s.tmuxSession);
+            if (!wall?.stoodStill || last?.record === wall.record) return null;
+            // Brake: a reading can say "room" while the provider still refuses. 10 minutes between two
+            // lines, doubled for each line that met only a new refusal, up to the 5-hour window.
+            if (last && nowMs - last.atMs < Math.min(5 * 3_600_000, 600_000 * 2 ** (last.tries - 1))) return null;
+            const refusedAgain = !!last && !agyLogRanTurn(log.slice(log.lastIndexOf(last.record) + last.record.length));
+            if (this.agyConversationPaused?.(key) || !this.isSessionAlive(s.tmuxSession) || this.paneHasOpenMenu(s.tmuxSession)) return null;
+            return { record: wall.record, atMs: nowMs, tries: refusedAgain ? last!.tries + 1 : 1 };
+          };
+          if (!stopped()) continue;
+          if (woken > 0 && this.agyReplayStaggerMs > 0) await new Promise<void>((r) => setTimeout(r, this.agyReplayStaggerMs));
+          const now = stopped(); // looked at again after the wait
+          if (!now) continue;
+          woken++;
+          if (!this.injectInternalMessage(s.tmuxSession, AGY_LIMIT_OVER_LINE, 'usage-limit-over')) continue; // not taken: again in a minute
+          this.agyLimitWoken.set(s.tmuxSession, now);
+          console.log(`[SessionManager] ${s.tmuxSession}: its usage limit is over, told to go on`);
+        } catch (err) { // wakes nobody now; looked at again in a minute
+          console.warn(`[SessionManager] ${s.tmuxSession}: could not tell whether its usage limit is over: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    } finally {
+      this.agyLimitWaking = false;
+    }
+  }
+
+  /** The last MiB of a session's run log. */
+  private readAgyLogEnd(logFile: string): string {
+    const fd = fs.openSync(logFile, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(size, 1024 * 1024));
+      const n = fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+      return buf.subarray(0, n).toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 
   /**
@@ -3229,6 +3302,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         && agyHeldReplayDecision(r, nowMs, this.agyFreshRoomAt(r.defaultModel ?? null)) !== 'wait');
     } catch { /* @silent-fallback-ok — retried next tick */ }
     if (due) void this.onAgyWallLifted({ fromTick: true });
+    else void this.wakeAgyStoppedByLimit();
   }
 
   /** D93: the lifeline topic id (wired by the server); null/unwired ⇒ no topic is the lifeline. */
@@ -3405,9 +3479,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   private readNewAgyLogText(tmuxSession: string): string {
-    if (!this.agyTopicStore) return '';
-    const key = this.agyTopicStore.keyForSession(tmuxSession);
-    const logFile = key ? this.agyTopicStore.get(key)?.logFile : undefined;
+    const key = this.agyTopics().keyForSession(tmuxSession);
+    const logFile = key ? this.agyTopics().get(key)?.logFile : undefined;
     if (!logFile) return '';
     let fd: number | null = null;
     try {
@@ -5136,7 +5209,6 @@ rm()  { "${shimRunner}" rm  "$@"; }
   resolveOriginNativeSession(instarSessionId: string): string | null {
     const session = this.state.listSessions({ status: 'running' }).find(s => s.id === instarSessionId);
     if (session?.framework === ANTIGRAVITY_CLI_FRAMEWORK) {
-      // Not agyTopics(): after a restart, opening the shared record makes the monitor read old quota walls again.
       const topics = this.agyTopicStore ?? new AgyTopicSessionStore(this.agyStateDir());
       const key = topics.keyForSession(session.tmuxSession);
       // The log only: the recorded id is the one asked for at the start, and Antigravity may have ignored it.
@@ -5311,7 +5383,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           }
           const walled = !!logText && noteAgySessionLog({
             logText, accountId: s.subscriptionAccountId ?? null, nowMs, model: s.model ?? null,
-            runPid: this.agyRunPidFor(s.tmuxSession), cliAgrees,
+            runPid: this.agyRunPidFor(s.tmuxSession), cliAgrees, wallAtMs: agyLogLastWall(logText, nowMs)?.atMs,
           });
           if (!walled) this.agyWallLogged.delete(s.tmuxSession);
           else if (!this.agyWallLogged.has(s.tmuxSession)) {

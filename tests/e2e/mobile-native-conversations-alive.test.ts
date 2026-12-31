@@ -125,6 +125,10 @@ describe('native app conversations — production wiring', () => {
     // The mark comes from the newest message: counted from the empty history here, it would say read.
     expect(beside.map((r) => [r.hasUnread, r.unreadCount])).toEqual(beside.map(() => [true, undefined]));
     expect(given.filter((id) => id !== 206)).toEqual([201, 202, 203, 204, 205]);
+    // The projects' own chats lead, and nothing is said to be missing when all found room.
+    const ofProjects = beside.map((r) => [201, 203, 205].includes(r.id));
+    expect(ofProjects).toEqual([...ofProjects].sort((a, b) => Number(b) - Number(a)));
+    expect(page.projectRowsLeft).toBeUndefined();
     const own = await request(server.getApp()).get('/mobile/conversations?limit=1').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
     expect(own.body.pinnedRows).toBeUndefined();
     // The switch acts on the running server.

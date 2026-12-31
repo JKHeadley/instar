@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-31T19:14:56.251Z",
+  "slug": "group-chats-in-sight-work-goes-on",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 226,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/data/awareness/project-chats-first-page.md",
+      "src/providers/adapters/antigravity-cli/observability/sessionId.ts",
+      "src/providers/adapters/antigravity-cli/transport/agySessionPlacement.ts",
+      "src/server/mobileConversationRoutes.ts"
+    ],
+    "addedLines": 191,
+    "deletedLines": 35
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6f8727e479f394be6ce7318bd70199fbead435aae00cd9b3ff2b41531c2368f3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The usage limit is looked at in the look once a minute that exists; the chat list acts only when it is asked."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of paths that exist. The chat list sends less text for each project chat and one more number; who may see a chat is checked before, as today. The line after a usage limit goes only into a running session of the same computer that the limit stopped, never into one its owner has paused or one with an open menu; it states a fact and gives no permission. No access token is read or sent anew, no setting, and no new authority for a person or a session.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T19-14-34-423Z-group-chats-in-sight-work-goes-on-17fd6c83.json",
+      "hash": "c523be8068c927d667e3fd6180e15f136f564ec2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chats-in-sight-work-goes-on.md",
+      "hash": "3f69f3412aa169563459008752edb782cbb6788a",
+      "stagedHash": "3f69f3412aa169563459008752edb782cbb6788a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 105
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "da4c95fcd11235f504141b0ed179601a577bd63f",
+        "stagedBlob": "584258e7b3b135231140384864dbf34c2c87c371"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 79,
+        "deleted": 7,
+        "baseBlob": "dd47061316a33727e64806ddec90ee7dbdabddab",
+        "stagedBlob": "adcf0b5c3627f4e11fd78aafb3332d0d3ddcae73"
+      },
+      {
+        "path": "src/data/awareness/project-chats-first-page.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a07233d1a3a6a32badcf24e945065cdec6b86bab",
+        "stagedBlob": "763a1842a66b69fd315257f80eb749c22b77f179"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/observability/sessionId.ts",
+        "added": 35,
+        "deleted": 0,
+        "baseBlob": "fdcfba8de8419cf1d5d628dca1ad53cf5220cc00",
+        "stagedBlob": "f6fb4c56620e91f6a380c5341c7cfa0a781a47c4"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/transport/agySessionPlacement.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "6350f95528d6bfc0dd7f6f2b21c6823e45c2d9a2",
+        "stagedBlob": "b89562ece706f5964d97b2079a9912ac170318e9"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 70,
+        "deleted": 26,
+        "baseBlob": "293c420b941ad39e88d2b1111aa0c68cbf0f2207",
+        "stagedBlob": "3fc2012d863e601af0bec64f4b8ab9672e05208a"
+      }
+    ]
+  }
+}

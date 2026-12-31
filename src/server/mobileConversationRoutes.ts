@@ -277,9 +277,23 @@ export function conversationPeerFailure(err: unknown): string {
 }
 
 const MAX_POOL_LIST_BYTES = 512 * 1024;
-/** The project chats beside the first page: at most this many, and plain bytes (about 15 KB when packed). */
-const PROJECT_ROWS_MAX = 300;
-const PROJECT_ROWS_MAX_BYTES = 120_000;
+/** The project chats beside the first page: at most this many, plain bytes, and this much of each last message. */
+const PROJECT_ROWS_MAX = 400;
+const PROJECT_ROWS_MAX_BYTES = 160_000;
+const PROJECT_ROW_PREVIEW_MAX = 60;
+const wholeCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+/** The beginning of a last message, never cut inside a character. */
+function shortPreview(text: string | null): string | null {
+  if (text === null || text.length <= PROJECT_ROW_PREVIEW_MAX) return text;
+  // Up to here each character is one unit, so plain words need no search for its end.
+  if (/^[\u0020-\u02ff]+$/.test(text.slice(0, PROJECT_ROW_PREVIEW_MAX))) return `${text.slice(0, PROJECT_ROW_PREVIEW_MAX - 1).trimEnd()}…`;
+  let out = '';
+  for (const { segment } of wholeCharacters.segment(text)) {
+    if (out.length + segment.length >= PROJECT_ROW_PREVIEW_MAX) break;
+    out += segment;
+  }
+  return `${out.trimEnd()}…`;
+}
 const EVERY_LOCAL_ROW = 100_000;
 const MAX_POOL_BROWSE_BYTES = 2 * 1024 * 1024;
 type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | 'listPoolMachines'> & { config: InstarConfig };
@@ -853,6 +867,12 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     }
     return null;
   };
+  /** The paired app behind this request; null for a browser and for the agent's own read. */
+  const pairedApp = (req: Request) => {
+    const p = principalOf(req);
+    const device = p.kind === 'device' ? deps.pairing.devices.get(p.deviceId) : null;
+    return device && !isBrowserDevice(device) ? device : null;
+  };
   /** Whose remembered rows a list read may use, whether or not unread or pins are on: one person's, or those of a
    *  service that names nobody. A person who cannot be told gets none. */
   const knownReaderOf = (req: Request): string | null => {
@@ -1095,11 +1115,21 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         row.platform === 'app' ? row.parentConversationKey : undefined);
       return project ? { ...row, projectConversationKey: project } : row;
     });
+    // The owner's paired app, unless the switch is off; never a browser.
+    const ownerApp = ownerRead && deps.projectRowsBeside?.() !== false ? pairedApp(req) : null;
+    /**
+     * The first page itself carries whole last messages. Everywhere else a project chat has the short text, the same
+     * beside that page and on its own: an app reads the first page again and again, and its words would change each time.
+     */
+    const brief = (rows: ConversationListRow[]): ConversationListRow[] => (ownerApp
+      ? rows.map((r) => (r.projectConversationKey ? { ...r, lastPreview: shortPreview(r.lastPreview) } : r)) : rows);
+    const pageOut = (rows: ConversationListRow[]): ConversationListRow[] => (cursor === null ? rows : brief(rows));
     const pinnedOut = (rows: ConversationListRow[]): Record<string, unknown> => {
       if (!cosView || !cosView.pinnedKey || cursor !== null) return {};
       const inPage = rows.find((r) => rowKey(r) === cosView.pinnedKey);
       const fromLocal = inPage ?? visible(localRowsAfter(null)).map((r) => ({ ...r, machine: self })).find((r) => rowKey(r) === cosView.pinnedKey);
-      return fromLocal ? { pinned: withTree(withFields([fromLocal], false))[0] } : {};
+      const [pinned] = fromLocal ? withTree(withFields([fromLocal], false)) : [];
+      return pinned ? { pinned: inPage ? pinned : brief([pinned])[0] } : {};
     };
     /**
      * Conversation-list pins: on the first page only, for a resolvable reader, the reader's pinned refs
@@ -1140,7 +1170,8 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
           // @silent-fallback-ok: a pinned row not found stays in pinnedRefs only.
         }
       }
-      const pinnedRows = shown.map((p) => byRef.get(p.ref)).filter((r): r is ConversationListRow => !!r);
+      const inPage = new Set(rows);
+      const pinnedRows = shown.map((p) => byRef.get(p.ref)).filter((r): r is ConversationListRow => !!r).map((r) => (inPage.has(r) ? r : brief([r])[0]));
       return { pinnedRefs: shown, pinnedRows, mutedRefs };
     };
     /**
@@ -1148,41 +1179,54 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
      * pages. So the owner's paired app gets the rows of the others beside the pinned ones, on the first page only:
      * what is pinned is said by `pinnedRefs` alone. Never a browser, whose page shows every row here as pinned.
      * Only what this machine holds, so no other machine is waited for. Cursor and unread total stay those of the page.
+     * Each project's own chat comes first, then the others, newest first. `left` counts for each project the
+     * chats of this computer that found no room or are not read yet, each once: nobody has to take the rows given for all.
      */
-    const projectRowsBeside = (given: ConversationListRow[]): ConversationListRow[] => {
-      const p = principalOf(req);
-      if (cursor !== null || !ownerRead || p.kind !== 'device' || !scope?.source?.complete || deps.projectRowsBeside?.() === false) return [];
-      const device = deps.pairing.devices.get(p.deviceId);
-      if (!device || isBrowserDevice(device)) return [];
+    const projectRowsBeside = (given: ConversationListRow[]): { rows: ConversationListRow[]; left: Map<string, number> } => {
+      const out: ConversationListRow[] = [];
+      const left = new Map<string, number>();
+      if (cursor !== null || !ownerApp) return { rows: out, left };
+      const say = (now: string): void => {
+        const kind = `${poolRead ? 'all computers' : 'this computer'}, ${ownerApp.deviceKind === 'computer' ? 'computer app' : 'phone app'}`;
+        if (projectRowsSaid.get(kind) !== now) console.log(`[mobile] project chats left out of the first list page (${kind}): ${now}`);
+        projectRowsSaid.set(kind, now);
+      };
+      // Without a project every chat would look like one that fits.
+      if (!scope?.source?.complete || !(scope.source.confirmedProjects.size || recorded?.keys.size)) { say('no projects known'); return { rows: out, left }; }
       const has = new Set(given.map(rowKey));
       if (cosView?.pinnedKey) has.add(cosView.pinnedKey);
       const all = localListPage(EVERY_LOCAL_ROW, null, undefined, poolRead ? (id, own) => topicDates.newest(id, own) : undefined).rows
         .filter((r) => !has.has(rowKey(r))).map((r) => ({ ...r, machine: self }));
-      const out: ConversationListRow[] = [];
-      let left = 0;
+      let full = false;
+      let noRoom = 0;
       let bytes = 1; // of the list as it is sent: its brackets, and a comma between two rows
-      for (const r of withTree(visible(all))) { // newest first
-        if (!r.projectConversationKey) continue;
-        if (left) { left++; continue; }
+      const inProjects = withTree(visible(all)).filter((r) => r.projectConversationKey); // newest first
+      const isProjectChat = (r: ConversationListRow): boolean => rowKey(r) === r.projectConversationKey;
+      for (const r of [...inProjects.filter(isProjectChat), ...inProjects.filter((r) => !isProjectChat(r))]) {
+        const leave = (): void => { left.set(r.projectConversationKey!, (left.get(r.projectConversationKey!) ?? 0) + 1); };
+        if (full) { noRoom++; leave(); continue; }
         // These rows say that something is unread, not how much: an app adds up its icon number from the counts it was given,
         // and counting a Telegram chat that is not in memory reads the message log, once for each such chat.
         const mark = r.platform === 'telegram' && unread && reader ? unread.rowMark(reader, Number(r.id)) : null;
-        if (mark === 'later') continue; // it would look read; the next read brings it
-        const [full] = mark ? [{ ...strip(r), ...unreadOut(mark) }] : withFields([r], false);
-        const { unreadCount: _count, unreadMore: _more, ...row } = full;
+        if (mark === 'later') { leave(); continue; } // it would look read; the next read brings it
+        const [whole] = mark ? [{ ...strip(r), ...unreadOut(mark) }] : withFields([r], false);
+        const { unreadCount: _count, unreadMore: _more, ...rest } = whole;
+        const [row] = brief([rest]);
         bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
-        if (out.length >= PROJECT_ROWS_MAX || bytes > PROJECT_ROWS_MAX_BYTES) { left = 1; continue; }
+        if (out.length >= PROJECT_ROWS_MAX || bytes > PROJECT_ROWS_MAX_BYTES) { full = true; noRoom++; leave(); continue; }
         out.push(row);
       }
-      if (left !== projectRowsLeft) console.log(`[mobile] project chats left out of the first list page: ${left}`);
-      projectRowsLeft = left;
-      return out;
+      say(String(noRoom));
+      return { rows: out, left };
     };
     const listPinsOut = (rows: ConversationListRow[], peerRows: ConversationListRow[]): Record<string, unknown> => {
       const own = ownPinsOut(rows, peerRows);
       try {
         const more = projectRowsBeside([...rows, ...(own.pinnedRows ?? [])]);
-        return more.length ? { ...own, pinnedRows: [...(own.pinnedRows ?? []), ...more] } : own;
+        return {
+          ...own, ...(more.rows.length ? { pinnedRows: [...(own.pinnedRows ?? []), ...more.rows] } : {}),
+          ...(more.left.size ? { projectRowsLeft: Object.fromEntries(more.left) } : {}),
+        };
       } catch (error) {
         if (error instanceof Error && error.message === 'work-card-visibility-unavailable') throw error;
         return own; // @silent-fallback-ok: the page stays whole; the other project chats come with their own pages, as before.
@@ -1193,7 +1237,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       const listed = withTree(withFields(visible(m.rows), false));
       const rows = await withWork(listed, !local.partial);
       const asked = peerRead && isSignedPeerRead(req), scan = asked ? deps.telegramHistoryScan?.() : null, inUse = scan ? deps.telegramInUse?.() : null;
-      res.json({ ownerProjectionVersion: 1, ...(peerRead ? { telegramHistory: scan && inUse ? sendTopicHistory(scan, inUse, (id) => inventory.has(id) && deviceMayUse(deps.pairing, req, `telegram:${id}`)) : null } : {}), ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(listed), ...listPinsOut(listed, []), ...ownerNote, ...attentionOut(), ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
+      res.json({ ownerProjectionVersion: 1, ...(peerRead ? { telegramHistory: scan && inUse ? sendTopicHistory(scan, inUse, (id) => inventory.has(id) && deviceMayUse(deps.pairing, req, `telegram:${id}`)) : null } : {}), ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: pageOut(rows), nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(listed), ...listPinsOut(listed, []), ...ownerNote, ...attentionOut(), ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
       return;
     }
     // Pool read (§4.8): every answering machine's own page after the same cursor, merged on the
@@ -1319,7 +1363,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const treeRows = withQuiet(await withWork(withTree(rows), listCoverageComplete && peers.answered.size === peers.results.length, peers.results), peers, localRows, peerPages);
     // Only what the reader gets counts as shown, not a row that is still hidden from them.
     const nextCursor = listShown.close(listReader, pageBefore, new Set(treeRows.map(conversationSortKey)), m.nextCursor);
-    sendWithSteadyTag(res, { ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor, listCoverageComplete, ...(foldsQuietChats ? { foldsQuietChats: true } : {}), ...ownerNote, ...attentionOut(), pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting, rowsAt) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    sendWithSteadyTag(res, { ownerProjectionVersion: 1, ...(deps.catchUp?.() ? { catchUp: true } : {}), conversations: pageOut(treeRows), ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor, listCoverageComplete, ...(foldsQuietChats ? { foldsQuietChats: true } : {}), ...ownerNote, ...attentionOut(), pool: { failed: peers.failed, ...(req.query.waiting === '1' ? waitingOut(peers, first?.waiting, rowsAt) : {}) }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });
@@ -1363,7 +1407,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   });
 
   // ── Conversation-list pins (docs/specs/conversation-list-pins.md) ──
-  let projectRowsLeft = 0; // of the newest list; logged when it changes
+  const projectRowsSaid = new Map<string, string>(); // for each kind of read, what the log said last; said again when it changes
   const pinRate = new Map<string, number[]>();
   router.post('/mobile/conversations/pins', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
