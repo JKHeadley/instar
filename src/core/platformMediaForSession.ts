@@ -475,3 +475,21 @@ export function withRepliedAgentMessage(sessionText: string, replyToText: unknow
     ? `[replying to your earlier message: "${replyToText}"]\n${sessionText}`
     : sessionText;
 }
+
+const slackChains = new Map<string, Promise<void>>();
+
+/** Keep Slack's conversation tag first and the thread opener out of the person's message. */
+export function buildSlackSessionText(
+  adapter: Pick<import('../messaging/slack/SlackAdapter.js').SlackAdapter, 'ownThreadRootQuote'>,
+  channelId: string, parentTs: unknown, messageTs: string | undefined, prefix: string, body: string,
+): Promise<string> {
+  // One channel's messages are built in arrival order: a slow look at Slack must not let the next message pass.
+  const run = (slackChains.get(channelId) ?? Promise.resolve()).then(async () => {
+    const quote = parentTs ? await adapter.ownThreadRootQuote(channelId, parentTs, messageTs) : null;
+    return `${prefix} ${withRepliedAgentMessage(body, quote)}`;
+  });
+  const tail = run.then(() => undefined, () => undefined);
+  slackChains.set(channelId, tail);
+  void tail.then(() => { if (slackChains.get(channelId) === tail) slackChains.delete(channelId); });
+  return run;
+}
