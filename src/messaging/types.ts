@@ -175,6 +175,8 @@ export interface DeliveryState {
   holderPending?: boolean;
   /** No room to start its conversation yet, or a report for a sleeping one: it waits, and its tries do not count, until there is room, the conversation runs, or its own time ends. */
   waitsForPlace?: boolean;
+  /** Set beside it for an ordinary letter to a conversation this computer knows only by name: it waits for that conversation's next session and starts none. */
+  waitsForSession?: boolean;
   /** A report for a running session waits until this time (ms) at the latest, or for the next letter typed there. */
   heldUntil?: number;
   /** Durable holder-lane budget: a receiver restart never grants extra attempts. */

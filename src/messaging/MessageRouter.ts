@@ -114,6 +114,8 @@ export interface MessageRouterConfig {
   reportHoldMinutes?: () => number;
   /** Starts a conversation whose last session did not end on purpose (messaging/wakeForMessage.ts). */
   waker?: { noteSent(envelope: MessageEnvelope): void; consider(envelope: MessageEnvelope): string | null };
+  /** The other computer that has the named conversation now and can be reached, or null. A waiting letter goes on to it. */
+  conversationOn?: (target: string) => string | null;
   /**
    * messages-reach-renamed-sessions §A: who holds the role a same-agent message
    * names, as of `asOf` (ms). Absent ⇒ today's exact-name behaviour.
@@ -266,6 +268,10 @@ export class MessageRouter implements IMessageRouter {
 
   /** §D.5: the per-machine relay queue (null without cross-machine deps). */
   private relayQueue: CrossMachineRelayQueue | null = null;
+  /** Waiting letters handed on while the read of all stored letters after a start still runs: it does not send them once more. */
+  private handedOn: Set<string> | null = new Set();
+  /** Waiting letters the last stop left on their way: whether they arrived before it is not known. */
+  private readonly leftOnTheirWay = new Set<string>();
 
   /** What the last stop left open, as far as the index names it: there at once. `notNamed` has the rest. */
   private async namedByIndex(): Promise<MessageEnvelope[]> {
@@ -295,7 +301,10 @@ export class MessageRouter implements IMessageRouter {
       for (const env of letters) {
         // One saved since the start is already in the queue: its own send put it there.
         if (env.delivery.phase === 'relaying' && env.message.from.machine === this.config.localMachine
-          && Date.parse(env.message.createdAt) <= this.startedAt) queue.enqueue(env);
+          && Date.parse(env.message.createdAt) <= this.startedAt && !this.handedOn?.has(env.message.id)) {
+          if (env.delivery.waitsForPlace) this.leftOnTheirWay.add(env.message.id);
+          queue.enqueue(env);
+        }
       }
     };
     const named = await this.namedByIndex();
@@ -303,10 +312,15 @@ export class MessageRouter implements IMessageRouter {
     // Not awaited: what comes after this step in a start does not wait for the whole store.
     void this.notNamed(named).then(relay).catch((err) => {
       console.warn(`[message-router] relay queue boot sweep failed: ${err instanceof Error ? err.message : err}`);
-    });
+    }).finally(() => { this.handedOn = null; });
   }
 
   private async setPhase(env: MessageEnvelope, to: MessageEnvelope['delivery']['phase'], reason: string, extra: Partial<MessageEnvelope['delivery']> = {}): Promise<void> {
+    this.markPhase(env, to, reason, extra);
+    await this.store.updateDelivery(env.message.id, env.delivery);
+  }
+
+  private markPhase(env: MessageEnvelope, to: MessageEnvelope['delivery']['phase'], reason: string, extra: Partial<MessageEnvelope['delivery']> = {}): void {
     const now = new Date().toISOString();
     env.delivery = {
       ...env.delivery,
@@ -315,19 +329,28 @@ export class MessageRouter implements IMessageRouter {
       transitions: [...env.delivery.transitions, { from: env.delivery.phase, to, at: now, reason }],
       ...(to === 'failed' ? { failureReason: reason } : {}),
     };
-    await this.store.updateDelivery(env.message.id, env.delivery);
   }
 
   private async onRelayOutcome(env: MessageEnvelope, outcome: RelayPassOutcome): Promise<void> {
     // A notice or ack may already have moved it (relaying→failed by a remote notice).
     const current = await this.store.get(env.message.id).catch(() => null);
     if (current && current.delivery.phase !== 'relaying') return;
+    const sentBefore = this.leftOnTheirWay.delete(env.message.id);
     if (outcome.kind === 'received') {
+      delete env.delivery.waitsForPlace;
+      delete env.delivery.waitsForSession;
       await this.setPhase(env, 'received', `relayed to machine ${env.message.to.machine} via ${outcome.via} (signed ack)`,
         { relayedTo: { machine: env.message.to.machine, via: outcome.via, at: new Date().toISOString() } });
       return;
     }
-    const reason = outcome.kind === 'refused' ? `refused on ${env.message.to.machine}: ${outcome.code}` : outcome.reason;
+    const reason = outcome.kind === 'refused' ? `refused on ${env.message.to.machine}: ${outcome.code}` : `${sentBefore ? 'unconfirmed: may have arrived before a restart here; ' : ''}${outcome.reason}`;
+    // A letter that waited here goes on waiting when it certainly did not arrive there. Otherwise it is never sent or typed again.
+    if (env.delivery.waitsForPlace && !outcome.mayHaveArrived && !sentBefore) {
+      env.message.to = { ...env.message.to, machine: 'local' };
+      this.markPhase(env, 'received', `waits here again: ${reason}`, { holderPending: true });
+      await this.store.updateEnvelope(env);
+      return;
+    }
     await this.setPhase(env, 'failed', reason);
     if (env.message.type !== 'delivery-notice') this.reportTerminalFailure(env, reason);
   }
@@ -808,7 +831,7 @@ export class MessageRouter implements IMessageRouter {
     } else if (isLocalAgent && delivery?.phase === 'received' && delivery.holderPending) {
       result.notice = `The message was saved but has not been delivered because ${delivery.refusalDetail ?? 'no session holds this conversation right now'}. `
         + (delivery.waitsForPlace
-          ? `It waits and is delivered ${envelope.message.report ? 'when the conversation runs again' : 'as soon as there is room'}. Do not send it again.`
+          ? `It waits and is delivered ${envelope.message.report || delivery.waitsForSession ? 'when the conversation runs again' : 'as soon as there is room'}. Do not send it again.`
           : 'The server will retry for a few minutes and then give up. Check whether it arrived before sending it again.');
     } else if (isLocalAgent && delivery?.phase === 'failed'
       && addressFailure(delivery.failureReason)) {
@@ -1414,6 +1437,7 @@ export class MessageRouter implements IMessageRouter {
         };
         delete envelope.delivery.holderPending;
         delete envelope.delivery.waitsForPlace;
+        delete envelope.delivery.waitsForSession;
         try { await this.store.updateDelivery(envelope.message.id, envelope.delivery); } catch (err) {
           // @silent-fallback-ok: leave the persisted envelope for recovery; never type without a durable pin
           console.warn(`[message-router] pin write failed for ${envelope.message.id}: ${err instanceof Error ? err.message : err}`);
@@ -1432,6 +1456,7 @@ export class MessageRouter implements IMessageRouter {
         if (holderPending) {
           const said = this.config.waker?.consider(envelope);
           if (said) refusalDetail += `; ${said}`;
+          if (await this.handOn(envelope)) return;
         }
         const failureReason = addressFailure(reason);
         if (!holderPending && failureReason) {
@@ -1788,6 +1813,26 @@ export class MessageRouter implements IMessageRouter {
     await this.store.updateDelivery(envelope.message.id, envelope.delivery);
   }
 
+  /**
+   * A waiting letter of this computer goes on, under the same id, to the computer that has its conversation now.
+   * That one decides as for any letter: it types it, starts the conversation, or lets it wait.
+   */
+  private async handOn(envelope: MessageEnvelope): Promise<boolean> {
+    const { from, to } = envelope.message;
+    if (!envelope.delivery.waitsForPlace || !this.relayQueue || (from.machine && from.machine !== 'local' && from.machine !== this.config.localMachine)) return false;
+    let machine: string | null = null;
+    try { machine = this.config.conversationOn?.(to.session) ?? null; } catch (err) {
+      // @silent-fallback-ok: said here; the letter goes on waiting and is asked for again at the next try
+      console.warn(`[message-router] who has the conversation of ${envelope.message.id} is not known: ${err instanceof Error ? err.message : err}`);
+    }
+    if (!machine || machine === this.config.localMachine || !this.crossMachine?.identityManager.isMachineActive(machine)) return false;
+    envelope.message.to = { ...to, machine };
+    delete envelope.delivery.holderPending;
+    this.handedOn?.add(envelope.message.id);
+    await this.routeCrossMachine(envelope);
+    return true;
+  }
+
   // ── Routing: Cross-Machine ─────────────────────────────────────
 
   /**
@@ -1841,11 +1886,11 @@ export class MessageRouter implements IMessageRouter {
       // The receiver requires from.machine = signer = relayChain[0] (§D.2).
       if (!envelope.message.from.machine || envelope.message.from.machine === 'local') {
         envelope.message.from = { ...envelope.message.from, machine: this.config.localMachine };
-        await this.store.updateEnvelope(envelope);
       }
       envelope.transport.relayChain = [this.config.localMachine];
+      // One write: a stop between two would leave a letter that nobody tries again.
+      this.markPhase(envelope, 'relaying', `queued for one pass to machine ${targetMachine}`);
       await this.store.updateEnvelope(envelope);
-      await this.setPhase(envelope, 'relaying', `queued for one pass to machine ${targetMachine}`);
       this.relayQueue.enqueue(envelope);
       return;
     }
