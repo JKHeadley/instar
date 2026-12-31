@@ -62,6 +62,7 @@ export function reconstructSlackMessage(opts: {
   messageId: string;
   text: string;
   senderUserId?: string;
+  slackParentTs?: string;
 }): Message {
   const { channelId, threadTs } = parseSlackRoutingKey(opts.sessionKey);
   return {
@@ -73,6 +74,8 @@ export function reconstructSlackMessage(opts: {
     metadata: {
       channelId,
       threadTs,
+      // A channel-wide forward must stay channel-wide, even if the receiver routes threads.
+      ...(!threadTs && opts.slackParentTs ? { slackParentTs: opts.slackParentTs } : {}),
       isDM: channelId.startsWith('D'),
       slackUserId: opts.senderUserId,
     },
