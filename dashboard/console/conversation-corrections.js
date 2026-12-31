@@ -11,7 +11,7 @@ export function correctionControls({ node, correction, send, current, unlock, re
   if (!correction) return null;
   const controls = el('div', { class: 'conversation-corrections' });
   const startMove = () => {
-    let open = true, cursor = null, selected = null, restoredForNewWrite = false, frozen = frozenRequests.get(node.key) || null;
+    let open = true, rests = false, cursor = null, selected = null, restoredForNewWrite = false, frozen = frozenRequests.get(node.key) || null;
     let observedCorrection=correction;
     const active = () => open && current() && Boolean(operatorSession());
     const status = el('p', { class: 'need-sub', role: 'status', 'aria-live': 'polite' });
@@ -39,6 +39,7 @@ export function correctionControls({ node, correction, send, current, unlock, re
         try { track(node.key, frozen); } catch { frozenRequests.set(node.key, frozen); }
       }
       const absenceCertified=directPost&&result.status>=400&&data.requestState==='not-recorded'&&(data.requestId===frozen?.body.requestId||(directPost&&data.requestId===undefined));
+      rests = data.rests === true;
       setKids(actions);
       if (data.state === 'committed') {
         forget(node.key,frozen?.body.requestId);
@@ -53,7 +54,7 @@ export function correctionControls({ node, correction, send, current, unlock, re
       }
       if (['canceled','canceled-local','refused-local','erased'].includes(data.state)) {
         forget(node.key,frozen?.body.requestId);
-        status.textContent = data.state === 'erased' ? 'Content removed. The change’s record remains.' : data.state==='refused-local'?'Change refused. Refresh before choosing again.':'Canceled. The agreed placement stays as it was.';
+        status.textContent = data.state === 'erased' ? 'Content removed. The change’s record remains.' : data.state==='refused-local'?'Change refused. Refresh before choosing again.':rests?'Canceled.':'Canceled. The agreed placement stays as it was.';
         actions.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Done', onclick: done }));
         return;
       }
@@ -91,7 +92,7 @@ export function correctionControls({ node, correction, send, current, unlock, re
       if (!model?.ok || model.node.key !== node.key || !model.correction?.moveEligible) { status.textContent = 'This conversation cannot be moved right now. The saved move stays as it is.'; return; }
       observedCorrection = model.correction; node = model.node;
       forget(node.key, frozen?.body.requestId); frozen = null; restoredForNewWrite = true; search.disabled = more.disabled = false;
-      status.textContent = 'The place you confirm now replaces the move that waits.';
+      status.textContent = rests ? 'The place you confirm now replaces the saved move.' : 'The place you confirm now replaces the move that waits.';
       await load(false);
     };
     const submit = async () => {

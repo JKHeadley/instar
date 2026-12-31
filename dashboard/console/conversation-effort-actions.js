@@ -13,13 +13,13 @@ export function effortActionControls({ canCorrect, node = null, correction = nul
   const openAction = mode => {
     if (!authorized()) return;
     let open = true, busy = false, ready = false, effort = node?.ref || null, snapshot = correction;
-    let scope = mode === 'create' ? 'effort:create' : `${node.key}:${mode}`, kind = mode === 'create' ? 'create-effort' : mode === 'rename' ? 'set-effort-title' : 'set-front-door';
-    let frozen = null, generation = 0, changed = false;const draftInputs = new Set();
+    let scope = mode === 'create' ? 'effort:create' : `${node.key}:${mode}`, kind = mode === 'create' ? 'create-effort' : mode === 'rename' ? 'set-effort-title' : mode === 'remove' ? 'remove-effort' : 'set-front-door';
+    let frozen = null, generation = 0, changed = false, gone = false;const draftInputs = new Set();
     const wipeDraft = () => { for (const input of draftInputs) input.value = '';if (typeof frozen?.body?.change?.title === 'string') frozen.body.change.title = ''; };
     const status = el('p', { class: 'need-sub', role: 'status', 'aria-live': 'polite' });
     const content = el('div', { style: 'min-width:0;max-width:100%' }), actions = el('div');
     const close = () => { open = false; generation++; clearInterval(lockCheck); window.removeEventListener('instar-owner-locked', onLock); wipeDraft();draftInputs.clear();content.replaceChildren(); actions.replaceChildren(); status.textContent = '';frozen = null; effort = null; snapshot = null; };
-    const panel = sheet({ title: mode === 'create' ? 'Create group' : mode === 'rename' ? 'Rename group' : 'Choose front door', onClose: () => { close(); if (changed && authorized()) refresh(); } }, content, status, actions);
+    const panel = sheet({ title: mode === 'create' ? 'Create group' : mode === 'rename' ? 'Rename group' : mode === 'remove' ? 'Delete group' : 'Choose front door', onClose: () => { close(); if (gone) location.hash = '#/work/conversations'; else if (changed && authorized()) refresh(); } }, content, status, actions);
     panel.classList.add('conversation-correction-sheet');
     const active = () => open && authorized();
     const onLock = () => { if (open) { closeSheet(); unlock(); } };
@@ -40,7 +40,27 @@ export function effortActionControls({ canCorrect, node = null, correction = nul
       // receive only opaque identity and monotonic witness knowledge.
       track(scope, { path: null, body: { requestId: frozen.body.requestId }, witnessed: frozen.witnessed === true,recorded:frozen.recorded===true });
     };
-    const done = () => { const refreshedOnClose = changed && authorized(); closeSheet(); if (!refreshedOnClose) refresh(); };
+    const showRemoval = () => {
+      if (!active() || !snapshot?.removal) { status.textContent = 'This group cannot be deleted now. Refresh it.'; showDone('Refresh'); return; }
+      const rows = snapshot.removal.chats.map(({ under, count }) => {
+        const what = count === 1 ? '1 conversation' : `${count} conversations`;
+        return note(under === null ? `${what} will be on ${count === 1 ? 'its' : 'their'} own in your chat list.` : `${what} will still be under ${under}.`);
+      });
+      setKids(content, note('Only the group goes. No conversation is deleted.'), ...(rows.length ? rows : [note('No conversation is in this group.')]));
+      setKids(actions, el('button', { type: 'button', class: 'btn-primary btn-inline', text: 'Delete group', onclick: async () => { if (freeze({ kind: 'remove-effort', effort })) await submit(); } }));
+      status.textContent = '';
+    };
+    const showRemoved = undoToken => {
+      gone = true; setKids(content); setKids(actions); status.textContent = 'Group deleted. Its conversations stay.';
+      if (typeof undoToken === 'string') actions.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Undo', onclick: async () => {
+        if (!active() || frozen || busy) return;
+        frozen = { path: '/conversation-graph/undo', body: { requestId: requestId(), undoToken }, witnessed: false };
+        try { remember(); } catch { frozen = null; status.textContent = 'Request tracking is unavailable. Undo was not sent.'; return; }
+        kind = 'undo'; await submit();
+      } }));
+      actions.append(el('button', { type: 'button', class: 'btn-primary btn-inline', text: 'Done', onclick: done }));
+    };
+    const done = () => { if (gone) { closeSheet(); return; } const refreshedOnClose = changed && authorized(); closeSheet(); if (!refreshedOnClose) refresh(); };
     const showDone = label => setKids(actions, el('button', { type: 'button', class: 'btn-primary btn-inline', text: label || 'Done', onclick: done }));
     const showName = () => {
       if (!active() || snapshot?.headerForgotten || !Number.isSafeInteger(snapshot?.headerVersion)) { status.textContent = 'The name is unavailable. Refresh this group.'; showDone('Refresh'); return; }
@@ -72,7 +92,9 @@ export function effortActionControls({ canCorrect, node = null, correction = nul
         snapshot = model.correction;
         await restore(showName); return;
       }
-      setKids(content); status.textContent = kind === 'set-effort-title' ? 'Name saved.' : 'Front door updated.'; showDone();
+      if (kind === 'remove-effort') { showRemoved(data.undoToken); return; }
+      if (kind === 'undo') gone = false;
+      setKids(content); status.textContent = kind === 'undo' ? 'The group is back with its conversations.' : kind === 'set-effort-title' ? 'Name saved.' : 'Front door updated.'; showDone();
     };
     const handle = async (result,directPost=false) => {
       if (!active()) return;
@@ -84,7 +106,7 @@ export function effortActionControls({ canCorrect, node = null, correction = nul
       const absenceCertified=directPost&&result.status>=400&&data.requestState==='not-recorded'&&(data.requestId===frozen?.body.requestId||(directPost&&data.requestId===undefined));
       setKids(actions);
       if (data.state === 'committed') { await committed(data); return; }
-      if (['canceled','canceled-local','refused-local','erased'].includes(data.state)) { wipeDraft();forget(scope,frozen?.body.requestId); frozen = null; setKids(content); status.textContent = data.state === 'erased' ? 'Content removed. The change’s record remains.' : data.state==='refused-local'?'Change refused. Refresh before choosing again.':'Canceled. The agreed group stays as it was.'; showDone(); return; }
+      if (['canceled','canceled-local','refused-local','erased'].includes(data.state)) { wipeDraft();forget(scope,frozen?.body.requestId); frozen = null; setKids(content); status.textContent = data.state === 'erased' ? 'Content removed. The change’s record remains.' : data.state==='refused-local'?'Change refused. Refresh before choosing again.':data.rests===true?'Canceled.':'Canceled. The agreed group stays as it was.'; showDone(); return; }
       if (absenceCertified && !frozen.witnessed && !frozen.recorded) { forget(scope,frozen?.body.requestId); frozen = null; status.textContent = 'This change was not accepted. Refresh before choosing again.'; showDone('Refresh'); return; }
       status.textContent = writeStatusWords(data,frozen);
       actions.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Check status', onclick: () => check() }));
@@ -172,7 +194,7 @@ export function effortActionControls({ canCorrect, node = null, correction = nul
         const model = result.ok ? nodeModel(result.data) : null;
         if (!model?.ok || model.node.key !== node.key) { status.textContent = 'This group is unavailable. Refresh before changing it.';return; }effort = model.node.ref;snapshot = model.correction;
       }
-      await restore(mode === 'create' ? () => { setKids(content, note('Create an empty group, then save its name separately.'));setKids(actions, el('button', { type: 'button', class: 'btn-primary btn-inline', text: 'Create group', onclick: async () => { if (freeze({ kind: 'create-effort', projectScope: [] })) await submit(); } }));status.textContent = ''; } : mode === 'rename' ? showName : showFrontDoor);
+      await restore(mode === 'create' ? () => { setKids(content, note('Create an empty group, then save its name separately.'));setKids(actions, el('button', { type: 'button', class: 'btn-primary btn-inline', text: 'Create group', onclick: async () => { if (freeze({ kind: 'create-effort', projectScope: [] })) await submit(); } }));status.textContent = ''; } : mode === 'rename' ? showName : mode === 'remove' ? showRemoval : showFrontDoor);
     };
     begin();
   };
@@ -180,6 +202,7 @@ export function effortActionControls({ canCorrect, node = null, correction = nul
   else if (node.kind === 'effort' && correction) {
     if (!correction.headerForgotten && Number.isSafeInteger(correction.headerVersion)) controls.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Rename group', onclick: () => openAction('rename') }));
     if (Array.isArray(correction.replacesFrontDoorEventIds)) controls.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Choose front door', onclick: () => openAction('front-door') }));
+    if (correction.removal) controls.append(el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Delete group', onclick: () => openAction('remove') }));
   }
   return controls.childElementCount ? controls : null;
 }

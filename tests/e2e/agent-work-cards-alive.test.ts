@@ -270,7 +270,10 @@ describe('Agent work cards E2E (feature is alive)', () => {
     const rig = mkRig(stateDir, new Map(), new Map(), false);
     try {
       rig.runtime.start();
-      const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null }, commitmentTracker: rig.tracker });
+      // The last reader report came before this computer went to sleep.
+      const pool = { getCapacities: () => [{ machineId: 'sleeping', seamlessnessFlags: { agentArchiveReader: true },
+        seamlessnessFlagsReceivedAt: new Date(Date.now() - 3_600_000).toISOString() }] };
+      const server = new AgentServer({ machinePoolRegistry: pool as never, config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null }, commitmentTracker: rig.tracker });
       await server.start();
       const app = server.getApp();
       try {

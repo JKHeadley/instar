@@ -3764,11 +3764,7 @@ export function createRoutes(ctx: RouteContext): Router {
     specApprovalJudge: (text) => judgeSpecApprovalAsk(ctx.intelligence ?? null, text, safeRecentSpecChecks(ctx.config.stateDir)),
     // Project apps part 2 (project-apps-sandbox §3.4): a custom app's version cards are server-owned and phone-only.
     // Fails closed: an unreadable fold keeps the card phone-only (isPhoneOnlyCard).
-    // agent-withdraw-own-card: the writer's gate. Every other active machine must advertise the reader that accepts an
-    // agent archive (`seamlessnessFlags.agentArchiveReader`) in a report this machine received recently (an older
-    // reader rejects the record and stops copying this machine's work-card stream). The report time is the receiver's
-    // own (`seamlessnessFlagsReceivedAt`), so a carried-forward report never reads as fresh. No registry on a machine
-    // with a mesh identity, a throw, or any machine without a fresh flag ⇒ refused `mixed-versions`.
+    // A reader report survives sleep, and a paired version can confirm support after a restart when no report remains.
     agentArchivePeers: () => agentArchivePeersFrom(ctx.machinePoolRegistry, ctx.meshSelfId ?? null, Date.now()),
     phoneOnlyCard: (cardId) => { let src: ReturnType<NonNullable<typeof ctx.projectAppCustom>> | null = null; try { src = ctx.projectAppCustom?.() ?? null; } catch { return true; } return isPhoneOnlyCard(src, cardId); }, // @silent-fallback-ok — fail closed: an unreadable source keeps the card phone-only
     // A card's project name (work-front-doors §4.3), read at most every 30 s: the Chief of Staff's title, else the
@@ -11915,13 +11911,14 @@ export function createRoutes(ctx: RouteContext): Router {
   // Chat groups (ChatPlacements.ts makeGroup): conversations that belong together and are no project.
   router.post('/chief-of-staff/groups', async (req, res) => {
     if (!ctx.chiefOfStaffLoop?.placements) { res.status(503).json({ error: 'chief-of-staff not enabled on this agent' }); return; }
-    const { title, chats, place, id, remove, ...rest } = (req.body ?? {}) as Record<string, unknown>;
-    const back = remove === true && typeof id === 'string' && title === undefined && chats === undefined && place === undefined;
-    const group = remove === undefined && id === undefined ? parseChatGroup(title, chats, place) : null;
+    const { title, chats, place, id, remove, why, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+    const back = remove === true && typeof id === 'string' && title === undefined && chats === undefined && place === undefined && why === undefined;
+    const reason = typeof why === 'string' && why.trim().length >= 8 ? why.trim() : undefined;
+    const group = remove === undefined && id === undefined && (why === undefined || reason) ? parseChatGroup(title, chats, place) : null;
     if (Object.keys(rest).length || (!back && !group)) {
-      res.status(400).json({ error: `send { title, chats: [2 to ${CHAT_GROUP_CHATS_MAX} chats] } or { title, place: chat } to make a group, or { id, remove: true } to take it back` }); return;
+      res.status(400).json({ error: `send { title, chats: [2 to ${CHAT_GROUP_CHATS_MAX} chats] } or { title, place: chat } to make a group, with why: "one sentence" (at least 8 characters) where the owner deleted one like it, or { id, remove: true } to take it back` }); return;
     }
-    const r = back ? await ctx.chiefOfStaffLoop.placements.removeGroup(id as string) : await ctx.chiefOfStaffLoop.placements.makeGroup(group!);
+    const r = back ? await ctx.chiefOfStaffLoop.placements.removeGroup(id as string) : await ctx.chiefOfStaffLoop.placements.makeGroup(group!, reason);
     res.status(!r.ok && r.reason === 'no-such-group' ? 404 : placementStatus(r)).json(r);
   });
   router.get('/chief-of-staff/groups', (_req, res) => {

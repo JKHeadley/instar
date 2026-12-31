@@ -35,6 +35,60 @@ describe('owned-custody v2 mounted dashboard',()=>{
    if(rests){expect(words).toContain('New group · saved, but not shown as a group yet.');expect(words).toContain('Saved here on Studio.');}else expect(words).toContain('Changes recorded here are waiting for sync.');
   }
  });
+ it('makes a group, names it, moves a chat and takes that back while the shared record rests, and never speaks of waiting or an agreed tree',async()=>{
+  const chat={kind:'conversation',platform:'telegram',chatId:'-1001',topicId:21},sent:any[]=[];
+  const tree={basis:'chief-of-staff-tree',partial:false,partialReasons:[],replicationState:'current',capabilities:{ownerCorrections:true}},page=(ref:any,title:string,correction:any)=>({data:{...tree,node:{ref,title,kind:ref.kind},path:[],children:{items:[],nextCursor:null},links:[],provenance:[],digest:null,correction}});
+  const groupPage=page(effort,'New group',{moveEligible:false,replacesPlacementEventIds:[],headerVersion:0,headerForgotten:false});
+  const f=await boot((path,body)=>{
+   if(path.includes('/pending'))return{data:{items:sent.length?[]:[{...pending(),rests:true,waitingMachines:[],shownInProjects:true,localIntent:{v:1,change:{kind:'set-primary-placement',subject:chat,parent:effort,replacesPlacementEventIds:[]}}}],total:sent.length?0:1,nextOffset:null}};
+   if(path.endsWith('/cancel'))return{data:{state:'canceled-local',rests:true,requestId:'recorded-request-1'}};
+   if(path.endsWith('/preview'))return{data:{eligible:true}};
+   if(path.endsWith('/changes')||path.endsWith('/undo')){sent.push(body);const kind=body.change?.kind;return{data:{wireVersion:2,requestId:body.requestId,state:'committed',rests:true,waitingMachines:[],...(kind==='create-effort'?{effort}:kind==='set-primary-placement'?{undoToken:body.requestId}:{})}};}
+   if(path.includes('/destinations'))return{data:{...tree,items:[{ref:effort,title:'Boat trip'}],nextCursor:null}};
+   if(path.includes('/nodes/'))return groupPage;
+   return{data:{...tree,items:[],nextCursor:null}};
+  });
+  const {effortActionControls}=await import('../../dashboard/console/conversation-effort-actions.js'),{correctionControls}=await import('../../dashboard/console/conversation-corrections.js'),{nodeModel,encodeNodeRef,writeStatusWords}=await import('../../dashboard/console/conversations-model.js');
+  const send=async(path:string,body?:any)=>{const raw=await (globalThis.fetch as any)(path,body?{body:JSON.stringify(body)}:{});return{ok:raw.ok,status:raw.status,data:await raw.json()};},common={send,current:()=>true,unlock:()=>{},refresh:()=>{}},never=/wait|agreed|pending/i;
+  // A move saved before this change is listed as saved, and its words fit.
+  await f.render();f.button('Show intended placement').click();await settle();expect(f.main.textContent).toContain('Saved move:');expect(f.main.textContent).not.toMatch(never);
+  expect(writeStatusWords({state:'canceled-local',rests:true})).toBe('Canceled.');
+  sent.push({});f.main.replaceChildren(effortActionControls({canCorrect:true,...common})!);
+  const words=()=>document.querySelector('[role=dialog]')!.textContent!;
+  const dialogButton=(text:string)=>[...document.querySelectorAll('[role=dialog] button')].find(button=>button.textContent===text) as HTMLButtonElement;
+  f.button('Create group').click();await settle();dialogButton('Create group').click();await settle();
+  const input=document.querySelector('[role=dialog] input') as HTMLInputElement;expect(input,words()).not.toBeNull();input.value='Boat trip';document.querySelector('form')!.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await settle();
+  expect(words()).toContain('Name saved.');expect(words()).not.toMatch(never);dialogButton('Done').click();await settle();
+  const model=nodeModel(page(chat,'Tide table',{moveEligible:true,replacesPlacementEventIds:[]}).data);f.main.replaceChildren(correctionControls({node:model.node,correction:model.correction,...common})!);
+  f.button('Move').click();await settle();f.button('Boat trip').click();await settle();f.button('Confirm move').click();await settle();expect(words()).toContain('Placement updated.');
+  f.button('Undo').click();await settle();expect(words()).toContain('Placement updated.');expect(words()).not.toMatch(never);
+  expect(sent.slice(1).map(body=>body.change?.kind??body.undoToken)).toEqual(['create-effort','set-effort-title','set-primary-placement',sent[3].requestId]);
+  dialogButton('Done').click();await settle();
+  // The page of a group without a chat says so.
+  location.hash=`#/work/conversations?node=${encodeNodeRef(effort)}`;await f.render();await settle();expect(f.main.textContent).toContain('No conversation is in this group yet.');
+ });
+ it('names where the conversations of a group will be before it deletes the group, takes that back, and offers it only where it can',async()=>{
+  const sent:any[]=[],group=(removal:any)=>({basis:'chief-of-staff-tree',partial:false,partialReasons:[],replicationState:'current',capabilities:{ownerCorrections:true},node:{ref:effort,title:'Boat trip',kind:'effort'},path:[],children:{items:[],nextCursor:null},links:[],provenance:[],digest:null,
+   correction:{moveEligible:false,replacesPlacementEventIds:[],headerVersion:0,headerForgotten:false,...(removal?{removal}:{})}});
+  const removal={chats:[{under:null,count:1},{under:'Tide table',count:2}]};
+  await boot((path,body)=>{
+   if(path.includes('/pending'))return{data:{items:[],total:0,nextOffset:null}};
+   if(path.endsWith('/changes')||path.endsWith('/undo')){sent.push(body);return{data:{wireVersion:2,requestId:body.requestId,state:'committed',rests:true,waitingMachines:[],...(body.change?{undoToken:body.requestId}:{})}};}
+   return{data:group(removal)};
+  });
+  const {effortActionControls}=await import('../../dashboard/console/conversation-effort-actions.js'),{nodeModel}=await import('../../dashboard/console/conversations-model.js');
+  const send=async(path:string,body?:any)=>{const raw=await (globalThis.fetch as any)(path,body?{body:JSON.stringify(body)}:{});return{ok:raw.ok,status:raw.status,data:await raw.json()};},refresh=vi.fn(),main=document.querySelector('main')!;
+  const show=(value:any)=>{const model=nodeModel(group(value));main.replaceChildren(effortActionControls({canCorrect:true,node:model.node,correction:model.correction,send,current:()=>true,unlock:()=>{},refresh} as any)!);};
+  const words=()=>document.querySelector('[role=dialog]')!.textContent!,tap=async(text:string)=>{([...document.querySelectorAll('[role=dialog] button'),...document.querySelectorAll('main button')].find(button=>button.textContent===text) as HTMLButtonElement).click();await settle();};
+  show(null);expect(main.textContent).toBe('Rename group');
+  show(removal);expect(main.textContent).toContain('Delete group');await tap('Delete group');
+  expect(words()).toContain('No conversation is deleted.');expect(words()).toContain('1 conversation will be on its own in your chat list.');expect(words()).toContain('2 conversations will still be under Tide table.');expect(sent).toEqual([]);
+  await tap('Delete group');expect(words()).toContain('Group deleted. Its conversations stay.');
+  await tap('Undo');expect(words()).toContain('The group is back with its conversations.');
+  expect(sent.map(body=>body.change??body.undoToken)).toEqual([{kind:'remove-effort',effort},sent[0].requestId]);
+  await tap('Done');expect(refresh).toHaveBeenCalledTimes(1);
+  show(removal);await tap('Delete group');await tap('Delete group');location.hash=`#/work/conversations?node=effort`;await tap('Done');expect([location.hash,refresh.mock.calls.length]).toEqual(['#/work/conversations',1]);
+ });
  it('says plainly when this machine has not joined, and keeps the general wording otherwise',async()=>{
   const {localOnlyWords,localOnlyEnvelope}=await import('../../dashboard/console/conversations-model.js');
   const base={status:503,data:{code:'conversation-graph-pending',reason:'owned-custody-pending',capabilities:{recordLocal:true,canonical:false}}};

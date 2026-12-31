@@ -177,14 +177,14 @@ export class AppCreationHierarchyProjection {
     // A failed source stays uncertain; no request receives an asserted empty tree.
     this.pending.set(scope.key, task.catch(() => { this.cache.delete(scope.key); /* @silent-fallback-ok: invalidation exposes unknown placement; no fabricated fallback or self-retry. */ }));
   }
-  /** Join the first background read for this viewer. A timeout leaves it running.
-   * Existing entries, including invalidated ones, keep the normal fields() path. */
+  /** Join the background read for this viewer: the first one, and the one after a change, which would otherwise be drawn
+   * without any place. A timeout leaves it running. */
   async waitForFirstList(scope: CreationHierarchyScope, limitMs = 1_000): Promise<void> {
-    if (!scope.source?.complete || this.cache.has(scope.key)) return;
+    if (!scope.source?.complete || this.known(scope)) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        this.settled(scope),
+        this.settled(scope).then(() => this.known(scope) ? undefined : this.settled(scope)), // the first may have been another response's
         new Promise<void>(resolve => { timer = setTimeout(resolve, limitMs); }),
       ]);
     } finally { clearTimeout(timer); }
@@ -193,10 +193,9 @@ export class AppCreationHierarchyProjection {
     this.schedule(scope); await this.pending.get(scope.key);
   }
   async refresh(scope: CreationHierarchyScope): Promise<void> {
-    const source = this.readSource();
-    if (own(scope, 'source') && (scope.source?.version !== source?.version || scope.source?.complete !== source?.complete)) {
-      this.cache.delete(scope.key); return;
-    }
+    // The records as the reader's response captured them: a newer reading is another version and asks for its own.
+    const captured = own(scope, 'source');
+    const source = captured ? scope.source : this.readSource();
     if (source) this.cardKinds = { version: source.version, generated: new Set(source.cardEvidence.map((item) => childRef(item.conversationKey))) };
     if (!source?.complete) { this.cache.delete(scope.key); return; }
     const signature = this.signature(source, scope);
@@ -264,7 +263,7 @@ export class AppCreationHierarchyProjection {
       entry.preview.proposedParentConversationKey = proposed.parent!;
       entry.preview.action = 'would-place'; entry.preview.reason = proposed.reason;
     }
-    if (this.signature(this.readSource(), scope) !== signature) { this.cache.delete(scope.key); return; }
+    if (this.signature(captured ? source : this.readSource(), scope) !== signature) { this.cache.delete(scope.key); return; }
     this.cache.set(scope.key, { signature, entries });
   }
   fields(key: string, scope: CreationHierarchyScope): AppHierarchyFields {
