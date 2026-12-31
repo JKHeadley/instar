@@ -5,7 +5,8 @@
  * reconcile-from-raw, the batched retention prune, and the daily/hourly read methods.
  * Uses in-memory SQLite (no disk).
  */
-import { describe, it, expect } from 'vitest';
+import Database from 'better-sqlite3';
+import { describe, it, expect, vi } from 'vitest';
 import { FeatureMetricsLedger } from '../../src/monitoring/FeatureMetricsLedger.js';
 
 function ledger(maintainSpendRollup: boolean, now: () => number) {
@@ -117,5 +118,103 @@ describe('batched pruneOlderThan + rollup read', () => {
     expect(hourly).toHaveLength(1);
     expect(hourly[0].bucket).toBe('2026-07-03T09:00:00Z');
     l.close();
+  });
+});
+
+describe('daily repairs after opening a metrics database', () => {
+  const now = () => T('31');
+  const open = (db: Database.Database, maintainSpendRollup = true) =>
+    new FeatureMetricsLedger({ dbPath: ':memory:', now, maintainSpendRollup, databaseFactory: () => db });
+
+  function seeded() {
+    const db = new Database(':memory:');
+    const writer = open(db, false);
+    try {
+      for (const d of ['31', '30', '02', '01']) {
+        writer.record({ ts: T(d), feature: 'test', outcome: 'noop', tokensIn: 23, tokensOut: 4, tokensCached: 7, model: 'm' });
+      }
+      // The raw insert survived, the second write did not. Keep an older sum until its turn.
+      db.prepare("INSERT INTO spend_token_rollup VALUES ('2026-07-01','unknown','m',240,40,20)").run();
+      db.prepare("INSERT INTO decision_quality (correlation_id,decision_point,ts,model) VALUES ('old','check',?,'m')").run(T('01'));
+      db.prepare("INSERT INTO decision_quality_rollup (decision_point,day,join_miss) VALUES ('check','2026-07-01',3)").run();
+      const grade = db.prepare("INSERT INTO decision_outcomes (correlation_id,graded_by,rule_id,rung,evidence_strength,grade,ts) VALUES ('old',?,'rule',?,'strong',?,?)");
+      grade.run('first', 'self-report', 'right', T('01'));
+      grade.run('later', 'deterministic-ground-truth', 'wrong', T('31'));
+      return new Database(db.serialize());
+    } finally { writer.close(); }
+  }
+
+  it('returns before either fold, repairs newest first and counts an interleaved write exactly once', () => {
+    vi.useFakeTimers();
+    const db = seeded();
+    const l = open(db);
+    try {
+      expect(l.lastSpendReconcileMs()).toBeNull();
+      expect(l.lastQualityReconcileMs()).toBeNull();
+      expect(l.spendTokenRollupDaily()).toMatchObject([{ tokensIn: 240 }]);
+      vi.advanceTimersToNextTimer();
+      expect(l.spendTokenRollupDaily().map(x => x.bucket).sort()).toEqual(['2026-07-01','2026-07-31']);
+      l.record({ ts: T('30'), feature: 'test', outcome: 'noop', model: 'm', tokensIn: 10, tokensOut: 3, tokensCached: 5 });
+      vi.runAllTimers();
+      const rows = l.spendTokenRollupDaily();
+      expect(rows.find(r => r.bucket === '2026-07-30')).toMatchObject({ tokensIn: 33, tokensOut: 7, tokensCached: 12 });
+      expect(rows.find(r => r.bucket === '2026-07-01')).toMatchObject({ tokensIn: 240, tokensOut: 40, tokensCached: 20 });
+      expect(rows.find(r => r.bucket === '2026-07-02')).toMatchObject({ tokensIn: 23 });
+      expect(l.lastSpendReconcileMs()).toBe(now());
+      expect(l.reconcileSpendRollup(29)).toBe(3);
+      expect(l.spendTokenRollupDaily()).toEqual(rows);
+    } finally { l.close(); vi.useRealTimers(); }
+  });
+
+  it('uses every grade of an older decision and preserves event counts and per-model results', () => {
+    vi.useFakeTimers();
+    const db = seeded();
+    const l = open(db);
+    try {
+      expect(l.lastQualityReconcileMs()).toBeNull();
+      vi.runAllTimers();
+      const counts = () => db.prepare('SELECT * FROM decision_quality_rollup').all();
+      const models = () => db.prepare('SELECT * FROM decision_quality_rollup_by_model').all();
+      const daily = counts(), byModel = models();
+      expect(daily).toMatchObject([{ right_count: 0, wrong_count: 1, join_miss: 3 }]);
+      expect(byModel).toMatchObject([{ model: 'm', wrong_n: 1, decided_total: 1 }]);
+      expect(l.lastQualityReconcileMs()).toBe(now());
+      expect(l.reconcileQualityRollup(30)).toBe(1);
+      expect(counts()).toEqual(daily);
+      expect(models()).toEqual(byModel);
+    } finally { l.close(); vi.useRealTimers(); }
+  });
+
+  it('seeds older per-model history even if a new decision is graded before the first turn', () => {
+    vi.useFakeTimers();
+    const db = seeded();
+    const ts = T('01') - 10 * 86_400_000;
+    db.prepare("INSERT INTO decision_quality (correlation_id,decision_point,ts,model) VALUES ('earlier','check',?,'older')").run(ts);
+    const l = open(db);
+    try {
+      const count = () => db.prepare("SELECT decided_total FROM decision_quality_rollup_by_model WHERE model='older'").get();
+      expect(count()).toBeUndefined();
+      l.recordDecision({ correlationId: 'd-abcd1234-new', decisionPoint: 'external-hog-kill',
+        feature: 'ExternalHogSentinel', verdictClass: 'kill', mintedBy: 'router', volumeClass: 'full',
+        contentClass: 'metadata', machineId: 'abcd1234', model: 'current', framework: 'claude-code', promptId: 'hog-classify-v1' });
+      l.upsertOutcome({ correlationId: 'd-abcd1234-new', gradedBy: 'grader', ruleId: 'rule',
+        rung: 'deterministic-ground-truth', evidenceStrength: 'deterministic-proof', grade: 'right' });
+      expect(db.prepare("SELECT decided_total FROM decision_quality_rollup_by_model WHERE model='current'").get()).toMatchObject({ decided_total: 1 });
+      vi.runAllTimers();
+      expect(count()).toMatchObject({ decided_total: 1 });
+    } finally { l.close(); vi.useRealTimers(); }
+  });
+
+  it('cancels the chain when closed between days', () => {
+    vi.useFakeTimers();
+    const l = open(seeded());
+    try {
+      vi.advanceTimersToNextTimer();
+      expect(l.lastSpendReconcileMs()).toBeNull();
+      l.close();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(() => vi.runAllTimers()).not.toThrow();
+      expect(l.lastQualityReconcileMs()).toBeNull();
+    } finally { l.close(); vi.useRealTimers(); }
   });
 });
