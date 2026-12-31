@@ -72,6 +72,8 @@ function setup(withLink = false) {
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(svc)));
   const router = express.Router();
   const projectsRoute = mountProjectsRoutes(router, {
+    mayNameTopic: () => true,
+    milestones: async () => ({ schemaVersion: 1, projects: { [CK]: { origin: 'yours', steps: [{ words: 'Choose a colour' }] } } }),
     ...(withLink ? {
       registryTopics: () => ({ topics: [
         { conversationKey: 'telegram:101', title: '🌊 Harbour Lights', lastMessageAt: new Date().toISOString() },
@@ -79,7 +81,7 @@ function setup(withLink = false) {
       ], couldNotCheck: [], workLinks: new Map([['telegram:102', { topic: 101 }]]) }),
       mayNameTopic: (id: number) => id === 101,
     } : {}),
-    projects: () => loop.projectsOverview() ?? 'failed', boardFor: () => null, bearerOk: (req) => req.headers.authorization === 'Bearer tok-1',
+    projects: () => loop.projectsOverview() ?? 'failed', boardFor: () => ({ status: 200, body: { lanes: [{ lane: 'waiting-on-you', cards: [] }] } }), bearerOk: (req) => req.headers.authorization === 'Bearer tok-1',
     checkContext: () => ({ here: loop.checksHere(), gapMs: loop.requestGapMs() }), checkNow: (k, by) => loop.checkNow(k, by),
   });
   const deps: MobilePermissionsDeps = {
@@ -157,6 +159,8 @@ describe('the owner phone pauses, checks an item and finishes a project', () => 
     expect(read.body.projects[0].paused.via).toBe('app');
     const resumed = await tap(c.app, owner, { action: 'project-pause', target: CK, value: 'resume' }, '/mobile/work/projects/pause', { key: CK, value: 'resume' }, `project-pause ${CK} resume none`);
     expect(resumed.status).toBe(200);
+    expect(paused.body.project).not.toHaveProperty('nextStep');
+    expect(resumed.body.project.nextStep).toEqual({ text: 'Choose a colour, no day yet' });
     expect(foldBindingState(c.entries).get(CK)!.pausedBy).toBeNull();
   });
   it('a changed item is refused before any challenge; Mark checked then Finish closes', async () => {
@@ -192,6 +196,7 @@ describe('Ask for an update', () => {
     const c = setup();
     const first = await bearer(c.app)('/work/projects/check').send({ key: CK });
     expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.project.nextStep).toEqual({ text: 'Choose a colour, no day yet' });
     expect(first.body).toMatchObject({ ok: true, queued: false, project: { key: CK, latestReport: { confirmed: true } } });
     const second = await bearer(c.app)('/work/projects/check').send({ key: CK });
     expect(second.status).toBe(202);

@@ -8,6 +8,9 @@
  * Read-only; no new store. A source that cannot be read is named in `couldNotCheck`, never shown as empty.
  * Owner only in 2a: a member's or guest's phone gets no project names (spec §4.4) and an empty answer.
  */
+import { cardConversationKey } from '../core/WorkCardStore.js';
+import { stepWords } from '../../dashboard/console/project-step.js';
+import { nextStep, readableMilestones } from './projectMomentumWatch.js';
 import { createListReads } from './projectListMomentum.js';
 export { readListMomentum } from './projectListMomentum.js';
 import { Cron } from 'croner';
@@ -98,6 +101,8 @@ export interface ProjectDoneItem {
 export interface ProjectCard { id: string; title: string; lane: string; needLine: string | null; conversationKey: string | null }
 
 export interface ProjectRow {
+  /** Absent when unavailable or inactive. Null means the project has no upcoming step. */
+  nextStep?: { text: string; cardId?: string; agentId?: string } | null;
   /** The conversation's own verified name; null: not known. Chats never take `title` for it. */
   conversationName?: string | null;
   key: string; title: string; goal: string; state: ProjectState; stateWords: string; lastCheckAt: string | null;
@@ -381,8 +386,14 @@ export function rowExtras(r: CosProjectRow, state: ProjectState, ctx: ProjectsCo
   };
 }
 
-/** The board answer's cards (owner view), skipping archived ones. Null when the board could not be read. */
-function boardCards(board: { status: number; body: unknown } | null): { cards: Array<ProjectCard & { projectKey: string | null }>; state: 'ok' | 'off' | 'failed'; detail?: string } {
+/** Candidates from the uncut board, kept separate from the public, capped project rows. */
+interface Decisions {
+  waiting: Map<string, ProjectCard[]>;
+  complete: boolean;
+}
+
+/** The board answer's cards (owner view), skipping archived ones. */
+function boardCards(board: { status: number; body: unknown } | null, decisions?: Decisions): { cards: Array<ProjectCard & { projectKey: string | null }>; state: 'ok' | 'off' | 'failed'; detail?: string } {
   if (!board) return { cards: [], state: 'off' };
   const err = (board.body as { error?: unknown } | null)?.error;
   if (board.status === 503 && (err === 'work-board-disabled' || err === 'work-board-off')) return { cards: [], state: 'off' };
@@ -391,21 +402,39 @@ function boardCards(board: { status: number; body: unknown } | null): { cards: A
   if (!Array.isArray(lanes)) return { cards: [], state: 'failed', detail: 'the answer could not be read' };
   const out: Array<ProjectCard & { projectKey: string | null }> = [];
   let cut = false;
+  let waitingRead = false;
   for (const l of lanes as Array<{ lane?: unknown; cards?: unknown; more?: unknown; total?: unknown }>) {
+    if (!l) { cut = true; continue; }
     if (l.lane === 'archived' || !Array.isArray(l.cards)) continue;
     // The board page cuts long lanes; the Projects read asks for every card, but if a lane still arrives cut,
     // its missing cards could belong to any project: name the gap instead of calling the list complete.
-    if ((typeof l.more === 'number' && l.more > 0) || (typeof l.total === 'number' && l.total > (l.cards as unknown[]).length)) cut = true;
+    const truncated = (typeof l.more === 'number' && l.more > 0) || (typeof l.total === 'number' && l.total > l.cards.length);
+    if (truncated) cut = true;
+    if (l.lane === 'waiting-on-you') waitingRead = !truncated;
     for (const c of l.cards as Array<Record<string, unknown>>) {
-      if (typeof c.id !== 'string') continue;
-      out.push({
+      if (!c || typeof c.id !== 'string') {
+        if (l.lane === 'waiting-on-you') waitingRead = false;
+        continue;
+      }
+      const card = {
         id: c.id, title: typeof c.title === 'string' ? c.title : '', lane: String(c.lane ?? l.lane ?? ''),
         needLine: typeof c.needLine === 'string' ? c.needLine : null,
         conversationKey: typeof c.conversationKey === 'string' ? c.conversationKey : null,
         projectKey: typeof c.projectKey === 'string' ? c.projectKey : null,
-      });
+      };
+      out.push(card);
+      // Preserve the distinction between an explicitly chatless card and a missing or invalid binding.
+      if (decisions && card.projectKey && card.lane === 'waiting-on-you' && card.id.trim() && card.title.trim()
+          && (c.conversationKey === null || card.conversationKey?.startsWith('telegram:')
+            || card.conversationKey === cardConversationKey(card.id))) {
+        const { projectKey, ...candidate } = card;
+        const group = decisions.waiting.get(projectKey) ?? [];
+        group.push(candidate);
+        decisions.waiting.set(projectKey, group);
+      }
     }
   }
+  if (decisions) decisions.complete = waitingRead;
   return cut ? { cards: out, state: 'failed', detail: 'some cards were cut from the read' } : { cards: out, state: 'ok' };
 }
 
@@ -427,8 +456,8 @@ export function metricsProjects(cos: readonly Pick<CosProjectRow, 'conversationK
  * Compose the owner's answer. `cos` is null when the Chief of Staff is off on this agent, 'failed' when its
  * record could not be read; `board` is the owner's board read (or null when the board is off).
  */
-export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: { status: number; body: unknown } | null, ctx: ProjectsContext = { here: false, tickMs: 15 * 60_000, now: Date.now() }, registry: RegistryTopics = { topics: [], couldNotCheck: [] }): Omit<ProjectsAnswer, 'viewer'> {
-  const b = boardCards(board);
+export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: { status: number; body: unknown } | null, ctx: ProjectsContext = { here: false, tickMs: 15 * 60_000, now: Date.now() }, registry: RegistryTopics = { topics: [], couldNotCheck: [] }, decisions?: Decisions): Omit<ProjectsAnswer, 'viewer'> {
+  const b = boardCards(board, decisions);
   const sources: ProjectsAnswer['sources'] = [
     { id: 'chiefOfStaff', label: 'the projects', state: cos === 'failed' ? 'failed' : cos === null ? 'off' : 'ok' },
     { id: 'workBoard', label: b.detail === 'some cards were cut from the read' ? 'every card on the work board' : 'the work board', state: b.state, ...(b.detail ? { detail: b.detail } : {}) },
@@ -671,6 +700,7 @@ export function lastWorkOf(work: ReturnType<typeof newestWork>, now: number): { 
 }
 
 export interface ProjectsDeps extends WorkLinks {
+  milestones?: () => Promise<unknown>;
   inboxOwner?: (req: Request) => boolean;
   verifiedClosings?: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop['verifiedClosings'];
   inboxMarkers?: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null;
@@ -743,9 +773,47 @@ function blockedProjects(board: ReturnType<ProjectsDeps['boardFor']>) {
   return new Set(boardCards(board).cards.flatMap(c => c.projectKey && c.lane !== 'done' ? [c.projectKey] : []));
 }
 
-export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { invalidate: () => void; rowFor: (req: Request, key: string) => ProjectRow | null } {
+function mayShowStep(key: string, ctx: WorkLinks): boolean {
+  const topic = /^telegram:([1-9]\d{0,14})$/.exec(key);
+  try { return !!topic && ctx.mayNameTopic?.(Number(topic[1])) === true; }
+  catch { return false; } // @silent-fallback-ok: an unknown audience gets no step
+}
+
+function readBoard(deps: ProjectsDeps, req: Request) {
+  try { return deps.boardFor(req); }
+  catch { return { status: 503, body: { error: 'work-board-unreadable' } }; } // @silent-fallback-ok: reported as failed in sources
+}
+
+// The owner board already authorized each card's own app conversation. A separate topic needs its own check.
+// Keep the capped slice intact in the cache. Select and promote together after the last asynchronous read.
+async function withSteps<T extends ProjectRow | UntrackedProjectRow>(rows: T[], decisions: Decisions,
+    ctx: ProjectsContext, read?: ProjectsDeps['milestones']): Promise<T[]> {
+  const visible = (p: T) => p.state !== 'paused' && p.state !== 'done' && mayShowStep(p.key, ctx);
+  const waiting = (p: T) => decisions.waiting.get(p.key)?.find(c =>
+    !c.conversationKey?.startsWith('telegram:') || mayShowStep(c.conversationKey, ctx));
+  let source: unknown;
+  if (read && decisions.complete && rows.some(p => visible(p) && !waiting(p))) {
+    try { source = await read(); }
+    catch { /* @silent-fallback-ok: leave the step unknown, retaining any visible waiting cards */ }
+  }
+  return rows.map(p => {
+    if (!visible(p)) return p;
+    const card = waiting(p);
+    if (card) {
+      const cards = p.cards.some(c => c.id === card.id) ? p.cards : [...p.cards.slice(0, -1), card];
+      return { ...p, cards, nextStep: { text: card.title, cardId: card.id } };
+    }
+    if (!decisions.complete) return p;
+    const step = nextStep(source, p.key, ctx.now);
+    if (!step) return readableMilestones(source, p.key) ? { ...p, nextStep: null } : p;
+    try { return { ...p, nextStep: { text: stepWords(step, ctx.timeZone) } }; }
+    catch { return p; } // @silent-fallback-ok: never give a deadline in an unknown zone
+  });
+}
+
+export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { invalidate: () => void; rowFor: (req: Request, key: string) => Promise<ProjectRow | null> } {
   const now = () => (deps.now ? deps.now() : Date.now());
-  let last: { at: number; closed?: ReturnType<NonNullable<ProjectsDeps['verifiedClosings']>>; blocked: Set<string>; answer: Omit<ProjectsAnswer, 'viewer'> } | null = null;
+  let last: { at: number; decisions: Decisions; milestones?: Promise<unknown>; closed?: ReturnType<NonNullable<ProjectsDeps['verifiedClosings']>>; blocked: Set<string>; answer: Omit<ProjectsAnswer, 'viewer'> } | null = null;
   const workOf = (key: string) => {
     const topic = /^telegram:(\d+)$/.exec(key);
     return topic ? newestWork(deps.newestSummary?.(Number(topic[1])) ?? null, deps.currentWork?.(Number(topic[1])) ?? null) : null;
@@ -765,7 +833,7 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
     try { return deps.verifiedClosings?.() ?? []; }
     catch { return []; } // @silent-fallback-ok: unknown closings leave every conversation visible and refuse writes
   };
-  const handle = (req: Request, res: Response) => {
+  const handle = async (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
     const role = needsViewer(req, deps.bearerOk);
     if (!role) { res.status(403).json({ error: 'projects-viewer-unknown', detail: 'This phone is not linked to a person on this agent.' }); return; }
@@ -779,8 +847,9 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
       try { cos = deps.projects(); } catch { cos = 'failed'; } // @silent-fallback-ok — named in couldNotCheck, never shown as no projects
       let registry: RegistryTopics | undefined;
       try { registry = deps.registryTopics?.(); } catch { registry = { topics: [], couldNotCheck: [REGISTRY_UNREAD] }; } // @silent-fallback-ok — named in couldNotCheck, never shown as no projects
-      const board = deps.boardFor(req);
-      const composed = composeProjects(cos, board, ctxNow(), registry);
+      const board = readBoard(deps, req);
+      const decisions: Decisions = { waiting: new Map(), complete: false };
+      const composed = composeProjects(cos, board, ctxNow(), registry, decisions);
       const appsFor = deps.appsFor;
       if (appsFor) {
         const reads = createListReads();
@@ -810,11 +879,16 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
           if (work) p.lastWork = work;
         } catch { /* @silent-fallback-ok — the line is extra; a failed read leaves the row without it */ }
       }
-      last = { at: now(), blocked: blockedProjects(board), answer: composed };
+      last = { at: now(), decisions, blocked: blockedProjects(board), answer: composed };
     }
     const admitted = req.path.toLowerCase().startsWith('/mobile/') ? ownerDeviceOf(req) : res.locals.dashboardScopedSession === true || deps.inboxOwner?.(req);
     const choices = req.get('X-Instar-Inbox') === '1' && admitted ? { settlements: settlementOptions(last.answer, deps.inboxMarkers, last.closed ??= closings(), last.blocked) } : {};
-    res.json({ ...last.answer, ...choices, viewer: { role } } satisfies ProjectsAnswer);
+    const snapshot = last;
+    const answer = snapshot.answer;
+    const read = deps.milestones;
+    const projects = await withSteps(answer.projects, snapshot.decisions, ctxNow(),
+      read && (() => snapshot.milestones ??= read()));
+    res.json({ ...answer, projects, ...choices, viewer: { role } } satisfies ProjectsAnswer);
   };
   const settle = (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
@@ -839,15 +913,21 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
   router.get('/mobile/work/projects', handle);
 
   /** One fresh row (the cache is dropped first): the answer every project action returns. */
-  const rowFor = (req: Request, key: string): ProjectRow | null => {
+  const rowFor = async (req: Request, key: string): Promise<ProjectRow | null> => {
     last = null;
     let cos: CosProjectRow[] | null | 'failed';
     try { cos = deps.projects(); } catch { cos = 'failed'; } // @silent-fallback-ok — a failed re-read answers without a row; the write itself already answered
-    const composed = composeProjects(cos, deps.boardFor(req), ctxNow());
-    // No registry rows were asked for here, so every row is a tracked one.
-    const p = (composed.projects as ProjectRow[]).find((x) => x.key === key) ?? null;
+    const ctx = ctxNow();
+    let registry: RegistryTopics | undefined;
+    try { registry = deps.registryTopics?.(); }
+    catch { /* @silent-fallback-ok: return the tracked row without a step if its pause is unknown */ }
+    const decisions: Decisions = { waiting: new Map(), complete: false };
+    const composed = composeProjects(cos, readBoard(deps, req), ctx, registry && {
+      topics: registry.topics.filter(t => t.conversationKey === key), couldNotCheck: registry.couldNotCheck,
+    }, decisions);
+    const p = composed.projects.find((x): x is ProjectRow => x.key === key && 'actions' in x) ?? null;
     if (p && deps.appsFor) { try { const v = deps.appsFor(p.key); if (v) Object.assign(p, v); } catch { /* @silent-fallback-ok — apps are additive */ } }
-    return p;
+    return p && (!deps.registryTopics || registry) ? (await withSteps([p], decisions, ctx, deps.milestones))[0] : p;
   };
 
   // "Ask for an update" (work-door-project-rows §3.2): the owner's phone (device-signed, no Face ID) or the bearer.
@@ -862,7 +942,7 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
     let r: CheckNowResult;
     try { r = await deps.checkNow(key, by); } catch { r = { ok: false, reason: 'not-recorded' }; } // @silent-fallback-ok — answered as not recorded, never as checked
     if (!r.ok) { const f = projectRefusal(r.reason); res.status(f.status).json(f.body); return; }
-    const project = rowFor(req, key);
+    const project = await rowFor(req, key);
     if (r.queued) {
       const mins = Math.max(1, Math.round((2 * (ctxNow().tickMs + 60_000)) / 60_000));
       res.status(202).json({ ok: true, queued: true, eligibleAt: r.eligibleAt, words: `The Chief of Staff will check it on its next round, within about ${mins} minutes.`, project });

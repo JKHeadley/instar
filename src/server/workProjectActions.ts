@@ -18,7 +18,7 @@ function precheckOf(loop: Loop, a: ProjectAction): ReturnType<Loop['appTapPreche
   return loop.appTapPrecheck({ conversationKey: a.target, kind: 'finish', bindingRef: a.bindingRef });
 }
 
-export function projectTapPort(loop: Loop, rowFor: (req: Request, key: string) => ProjectRow | null): ProjectTapPort {
+export function projectTapPort(loop: Loop, rowFor: (req: Request, key: string) => ProjectRow | null | Promise<ProjectRow | null>): ProjectTapPort {
   return {
     precheck: (a) => {
       const r = precheckOf(loop, a);
@@ -35,7 +35,7 @@ export function projectTapPort(loop: Loop, rowFor: (req: Request, key: string) =
       else r = await loop.appFinish({ conversationKey: a.target, bindingRef: a.bindingRef });
       if (!r.ok) return projectRefusal(r.reason, 'failing' in r ? { failing: r.failing } : {});
       // A finished project leaves the list; its row is then null and the phone removes it.
-      return { status: 200, body: { ok: true, done: a.kind === 'project-finish', project: rowFor(tap.req, a.target) } };
+      return { status: 200, body: { ok: true, done: a.kind === 'project-finish', project: await rowFor(tap.req, a.target) } };
     },
   };
 }
