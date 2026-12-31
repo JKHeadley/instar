@@ -34465,6 +34465,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               loop.start();
               _cosLoop = loop;
+              sessionManager.setAgyConversationPaused((key) => loop.isOwnerPaused(key));
               if (_workBoardRuntime) _workBoardRuntime.onTap = (cardId) => { void loop.onCardTap(cardId); };
               _cosOwnerOnlyTopicId = _cosTopicId;
               if (telegram) {

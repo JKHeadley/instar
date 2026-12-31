@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-chats-in-sight-work-goes-on",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T19:14:34.423Z",
+  "artifactPath": "upgrades/side-effects/group-chats-in-sight-work-goes-on.md",
+  "artifactSha256": "e1a681540b0a972dc15ba5000f950bd6790033fedc50b6af9337e3564246f4ad",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/data/awareness/project-chats-first-page.md",
+    "src/providers/adapters/antigravity-cli/observability/sessionId.ts",
+    "src/providers/adapters/antigravity-cli/transport/agySessionPlacement.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "tests/e2e/mobile-native-conversations-alive.test.ts",
+    "tests/integration/agy-wall-wakes-stopped-session.test.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of paths that exist. The chat list sends less text for each project chat and one more number; who may see a chat is checked before, as today. The line after a usage limit goes only into a running session of the same computer that the limit stopped, never into one its owner has paused or one with an open menu; it states a fact and gives no permission. No access token is read or sent anew, no setting, and no new authority for a person or a session.",
+  "eli16Path": "upgrades/side-effects/chats-in-sight-work-goes-on.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-chats-in-sight-work-goes-on.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6f8727e479f394be6ce7318bd70199fbead435aae00cd9b3ff2b41531c2368f3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T19:14:34.877Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The usage limit is looked at in the look once a minute that exists; the chat list acts only when it is asked."
+  }
+}
