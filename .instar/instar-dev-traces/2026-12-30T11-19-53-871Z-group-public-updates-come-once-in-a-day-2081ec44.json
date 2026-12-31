@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-public-updates-come-once-in-a-day",
+  "sessionId": "46b5712f-7158-435d-987f-df2c8f78c65a",
+  "timestamp": "2026-12-30T11:19:53.871Z",
+  "artifactPath": "upgrades/side-effects/group-public-updates-come-once-in-a-day.md",
+  "artifactSha256": "7ba14bb5ae310dafe0dee259f6bde527b8ff72a4cdd96d125c155a590865ef75",
+  "coveredFiles": [
+    ".github/workflows/promote-latest.yml",
+    ".github/workflows/publish.yml",
+    "scripts/promote-latest.mjs",
+    "scripts/publish-npm-release.sh",
+    "scripts/release-local.mjs",
+    "scripts/resolve-publish-version.mjs",
+    "tests/unit/npm-publish-hold-hint.test.ts",
+    "tests/unit/promote-latest.test.ts",
+    "tests/unit/release-local-parity.test.ts",
+    "tests/unit/release-local-steps.test.ts",
+    "tests/unit/resolve-publish-version.test.ts",
+    "tests/unit/signed-candidate-release.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Release files only, nothing in the program itself. Ordinary releases are published under their own mark, and numbers come from the highest published version. One workflow started by hand moves the public version, at most once a day, to a newer, signed and already published version. No new permission. Both were read by sessions that did not write them.",
+  "eli16Path": "upgrades/side-effects/public-updates-come-once-in-a-day.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-public-updates-come-once-in-a-day.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6fcb9accea93d17ad7671a06c991de38a57417ebb34fef4f0689b8247e5a28d6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-30T11:19:54.468Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The daily move is refused when that day already has one, whoever asks; its reading back ends after 40 looks in ten minutes. A run is never repeated by itself."
+  }
+}

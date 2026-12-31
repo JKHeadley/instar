@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ ${INSTAR_NPM_RELEASE_TAG:-} != fleet ]]; then
+  echo 'The fleet release tag is missing or incorrect. Nothing was published.' >&2
+  exit 2
+fi
+
 # The one packed file of this release (scripts/released-package.mjs pack). An EMPTY name means that packing failed: then
 # the folder is published as before, and npm runs prepublishOnly itself. A named file that is not there stays an error.
 [[ $# == 1 ]] || { echo 'usage: publish-npm-release.sh /absolute/path/to/the/packed/file.tgz' >&2; exit 2; }
@@ -13,17 +18,17 @@ elif [[ ! -s $1 ]]; then
 fi
 
 if [[ ${INSTAR_NPM_PUBLISH_HOLD_HINT:-} != true ]]; then
-  exec npm publish "$@" --provenance --access public
+  exec npm publish "$@" --provenance --access public --tag fleet
 fi
 
 if ! log=$(mktemp); then
-  exec npm publish "$@" --provenance --access public
+  exec npm publish "$@" --provenance --access public --tag fleet
 fi
 trap 'rm -f -- "$log"' EXIT
 
 # Keep the original output visible and preserve npm's exit status.
 set +e
-npm publish "$@" --provenance --access public 2>&1 | tee "$log"
+npm publish "$@" --provenance --access public --tag fleet 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 set -e
 

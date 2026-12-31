@@ -1,0 +1,67 @@
+# Moves the npm mark "latest" to ONE already published version, at most once a day.
+# Every landing is published under the mark "fleet"; whoever updates by itself follows "latest".
+# Started by hand or by our own program, never by a push or a clock. To stop it, disable this workflow.
+# It cannot publish: the only npm write is "npm dist-tag add".
+name: promote-latest
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'One exact published version, for example 1.3.2999'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: promote-latest
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Move "latest"
+    if: github.repository == 'JKHeadley/instar' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'EchoOfDawn' && github.triggering_actor == 'EchoOfDawn' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write # one tag per move
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+      - name: May it move?
+        id: may
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/promote-latest.mjs check "$VERSION" | tee -a "$GITHUB_OUTPUT"
+      - name: Check the signatures of this version
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/signed" && cd "$RUNNER_TEMP/signed"
+          npm init -y > /dev/null
+          npm install --ignore-scripts --no-audit --no-fund "instar@$VERSION"
+          npm audit signatures
+      - name: Use up the day
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.may.outputs.name }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f "tag=$NAME" -f "message=$VERSION" -f "object=$GITHUB_SHA" -f type=commit --jq .sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$NAME" -f "sha=$tag" --jq .ref
+      - name: Move the mark
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm dist-tag add "instar@$VERSION" latest
+      - name: Does npm show it?
+        run: node scripts/promote-latest.mjs readback "$VERSION"

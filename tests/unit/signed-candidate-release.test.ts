@@ -135,6 +135,28 @@ describe('candidate dispatch in the official publish workflow', () => {
     assert.doesNotMatch(build, /signing identity|MACOS_SIGNING/);
   });
 
+  it('builds and rechecks the newest stable base while the public tag lags behind', async () => {
+    const command = 'node scripts/resolve-publish-version.mjs --highest-published';
+    const pin = workflow.jobs['build-desktop-host'].steps.find(step => step.name?.includes('Verify the exact candidate source'));
+    const build = workflow.jobs['prepare-candidate'].steps.find(step => step.id === 'build');
+    const ready = publish.steps.find(step => step.id === 'ready');
+    assert.ok(pin.run.includes(`stable_base="$(${command})"`));
+    assert.ok(build.run.includes(`STABLE_BASE="$(${command})"`));
+    assert.ok(ready.run.includes(`[[ "$(${command})" == "$STABLE_BASE" ]]`));
+    assert.doesNotMatch(ready.run, /\.latest.*== "\$STABLE_BASE"/);
+    const { highestPublishedVersion } = await import('../../scripts/resolve-publish-version.mjs');
+    const tags = { latest: '1.0.9', fleet: '1.0.10' };
+    const base = highestPublishedVersion([tags.latest, tags.fleet, '1.0.11-dev.1']);
+    assert.equal(base, tags.fleet);
+    const version = candidateVersion(base, 'a'.repeat(40), '12', '1');
+    assert.match(version, /^1\.0\.10-dev\./);
+    const after = { ...tags, [candidateTag]: version };
+    assert.doesNotThrow(() => compareTags(tags, after, version));
+    for (const key of ['latest', 'fleet']) {
+      assert.throws(() => compareTags(tags, { ...after, [key]: version }, version), /tag changed/);
+    }
+  });
+
   it('verifies ancestry, stable hold and artifact integrity before the sole tag-scoped candidate publish', () => {
     const steps = candidateJobs.flatMap((name) => workflow.jobs[name].steps);
     const publishers = steps.filter(({ run }) => /^\s*npm publish\b/m.test(run ?? ''));
