@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { buildThroughputSeries, pacificDay } from '../../src/server/throughputRoutes.js';
 
+/** Lets a mock write whole changes: the list then comes without lines, and lines are answered by id. */
+const linesApart = (graphql: (query: string, variables: Record<string, unknown>) => Promise<{ search: { nodes: any[]; [key: string]: unknown } }>) => {
+  const lines = new Map();
+  return async (query: string, variables: Record<string, unknown>) => {
+    if (Array.isArray(variables.ids)) return { nodes: variables.ids.map(id => lines.get(id)) };
+    const answer = await graphql(query, variables);
+    if (query.includes('additions')) return answer;
+    const nodes = answer.search.nodes.map(({ additions, deletions, ...pr }) => {
+      const id = `PR_${pr.number}`;
+      lines.set(id, { id, additions, deletions });
+      return { ...pr, id };
+    });
+    return { search: { ...answer.search, nodes } };
+  };
+};
+
 describe('throughput series contract', () => {
   it('computes prototype-compatible author metrics and index', async () => {
     const graphql = async () => ({
@@ -28,7 +44,7 @@ describe('throughput series contract', () => {
     const result = await buildThroughputSeries({
       days: 7,
       now: new Date('2026-07-24T00:00:00Z'),
-      graphql,
+      graphql: linesApart(graphql),
     });
     expect(result.rows[0].authors.codey).toMatchObject({ merges: 1, medianLatencyH: 24, reworkLoops: 1, medianPushIters: 3, medianLoc: 100 });
     expect(result.rows[1].authors.echo).toMatchObject({ merges: 1, medianLatencyH: 12, reverts: 1 });
@@ -39,6 +55,9 @@ describe('throughput series contract', () => {
   it('paginates the direct GraphQL search without a gh subprocess', async () => {
     const cursors: Array<string | null> = [];
     const graphql = async (_query: string, variables: Record<string, unknown>) => {
+      if (String(variables.query).includes('..') && !String(variables.query).includes('merged:2026-07-22')) {
+        return { search: { issueCount: 0, nodes: [], pageInfo: { hasNextPage: false } } };
+      }
       cursors.push((variables.cursor as string | null) ?? null);
       return variables.cursor == null
         ? {
@@ -63,7 +82,7 @@ describe('throughput series contract', () => {
     const result = await buildThroughputSeries({
       days: 7,
       now: new Date('2026-07-24T00:00:00Z'),
-      graphql,
+      graphql: linesApart(graphql),
     });
     expect(cursors).toEqual([null, 'page-2']);
     expect(result.rows).toHaveLength(1);
@@ -107,5 +126,111 @@ describe('Pacific throughput day', () => {
   it('uses PST around the winter UTC boundary', () => {
     expect(pacificDay('2026-01-01T07:59:59Z')).toBe('2025-12-31');
     expect(pacificDay('2026-01-01T08:00:00Z')).toBe('2026-01-01');
+  });
+});
+
+describe('Pacific calendar searches', () => {
+  it('counts thirty dates above the search cap including a four-page day', async () => {
+    const queries: string[] = [];
+    const graphql = async (_: string, { query, cursor }: Record<string, unknown>) => {
+      queries.push(String(query));
+      const day = /merged:([\d-]+)T/.exec(String(query))?.[1];
+      if (!day) throw new Error('missing calendar range');
+      const issueCount = day === '2024-03-10' ? 350 : 38;
+      const start = Number(cursor);
+      const nodes = Array.from({ length: Math.min(100, issueCount - start) }, (_, i) => ({
+        number: Number(day.slice(-2)) * 400 + start + i, title: 'Change',
+        mergedAt: day + 'T18:00:00Z', createdAt: day + 'T17:00:00Z', additions: 2, deletions: 1,
+      }));
+      return { search: { issueCount, nodes, pageInfo: { hasNextPage: start + 100 < issueCount, endCursor: String(start + 100) } } };
+    };
+    const result = await buildThroughputSeries({ days: 30, now: new Date('2024-03-30T22:00:00Z'), graphql: linesApart(graphql) });
+    expect(queries).toHaveLength(33);
+    expect(queries.some(q => q.includes('2024-03-10T08:00:00Z..2024-03-11T06:59:59Z'))).toBe(true);
+    expect(result.rows).toHaveLength(30);
+    expect(result.rows[9].team.merges).toBe(350);
+    expect(result.rows.reduce((n, r) => n + r.team.merges, 0)).toBe(1452);
+  });
+
+  it('shares simultaneous reads but recounts today and closes it an hour after midnight', async () => {
+    const reads = { days: new Map(), lines: new Map() };
+    reads.days.set('2024-11-02', Promise.resolve([])); // Old unversioned calendar entry.
+    let calls = 0;
+    const graphql = async () => {
+      calls++;
+      return { search: { issueCount: 0, nodes: [], pageInfo: { hasNextPage: false } } };
+    };
+    const load = (iso = '2024-11-04T07:59:00Z') => {
+      const options = { days: 7 as const, now: new Date(iso), graphql, reads };
+      return buildThroughputSeries(options);
+    };
+    await Promise.all([load(), load()]);
+    expect(calls).toBe(7);
+    await load();
+    expect(calls).toBe(8);
+    await load('2024-11-04T08:01:00Z');
+    expect(calls).toBe(10);
+    await load('2024-11-04T08:02:00Z'); // GitHub may still lag: yesterday is asked again.
+    expect(calls).toBe(12);
+    await load('2024-11-04T09:01:00Z');
+    expect(calls).toBe(14);
+    await load('2024-11-04T09:02:00Z'); // Now yesterday is kept.
+    expect(calls).toBe(15);
+  });
+
+  const busyDay = (count: () => number, asked: string[][], fails: (ids: string[]) => boolean = () => false) => {
+    const lists: string[] = [];
+    const graphql = async (query: string, { query: range, cursor, ids }: Record<string, unknown>) => {
+      if (Array.isArray(ids)) {
+        asked.push(ids);
+        if (fails(ids)) throw new Error('gateway');
+        return { nodes: ids.map(id => ({ id, additions: 3, deletions: 1 })) };
+      }
+      lists.push(query);
+      const day = /merged:([\d-]+)T/.exec(String(range))?.[1];
+      const total = day === '2024-03-29' ? count() : day === '2024-03-28' ? 2 : 0;
+      const start = Number(cursor);
+      const nodes = Array.from({ length: Math.min(100, total - start) }, (_, i) => ({
+        id: `${day}-${start + i}`, number: Number(day!.slice(-2)) * 400 + start + i, title: 'Change',
+        mergedAt: day + 'T18:00:00Z', createdAt: day + 'T17:00:00Z',
+      }));
+      return { search: { issueCount: total, nodes, pageInfo: { hasNextPage: start + 100 < total, endCursor: String(start + 100) } } };
+    };
+    return { lists, graphql };
+  };
+
+  it('asks lines apart from the list, in batches of 25, and only once for each change', async () => {
+    const asked: string[][] = [];
+    let count = 130;
+    const { lists, graphql } = busyDay(() => count, asked);
+    const reads = { days: new Map(), lines: new Map() };
+    const load = () => buildThroughputSeries({ days: 7, now: new Date('2024-03-29T22:00:00Z'), graphql, reads });
+    const first = await load();
+    expect(lists.filter(query => /additions|deletions/.test(query))).toEqual([]);
+    expect(first.missingDays).toEqual([]);
+    expect(first.rows.map(row => [row.day, row.team.merges, row.team.dayLoc])).toEqual([['2024-03-28', 2, 8], ['2024-03-29', 130, 520]]);
+    expect(asked.map(ids => ids.length).sort((a, b) => a - b)).toEqual([2, 5, 25, 25, 25, 25, 25]);
+    asked.length = 0;
+    count = 132;
+    expect((await load()).rows[1].team.merges).toBe(132);
+    expect(asked).toEqual([['2024-03-29-130', '2024-03-29-131']]);
+  });
+
+  it('names a day whose lines failed twice, keeps the other days and asks only the rest next time', async () => {
+    const asked: string[][] = [];
+    let broken = true;
+    const { graphql } = busyDay(() => 60, asked, ids => broken && ids.includes('2024-03-29-30'));
+    const reads = { days: new Map(), lines: new Map() };
+    const load = () => buildThroughputSeries({ days: 7, now: new Date('2024-03-29T22:00:00Z'), graphql, reads });
+    const first = await load();
+    expect(first.missingDays).toEqual(['2024-03-29']);
+    expect(first.rows.map(row => row.day)).toEqual(['2024-03-28']);
+    expect(asked.filter(ids => ids.includes('2024-03-29-30'))).toHaveLength(2);
+    asked.length = 0;
+    broken = false;
+    const next = await load();
+    expect(next.missingDays).toEqual([]);
+    expect(next.rows[1].team.dayLoc).toBe(240);
+    expect(asked.map(ids => ids.length)).toEqual([25]);
   });
 });
