@@ -362,6 +362,7 @@ describe('protected main equal-tree verification credit', () => {
     stackedCandidateRecordBaseSha,
     stackedCandidateBaseTree = sha('f'),
     byClock = false,
+    epoch,
   }: {
     retained?: LocalVerifyRecord;
     withProof?: boolean;
@@ -385,6 +386,8 @@ describe('protected main equal-tree verification credit', () => {
     stackedCandidateRecordBaseSha?: string;
     stackedCandidateBaseTree?: string;
     byClock?: boolean;
+    /** A held lease at this epoch, as on the machine that runs the line; without it nothing is kept for a restart. */
+    epoch?: number;
   } = {}) {
     const s = setup({ watermark: { lastGreenHead: initialLastGreenHead }, views: { 1: view({ baseRefOid: landing.mergeCommit }) } });
     const trustPath = path.join(s.stateDir, 'state/local-verify/peer-trust.json');
@@ -415,7 +418,9 @@ describe('protected main equal-tree verification credit', () => {
     };
     seed(s.svc, retained, withProof, source);
     s.svc.setMainCheckByClock(() => byClock);
+    if (epoch !== undefined) wireLease(s.svc, epoch);
     await s.svc.boot();
+    if (epoch !== undefined) await s.svc.tick();
     const retryHistory = s.svc as unknown as { equalTreeRetryHistoryKnown: boolean; equalTreeRepeatRetryFiles: Map<string, number> };
     // Models a prior full main retry whose path is already in this process's history.
     for (const file of retryFilesBeforeInitialBaseline) retryHistory.equalTreeRepeatRetryFiles.set(file, independentSince - 60 * 60_000);
@@ -1163,6 +1168,126 @@ describe('protected main equal-tree verification credit', () => {
     const rows = fs.readFileSync(auditPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
     return rows.slice(rows.map((r) => r.event).lastIndexOf('boot'));
   };
+
+  // ── 2026-12-30: a landing that had needed a second try left no receipt, so the next start checked
+  // main in full at once, ahead of the changes that waited. That one reason is the clock's now.
+  const secondTryLanding = {
+    pr: 4569, mergeCommit: '1a992708d747ec0c6a3be57b196ca4141c2f2193',
+    parents: ['f0df4cfc97adf94d69ea0f1fdf28ef16c2b4b246', 'b5313b14fed2a998a48744716079981e0c7927bc'],
+    tree: 'a46a294e7ba38158e02360c17c75a61fdfb32616',
+  };
+  const secondTryOf = (file: string) => [{ file, lane: 'e2e', firstMessage: 'failed once', namedRetry: true as const,
+    failedTests: ['one transient failure'], failedTestsTotal: 1, soloPassedByName: ['one transient failure'], testSetHash: 'a'.repeat(64) }];
+  const releaseHead = sha('4');
+  /** The state a landing with a second try leaves behind; with `release`, main then moved on to the release of it. */
+  async function landedAfterSecondTry(release = false, before?: (svc: LocalVerifyService) => void): Promise<{ stateDir: string; head: string }> {
+    const landing = secondTryLanding;
+    const s = await observe({ landing, byClock: true, epoch: 7, retained: beforeLanding({ pr: landing.pr, headSha: landing.parents[1],
+      baseSha: landing.parents[0], mergeTree: landing.tree, flakyRetried: secondTryOf('tests/e2e/one-second-try.test.ts') }) });
+    try {
+      expect(s.landingRuns).toHaveLength(0);
+      expect(s.svc.mainHealth().lastGreenHead).toBe(landing.mergeCommit);
+      if (release) {
+        const inner = s.svc as unknown as { seams: LocalVerifyServiceSeams; creditRelease(sha: string, parent: string, info: object, current: () => boolean): Promise<boolean> };
+        inner.seams.baseHead = async () => releaseHead;
+        const info = { subject: 'chore: release v1.0.1 [skip ci]', parents: [landing.mergeCommit], tree: sha('e'), releaseDelta: '9'.repeat(64),
+          files: [{ filename: 'package.json' }, { filename: 'package-lock.json' }] };
+        expect(await inner.creditRelease(releaseHead, landing.mergeCommit, info, () => true)).toBe(true);
+      }
+      before?.(s.svc);
+    } finally { s.svc.shutdown(); }
+    return { stateDir: s.stateDir, head: release ? releaseHead : landing.mergeCommit };
+  }
+  /** Main's own full check is green, but only by the second try of a file that had needed one before. */
+  async function checkedWithRepeatedSecondTry(): Promise<{ stateDir: string; head: string }> {
+    const r = await retriedGreenState();
+    const head = sha('6');
+    const s = setup({ stateDir: r.stateDir });
+    wireMainLine(s.svc, r.cleanHead, r.retryHead, head);
+    wireLease(s.svc, 7);
+    s.setDiskVersion('1.0.0');
+    s.svc.setMainCheckByClock(() => true);
+    s.advance(20 * 60_000);
+    pinMainDispatch(s.svc, async () => head);
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(head, false);
+      (s.svc as unknown as { enqueueMain(sha: string, reason: 'rerun'): void }).enqueueMain(head, 'rerun');
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(1);
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head,
+        finishedAt: new Date(s.now()).toISOString(), lanes: fixture.records[1].lanes, flakyRetried: r.retryOf(r.file) })));
+      await s.svc.settle();
+      expect(bootRows(s.svc.auditPath)).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-repeat-retry', headSha: head }));
+    } finally { s.svc.shutdown(); }
+    return { stateDir: r.stateDir, head };
+  }
+  async function startAgain(state: { stateDir: string; head: string }, o: { epoch?: number; byClock?: boolean; version?: string } = {}) {
+    const next = setup({ stateDir: state.stateDir, ...(o.version ? { verifierVersion: o.version } : {}) });
+    wireLease(next.svc, o.epoch ?? 7);
+    next.setDiskVersion(o.version ?? '1.0.0');
+    next.svc.setMainCheckByClock(() => o.byClock ?? true);
+    next.advance(30 * 60_000);
+    await next.svc.boot();
+    next.svc.noteMainHead(state.head);
+    await next.svc.settle();
+    return { ...next, rows: () => bootRows(next.svc.auditPath) };
+  }
+
+  it.each([
+    ['a landing that needed a second try', () => landedAfterSecondTry()],
+    ['the release of such a landing', () => landedAfterSecondTry(true)],
+    ['a check of main that repeated a second try', () => checkedWithRepeatedSecondTry()],
+  ] as const)('two restarts in a row after %s leave the full check of main to the clock', async (_name, make) => {
+    const state = await make();
+    for (const epoch of [8, 9]) {
+      const next = await startAgain(state, { epoch });
+      try {
+        expect(next.spawned, JSON.stringify(next.rows())).toHaveLength(0);
+        expect(next.svc.snapshot().queue).toEqual([]);
+        expect(next.rows()).toContainEqual(expect.objectContaining({ event: 'main-check-left-to-clock', headSha: state.head, reason: 'second-try' }));
+        expect(next.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: state.head });
+        // Left to the clock is not checked: nothing here counts as this machine's own proof.
+        expect(next.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, due: true });
+      } finally { next.svc.shutdown(); }
+    }
+  });
+
+  it('the clock still brings the full check when its hour has come', async () => {
+    const next = await startAgain(await landedAfterSecondTry(), { epoch: 8 });
+    try {
+      expect(next.spawned).toHaveLength(0);
+      next.advance(24 * 60 * 60_000);
+      (next.svc as unknown as { maybeEnqueueLocalCorroboration(): void }).maybeEnqueueLocalCorroboration();
+      await next.svc.settle();
+      expect(next.spawned).toHaveLength(1);
+      expect(next.rows()).toContainEqual(expect.objectContaining({ event: 'main-local-corroboration' }));
+    } finally { next.svc.shutdown(); }
+  });
+
+  // Everything else about the start stays: main is checked in full at once.
+  const trustOf = (dir: string) => lv(dir, 'peer-trust.json');
+  it.each([
+    { name: 'the clock is off', start: { byClock: false } },
+    { name: 'the program has changed', start: { version: '2.0.0' } },
+    { name: 'the history cannot be read', edit: (dir: string) => fs.writeFileSync(lv(dir, 'flaky-history.json'), '{') },
+    { name: 'nothing says why the receipt is missing', edit: (dir: string) => editJson(trustOf(dir), (t) => { delete t.mainSecondTry; }) },
+    { name: 'the second try belonged to another head', edit: (dir: string) => editJson(trustOf(dir), (t) => { if (t.mainSecondTry) t.mainSecondTry.head = sha('5'); }) },
+    { name: 'the second try was noted under other rules', edit: (dir: string) => editJson(trustOf(dir), (t) => { if (t.mainSecondTry) t.mainSecondTry.policyHash = 'f'.repeat(64); }) },
+    { name: 'this machine never checked main itself', edit: (dir: string) => editJson(trustOf(dir), (t) => { t.anchor = null; }) },
+    { name: 'another computer led in between', start: { epoch: 11 } },
+    { name: 'somebody had ordered the check', before: (svc: LocalVerifyService) =>
+      (svc as unknown as { enqueueMain(sha: string, why: 'rerun'): void }).enqueueMain(secondTryLanding.mergeCommit, 'rerun') },
+  ] as Array<{ name: string; start?: { byClock?: boolean; version?: string; epoch?: number }; edit?: (dir: string) => void; before?: (svc: LocalVerifyService) => void }>)(
+    'checks main at once, as before, when $name', async ({ start, edit, before }) => {
+      const state = await landedAfterSecondTry(false, before);
+      edit?.(state.stateDir);
+      const next = await startAgain(state, { epoch: 8, ...start });
+      try {
+        expect(next.spawned, JSON.stringify(next.rows())).toHaveLength(1);
+        expect(next.rows().filter((row) => row.event === 'main-check-left-to-clock' && row.reason === 'second-try')).toEqual([]);
+      } finally { next.svc.shutdown(); }
+    });
 
   // Identity term 4, call site one (the startup observation): identical retry files on a different
   // head or time of the local green give no direct credit; the same run still does.
