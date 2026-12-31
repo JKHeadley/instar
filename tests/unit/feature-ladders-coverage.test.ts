@@ -93,6 +93,14 @@ describe('the shipped ladder registry', () => {
     expect(elsewhere).toEqual([]);
   });
 
+  it('counts only words the resume queue writes to its log', () => {
+    const source = fs.readFileSync('src/monitoring/ResumeQueue.ts', 'utf-8');
+    const counted = Object.values(list.find(e => e.id === 'monitoring.resumeQueue')!.rungs)
+      .flatMap(r => r!.metrics).map(m => String((m.ref as { where?: { event?: unknown } }).where?.event));
+    expect(counted.length).toBeGreaterThan(0);
+    expect(counted.filter(word => !source.includes(`event: '${word}'`))).toEqual([]);
+  });
+
   it('every open condition names a design file that says so', () => {
     const plain = (s: string) => s.replace(/\s+/g, ' ');
     const wrong: string[] = [];

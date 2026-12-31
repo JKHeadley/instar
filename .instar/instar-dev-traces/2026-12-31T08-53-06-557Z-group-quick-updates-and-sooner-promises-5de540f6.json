@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-quick-updates-and-sooner-promises",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T08:53:06.557Z",
+  "artifactPath": "upgrades/side-effects/group-quick-updates-and-sooner-promises.md",
+  "artifactSha256": "a28e45b92847d03f0a008acf1ae90e8e2bbb79c96b12da19481f394e0c4a281d",
+  "coveredFiles": [
+    "src/data/feature-ladders.json",
+    "src/lifeline/ServerSupervisor.ts",
+    "src/monitoring/AutonomousProgressHeartbeat.ts",
+    "src/monitoring/PromiseReview.ts",
+    "tests/unit/AutonomousProgressHeartbeat.test.ts",
+    "tests/unit/PromiseReview.test.ts",
+    "tests/unit/feature-ladders-coverage.test.ts",
+    "tests/unit/lifeline/drift-restart-keeps-server.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four small corrections in the background. The regular look at promises leaves a confirmed work order alone until its day is past. The private reminder of a run that has been quiet can quote the recent goal of its conversation. The Telegram reader starts itself anew also after a quick restart of the server. The list that decides when a new feature may be switched on for everyone counts what the records really hold. No setting and no permission changes, and a revert is enough for each.",
+  "eli16Path": "upgrades/side-effects/quick-updates-and-sooner-promises.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quick-updates-and-sooner-promises.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f456f3b7f9b0662d75b802f564f7019ce1f02615d25003f7ff5b3e3b70d525dd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T08:53:07.114Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The look at promises, the reminder, the reader and the review of new features keep the times they have."
+  }
+}

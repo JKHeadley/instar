@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-31T08:53:30.730Z",
+  "slug": "group-quick-updates-and-sooner-promises",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 49,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/feature-ladders.json",
+      "src/lifeline/ServerSupervisor.ts",
+      "src/monitoring/AutonomousProgressHeartbeat.ts",
+      "src/monitoring/PromiseReview.ts"
+    ],
+    "addedLines": 42,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f456f3b7f9b0662d75b802f564f7019ce1f02615d25003f7ff5b3e3b70d525dd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The look at promises, the reminder, the reader and the review of new features keep the times they have."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four small corrections in the background. The regular look at promises leaves a confirmed work order alone until its day is past. The private reminder of a run that has been quiet can quote the recent goal of its conversation. The Telegram reader starts itself anew also after a quick restart of the server. The list that decides when a new feature may be switched on for everyone counts what the records really hold. No setting and no permission changes, and a revert is enough for each.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T08-53-06-557Z-group-quick-updates-and-sooner-promises-5de540f6.json",
+      "hash": "21c2b4a617a4addb362e305943a61e527565f4bd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-quick-updates-and-sooner-promises.md",
+      "hash": "fbf2c308287f0640d91aecef993f4a2203435f30",
+      "stagedHash": "fbf2c308287f0640d91aecef993f4a2203435f30"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 169
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "a5ed04f8577fe2a3b5ed3f0f2d5e0bd045fb9502",
+        "stagedBlob": "b3d10ee8c12f6127c6f705dbc51d6e9f78d933c7"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "bd201f8969a58ecba0f0050264548fcad08f79ff",
+        "stagedBlob": "2682925dd5f9c09e0817968b7ec4f0226c2ff3a7"
+      },
+      {
+        "path": "src/monitoring/AutonomousProgressHeartbeat.ts",
+        "added": 24,
+        "deleted": 3,
+        "baseBlob": "63a9f51055afac84cb2458ec5998809ad21b03ce",
+        "stagedBlob": "6d9df9ee4a8fbc7cddfcb669190679851eb42efd"
+      },
+      {
+        "path": "src/monitoring/PromiseReview.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "6ddd150d1e5380f98866552434f9abe04bf688ab",
+        "stagedBlob": "c5153c756572d10e4ba5f4259217fcf231e92151"
+      }
+    ]
+  }
+}
