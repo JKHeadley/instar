@@ -70,6 +70,16 @@ describe('can another machine take over? (the whole guard)', () => {
     expect(p.detector.status().machines.map((m) => [m.name, m.ready, m.reasons])).toEqual([['Beta', 'no', ['may-not-lead']], ['Gamma', 'no', ['telegram', 'model']]]);
   });
 
+  it('a leading machine that cannot use an account itself never says that it answers as usual', () => {
+    const p = pool();
+    p.w.own = { ...READY, lacks: ['model'] };
+    p.peer('Beta', { ...READY, lacks: ['model'] });
+    p.run(16);
+    expect(p.opened).toHaveLength(1);
+    expect(p.opened[0].summary).toContain('Alpha cannot use an AI account right now, and no other computer can answer you.');
+    expect(p.opened[0].summary).not.toContain('as usual');
+  });
+
   it('one ready machine is enough, whatever the others say; the line closes itself and a later gap speaks again', () => {
     const p = pool();
     const beta = p.peer('Beta', READY);
