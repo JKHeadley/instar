@@ -133,7 +133,6 @@ export async function runMachineIdentityBootRecovery(input: {
     const mode = (enabled: boolean, value: boolean | undefined): IdentityFeatureMode => !enabled ? 'off' : value === false ? 'live' : 'dry-run';
     const proved = hasFreshMachineIdentityActivationProof(config.stateDir, {
       'identityReannounce.enabled': mode(resolveDevAgentGate(config.multiMachine?.identityReannounce?.enabled, config), config.multiMachine?.identityReannounce?.dryRun),
-      'observedEndpoints.enabled': mode(resolveDevAgentGate(config.multiMachine?.observedEndpoints?.enabled, config), config.multiMachine?.observedEndpoints?.dryRun),
       'recoveryKeyEscrow.enabled': mode(true, config.multiMachine?.recoveryKeyEscrow?.dryRun),
     }, activePeerMachineIds, input.now);
     if (!proved) return 'coherence-held';

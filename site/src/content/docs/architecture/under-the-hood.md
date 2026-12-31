@@ -458,7 +458,7 @@ credential data, and obsolete route state is pruned after 30 days.
 
 ### `src/scheduler/` — cron + agentmd job execution
 
-`AgentMdAtomicSave`, `AgentMdJobLoader`, `AgentMdLockFile`, `AgentMdReconcile`, `DisabledBodyDrift`, `InstallBuiltinJobs`, `IntegrationGate`, `JobClaimManager`, `JobFixedResultCertificate`, `JobLeaseCutoverGate`, `JobLeaseClaimStore`, `JobLoader`, `JobRunHistory`, `JobScheduler`, `JobSupervisionEvidence`, `JobSupervisionReplacementPrompt`, `JobSupervisionRollout`, `JobSupervisionStore`, `JobSupervisionWorker`, `MigrationInvariants`, `MigrationLedger`, `SkipLedger`.
+`AgentMdAtomicSave`, `AgentMdJobLoader`, `AgentMdLockFile`, `AgentMdReconcile`, `DisabledBodyDrift`, `InstallBuiltinJobs`, `IntegrationGate`, `JobClaimManager`, `JobFixedResultCertificate`, `JobLoader`, `JobRunHistory`, `JobScheduler`, `JobSupervisionEvidence`, `JobSupervisionReplacementPrompt`, `JobSupervisionRollout`, `JobSupervisionStore`, `JobSupervisionWorker`, `MigrationInvariants`, `MigrationLedger`, `SkipLedger`.
 
 `JobRunHistory` applies the shared `CapacityEnforcement` contract before each JSONL append. Rows within budget are written unchanged; oversized optional detail is condensed and recorded as a durable `truncated` outcome; a row whose essential fields still cannot fit is refused and reported as an invariant failure. This keeps expected bounded-storage behavior observable without misclassifying successful condensation as a service degradation.
 
@@ -472,7 +472,7 @@ The review API consists of `GET /class-reviews`, `GET /class-reviews/:dedupeKey`
 
 For outbound completion assertions, `TurnEvidence` extracts the closed structural evidence vocabulary, `ClaimClauseArbiter` separates future and completed clauses in one pass, and `CompletionClaimVerifier` persists advisory results. `POST /completion-claim/observe` is the detached admission surface; `GET /completion-claim/audit` serves the bounded local or field-clamped pool view.
 
-**WS4.3 journal-lease cutover.** On a multi-machine pool, the scheduler is started on the machine that holds the pool's lease. A best-effort AgentBus claim broadcast (`JobClaimManager`) exists, but the server does not currently connect it. A durable, epoch-fenced lease over the replicated journal (`JobLeaseClaimStore`) is built but held off in code on every agent; once released, `JobLeaseCutoverGate` will use it only when every online peer advertises the `ws43JournalLease` capability. The gate is the single decision point that guarantees the two claim mechanisms are never both live for the same job set (the named migration hazard); a mixed or single-machine pool stays on the legacy claim path. Its flag is `multiMachine.seamlessness.ws43JournalLease`.
+**Scheduled jobs across machines.** On a multi-machine pool, the scheduler is started on the machine that holds the pool's lease. A best-effort AgentBus claim broadcast (`JobClaimManager`) exists, but the server does not currently connect it.
 
 ### `src/identity/` — machine + agent cryptographic identity
 
