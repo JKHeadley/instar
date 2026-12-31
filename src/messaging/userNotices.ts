@@ -68,6 +68,9 @@ export function allAccountsFullNotice(when: string | null): string {
       : `I don't know yet when the next limit resets. I won't come back to this message by myself, so please send it again later.`);
 }
 
+/** How the line begins that names a used-up account as the reason why no answer comes. Never-silent takes such a line as told. */
+export const QUOTA_LINE_START = '\u{1F534} Session hit quota limit';
+
 /** The session ended at its usage limit, and nothing says whether that limit still holds. Sent once:
  *  the next message starts a session anyway, so nobody is locked out by a limit that has passed. */
 export const LIMIT_MAY_STILL_HOLD_NOTICE =
