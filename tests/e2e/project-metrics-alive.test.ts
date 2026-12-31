@@ -68,7 +68,9 @@ describe('project metrics are alive', () => {
     service = startProjectMetrics({ stateDir, projectDir: dir, port: 0, authToken: 'e2e-token',
       projects: () => [{ key: CK, title: 'Garden' }], milestones: () => [], ownerId: () => 7, purposeStore: () => store });
     expect([401, 403]).toContain((await request(server.getApp()).get(one)).status);
-    expect((await request(server.getApp()).get(one).set(AUTH)).body.purpose).toEqual({ words, date: timestamp });
+    const next = { words: 'Plant the hedge', due: '2999-01-04T12:00:00Z' };
+    fs.writeFileSync(path.join(stateDir, 'project-metrics/milestones.json'), JSON.stringify({ schemaVersion: 1, projects: { [CK]: { goal: 'A closed hedge.', goalOrigin: 'yours', origin: 'yours', steps: [next] } } }));
+    expect((await request(server.getApp()).get(one).set(AUTH)).body).toMatchObject({ purpose: { words, date: timestamp }, next });
     for (const query of ['', '?scope=local']) {
       expect(JSON.stringify((await request(server.getApp()).get('/work/projects/metrics' + query).set(AUTH)).body)).not.toContain(words);
     }

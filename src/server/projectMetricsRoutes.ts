@@ -31,6 +31,6 @@ export function mountProjectMetricsRoutes(router: Router, d: ProjectMetricsRoute
     if (!s.here(req.params.key)) await s.lookElsewhere(60_000);
     const v = s.project(req.params.key);
     if (v?.state === 'not-answering') { res.status(503).json({ error: 'measured-on-another-machine', detail: 'The machine that measures this project does not answer.' }); return; }
-    if (v) res.json({ ...v, purpose: await s.purpose(req.params.key) }); else res.status(404).json({ error: 'unknown-project' });
+    if (v) res.json({ ...v, purpose: await s.purpose(req.params.key), next: await s.next(req.params.key) }); else res.status(404).json({ error: 'unknown-project' });
   });
 }

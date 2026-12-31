@@ -1,0 +1,173 @@
+{
+  "ts": "2026-12-31T08:43:53.959Z",
+  "slug": "group-projects-say-what-comes-next",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 387,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/project-metrics-model.js",
+      "dashboard/console/project-metrics.js",
+      "dashboard/console/projects-model.js",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/JournalSyncApplier.ts",
+      "src/core/WorkBoardRequestGate.ts",
+      "src/core/WorkBoardRuntime.ts",
+      "src/core/WorkBoardService.ts",
+      "src/data/awareness/project-metrics.md",
+      "src/server/ProjectMetricsService.ts",
+      "src/server/projectMetricsRoutes.ts",
+      "src/server/projectMomentumWatch.ts"
+    ],
+    "addedLines": 269,
+    "deletedLines": 118
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d933a39f22312c447a2d5f7227b0e2d16e1faa9afebf54c35fccefd6319d285d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The looks at projects and request cards run at the times they have."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four small corrections. The page of a project shows its next step with the day from a record that exists. The Work page takes the time of the next check from the latest inspection and says when it is overdue. A receiving computer keeps a copied project history in files of at most 8 MiB. A session is asked about its quiet request cards in one letter a day. No setting, no permission and no new route.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T08-43-29-495Z-group-projects-say-what-comes-next-c61a4602.json",
+      "hash": "fa71b29baf8517835bf6b8fbf8f1af205afabd16",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-projects-say-what-comes-next.md",
+      "hash": "8dd6091bfeaa1130b2491cb065177191a306c4f3",
+      "stagedHash": "8dd6091bfeaa1130b2491cb065177191a306c4f3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 176
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 701
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1139
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/project-metrics-model.js",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "f88d892d1fa35f3e8e4be94cc43e8dff152560c1",
+        "stagedBlob": "427572997068e26c88475f53cad1c85c1f43a950"
+      },
+      {
+        "path": "dashboard/console/project-metrics.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "0c9fc22752c089c43f13df8e3876ef81fffafc00",
+        "stagedBlob": "8138b4be365ea54c1c89be915d2e4e212044fadf"
+      },
+      {
+        "path": "dashboard/console/projects-model.js",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "e44c35532e11cc33537db9aa9671f335f88d75c5",
+        "stagedBlob": "301254977253419b460a7e3b8b634d4bf81dd0bd"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "26779118edf7933cf8f692864839f483b4719bd9",
+        "stagedBlob": "75ae46915b6502f9ec4b2d4e0806eb576943e0dd"
+      },
+      {
+        "path": "src/core/JournalSyncApplier.ts",
+        "added": 102,
+        "deleted": 40,
+        "baseBlob": "730e9ec9bde6a34a56245ba6f109875f37fdb1f2",
+        "stagedBlob": "7f86fc8bd090ce5a3a6a3fa79915a0dfeda4271d"
+      },
+      {
+        "path": "src/core/WorkBoardRequestGate.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "44ca5cadee026792e393914c7d64d515d3e6e300",
+        "stagedBlob": "ce73b9fac5b67e01ab906767b7623ae14a5198d1"
+      },
+      {
+        "path": "src/core/WorkBoardRuntime.ts",
+        "added": 87,
+        "deleted": 66,
+        "baseBlob": "999a5a32331825a35198cdf201f75a734c9bf1a9",
+        "stagedBlob": "2b38147db129aa54476a2e780ac31ee94cab647a"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "47a3846ad21835d70ac55108ad8e46eb1f178680",
+        "stagedBlob": "43cf68b0af76b9b7f9d1510d555ecbbf17040580"
+      },
+      {
+        "path": "src/data/awareness/project-metrics.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "da6f0fd8cc3ce30b2f1eb6746859055962f95269",
+        "stagedBlob": "6f85bd97f2137ae4f9072cdefdd2b513e9b94569"
+      },
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "bb4387de5d33007d8e39aa81415348c89fe0ed12",
+        "stagedBlob": "b2f4674d01a1da786e0f0c1873e080ec5dfd27a3"
+      },
+      {
+        "path": "src/server/projectMetricsRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a843dea5541def3c36f844614721765dd8de75da",
+        "stagedBlob": "b56844605495f7d7770743b6c092029b1843c5fd"
+      },
+      {
+        "path": "src/server/projectMomentumWatch.ts",
+        "added": 19,
+        "deleted": 2,
+        "baseBlob": "95eaf353cea050bd688ce3cbc6518004dd3402ef",
+        "stagedBlob": "d4df754e3a68eb183179ec88d1abad5dbf1ce2d9"
+      }
+    ]
+  }
+}

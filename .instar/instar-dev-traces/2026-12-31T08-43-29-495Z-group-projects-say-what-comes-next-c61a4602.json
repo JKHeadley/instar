@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-projects-say-what-comes-next",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T08:43:29.495Z",
+  "artifactPath": "upgrades/side-effects/group-projects-say-what-comes-next.md",
+  "artifactSha256": "78b4b992936cfd312138437be1510856be4a33833bd7cd0fb9124faa3538bac8",
+  "coveredFiles": [
+    "dashboard/console/project-metrics-model.js",
+    "dashboard/console/project-metrics.js",
+    "dashboard/console/projects-model.js",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/JournalSyncApplier.ts",
+    "src/core/WorkBoardRequestGate.ts",
+    "src/core/WorkBoardRuntime.ts",
+    "src/core/WorkBoardService.ts",
+    "src/data/awareness/project-metrics.md",
+    "src/server/ProjectMetricsService.ts",
+    "src/server/projectMetricsRoutes.ts",
+    "src/server/projectMomentumWatch.ts",
+    "tests/e2e/project-metrics-alive.test.ts",
+    "tests/integration/project-metrics-purpose.test.ts",
+    "tests/unit/ChiefOfStaffLoop.test.ts",
+    "tests/unit/JournalSyncApplier.test.ts",
+    "tests/unit/agent-work-cards-runtime.test.ts",
+    "tests/unit/console-project-rows.test.ts",
+    "tests/unit/project-metrics-model.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four small corrections. The page of a project shows its next step with the day from a record that exists. The Work page takes the time of the next check from the latest inspection and says when it is overdue. A receiving computer keeps a copied project history in files of at most 8 MiB. A session is asked about its quiet request cards in one letter a day. No setting, no permission and no new route.",
+  "eli16Path": "upgrades/side-effects/projects-say-what-comes-next.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-projects-say-what-comes-next.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d933a39f22312c447a2d5f7227b0e2d16e1faa9afebf54c35fccefd6319d285d",
+    "excludedPaths": [],
+    "withheldPathCount": 7,
+    "checkedAt": "2026-12-31T08:43:30.605Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The looks at projects and request cards run at the times they have."
+  }
+}

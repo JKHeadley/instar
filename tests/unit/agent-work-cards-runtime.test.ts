@@ -129,6 +129,106 @@ describe('progress notes', () => {
 });
 
 describe('the pickup hold', () => {
+  function promiseFor(m: ReturnType<typeof machine>, dates: { nextUpdateDueAt?: string; checkInAt?: string; hardDeadlineAt?: string }) {
+    const row = { id: 'CMT-001', originMachineId: 'm1', status: 'pending', userRequest: TEXT, agentResponse: 'Will check',
+      createdAt: new Date(m.world.clock).toISOString(), ...dates };
+    m.rt.attachRequestGate({
+      commitments: { list: () => [row], annotate: () => {}, supersedeSentinels: () => [] },
+      operatorConversation: () => ({ ok: false }), teamKey: () => 'team', deviceRecord: () => null,
+      telegramOwnerId: () => null, teamPersonForTelegramId: () => null,
+    });
+    return row;
+  }
+
+  it('starts a fresh reminder period after the promised update moves without a card note', async () => {
+    const hour = 3_600_000;
+    const m = machine({ live: () => true, settings: { quietAfterHours: 1 } });
+    const id = m.ownerCard();
+    const row = promiseFor(m, {});
+    const look = async () => { await m.rt.controller.tick(); await new Promise(r => setImmediate(r)); };
+    m.advance(2 * hour);
+    await look();
+    expect(m.letters).toHaveLength(1);
+    row.nextUpdateDueAt = new Date(m.world.clock + 26 * hour).toISOString();
+    row.hardDeadlineAt = new Date(m.world.clock + 80 * hour).toISOString();
+    m.advance(25 * hour);
+    await look();
+    expect(m.letters).toHaveLength(1);
+    m.advance(2 * hour);
+    await look();
+    expect(m.letters).toHaveLength(2);
+    expect(m.letters[1].text).not.toContain('Your hold ends');
+    expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(true);
+    m.advance(25 * hour);
+    await look();
+    expect(m.letters[2].text).toContain('Your hold ends');
+    expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(false);
+  });
+
+  it('waits for a check-in when it is the only date', async () => {
+    const m = machine({ live: () => true, settings: { quietAfterHours: 1 } });
+    m.ownerCard();
+    promiseFor(m, { checkInAt: new Date(m.world.clock + 3 * 3_600_000).toISOString() });
+    m.advance(2 * 3_600_000);
+    await m.rt.controller.tick();
+    expect(m.letters).toHaveLength(0);
+  });
+
+  it('keeps a future promise held until its update and asks about delivered work', async () => {
+    let live = true;
+    const m = machine({ live: () => live, settings: { quietAfterHours: 1 } });
+    const id = m.ownerCard();
+    const row = promiseFor(m, { nextUpdateDueAt: new Date(m.world.clock + 3 * 3_600_000).toISOString() });
+    m.advance(2 * 3_600_000);
+    await m.rt.controller.tick();
+    expect(m.letters).toHaveLength(0);
+    live = false;
+    await m.rt.controller.tick();
+    expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(true);
+    live = true;
+    m.advance(2 * 3_600_000);
+    await m.rt.controller.tick();
+    // The tick starts the reminder. Let its send finish before advancing the clock.
+    await new Promise(resolve => setImmediate(resolve));
+    expect(m.letters).toHaveLength(1);
+    row.status = 'delivered';
+    expect(m.rt.writeNote(AGENT, id, 'Proof is ready', 'bearer:agent').ok).toBe(true);
+    await m.rt.controller.tick();
+    m.advance(25 * 3_600_000);
+    await m.rt.controller.tick();
+    expect(m.letters[1].text).toContain('Is everything the person asked for done?');
+  });
+
+  it('groups due cards by session and waits for the shared receipt', async () => {
+    let receipt: 'waiting' | 'told' = 'waiting';
+    const m = machine({ live: () => true, letter: () => receipt, settings: { quietAfterHours: 1 } });
+    const ids = ['001', '002', '003', '004', '005'].map(n => m.ownerCard('CMT-' + n));
+    const other = m.ownerCard('CMT-006', 'telegram:43');
+    const look = async () => { await m.rt.controller.tick(); await new Promise(r => setImmediate(r)); };
+    m.advance(2 * 3_600_000);
+    await look();
+    expect(m.letters).toHaveLength(2);
+    const first = m.letters.find(l => l.to === 'telegram:42')!;
+    expect(first.text.split('\n')).toHaveLength(5);
+    for (const id of ids) expect(first.text).toContain(id);
+    expect(m.letters.find(l => l.to === 'telegram:43')!.text).toContain(other);
+    const late = m.ownerCard('CMT-007');
+    m.advance(2 * 3_600_000);
+    await look();
+    expect(m.letters).toHaveLength(2);
+    m.advance(23 * 3_600_000);
+    await look();
+    expect(m.letters).toHaveLength(4);
+    const last = m.letters.slice(2).find(l => l.to === 'telegram:42')!;
+    expect(last.text.split('\n')).toHaveLength(6);
+    for (const id of ids) expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(true);
+    receipt = 'told';
+    await look();
+    for (const id of ids) expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(false);
+    expect(m.rt.svc.view(late)!.card.pickupHeld).toBe(true);
+    expect(m.letters).toHaveLength(4);
+  });
+
   it('a held card is not handed to a card session while the recording conversation is live; the quiet lift comes after quietAfterHours with no agent record and the lift is the pickup\'s cause; one lift per tick', async () => {
     let live = true;
     const m = machine({ live: () => live, settings: { quietAfterHours: 1 } });
@@ -168,11 +268,11 @@ describe('the pickup hold', () => {
     // a note starts the quiet time anew: a new reminder, not the end of the hold
     expect(m.rt.writeNote(AGENT, id, 'Half of the list is done', 'bearer:agent').ok).toBe(true);
     await look();
-    m.advance(61 * 60_000);
+    m.advance(25 * 3_600_000);
     await look();
     expect(m.letters).toHaveLength(2);
     expect(m.letters[1].subject).toBe(m.letters[0].subject);
-    m.advance(61 * 60_000);
+    m.advance(25 * 3_600_000);
     await look(); await look();
     expect(m.letters).toHaveLength(3); // one letter that the hold ends, sent once while it is on its way
     expect(m.letters[2].text).toContain('do not answer the person');
@@ -190,23 +290,23 @@ describe('the pickup hold', () => {
     const m = machine({ live: () => true, letter: () => letter, settings: { quietAfterHours: 1 } });
     const look = async () => { await m.rt.controller.tick(); await new Promise((r) => setImmediate(r)); };
     const id = m.ownerCard();
-    for (let i = 0; i < 2; i++) { m.advance(61 * 60_000); await look(); }
+    for (let i = 0; i < 2; i++) { m.advance(25 * 3_600_000); await look(); }
     expect(m.letters).toHaveLength(2);
     expect(m.rt.writeNote(AGENT, id, 'Still on it', 'bearer:agent').ok).toBe(true);
     letter = 'told';
     await look();
     expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(true);
     expect(m.rt.svc.setWaitingOn(AGENT, id, { principal: { personKey: 'justin' }, question: { text: 'Which hall?' } }).ok).toBe(true);
-    for (let i = 0; i < 3; i++) { m.advance(61 * 60_000); await look(); }
+    for (let i = 0; i < 3; i++) { m.advance(25 * 3_600_000); await look(); }
     expect(m.letters).toHaveLength(2);
     expect(m.rt.svc.view(id)!.card.pickupHeld).toBe(true);
   });
-  it('a last letter that never arrives holds up no other card, and one that is lost is written again after an hour, not at every look', async () => {
+  it('a last letter that never arrives holds up no other card, and one that is lost is written again after a day, not at every look', async () => {
     let letter: 'waiting' | 'lost' = 'waiting';
     const m = machine({ live: (ck) => ck === 'telegram:42', letter: () => letter, settings: { quietAfterHours: 1 } });
     const look = async () => { await m.rt.controller.tick(); await new Promise((r) => setImmediate(r)); };
     const older = m.ownerCard();
-    for (let i = 0; i < 2; i++) { m.advance(61 * 60_000); await look(); }
+    for (let i = 0; i < 2; i++) { m.advance(25 * 3_600_000); await look(); }
     expect(m.letters).toHaveLength(2);
     const newer = m.ownerCard('CMT-002', 'telegram:43'); // its session has ended
     m.advance(61 * 60_000);
@@ -215,6 +315,9 @@ describe('the pickup hold', () => {
     expect(m.rt.svc.view(older)!.card.pickupHeld).toBe(true);
     letter = 'lost';
     for (let i = 0; i < 119; i++) { m.advance(60_000); await look(); }
+    expect(m.letters).toHaveLength(2);
+    m.advance(23 * 3_600_000);
+    await look();
     expect(m.letters).toHaveLength(3);
     expect(m.rt.svc.view(older)!.card.pickupHeld).toBe(true);
   });

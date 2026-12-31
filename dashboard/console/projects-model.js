@@ -89,7 +89,10 @@ function rowNews(p, state, now) {
   const parts = [];
   if (c.last) { const w = whenShort(c.last, now); if (w) parts.push(`Last checked ${w}`); }
   if (c.nextWords) parts.push(String(c.nextWords));
-  else if (c.next) { const w = whenShort(c.next, now); if (w) parts.push(`next check ${w}`); }
+  else if (c.next) {
+    const w = whenShort(c.next, now);
+    if (w) parts.push(Date.parse(c.next) < now ? `automatic check overdue since ${w}` : Date.parse(c.next) === now ? `automatic check due now` : `next check ${w}`);
+  }
   const a = p.actions;
   const cn = a.checkNow && typeof a.checkNow === 'object' ? a.checkNow : null;
   // Pause, Mark checked and Finish are owner Face ID taps on the phone (spec decisions 6 and 8): said, never offered here.

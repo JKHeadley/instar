@@ -15,7 +15,7 @@
  *  - NEW incarnation → quarantine + fresh start + bounded quarantine files
  *    (4 flips → max 2 kept + reset-flapping).
  *  - truncation fast-forward w/ gap sentinel + status gapped.
- *  - serve side: durably-flushed-only (serves exactly file contents),
+ *  - serve side: reads entries visible in the local journal files,
  *    size-cap honored mid-batch, oldestRetainedSeq included after rotation.
  *  - ack-after-fsync: an injected fs spy asserts fdatasync is called BEFORE the
  *    applied count is reported (a fault-injected fsync failure reports 0 applied).
@@ -33,6 +33,12 @@ import {
   type ApplyBatchStream,
 } from '../../src/core/JournalSyncApplier.js';
 import type { JournalEntry, JournalKind } from '../../src/core/CoherenceJournal.js';
+
+import { CoherenceJournalReader } from '../../src/core/CoherenceJournalReader.js';
+import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
+import { ReplicatedPeerStreamReader } from '../../src/core/ReplicatedPeerStreamReader.js';
+import { PROJECT_MOMENTUM_KIND_REGISTRATION as project, buildMomentumRecordData, momentumRecordKey } from '../../src/core/ProjectMomentumRecords.js';
+import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
 
 let tmpDir: string;
 
@@ -468,7 +474,7 @@ describe('truncation signals (§3.4 rule 4)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// SERVE side — own stream only, durably-flushed only, byte-cap, oldestRetained
+// SERVE side — own stream only, visible entries, byte-cap, oldestRetained
 // ---------------------------------------------------------------------------
 
 describe('buildServeBatch (§3.4 rules 5/7)', () => {
@@ -484,7 +490,7 @@ describe('buildServeBatch (§3.4 rules 5/7)', () => {
     );
   }
 
-  it('serves exactly the durably-flushed FILE contents from fromSeq, ascending', () => {
+  it('serves file entries after fromSeq in ascending sequence order', () => {
     const a = newApplier();
     seedOwnStream('topic-placement', [
       placement(1, OWN, 100, 1),
@@ -686,5 +692,159 @@ describe('tolerance + no-op safety', () => {
     // New instance (cold cache) reads the persisted meta.
     const a2 = newApplier();
     expect(a2.getAdvertState()[PEER]['topic-placement']).toEqual({ incarnation: 'inc-1', lastSeq: 2 });
+  });
+});
+
+describe('project journal replicas', () => {
+  const origin = 'm_' + 'a'.repeat(32);
+  const self = 'm_' + 'b'.repeat(32);
+  const key = 'telegram:42';
+  const epoch = Date.UTC(2024, 0, 1);
+  const registry = new ReplicatedKindRegistry();
+  registry.register(project);
+  const current = () => replicaFile(origin, project.kind);
+  const archive = (seq: number) => current().replace('.jsonl', '.' + seq + '.jsonl');
+  const receiver = () => newApplier({ replicatedRegistry: registry });
+  const reader = () => new ReplicatedPeerStreamReader({ stateDir: tmpDir, registry, selfMachineId: self });
+  const apply = (a: JournalSyncApplier, entries: JournalEntry[], incarnation = 'first') =>
+    a.apply(origin, [{ kind: project.kind, incarnation, entries }]);
+  const clock = (n: number) => ({ physical: epoch + n, logical: 0, node: origin });
+
+  function row(seq: number, args: Parameters<typeof buildMomentumRecordData>[0], at = seq): JournalEntry {
+    return { seq, ts: new Date(epoch + at).toISOString(), machine: origin, kind: project.kind,
+      data: buildMomentumRecordData(args)(clock(at), origin)! };
+  }
+
+  function state(seq: number, event: 'opened' | 'closed', outageId = 7, at = seq): JournalEntry {
+    return row(seq, {
+      type: 'momentum-state', conversationKey: 'momentum:agent', writerRole: 'server',
+      recordKey: momentumRecordKey('momentum-state', 'momentum:agent', ['judge-outage']),
+      body: { kind: 'judge-outage', event, outageId, frozen: false, lastProbeAt: epoch + at,
+        streak: event === 'opened' ? 3 : 0, openSince: event === 'opened' ? epoch + at : null,
+        at: new Date(epoch + at).toISOString() },
+    }, at);
+  }
+
+  function decision(seq: number, outageId = 7, judge = false, padding = ''): JournalEntry {
+    const waitId = padding ? 'filler' : 'review';
+    return row(seq, {
+      type: 'wait-judgment', conversationKey: key, writerRole: judge ? 'judge' : 'project-session',
+      recordKey: momentumRecordKey('wait-judgment', key, [waitId, judge ? 'judge' : 'self']),
+      body: { waitId, waitRevision: 'v1', outageId, dispositions: { task: judge ? 'blocks' : 'not-blocking' }, padding },
+    });
+  }
+
+  const filler = 'x'.repeat(64 * 1024);
+  const rows = (start: number, count: number) => Array.from({ length: count }, (_, i) => decision(start + i, 7, true, filler));
+  const encode = (entries: JournalEntry[]) => entries.map(e => JSON.stringify(e) + '\n').join('');
+  function union(peers: ReplicatedPeerStreamReader) {
+    const read = createMomentumUnionReader({ peers, selfMachineId: self, journal: {
+      flush() {}, readKindComplete() { return { entries: [], complete: true }; },
+    } })();
+    expect(read.complete).toBe(true);
+    return read.entries;
+  }
+
+  it('reads both ends of more than 64 MiB after multiple rotations in one clock tick', () => {
+    const a = newApplier({ replicatedRegistry: registry, now: () => new Date(epoch) });
+    expect(apply(a, [decision(1)]).applied).toBe(1);
+    for (let i = 0; i < 9; i++) expect(apply(a, rows(2 + i * 120, 120)).applied).toBe(120);
+    const peers = reader();
+    expect(peers.peerStreamsReadComplete(project.store)).toBe(true);
+    const files = fs.readdirSync(peersDir()).filter(n => n.endsWith('.jsonl')).map(n => path.join(peersDir(), n));
+    const sizes = files.map(f => fs.statSync(f).size);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeGreaterThan(64 * 1024 * 1024);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(8 * 1024 * 1024);
+    const seqs = files.flatMap(f => fs.readFileSync(f, 'utf8').trim().split('\n').map(l => JSON.parse(l).seq));
+    expect(seqs.sort((a, b) => a - b)).toEqual(Array.from({ length: 1081 }, (_, i) => i + 1));
+    const records = peers.loadPeerOriginRecords(project.store);
+    expect(records.get(String(decision(1).data.recordKey))?.[0].envelope.hlc).toEqual(clock(1));
+    expect(records.get(String(rows(2, 1)[0].data.recordKey))?.[0].envelope.hlc).toEqual(clock(1081));
+  }, 30000);
+
+  it('archives a legacy copy over 8 MiB whole on the next row and reads every sequence once', () => {
+    expect(apply(receiver(), [decision(1)]).applied).toBe(1);
+    fs.appendFileSync(current(), encode(rows(2, 136)));
+    const size = fs.statSync(current()).size;
+    expect(size).toBeGreaterThan(8 * 1024 * 1024);
+    const a = receiver();
+    expect(a.getAdvertState()[origin][project.kind].lastSeq).toBe(137);
+    expect(fs.statSync(current()).size).toBe(size);
+    expect(apply(a, [decision(138)]).applied).toBe(1);
+    const files = fs.readdirSync(peersDir()).filter(n => n.endsWith('.jsonl')).sort();
+    expect(files).toEqual([path.basename(archive(137)), path.basename(current())].sort());
+    expect(fs.statSync(archive(137)).size).toBe(size);
+    const seqs = [archive(137), current()].flatMap(file =>
+      fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line).seq));
+    expect(seqs).toEqual(Array.from({ length: 138 }, (_, i) => i + 1));
+    expect(reader().peerStreamsReadComplete(project.store)).toBe(true);
+    expect(receiver().getAdvertState()[origin][project.kind].lastSeq).toBe(138);
+  });
+
+  it('recovers the newest archive after a torn first line and a lagging advert', async () => {
+    expect(apply(receiver(), [decision(1)]).applied).toBe(1);
+    fs.renameSync(current(), archive(1));
+    fs.writeFileSync(archive(2), encode([decision(2, 7, true)]));
+    fs.writeFileSync(current(), '{"seq":');
+    const a = receiver();
+    expect(a.getAdvertState()[origin][project.kind].lastSeq).toBe(2);
+    expect(fs.statSync(current()).size).toBe(0);
+    expect(apply(a, [decision(2), decision(3)])).toMatchObject({ duplicates: 1, applied: 1 });
+    expect(fs.readFileSync(current(), 'utf8')).toBe(encode([decision(3)]));
+    const peers = reader();
+    await peers.rebuildWitnessIndexAsync();
+    expect(peers.loadWitness(project.store, String(decision(2, 7, true).data.recordKey))).toEqual(clock(2));
+  });
+
+  it('acknowledges only the archive when confirmation of the next file fails and retries from that sequence', () => {
+    let confirmations = 0;
+    const a = newApplier({ replicatedRegistry: registry, fsImpl: {
+      ...fs,
+      fdatasyncSync(fd) {
+        if (++confirmations === 2) throw new Error('second file not confirmed');
+        fs.fdatasyncSync(fd);
+      },
+    } });
+    const batch = rows(1, 129);
+    const first = apply(a, batch);
+    expect(first.applied).toBeGreaterThan(0);
+    expect(first.applied).toBeLessThan(batch.length);
+    expect(a.getAdvertState()[origin][project.kind].lastSeq).toBe(first.applied);
+    // The unchanged sender serves its old single file from the advertised mark.
+    const source = path.join(journalDir(), origin + '.' + project.kind + '.jsonl');
+    fs.writeFileSync(source, encode(batch));
+    fs.writeFileSync(path.join(journalDir(), origin + '.meta.json'), JSON.stringify({ incarnation: 'first' }));
+    for (let from = first.applied; from < batch.length;) {
+      const delta = a.buildServeBatch(project.kind, from, origin);
+      const result = a.apply(origin, [delta]);
+      expect(result.applied).toBeGreaterThan(0);
+      from += result.applied;
+    }
+    expect(fs.readFileSync(current(), 'utf8')).toBe(encode(batch.slice(first.applied)));
+    const legacy = new CoherenceJournalReader({ stateDir: tmpDir, byteCeiling: 20 * 1024 * 1024 });
+    const read = legacy.query({ machine: origin, kind: project.kind, limit: 400 });
+    expect(read.entries.filter(e => e.source === 'replica')).toHaveLength(batch.length);
+  });
+
+  it('holds a replacement until every archive has moved and invalidates warm reads', () => {
+    expect(apply(receiver(), [decision(1)]).applied).toBe(1);
+    fs.renameSync(current(), archive(1));
+    fs.writeFileSync(archive(2), encode([decision(2, 7, true)]));
+    const peers = reader();
+    expect(union(peers)).toHaveLength(2);
+    let blocked = true;
+    const a = newApplier({ replicatedRegistry: registry, fsImpl: {
+      ...fs,
+      renameSync(from, to) {
+        if (blocked && String(from) === archive(1)) throw new Error('busy');
+        fs.renameSync(from, to);
+      },
+    } });
+    expect(apply(a, [state(1, 'closed')], 'second').applied).toBe(0);
+    expect(fs.existsSync(archive(2))).toBe(false);
+    expect(receiver().getAdvertState()[origin][project.kind].incarnation).toBe('first');
+    blocked = false;
+    expect(apply(a, [state(1, 'closed')], 'second').applied).toBe(1);
+    expect(union(peers).map(e => e.data.recordType)).toEqual(['momentum-state']);
   });
 });

@@ -88,11 +88,13 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     // 14: a new stall can make a previously parked project eligible for another wake.
     // 15: the first ordinary check after an inspection restores its own progress baseline.
     // The dashboard shares one configuration between the status and the local timing calculation.
-    expect(folds).toBe(16);
+    // 17: the status view reads the local check cadence, inspections included.
+    expect(folds).toBe(17);
+    expect(src).toContain('foldProjectCheckState(local, p.conversationKey, { ...config, includeInspections: true }, now, p.binding, own)');
     expect(src).toContain('const config = this.stateCfg(cfg, p, p.conversationKey, enrollment);');
     expect(src).toContain('foldProjectCheckState(union, p.conversationKey, { ...config, includeInspections: true }, now, p.binding, shared)');
     expect(src).toContain('foldProjectCheckState(local, p.conversationKey, config, now, p.binding, own)');
-    expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds - 2);
+    expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds - 3);
   });
   it('the config migration carries the new pacing keys (clamped in code)', () => {
     const src = read('src/core/PostUpdateMigrator.ts');
