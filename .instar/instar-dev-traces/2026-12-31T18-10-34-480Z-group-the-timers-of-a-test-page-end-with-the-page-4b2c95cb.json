@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-the-timers-of-a-test-page-end-with-the-page",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T18:10:34.480Z",
+  "artifactPath": "upgrades/side-effects/group-the-timers-of-a-test-page-end-with-the-page.md",
+  "artifactSha256": "4566d572df786de6293df01ab71d2cb2d7951411db8bd64925797ed9ed93d761",
+  "coveredFiles": [
+    "tests/unit/test-setup-page-timers.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One step in the test setup and one test file, no product code; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/the-timers-of-a-test-page-end-with-the-page.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-timers-of-a-test-page-end-with-the-page.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e5852001092afa28cb062c380732eb3388d11c98924c6b8fe2208c264d80dd42",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T18:10:34.665Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none"
+  }
+}
