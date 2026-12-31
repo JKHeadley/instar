@@ -25,7 +25,7 @@ Justin approved "easy setup for new people" on 16 November 2026. Part of it is f
 - The first join remembers the organization's key. A later version signed by anyone else is refused and shown to the owner, and so is an older version.
 - The independence limit covers the settings that actually take effect, not just the setting's name. A policy can never raise independence, read conversations or add a person.
 - Joining doesn't let the organization see anything. In this version it sees nothing at all after sending the invitation.
-- The join screen shows every line that will reach the agent. It also says exactly what is checked today. Outgoing messages are checked against the "never" list only on agents with that check turned on, which is off by default. Other actions aren't checked yet.
+- The join screen shows every line that will reach the agent. It also says exactly what is checked today. Outgoing messages are checked against the "never" list only on agents with that check turned on, which is off by default. Other actions aren't checked yet. At the start of each session the agent is told that these are rules it follows and that nothing blocks them by itself yet.
 - "Ask first" items are things the agent asks about. They are never turned into blocks on its messages.
 - Policies have a size limit, because the whole policy is read at the start of every conversation.
 - A rules file someone edited by hand is never silently replaced. The agent asks first.

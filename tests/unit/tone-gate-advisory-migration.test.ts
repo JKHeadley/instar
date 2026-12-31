@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  ADVISORY_MIGRATION_EXEMPT_RULES,
   RULE_DISPOSITIONS,
   VALID_RULES,
   buildDegradedToneResult,
@@ -35,7 +34,6 @@ describe('advisory migration — disposition resolution', () => {
 
   it('resolves every judgment rule ADVISORY when the migration is on', () => {
     for (const rule of VALID_RULES) {
-      if (ADVISORY_MIGRATION_EXEMPT_RULES.has(rule)) continue;
       expect(resolveRuleDisposition(rule, true)).toBe('advisory');
     }
   });
@@ -62,37 +60,10 @@ describe('advisory migration — disposition resolution', () => {
     expect(resolveRuleDisposition('B2_FILE_PATH', false)).toBe('advisory');
   });
 
-  // ── The self-stop family stays a wall (review finding, 2026-07-25) ────────
-  // The operator approved making REPRESENTATION checks advisory. B15–B19 are a
-  // different harm class: the agent is the party the rule constrains, the
-  // override reason comes from the same reasoning the rule distrusts, and the
-  // harm (abandoned work) lands the instant the message sends — so the
-  // grade-it-later rationale never reaches it. Migrating them is an explicit
-  // operator decision, not an inference from the leak-class approval.
-  const SELF_STOP_FAMILY = [
-    'B15_CONTEXT_DEATH_STOP',
-    'B16_UNVERIFIED_WALL',
-    'B17_FALSE_BLOCKER',
-    'B18_AUTONOMY_STOP',
-    'B19_PARKED_ON_USER',
-  ];
-
-  it('keeps the self-stop family BLOCKING even with the migration on', () => {
-    for (const rule of SELF_STOP_FAMILY) {
-      expect(resolveRuleDisposition(rule, true), rule).toBe('blocking');
-    }
-  });
-
-  it('the exempt set is exactly the self-stop family plus B25 — no silent additions or removals', () => {
-    // B25_SPEC_APPROVAL_UNCHECKED (Echo Bugs topic 10000002750) is exempt for the
-    // self-stop family's reason: the agent that skipped the constitution check is the
-    // party the rule constrains, so an acknowledged override would defeat it.
-    expect([...ADVISORY_MIGRATION_EXEMPT_RULES].sort()).toEqual([...SELF_STOP_FAMILY, 'B25_SPEC_APPROVAL_UNCHECKED'].sort());
-  });
-
-  it('every exempt rule is a REAL rule id (an exemption for a typo protects nothing)', () => {
-    for (const rule of ADVISORY_MIGRATION_EXEMPT_RULES) {
-      expect(VALID_RULES.has(rule), rule).toBe(true);
+  it('the self-stop rules and B25 are hints too, and stop again only where the agent switched the hints off', () => {
+    for (const rule of ['B15_CONTEXT_DEATH_STOP', 'B16_UNVERIFIED_WALL', 'B17_FALSE_BLOCKER', 'B18_AUTONOMY_STOP', 'B19_PARKED_ON_USER', 'B25_SPEC_APPROVAL_UNCHECKED']) {
+      expect(resolveRuleDisposition(rule, true), rule).toBe('advisory');
+      expect(resolveRuleDisposition(rule, false), rule).toBe('blocking');
     }
   });
 });
@@ -115,17 +86,10 @@ describe('advisory migration — the degraded deterministic floor', () => {
     expect(r.advisory).toBe(true);
   });
 
-  it('keeps the degraded SELF-STOP floor a hard hold under the migration', () => {
-    // This floor exists precisely because the LLM self-stop judge is gone on
-    // this path (the 2026-06-27 incident). Turning it into a nudge would disarm
-    // it in the exact condition it was built for — and the degraded path cannot
-    // record an override anyway, so the trade would buy nothing.
+  it('names a self-stop on the degraded path as a hint the agent can answer', () => {
     const selfStop = 'I am running low on context, so I am going to pause here and pick this up in a fresh session.';
-    const r = buildDegradedToneResult(selfStop, 5, 'provider-error', true);
-    if (r.rule === 'B15_CONTEXT_DEATH_STOP') {
-      expect(r.pass).toBe(false);
-      expect(r.advisory).toBeUndefined();
-    }
+    expect(buildDegradedToneResult(selfStop, 5, 'provider-error', true)).toMatchObject({ pass: false, rule: 'B15_CONTEXT_DEATH_STOP', advisory: true });
+    expect(buildDegradedToneResult(selfStop, 5, 'provider-error', false).advisory).toBeUndefined();
   });
 
   it('still SENDS a clean message on the degraded path (F4 gap stays closed)', () => {

@@ -76,9 +76,9 @@ describe('parsing and the generated rules file', () => {
     const text = formatOrgIntentForSessionStart(parsed);
     expect(text).toContain('  - Never: Share personal information about clients');
     expect(text).toContain('  - Ask your person first before: Sending any message to someone outside');
-    // Unknown gate state says nothing is enforced; only a known-on gate claims blocking.
+    // The message check does not read these, so the text never claims it does.
     expect(text).toContain('nothing blocks them automatically yet');
-    expect(formatOrgIntentForSessionStart(parsed, { outboundGateOn: true })).toContain('blocked by the message check');
+    expect(text).not.toContain('blocked by the message check');
   });
 
   it('meaning is preserved: a positive Never item is prefixed, a negated one keeps its words', () => {

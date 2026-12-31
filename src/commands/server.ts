@@ -25646,8 +25646,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           live && typeof live === 'object' ? { ...config, toneGate: live } : config,
         );
         // D107/A19: with no provider the floor runs with reason no-provider and leak rules are nudges
-        // with a recorded override; B15 self-stop and the credential guard are unchanged.
-        return sharedIntelligence ? resolved : { ...resolved, advisoryMigration: true, noProvider: true };
+        // with a recorded override; the credential guard is unchanged.
+        return sharedIntelligence ? resolved : { ...resolved, noProvider: true };
       };
       messagingToneGate = new MessagingToneGate(toneGateProvider, toneGateConfig);
       // The same switch keeps, masked and on this machine only, what three other checks judged.

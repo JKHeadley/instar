@@ -200,7 +200,7 @@ function coresOverlap(core1: string, core2: string): boolean {
  * Deterministic, single-newline-joined text — no LLM involvement — so it is
  * safe to inject directly into agent context at session boot.
  */
-export function formatOrgIntentForSessionStart(intent: ParsedOrgIntent, opts: { outboundGateOn?: boolean } = {}): string {
+export function formatOrgIntentForSessionStart(intent: ParsedOrgIntent): string {
   const lines: string[] = [];
   lines.push('=== ORGANIZATIONAL INTENT ===');
   lines.push(`Organization: ${intent.name}`);
@@ -213,11 +213,9 @@ export function formatOrgIntentForSessionStart(intent: ParsedOrgIntent, opts: { 
   }
   if (intent.constraints.length > 0) {
     lines.push('');
-    // Say only what is running (docs/specs/org-pack-and-join.md §D "Honest session text").
-    // Unknown counts as off: never claim enforcement that may not be running.
-    lines.push(opts.outboundGateOn === true
-      ? 'CONSTRAINTS (mandatory — outbound messages that break these are blocked by the message check):'
-      : 'CONSTRAINTS (mandatory — these are rules you follow; nothing blocks them automatically yet):');
+    // Say only what is running (docs/specs/org-pack-and-join.md §D "Honest session text"):
+    // the message check does not read these.
+    lines.push('CONSTRAINTS (mandatory — these are rules you follow; nothing blocks them automatically yet):');
     for (const c of intent.constraints) lines.push(`  - ${c.text}`);
   }
   if (intent.askFirst && intent.askFirst.length > 0) {

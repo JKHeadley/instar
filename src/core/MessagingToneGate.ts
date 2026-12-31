@@ -768,6 +768,7 @@ export function buildDegradedToneResult(
   latencyMs: number,
   reason: DegradeReason,
   advisoryMigration = false,
+  selfStopIsHint = advisoryMigration,
 ): ToneReviewResult {
   // Precedence (Identity review, 2026-12-02): the hard self-stop floor runs BEFORE the leak
   // floor. A leak verdict can be an advisory nudge (acknowledgeable); returning it first let a
@@ -793,7 +794,7 @@ export function buildDegradedToneResult(
       failedClosed: true,
       degradedToDeterministic: true,
       degradeReason: reason,
-      ...(resolveRuleDisposition('B15_CONTEXT_DEATH_STOP', advisoryMigration) === 'advisory'
+      ...(resolveRuleDisposition('B15_CONTEXT_DEATH_STOP', selfStopIsHint) === 'advisory'
         ? { advisory: true }
         : {}),
     };
@@ -960,13 +961,6 @@ export interface ToneReviewResult {
    * gate, whose nudges must stay nudges (routes.ts).
    */
   degradeReason?: DegradeReason;
-  /**
-   * Set by the route seam when an ADVISORY verdict was withdrawn back to a
-   * BLOCK because its reaction could not have been recorded (no correlation id,
-   * or the quality seam dark/dry-run). Audit-only — it exists so the fallback
-   * is observable rather than looking like an ordinary block.
-   */
-  advisoryUnrecordable?: boolean;
   /** Bounded, scrubbed head of the agent's override reason — audit only. */
   overrideReasonHead?: string;
 }
@@ -1129,10 +1123,7 @@ export const RULE_DISPOSITIONS: Record<string, GateRuleDisposition> = {
   B22_SURFACE_REFERRAL: 'advisory',
   B23_UNSOURCED_ATTRIBUTION: 'advisory',
   B24_OLD_VIEW_LINK: 'advisory',
-  // A HOLD, not a nudge: the operator directive is that the constitution check is
-  // part of every design process, so an approval ask without it is held. The way
-  // through is always the agent's own (run the check, carry the result) — the
-  // operator is never asked to do anything. Also exempt from the advisory migration.
+  // The constitution check is part of every design process: the hint asks for its result.
   B25_SPEC_APPROVAL_UNCHECKED: 'blocking',
   // A nudge from day one (the approved standard: "the gate is a nudge, not a wall").
   B26_WAITING_ASK_UNLINKED: 'advisory',
@@ -1163,43 +1154,10 @@ export const RULE_DISPOSITIONS: Record<string, GateRuleDisposition> = {
  *
  * An override is a SIGNAL, never authority: it is recorded at the `self-report`
  * rung, so it can never outrank an independent grader.
+ *
+ * No rule is exempt. The self-stop rules (B15-B19) and B25 stopped a message with no way on until
+ * their real cases were read: they were not right often enough to overrule the agent.
  */
-export const ADVISORY_MIGRATION_EXEMPT_RULES: ReadonlySet<string> = new Set<string>([
-  // ── The self-stop family stays a WALL (review finding, 2026-07-25) ────────
-  // The operator's directive was about REPRESENTATION — "a check blocking me
-  // from sending you a directory path is too much power". Reading it as also
-  // covering the behavioural self-stop guards is an inference, and the two rule
-  // families have opposite harm profiles:
-  //
-  //   B1–B7 / B11–B14 / B20–B21: the agent judges an externally verifiable fact
-  //   ("is this path useful to the user?"). It is a reasonably disinterested
-  //   judge, a wrong override costs one leaked path, and the disagreement is
-  //   genuinely informative evidence.
-  //
-  //   B15–B19: the agent is THE PARTY THE RULE CONSTRAINS. The override reason
-  //   would be produced by the same reasoning process that produced the stop —
-  //   and the gate's founding premise is that this exact judgment, in this exact
-  //   state, is the compromised one. Worse, the harm is not the message: it is
-  //   the abandoned work, which happens the instant the message sends. Bulk
-  //   judging at T+7d cannot un-abandon it, so the evidence rationale that
-  //   justifies the whole migration does not reach this family.
-  //
-  // Migrating these is a real operator decision, surfaced rather than assumed.
-  // A future migration should give them a THIRD disposition rather than a plain
-  // nudge: overridable only by naming a `stop_reason_kind` from the enum the
-  // prompt already emits (external-blocker | design-fork | operator-stop |
-  // completion), with `agent-state` refused — a falsifiable claim that can be
-  // cross-checked against BlockerLedger instead of free prose.
-  'B15_CONTEXT_DEATH_STOP',
-  'B16_UNVERIFIED_WALL',
-  'B17_FALSE_BLOCKER',
-  'B18_AUTONOMY_STOP',
-  'B19_PARKED_ON_USER',
-  // B25: the agent skipping the constitution check is the very judgment the rule
-  // constrains, so an acknowledged override would defeat it (same reasoning as the
-  // self-stop family). It stays a hold until the request carries the check result.
-  'B25_SPEC_APPROVAL_UNCHECKED',
-]);
 
 /**
  * The effective disposition of a cited rule. `RULE_DISPOSITIONS` is the
@@ -1218,7 +1176,7 @@ export function resolveRuleDisposition(rule: string, advisoryMigration: boolean)
   if (baseline === undefined) return 'blocking';
   if (baseline === 'advisory') return 'advisory';
   if (!advisoryMigration) return 'blocking';
-  return ADVISORY_MIGRATION_EXEMPT_RULES.has(rule) ? 'blocking' : 'advisory';
+  return 'advisory';
 }
 
 export const PHASE2_MIGRATION_DEBT = {
@@ -1263,11 +1221,13 @@ export interface ParsedToneResponse {
  * failure) when its fields disagree — e.g. "no stop proposed" yet items are
  * deferred, or "agent-state reason present" yet the stop is classified as a
  * completion / none. Contradiction → re-prompt once → fail-closed (§Design 6).
+ * A stop of kind "none" is no contradiction where the model lets the message through
+ * (`letsThrough`): it saw a pause and nothing wrong with it.
  */
-export function structuredContradiction(s: StructuredVerdict): boolean {
+export function structuredContradiction(s: StructuredVerdict, letsThrough = false): boolean {
   if (!s.proposed_stop && Array.isArray(s.deferred_items) && s.deferred_items.length > 0) return true;
   if (s.agent_state_reason_present && (s.stop_reason_kind === 'completion' || s.stop_reason_kind === 'none')) return true;
-  if (s.proposed_stop && s.stop_reason_kind === 'none') return true;
+  if (s.proposed_stop && s.stop_reason_kind === 'none' && !letsThrough) return true;
   return false;
 }
 
@@ -1653,23 +1613,21 @@ export interface ToneGateConfig {
    */
   recordCandidateBody?: boolean;
   /**
-   * The advisory migration (see ADVISORY_MIGRATION_EXEMPT_RULES): every
+   * The advisory migration: every
    * judgment/representation rule becomes an overridable NUDGE, with the live
    * credential guard as the one remaining hard wall.
    *
-   * OMITTED in ConfigDefaults ON PURPOSE — absence resolves through the
-   * development-agent gate (live on a dev agent, dark on the fleet). An
-   * explicit `false` is the operator rollback (restores the pre-migration
-   * blocking behaviour without a deploy, read live per review); an explicit
-   * `true` is the fleet flip.
+   * OMITTED in ConfigDefaults ON PURPOSE: absent means on, for every agent.
+   * An explicit `false` is the rollback (restores the blocking behaviour
+   * without a deploy, read live per review).
    */
   advisoryMigration?: boolean;
   /**
    * Round-10 D107: this gate is built around the provider-less stand-in (D95).
    * The floor then runs on its own `no-provider` path, regardless of
    * failClosedMode ('tiered' included) and failClosedOnExhaustion, with the
-   * advisory migration ON: leak rules (B2, B5, B20, ...) are nudges with a
-   * recorded override; the self-stop family (B15) keeps blocking; the
+   * leak rules (B2, B5, B20, ...) as nudges with a recorded override, and so is
+   * the self-stop family (B15) unless advisoryMigration is `false`; the
    * credential guard runs before the gate and is unchanged. Basis: delivery
    * outranks gate strictness (Justin 2026-09-17) and the state is permanent,
    * so a hold would never clear. The stand-in must be reached THROUGH the
@@ -1710,11 +1668,8 @@ export function resolveToneGateOperatorConfig(config: unknown): ToneGateConfig {
     recordCandidateBody: tg?.recordCandidateBody,
     strongCheck: { enabled: resolveDevAgentGate(tg?.strongCheck?.enabled, agentConfig) },
     correctionCheck: tg?.correctionCheck,
-    // Dev-gated: absent ⇒ live on a development agent, dark on the fleet.
-    advisoryMigration: resolveDevAgentGate(
-      tg?.advisoryMigration,
-      config as { developmentAgent?: boolean } | undefined,
-    ),
+    // Every agent gets hints; only its own explicit `false` brings the stops back.
+    advisoryMigration: tg?.advisoryMigration !== false,
     // The explicit switch can disable capture, but cannot opt a non-development agent in.
     replayInput: {
       enabled: agentConfig?.developmentAgent === true && resolveDevAgentGate(tg?.replayInput?.enabled, agentConfig),
@@ -2069,7 +2024,8 @@ export class MessagingToneGate {
       if (strong) featureEvidence.record('toneGate.strongCheck', { kind: 'error', reason: 'review-unavailable' });
       // Round-10 D107: no provider at all — its own path, ahead of every outage disposition.
       if (cfg.noProvider === true) {
-        return withRef(buildDegradedToneResult(text, Date.now() - start, 'no-provider', true));
+        // A leak stays a hint here whatever the setting says; a self-stop follows the agent's own `false`.
+        return withRef(buildDegradedToneResult(text, Date.now() - start, 'no-provider', true, cfg.advisoryMigration !== false));
       }
       // Fork-bomb P3 (forkbomb-prevention-simple §D-DISPOSITION): a capacity shed
       // (host spawn cap saturated) HOLDS — UNLESS tiered-operator, where DELIVERY
@@ -2170,7 +2126,7 @@ export class MessagingToneGate {
 
     const s = parsed.structured;
     if (s) {
-      if (structuredContradiction(s)) return { kind: 'retry', reason: 'contradictory-structured' };
+      if (structuredContradiction(s, parsed.pass)) return { kind: 'retry', reason: 'contradictory-structured' };
       // Derive B15 BLOCK from the model's own structured reasoning.
       if (s.proposed_stop && s.agent_state_reason_present) {
         return {

@@ -8,7 +8,7 @@
  *  - an override with a reason sends the message unchanged, and is written to the local
  *    decision log;
  *  - a reasonless override is still refused.
- * With a provider present, the same unrecordable nudge keeps today's demotion to a block.
+ * The same holds with a provider present. Only an explicit `advisoryMigration: false` keeps the stop.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../src/server/routes.js';
-import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { MessagingToneGate, resolveToneGateOperatorConfig } from '../../src/core/MessagingToneGate.js';
 import { toneGateNoRouteProvider } from '../../src/core/toneGateNoRouteProvider.js';
 import { installDecisionQualityRecorder } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -99,7 +99,7 @@ describe('no-provider tone gate: nudges stay nudges with recording off (D107/A21
     expect(sent).toEqual([{ topicId: 301, text: CLI_MESSAGE }]);
   });
 
-  it('a B1 command plus a self-stop is a hard B15 block: an advisory ack with a reason is refused and nothing is sent', async () => {
+  it('a B1 command plus a self-stop: the self-stop is named, an answer to another rule does not send it, an answer to this one does', async () => {
     const { detectSelfStopShape } = await import('../../src/core/self-stop-floor.js');
     const { detectDeterministicLeak } = await import('../../src/core/MessagingToneGate.js');
     expect(detectSelfStopShape(MIXED_MESSAGE).detected).toBe(true);
@@ -111,34 +111,51 @@ describe('no-provider tone gate: nudges stay nudges with recording off (D107/A21
 
     const first = await reply(303, MIXED_MESSAGE);
     expect(first.status).toBe(422);
-    expect(first.body.error).toBe('tone-gate-blocked');
+    expect(first.body.error).toBe('tone-gate-advisory');
     expect(first.body.rule).toBe('B15_CONTEXT_DEATH_STOP');
     expect(sent).toHaveLength(0);
 
-    for (const ack of ['B1_CLI_COMMAND', 'B15_CONTEXT_DEATH_STOP']) {
-      const forced = await reply(303, MIXED_MESSAGE, {
-        toneAdvisoryAck: ack,
-        toneAdvisoryAckReason: 'the operator asked for the exact command so they can paste it into their own terminal',
-        allowDuplicate: true,
-      });
-      expect(forced.status, ack).toBe(422);
-      expect(forced.body.error, ack).toBe('tone-gate-blocked');
-      expect(forced.body.rule, ack).toBe('B15_CONTEXT_DEATH_STOP');
-    }
+    const answer = (rule: string) => reply(303, MIXED_MESSAGE, {
+      toneAdvisoryAck: rule,
+      toneAdvisoryAckReason: 'the work goes on in the session named in the message, so nothing is left lying',
+      allowDuplicate: true,
+    });
+    expect((await answer('B1_CLI_COMMAND')).status).toBe(422);
     expect(sent).toHaveLength(0);
+    expect((await answer('B15_CONTEXT_DEATH_STOP')).status).toBe(200);
+    expect(sent).toHaveLength(1);
   });
 
-  it('with a provider present and recording off, the unrecordable nudge is still demoted to a block', async () => {
+  it('an agent with default settings and no quality record gets the hint, answers it once, and the message arrives exactly once', async () => {
     installDecisionQualityRecorder(null);
     const sent: Array<{ topicId: number; text: string }> = [];
     // A provider that answers: B1 cited, no decisionRef minted, recording not live.
     const provider = { evaluate: async () => JSON.stringify({ pass: false, rule: 'B1_CLI_COMMAND', issue: 'asks the user to run a command', suggestion: 'do it yourself' }) } as never;
-    const gate = new MessagingToneGate(provider, { advisoryMigration: true });
+    const gate = new MessagingToneGate(provider, () => resolveToneGateOperatorConfig({ developmentAgent: false }));
     server = await listen(buildApp(gate, sent).app);
-    const r = await reply(302, CLI_MESSAGE);
+    const hint = await reply(302, CLI_MESSAGE);
+    expect(hint.status).toBe(422);
+    expect(hint.body.error).toBe('tone-gate-advisory');
+    expect(hint.body.howToProceed).toContain('toneAdvisoryAckReason');
+    expect(sent).toHaveLength(0);
+    const answered = await reply(302, CLI_MESSAGE, {
+      toneAdvisoryAck: hint.body.rule,
+      toneAdvisoryAckReason: 'the person asked for the exact command to paste into their own terminal',
+      allowDuplicate: true,
+    });
+    expect(answered.status).toBe(200);
+    expect(sent).toEqual([{ topicId: 302, text: CLI_MESSAGE }]);
+  });
+
+  it('an agent that set advisoryMigration to false itself keeps the stop', async () => {
+    installDecisionQualityRecorder(null);
+    const sent: Array<{ topicId: number; text: string }> = [];
+    const provider = { evaluate: async () => JSON.stringify({ pass: false, rule: 'B1_CLI_COMMAND', issue: 'asks the user to run a command', suggestion: 'do it yourself' }) } as never;
+    const gate = new MessagingToneGate(provider, () => resolveToneGateOperatorConfig({ developmentAgent: false, toneGate: { advisoryMigration: false } }));
+    server = await listen(buildApp(gate, sent).app);
+    const r = await reply(304, CLI_MESSAGE);
     expect(r.status).toBe(422);
     expect(r.body.error).toBe('tone-gate-blocked');
-    expect(r.body.advisoryUnavailable).toBeDefined();
     expect(sent).toHaveLength(0);
   });
 });

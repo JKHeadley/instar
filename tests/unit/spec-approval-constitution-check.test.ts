@@ -36,7 +36,6 @@ import {
   VALID_RULES,
   RULE_CLASSES,
   RULE_DISPOSITIONS,
-  ADVISORY_MIGRATION_EXEMPT_RULES,
   resolveRuleDisposition,
 } from '../../src/core/MessagingToneGate.js';
 import { cardTextForSpecJudge } from '../../src/server/workBoardRoutes.js';
@@ -249,12 +248,11 @@ describe('B25 in the tone gate', () => {
     expect(r.pass).toBe(true);
   });
 
-  it('is registered, classified, blocking, and exempt from the advisory migration', () => {
+  it('is registered, classified, and a hint', () => {
     expect(VALID_RULES.has('B25_SPEC_APPROVAL_UNCHECKED')).toBe(true);
     expect(RULE_CLASSES.B25_SPEC_APPROVAL_UNCHECKED).toBe('signal-driven');
     expect(RULE_DISPOSITIONS.B25_SPEC_APPROVAL_UNCHECKED).toBe('blocking');
-    expect(ADVISORY_MIGRATION_EXEMPT_RULES.has('B25_SPEC_APPROVAL_UNCHECKED')).toBe(true);
-    expect(resolveRuleDisposition('B25_SPEC_APPROVAL_UNCHECKED', true)).toBe('blocking');
+    expect(resolveRuleDisposition('B25_SPEC_APPROVAL_UNCHECKED', true)).toBe('advisory');
   });
 });
 

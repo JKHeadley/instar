@@ -67,9 +67,7 @@ describe('resolveToneGateOperatorConfig', () => {
       failClosedMode: undefined,
       toneTierDryRun: undefined,
       recordCandidateBody: undefined,
-      // A config-less install is a FLEET install by definition: the dev-agent
-      // gate resolves the migration dark, never undefined-and-therefore-truthy.
-      advisoryMigration: false,
+      advisoryMigration: true,
       strongCheck: { enabled: false },
       replayInput: { enabled: false },
     });
@@ -78,7 +76,7 @@ describe('resolveToneGateOperatorConfig', () => {
       failClosedMode: undefined,
       toneTierDryRun: undefined,
       recordCandidateBody: undefined,
-      advisoryMigration: false,
+      advisoryMigration: true,
       strongCheck: { enabled: false },
       replayInput: { enabled: false },
     });
@@ -99,14 +97,15 @@ describe('resolveToneGateOperatorConfig', () => {
     });
   });
 
-  describe('advisoryMigration dev-agent gate', () => {
+  describe('advisoryMigration is on for every agent', () => {
     it('resolves LIVE on a development agent when the knob is omitted', () => {
       expect(resolveToneGateOperatorConfig({ developmentAgent: true }).advisoryMigration).toBe(true);
     });
 
-    it('resolves DARK on a fleet agent when the knob is omitted', () => {
-      expect(resolveToneGateOperatorConfig({ developmentAgent: false }).advisoryMigration).toBe(false);
-      expect(resolveToneGateOperatorConfig({ messaging: [] }).advisoryMigration).toBe(false);
+    it('resolves LIVE on every other agent when the knob is omitted', () => {
+      expect(resolveToneGateOperatorConfig({ developmentAgent: false }).advisoryMigration).toBe(true);
+      expect(resolveToneGateOperatorConfig({ messaging: [] }).advisoryMigration).toBe(true);
+      expect(resolveToneGateOperatorConfig({ developmentAgent: false, toneGate: { advisoryMigration: false } }).advisoryMigration).toBe(false);
     });
 
     it('an explicit false is the operator rollback and BEATS the dev-agent gate', () => {

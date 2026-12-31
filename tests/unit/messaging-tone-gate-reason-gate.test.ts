@@ -85,6 +85,21 @@ describe('MessagingToneGate — structured-intermediate reason-gate (§Design 1)
     expect((provider.evaluate as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2); // one re-prompt
   });
 
+  it('lets a message through at the first answer when the model passes it and names no reason for the pause', async () => {
+    const { provider } = captureProvider({
+      pass: true,
+      rule: '',
+      issue: '',
+      suggestion: '',
+      structured: sv({ proposed_stop: true, stop_reason_kind: 'none' }),
+    });
+    const gate = new MessagingToneGate(provider);
+    const r = await gate.review('The invoice is ready. I will send it once you have picked the date.', { channel: 'telegram' });
+    expect(r).toMatchObject({ pass: true });
+    expect(r.failedClosed).toBeFalsy();
+    expect((provider.evaluate as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
+  });
+
   it('a normal verdict with NO structured block passes through unchanged (back-compat)', async () => {
     const { provider } = captureProvider({ pass: true, rule: '', issue: '', suggestion: '' });
     const gate = new MessagingToneGate(provider);
@@ -126,6 +141,8 @@ describe('structuredContradiction (pure)', () => {
   });
   it('flags proposed_stop with stop_reason_kind none', () => {
     expect(structuredContradiction(sv({ proposed_stop: true, stop_reason_kind: 'none' }))).toBe(true);
+    expect(structuredContradiction(sv({ proposed_stop: true, agent_state_reason_present: true, stop_reason_kind: 'none' }), true)).toBe(true);
+    expect(structuredContradiction(sv({ deferred_items: ['x'] }), true)).toBe(true);
   });
   it('accepts a coherent agent-state stop', () => {
     expect(structuredContradiction(sv({ proposed_stop: true, agent_state_reason_present: true, stop_reason_kind: 'agent-state', deferred_items: ['x'] }))).toBe(false);

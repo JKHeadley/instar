@@ -10,7 +10,7 @@
  * flags, how to tell whether nudges are live) moved to the reference section
  * "Answering an outbound-gate nudge". The rules an agent needs at send time stay in the
  * core: nudges are revised or overridden with a reason, never dropped or looped, and the
- * two walls (a live credential, the self-stop family) take no override.
+ * one wall (a live credential) takes no override.
  *
  * Both sides are checked: what must stay in the core, and that the moved text is
  * present exactly once in the full document and lands in a reference file, so no
@@ -45,15 +45,15 @@ function gateSection(core: string): string {
 const MOVED_MARKERS = [
   'File-path feedback is always a NUDGE',
   'EVERY FLAG GOES BEFORE THE TOPIC ID',
-  '**Wall 1 — a LIVE credential**',
-  '**Wall 2 — the self-stop family**',
+  '**The one wall — a LIVE credential**',
+  '**The self-stop family**',
   '**How to tell whether this is live here**',
 ];
 
 describe.each([true, false])('Outbound Message Gate core/reference split (Telegram %s)', (hasTelegram) => {
   const { full, core, refs } = build(hasTelegram);
 
-  it('the core keeps the send-time rules: revise or override with a reason, never drop or loop, two walls', () => {
+  it('the core keeps the send-time rules: revise or override with a reason, never drop or loop, one wall', () => {
     const gate = gateSection(core);
     expect(gate).toContain('File-path feedback is always a nudge');
     expect(gate).toContain('tone-gate-blocked');
@@ -62,7 +62,7 @@ describe.each([true, false])('Outbound Message Gate core/reference split (Telegr
     expect(gate).toContain('an override without a reason is refused');
     expect(gate).toContain('never drop it silently and never re-send in a loop');
     expect(gate).toContain('a live credential in the text');
-    expect(gate).toContain('the self-stop family B15–B19');
+    expect(gate).toContain('One thing stays a wall');
     expect(gate).toContain('"Answering an outbound-gate nudge"');
     // The pointer also names the moved text's opening words, which the Codex/Gemini copies carry without the heading.
     expect(gate).toContain('open with a bold line on file-path feedback');

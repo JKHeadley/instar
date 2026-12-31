@@ -501,7 +501,7 @@ import { hasMachinePick, resolveCreateMachineChoice, safeMachineLabel, type Crea
 import { reviewWithinBudget } from './outboundGateBudget.js';
 import { resolveToneRecipientClass } from './toneRecipientClass.js';
 import { recentSpecConstitutionChecks, judgeSpecApprovalAsk, SpecCheckPeerCache } from '../core/specConstitutionCheckLedger.js';
-import { INCOMPLETE_REVIEW_SUGGESTION, RULE_DISPOSITIONS, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate, B26_LINKED_TEXT_BUDGET_CHARS, serializeAskCardRow } from '../core/MessagingToneGate.js';
+import { INCOMPLETE_REVIEW_SUGGESTION, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate, B26_LINKED_TEXT_BUDGET_CHARS, serializeAskCardRow } from '../core/MessagingToneGate.js';
 import type { WriteOperation, WriteToken } from '../core/StateWriteAuthority.js';
 import { writeLifelineRestartSignal } from '../core/version-skew.js';
 import { LifelineIngressGuard } from './LifelineIngressGuard.js';
@@ -6931,77 +6931,9 @@ export function createRoutes(ctx: RouteContext): Router {
         // resend unchanged with metadata.toneAdvisoryAck = "<rule>" to
         // acknowledge; the override is RECORDED (a decision-quality signal,
         // never authority). A blocking rule can NEVER be overridden this way.
-        // ── The evidence-capturability invariant ─────────────────────────────
-        // NEVER trade authority for evidence we are not collecting.
-        //
-        // The migration's entire justification is that an overridable nudge
-        // produces the disagreement data a hard block cannot. That bargain is
-        // void whenever the reaction could not actually be recorded, and there
-        // are two independent ways for that to be true — both reachable in the
-        // DEFAULT configuration, which is what makes this a real hazard rather
-        // than a theoretical one:
-        //
-        //   1. The quality seam is dark or dry-run. `provenance.uniformSeam` is
-        //      a SEPARATE gate from `toneGate.advisoryMigration`, and its dryRun
-        //      DEFAULTS TRUE — so flipping the migration on without it would
-        //      hand out every loosening and record nothing.
-        //   2. No `decisionRef` was minted. The budget-timeout degrade builds
-        //      its verdict in the route, outside the gate, where the router's
-        //      correlation id is unreachable — precisely the path that fires
-        //      under load.
-        //
-        // In either case the verdict falls back to a BLOCK. That is the safe
-        // direction (it preserves today's behaviour rather than relaxing it),
-        // and it makes the migration self-limiting: it can only ever be as live
-        // as its own evidence collection.
-        //
-        // SCOPE: only a MIGRATION-derived advisory is subject to this. A rule
-        // whose BASELINE disposition is already advisory (B21, which shipped
-        // that way in the correction-derived-hardening work) never made the
-        // evidence bargain — it was always simply the agent's call — so
-        // demoting it here would silently harden a shipped, working behaviour
-        // on every install where the quality seam is dark. That would be a
-        // regression introduced by a safety check, which is its own bug class.
-        // A21 (D107): a provider-less agent's gate is PERMANENTLY on its floor, so demoting its
-        // nudge here would be a hold that never clears (message lost). Its nudge stays a nudge;
-        // an override with its reason is still recorded in the local decision log
-        // (logToneGateDecision below), the evidence that exists on such an agent.
-        const noProviderFloor = (result as { degradeReason?: string }).degradeReason === 'no-provider';
-        if (
-          result.advisory === true &&
-          !noProviderFloor &&
-          RULE_DISPOSITIONS[result.rule] !== 'advisory' &&
-          (!result.decisionRef || !decisionQualityRecordingLive())
-        ) {
-          logToneGateDecision({
-            text,
-            channel,
-            topicId: options.topicId,
-            signals,
-            result: { ...result, advisory: false, advisoryUnrecordable: true },
-          });
-          return {
-            ok: false,
-            status: 422,
-            reason: 'tone-gate-blocked',
-            body: {
-              error: 'tone-gate-blocked',
-              rule: result.rule,
-              issue: result.issue,
-              suggestion: result.suggestion,
-              // Named, never silent: the operator can see WHY a nudge came back
-              // as a wall (No Silent Degradation).
-              advisoryUnavailable: !result.decisionRef
-                ? 'no-decision-ref'
-                : 'quality-recording-not-live',
-              // native-conversation-forwarded-advisory item 1 — a reply in custody reads
-              // these to tell a verdict (a real rule, or a floor catch) from an outage.
-              ...(result.failedClosed ? { failedClosed: true } : {}),
-              ...(result.degradedToDeterministic ? { degradedToDeterministic: true } : {}),
-              latencyMs: result.latencyMs,
-            },
-          };
-        }
+        // A hint stays a hint where the decision-quality record is off or no decisionRef was
+        // minted: the agent still answers it, and an override's reason still stands in the local
+        // decision log (logToneGateDecision).
         if (result.advisory === true) {
           // waiting-on-you-links: one evidence row per B26 citation, with how the agent reacted,
           // so the fleet decision reads real counts (feature ladder `toneGate.waitingAskLinks`).
@@ -7614,10 +7546,6 @@ export function createRoutes(ctx: RouteContext): Router {
         // HERE, on the unconditional console line, not there.
         advisory: entry.result.advisory || false,
         advisoryOverridden: entry.result.advisoryOverridden || false,
-        // Present only when the advisory disposition was withdrawn because its
-        // evidence could not be captured — names the reason rather than
-        // silently reverting to a wall.
-        advisoryUnrecordable: entry.result.advisoryUnrecordable || false,
         // A bounded, scrubbed head of the override reason. Enough to audit that
         // a reason existed and roughly what it said; never the whole field.
         overrideReasonHead: entry.result.overrideReasonHead ?? null,
@@ -38988,8 +38916,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.json(left ? { present: true, block: left, name: null, counts: { constraints: 0, goals: 0, values: 0, tradeoffHierarchy: 0 } } : { present: false });
         return;
       }
-      // Say only what is running: the outbound check exists only with responseReview on (org-pack-and-join §D).
-      let block = formatOrgIntentForSessionStart(parsed, { outboundGateOn: ctx.config.responseReview?.enabled === true });
+      let block = formatOrgIntentForSessionStart(parsed);
       // Notes from the organization policy check on messages already sent (org-never-actions §C observe).
       const { takeMessageNotes } = await import('../core/OrgActionCheck.js');
       const notes = takeMessageNotes(ctx.config.stateDir);

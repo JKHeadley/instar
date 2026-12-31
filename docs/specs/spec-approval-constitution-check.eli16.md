@@ -10,7 +10,7 @@ Two small pieces.
 
 First, every time the checker runs, the server now writes down the result: which spec, when, and which standards were at risk. That is just a record; it cannot block anything by itself.
 
-Second, the places where an approval request reaches Justin now look at those records. Every message the agent sends already passes through a reviewer that reads it before it goes out. That reviewer gets one new rule: if the message asks Justin to approve a spec or a design, it must say what the constitution check found. If it does not, or if it claims a check that has no record, the message is held and goes back to the agent with the fix: run the check, then send again with one line giving the result. The same rule applies when the agent writes a card on the Work Board asking for approval.
+Second, the places where an approval request reaches Justin now look at those records. Every message the agent sends already passes through a reviewer that reads it before it goes out. That reviewer gets one new rule: if the message asks Justin to approve a spec or a design, it must say what the constitution check found. If it does not, or if it claims a check that has no record, the message comes back to the agent with a hint: run the check, then send again with one line giving the result. If the message asks for no approval at all, the agent sends it with its reason. A card on the Work Board that asks for approval is still held until it says what the check found.
 
 The reviewer is an AI reading for meaning, not a list of trigger words, because people ask for approval in endless ways ("OK to build?", "ready for your sign-off", "say yes and I start").
 

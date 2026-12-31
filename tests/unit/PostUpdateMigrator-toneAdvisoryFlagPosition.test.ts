@@ -117,6 +117,23 @@ describe('PostUpdateMigrator — tone-advisory reaction invocation (flag positio
     expect(after).toContain('### Next Section');
   });
 
+  it('an existing agent no longer reads that the hints belong to a development agent', () => {
+    const old = [
+      '**Nudges and walls.** File-path feedback is always a nudge; other checks are nudges only where the advisory migration is live, and a `422 tone-gate-blocked` means this install blocks. A nudge hands the message back.',
+      '**File-path feedback is always a NUDGE, never a wall; most other checks become nudges under the advisory migration.** For the other eligible judgment rules, `toneGate.advisoryMigration` remains dev-gated live / fleet-dark. A nudge returns the message.',
+    ].join('\n\n');
+    fs.writeFileSync(claudeMdPath, `# CLAUDE.md\n\n${old}\n`);
+
+    expect(runClaudeMdMigration(newMigrator(projectDir)).errors).toEqual([]);
+    const after = fs.readFileSync(claudeMdPath, 'utf-8');
+
+    expect(after).not.toContain('only where the advisory migration is live');
+    expect(after).not.toContain('dev-gated live / fleet-dark');
+    expect(after).toContain('so are most other checks, on every agent');
+    expect(after).toContain('nudges on every agent too');
+    expect(after).toContain('A nudge hands the message back.');
+  });
+
   it('is idempotent — a second run adds nothing and does not duplicate', () => {
     fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n\nMy existing config.\n');
 

@@ -80,7 +80,7 @@ describe('B25 SPEC APPROVAL through POST /telegram/reply', () => {
       suggestion: 'run the built-in constitution check and carry its result',
     });
     const sent: string[] = [];
-    server = await start(new MessagingToneGate(provider), sent, stateDir);
+    server = await start(new MessagingToneGate(provider, { advisoryMigration: true }), sent, stateDir);
     const res = await reply(server.url, { text: FOUNDING });
     const p = prompts.find((x) => x.includes('B25 SPEC APPROVAL NEEDS ITS CONSTITUTION CHECK')) ?? '';
     expect(p).not.toBe('');
@@ -89,10 +89,10 @@ describe('B25 SPEC APPROVAL through POST /telegram/reply', () => {
     expect(res.body.rule).toBe('B25_SPEC_APPROVAL_UNCHECKED');
     expect(sent).toHaveLength(0);
 
-    // An acknowledgement cannot push it through: B25 is a hold, not a nudge.
-    const acked = await reply(server.url, { text: FOUNDING, metadata: { toneAdvisoryAck: 'B25_SPEC_APPROVAL_UNCHECKED', toneAdvisoryAckReason: 'I think it is fine' } });
-    expect(acked.status).toBe(422);
-    expect(sent).toHaveLength(0);
+    // The agent may still send it, with its reason.
+    const acked = await reply(server.url, { text: FOUNDING, metadata: { toneAdvisoryAck: 'B25_SPEC_APPROVAL_UNCHECKED', toneAdvisoryAckReason: 'this asks for an account step, not for a design' } });
+    expect(acked.status).toBe(200);
+    expect(sent).toHaveLength(1);
   });
 
   it('a request carrying its check result is delivered', async () => {

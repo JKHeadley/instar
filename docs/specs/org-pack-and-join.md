@@ -123,7 +123,7 @@ The cap only lowers. A pack can never raise independence, read conversations, or
 
 **Hand edits at session start.** `formatOrgIntentForSessionStart` compares `ORG-INTENT.md` with `applied-intent.sha256` when an organization pack is applied; if they differ it adds one line: "This rules file was changed since your organization's policy was applied; tell your person." Edits to files are otherwise outside this spec: an agent that can write its own files can already change any of them.
 
-**Honest session text.** `formatOrgIntentForSessionStart` today says violating outbound messages "are blocked at the Coherence Gate". That is true only where the outbound check is on. It takes the gate's live state (its one caller, `GET /intent/org/session-context`, passes `outboundGateOn` from `config.responseReview?.enabled`) and says "outbound messages that break these are blocked by the message check" only when it is on; off or unknown says "these are rules you follow; nothing blocks them automatically yet", so the agent never claims enforcement that is not running.
+**Honest session text.** `formatOrgIntentForSessionStart` says "these are rules you follow; nothing blocks them automatically yet": the message check does not read these constraints, so the agent never claims enforcement that is not running.
 
 ### E. The join screen (instar.sh/join and the apps)
 

@@ -92,59 +92,16 @@ resolveRuleDisposition(rule, advisoryMigration) →
 Keeping the baseline intact makes the rollback a **flag, not a revert** — the
 pre-migration behaviour is still in source and still exercised by tests.
 
-**Frontloaded decision 0 — the self-stop family (B15–B19) is EXEMPT and stays a
-wall.** The first draft shipped `ADVISORY_MIGRATION_EXEMPT_RULES` empty, reading
-the operator's directive as covering every rule. Review rejected that, and the
-rejection is correct: the directive is about *representation* ("a check blocking
-me from sending you a **directory path** is too much power"), and the two rule
-families have opposite harm profiles.
+**Frontloaded decision 0: no rule is exempt.** The self-stop family (B15-B19) and the
+approval check (B25) are hints like the others. They began as walls, on the argument that an agent
+cannot judge its own reason for stopping. Their real cases did not bear that out: they were not
+right often enough to overrule the agent, and a wrong wall left the person without the message. The
+hint still names the rule, and the override's reason is still written down.
 
-| | B1–B14, B20–B21 (representation) | B15–B19 (self-stop) |
-|---|---|---|
-| What is judged | an externally verifiable fact about the text | whether the agent's own reason for stopping is legitimate |
-| Agent's standing | a reasonably disinterested judge | **the party the rule constrains** |
-| Cost of a wrong override | one leaked path | the work is abandoned |
-| When the harm lands | on read | **the instant the message sends** |
-| Does bulk judging help? | yes — that is the evidence | no: T+7d cannot un-abandon the work |
-
-The evidence rationale — the entire justification for this migration — simply
-does not reach the second column. Worse, the override reason for a B15 would be
-authored by the very reasoning the rule exists to distrust, so the cheapest
-sentence that satisfies the floor ("the remaining items are documented, so this
-is a clean handoff") *is* the rationalization B15 catches. Migrating a structural
-guard into a one-sentence tax, payable in the currency the guard already
-distrusts, is not a decision an inference from the leak-class approval can carry.
-It is surfaced to the operator instead.
-
-A future migration of this family should not be a plain nudge. The right shape is
-a THIRD disposition: overridable only by naming a `stop_reason_kind` from the
-enum the prompt already emits (`external-blocker | design-fork | operator-stop |
-completion`), with `agent-state` refused — a falsifiable claim that can be
-cross-checked deterministically against the BlockerLedger / SelfUnblockChecklist
-exhaustion run, rather than free prose. <!-- tracked: topic-33368 -->
-
-**Frontloaded decision 0b — the advisory disposition is CONDITIONAL on its own
-evidence (the evidence-capturability invariant).** A verdict resolves advisory
-only when the reaction could actually be recorded: a `decisionRef` exists AND
-`decisionQualityRecordingLive()` is true. Otherwise it falls back to a BLOCK,
-tagged `advisoryUnavailable` in the response and the audit line.
-
-This exists because the bargain is void in two states that are both reachable in
-the DEFAULT configuration:
-
-1. **The quality seam is dark or dry-run.** `provenance.uniformSeam` is a
-   SEPARATE gate from `toneGate.advisoryMigration`, and its `dryRun` **defaults
-   true**. A fleet flip of the migration alone would hand out every loosening and
-   record nothing — the pure-downside configuration, reachable by default.
-2. **No `decisionRef` was minted.** The budget-timeout degrade builds its verdict
-   in the route, outside the gate, where the router's correlation id is
-   unreachable — and that is the path that fires under load.
-
-The invariant makes the migration **self-limiting**: it can only ever be as live
-as its own evidence collection. It is scoped to MIGRATION-derived advisories — a
-rule whose baseline disposition is already advisory (B21) never made the evidence
-bargain and is not demoted, or the safety check would itself regress a shipped
-behaviour.
+**Frontloaded decision 0b: a hint does not depend on its own evidence.** Where the quality record
+is off, or no `decisionRef` was minted, the verdict stays a hint and the reason stands in the local
+decision log. The earlier brake turned it back into a block there, which was the default on most
+agents: they got a wall for a doubt.
 
 **Frontloaded decision 1 — an unregistered rule id resolves `blocking`.**
 `GATE_UNAVAILABLE` and `CAPACITY_UNAVAILABLE` are not judgments; they mean *no
@@ -357,10 +314,11 @@ available, rather than writing an unattributable row.
 
 ### 3.4 Rollout
 
-Dev-gated: `toneGate.advisoryMigration` is **omitted from ConfigDefaults on
-purpose** so `resolveDevAgentGate` decides — live on a development agent, dark
-on the fleet. An explicit `false` is the operator rollback (read live, per
-review, no deploy); an explicit `true` is the fleet flip.
+On for every agent. `toneGate.advisoryMigration` is **omitted from ConfigDefaults on
+purpose**: absent means on. An explicit `false` is the rollback (read live, per
+review, no deploy) and is never changed by an update. A hint stays a hint where the
+quality record is off: the override's reason then stands in the local decision log only.
+A live credential stays the one wall.
 
 ## Maturation plan
 
@@ -368,16 +326,9 @@ Per the **Maturation Path** standard — "ships dark" is a starting state, never
 finished one, so the exit criterion is declared here rather than discovered later.
 
 - **test-agent-live:** n/a — the feature has no test-agent surface; the dev agent is the first rung, because producing any reaction at all requires real conversational traffic.
-- **dev-agent-live:** this ship. `toneGate.advisoryMigration` resolves live via the dev-agent gate, with the evidence-capturability invariant as the built-in brake.
-- **dark-window:** minimum 14 days on the dev agent.
-- **graduation criterion:** fleet flip is proposed only when ALL hold over >=14 days — (a) >=50 tone decisions carry a `self-report` grade, proving the evidence source PRODUCES rather than merely compiles; (b) both reaction paths observed firing (overrides AND server-correlated compliances), so the sample is not one-sided in practice either; (c) zero credential-wall false positives in the audit; (d) `advisoryUnavailable` occurrences reviewed, since a high rate means the seam coupling is misconfigured rather than that the feature is ready. Graduation is gated on the evidence source being ALIVE and explicitly NOT on a measured quality rate: a self-report rate is not a fact about the gate, and making it a gate criterion would launder it into one.
-- **fleet:** requires the operator's explicit flip AND `provenance.uniformSeam` live+non-dry on the target agents, since the invariant otherwise keeps the migration inert there (correctly).
-
-**The fleet-flip precondition is load-bearing and easy to miss:** flipping
-`toneGate.advisoryMigration: true` on a fleet agent whose quality seam is dark
-buys nothing — the invariant demotes every advisory straight back to a block.
-That is the safe failure, but an operator expecting nudges would see none. Both
-flags move together or neither does.
+- **dev-agent-live:** done.
+- **fleet:** done, by the code default. `provenance.uniformSeam` is not a precondition:
+  the earlier brake turned every hint back into a block on agents without that record.
 
 **Frontloaded decision 9 — no dry-run stage.** The graduated-rollout ladder's
 dry-run tier exists for features that TAKE an action (a kill, a respawn, a

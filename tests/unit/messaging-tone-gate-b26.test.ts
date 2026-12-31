@@ -19,7 +19,6 @@ import {
   VALID_RULES,
   RULE_CLASSES,
   RULE_DISPOSITIONS,
-  ADVISORY_MIGRATION_EXEMPT_RULES,
   resolveRuleDisposition,
   serializeAskCardRow,
   b26CardCounts,
@@ -191,11 +190,10 @@ describe('B26 in the tone gate', () => {
     }
   });
 
-  it('is registered, judged by meaning, advisory, and not in the exempt set', () => {
+  it('is registered, judged by meaning, and advisory', () => {
     expect(VALID_RULES.has('B26_WAITING_ASK_UNLINKED')).toBe(true);
     expect(RULE_CLASSES.B26_WAITING_ASK_UNLINKED).toBe('behavioral-judgment');
     expect(RULE_DISPOSITIONS.B26_WAITING_ASK_UNLINKED).toBe('advisory');
-    expect(ADVISORY_MIGRATION_EXEMPT_RULES.has('B26_WAITING_ASK_UNLINKED')).toBe(false);
   });
 });
 

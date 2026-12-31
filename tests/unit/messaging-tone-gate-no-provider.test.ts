@@ -2,7 +2,7 @@
  * Round-10 D107: the tone gate built around the provider-less stand-in (D95)
  * runs the deterministic floor on its own `no-provider` path with the advisory
  * migration ON: leak rules (CLI commands, B5 endpoints, B20 internal ids) come
- * back as NUDGES; the self-stop floor (B15) keeps blocking; the credential guard
+ * back as NUDGES, and so does the self-stop floor (B15) unless the agent switched the hints off; the credential guard
  * (before the gate) still blocks. A real outage on an agent that has a provider
  * keeps today's blocking floor. 'tiered' mode does not change the no-provider path.
  */
@@ -75,10 +75,18 @@ describe('D107 — the provider-less gate turns leak rules into nudges', () => {
     expect(r).toMatchObject({ pass: false, rule: 'B20_INTERNAL_ID_LEAK', advisory: true });
   });
 
-  it('B15 (self-stop) keeps blocking under no-provider', async () => {
+  it('B15 (self-stop) is a hint under no-provider', async () => {
     const r = await new MessagingToneGate(standIn(), { noProvider: true }).review(SELF_STOP_MSG, { channel: 'telegram' });
-    expect(r).toMatchObject({ pass: false, rule: 'B15_CONTEXT_DEATH_STOP' });
-    expect(r.advisory).toBeUndefined();
+    expect(r).toMatchObject({ pass: false, rule: 'B15_CONTEXT_DEATH_STOP', advisory: true });
+  });
+
+  it('an agent that set advisoryMigration to false keeps the self-stop hold, and its leak rules stay hints', async () => {
+    const gate = () => new MessagingToneGate(standIn(), { noProvider: true, advisoryMigration: false });
+    const stop = await gate().review(SELF_STOP_MSG, { channel: 'telegram' });
+    expect(stop).toMatchObject({ pass: false, rule: 'B15_CONTEXT_DEATH_STOP' });
+    expect(stop.advisory).toBeUndefined();
+    expect((await gate().review(MIXED_MSG, { channel: 'telegram' })).advisory).toBeUndefined();
+    expect(await gate().review(CLI_MSG, { channel: 'telegram' })).toMatchObject({ rule: 'B1_CLI_COMMAND', advisory: true });
   });
 
   it("'tiered' mode and failClosedOnExhaustion do not change the no-provider path", async () => {
@@ -90,25 +98,25 @@ describe('D107 — the provider-less gate turns leak rules into nudges', () => {
     }
   });
 
-  it('a hard rule wins over a nudge: B1 + self-stop is a non-overridable B15 block (Identity review 2026-12-02)', async () => {
+  it('B1 + self-stop names the self-stop first, on every degraded path', async () => {
     const r = await new MessagingToneGate(standIn(), { noProvider: true }).review(MIXED_MSG, { channel: 'telegram', recipientClass: 'operator' });
-    expect(r).toMatchObject({ pass: false, rule: 'B15_CONTEXT_DEATH_STOP', degradeReason: 'no-provider' });
-    expect(r.advisory).toBeUndefined();
+    expect(r).toMatchObject({ pass: false, rule: 'B15_CONTEXT_DEATH_STOP', degradeReason: 'no-provider', advisory: true });
     // Same precedence on every degraded path (provider outage, route budget timeout), migration on or off.
     for (const reason of ['no-provider', 'provider-error', 'budget-timeout'] as const) {
       for (const mig of [true, false]) {
         const d = buildDegradedToneResult(MIXED_MSG, 1, reason, mig);
         expect(d.rule, `${reason}/${mig}`).toBe('B15_CONTEXT_DEATH_STOP');
-        expect(d.advisory, `${reason}/${mig}`).toBeUndefined();
+        expect(d.advisory === true, `${reason}/${mig}`).toBe(mig);
       }
     }
   });
 
-  it('provider present: a judge citing only the B1 nudge on a self-stop message is upgraded to the hard B15 block', async () => {
+  it('provider present: a judge citing only the B1 nudge keeps its nudge; with the hints off a self-stop still outranks it', async () => {
     const judge = { evaluate: async () => JSON.stringify({ pass: false, rule: 'B1_CLI_COMMAND', issue: 'asks the user to run a command', suggestion: 'do it yourself' }) } as unknown as IntelligenceProvider;
     const mixed = await new MessagingToneGate(judge, { advisoryMigration: true }).review(MIXED_MSG, { channel: 'telegram' });
-    expect(mixed).toMatchObject({ pass: false, rule: 'B15_CONTEXT_DEATH_STOP' });
-    expect(mixed.advisory).toBeUndefined();
+    expect(mixed).toMatchObject({ pass: false, rule: 'B1_CLI_COMMAND', advisory: true });
+    const nudge = { pass: false, rule: 'B2_FILE_PATH', issue: 'x', suggestion: 'y', latencyMs: 1, advisory: true };
+    expect(hardSelfStopOverAdvisory(nudge, MIXED_MSG, false)).toMatchObject({ rule: 'B15_CONTEXT_DEATH_STOP' });
     // Without a self-stop, the same judge verdict stays an overridable nudge.
     const cli = await new MessagingToneGate(judge, { advisoryMigration: true }).review(CLI_MSG, { channel: 'telegram' });
     expect(cli).toMatchObject({ pass: false, rule: 'B1_CLI_COMMAND', advisory: true });
