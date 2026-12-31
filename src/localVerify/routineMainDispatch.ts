@@ -32,13 +32,16 @@ export interface RoutineMainDispatchPolicy {
   secondLaneOutside?: string;
   /** The program that has the test files that need a Mac run on another Mac. Absent: they run on this machine. */
   secondLaneOutsideMac?: string;
+  /** The peer that may have the dependent of a change tested outside while that change is tested here or from here, and the preferred peer rests.
+   * It is offered nothing else. Absent: one change at a time. */
+  secondLaneOutsidePeer?: string;
   /** So many changes must wait before one of them goes outside, itself included: 2 to 5, 2 when left out. */
   secondLaneOutsideWaiting?: number;
 }
 
 export function parseRoutineMainDispatchPolicy(raw: unknown): RoutineMainDispatchPolicy | null {
   if (!raw || typeof raw !== 'object') return null;
-  const value = raw as { enabled?: unknown; groupPr?: unknown; expectedReadyAt?: unknown; preferredPeerMachineId?: unknown; reserveOrdinaryForPreferredPeer?: unknown; allowPeerStackOnLocal?: unknown; secondLaneMachineId?: unknown; secondLaneOutside?: unknown; secondLaneOutsideMac?: unknown; secondLaneOutsideWaiting?: unknown };
+  const value = raw as { enabled?: unknown; groupPr?: unknown; expectedReadyAt?: unknown; preferredPeerMachineId?: unknown; reserveOrdinaryForPreferredPeer?: unknown; allowPeerStackOnLocal?: unknown; secondLaneMachineId?: unknown; secondLaneOutside?: unknown; secondLaneOutsideMac?: unknown; secondLaneOutsidePeer?: unknown; secondLaneOutsideWaiting?: unknown };
   if (value.enabled !== true) return null;
   const groupPr = typeof value.groupPr === 'number' && Number.isSafeInteger(value.groupPr) && value.groupPr > 0
     ? value.groupPr : null;
@@ -50,6 +53,8 @@ export function parseRoutineMainDispatchPolicy(raw: unknown): RoutineMainDispatc
     && value.secondLaneMachineId !== preferredPeerMachineId ? value.secondLaneMachineId : null;
   const outside = preferredPeerMachineId && typeof value.secondLaneOutside === 'string' && /^\/[\w./-]+$/.test(value.secondLaneOutside) ? value.secondLaneOutside : null;
   const outsideMac = outside && typeof value.secondLaneOutsideMac === 'string' && /^\/[\w./-]+$/.test(value.secondLaneOutsideMac) ? value.secondLaneOutsideMac : null;
+  const outsidePeer = outside && !reserve && typeof value.secondLaneOutsidePeer === 'string' && /^[a-zA-Z0-9_-]+$/.test(value.secondLaneOutsidePeer)
+    && value.secondLaneOutsidePeer !== preferredPeerMachineId ? value.secondLaneOutsidePeer : null;
   const outsideWaiting = value.secondLaneOutsideWaiting;
   const expectedReadyAt = typeof value.expectedReadyAt === 'string' ? Date.parse(value.expectedReadyAt) : NaN;
   return { groupPr, preferredPeerMachineId,
@@ -57,6 +62,7 @@ export function parseRoutineMainDispatchPolicy(raw: unknown): RoutineMainDispatc
     ...(second ? { secondLaneMachineId: second } : {}),
     ...(outside ? { secondLaneOutside: outside } : {}),
     ...(outsideMac ? { secondLaneOutsideMac: outsideMac } : {}),
+    ...(outsidePeer ? { secondLaneOutsidePeer: outsidePeer } : {}),
     ...(outside && Number.isInteger(outsideWaiting) && Number(outsideWaiting) >= 2 && Number(outsideWaiting) <= 5 ? { secondLaneOutsideWaiting: Number(outsideWaiting) } : {}),
     allowPeerStackOnLocal: !!preferredPeerMachineId && value.allowPeerStackOnLocal === true,
     expectedReadyAt: Number.isFinite(expectedReadyAt) ? expectedReadyAt : null };
