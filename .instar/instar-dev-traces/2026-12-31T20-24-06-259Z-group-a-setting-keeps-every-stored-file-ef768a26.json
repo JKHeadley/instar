@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-a-setting-keeps-every-stored-file",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T20:24:06.259Z",
+  "artifactPath": "upgrades/side-effects/group-a-setting-keeps-every-stored-file.md",
+  "artifactSha256": "d265511f79258d9a6b5d8d7eee11f1913e850f2e6c58c6df036015e81dad1cbc",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/AppConversationService.ts",
+    "src/core/AppMediaStore.ts",
+    "src/core/types.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/mobile-native-media-alive.test.ts",
+    "tests/unit/app-media-store.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides whether stored files are deleted, so two other sessions read it, one the code and one the tests, and it is installed with a look at the health answer.",
+  "eli16Path": "upgrades/side-effects/a-setting-keeps-every-stored-file.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-setting-keeps-every-stored-file.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b7de49ee7890d1d7fb2968ee05c1efed687f9d46c0fd09b77345958743dbe216",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T20:24:06.827Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

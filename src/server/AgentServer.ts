@@ -8051,6 +8051,7 @@ export class AgentServer {
               try { options.operatorStopRecorder?.(alias); } catch { /* @silent-fallback-ok — the stop record is observability */ }
             },
             mediaMaxStoreBytes: () => options.config.mobilePairing?.native?.media?.maxStoreBytes,
+            mediaKeepStoredFiles: () => options.config.mobilePairing?.native?.media?.keepStoredFiles === true,
             attachmentBrowseEnabled: () => options.config.mobilePairing?.native?.attachmentBrowse?.enabled === true,
             // §4.5.1: voice notes the phone did not transcribe use Telegram's transcriber (same provider).
             // The dispatch waits 60 s; the provider call itself may run longer (a late transcript).

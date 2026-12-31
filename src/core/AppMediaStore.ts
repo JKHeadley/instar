@@ -68,6 +68,8 @@ export interface AppMediaStoreOptions {
   stateDir: string;
   store: AppConversationStore;
   maxStoreBytes: () => number;
+  /** True: no stored file is deleted here, whether removed by a person or no longer used. Asked before every deletion. */
+  keepStoredFiles?: () => boolean;
   now?: () => number;
   /** Free and total bytes of the store's volume (injected by tests). */
   diskSpace?: () => { free: number; total: number } | null;
@@ -623,7 +625,7 @@ export class AppMediaStore {
         } else if (refs) {
           // Every reference was purged: the operator removed these bytes, unless an upload not yet
           // sent names the same hash (a send in flight may already count on this blob).
-          if (this.hashNamedByUpload(sha)) continue;
+          if (this.opts.keepStoredFiles?.() || this.hashNamedByUpload(sha)) continue;
           SafeFsExecutor.safeRmSync(at, { force: true, operation: `${OP}:purge` });
           this.previews.forget(sha);
           this.db.prepare('DELETE FROM blob_checks WHERE sha256 = ?').run(sha);
@@ -707,7 +709,7 @@ export class AppMediaStore {
         seen.add(sha);
         this.db.prepare('INSERT OR IGNORE INTO orphans (sha256, firstSeenAt) VALUES (?, ?)').run(sha, t);
         const row = this.db.prepare('SELECT firstSeenAt FROM orphans WHERE sha256 = ?').get(sha) as { firstSeenAt: number };
-        if (t - row.firstSeenAt >= ORPHAN_GRACE_MS) {
+        if (t - row.firstSeenAt >= ORPHAN_GRACE_MS && !this.opts.keepStoredFiles?.()) {
           SafeFsExecutor.safeRmSync(path.join(dir, sha.slice(0, 2), sha), { force: true, operation: `${OP}:orphan` });
           this.db.prepare('DELETE FROM orphans WHERE sha256 = ?').run(sha);
           this.db.prepare('DELETE FROM blob_checks WHERE sha256 = ?').run(sha);
@@ -830,6 +832,7 @@ export class AppMediaStore {
   private healthCounts(deletedBytes: number, blobs: number, inventory?: readonly string[]): Record<string, unknown> {
     const open = this.db.prepare(`SELECT COUNT(*) AS n FROM uploads WHERE state IN ('open','assembling','complete','claimed')`).get() as { n: number };
     return {
+      keepStoredFiles: this.opts.keepStoredFiles?.() === true,
       liveBytes: this.opts.store.mediaLiveBytes(), deletedBytes, stagedBytes: this.stagedBytes(), reservedBytes: this.reservedBytes(),
       blobs,
       orphanBlobs: this.lastInventory?.orphanBlobs ?? null, missingBlobs: this.lastInventory?.missingBlobs ?? null,

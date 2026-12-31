@@ -21,15 +21,15 @@ const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
 const png = (n = 100) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(n)]);
 const KEY = '11111111-1111-4111-8111-111111111111';
 
-function setup(opts: { max?: number; disk?: { free: number; total: number } | null; now?: { t: number }; machineName?: () => string } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mstore-'));
-  dirs.push(dir);
+function setup(opts: { dir?: string; keep?: () => boolean; max?: number; disk?: { free: number; total: number } | null; now?: { t: number }; machineName?: () => string } = {}) {
+  const dir = opts.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'mstore-'));
+  if (!opts.dir) dirs.push(dir);
   const clock = opts.now ?? { t: Date.now() };
   const reports: string[] = [];
   const refused: string[] = [];
   const store = new AppConversationStore({ stateDir: dir, machineId: () => 'm1', now: () => clock.t });
   const media = new AppMediaStore({
-    stateDir: dir, store, now: () => clock.t, maxStoreBytes: () => opts.max ?? 1024 * 1024 * 1024,
+    stateDir: dir, store, now: () => clock.t, maxStoreBytes: () => opts.max ?? 1024 * 1024 * 1024, keepStoredFiles: opts.keep,
     diskSpace: () => opts.disk ?? { free: 1e12, total: 2e12 }, reportDegradation: (_w, d) => reports.push(d), onRefused: (e) => refused.push(e),
     ...(opts.machineName ? { machineName: opts.machineName } : {}),
   });
@@ -366,6 +366,55 @@ describe('purge', () => {
     e.media.applyReferences();
     expect(e.media.locateBlob(sha(a))).toBeNull();
     expect(e.store.mediaLiveBytes()).toBe(0);
+  });
+
+  it('a pause keeps removed and unused files through direct passes and sweeps; without it both go', async () => {
+    let keep = true;
+    const e = setup({ keep: () => keep });
+    const removed = png(), unused = png(), living = png();
+    await storeBlob(e, removed, 'm-removed');
+    await storeBlob(e, living, 'm-living');
+    const u = await completed(e, unused);
+    e.media.claimUploads([u.uploadId], 'm-unused');
+    await e.media.publishClaimed([u.uploadId]);
+    e.media.releaseClaim([u.uploadId], 'm-unused');
+    purge(e, [attachmentIdFor('m-removed', 0)]);
+    const here = () => [removed, unused, living].map((b) => !!e.media.locateBlob(sha(b)));
+    e.media.applyReferences(); // the direct call after a removal, a copy from another machine or a deletion
+    expect(here()).toEqual([true, true, true]);
+    e.clock.t += UPLOAD_TTL_MS + 1;
+    await e.media.sweep(() => true); // the upload expired: its file is first counted as unused
+    e.clock.t += 8 * 24 * 60 * 60_000;
+    await e.media.sweep(() => true);
+    expect(here()).toEqual([true, true, true]);
+    expect(fs.existsSync(path.join(e.media.root, 'uploads', u.uploadId))).toBe(false); // uploads are still tidied
+    keep = false;
+    e.media.applyReferences();
+    expect(here()).toEqual([false, true, true]);
+    await e.media.sweep(() => true);
+    expect(here()).toEqual([false, false, true]);
+  });
+
+  it('started with the pause already on, the first pass of every start keeps both kinds; the first start without it lets both go', async () => {
+    let e = setup({ keep: () => true });
+    const removed = png(), unused = png();
+    await storeBlob(e, removed, 'm-removed');
+    const u = await completed(e, unused);
+    e.media.claimUploads([u.uploadId], 'm-unused');
+    await e.media.publishClaimed([u.uploadId]);
+    e.media.releaseClaim([u.uploadId], 'm-unused');
+    e.clock.t += UPLOAD_TTL_MS + 1;
+    await e.media.sweep(() => true); // the unused file is counted as unused from here on
+    purge(e, [attachmentIdFor('m-removed', 0)]); // the other one loses its last reference
+    e.clock.t += 8 * 24 * 60 * 60_000; // both are due before the next start
+    for (const keep of [true, true, false]) {
+      e.media.close();
+      e.store.close();
+      e = setup({ dir: e.dir, now: e.clock, keep: () => keep });
+      await e.media.sweep(() => true);
+      expect([removed, unused].map((b) => !!e.media.locateBlob(sha(b)))).toEqual([keep, keep]);
+      expect(e.media.health().keepStoredFiles).toBe(keep);
+    }
   });
 
   it('survives an index rebuild', async () => {

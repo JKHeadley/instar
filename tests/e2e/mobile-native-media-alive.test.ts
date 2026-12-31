@@ -28,6 +28,8 @@ import { createConversationBindAuth } from '../../src/core/conversationBindToken
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { AppMediaStore } from '../../src/core/AppMediaStore.js';
+import type { AppConversationStore } from '../../src/core/AppConversationStore.js';
+import { attachmentIdFor } from '../../src/core/appMediaTypes.js';
 import zlib from 'node:zlib';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { SlackAdapter } from '../../src/messaging/slack/SlackAdapter.js';
@@ -50,7 +52,7 @@ afterAll(async () => {
 const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
 const rid = () => `${Date.now()}-${crypto.randomUUID()}`;
 
-async function boot(developmentAgent: boolean, telegramFactory?: (stateDir: string) => TelegramAdapter, slackFactory?: (stateDir: string) => SlackAdapter) {
+async function boot(developmentAgent: boolean, telegramFactory?: (stateDir: string) => TelegramAdapter, slackFactory?: (stateDir: string) => SlackAdapter, keepStoredFiles = false) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'media-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -59,7 +61,7 @@ async function boot(developmentAgent: boolean, telegramFactory?: (stateDir: stri
   await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
   const config = {
     projectName: 'media-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent,
-    mobilePairing: { multiRoute: { enabled: false }, ...(slackFactory ? { slackOwnerUserId: 'U0OWNER1' } : {}) },
+    mobilePairing: { ...(keepStoredFiles ? { native: { media: { keepStoredFiles } } } : {}), multiRoute: { enabled: false }, ...(slackFactory ? { slackOwnerUserId: 'U0OWNER1' } : {}) },
     tunnel: { enabled: true, type: 'named', token: 'x', hostname: HOST },
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
@@ -565,6 +567,30 @@ describe('media in app conversations — production wiring', () => {
       vi.unstubAllGlobals();
       ProcessIntegrity.reset();
     }
+  });
+
+  it('the setting that keeps stored files reaches the running store', async () => {
+    const { server, config } = await boot(true, undefined, undefined, true);
+    const said = async (s: AgentServer) => (await request(s.getApp()).get('/health').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'media-e2e')).body.appMedia.keepStoredFiles;
+    expect(await said(server)).toBe(true); // on from the first moment, as the running server says it
+    expect(await said((await boot(true)).server)).toBe(false);
+    const { store, media } = (server as unknown as { appConversations: { store: AppConversationStore; media: AppMediaStore } }).appConversations;
+    const bytes = drawnPng(8, 8), sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    const conversationKey = '11111111-1111-4111-8111-111111111111', attachmentId = attachmentIdFor('kept', 0);
+    const base = { conversationKey, at: new Date().toISOString(), machineId: 'm1' };
+    store.append({ ...base, eventId: 'ev-kept', kind: 'media-message', messageId: 'kept', role: 'operator', text: '', attachments: [{ attachmentId, index: 0, sha256, size: bytes.length, declaredKind: 'photo', kind: 'photo', mediaType: 'image/png', declaredType: 'image/png', filename: 'a.png' }] });
+    const folder = path.join(media.root, 'blobs', sha256.slice(0, 2));
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, sha256), bytes);
+    store.append({ ...base, eventId: 'gone', kind: 'purge', attachmentIds: [attachmentId] });
+    media.applyReferences();
+    expect(media.locateBlob(sha256)).not.toBeNull();
+    config.mobilePairing!.native!.media!.keepStoredFiles = false;
+    media.applyReferences();
+    expect(media.locateBlob(sha256)).toBeNull();
+    // The normal start builds the same store in the server command: both must read the same setting.
+    const command = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
+    expect(command).toContain('mediaKeepStoredFiles: () => config.mobilePairing?.native?.media?.keepStoredFiles === true,');
   });
 
   it('a fleet agent sets no Slack media hook', async () => {

@@ -37,6 +37,8 @@ The list of files travels to every machine of the agent with the rest of the con
 
 Nothing deletes a file on its own. If the storage limit (20 GB by default) is reached, new uploads are refused with a plain message. Files of conversations Justin has deleted do not count against that limit, and the app's Storage screen lets him permanently remove them with a tap, on every machine at once. The limit is a planning limit, not a hard wall: if the machines lose touch with each other for a while, each one may accept files up to the limit on its own. What really protects the disks is a separate rule: no machine writes a file when its disk is almost full. Copies between the agent's own machines are never stopped by the limit, only by a disk that is really almost full, and then he is told which machine needs space.
 
+One setting, off by default, keeps every stored file on a machine. A file a person removes still leaves the conversation, but its stored copy stays while the setting is on. It is read when the server starts. After a start with it off, whatever was due is deleted at the next pass. The health page says whether it is on.
+
 Older versions of the agent that do not know about media simply refuse media messages instead of keeping them without their files.
 
 ## What it does not do yet
