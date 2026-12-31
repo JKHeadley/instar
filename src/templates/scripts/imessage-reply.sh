@@ -20,6 +20,7 @@
 # If validation fails, the message is NOT sent. This is the reverse of the
 # original flow which sent first and notified second.
 
+# imessage-reply-feature: sender-label
 # imessage-reply-feature: tone-reaction
 # imessage-reply-feature: vault-fallback  (stale/missing session token resolved from the vault in process)
 # Answering a 422 tone-gate-advisory. Flags go BEFORE everything else:
@@ -276,6 +277,23 @@ if [ -z "$SEND_TOKEN" ]; then
 fi
 
 # ── Step 2: Send via imsg CLI (only after validation passes) ──────────
+
+# Older servers issue a token without attribution. Only explicit proof can omit the mark.
+LABEL=$(printf '%s' "$VALIDATE_BODY" | python3 -c '
+import json, sys
+reply = json.load(sys.stdin)
+mark = reply.get("senderLabel")
+if not isinstance(mark, str) or not mark.strip():
+    mark = "[Agent]"
+print("" if reply.get("ownerOnly") is True else mark)
+' 2>/dev/null) || LABEL='[Agent]'
+if [ -n "$LABEL" ]; then
+  case "$MSG" in
+    "$LABEL"*) ;;
+    *) MSG="$LABEL $MSG"
+       JSON_MSG=$(printf '%s' "$MSG" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))') ;;
+  esac
+fi
 
 IMSG="${IMSG_PATH:-imsg}"
 if ! command -v "$IMSG" &>/dev/null; then

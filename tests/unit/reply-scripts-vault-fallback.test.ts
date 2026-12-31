@@ -82,7 +82,7 @@ function makeHome(kind: Kind, port: number, configToken: unknown, resolver: stri
   fs.mkdirSync(path.join(d, '.claude', 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(d, 'bin'));
   fs.copyFileSync(path.join(SCRIPTS, `${kind}-reply.sh`), path.join(d, '.claude', 'scripts', `${kind}-reply.sh`));
-  fs.writeFileSync(path.join(d, '.instar', 'config.json'), JSON.stringify({ port: configPort ?? port, projectName: 'echo', authToken: configToken }));
+  fs.writeFileSync(path.join(d, '.instar', 'config.json'), JSON.stringify({ port: configPort ?? port, projectName: 'Maya', authToken: configToken }));
   if (resolver !== 'absent') {
     const body = resolver === 'fail'
       ? 'process.exit(1);\n'
@@ -95,7 +95,7 @@ function makeHome(kind: Kind, port: number, configToken: unknown, resolver: stri
   return d;
 }
 
-function runScript(kind: Kind, home: string, port: number, envToken: string | undefined, extra: Record<string, string>, cwd: string, sessionPort: boolean) {
+function runScript(kind: Kind, home: string, port: number, envToken: string | undefined, extra: Record<string, string>, cwd: string, sessionPort: boolean, args = KINDS[kind].args) {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('INSTAR_')) env[k] = v;
   env.INSTAR_AGENT_HOME = home;
@@ -113,7 +113,7 @@ function runScript(kind: Kind, home: string, port: number, envToken: string | un
     env.IMSG_PATH = path.join(home, 'bin', 'imsg');
   }
   return new Promise<{ code: number; out: string }>((resolve) => {
-    const child = spawn('bash', [path.join(home, '.claude', 'scripts', `${kind}-reply.sh`), ...KINDS[kind].args], { cwd, env });
+    const child = spawn('bash', [path.join(home, '.claude', 'scripts', `${kind}-reply.sh`), ...args], { cwd, env });
     let out = '';
     child.stdout.on('data', (c) => (out += c));
     child.stderr.on('data', (c) => (out += c));
@@ -287,13 +287,33 @@ describe.each(Object.keys(KINDS) as Kind[])('%s-reply.sh vault fallback', (kind)
 });
 
 describe('imessage-reply.sh confirmation call', () => {
+  it('exempts only the direct owner and confirms the exact text delivered', async () => {
+    let ownerOnly = false;
+    const stub = await startStub(KINDS.imessage.route, () => [200, JSON.stringify({
+      token: 'fixture', ownerOnly, senderLabel: '[Agent Maya]',
+    })]);
+    try {
+      const home = makeHome('imessage', stub.port, null, 'absent');
+      const owner = 'skipper@example.invalid', group = 'chat-boat';
+      writeStandInScript(path.join(home, 'bin', 'imsg'), '#!/bin/bash\nprintf "%s" "$5" > delivered\n');
+      for (const [to, body, expected] of [[owner, 'Hello', 'Hello'], [group, 'Hello', '[Agent Maya] Hello'],
+        ['crew@example.invalid', '[Agent Maya] Hello', '[Agent Maya] Hello'], ['guest@example.invalid', 'Hello', '[Agent Maya] Hello']]) {
+        ownerOnly = to === owner;
+        const result = await runScript('imessage', home, stub.port, 'fixture', {}, home, true, [to, body]);
+        expect(result.code).toBe(0);
+        expect(fs.readFileSync(path.join(home, 'delivered'), 'utf8')).toBe(expected);
+        expect(JSON.parse(stub.others.at(-1)!.body).text).toBe(expected);
+      }
+    } finally { await stub.close(); }
+  }, 30_000);
+
   it('the single-use send token reaches the confirmation body once and never curl argv or output', async () => {
     const CONFIRM = 'confirm-tok-K41';
     const r = await runCase('imessage', { handler: () => [200, `{"token":"${CONFIRM}"}`], envToken: 'envtok' });
     expect(r.out).toMatch(/Sent/);
     const confirms = r.others.filter((o) => o.url.startsWith('/imessage/reply/'));
     expect(confirms).toHaveLength(1);
-    expect(JSON.parse(confirms[0].body)).toEqual({ text: 'hello', sendToken: CONFIRM });
+    expect(JSON.parse(confirms[0].body)).toEqual({ text: '[Agent] hello', sendToken: CONFIRM });
     expect(r.argv).toContain('/imessage/reply/');
     expectNoLeak(r, 'envtok', CONFIRM);
   });
