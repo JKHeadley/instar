@@ -1464,7 +1464,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
     /** The change itself, asked once more on the real files: what needs a Mac is not sent (landingApart.ts). It reads git only, so nothing is installed or built for a change that stays. */
     async function maySendOutside(): Promise<NeedsAMac | null> {
       try {
-        const span = input.baseSha + '...' + input.headSha;
+        // A stacked run is the first to test both changes together, so both are asked.
+        const span = (input.stackReviewBaseSha ?? input.baseSha) + '...' + input.headSha;
         const rows = parseNameStatus(await gitOk(['diff', '--name-status', '--no-renames', span], 'outside'));
         const texts = new Map<string, string>();
         for (const { status, path: file } of rows) {

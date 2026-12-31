@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-31T21:21:09.641Z",
+  "slug": "group-second-run-goes-outside",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 100,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/peer.ts",
+      "src/localVerify/record.ts",
+      "src/localVerify/routineMainDispatch.ts"
+    ],
+    "addedLines": 77,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b14b5fd84581293076e2d30a359254425dee6f3d569a26140aefc2248fb33b38",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/stackedOutside.test.ts",
+      "howCaught": "The cases hold that the second machine is offered nothing but the one change that builds on the change being tested, that nothing is sent during a pause, and that the second run ends when the first one fails; an offer beyond that turns them red."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One setting, off by default, that joins two existing ways: the stacked start and the run outside. Every doubt gives the change back to the ordinary test.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T21-20-46-169Z-group-second-run-goes-outside-1688f686.json",
+      "hash": "9a26510d899fd2c79065f660a5cddc83537211b4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-second-run-goes-outside.md",
+      "hash": "7eed140f290f3e101630601e4ab48ab172058761",
+      "stagedHash": "7eed140f290f3e101630601e4ab48ab172058761"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 336
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 114
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1221
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 61,
+        "deleted": 19,
+        "baseBlob": "2b8f79a930a171972c7f7645c5461b1ce90f216d",
+        "stagedBlob": "2af9002c79f048a3774990c5d814dd899aaa68de"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "237b1804e193fe3512820140612fdb917d02d685",
+        "stagedBlob": "58136052f27e0858a9566ad907d54668c87ded23"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "2774bdbde722706f7c2e02a930dc5aac015f5d72",
+        "stagedBlob": "f9613fd50d41f4179d6748f2b6964a9bfe291444"
+      },
+      {
+        "path": "src/localVerify/record.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "77e82e4b32869e28bf06dd6fe5e1aed05c082ae4",
+        "stagedBlob": "d32f6750d47b23a840c23d29e52cb38f5a75b051"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "331cbd22ad35e3c7939c99185d2ea7978ff0cded",
+        "stagedBlob": "5bd9bb96d30464b162d14b6f3371ffb62bd64772"
+      }
+    ]
+  }
+}

@@ -725,6 +725,8 @@ export interface QueueEntry {
   /** Peer side, a `main` verify: the coordinator asked for the per-file counts with the record. */
   peerFileCounts?: true;
   peerConfirmationFull?: true;
+  /** Peer side: the coordinator asked for a run outside; the program that has it done, as named when the attempt was accepted. */
+  peerOutside?: string;
   /** Peer: the coordinator's likely-failing list in use and the change's previous failures (spec local-verify-likely-failing-first.md B). */
   peerLikelyFailing?: LikelyFailingWire;
   /** Peer: the coordinator's assignment of this pull request for the first-part trial. */
@@ -5807,6 +5809,11 @@ export class LocalVerifyService {
       && fit.reason === 'machine-too-small' && fit.smallPeerHeadroom === true;
   }
 
+  // A machine too small for a whole run still joins, builds and judges one whose tests run outside.
+  private outsideHeadroom(machineId: string, fit: PeerFit): boolean {
+    return fit.reason === 'machine-too-small' && fit.smallPeerHeadroom === true && !!this.outsideChild(machineId);
+  }
+
   /**
    * Resource-aware placement §4: drop peers too small, too busy or unmeasurable for a
    * full verify, and try the rest least-loaded first. A skip is audited at most once
@@ -5824,7 +5831,7 @@ export class LocalVerifyService {
       let fit: PeerFit;
       try { fit = fitFn(peer.machineId, peer); } catch { if (peer.takesWorkWhenBusy === true) this.peerBusyAllowedNow.add(peer.machineId); /* it may be busy: pull requests only */ fit = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: an unreadable fit keeps today's behaviour for that peer (no filter), never a silent drop
       this.noteMemory(peer.machineId, fit.eligible ? null : (fit.memoryReason ?? null), 'peer');
-      if (fit.eligible || this.rentalHeadroom(peer.machineId, fit) || (fit.smallPeerHeadroom && this.smallPeerPolicy(peer.machineId))) {
+      if (fit.eligible || this.rentalHeadroom(peer.machineId, fit) || this.outsideHeadroom(peer.machineId, fit) || (fit.smallPeerHeadroom && this.smallPeerPolicy(peer.machineId))) {
         kept.push({ peer, score: typeof fit.score === 'number' && Number.isFinite(fit.score) ? fit.score : Number.POSITIVE_INFINITY, i });
         return;
       }
@@ -6422,8 +6429,10 @@ export class LocalVerifyService {
     const managedSmallPeer = this.managesSmallPeer(trial);
     if (req.slotId !== undefined && ((req.slotId !== 0 && req.slotId !== 1) || this.cfg.peerSlots !== 2 || managedSmallPeer || req.smallPeerTrial)) return refuse('invalid-request');
     if (managedSmallPeer || req.smallPeerTrial) {
-      if (!trial || !req.smallPeerTrial || req.kind || !this.trialPolicyCurrent(trial)
-        || JSON.stringify(parseSmallPeerTrialPolicy(req.smallPeerTrial)) !== JSON.stringify(trial)) return refuse('peer-disabled');
+      // A run outside is no trial of this machine: it comes without terms, and the machine's own ones decide whether it has room.
+      if (!trial || !this.trialPolicyCurrent(trial)) return refuse('peer-disabled');
+      if (!req.outside && (!req.smallPeerTrial || req.kind
+        || JSON.stringify(parseSmallPeerTrialPolicy(req.smallPeerTrial)) !== JSON.stringify(trial))) return refuse('peer-disabled');
     }
     if (!this.peerRoleOn() || this.stopped) return refuse('peer-disabled');
     if (ctx.holdsLease) return refuse('is-lease-holder');
@@ -6539,6 +6548,9 @@ export class LocalVerifyService {
         if (this.trialRecoveryPending || this.failedFileDiagnosisPeer?.busy()) return refuse('peer-busy');
       } finally { this.trialAdmissionPending = false; }
     }
+    // Asked for a run outside, this machine never tests the change whole instead.
+    const peerOutside = req.outside ? this.outsideProgram() : null;
+    if (req.outside && !peerOutside) return refuse('peer-busy');
     const rental = readRentalBooking(this.cfg.stateDir, this.now());
     if (req.rentalBooking) {
       if (!rental || !RentalEvidenceStore.available(rental) || req.slotId !== undefined || req.smallPeerTrial || req.confirmationFull || !req.stackPin?.train
@@ -6552,11 +6564,12 @@ export class LocalVerifyService {
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: QUEUE_PRIORITY.ordinary,
       ...((req.kind === 'main' || req.kind === 'main-arbitration') ? { kind: 'main' as const } : {}),
       ...(req.confirmationFull ? { peerConfirmationFull: true as const } : {}),
+      ...(peerOutside ? { peerOutside } : {}),
       ...(req.slotId === undefined ? {} : { peerSlotId: req.slotId }),
       peerAttempt: { id: req.attemptId, coordinatorMachineId: req.coordinatorMachineId, leaseEpoch: req.leaseEpoch },
       ...(req.stackPin ? { stack: { basePr: req.stackPin.basePr, baseHeadSha: req.stackPin.baseHeadSha, observedMainSha: req.stackPin.observedMainSha, ...(req.stackPin.train ? { train: req.stackPin.train } : {}) } } : {}),
       ...(req.preflightRediscoverable === true ? { preflightRediscoverable: true } : {}),
-      ...(trial ? { smallPeerTrial: trial } : {}),
+      ...(trial && !req.outside ? { smallPeerTrial: trial } : {}),
       ...(req.isolation ? { peerIsolation: req.isolation } : {}),
       ...(req.kind === 'main' && req.fileCounts === true ? { peerFileCounts: true as const } : {}),
       ...(req.likelyFailing ? { peerLikelyFailing: req.likelyFailing } : {}),
@@ -7655,6 +7668,21 @@ export class LocalVerifyService {
     child: QueueEntry; pr: number; basePr: number; head: string; baseHead: string; main: string; peer: string;
   }>();
 
+  /** The machine that may test the dependent of a change tested here: while the preferred peer rests the one named for
+   *  a second run outside (none during a pause of the runs outside), else the preferred peer. */
+  private localStackPeer(): string | null {
+    const policy = this.readRoutineMainDispatch();
+    if (policy?.secondLaneOutsidePeer) return this.outsideProgram() ? policy.secondLaneOutsidePeer : null;
+    return policy?.allowPeerStackOnLocal ? policy.preferredPeerMachineId : null;
+  }
+
+  /** The dependent pinned to `peer` for a second run outside, while its parent still runs here. */
+  private outsideChild(peer: string): QueueEntry | null {
+    const pin = this.inFlight && this.localStackChild.get(this.inFlight);
+    return pin && pin.peer === peer && this.readRoutineMainDispatch()?.secondLaneOutsidePeer === peer
+      && this.localStackPeer() === peer && this.localStackMatches(this.inFlight!, pin.child, peer) ? pin.child : null;
+  }
+
   private localStackMatches(parent: InFlight, child: QueueEntry, peer: string): boolean {
     const pin = this.localStackChild.get(parent);
     const base = parent.entry;
@@ -7717,7 +7745,7 @@ export class LocalVerifyService {
       if (remote.length === 1 && this.isTrainPair(entry, remote[0]) && !this.starting && (!this.inFlight || this.inFlight.entry.kind === 'main')) return true;
       if (remote.length || (this.starting && this.starting.kind !== 'main')) return false;
       if (!this.inFlight || this.inFlight.entry.kind === 'main') return true;
-      return !this.starting && policy.allowPeerStackOnLocal && !!peer && policy.preferredPeerMachineId === peer
+      return !this.starting && !!peer && this.localStackPeer() === peer
         && this.localStackMatches(this.inFlight, entry, peer);
     }
 
@@ -8039,13 +8067,15 @@ export class LocalVerifyService {
           this.borrowedCall('peer-status-read', (b) => b.onPeerStatus(peer, { ...(st.helperEvents ? { helperEvents: st.helperEvents } : {}), ...(st.wantsBaseline ? { wantsBaseline: true as const } : {}), ...(st.helpers ? { helpers: st.helpers } : {}) }), undefined);
         }
         const st = h.status;
-        const trial = this.smallPeerPolicy(peer.machineId);
+        // The machine named for a second run outside takes that run and nothing else, and not as a trial of a small machine.
+        const onlyOutside = this.readRoutineMainDispatch()?.secondLaneOutsidePeer === peer.machineId;
+        const trial = onlyOutside ? null : this.smallPeerPolicy(peer.machineId);
         if (trial && JSON.stringify(parseSmallPeerTrialPolicy(st?.smallPeerTrial)) !== JSON.stringify(trial)) continue;
         if (st?.enabled === false) continue; // fenced: never offered work, never a skew row (the Line Steward names the fence)
         this.notePeerSkew(peer.machineId, h);
         if (!st || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash) continue;
         const slot = availablePeerSlot(peer, st, this.queue);
-        if (slot === null || (slot !== 'legacy' && (!!trial || !this.peerFitFn))) continue;
+        if (slot === null || (slot !== 'legacy' && (!!trial || onlyOutside || !this.peerFitFn))) continue;
         const binding = slot === 'legacy' ? {} : { slotId: slot };
         if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue; // SEC-113 D1: never burn a run whose answer could not be verified
         // CMT-2085 D1 (early check): a scaled peer is offered nothing while the restart pause is on.
@@ -8057,7 +8087,7 @@ export class LocalVerifyService {
         // (docs/specs/local-verify-peer-works-through-restart.md A). A held change is swept out and
         // a fronted change is first among pull requests on that path as on any other.
         const confirmation = (e: QueueEntry, hold: MainRedHoldDecision) =>
-          restartPause || trial || slot !== 'legacy' || carrierScale(peer) > 1 || st.slotBusy || st.inFlight
+          restartPause || trial || onlyOutside || slot !== 'legacy' || carrierScale(peer) > 1 || st.slotBusy || st.inFlight
             || this.peerBusyAllowedNow.has(peer.machineId) ? null : this.spareConfirmation(e, peer.machineId, hold);
         const pick = (): QueueEntry | null | 'skip-peer' => {
           this.sweepOperatorHeld(); // a queue entry of a held change goes to held before anything is chosen
@@ -8067,7 +8097,7 @@ export class LocalVerifyService {
           // CMT-2085 D1/D2b: a peer held to scaled limits, or kept only by its busy opt-in, never takes `main`
           // (arbitration is chosen separately and excludes both: startArbitration).
           const busyAdmitted = this.peerBusyAllowedNow.has(peer.machineId);
-          const prOnly = restartPause || !!trial || carrierScale(peer) > 1 || busyAdmitted;
+          const prOnly = restartPause || !!trial || onlyOutside || carrierScale(peer) > 1 || busyAdmitted;
           // Planned gaps: an entry a binding gap on this peer holds back is passed over, so the next
           // eligible one (a ladder car during a drain, say) can still go to it.
           let gapHeld = false;
@@ -8081,6 +8111,10 @@ export class LocalVerifyService {
                 reservedElsewhere = true;
                 return false;
               }
+            }
+            if (onlyOutside && this.outsideChild(peer.machineId) !== e) {
+              reservedElsewhere = true;
+              return false;
             }
             const reserved = this.reservedPeer(e, hold);
             if (reserved && reserved !== peer.machineId && !this.secondLaneTakes(e, peer.machineId)) { reservedElsewhere = true; return false; }
@@ -8277,13 +8311,14 @@ export class LocalVerifyService {
           if (confirming && (!again.eligible || unreadable || again.reason === 'fit-unreadable')) continue;
           if (slot !== 'legacy' && (unreadable || again.reason === 'fit-unreadable' || !again.reading)) continue;
           const optin = !again.eligible && peer.takesWorkWhenBusy === true && PEER_BUSY_OVERRIDABLE.has(again.reason);
-          const split = entry.stack?.train && this.rentalHeadroom(peer.machineId, again);
+          const split = (entry.stack?.train && this.rentalHeadroom(peer.machineId, again)) || (this.outsideChild(peer.machineId) === entry && this.outsideHeadroom(peer.machineId, again));
           if (!again.eligible && !optin && !split) { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
           // An opted-in peer whose fit cannot be read may be busy: never main (as optedInWithoutRoom treats it for an arbitration).
           if ((optin || (unreadable && peer.takesWorkWhenBusy === true)) && entry.kind === 'main') { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
         }
         if (trial && (JSON.stringify(this.smallPeerPolicy(peer.machineId)) !== JSON.stringify(trial)
           || !this.peerFitFn?.(peer.machineId, peer).smallPeerHeadroom || entry.kind === 'main')) continue;
+        if (onlyOutside && this.outsideChild(peer.machineId) !== entry) continue;
         // Per-peer load ceiling, read from live configuration at the moment of reserving (new offers only;
         // an accepted run's result still imports). A peer that left the configuration is not offered either.
         const currentPeer = this.configuredPeers().find((target) => target.machineId === peer.machineId && target.url === peer.url);
@@ -8293,8 +8328,7 @@ export class LocalVerifyService {
         // A parent ending during the reads must cause a fresh pick, never turn
         // this concurrent reservation into an unchecked ordinary one.
         if (localParent) {
-          const policy = this.readRoutineMainDispatch();
-          if (!policy?.allowPeerStackOnLocal || policy.preferredPeerMachineId !== peer.machineId
+          if (this.localStackPeer() !== peer.machineId
             || !this.localStackMatches(localParent, entry, peer.machineId)) continue;
         }
         // The head is fixed here, before the snapshot: a reserved entry is never retargeted.
@@ -8320,6 +8354,7 @@ export class LocalVerifyService {
             ...(rentalBooking ? { rentalBooking } : {}),
             ...(confirming ? { confirmationFull: true as const } : {}),
             ...(entry.kind === 'main' ? { kind: 'main' as const } : {}),
+            ...(onlyOutside ? { outside: true as const } : {}),
             // Stacked start: the pins go into the signed request (requestDigest) and the durable marker.
             ...(entry.stack ? { stackPin: { basePr: entry.stack.basePr, baseHeadSha: entry.stack.baseHeadSha, headSha: entry.headSha, observedMainSha: entry.stack.observedMainSha, ...(entry.stack.train ? { train: entry.stack.train } : {}) } } : {}) },
           // Files and test names only (no failure lines): what a returned import-related clear is checked against.
@@ -8684,10 +8719,14 @@ export class LocalVerifyService {
   /** A parent failure is authoritative only for the attempt that actually admitted this child.
    * Never infer it from a main movement, a failed lookup, or another run of the same PR. */
   private parentFailed(record: LocalVerifyRecord, attempt: string): void {
-    if (record.outcome !== 'failure' || record.kind === 'main' || record.baseRefName !== 'main' || !validParentAttempt(attempt)) return;
+    if (record.outcome === 'failure') this.retireChildrenOf(record, attempt);
+  }
+
+  private retireChildrenOf(parent: Pick<LocalVerifyRecord, 'kind' | 'pr' | 'headSha' | 'baseSha' | 'baseRefName'>, attempt: string): void {
+    if (parent.kind === 'main' || parent.baseRefName !== 'main' || !validParentAttempt(attempt)) return;
     for (const intent of this.stackIntents.values()) {
-      if (intent.basePr !== record.pr || intent.baseHeadSha !== record.headSha
-        || intent.observedMainSha !== record.baseSha || intent.parentAttemptId !== attempt) continue;
+      if (intent.basePr !== parent.pr || intent.baseHeadSha !== parent.headSha
+        || intent.observedMainSha !== parent.baseSha || intent.parentAttemptId !== attempt) continue;
       intent.retirementReason = 'parent-failed';
       this.retireStackChild(intent);
     }
@@ -11797,7 +11836,7 @@ export class LocalVerifyService {
     if (this.stopped || this.startLate) return { ok: false, code: 'stopping' };
     // Snapshot before the first await. A repeated request cannot repin a restored child.
     const localParent = !this.restoring && this.inFlight?.entry.pr === basePr ? this.inFlight : null;
-    const localPolicy = localParent && this.readRoutineMainDispatch();
+    const localPeer = localParent && this.localStackPeer();
     if (this.restoring) await this.restoring.catch(() => undefined); // @silent-fallback-ok: a failed restore still lets the request read live state.
     const refuse = (code: Extract<RequestResult, { ok: false }>['code'], reason: string, extra: Record<string, unknown> = {}): RequestResult => {
       this.audit({ event: 'stacked-start-refused', pr, basePr, reason, ...extra });
@@ -11920,10 +11959,11 @@ export class LocalVerifyService {
       this.parallelStackAttempts.set(entry, runningAttempt);
     } else if (localParent && localParent === this.inFlight && localParent.entry === base && base === runningBase
       && !localParent.cancelled && !localParent.settled && !localParent.replacement
-      && localPolicy?.allowPeerStackOnLocal && localPolicy.preferredPeerMachineId
+      && localPeer && localPeer === this.localStackPeer()
+      && (localPeer !== this.readRoutineMainDispatch()?.secondLaneOutsidePeer || mayTestOutside(entry.files))
       && !this.localStackChild.has(localParent) && liveMain === base.baseSha && liveMain === this.mainObs.head) {
       this.localStackChild.set(localParent, {
-        child: entry, pr, basePr, head: headSha, baseHead: base.headSha, main: liveMain, peer: localPolicy.preferredPeerMachineId,
+        child: entry, pr, basePr, head: headSha, baseHead: base.headSha, main: liveMain, peer: localPeer,
       });
     }
     this.queue.push(entry);
@@ -13550,7 +13590,7 @@ export class LocalVerifyService {
     // Its bulk is tested outside when the second lane is this machine by that setting, or while the preferred peer rests
     // and this machine tests every change: then the bulk of each change that may go outside by its paths, once
     // (its test files that need a Mac run here or on the other Mac).
-    const outside = entry.kind !== 'main' && !entry.stack && !entry.peerAttempt && !local && this.mainIsHealthy()
+    const outside = entry.peerOutside ? entry.peerOutside : entry.kind !== 'main' && !entry.stack && !entry.peerAttempt && !local && this.mainIsHealthy()
       && this.triedOutside.get(entry.pr) !== entry.headSha && (this.givenToSecondLane(entry, this.cfg.machineId)
         || (this.ordinaryTravelFallback(this.readRoutineMainDispatch()?.preferredPeerMachineId ?? '') && mayTestOutside(entry.files))) ? this.outsideProgram() : null;
     if (outside) this.triedOutside.set(entry.pr, entry.headSha);
@@ -14311,6 +14351,8 @@ export class LocalVerifyService {
       this.audit({ event: 'requeued', pr: f.entry.pr, reason: result.reason, overlaps: result.overlaps.length });
       if (f.entry.kind === 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
       this.retry(f.entry);
+      // Given back from outside, the change is tested again here under another attempt: what was started on this one ends.
+      if (f.runInput?.outside) this.retireChildrenOf(f.entry, attemptRef(f.token));
     } else {
       for (const o of result.overlaps) this.audit({ event: 'overlap', where: `before-${o.beforeLane}`, holders: o.holders });
       const rec = this.complete(result.record, 'run', f.borrowedHelper ?? null, undefined, undefined, f.entry.firstObservedAt);
