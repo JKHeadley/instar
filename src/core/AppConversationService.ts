@@ -111,6 +111,7 @@ export interface AppConversationServiceDeps {
    * conversations are on, so a machine with the feature off still keeps and purges what it holds.
    */
   mediaMaxStoreBytes?: () => number | undefined;
+  mediaKeepStoredFiles?: () => boolean;
   attachmentBrowseEnabled?: () => boolean;
   /** Free and total disk for the media store's floor. Absent reads the real disk; tests pass one so they do not depend on the machine. */
   mediaDiskSpace?: () => { free: number; total: number } | null;
@@ -299,6 +300,7 @@ export class AppConversationService {
     this.media = new AppMediaStore({
       stateDir: deps.stateDir, store: this.store, now: this.now,
       maxStoreBytes: () => deps.mediaMaxStoreBytes?.() ?? DEFAULT_MAX_STORE_BYTES,
+      keepStoredFiles: () => deps.mediaKeepStoredFiles?.() === true,
       ...(deps.mediaDiskSpace ? { diskSpace: deps.mediaDiskSpace } : {}),
       ...(deps.mediaPreviewTool !== undefined ? { previewTool: deps.mediaPreviewTool } : {}),
       reportDegradation: (what, detail) => deps.reportDegradation?.(what, detail),

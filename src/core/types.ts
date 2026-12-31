@@ -4470,8 +4470,12 @@ export interface InstarConfig {
        * Media in app conversations (docs/specs/mobile-native-chat-media.md). `enabled` omitted ⇒
        * the developmentAgent gate decides, read at boot; needs `native.enabled`.
        * `maxStoreBytes` (default 20 GiB, read live) is the agent-wide admission cap.
+       * `keepStoredFiles` (default off, read when the server starts) pauses every deletion from the file
+       * store on this machine; working copies for sessions are still cleared. `/health` →
+       * `appMedia.keepStoredFiles` says whether it is on. After a start with it off, the next pass
+       * deletes what was due meanwhile.
        */
-      media?: { enabled?: boolean; maxStoreBytes?: number };
+      media?: { enabled?: boolean; maxStoreBytes?: number; keepStoredFiles?: boolean };
       /** Owner-only local App attachment browse. Requires an explicit opt-in and native media. */
       attachmentBrowse?: { enabled?: boolean };
       /**
