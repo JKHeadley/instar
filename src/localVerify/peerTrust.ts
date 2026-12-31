@@ -56,6 +56,12 @@ export interface PeerTrustState {
    */
   mainCredit?: MainCreditReceipt | null;
   /**
+   * The green `main` head whose only blemish is a test that passed on its second try, so it left no
+   * receipt. A restart on exactly this head knows why the receipt is missing and leaves the full check
+   * to the clock. Gone when a check of the head is ordered and when the holding is broken.
+   */
+  mainSecondTry?: { head: string; verifierVersion: string; policyHash: string; nodeVersion: string };
+  /**
    * When a retry-history persistence failure was recorded (ISO time). Written with the same trust
    * write that strips the anchor's full evidence, so a restart refuses the saved retry history even
    * when the history file itself could not be rewritten as not known. Cleared only after a clean
