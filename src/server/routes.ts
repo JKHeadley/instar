@@ -53,7 +53,7 @@ import { listChunks, newestClosedChunk, readChunk, isSafeChunkTopic, isSafeChunk
 import { userCorpusView } from '../monitoring/contextLayers/userCorpus.js';
 import { anchorLedgerView } from '../monitoring/contextLayers/anchorLedger.js';
 import { standingPacketView } from '../monitoring/contextLayers/standingPacket.js';
-import { CodexSeedService } from '../monitoring/contextLayers/codexSeed.js';
+import { CodexSeedService, withOpenOrders } from '../monitoring/contextLayers/codexSeed.js';
 import { computeContextBudgetMetrics, parseMetricsQuery } from '../monitoring/contextBudgetMetrics.js';
 import { h3SummarizeView } from '../monitoring/contextLayers/h3Builder.js';
 import { TopicSummaryTable, H3_OWNS_REASON } from '../memory/TopicSummaryTable.js';
@@ -11713,12 +11713,32 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     return codexSeedSvc.svc;
   };
-  router.post('/context-budget/codex-seed', (req, res) => {
+  // The orders this conversation owes, from every machine. The hook waits three seconds for its answer, so a machine that is
+  // slow or away never costs the seed: this machine's orders are taken, and the list says it is not complete.
+  const openOrdersOf = async (key: string) => {
+    const rt = ctx.orderRuntime!;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), 1_000); });
+    const all = await Promise.race([rt.service.list().catch(() => null), late]); // @silent-fallback-ok — said in the list
+    clearTimeout(timer);
+    const orders = (all?.orders ?? rt.store.listLocal())
+      .filter((o) => o.view.state === 'open' && !o.view.unconfirmed && !o.block.adoptedBy && o.view.assigneeKey === key)
+      .map((o) => ({ orderId: o.block.orderId, dueAt: o.view.dueAt, expectedResult: o.block.expectedResult }));
+    return { orders, complete: all !== null && all.unreadable.length === 0 };
+  };
+  router.post('/context-budget/codex-seed', async (req, res) => {
     const svc = codexSeed();
     if (!svc) { res.status(503).json({ error: 'context-budget standing packet not enabled on this agent', enableWith: 'contextBudget.enabled' }); return; }
     const b = (req.body ?? {}) as Record<string, unknown>;
     try {
-      res.json(svc.offer({ topicId: b.topicId, sessionId: b.sessionId, transcriptPath: b.transcriptPath, framework: b.framework, promptSha256: b.promptSha256 }));
+      const o = svc.offer({ topicId: b.topicId, sessionId: b.sessionId, transcriptPath: b.transcriptPath, framework: b.framework, promptSha256: b.promptSha256 });
+      if (o.deliver && ctx.orderRuntime?.enabled()) {
+        try {
+          const { orders, complete } = await openOrdersOf(`telegram:${b.topicId}`);
+          o.text = withOpenOrders(o.text, orders, complete);
+        } catch (e) { console.warn(`[codex-seed] the open orders could not be read, the seed goes without them: ${e instanceof Error ? e.message : String(e)}`); } // @silent-fallback-ok — logged; the list never costs the seed
+      }
+      res.json(o);
     } catch (e) {
       res.status(500).json({ deliver: false, error: 'codex seed failed', detail: operatorError(e, res.app?.locals?.stateDir).slice(0, 200) });
     }
