@@ -187,7 +187,7 @@ export function parseAcceptCheck(raw: string): AcceptCheckJudgment | CouldNotChe
   const j = extractJson(raw);
   if (!j || typeof j.reason !== 'string' || j.reason.trim() === '') return { ok: false, reason: 'unparseable-answer' };
   if (j.verdict === 'accepted' || j.verdict === 'rejected') return { ok: true, verdict: j.verdict, reason: j.reason.slice(0, 600) };
-  return { ok: false, reason: 'judge-could-not-check' };
+  return { ok: false, reason: j.verdict === 'couldnt-check' ? j.reason.slice(0, 600) : 'unparseable-answer' };
 }
 
 /** §3: dropping a node needs a judge verdict. The session proposes a drop by writing `dropped`. */
@@ -229,7 +229,8 @@ export function parseDoneJudgment(raw: string, checkResult: DoneJudgmentInput['c
   if (!j || typeof j.reason !== 'string' || j.reason.trim() === '') return { ok: false, reason: 'unparseable-answer' };
   const delayReview = typeof j.delayReview === 'string' ? j.delayReview.slice(0, 400) : '';
   if (j.verdict === 'not-done') return { ok: true, verdict: 'not-done', reason: j.reason.slice(0, 600), delayReview };
-  if (j.verdict !== 'done') return { ok: false, reason: 'judge-could-not-check' };
+  if (j.verdict === 'couldnt-check') return { ok: false, reason: j.reason.slice(0, 600) };
+  if (j.verdict !== 'done') return { ok: false, reason: 'unparseable-answer' };
   const serverWritten = !!checkResult && (checkResult.writerRole === 'server' || checkResult.writerRole === 'origin-runner');
   if (!serverWritten || !checkResult!.passed || !checkResult!.artifactHash) return { ok: true, verdict: 'not-done', reason: 'floor: no passing server-recorded check result bound to an artifact', delayReview };
   return { ok: true, verdict: 'done', reason: j.reason.slice(0, 600), delayReview };
