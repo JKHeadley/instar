@@ -27,7 +27,7 @@ export interface AgentWorktreeEvaluationInput {
   worktreesDir: string;
   githubMergeCheck: boolean;
   gateRecordArchiveDir?: string;
-  orphanedWork?: { stateDir: string; settleMs?: number; maxFlagsPerPass?: number };
+  orphanedWork?: { fileOnly?: boolean; stateDir: string; settleMs?: number; maxFlagsPerPass?: number };
 }
 
 /** The whole off-thread half. Async only for the link index; a test can run it in-process. */
@@ -37,6 +37,7 @@ export async function runAgentWorktreeEvaluation(input: AgentWorktreeEvaluationI
       instarRepo: input.instarRepo,
       worktreesDir: input.worktreesDir,
       stateDir: input.orphanedWork.stateDir,
+      fileOnly: input.orphanedWork.fileOnly,
       inboundLinks: async () => new Set(),
       notifyReader: async () => true,
       record: () => {},
@@ -46,7 +47,8 @@ export async function runAgentWorktreeEvaluation(input: AgentWorktreeEvaluationI
     const pass = await sentinel.scan();
     const cutoff = Date.now() - 72 * 60 * 60 * 1000;
     const old = pass.flagged.filter((event) => event.lastChangeAt != null && event.lastChangeAt < cutoff);
-    const events = pass.flagged.filter((event) => !(event.lastChangeAt != null && event.lastChangeAt < cutoff));
+    // The age cutoff limits letters. A local cleanup sweep needs the old paths too.
+    const events = input.orphanedWork.fileOnly ? pass.flagged : pass.flagged.filter((event) => !(event.lastChangeAt != null && event.lastChangeAt < cutoff));
     const status = sentinel.guardStatus();
     if (status.verdictUnknown) return { ok: false, error: status.verdictUnknownReason ?? 'orphaned-work listing failed' };
     return { ok: true, worktrees: [], orphanedEvents: events, orphanedOldCount: old.length, orphanedEvaluations: pass.evaluations };
