@@ -1460,7 +1460,6 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 /* Tracked projects (Chief of Staff) vs plain groups: a flag and a status chip, or a folder. Tones as the Work page's projects. */
 .chat-group-icon { flex: none; width: 18px; height: 18px; color: var(--text-faint); display: inline-flex; }
 .chat-group-icon svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.chat-group-icon-project { color: var(--accent); }
 .chat-project-row .chat-row-title { color: var(--text-strong); }
 .chat-row-top:has(> .chat-project-status) { flex-wrap: wrap; }
 .chat-row-top:has(> .chat-project-status) > .chat-row-title { flex-basis: 100%; }
@@ -1469,7 +1468,6 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .chat-project-status.tone-attn { border-color: var(--attn-line); color: var(--attn); background: var(--attn-wash); }
 .chat-project-status.tone-bad { border-color: var(--bad-line); color: var(--bad); background: var(--bad-wash); }
 .chat-project-status.tone-quiet { color: var(--text-muted); }
-.chat-open-project { display: inline-block; margin: 0 0 var(--s-1) calc(var(--s-2) + var(--s-5)); font-size: 13px; }
 .chat-ungrouped-label { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-2); }
 .chat-review-suggestions { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--accent); }
 .chat-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -2197,7 +2195,6 @@ a.needs-row:hover { background: var(--surface-raised); }
 .chat-browser-settings { margin-top: var(--s-4); }
 .chat-row.chat-pinned { border-radius: var(--r-md); background: var(--accent-wash); padding: var(--s-3); }
 .chat-project-row + .chat-question-link { margin: 0 0 4px 28px; padding: 0 12px; width: fit-content; background: var(--accent-wash); border-radius: var(--r-md); }
-.chat-list .chat-open-project { line-height: 44px; }
 .chat-subgroup { min-width: 0; border-inline-start: 1px solid var(--hairline-strong); padding-inline-start: 8px; }
 .chat-subgroup .chat-subgroup .chat-subgroup { padding-inline-start: 0; border: 0; }
 .chat-group-children { margin-inline-start: 38px; border-inline-start: 1px solid var(--hairline-strong); padding-inline-start: 4px; min-width: 0; }
@@ -2206,3 +2203,19 @@ a.needs-row:hover { background: var(--surface-raised); }
 @media (max-width: 520px) {
   .chat-appstrip:has(.chat-appstrip-open + .chat-appstrip-open) .chat-appstrip-title { white-space: normal; overflow-wrap: anywhere; }
 }
+/* Projects keep the chat link and disclosure separately reachable. */
+.chat-project-line { display: flex; align-items: center; }
+.chat-project-line > :first-child { flex: 1; min-width: 0; }
+.chat-project-line .chat-row.chat-project-chat { padding-inline-start: var(--s-2); }
+.chat-project-line .chat-row-top { flex-wrap: wrap; }
+.chat-project-line .chat-row-title { white-space: normal; overflow-wrap: anywhere; }
+.chat-project-toggle {
+  min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; color: var(--text-muted); font: inherit; cursor: pointer;
+}
+.chat-project-toggle[aria-expanded="true"] .chat-effort-chev { transform: rotate(90deg); }
+.chat-project-missing { text-align: start; padding: var(--s-2); }
+.chat-project-count, .chat-project-parent { font-size: 13px; color: var(--text-muted); }
+.chat-project-children { border-inline-start: 1px solid var(--hairline-strong); margin-inline-start: var(--s-3); }
+.chat-project-children .chat-kind { display: none; }
+.chat-project-row .chat-question-link { display: inline-flex; align-items: center; min-height: 44px; }

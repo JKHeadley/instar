@@ -219,12 +219,12 @@ if (RealBroadcastChannel) {
   globalThis.BroadcastChannel = class extends RealBroadcastChannel { constructor(name: string) { super(name); pageChannels.add(this); } } as typeof BroadcastChannel;
 }
 
-async function boot(handler: (c: Call) => { status: number; body?: unknown } | undefined | Promise<{ status: number; body?: unknown } | undefined>, hash = '#/work/chats', idb = fakeIndexedDB()) {
+async function boot(handler: (c: Call) => { status: number; body?: unknown } | undefined | Promise<{ status: number; body?: unknown } | undefined>, hash = '#/work/chats', idb = fakeIndexedDB(), savedProjects?: string) {
   const generation = ++bootGeneration;
-  return bootContext.run(generation, () => bootPage(handler, hash, idb));
+  return bootContext.run(generation, () => bootPage(handler, hash, idb, savedProjects));
 }
 
-async function bootPage(handler: (c: Call) => { status: number; body?: unknown } | undefined | Promise<{ status: number; body?: unknown } | undefined>, hash: string, idb: ReturnType<typeof fakeIndexedDB>) {
+async function bootPage(handler: (c: Call) => { status: number; body?: unknown } | undefined | Promise<{ status: number; body?: unknown } | undefined>, hash: string, idb: ReturnType<typeof fakeIndexedDB>, savedProjects?: string) {
   disposePage();
   dom?.window.close();
   dom = new JSDOM('<!doctype html><html><body></body></html>', { url: `http://localhost:4040/dashboard/console/${hash}`, pretendToBeVisual: true });
@@ -235,6 +235,7 @@ async function bootPage(handler: (c: Call) => { status: number; body?: unknown }
   Object.defineProperty(dom.window.navigator, 'locks', { configurable: true, value: locksOverride ?? serializedLocks() });
   g.requestAnimationFrame = (cb: FrameRequestCallback) => setTimeout(cb, 0);
   dom.window.localStorage.setItem('instar_token', 'tok');
+  if (savedProjects !== undefined) dom.window.localStorage.setItem('instar_chat_projects_open', savedProjects);
   calls = [];
   g.fetch = async (url: string, init: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array } = {}) => {
     const owner = bootContext.getStore();
@@ -294,6 +295,68 @@ function verifySigned(c: Call, publicKey: string, host = 'localhost:4040') {
 }
 
 describe('Conversations page', () => {
+  it.each(['fresh', 'still waiting', 'already complete'])('rechecks a slow list once through the poller: %s', async mode => {
+    const { idb } = await seeded();
+    let reads = 0;
+    const { doc, page } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) {
+        reads++;
+        const slow = mode === 'still waiting' || (mode === 'fresh' && reads === 1);
+        return { status: 200, body: { listCoverageComplete: !slow, nextCursor: null,
+          conversations: [{ platform: 'telegram', id: 7, title: slow ? 'Saved garden' : 'Fresh garden', machine: 'slow' }],
+          pool: { failed: [], readAgainMs: 200, waiting: slow
+            ? [{ machineId: 'slow', state: 'answering', rowsAt: '2026-12-01T12:01:00.000Z' }] : [] } } };
+      }
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [] } };
+      if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 0, items: [] } };
+    }, '#/work/chats', idb);
+    await vi.waitFor(() => expect(doc.querySelector('.chat-row')).not.toBeNull());
+    await vi.advanceTimersByTimeAsync(1200);
+    await vi.waitFor(() => expect(doc.querySelector('.chat-row')?.textContent).toContain(
+      mode === 'still waiting' ? 'Saved garden' : 'Fresh garden'));
+    expect(page.failedEl.hidden).toBe(mode !== 'still waiting');
+    await vi.waitFor(() => expect(reads).toBe(mode === 'already complete' ? 1 : 2));
+  });
+
+  it('dates remembered chats until a fresh answer arrives and clears the list on sign-out', async () => {
+    const { idb } = await seeded();
+    const rowsAt = '2026-12-01T12:01:00.000Z';
+    const list = { listCoverageComplete: false, nextCursor: null, conversations: [
+      { platform: 'telegram', id: 7, title: 'Garden', machine: 'slow', lastPreview: 'Seeds', unreadCount: 3 },
+    ], pool: { waiting: [{ machineId: 'slow', state: 'answering', rowsAt }], failed: [] } };
+    const { doc, page } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: list };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [] } };
+      if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 0, items: [] } };
+    }, '#/work/chats', idb);
+    const row = () => doc.querySelector('a.chat-row[href="#/work/chats?c=telegram%3A7"]');
+    await vi.waitFor(() => expect(row()?.textContent).toContain('Last checked'));
+    expect(calls.some(c => c.url.startsWith('/mobile/conversations?') && c.url.includes('waiting=1'))).toBe(true);
+    expect(row()?.textContent).toContain('Seeds');
+    expect(row()?.textContent).toContain('Unread then');
+    expect(row()?.querySelector('.chat-unread')).toBeNull();
+    expect(page.failedEl.hidden).toBe(false);
+    expect(page.failedEl.textContent).not.toContain('slow');
+    page.peerNames = { slow: 'Garden', second: 'Lake' };
+    page.applyList({ ...list, conversations: [...list.conversations,
+      { platform: 'telegram', id: 8, title: 'Orchard', machine: 'second' }],
+      pool: { failed: [], waiting: [...list.pool.waiting, { machineId: 'second', state: 'answering', rowsAt }] } }, false);
+    expect(page.failedEl.textContent).toContain('Garden and one more');
+    expect(page.failedEl.textContent).not.toContain('Last checked');
+    expect(doc.querySelectorAll('.chat-row-saved')).toHaveLength(2);
+    page.applyList({ ...list, pool: { failed: [] }, listCoverageComplete: true }, false);
+    expect(row()?.querySelector('.chat-row-saved')).toBeNull();
+    expect(row()?.textContent).not.toContain('Unread then');
+    expect(row()?.querySelector('.chat-unread')?.textContent).toBe('3');
+    expect(page.failedEl.hidden).toBe(true);
+    page.applyList(list, false);
+    page.hideSaved(true);
+    expect(page.rows).toEqual([]);
+    expect(row()).toBeNull();
+  });
+
   it('offers Check in without a link back to the same list when there is no Chief conversation', async () => {
     const { doc } = await boot(c => {
       if (c.url === '/chief-of-staff') return { status: 200, body: {
@@ -1034,7 +1097,10 @@ describe('Conversations page', () => {
     }, '#/work/chats', idb);
     const toggle = () => doc.querySelector<HTMLButtonElement>('[data-section="agent-work"]');
     const link = (id: number) => 'a.chat-row[href="#/work/chats?c=telegram%3A' + id + '"]';
-    await vi.waitFor(() => expect(doc.querySelector('.chat-group-children ' + link(6))).toBeTruthy());
+    await vi.waitFor(() => expect(doc.querySelector('.chat-project-toggle')).toBeTruthy());
+    expect(doc.querySelector(link(6))).toBeNull();
+    doc.querySelector<HTMLButtonElement>('.chat-project-toggle')!.click();
+    expect(doc.querySelector('.chat-project-children ' + link(6))).toBeTruthy();
     await vi.waitFor(() => expect(toggle()?.getAttribute('aria-expanded')).toBe('false'));
     expect(toggle()?.querySelector('.chat-unread')?.textContent).toBe('2');
     expect(doc.querySelector(link(7))).toBeNull();
@@ -1110,7 +1176,8 @@ describe('Conversations page', () => {
     expect(chat(7)).toBeNull();
     for (const id of [8, 9, 10]) expect(chat(id)).toBeTruthy();
     toggle()!.click();
-    expect(chat(7)?.textContent).toContain('Parent unknown');
+    expect(chat(7)?.textContent).toContain('Trail 7');
+    expect(chat(7)?.textContent).not.toContain('Parent unknown');
     toggle()!.click();
     page.applyList({ ...list, listCoverageComplete: false, pool: { failed: [{ machineId: 'peer', reason: 'unreachable' }] } }, false);
     expect(toggle()?.textContent).toContain('1 conversation');
@@ -1538,19 +1605,29 @@ describe('Conversations page', () => {
         ...LIST(), conversations: LIST().conversations.map(r => r.id === 4 ? { ...r, parentConversationKey: 'telegram:3' } : r),
       } };
       if (c.url.split('?')[0] === '/needs') return { status: 200, body: { complete: true, count: 1, items: [{ title: 'Which day?', action: { kind: 'href', href } }] } };
-      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, viewer: { role: 'owner' }, projects: [
         { conversationKey: 'telegram:3', title: 'Old name', state: 'moving', stateWords: 'Waiting on us until Friday' }, { conversationKey: 'telegram:99', title: 'Library project', conversationName: '📚 Books' },
       ] } };
     }, '#/work/chats', idb);
     await vi.waitFor(() => expect(doc.querySelector('.chat-question-link')?.getAttribute('href')).toBe(href));
-    expect(doc.querySelector('.chat-project-row')?.getAttribute('aria-expanded')).toBe('true');
-    doc.querySelector<HTMLButtonElement>('.chat-project-row')!.click();
+    const arrow = () => doc.querySelector<HTMLButtonElement>('.chat-project-toggle')!;
+    expect(arrow()).toBeTruthy();
+    expect(arrow().getAttribute('aria-expanded')).toBe('false');
+    expect(doc.querySelector('.chat-project-row .chat-question-link')?.textContent).toBe('View question');
+    arrow().click();
+    expect(arrow().getAttribute('aria-expanded')).toBe('true');
+    arrow().click();
     expect(doc.querySelector('.chat-question-link')?.getAttribute('href')).toBe(href);
-    expect(doc.querySelector('.chat-project-row')?.getAttribute('aria-expanded')).toBe('false');
     expect(doc.querySelector('.chat-project-row .chat-row-title')?.textContent).toBe('Loose');
-    expect(doc.querySelector('.chat-project-row .chat-project-status')?.textContent).toBe('Waiting on us until Friday');
-    expect(doc.querySelector('.chat-project-chat .chat-project-status')?.textContent).toBe('Unknown');
-    expect(doc.querySelector('.chat-project-chat .chat-row-title')?.textContent).toBe('📚 Books');
+    expect(doc.querySelector('.chat-project-row .chat-project-status')).toBeNull();
+    expect(doc.querySelector('a[href$="telegram%3A99"] .chat-row-title')?.textContent).toBe('📚 Books');
+    const section = () => doc.querySelector<HTMLButtonElement>('[data-section="projects"]')!;
+    expect(section().getAttribute('aria-expanded')).toBe('true');
+    section().click();
+    expect(section().getAttribute('aria-expanded')).toBe('false');
+    expect(doc.querySelector('.chat-project-row .chat-question-link')?.getAttribute('href')).toBe(href);
+    expect(doc.querySelector('a[href$="telegram%3A99"]')).toBeNull();
+    section().click();
     const chip = (name: string) => [...doc.querySelectorAll<HTMLButtonElement>('.chat-view-toggle button')].find(b => b.textContent === name)!;
     chip('All').click();
     expect(doc.querySelectorAll('a.chat-row')).toHaveLength(4);
@@ -1632,7 +1709,7 @@ describe('Conversations page', () => {
     expect([...doc.querySelectorAll('.chat-row-title')].map(n => n.textContent)).toEqual(['Chief of Staff', 'Deep', 'Brook']);
   });
 
-  it('a group linked to a tracked project shows the project mark, its status chip and, open, an "Open project" link; plain groups stay plain', async () => {
+  it('a project opens its exact conversation even before the main chat loads, while plain groups stay plain', async () => {
     const { idb } = await seeded();
     const effB = { kind: 'effort', id: 'eff-b' };
     const plain = { ref: { kind: 'conversation', platform: 'telegram', chatId: '-100', topicId: 3 }, title: 'T3', kind: 'conversation', role: 'worker',
@@ -1648,30 +1725,20 @@ describe('Conversations page', () => {
       if (c.url === '/work/projects') return { status: 200, body: { projects: [{ key: 'telegram:9', conversationKey: 'telegram:9', title: 'App project', state: 'waiting-on-you' }] } };
       return undefined;
     }, '#/work/chats', idb);
-    await vi.waitFor(() => expect(doc.querySelector('.chat-project-status')?.textContent).toBe('Needs you'), { interval: 5 });
-    const rows = [...doc.querySelectorAll('.chat-effort-row:not(.chat-section-toggle)')] as HTMLButtonElement[];
-    expect(rows).toHaveLength(2);
-    const [proj, folder] = rows;
-    expect(proj.classList.contains('chat-project-row')).toBe(true);
-    expect(proj.querySelector('.chat-group-icon-project svg')).not.toBeNull();
-    expect(proj.querySelector('.chat-project-status')?.textContent).toBe('Needs you');
-    expect(proj.querySelector('.chat-project-status')?.classList.contains('tone-attn')).toBe(true);
-    // The tracked project's own title names the row (the group was titled "<b>App work</b>").
-    expect(proj.querySelector('.chat-row-title')?.textContent).toBe('App project');
-    expect(proj.getAttribute('aria-label')).toBe('Project App project, Needs you, 2 conversations, 3 unread');
-    // Two sections, as on the iPhone: "Projects" above the project row, "Groups" above the plain one.
-    const labels = [...doc.querySelectorAll('.chat-rows > .chat-section-toggle, .chat-rows > .chat-effort-row')].map((x) => x.classList.contains('chat-section-toggle') ? x.querySelector('.chat-row-title')?.textContent : `row:${x.querySelector('.chat-row-title')!.textContent}`);
-    expect(labels.slice(0, 4)).toEqual(['Projects', 'row:App project', 'Groups', 'row:Misc']);
-    expect(folder.classList.contains('chat-project-row')).toBe(false);
-    expect(folder.querySelector('.chat-project-status, .chat-group-icon-project')).toBeNull();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-project-toggle')).toBeTruthy());
+    const project = doc.querySelector('.chat-project-row')!;
+    expect(project.querySelector('.chat-group-icon-project, .chat-kind')).toBeNull();
+    expect(project.querySelector('.chat-row-title')?.textContent).toBe('App project');
+    expect(project.querySelector('a.chat-row')?.getAttribute('href')).toBe('#/work/chats?c=telegram%3A9');
+    expect(project.querySelector('.chat-unread')?.textContent).toBe('3');
+    expect(project.textContent).toContain('2 more chats');
+    expect(project.textContent).toContain('Needs you');
+    const folder = doc.querySelector('button.chat-effort-row:not(.chat-section-toggle)')!;
     expect(folder.getAttribute('aria-label')).toBe('Group Misc, 1 conversation');
-    expect(proj.getAttribute('aria-expanded')).toBe('true');
-    proj.click();
-    expect(doc.querySelector('a.chat-open-project')).toBeNull();
-    doc.querySelector<HTMLButtonElement>('.chat-project-row')!.click();
-    const open = doc.querySelector('a.chat-open-project') as HTMLAnchorElement;
-    expect(open.textContent).toBe('Open project');
-    expect(open.getAttribute('href')).toBe('#/work/board?project=telegram%3A9');
+    expect(folder.querySelector('.chat-project-status, .chat-group-icon-project')).toBeNull();
+    project.querySelector<HTMLButtonElement>('.chat-project-toggle')!.click();
+    expect(doc.querySelectorAll('.chat-project-children a.chat-row')).toHaveLength(2);
+    expect(doc.querySelector('.chat-project-children a[href$="telegram%3A9"]')).toBeNull();
   });
 
   it('keeps the first grouped list free of temporary chat targets while projects arrive', async () => {
@@ -1695,30 +1762,119 @@ describe('Conversations page', () => {
     expect(doc.querySelector('.chat-rows')?.textContent).toContain('Loose');
   });
 
-  it('opens projects by default and remembers a nested choice across a project fold', async () => {
+  it('shows the main chat once and keeps a same-named child at one level behind its own arrow', async () => {
     const { idb } = await seeded();
     const child = worker(4);
     child.primaryPath.push({ ref: { kind: 'effort', id: 'sub' }, title: 'Beds' });
     const { doc } = await boot(c => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
-      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: LIST() };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { ...LIST(), conversations: LIST().conversations.map(r => r.id === 4
+        ? { ...r, title: LIST().conversations[1].title, lastPreview: 'Newest child', lastActivity: new Date(Date.now() + 5000).toISOString() } : r) } };
       if (c.url.startsWith('/mobile/conversation-graph/roots?view=all')) return { status: 200, body: { ...GRAPH, items: [worker(2), child] } };
       if (c.url === '/work/projects') return { status: 200, body: { projects: [{ key: 'telegram:2', title: 'Garden' }] } };
     }, '#/work/chats', idb);
-    const nested = () => doc.querySelector<HTMLButtonElement>('.chat-nested');
-    const project = () => doc.querySelector<HTMLButtonElement>('.chat-project-row')!;
-    await vi.waitFor(() => expect(nested()?.textContent || '').toContain('Beds'));
-    expect(nested()?.getAttribute('aria-expanded')).toBe('false');
-    nested()!.click();
-    project().click();
-    expect(nested()).toBeNull();
-    project().click();
-    expect(nested()?.getAttribute('aria-expanded')).toBe('true');
-    expect(doc.querySelectorAll('.chat-subgroup a.chat-row')).toHaveLength(1);
-    expect(JSON.parse(localStorage.getItem('instar_chat_group_folds')!)).toHaveLength(2);
+    const arrow = () => doc.querySelector<HTMLButtonElement>('.chat-project-toggle')!;
+    await vi.waitFor(() => expect(arrow()).toBeTruthy());
+    const project = doc.querySelector('.chat-project-row')!;
+    expect(project.querySelector('a.chat-row')?.getAttribute('href')).toBe('#/work/chats?c=telegram%3A2');
+    expect(project.querySelector('.chat-row-preview')?.textContent).toBe('Newest child');
+    expect(project.textContent).toContain('1 more chat');
+    expect(project.querySelectorAll('.chat-unread')).toHaveLength(1);
+    expect(project.querySelector('.chat-row-time')).toBeTruthy();
+    expect(arrow().getAttribute('aria-expanded')).toBe('false');
+    expect(doc.querySelector('.chat-project-children')).toBeNull();
+    arrow().click();
+    expect(arrow().getAttribute('aria-expanded')).toBe('true');
+    expect(doc.querySelector('.chat-nested')).toBeNull();
+    expect([...doc.querySelectorAll('.chat-project-children a.chat-row')].map(a => a.getAttribute('href'))).toEqual(['#/work/chats?c=telegram%3A4']);
+    expect(doc.querySelectorAll('.chat-rows a[href$="telegram%3A2"]')).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem('instar_chat_group_folds')!)).toHaveLength(1);
+    arrow().click();
+    expect(doc.querySelector('.chat-project-children')).toBeNull();
   });
 
-  it('a single-chat project is shown as the chat itself and the Projects section remembers collapse', async () => {
+  it('keeps an old unread hint on a folded project without turning it into a current count', async () => {
+    const { idb } = await seeded();
+    const rowsAt = '2026-12-01T12:01:00.000Z';
+    const list = { listCoverageComplete: false, nextCursor: null, conversations: [
+      { platform: 'telegram', id: 7, title: 'Garden', machine: 'here', lastPreview: 'Welcome' },
+      { platform: 'telegram', id: 8, title: 'Mint', parentConversationKey: 'telegram:9', machine: 'slow', lastActivity: '2026-12-01T11:00:00Z', lastPreview: 'Seeds', unreadCount: 3 },
+      { platform: 'telegram', id: 9, title: 'Herbs', parentConversationKey: 'telegram:7', machine: 'slow', lastActivity: '2026-12-01T12:00:00Z', lastPreview: 'Newer', unreadCount: 0 },
+    ], pool: { waiting: [{ machineId: 'slow', state: 'answering', rowsAt }], failed: [] } };
+    const { doc, page } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: list };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, projects: [{ key: 'telegram:7', title: 'Garden' }] } };
+    }, '#/work/chats', idb);
+    const row = () => doc.querySelector('.chat-project-row');
+    await vi.waitFor(() => expect(row()?.textContent).toContain('Unread then'));
+    expect(row()?.querySelector('.chat-unread')).toBeNull();
+    expect(doc.querySelector('.chat-project-children')).toBeNull();
+    expect(row()?.querySelector('.chat-row-preview')?.textContent).toBe('Newer');
+    const toggle = () => doc.querySelector<HTMLButtonElement>('.chat-project-row button.chat-project-toggle')!;
+    toggle().click();
+    expect(doc.querySelector('.chat-project-children .chat-row')?.textContent).toContain('Unread then');
+    expect(doc.querySelector('.chat-project-children .chat-unread')).toBeNull();
+    toggle().click();
+    page.applyList({ ...list, pool: { failed: [] }, listCoverageComplete: true }, false);
+    expect(row()?.textContent).not.toContain('Unread then');
+    expect(row()?.querySelector('.chat-unread')?.textContent).toBe('3');
+  });
+
+  it('a project key alone never exposes an absent app chat or its hidden preview', async () => {
+    const { idb } = await seeded();
+    const id = '23456789-abcd-4123-8123-0123456789ab';
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: LIST() };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: true, viewer: { role: 'owner' }, projects: [
+        { key: id, conversationKey: id, title: 'Garden', conversationName: 'Private name', cards: [{ id: 'mint', conversationKey: 'telegram:4' }] },
+      ] } };
+    }, '#/work/chats', idb);
+    await vi.waitFor(() => expect(doc.querySelector('.chat-project-row')?.textContent).toContain('Show chats'));
+    expect(doc.querySelector('.chat-project-row')?.textContent).not.toContain('Private name');
+    expect(doc.querySelector('.chat-project-row a.chat-row')).toBeNull();
+    doc.querySelector<HTMLButtonElement>('.chat-project-missing')!.click();
+    expect(doc.querySelector('.chat-project-children a')?.getAttribute('href')).toBe('#/work/chats?c=telegram%3A4');
+    expect(doc.querySelector('.chat-project-row')?.textContent).toContain('1 more chat');
+  });
+
+  it('keeps the chat tree behind the project arrow and orders siblings by newest message', async () => {
+    const { idb } = await seeded();
+    const rows = [[20, 'Home', 0], [21, 'Garden', 20], [22, 'Calendar', 21], [23, 'Beds', 20]];
+    const { doc } = await boot(c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: {
+        conversations: rows.map(([id, title, parent]) => ({ platform: 'telegram', id, title,
+          lastActivity: new Date(1700000000000 + Number(id) * 60000).toISOString(), unreadCount: id === 22 ? 2 : 0,
+          ...(parent ? { parentConversationKey: 'telegram:' + parent } : {}) })), nextCursor: null } };
+      if (c.url === '/work/projects') return { status: 200, body: { complete: false, projects: [{ key: 'telegram:20', title: 'Old project name' }] } };
+    }, '#/work/chats', idb);
+    const branch = () => doc.querySelector<HTMLButtonElement>('.chat-project-children button.chat-project-toggle')!;
+    const root = () => doc.querySelector<HTMLButtonElement>('.chat-project-row button.chat-project-toggle')!;
+    const titles = () => [...doc.querySelectorAll('.chat-project-children .chat-row-title')].map(t => t.textContent);
+    await vi.waitFor(() => expect(root()).toBeTruthy());
+    expect(doc.body.textContent).toContain('Some projects could not be checked.');
+    expect(doc.querySelector('.chat-project-row .chat-row-title')?.textContent).toBe('Home');
+    expect(doc.querySelector('.chat-project-row')?.textContent).toContain('3 more chats');
+    expect(doc.querySelector('.chat-project-row .chat-unread')?.textContent).toBe('2');
+    root().click();
+    expect(titles()).toEqual(['Beds', 'Garden']);
+    expect(branch()).toBeTruthy();
+    const badge = (id: number) => doc.querySelector('.chat-project-children a[href$="telegram%3A' + id + '"] .chat-unread');
+    expect(badge(21)?.textContent).toBe('2');
+    branch().click();
+    expect(badge(21)).toBeNull();
+    expect(badge(22)?.textContent).toBe('2');
+    expect(titles()).toEqual(['Beds', 'Garden', 'Calendar']);
+    root().click();
+    expect(titles()).toEqual([]);
+    root().click();
+    expect(titles()).toEqual(['Beds', 'Garden', 'Calendar']);
+    expect(doc.querySelector('.chat-project-children')?.textContent).not.toContain('Related chats');
+  });
+
+  it('a single-chat project has no count label or arrow and opens the chat directly', async () => {
     const { idb } = await seeded();
     const single = { ...worker(2), title: 'Build chat' };
     const graph = { items: [single], partial: false, nextCursor: null };
@@ -1731,25 +1887,13 @@ describe('Conversations page', () => {
       return undefined;
     }, '#/work/chats', idb);
     await vi.waitFor(() => expect(doc.querySelector('.chat-project-chat')).toBeTruthy(), { interval: 5 });
-    const projectSection = doc.querySelector('.chat-section-toggle[data-section=projects]') as HTMLButtonElement;
-    expect(projectSection.getAttribute('aria-expanded')).toBe('true');
-    expect(projectSection.querySelector('.chat-unread')).toBeNull();
+    expect(doc.querySelector('.chat-project-toggle')).toBeNull();
+    expect(doc.querySelector('.chat-project-row')?.textContent).not.toContain('more chat');
     expect(doc.querySelector('.chat-project-chat .chat-row-title')?.textContent).toBe('Build chat');
     expect(doc.querySelector('.chat-project-chat .chat-project-status')?.textContent).toBe('Needs you');
     expect(doc.querySelector('.chat-project-chat .chat-unread')?.textContent).toBe('2');
     expect(doc.querySelector('.chat-rows a.chat-open-project')).toBeNull();
     expect(doc.querySelector('.chat-project-chat .chat-kind')).toBeNull();
-    projectSection.focus();
-    projectSection.click();
-    const closedSection = doc.querySelector('.chat-section-toggle[data-section=projects]') as HTMLButtonElement;
-    expect(closedSection.getAttribute('aria-expanded')).toBe('false');
-    expect(closedSection.querySelector('.chat-row-title')?.textContent).toBe('Projects');
-    expect(closedSection.querySelector('.chat-unread')?.textContent).toBe('2');
-    expect(doc.querySelector('.chat-project-chat')).toBeNull();
-    expect(dom.window.localStorage.getItem('instar_chat_projects_open')).toBe('false');
-    expect(document.activeElement).toBe(closedSection);
-    closedSection.focus();
-    closedSection.click();
     const reopened = doc.querySelector('.chat-project-chat') as HTMLAnchorElement;
     expect(reopened).toBeTruthy();
     reopened.click();
@@ -1823,22 +1967,33 @@ describe('Conversations page', () => {
     expect(doc.querySelector('.chat-effort-row:not(.chat-section-toggle)')).toBeNull();
   });
 
-  it('a folded Projects header keeps the most serious warning visible with no unread count', async () => {
+  it('keeps Projects folded across reloads and restores the project row without inventing unread messages', async () => {
     const { idb } = await seeded();
     const graph = { items: [worker(2)], partial: false, nextCursor: null };
-    const { doc } = await boot((c) => {
-      if (c.url.startsWith('/mobile/browser-devices/status')) { dom.window.localStorage.setItem('instar_chat_projects_open', 'false'); return { status: 200, body: STATUS }; }
+    const load = (saved?: string) => boot((c) => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: 2, platform: 'telegram', title: 'Build chat', lastActivity: at(), lastPreview: '', unreadCount: 0 }], pinned: null, nextCursor: null } };
       if (c.url.startsWith('/mobile/conversation-graph/roots?view=all')) return { status: 200, body: graph };
       if (c.url === '/work/projects') return { status: 200, body: { projects: [{ key: 'telegram:2', conversationKey: 'telegram:2', title: 'Build project', state: 'stalled' }] } };
       return undefined;
-    }, '#/work/chats', idb);
-    await vi.waitFor(() => expect(doc.querySelector('.chat-section-toggle[data-section=projects]')).toBeTruthy(), { interval: 5 });
-    const head = doc.querySelector('.chat-section-toggle[data-section=projects]') as HTMLButtonElement;
-    expect(head.getAttribute('aria-expanded')).toBe('false');
-    expect(head.querySelector('.chat-project-status')?.textContent).toBe('Stuck');
-    expect(head.getAttribute('aria-label')).toContain('Stuck');
-    expect(head.querySelector('.chat-unread')).toBeNull();
+    }, '#/work/chats', idb, saved);
+    const section = (page: Document) => page.querySelector<HTMLButtonElement>('[data-section="projects"]')!;
+    const first = await load();
+    await vi.waitFor(() => expect(section(first.doc)?.getAttribute('aria-expanded')).toBe('true'));
+    section(first.doc).click();
+    expect(first.doc.querySelector('.chat-project-row')).toBeNull();
+    const saved = localStorage.getItem('instar_chat_projects_open');
+    expect(saved).toBe('false');
+    const { doc } = await load(saved!);
+    await vi.waitFor(() => expect(section(doc)?.getAttribute('aria-expanded')).toBe('false'));
+    expect(doc.querySelector('.chat-project-row')).toBeNull();
+    expect(section(doc).querySelector('.chat-unread')).toBeNull();
+    section(doc).click();
+    expect(localStorage.getItem('instar_chat_projects_open')).toBe('true');
+    await vi.waitFor(() => expect(doc.querySelector('.chat-project-row')).toBeTruthy());
+    expect(doc.querySelector('.chat-project-row .chat-row-title')?.textContent).toBe('Build chat');
+    expect(doc.querySelector('.chat-project-row .chat-unread')).toBeNull();
+    expect(doc.querySelector('.chat-project-row .chat-project-status')?.textContent).toBe('Stuck');
   });
 
   it('the projects read fails: every group looks plain', async () => {
