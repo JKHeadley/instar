@@ -120,7 +120,7 @@ export interface WorkBoardRouteDeps {
    * machine's reader rejects the record and stops copying this machine's work-card stream). Absent ⇒ unreadable, so the
    * agent withdraw and restore refuse 409 `mixed-versions`: never written blind.
    */
-  agentArchivePeers?: () => PeerReadiness;
+  agentArchivePeers?: (destination?: boolean) => PeerReadiness;
   /**
    * agent-work-cards-default §2: the runtime's note writer (conversation event first, pointer by the holder) and the
    * card's last note. Absent ⇒ the notes route answers 503 `notes-unavailable`.
@@ -475,7 +475,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
         const claimed = typeof body.session === 'string' ? body.session : typeof hdr === 'string' ? hdr : undefined;
         const peers = deps.agentArchivePeers ?? ((): PeerReadiness => ({ ok: false, reason: 'peers-unreadable' }));
         const r = kind === 'archive'
-          ? svc.agentWithdraw(p, id, { reason: fields.reason, writerBinding: claimed }, { phoneOnly: deps.phoneOnlyCard?.(id) === true, peers })
+          ? svc.agentWithdraw(p, id, { reason: fields.reason, destination: fields.destination, writerBinding: claimed }, { phoneOnly: deps.phoneOnlyCard?.(id) === true, peers })
           : svc.agentRestore(p, id, { names: fields.names, writerBinding: claimed }, { peers });
         if (r.ok) {
           const rec = svc.recordsOf(id).find((x) => x.id === r.recordId);

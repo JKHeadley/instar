@@ -2740,6 +2740,8 @@ export interface MachineCapacity {
     /** agent-withdraw-own-card: this build's work-card reader accepts an agent archive / unarchive tap (a build
      *  capability, always advertised). The agent's withdraw writes only when every other machine advertises it. */
     agentArchiveReader?: boolean;
+    /** Understands an agent archive that identifies where started work is recorded. */
+    agentDestinationReader?: boolean;
     /** work-front-doors §3.1: this build verifies Chief of Staff tree import receipts (`cos-tree-import`) in the
      *  conversation graph. A build capability, advertised whatever the import switch says; the importer runs only
      *  when every other graph member advertises it (older builds refuse such receipts). */

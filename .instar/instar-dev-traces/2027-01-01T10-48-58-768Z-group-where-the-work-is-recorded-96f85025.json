@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-where-the-work-is-recorded",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T10:48:58.768Z",
+  "artifactPath": "upgrades/side-effects/group-where-the-work-is-recorded.md",
+  "artifactSha256": "086f74060218792545f19f276cce3ac61ff752b51c42d1479ed3b753e6e814a9",
+  "coveredFiles": [
+    "dashboard/console/work.js",
+    "src/commands/server.ts",
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/core/types.ts",
+    "src/core/workBoardViews.ts",
+    "src/data/awareness/agent-withdraw-own-card.md",
+    "src/server/routes.ts",
+    "src/server/workBoardRoutes.ts",
+    "tests/e2e/agent-work-cards-alive.test.ts",
+    "tests/integration/work-board-routes.test.ts",
+    "tests/unit/work-card-agent-withdraw.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This changes the archive rules for internal work and the way other computers read the record. It needs the server and board checks.",
+  "eli16Path": "upgrades/side-effects/where-the-work-is-recorded.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-where-the-work-is-recorded.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "731ae8e960683e3ea7fedb42106d3d96f4aa038503c77f7df71daf5d2852e5d4",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2027-01-01T10:48:59.767Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

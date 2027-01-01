@@ -1,0 +1,173 @@
+{
+  "ts": "2027-01-01T10:49:22.893Z",
+  "slug": "group-where-the-work-is-recorded",
+  "headCommit": "2494a1fdbb84b84856f4a10e12392e53f231d21b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 120,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/work.js",
+      "src/commands/server.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/types.ts",
+      "src/core/workBoardViews.ts",
+      "src/data/awareness/agent-withdraw-own-card.md",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 85,
+    "deletedLines": 35
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "731ae8e960683e3ea7fedb42106d3d96f4aa038503c77f7df71daf5d2852e5d4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This changes the archive rules for internal work and the way other computers read the record. It needs the server and board checks.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T10-48-58-768Z-group-where-the-work-is-recorded-96f85025.json",
+      "hash": "16ba6c1d83d12b24cd70a5295049b39c3b59312b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-where-the-work-is-recorded.md",
+      "hash": "da093522aa1a3b89f464007e2fa4b38b30f231c6",
+      "stagedHash": "da093522aa1a3b89f464007e2fa4b38b30f231c6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 105
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 212
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 166
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 349
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 104
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 253
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 178
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 175
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2315
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1730
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/work.js",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "4bbb8047d3d2defa9ea56d885879baec8f7e5a90",
+        "stagedBlob": "eeaf61a9c6fa23a3f4ced1426a65bee4519d77aa"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ef85dffcaa18b8ceb482de8754518904b1834640",
+        "stagedBlob": "e208ed4ba3cd5cda31eab5577b1cc43a297f3f26"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 34,
+        "deleted": 13,
+        "baseBlob": "c4631094820876e6e7f845f61666686f7bebb1b3",
+        "stagedBlob": "1c3bfe682b0d3be7236d93ee238fc89373a67cd9"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 27,
+        "deleted": 13,
+        "baseBlob": "d770042af9a521e933985115496c99e573836c45",
+        "stagedBlob": "7289b6fa6678f3fabd4b7cc05d1e0ee0918e409d"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7c3a54a06ff95e7d8a7ad559b09fb4d01adc668b",
+        "stagedBlob": "86972b8710ad86540e08c127b3822695a784fc55"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "c33d1193a4b0e5efdf877b97b7e5e4e3edfcf13e",
+        "stagedBlob": "ba37e8ffd53783851142d8072a2afa362bf98d76"
+      },
+      {
+        "path": "src/data/awareness/agent-withdraw-own-card.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c9185fe5d1b4cd62d4db7fa6b5a7b59fdd3ae38a",
+        "stagedBlob": "0c6fdd4129377530522cfa72f8c8cea445eca8b2"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3a3c3c46dc4caa5196a686f2e04d7c5664ee1eba",
+        "stagedBlob": "b52bd8c8ee9d54c7be1616856a9a5f5312721a66"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d5ccac0892b59be94948e6b45d1cc513ffd76f68",
+        "stagedBlob": "c1ca09feb361c3b03c78a12459f4dc3f92fdb5cd"
+      }
+    ]
+  }
+}
