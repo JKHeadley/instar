@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-receiptagain",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T23:10:49.796Z",
+  "artifactPath": "upgrades/side-effects/group-receiptagain.md",
+  "artifactSha256": "b1fb5c8e73f6e894299176791cd80e9687151bed002c45464cdaf3899de33bcb",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/A2ARedeliverySentinel.ts",
+    "tests/e2e/threadline/local-handoff-receipt-alive.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This change adjusts existing behavior and uses the existing agent configuration and runtime services.",
+  "eli16Path": "upgrades/side-effects/receiptagain.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-receiptagain.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fd9e79b85299ecec563549b36f963c9acf88b3439a120676620ccf29e871d936",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T23:10:50.140Z"
+  }
+}

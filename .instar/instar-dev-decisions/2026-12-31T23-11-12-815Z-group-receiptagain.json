@@ -1,0 +1,81 @@
+{
+  "ts": "2026-12-31T23:11:12.815Z",
+  "slug": "group-receiptagain",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 137,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/A2ARedeliverySentinel.ts"
+    ],
+    "addedLines": 115,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fd9e79b85299ecec563549b36f963c9acf88b3439a120676620ccf29e871d936",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This change adjusts existing behavior and uses the existing agent configuration and runtime services.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T23-10-49-796Z-group-receiptagain-ad8b6cd8.json",
+      "hash": "a227fda4f460fd488082e1461e5530b2f56a6880",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-receiptagain.md",
+      "hash": "b99f5b82d3804ec85e334574bf0618c200aab118",
+      "stagedHash": "b99f5b82d3804ec85e334574bf0618c200aab118"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 127
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "da4c95fcd11235f504141b0ed179601a577bd63f",
+        "stagedBlob": "a95e2b3a00d4dcc2eac337936d9a965bbb1d68cf"
+      },
+      {
+        "path": "src/monitoring/A2ARedeliverySentinel.ts",
+        "added": 113,
+        "deleted": 21,
+        "baseBlob": "b66797ff04c71e4b43538e8fdc9162d4d3c511b7",
+        "stagedBlob": "68a55bc2654b7ca520591d7dea94a1b0e53ddd12"
+      }
+    ]
+  }
+}
