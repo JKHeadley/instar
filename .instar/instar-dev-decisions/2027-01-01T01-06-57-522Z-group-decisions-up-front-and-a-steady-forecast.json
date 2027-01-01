@@ -1,0 +1,101 @@
+{
+  "ts": "2027-01-01T01:06:57.522Z",
+  "slug": "group-decisions-up-front-and-a-steady-forecast",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 17,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/quotaPacing.ts",
+      "src/scaffold/messagingGuide.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 11,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "605dcf518c1f853443df8958062f852bd4bd4eaa9ce92173340b272d1cc944ef",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One text and one calculation."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections. One changes wording that agents read when they write messages; it does not change how a message is sent. The other changes a condition in a calculation that only informs. No secret store and no access token is touched, nothing is deleted, and nobody gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T01-06-30-681Z-group-decisions-up-front-and-a-steady-forecast-c54c189f.json",
+      "hash": "b63a3df6c375a4bcf38b82ebbf59ea1a2e446fe0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-decisions-up-front-and-a-steady-forecast.md",
+      "hash": "7f2b47951639fa8809a5d8e1b325b00fba764adf",
+      "stagedHash": "7f2b47951639fa8809a5d8e1b325b00fba764adf"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 72
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/quotaPacing.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "e8020ec7ab1d1e9dcab305010554fc82228f2ffd",
+        "stagedBlob": "736ab9ef2b8bd7f40f3041832f995618ac487f41"
+      },
+      {
+        "path": "src/scaffold/messagingGuide.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "f329d3e7ba53e92ba8f8821a4da0bb50210621a8",
+        "stagedBlob": "d8b0d9567ed7f0fac2e7b243b6488f8e641e2f09"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f5ca49a26f6f4dfd17fde557d34f472a895a7562",
+        "stagedBlob": "6e6ad68f53948692e65ffd8ef38d018f7d239726"
+      }
+    ]
+  }
+}
