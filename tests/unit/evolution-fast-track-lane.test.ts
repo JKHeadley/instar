@@ -280,3 +280,63 @@ describe('getSessionBrief — what the hook prints', () => {
     expect(evolution.getSessionBrief().onTimeRate).toBeNull();
   });
 });
+
+describe('Agent work list', () => {
+  it('keeps the full list but sends ten identifiers with priority and oldest wait first', () => {
+    expect(evolution.refreshActionWork).toBeTypeOf('function');
+    const now = Date.now();
+    const lows = Array.from({ length: 10 }, (_, i) => seed({ title: 'Task ' + i, priority: 'low', dueBy: hoursFromNow(-1) }));
+    evolution.refreshActionWork(now);
+    const high = seed({ title: 'High', priority: 'high', dueBy: hoursFromNow(-1) });
+    const critical = seed({ title: 'Critical', priority: 'critical', dueBy: hoursFromNow(-1) });
+    evolution.refreshActionWork(now + 3 * 86400000);
+    const letter = evolution.actionWorkLetter(now + 3 * 86400000);
+    expect(letter).toContain('(12). Late: 10.');
+    expect(letter.split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2).split(',')[0]))
+      .toEqual([critical.id, high.id, ...lows.slice(0, 8).map(a => a.id)]);
+    expect(evolution.actionWork()).toHaveLength(12);
+  });
+
+  it('treats an unreadable deadline as undated for important work', () => {
+    expect(evolution.refreshActionWork).toBeTypeOf('function');
+    const a = seed({ title: 'Old entry', priority: 'high', dueBy: 'next week' });
+    evolution.refreshActionWork(Date.parse(a.createdAt) + 15 * 86400000);
+    expect(evolution.actionWork()).toMatchObject([{ id: a.id, reason: 'undated' }]);
+  });
+
+  const day = 86400000;
+  it('keeps overdue work of every priority and only important open work older than fourteen days', () => {
+    expect(evolution.refreshActionWork).toBeTypeOf('function');
+    const high = seed({ title: 'Repair', priority: 'high' });
+    const critical = seed({ title: 'Repair now', priority: 'critical', status: 'in_progress' });
+    seed({ title: 'Later', priority: 'medium' });
+    seed({ title: 'Optional', priority: 'low' });
+    seed({ title: 'Fixed', status: 'completed' });
+    seed({ title: 'Dropped', status: 'cancelled' });
+    const now = Date.parse(critical.createdAt) + 14 * day;
+    const dated = seed({ title: 'Small fix', priority: 'low', dueBy: new Date(now).toISOString() });
+    seed({ title: 'Scheduled', priority: 'critical', dueBy: new Date(now + day).toISOString() });
+    evolution.refreshActionWork(now);
+    expect(evolution.actionWork(now).map(a => a.id)).not.toContain(critical.id);
+    expect(evolution.actionWork(now).map(a => a.id)).not.toContain(dated.id);
+    expect(evolution.refreshActionWork(now + 1)).toBe(3);
+    expect(evolution.actionWork(now + 1).map(a => a.id).sort()).toEqual([high.id, critical.id, dated.id].sort());
+  });
+
+  it('keeps the first wait across checks and restarts, marks day three and resets on a new deadline', () => {
+    expect(evolution.refreshActionWork).toBeTypeOf('function');
+    const a = seed({ title: 'Read the report', dueBy: hoursFromNow(-1) });
+    const now = Date.now();
+    evolution.refreshActionWork(now);
+    evolution.refreshActionWork(now + day);
+    const next = new EvolutionManager({ stateDir: dir });
+    expect(next.actionWork(now + 3 * day - 1)[0].late).toBe(false);
+    expect(next.actionWork(now + 3 * day)[0].late).toBe(true);
+    expect(next.updateAction(a.id, { status: 'completed' })).toBe(false);
+    expect(next.updateAction(a.id, { status: 'cancelled', resolution: ' ' })).toBe(false);
+    next.updateAction(a.id, { dueBy: new Date(now + 4 * day).toISOString() });
+    expect(next.actionWork()).toEqual([]);
+    next.refreshActionWork(now + 5 * day);
+    expect(next.actionWork(now + 5 * day)[0].late).toBe(false);
+  });
+});
