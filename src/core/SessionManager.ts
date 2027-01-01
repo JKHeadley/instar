@@ -31,6 +31,7 @@ import { isInstarSourceTree } from './SourceTreeGuard.js';
 import { AGY_WORK_HOME_NOT_SIGNED_IN, agyHomeForPurpose, agyHomeIsSignedIn, resolveAgyHome } from '../providers/adapters/antigravity-cli/config.js';
 import { ensureAgyWorkHomeMcpCurrent } from '../providers/adapters/antigravity-cli/workHomeMcp.js';
 import { createAgyRunLog, ensureAgyJobScratchRoot, isAgyRunLogPath, sweepAgyJobScratch, markAgyRunLogFinished, pruneAgyRunLogs, readAgyLogHead } from '../providers/adapters/antigravity-cli/slotFolder.js';
+import { parseAgySelectedModel } from '../providers/adapters/antigravity-cli/transport/agyOneShot.js';
 import { agyModelSnapshot } from '../providers/adapters/antigravity-cli/models.js';
 import { agyBoxHoldsMessage } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
 import { AGY_GATES_NOT_READY, AgyCapacityWaitError, AgyHeldMessageStore, AgyJobWalledError, AGY_REPLAY_STAGGER_MS, AGY_RESUME_LOST_NOTICE, agyCapacityWaitNotice, agyGroupSwitchNotice, agyHeldReplayDecision, agyHeldReplayPending, agyNoticeOnce, agyWithdrawnNoticeKey } from './agyCapacityWait.js';
@@ -1104,6 +1105,13 @@ export const INITIAL_MESSAGE_UNSETTLED = 'initial-message-unsettled';
 /** Typed into a session that its usage limit stopped, once that limit is over. */
 const AGY_LIMIT_OVER_LINE = 'The usage limit is over, please go on.';
 
+export interface AgyJobEvidence {
+  modelLabel?: string;
+  model: string;
+  tokens: number | 'unknown';
+  answerPath?: string;
+}
+
 export class SessionManager extends EventEmitter {
   private pendingHeadlessSpawns = 0;
   private pendingScheduledSpawns = 0;
@@ -1530,7 +1538,7 @@ export class SessionManager extends EventEmitter {
   /** D91/D116: does a CLI /usage reading agree the account's group is exhausted? Wired by the server. */
   private agyCliCorroborator: ((accountId: string | null, group: 'gemini' | 'claude-gpt', nowMs: number) => boolean) | null = null;
   /** Live agy job runs: where the wrapper keeps agy's output, and the account it ran on. */
-  private readonly agyJobRuns = new Map<string, { outputFile: string; accountId: string | null; reservationId: string | null; model: string | null; logFile?: string; home?: string }>();
+  private readonly agyJobRuns = new Map<string, { outputFile: string; accountId: string | null; reservationId: string | null; model: string | null; logFile?: string; home?: string; onEvidence?: (evidence: AgyJobEvidence) => void; chosenByHand?: boolean }>();
   /** Memory privacy (docs/specs/memory-privacy.md). Unwired means today's behaviour. */
   private memoryPrivacyWiring?: {
     privacy: MemoryPrivacy;
@@ -3652,7 +3660,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     this.agyJobRuns.delete(session.tmuxSession);
     finishAgyPlacement(antigravityQuotaGate(), run.accountId, run.reservationId, Date.now());
     // D24: confirm from the run's own log that AI-credit overflow stayed off.
-    if (run.logFile) this.checkAgyCreditOverflowFromLog(readAgyLogHead(run.logFile, 4 * 1024 * 1024), run.accountId, session.tmuxSession);
+    const log = run.logFile ? readAgyLogHead(run.logFile, 4 * 1024 * 1024) : '';
+    if (run.logFile) this.checkAgyCreditOverflowFromLog(log, run.accountId, session.tmuxSession);
     if (run.logFile) {
       markAgyRunLogFinished(run.logFile);
       if (isAgyRunLogPath(run.logFile)) pruneAgyRunLogs(path.dirname(run.logFile), { protect: this.liveAgyRunLogs() });
@@ -3680,7 +3689,48 @@ rm()  { "${shimRunner}" rm  "$@"; }
         ? fs.readFileSync(run.outputFile.replace(/\.out$/, '.rc'), 'utf8').trim()
         : '';
       const rc = /^\d+$/.test(rcRaw) ? Number(rcRaw) : null;
+      if (run.onEvidence) {
+        // Only agy's own selection record can identify a model. Never infer it from the pin.
+        // On a clipped log, a later selection could have superseded the last visible one.
+        const label = Buffer.byteLength(log) < 4 * 1024 * 1024 ? parseAgySelectedModel(log) : null;
+        const ids = label ? Object.entries(agyModelSnapshot()?.labels ?? {}).filter(([, value]) => value === label) : [];
+        const result = extractAgyResultJson(output);
+        const total = (result?.usage as { total_tokens?: unknown } | undefined)?.total_tokens;
+        const evidence: AgyJobEvidence = {
+          ...(label ? { modelLabel: label } : {}),
+          model: ids.length === 1 && ids[0][0] ? ids[0][0] : 'unknown',
+          tokens: typeof total === 'number' && Number.isSafeInteger(total) && total > 0 ? total : 'unknown',
+        };
+        if (typeof result?.response === 'string') {
+          // The job ledger is permanent. Keep only the answer, never the combined diagnostic stream.
+          const relative = path.join('ledger', 'job-answers', randomUUID() + '.txt');
+          const target = path.join(this.vaultStateDir, relative);
+          try {
+            fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+            fs.writeFileSync(target, result.response, { mode: 0o600, flag: 'wx' });
+            evidence.answerPath = relative;
+          } catch (err) {
+            // @silent-fallback-ok: keep measured usage without a dangling pointer and still classify quota.
+            console.warn('[SessionManager] Could not keep the Antigravity job answer', err);
+          }
+        }
+        try { run.onEvidence(evidence); } catch (err) {
+          // @silent-fallback-ok: a failed audit write must not prevent quota classification.
+          console.warn('[SessionManager] Could not record Antigravity job evidence', err);
+        }
+      }
       const kind = classifyAgyJobOutput(output, rc);
+      // Only a run whose job file chose Antigravity: for every other job, repeated failures would
+      // send a person a notice that job has never sent.
+      if (kind !== null && run.chosenByHand) {
+        try {
+          fs.mkdirSync(jobDeclaredFailureDir(this.vaultStateDir), { recursive: true });
+          fs.writeFileSync(jobDeclaredFailurePath(this.vaultStateDir, session.tmuxSession), 'Antigravity: ' + kind);
+        } catch (err) {
+          // @silent-fallback-ok: a failed declaration must not prevent walling an exhausted account.
+          console.warn('[SessionManager] Could not declare the Antigravity job failure', err);
+        }
+      }
       if (kind === 'quota-exhausted') {
         const nowMs = Date.now();
         // Reset hint from agy's own diagnostics only (event lines carry the model's text).
@@ -6704,6 +6754,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
      * tool flag). Mutually exclusive with `confinement`, which has its own tool set.
      */
     confinedTools?: string[];
+    /** Refuse before the start instead of moving an Antigravity job to another engine: the caller starts the usual one itself. */
+    noEngineFallback?: boolean;
+    onAgyJobEvidence?: (evidence: AgyJobEvidence) => void;
     /**
      * EVO-008: with `confinedTools`, refuse BEFORE launching when the resolved headless
      * framework cannot apply the confined form (anything but claude-code), instead of
@@ -6943,8 +6996,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
       }
       if (agyPlacement.kind === 'fallback') {
-        if (!agyPlacement.framework) {
-          // D8: no explicitly enabled fallback. Not a failure and not a capacity retry:
+        if (!agyPlacement.framework || options.noEngineFallback) {
+          // A manual pin delegates fallback to the scheduler with the job's usual model.
+          // D8: otherwise there is no explicitly enabled fallback:
           // the scheduler books the run missed and the job's catchUpPolicy decides.
           const retryAtMs = (agyPlacement as { earliestResetMs?: number | null }).earliestResetMs ?? null;
           throw new AgyJobWalledError(agyPlacement.reasons, retryAtMs);
@@ -7206,6 +7260,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (agyJobHome && isAgyJobWrapperScript(headlessSpec.argv[2]) && headlessSpec.argv[3]) {
       this.agyJobRuns.set(tmuxSession, {
         outputFile: agyJobOutputPath(headlessSpec.argv[3]),
+        onEvidence: options.onAgyJobEvidence,
+        chosenByHand: options.noEngineFallback === true,
         accountId: agyPlacement?.kind === 'antigravity' ? agyPlacement.accountId : null,
         reservationId: agyPlacement?.kind === 'antigravity' ? agyPlacement.reservationId : null,
         model: agyJobGroupSwitchModel ?? options.model ?? null,
