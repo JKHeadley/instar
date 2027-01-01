@@ -87,7 +87,8 @@ export class ManifestIntegrity {
 
     // Create a deterministic serialization of everything except _hmac
     const { _hmac, ...rest } = manifest;
-    const payload = ManifestIntegrity.sortedStringify(rest);
+    // Match JSON storage, which omits undefined fields and writes undefined array elements as null.
+    const payload = ManifestIntegrity.sortedStringify(JSON.parse(JSON.stringify(rest)));
 
     return crypto.createHmac('sha256', key).update(payload).digest('hex');
   }

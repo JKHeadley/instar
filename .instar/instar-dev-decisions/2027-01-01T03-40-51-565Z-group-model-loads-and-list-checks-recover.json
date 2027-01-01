@@ -1,0 +1,93 @@
+{
+  "ts": "2027-01-01T03:40:51.565Z",
+  "slug": "group-model-loads-and-list-checks-recover",
+  "headCommit": "7f816cf3aaebcdd05ab3df7faa213771f32c4d28",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 29,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/EmbeddingProvider.ts",
+      "src/security/ManifestIntegrity.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4d3caa2289528a2b6f762ab5f7eb960f5691fd9ba7d264ffc70aa88ee9435a19",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A limit in time for loading the search model again after two failures in a row."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections inside the server. One lets the small search model be loaded again after a failed load, at most once a minute. The other signs the saved list of abilities in the form in which it is saved. The key of that signature in the secret store is neither read anew nor changed, nothing is sent or deleted, and nobody gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T03-40-30-532Z-group-model-loads-and-list-checks-recover-f964ecb4.json",
+      "hash": "403e327094bcbeab8c4d64fb99f0e10b1cd30118",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-model-loads-and-list-checks-recover.md",
+      "hash": "1bafd2386b6351266e23cb2cca51bce44d2cd12f",
+      "stagedHash": "1bafd2386b6351266e23cb2cca51bce44d2cd12f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 74
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/EmbeddingProvider.ts",
+        "added": 18,
+        "deleted": 8,
+        "baseBlob": "61b4d54f74c1c856b749140b6d9059246f0cc153",
+        "stagedBlob": "c2bc921d0e6dbdcac0203db1a355595fee0b4787"
+      },
+      {
+        "path": "src/security/ManifestIntegrity.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "a82ca1c870ec69ead6c083f7f7e791f3a121e279",
+        "stagedBlob": "19b6cef4d0ea91265a49f73c62b477863ed8b61d"
+      }
+    ]
+  }
+}

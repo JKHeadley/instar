@@ -134,3 +134,59 @@ describe('EmbeddingProvider idle-unload', () => {
     expect(pipes[0].dispose).toHaveBeenCalledOnce();
   });
 });
+
+describe('EmbeddingProvider after a failed load', () => {
+  it('limits repeated failures across searches and batches until the next load is due', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      let tries = 0;
+      const provider = new EmbeddingProvider({
+        idleUnloadMs: 0,
+        pipelineFactory: async () => {
+          if (++tries <= 3) throw new Error('offline');
+          return makeMockPipeline();
+        },
+      });
+      await expect(provider.embed('seed')).rejects.toThrow('offline');
+      await expect(provider.embedBatch(['leaf', 'root'])).rejects.toThrow('offline');
+      vi.advanceTimersByTime(59_999);
+      await expect(provider.embed('bud')).rejects.toThrow('offline');
+      expect(tries).toBe(2);
+      vi.advanceTimersByTime(1);
+      await expect(provider.embed('bloom')).rejects.toThrow('offline');
+      await expect(provider.initialize()).rejects.toThrow('offline');
+      expect(tries).toBe(3);
+      vi.advanceTimersByTime(60_000);
+      expect(await provider.embed('fruit')).toBeInstanceOf(Float32Array);
+      expect(tries).toBe(4);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('loads again at the next call', async () => {
+    let tries = 0;
+    const provider = new EmbeddingProvider({
+      idleUnloadMs: 0,
+      pipelineFactory: async () => { if (++tries === 1) throw new Error('first load failed'); return makeMockPipeline(); },
+    });
+    await expect(provider.embed('one')).rejects.toThrow('first load failed');
+    expect(await provider.embed('two')).toBeInstanceOf(Float32Array);
+    expect(tries).toBe(2);
+    expect(provider.isReady).toBe(true);
+  });
+
+  it('two callers waiting at the same time share the one failed attempt', async () => {
+    let tries = 0;
+    let fail: (e: Error) => void = () => {};
+    const provider = new EmbeddingProvider({
+      idleUnloadMs: 0,
+      pipelineFactory: () => { tries++; return new Promise((_, reject) => { fail = reject; }); },
+    });
+    const both = Promise.allSettled([provider.embed('one'), provider.embed('two')]);
+    await vi.waitFor(() => expect(tries).toBe(1));
+    await provider.dispose();
+    const error = new Error('load failed');
+    fail(error);
+    expect(await both).toEqual([{ status: 'rejected', reason: error }, { status: 'rejected', reason: error }]);
+    expect(tries).toBe(1);
+  });
+});

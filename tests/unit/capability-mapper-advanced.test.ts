@@ -902,6 +902,40 @@ describe('CapabilityMapper — Manifest Persistence & HMAC', () => {
     expect(manifest.entries).toBeDefined();
   });
 
+  it('a list signed by an older version gives one warning and is signed anew at the next write', async () => {
+    const { projectDir, stateDir } = createMinimalAgent(tmpDir, {
+      skills: [{ name: 's1', content: '---\nname: s1\ndescription: Signed before\n---\n' }],
+    });
+    const dir = path.join(stateDir, 'state');
+    const integrity = new ManifestIntegrity(dir);
+    integrity.ensureKey();
+    const mapper = new CapabilityMapper(makeConfig(projectDir, stateDir));
+    const manifestPath = path.join(dir, 'capability-manifest.json');
+
+    // The older writer omitted the optional field on disk but included it in the signed text.
+    const legacy = '{"entries":{"skill:s1":{"evolutionProposal":undefined,"provenance":"user"}},"schemaVersion":1}';
+    const key = fs.readFileSync(path.join(dir, '.manifest-key'), 'utf-8').trim();
+    fs.writeFileSync(manifestPath, JSON.stringify({
+      entries: { 'skill:s1': { provenance: 'user' } }, schemaVersion: 1,
+      _hmac: crypto.createHmac('sha256', key).update(legacy).digest('hex'),
+    }));
+    expect(integrity.readAndVerify(manifestPath).verified).toBe(false);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const count = () => warn.mock.calls.filter((c) => String(c[0]).includes('HMAC verification failed')).length;
+    try {
+      await mapper.refresh();
+      expect(count()).toBe(1);
+      const rewritten = integrity.readAndVerify(manifestPath);
+      expect(rewritten.manifest?.entries['skill:s1']).toBeDefined();
+      expect(rewritten.verified).toBe(true);
+      await mapper.refresh();
+      expect(count()).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('manifest survives key rotation and re-sign', async () => {
     const { projectDir, stateDir } = createMinimalAgent(tmpDir, {
       skills: [{ name: 's1', content: '---\nname: s1\ndescription: Rotate test\n---\n' }],
