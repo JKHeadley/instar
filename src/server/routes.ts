@@ -25096,6 +25096,31 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return stats.lastRun ? { ...stats, lastRun: presentJobRun(stats.lastRun) } : stats;
   }
 
+  // @write-domain:none — machine-local: grades belong to the run ledger on the machine that executed the job.
+  router.post('/jobs/history/:runId/grade', async (req, res) => {
+    const history = ctx.scheduler?.getRunHistory();
+    if (!history) { res.status(503).json({ error: 'Job history unavailable' }); return; }
+    const caller = await callerSession(req, res);
+    const judge = caller?.sessionId && ctx.sessionManager.listRunningSessions().find(s => s.id === caller.sessionId)?.name;
+    if (!judge) { res.status(403).json({ error: 'A running session is required' }); return; }
+    const { runId } = req.params;
+    const run = history.findRun(runId);
+    if (!run) { res.status(404).json({ error: 'Unknown run' }); return; }
+    if (run.sessionId === judge || (run.grade && run.grade !== 'ungraded' && run.grade.judge !== judge)) {
+      res.status(403).json({ error: 'This session cannot grade that run' }); return;
+    }
+    try {
+      if (!history.recordGrade(runId, judge, req.body ?? {})) {
+        res.status(409).json({ error: 'A completed answer and a valid grade are required. Revisions need a reason.' });
+        return;
+      }
+      res.json({ runId, grade: history.findRun(runId)?.grade });
+    } catch {
+      // @silent-fallback-ok: the caller gets an explicit failure when the grade ledger cannot be written.
+      res.status(500).json({ error: 'Could not store the job grade' });
+    }
+  });
+
   router.get('/jobs/history', (_req, res) => {
     if (!ctx.scheduler) {
       res.json({ runs: [], total: 0, stats: [] });
@@ -25117,8 +25142,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const validResults = ['pending', 'success', 'failure', 'timeout', 'spawn-error', 'skipped'];
     const resultFilter = result && validResults.includes(result) ? result as 'success' | 'failure' | 'timeout' | 'spawn-error' | 'pending' | 'skipped' : undefined;
 
-    const data = history.query({ slug, sinceHours, result: resultFilter, limit, offset });
-    const stats = slug ? history.stats(slug, sinceHours) : history.allStats(sinceHours);
+    const framework = typeof _req.query.framework === 'string' ? _req.query.framework : undefined;
+    const data = history.query({ slug, framework, sinceHours, result: resultFilter, limit, offset });
+    const stats = slug ? history.stats(slug, sinceHours, framework) : history.allStats(sinceHours, framework);
 
     const publicStats = Array.isArray(stats) ? stats.map(presentJobRunStats) : stats && presentJobRunStats(stats);
     res.json({ ...data, runs: data.runs.map(presentJobRun), stats: publicStats });
