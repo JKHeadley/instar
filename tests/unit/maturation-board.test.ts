@@ -448,6 +448,49 @@ describe('the first plan and the outcome of each stage', () => {
     ]);
   });
 
+  it('accepts completion from the last review naming the previous stage through confirmation', () => {
+    const days = ['2025-12-29', '2025-12-30', '2025-12-31', '2026-01-02'];
+    const ids = days.map((_, i) => 'case-' + i);
+    const completedWith = (between: ReturnType<typeof row>) => {
+      const reviews = [
+        parsed('2025-12-29', ids.map(id => row(id, 'on-track', { stage: 'dark' }))),
+        parsed('2025-12-30', ids.map(id => row(id, 'ready', { stage: 'dark', expectedBy: '2025-12-30' }))),
+        parsed('2025-12-31', [between]),
+        parsed('2026-01-01', ids.map((id, i) => row(id, 'live', { stage: 'fleet', stageCompletedOn: days[i] }))),
+      ];
+      const { features } = buildMaturationBoard(input({ reviews }));
+      return ids.map(id => features.find(f => f.id === id)?.stageDates[1]?.completed);
+    };
+    const accepted = [null, '2025-12-30', '2025-12-31', null];
+    expect(completedWith(row('case-1', 'ready'))).toEqual(accepted);
+    expect(completedWith(row('case-1', 'ready', { stage: 'dark', evidenceReadToday: false }))).toEqual(accepted);
+    expect(completedWith(row('case-1', 'ready', { stage: 'dark' }))).toEqual([null, null, '2025-12-31', null]);
+  });
+
+  it('does not reach behind a return that named no stage', () => {
+    const reviews = [
+      parsed('2025-12-24', [row('a', 'ready', { stage: 'dark', stageCompletedOn: '2025-12-24' })]),
+      parsed('2025-12-26', [row('a', 'regressed')]),
+      parsed('2025-12-30', [row('a', 'live', { stage: 'fleet', stageCompletedOn: '2025-12-25' })]),
+    ];
+    const { stageDates } = buildMaturationBoard(input({ reviews })).features[0];
+    expect(stageDates.map(d => d.completed)).toEqual(['2025-12-24', null, null]);
+  });
+
+  it('keeps a regression separate and dates a return only from the intervening stage', () => {
+    const reviews = [
+      parsed('2025-12-24', [row('a', 'ready', { stage: 'dark', stageCompletedOn: '2025-12-24' })]),
+      parsed('2025-12-26', [row('a', 'regressed', { stage: 'dark' })]),
+      parsed('2025-12-27', [row('a', 'ready', { stage: 'dark', stageCompletedOn: '2025-12-25' })]),
+      parsed('2025-12-30', [row('a', 'ready', { stage: 'fleet' })]),
+      parsed('2026-01-01', [row('a', 'ready', { stage: 'dark', stageCompletedOn: '2025-12-24' })]),
+      parsed('2026-01-02', [row('a', 'live', { stage: 'dark', stageCompletedOn: '2025-12-31' })]),
+    ];
+    const { stageDates } = buildMaturationBoard(input({ reviews })).features[0];
+    expect(stageDates.map(d => d.completed)).toEqual(['2025-12-24', null, null, '2025-12-31']);
+    expect(stageDates[3]).toMatchObject({ first: null, confirmed: '2026-01-01' });
+  });
+
   it('keeps a reopened stage separate and ignores a claim with no evidence', () => {
     const reviews = [
       parsed('2026-10-01', [row('a', 'live', { stage: 'fleet', stageCompletedOn: '2026-10-01' })]),
