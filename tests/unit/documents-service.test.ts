@@ -9,6 +9,8 @@ import { signerKeyHashOf, type MachineSigner } from '../../src/core/AppRecordSig
 import { DocumentStore } from '../../src/documents/store.js';
 import { DocumentService, DocError, type Caller } from '../../src/documents/service.js';
 import type { TeamView } from '../../src/documents/access.js';
+import { documentsSince } from '../../src/intentAlignment/runtime.js';
+import { foldDocument } from '../../src/documents/fold.js';
 import { projectText } from '../../src/documents/projection.js';
 
 const tmp: string[] = [];
@@ -27,7 +29,7 @@ function setup(over: Partial<TeamView> = {}) {
     personMay: (k, ref) => ref === SHARED && (k === 'mara' || k === 'gus'),
     ownerOnly: (ref) => ref === OWN, sessionInPlace: (k, ref) => k === `place:${ref}`, teamRefusal: () => null, sendReachesOwner: () => false, ...over,
   };
-  return { store, svc: new DocumentService(store, team) };
+  return { dir, store, svc: new DocumentService(store, team) };
 }
 const bearer: Caller = { principal: { kind: 'bearer' }, actor: { type: 'agent', placeKey: 'owner-reach' }, access: {}, reader: { kind: 'owner' } };
 const sharedAgent: Caller = { principal: { kind: 'agent', placeKey: `place:${SHARED}`, ownerReach: false }, actor: { type: 'agent', placeKey: `place:${SHARED}` }, access: {}, reader: { kind: 'place' } };
@@ -231,4 +233,80 @@ it('proves only complete readable versions in the exact project', () => {
   expect(svc.publishedVersion(OWN, id, 2)).toBe(newer.versionId);
   known = false;
   expect(svc.publishedVersion(OWN, id, 1)).toBeNull();
+});
+
+it('lists primary documents before discussions and never revives a removed discussion', () => {
+  const { svc, store } = setup({ ownerOnly: () => true });
+  const to = 'telegram:12';
+  const { id } = svc.create(bearer, { title: 'Clover', markdown: MD, primary: OWN });
+  svc.create(bearer, { title: 'Reeds', markdown: MD, primary: to });
+  svc.link(id, bearer, { to, kind: 'discusses', reason: 'Planting list' }, () => true);
+  const save = () => svc.linkSavedReferences(id, bearer, '/dashboard/console/#/work/chats?c=telegram%3A12', () => true);
+  save();
+  expect(svc.listForConversation(to, bearer).map(d => d.title)).toEqual(['Reeds', 'Clover']);
+  expect(svc.listForConversation(to, gus)).toEqual([]);
+  const state = svc.read(id, bearer).state;
+  expect(svc.linkReason(id, state.links.get('discusses|' + to)?.reasonHash)).toBe('Planting list');
+  store.append(id, { eventKind: 'unlink', kind: 'discusses', to }, {
+    actor: bearer.actor, access: bearer.access, primaryRow: state.primaryRowKey,
+  });
+  save();
+  expect(store.rowsOf(id).filter(r => r.eventKind === 'link')).toHaveLength(1);
+  expect(svc.listForConversation(to, bearer).map(d => d.title)).toEqual(['Reeds']);
+});
+
+it('limits discussion checks and skips saved targets on the next pass', () => {
+  const { svc } = setup();
+  const { id } = svc.create(bearer, { title: 'Garden', markdown: MD, primary: OWN });
+  const addresses = Array.from({ length: 51 }, (_, i) => '/dashboard/console/#/work/chats?c=telegram%3A' + (i + 1)).join(' ');
+  for (const expected of [50, 1, 0]) {
+    let checks = 0;
+    svc.linkSavedReferences(id, bearer, addresses, () => { checks++; return true; });
+    expect(checks).toBe(expected);
+  }
+  expect(svc.read(id, bearer).state.links.size).toBe(51);
+});
+
+it('recovers a discussion from old visible versions without reviving a hidden removal', () => {
+  const { svc, store } = setup({ ownerOnly: () => true });
+  const to = 'telegram:12';
+  const agent: Caller = { ...bearer, actor: { type: 'agent', placeKey: 'telegram:topic:12' }, access: { garden: 1 } };
+  const first: Caller = { ...agent, actor: { type: 'agent', placeKey: OWN } };
+  const { id } = svc.create(first, { title: 'Beds', markdown: MD, primary: OWN });
+  svc.revise(id, agent, { markdown: 'More beds' });
+  svc.revise(id, bearer, { markdown: 'Job report' });
+  const before = store.rowsOf(id);
+  const narrow = () => foldDocument(id, store.rowsOf(id), {
+    kind: 'person', personKey: 'fern', grants: [{ stream: 'garden', seq: 1, grantRowKey: 'garden#1' }],
+  });
+  for (const view of [narrow(), svc.read(id, bearer).state, narrow()]) {
+    expect(view.primary).toBe(OWN);
+    expect([...view.links.values()]).toEqual([{ kind: 'discusses', to }]);
+  }
+  expect(store.rowsOf(id)).toEqual(before);
+  expect(foldDocument(id, before, { kind: 'person', personKey: 'fern', grants: [] }).links.size).toBe(0);
+  const last = before[before.length - 1];
+  svc.setPrimary(id, { ...ownerPhone, access: { garden: 1 } }, 'telegram:14', { [last.origin + '/' + last.incarnation]: last.seq });
+  // The first save was in its then-primary place. The move must not turn it into a discussion.
+  expect([...narrow().links.keys()]).toEqual(['discusses|' + to]);
+  store.append(id, { eventKind: 'unlink', kind: 'discusses', to }, {
+    actor: bearer.actor, access: {}, primaryRow: narrow().primaryRowKey,
+  });
+  svc.revise(id, agent, { markdown: 'New chart' });
+  expect(narrow().links.size).toBe(0);
+  expect(svc.read(id, bearer).state.links.size).toBe(0);
+});
+
+it('keeps historical discussions out of the first-seen delivery check', () => {
+  const { dir, svc } = setup({ ownerOnly: () => true });
+  const to = 'telegram:12';
+  const own = () => svc.listForConversation(to, bearer, { primaryOnly: true });
+  const scan = () => documentsSince(dir, own(), to, new Date(1).toISOString(), () => 2);
+  svc.create(bearer, { title: 'Original', markdown: MD, primary: to });
+  expect(scan()).toEqual([]);
+  svc.create({ ...bearer, actor: { type: 'agent', placeKey: 'telegram:topic:12' } },
+    { title: 'Old discussion', markdown: MD, primary: OWN });
+  svc.create(bearer, { title: 'New plan', markdown: MD, primary: to });
+  expect(svc.listForConversation(to, bearer)).toHaveLength(3);
+  expect(scan().map(d => d.title)).toEqual(['New plan']);
 });

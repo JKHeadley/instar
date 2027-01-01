@@ -319,13 +319,15 @@ describe('a linked computer — privilege boundaries on a real server', () => {
     const page = docpage(app, id, comp);
     const cookie = await page.open(docId);
     const before = (await page.pageData(docId, cookie!)).body;
-    expect(before.primary).toMatchObject({ ref: `app:${key}`, sendPath: `/mobile/chat/app/${key}` });
+    expect(before.primary).toMatchObject({ name: 'Temp room', sendPath: `/mobile/chat/app/${key}` });
+    expect(before.primary.ref).toBeUndefined(); // only the owner's page names the conversation's identifier
     expect(before.primary.removed).toBeUndefined();
     expect((await page.comment(docId, before)).status).toBe(201);
     const del = await owner('DELETE', `/mobile/conversations/${key}`, { requestId: rid() });
     expect(del.status, JSON.stringify(del.body)).toBe(200);
     const after = (await page.pageData(docId, cookie!)).body;
-    expect(after.primary).toMatchObject({ ref: null, removed: true, removedRef: `app:${key}`, sendPath: null, name: null });
+    expect(after.primary).toMatchObject({ removed: true, sendPath: null, name: null });
+    expect(after.primary.removedRef).toBeUndefined();
     expect(after.me.canSend).toBe(false);
     const s = await page.send(docId, after);
     expect(s.status, JSON.stringify(s.body)).toBe(409);

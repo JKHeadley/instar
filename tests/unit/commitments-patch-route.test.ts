@@ -133,6 +133,7 @@ describe('PATCH /commitments/:id + active-context', () => {
     });
     expect(r.status).toBe(400);
     expect(String(r.body.error)).toMatch(/Unknown field/);
+    expect(String(r.body.error)).toContain('answersMessageId');
   });
 
   it('PATCH rejects clearing all deadline markers when beaconEnabled stays true', async () => {
