@@ -40,7 +40,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-native-conversations.test.ts' });
 });
 
-interface Opts { lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; catchUp?: { ready: boolean }; gate?: MessagingToneGate }
+interface Opts { working?: () => Promise<{ working: { v: 1; freshForMs: number } }>; lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; catchUp?: { ready: boolean }; gate?: MessagingToneGate }
 
 function setup(opts: Opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mnative-'));
@@ -88,7 +88,7 @@ function setup(opts: Opts = {}) {
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
   app.use(createRoutes(ctx));
-  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, machineId: () => 'm1', now: () => Date.now(), ...(opts.catchUp ? { catchUp: () => opts.catchUp!.ready } : {}) }));
+  app.use(createMobileConversationRouter({ ...{ working: opts.working }, config: config as never, pairing, service: svc, machineId: () => 'm1', now: () => Date.now(), ...(opts.catchUp ? { catchUp: () => opts.catchUp!.ready } : {}) }));
   app.use(createMobilePairingRouter(pairing, deps, ctx));
   const dev = makeDevice();
   const c = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
@@ -116,6 +116,26 @@ async function create(e: Env, title = 'Weekend plans') {
 }
 
 describe('native app conversations — routes', () => {
+  it('keeps the working sign behind the same history and event permissions', async () => {
+    const working = vi.fn(async () => ({ working: { v: 1 as const, freshForMs: 6000 } }));
+    const e = setup({ working });
+    const key = await create(e);
+    const read = (part: string) => signed(e, 'GET', `/mobile/chat/app/${key}/${part}`);
+    expect((await read('messages')).body.working).toEqual({ v: 1, freshForMs: 6000 });
+    const first = await read('events');
+    const delta = await read('events?cursor=' + encodeURIComponent(first.body.cursor));
+    expect(delta.body.events).toEqual([]);
+    expect(delta.body.working?.v).toBe(1);
+    working.mockClear();
+    vi.spyOn(e.pairing, 'mayUse').mockReturnValue(false);
+    for (const part of ['messages', 'events']) {
+      const denied = await read(part);
+      expect(denied.status).toBe(404);
+      expect(denied.body.working).toBeUndefined();
+    }
+    expect(working).not.toHaveBeenCalled();
+  });
+
   it('keeps Telegram setup private on a signed non-owner device', async () => {
     const e = setup();
     e.ctx.telegram = null;
