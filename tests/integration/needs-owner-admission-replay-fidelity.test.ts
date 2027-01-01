@@ -186,6 +186,62 @@ describe('automatic sign-in repairs', () => {
   const accountPath = '/subscription-pool?scope=pool';
   const repairPath = '/subscription-relogin?scope=pool';
   const gap = (failed = ['m1']) => ({ status: 200, body: { enabled: true, accounts: [], pool: { failed } } });
+  it('hides only one exact hands-off account across folded notices and account states', async () => {
+    const { feeds } = fixture(['m1', 'm1'], [], ['m1']);
+    const notices = (feeds['/attention?scope=pool&status=OPEN'].body as { items: Array<Record<string, unknown>> }).items;
+    const [account] = (feeds[accountPath].body as { accounts: Array<Record<string, unknown>> }).accounts;
+    const marks = new Set(['am1']);
+    const app = mount({ ownerCardCandidate: provider(), read: async p => feeds[p] ?? live()[p] ?? { status: 503, body: {} },
+      ...{ placementRead: () => ({ state: 'ok' as const, handsOff: marks }) } });
+    const name = (id: string) => `subscription-relogin:${id}:m1`;
+    notices[0].conditionKey = name('am1');
+    const visible = async (expected: boolean) => {
+      const { ids } = await liveIds(app, 'in-place-v2');
+      expect(ids.some(i => i.source === 'attention' && i.title === 'Repair')).toBe(expected);
+    };
+    for (const key of [undefined, name('unknown'), 'subscription-relogin:am1:m2']) {
+      notices[1].conditionKey = key;
+      await visible(true);
+    }
+    marks.add('second');
+    notices[1].conditionKey = name('second');
+    await visible(true);
+    notices[1].conditionKey = name('am1');
+    for (const status of ['needs-reauth', 'active']) {
+      account.status = status;
+      await check(app, false);
+    }
+    expect((await replayOf(app)).rows.find(r => r.title === 'Repair')).toMatchObject({
+      v1: 'hidden', v2: 'hidden', facts: { v2Verdict: expect.stringContaining('hands-off') },
+    });
+    const pool = feeds[accountPath].body as { accounts: Array<Record<string, unknown>> };
+    pool.accounts.push({ ...account, id: 'am10', nickname: 'Other sample' });
+    notices[0].conditionKey = name('am10');
+    notices[1].conditionKey = name('am10');
+    await visible(true);
+    delete notices[0].conditionKey;
+    delete notices[1].conditionKey;
+    await visible(true);
+  });
+
+  it('restores a missing local login on the next owner read when its mark lifts', async () => {
+    const { feeds } = fixture([], [], ['m1']);
+    const marks = new Set<string>();
+    const app = mount({ ownerCardCandidate: provider(), read: async p => feeds[p] ?? live()[p] ?? { status: 503, body: {} },
+      ...{ placementRead: () => ({ state: 'ok' as const, handsOff: marks }) } });
+    const login = async (shown: boolean) => {
+      for (const contract of [undefined, 'in-place-v2']) {
+        const { ids } = await liveIds(app, contract);
+        expect(ids.some(i => i.source === 'accounts')).toBe(shown);
+      }
+    };
+    await login(true);
+    marks.add('am1');
+    await login(false);
+    marks.clear();
+    await login(true);
+  });
+
   it('reuses the first page after a second format read that changed no automatic decision', async () => {
     let starts = 0;
     const app = mount({ ownerCardCandidate: provider(), read: async path => {
