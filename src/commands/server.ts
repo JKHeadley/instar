@@ -7381,7 +7381,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       : readOtherMachines(store, _meshSelfId, { ...peerMemoryDeps, streams: () => (_stateSyncStoresResolved?.[store]?.enabled === true ? replicatedPeerStreamReader : undefined) }, wanted);
     const _preferenceRecords = (store: string): Map<string, import('../core/UnionReader.js').OriginRecord[]> => {
       if (store !== PREF_STORE_KEY || _meshSelfId === null) return new Map();
-      return readPreferenceRecords(_meshSelfId, new _PMForUnion(config.stateDir).getAllForSync(), peerMemoryDeps);
+      const file = new _PMForUnion(config.stateDir).read();
+      return readPreferenceRecords(_meshSelfId, file.preferences, peerMemoryDeps, file.removed);
     };
     const preferencesUnionReader = new ReplicatedStoreReader({
       registry: replicatedKindRegistry,
