@@ -689,6 +689,11 @@ function openCard(card, refresh) {
   const split = approvalWithQuestion(ranked);
   const actions = [ranked.primary && { ...ranked.primary, tone: 'primary' }, ...ranked.secondary].filter(Boolean);
   const approval = a => a.action === 'approve' || a.action === 'approve-kind';
+  // Questions are in journal order. The board does not identify the reader as the person who answered.
+  // While a question is open, its buttons would stand under the old answer: then Details alone keeps it.
+  const asked = Array.isArray(card.questions) ? card.questions : [];
+  const recorded = asked.some(q => q.state === 'open') ? null : asked.findLast(q => q.state === 'answered');
+  const hasAnswer = typeof recorded?.answer === 'string' && recorded.answer.trim();
   const decide = el('section', { class: `wc-decide${neutral || plain ? ' wc-neutral' : card.recommendation ? ' wc-callout' : ''}` },
     card.recommendation && !neutral && !plain ? el('h3', { class: 'wc-label', text: 'Recommended' }) : null,
     card.recommendation && !plain ? el('p', { class: neutral ? 'need-sub' : 'wc-reco', text: String(card.recommendation) }) : null,
@@ -696,6 +701,10 @@ function openCard(card, refresh) {
     !fallback && chiefOfStaffCard(card) && card.projectKey && card.status === 'waiting-on-person'
       ? el('p', {}, el('a', { class: 'link-btn', href: conversationHref(card.projectKey), text: 'Open the project conversation', onclick: () => closeSheet() })) : null,
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
+    // A project outcome replaces its old closing prompt. Keep any live question next to its own buttons.
+    hasAnswer && !outcome && recorded.text !== brief.ask && recorded.text !== card.title
+      ? el('p', { class: 'wc-ask', text: recorded.text }) : null,
+    hasAnswer ? el('p', { class: 'wc-ask', text: `Answered: ${recorded.answer}` }) : null,
     split ? actionsNode(card, actions.filter(approval), status, refresh) : null,
     questionLine(card, ranked, brief.ask, card.title),
     actionsNode(card, split ? actions.filter(a => a.action === 'answer') : actions, status, refresh),

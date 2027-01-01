@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ExternalOperationGate } from '../../src/core/ExternalOperationGate.js';
 import { IntelligenceRouter } from '../../src/core/IntelligenceRouter.js';
 import { startUserIntentAlignment } from '../../src/intentAlignment/runtime.js';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
@@ -118,6 +119,39 @@ describe('the words before a message', () => {
 });
 
 describe('intake', () => {
+  it('keeps a lasting permission separate and still requires a person for spending and credential changes', async () => {
+    const questions = [
+      { service: 'supplies', description: 'Buy a new printing plate' },
+      { service: 'access', description: 'Replace the print room access key' },
+    ];
+    const decisions = async () => {
+      const gate = new ExternalOperationGate({ stateDir: dir, services: {
+        supplies: { permissions: ['write'], requireApproval: ['write'] },
+        access: { permissions: ['write'], requireApproval: ['write'] },
+      } });
+      return Promise.all(questions.map(q => gate.evaluate({ ...q, mutability: 'write', reversibility: 'irreversible' })));
+    };
+    const expected = questions.map(() => ({ action: 'block', needsPerson: true }));
+    expect(await decisions()).toMatchObject(expected);
+    intake.receipt(tg(1, 'Set up the print room'));
+    await intake.queue.drain();
+    const original = [...store.fold(false).requests.values()][0];
+    let prompt = '';
+    judge = (p) => {
+      prompt = p;
+      return JSON.stringify({ asks: [{ kind: 'standing-rule', id: firstCandidate(p), quotes: [message(p)] }] });
+    };
+    intake.receipt(tg(2, 'You may handle all future print room requests'));
+    await intake.queue.drain();
+    const requests = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now }).fold(false).requests;
+    expect(firstCandidate(prompt)).toBe(original.id);
+    expect(requests.get(original.id)).toEqual(original);
+    expect([...requests.values()].filter(r => r.id !== original.id)).toMatchObject([{ standingRule: true, state: 'standing-rule' }]);
+    expect(await decisions()).toMatchObject(expected);
+    expect(prompt).toContain('a yes to a whole kind of thing from now on');
+    expect(prompt).toContain('a yes to one single thing is go-ahead or answer-or-approval');
+  });
+
   it('files the owner\'s request with his sealed words, once per message', async () => {
     intake.receipt(tg(1, 'Rename the Phones page to Devices. Soon please'));
     intake.receipt(tg(1, 'Rename the Phones page to Devices. Soon please')); // a retry of the same row
@@ -130,7 +164,7 @@ describe('intake', () => {
     expect(intake.summaryOf(r, f)).toBe('Rename the Phones page to Devices');
     // The ledger on disk never holds the words in the clear.
     expect(fs.readFileSync(path.join(dir, 'state', 'intent-alignment', 'ledger.jsonl'), 'utf8')).not.toContain('Phones page');
-    expect(calls[0]).toEqual({ tier: 'fast', component: 'intent-intake' });
+    expect(calls[0]).toEqual({ tier: 'frontier', component: 'intent-intake' });
   });
 
   it('an unproven sender gets a receipt for coverage but is never classified', async () => {
@@ -171,7 +205,47 @@ describe('intake', () => {
     const f = store.fold(false);
     expect(f.receipts[0].status).toBe('unknown');
     expect([...f.requests.values()][0].state).toBe('unknown');
-    expect(calls.filter((c) => c.tier === 'frontier')).toHaveLength(1);
+    expect(calls.map(c => c.tier)).toEqual(['frontier', 'frontier', 'frontier', 'frontier']);
+    expect(calls.filter(c => c.component === 'intent-intake-rejudge')).toHaveLength(1);
+  });
+
+  it('keeps a blank answer pending through a timeout and retries on the same tier', async () => {
+    const normal = judge;
+    judge = () => '   ';
+    intake.receipt(tg(1, 'Arrange the display shelves'));
+    await intake.queue.drain();
+    expect(store.fold(false).receipts[0]).toMatchObject({ status: 'pending', attempts: 0 });
+    judge = () => { throw new Error('timeout'); };
+    now += 10 * 60_000;
+    intake.enqueueClassify(store.fold(false).receipts[0], 'review');
+    await intake.queue.drain();
+    expect(store.fold(false).receipts[0]).toMatchObject({ status: 'pending', attempts: 0 });
+    judge = normal;
+    now += 10 * 60_000;
+    intake.enqueueClassify(store.fold(false).receipts[0], 'review');
+    await intake.queue.drain();
+    expect(store.fold(false).receipts[0].status).toBe('judged');
+    expect(calls).toEqual(Array(3).fill({ tier: 'frontier', component: 'intent-intake' }));
+  });
+
+  it('retries an unanswered first reading on the timer only after ten minutes', async () => {
+    const normal = judge;
+    judge = () => { throw new Error('timeout'); };
+    intake.receipt(tg(1, 'Prepare the exhibit labels'));
+    await intake.queue.drain();
+    judge = normal;
+    now += 10 * 60_000 - 1;
+    expect(intake.wakeWaiting()).toBe(0);
+    intake.enqueueClassify(store.fold(false).receipts[0], 'review');
+    await intake.queue.drain();
+    expect(calls).toHaveLength(1);
+    now++;
+    expect(intake.wakeWaiting()).toBe(1);
+    await intake.queue.drain();
+    expect(store.fold(false).receipts[0].status).toBe('judged');
+    expect(calls).toHaveLength(2);
+    now += 10 * 60_000;
+    expect(intake.wakeWaiting()).toBe(0);
   });
 
   it('a model refusal (budget) defers: the receipt stays pending', async () => {
@@ -189,6 +263,7 @@ describe('intake', () => {
     intake.receipt(tg(2, 'I will rename it in the next build. More soon', { fromUser: false }));
     await intake.queue.drain();
     const r = store.fold(false).requests.get(id)!;
+    expect(calls.at(-1)).toEqual({ tier: 'frontier', component: 'intent-capture' });
     expect(r.promises).toHaveLength(1);
     expect(r.promises[0]).toMatchObject({ claim: false, dueAt: null });
   });
@@ -619,10 +694,10 @@ describe('matching a reply to its requests', () => {
     const row = intake.receipt(tg(2, 'I will weigh it.', { fromUser: false }))!;
     await intake.queue.drain();
     expect(store.fold(false).replies[0]).toMatchObject({ status: 'pending', promises: [] });
-    expect(calls.map((c) => c.tier)).toEqual(['fast', 'frontier']);
+    expect(calls.map((c) => c.tier)).toEqual(['frontier', 'frontier']);
     judge = original;
     await intake.capture(row.sourceKey);
-    expect(calls.map((c) => c.tier)).toEqual(['fast', 'frontier', 'frontier']);
+    expect(calls.map((c) => c.tier)).toEqual(['frontier', 'frontier', 'frontier']);
     expect(store.fold(false).replies[0].promises).toHaveLength(1);
   });
 
@@ -634,7 +709,7 @@ describe('matching a reply to its requests', () => {
       machineId: 'm1', identity: deps, sessions: () => [], isConfined: () => false, timers: false, now: () => now,
       intelligence: { defaultFramework: 'codex-cli', subscriptionOn: () => true, evaluate: async (p, opts) => {
         options.push(opts);
-        if (!p.includes('<<<REPLY')) return judge(p, 'fast', 'intent-intake');
+        if (!p.includes('<<<REPLY')) return judge(p, 'frontier', 'intent-intake');
         await new Promise<void>((resolve) => { finish = resolve; });
         return judge(p, 'frontier', 'intent-capture');
       } },
@@ -642,8 +717,8 @@ describe('matching a reply to its requests', () => {
     try {
       rt.intake.receipt(tg(1, 'Count the cups'));
       await rt.intake.queue.drain();
-      expect(options[0]).toMatchObject({ model: 'fast' });
-      expect(options[0]).not.toHaveProperty('timeoutMs');
+      expect(options[0]).toMatchObject({ model: 'capable', timeoutMs: 60_000 });
+      expect(options[0]).not.toHaveProperty('singleSubscription');
       rt.intake.receipt(tg(3, 'Sort the saucers'));
       await rt.intake.queue.drain();
       await rt.review.rank(rt.store.fold(false));
@@ -671,7 +746,7 @@ describe('matching a reply to its requests', () => {
       config: { stateDir: dir, port: 0, userIntentAlignment: { enabled: true } },
       machineId: 'm1', identity: deps, sessions: () => [], isConfined: () => false, timers: false, now: () => now,
       intelligence: { defaultFramework: 'codex-cli', subscriptionOn: () => available, evaluate: async (p, opts) => {
-        if (!p.includes('<<<REPLY')) return judge(p, 'fast', 'intent-intake');
+        if (!p.includes('<<<REPLY')) return judge(p, 'frontier', 'intent-intake');
         attempts++;
         opts?.onModel?.({ model: 'stand-in', fastPaused: true });
         return judge(p, 'frontier', 'intent-capture');
@@ -852,7 +927,7 @@ describe('matching a reply to its requests', () => {
         get singleSubscription() { return signedIn; },
         evaluate: async (p) => {
           engines.push(framework);
-          return p.includes('<<<REPLY') ? judge(p, 'frontier', 'intent-capture') : judge(p, 'fast', 'intent-intake');
+          return p.includes('<<<REPLY') ? judge(p, 'frontier', 'intent-capture') : judge(p, 'frontier', 'intent-intake');
         },
       } : null,
     });

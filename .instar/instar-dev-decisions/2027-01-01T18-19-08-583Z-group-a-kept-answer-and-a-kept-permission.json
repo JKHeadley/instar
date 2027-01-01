@@ -1,0 +1,109 @@
+{
+  "ts": "2027-01-01T18:19:08.583Z",
+  "slug": "group-a-kept-answer-and-a-kept-permission",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 41,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/work.js",
+      "src/intentAlignment/IntentIntake.ts",
+      "src/intentAlignment/IntentJudges.ts",
+      "src/intentAlignment/runtime.ts"
+    ],
+    "addedLines": 35,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d1f140fd0d95c6fbd2c5f24a6e17679863b5415c1a10e15ac5607d2b8b9f5a40",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing timer of the list repeats an unanswered first reading after ten minutes at the earliest."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections about words of a person. The first shows an answer that the card already holds. The second files a permission for a whole kind of work as a lasting rule and repeats a reading that got no answer. The record opens nothing by itself, and spending or a changed sign-in still asks the owner. Neither reads a sign-in nor opens a secret store, no right is given, and no message to a person is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T18-18-40-746Z-group-a-kept-answer-and-a-kept-permission-987f1109.json",
+      "hash": "86602c4f62d3d634d0ed3beea913d61e7d500788",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-kept-answer-and-a-kept-permission.md",
+      "hash": "83b3c8751c0c17dbedfce08c11bf94ec82ba8810",
+      "stagedHash": "83b3c8751c0c17dbedfce08c11bf94ec82ba8810"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 118
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1197
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1351
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/work.js",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "eeaf61a9c6fa23a3f4ced1426a65bee4519d77aa",
+        "stagedBlob": "5b78e725cfd42b7c35507b7465e72a746a054a9f"
+      },
+      {
+        "path": "src/intentAlignment/IntentIntake.ts",
+        "added": 24,
+        "deleted": 5,
+        "baseBlob": "dd89f1e916272af59a55fb4f4beee9b27c4dc503",
+        "stagedBlob": "3c299f0151e973d6dc85217198565bb9f6fcbe9d"
+      },
+      {
+        "path": "src/intentAlignment/IntentJudges.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "36aed7b7e835a029bd2d82a874dc43477a81356a",
+        "stagedBlob": "aeb3eb7ffb909d4807dddd586e0a1d38619f08a0"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "97bc1e5a76d6a9b3352ece0a6e4096a5312dc90c",
+        "stagedBlob": "41dfb390fb84117cce3491edef8c1facf3e89ebb"
+      }
+    ]
+  }
+}
