@@ -25316,11 +25316,13 @@ let config = {};
 try { config = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf-8')); } catch { /* @silent-fallback-ok — the environment names port and token */ }
 const port = Number(env.INSTAR_PORT || config.port);
 const token = env.INSTAR_AUTH_TOKEN || (typeof config.authToken === 'string' ? config.authToken : '');
+let timedOut = false;
 const ask = () => new Promise((resolve, reject) => {
   const req = http.get({ host: '127.0.0.1', port, path: '/owner-standing-decisions/session-context', timeout: 3000, agent: false, headers: {
     Authorization: 'Bearer ' + token,
     'X-Instar-Memory-Scope': env.INSTAR_MEMORY_SCOPE || '',
     'X-Instar-Bind-Token': env.INSTAR_BIND_TOKEN || '',
+    ...(env.INSTAR_STANDING_PAGE_TOKEN ? { 'X-Instar-Standing-Page-Token': env.INSTAR_STANDING_PAGE_TOKEN } : {}),
   } }, (res) => {
     let body = '';
     res.setEncoding('utf-8');
@@ -25328,7 +25330,7 @@ const ask = () => new Promise((resolve, reject) => {
     res.on('end', () => { try { if (res.statusCode !== 200) throw new Error('no answer'); resolve(String(JSON.parse(body).block || '')); } catch (error) { reject(error); } });
     res.on('error', reject);
   });
-  req.on('timeout', () => req.destroy(new Error('no answer in time')));
+  req.on('timeout', () => { timedOut = true; req.destroy(new Error('no answer in time')); });
   req.on('error', reject);
 });
 let text = '';
@@ -25336,9 +25338,9 @@ try {
   if (!port || !token) throw new Error('no server named');
   text = await ask();
 } catch {
-  // No answer: only a session that surely is the owner's learns that there is a page.
+  // No answer: only the owner's start, and a scheduled start after silence, gets a local path hint.
   const file = path.join(root, 'state', 'owner-standing-decisions.md');
-  if (env.INSTAR_MEMORY_SCOPE === 'owner' && fs.existsSync(file)) text = "The page of the owner's standing decisions could not be shown. Read " + file + ' before you hold work or ask the owner.';
+  if ((env.INSTAR_MEMORY_SCOPE === 'owner' || (timedOut && env.INSTAR_MEMORY_SCOPE === 'system' && env.INSTAR_STANDING_PAGE_TOKEN)) && fs.existsSync(file)) text = "The page of the owner's standing decisions could not be shown. Read " + file + ' before you hold work or ask the owner.';
 }
 if (text) process.stdout.write(text + '\\n');
 `;
