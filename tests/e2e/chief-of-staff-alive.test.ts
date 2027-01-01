@@ -255,6 +255,21 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect((await placements('/undo', { batch: 'beds' })).body.rows).toEqual([{ chat: 'telegram:78', result: 'taken-back' }]);
       for (const id of ['big-garden', part.id]) await tracker.update(id, { status: 'archived', ifMatch: tracker.get(id)!.version });
 
+      const groups = '/chief-of-staff/groups';
+      const changeGroup = (fields: object) => request(server.getApp()).post(groups).set(auth()).send(fields);
+      expect(await loop.placements.ownerGroup(null, 'Cloud atlas', 'atlas', () => true)).toBe('saved');
+      const original = (await request(server.getApp()).get(groups).set(auth())).body.groups;
+      expect(original).toMatchObject([{ title: 'Cloud atlas', owner: true }]);
+      const groupId = original[0].id, take = { id: groupId, remove: true }, restore = { id: groupId, restore: true };
+      expect((await changeGroup(take)).status).toBe(409);
+      expect((await changeGroup({ ...take, why: ' 1234567 ' })).status).toBe(400);
+      expect((await changeGroup({ ...take, restore: true })).status).toBe(400);
+      expect((await changeGroup({ ...take, why: ' As asked ' })).body).toEqual({ ok: true, id: groupId });
+      expect((await request(server.getApp()).get(groups).set(auth())).body.groups).toEqual([]);
+      expect((await changeGroup({ ...restore, why: 'As asked' })).status).toBe(400);
+      expect((await changeGroup(restore)).body).toEqual({ ok: true, id: groupId });
+      expect((await request(server.getApp()).get(groups).set(auth())).body.groups).toEqual(original);
+
       const nf = await request(server.getApp()).get('/chief-of-staff/projects/telegram:1').set(auth());
       expect(nf.status).toBe(404);
 

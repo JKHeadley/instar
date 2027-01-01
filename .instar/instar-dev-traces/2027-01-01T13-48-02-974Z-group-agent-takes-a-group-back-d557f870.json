@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-agent-takes-a-group-back",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T13:48:02.974Z",
+  "artifactPath": "upgrades/side-effects/group-agent-takes-a-group-back.md",
+  "artifactSha256": "c41df416d861bc5aabd306a11a03c130a55d5c7bccd7f1a9ab470d2f911e313e",
+  "coveredFiles": [
+    "src/core/ChatPlacements.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/data/awareness/chat-placements.md",
+    "src/server/routes.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/unit/chat-placements.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two new optional fields in an existing record, one rule for which record counts, no new store or setting, and a direct revert.",
+  "eli16Path": "upgrades/side-effects/agent-takes-a-group-back.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-agent-takes-a-group-back.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1837278188289439e7b5ade6dbf080962c0d10d49079fe5e686ce3076960e62f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T13:48:03.443Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
