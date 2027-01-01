@@ -245,7 +245,7 @@ export function createChatOutbox(options = {}) {
   }
 
   function sameAdmission(existing, captured, proposedFiles, explicitFileIds) {
-    for (const field of ['ref', 'text', 'mediaRef', 'slackHolder', 'path', 'stopEvidence', 'finalPath', 'finalBody']) {
+    for (const field of ['ref', 'text', 'replyTo', 'mediaRef', 'slackHolder', 'path', 'stopEvidence', 'finalPath', 'finalBody']) {
       const proposed = field === 'text' ? captured.text || '' : captured[field];
       // A result may have frozen its final body after admission; an absent initial field is not a mutation.
       if (field in captured && JSON.stringify(existing[field]) !== JSON.stringify(proposed)) throw error('outbox-request-id-reused');
@@ -362,7 +362,7 @@ export function createChatOutbox(options = {}) {
   }
 
   function validatePatch(entry, patch) {
-    for (const key of ['requestId', 'ref', 'text', 'actor', 'mediaRef', 'slackHolder', 'path', 'fileRequestIds', 'stopEvidence', 'scope', 'epoch', 'scopeEpoch', 'sequence', 'admissionId', 'conversation']) {
+    for (const key of ['requestId', 'ref', 'text', 'replyTo', 'actor', 'mediaRef', 'slackHolder', 'path', 'fileRequestIds', 'stopEvidence', 'scope', 'epoch', 'scopeEpoch', 'sequence', 'admissionId', 'conversation']) {
       if (key in patch && JSON.stringify(patch[key]) !== JSON.stringify(entry[key])) throw error('outbox-immutable-field');
     }
     for (const key of ['finalPath', 'finalBody']) if (entry[key] != null && key in patch && patch[key] !== entry[key]) throw error('outbox-frozen-send');
