@@ -49,3 +49,7 @@ An update or a rollback swaps which folder is the live install. The copy must ne
 ## A name tag inside every copy
 
 Every copy the machine makes carries a small file inside it with a random tag, and the machine's own record holds the same tag. Before the machine deletes anything, the folder must match the record on its disk identity, its package and its tag. The tag is checked again after the folder has been moved aside for deletion. A folder someone made by hand, even one copied from ours, never matches all of those, so it is kept.
+
+## Deleting in small steps
+
+An older copy holds many thousands of files. The server deletes them one at a time and does its other work in between, so it keeps answering. If it is stopped in the middle, its record says that this folder was being emptied. The name tag goes last, so the server still knows the folder later and deletes the rest. Nothing can be restored from the folder meanwhile, because it was moved aside first.
