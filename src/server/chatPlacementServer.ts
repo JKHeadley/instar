@@ -54,9 +54,19 @@ function empty(stateDir:string,name:string):boolean{
 
 /** The machines that answer now and run a version without placements. They are named in the answer and hold nothing:
  *  an older version keeps the whole record, and every reader folds the records again after its update. */
-export function machinesWithoutPlacements(capacities:readonly Pick<MachineCapacity,'machineId'|'online'|'nickname'|'seamlessnessFlags'>[]|null,selfId:string|null):string[]|null{
+export function machinesWithoutPlacements(capacities:Capacities,selfId:string|null):string[]|null{
+ return machinesWithout('chatPlacements',capacities,selfId);
+}
+
+/** The machines that answer now and would drop the link of "this message answers that one", and then call the message unproven. */
+export function machinesWithoutQuotedReplies(capacities:Capacities,selfId:string|null):string[]|null{
+ return machinesWithout('quotedReplies',capacities,selfId);
+}
+
+type Capacities=readonly Pick<MachineCapacity,'machineId'|'online'|'nickname'|'seamlessnessFlags'>[]|null;
+function machinesWithout(ability:'chatPlacements'|'quotedReplies',capacities:Capacities,selfId:string|null):string[]|null{
  if(!capacities)return selfId?null:[];
- return capacities.filter(c=>c.machineId!==selfId&&c.online&&c.seamlessnessFlags?.chatPlacements!==true).map(c=>c.nickname||c.machineId);
+ return capacities.filter(c=>c.machineId!==selfId&&c.online&&c.seamlessnessFlags?.[ability]!==true).map(c=>c.nickname||c.machineId);
 }
 
 /** The conversation a group opens with, when the graph can say it. */

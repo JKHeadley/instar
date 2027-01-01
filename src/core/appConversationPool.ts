@@ -526,6 +526,8 @@ export async function dispatchStoredAppMessage(s: AppConversationService, input:
   const outcome = await dispatch({
     conversationKey: key, alias: input.alias, title: input.title, text: sessionText, messageId: event.messageId,
     ownerName: input.ownerName, memoryPersonId: input.memoryPersonId, originVerdict,
+    // A link whose signature failed is not the person's choice, so the session is not told of one.
+    ...(event.replyTo && originVerdict !== 'failed' ? { replyTo: event.replyTo } : {}),
     ...(input.ownerConfirmed === true && !input.memoryPersonId ? { ownerConfirmed: true } : {}),
     ...(originClient ? { originClient } : {}),
     ...(notes.length > 0 ? { notes } : {}),
