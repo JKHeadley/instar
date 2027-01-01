@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-a-letter-that-stopped-waiting-is-sent-again-or-its-sender-is-told",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T15:48:56.353Z",
+  "artifactPath": "upgrades/side-effects/group-a-letter-that-stopped-waiting-is-sent-again-or-its-sender-is-told.md",
+  "artifactSha256": "4c6e8f41903b2afa7441f0915f755bbc696babc823d1410d4f896437c836e027",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/messaging/DeliveryRetryManager.ts",
+    "tests/e2e/messages-reach-renamed-sessions-wiring.test.ts",
+    "tests/unit/codex-person-before-letters.test.ts",
+    "tests/unit/delivered-means-read.test.ts",
+    "tests/unit/messages-wait-for-menus.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question before an existing check, three small places in the code. No new setting, no new permission, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-letter-that-stopped-waiting-is-sent-again-or-its-sender-is-told.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-letter-that-stopped-waiting-is-sent-again-or-its-sender-is-told.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2be0d9adf9bcbe54c845e7264a1fa76909327002281786551f7706aa6b4746ed",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T15:48:56.741Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

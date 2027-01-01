@@ -106,6 +106,26 @@ describe('a message waits while a menu is open', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('says whether a text still waits: behind the menu yes, after a restart too, typed or replaced no', async () => {
+    expect(manager.holdsTextFor('desk')).toBe(false);
+    pane = MENU;
+    expect(manager.sendInput('desk', 'from a helper')).toBe(true);
+    expect([manager.holdsTextFor('desk'), manager.holdsTextFor('shelf')]).toEqual([true, false]);
+    manager = boot();
+    await manager.recoverPendingInjects();
+    expect(manager.holdsTextFor('desk')).toBe(true);
+    pane = BOX;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(keys()).toContain('from a helper');
+    expect(manager.holdsTextFor('desk')).toBe(false);
+    pane = MENU;
+    expect(manager.sendInput('desk', 'for the old session')).toBe(true);
+    tmuxId = '$2';
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(manager.holdsTextFor('desk')).toBe(false);
+    expect(keys()).not.toContain('for the old session');
+  });
+
   it('a message queued behind another one looks again when its turn comes, and a menu gets no late Enter', async () => {
     expect(manager.sendInput('desk', 'first\nin two lines')).toBe(true);
     expect(manager.sendInput('desk', 'second')).toBe(true);
