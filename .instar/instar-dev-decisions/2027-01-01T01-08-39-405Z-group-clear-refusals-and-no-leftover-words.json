@@ -1,0 +1,93 @@
+{
+  "ts": "2027-01-01T01:08:39.405Z",
+  "slug": "group-clear-refusals-and-no-leftover-words",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/IntelligenceRouter.ts",
+      "src/core/SigninProfileGuard.ts"
+    ],
+    "addedLines": 7,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97dfb0add50f1d30e7977f058e537383fd5a74b4a54d3bee02ac9be376b82b17",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One text and one condition."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections. One adds two sentences to an existing refusal; what is refused and what passes stays the same. The other stores less in one existing record. No access token is read, no setting is added, and nobody gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T01-08-10-229Z-group-clear-refusals-and-no-leftover-words-4db70015.json",
+      "hash": "578984041bdde50d09dc5bb40e5f5317969aea8a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-clear-refusals-and-no-leftover-words.md",
+      "hash": "20382bdfdc44e03323a780ef0557774633b700a8",
+      "stagedHash": "20382bdfdc44e03323a780ef0557774633b700a8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 69
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/IntelligenceRouter.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "c9935d41c9931b9ea19ff5847c108fa38c1b9dcf",
+        "stagedBlob": "469372c14f0c9b3e561df08ba21807fed714f31a"
+      },
+      {
+        "path": "src/core/SigninProfileGuard.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a2033614f6e2f682907597fc2d41a6f9dd2ce59c",
+        "stagedBlob": "27f9421050aeef02032fb54199296651f3f082c3"
+      }
+    ]
+  }
+}

@@ -93,6 +93,16 @@ describe('sign-in profile guard: full access, refusing only spending and presenc
       expect(result.stderr).toContain('site-human-presence-check-refused');
     }
   });
+  it('a stored draft that only names such a check stays refused and hears what to do', () => {
+    // Only text for the guard: the invented draft stops where a page asks for a person, and nothing runs it.
+    const draft = "import { chromium } from 'playwright';\nif (/captcha/i.test(await page.content())) throw new Error('a person is asked for: stop');";
+    const result = run('Bash', { command: `cat > draft.mjs <<'E'\n${draft}\nE` });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('site-human-presence-check-refused');
+    expect(result.stderr).toContain('Ask the owner to do that one step.');
+    expect(result.stderr).toContain('This check can also flag a draft that mentions a human check. If you were only saving a draft, leave it stopped and report the refusal for review.');
+    expect(auditLines().map((l) => l.decision)).toEqual(['refused:presence-check']);
+  });
   // A program for pictures of invented rows, one of which speaks of a purchase. Nothing here is run: the guard reads it as text.
   const pictures = (line: string) => `import { chromium } from 'playwright';\nconst page = await (await chromium.${'launch'}()).newPage();\nawait page.setContent('<p>Seeds for the next purchase</p>');\n${line}`;
   const INVENTED = "await page.goto('https://rows.invalid/list');";
