@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-the-command-check-prints-no-warning-of-its-own",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T22:39:05.720Z",
+  "artifactPath": "upgrades/side-effects/group-the-command-check-prints-no-warning-of-its-own.md",
+  "artifactSha256": "e66f5cf69abb4baff12d61821ff891a03d55a6aa77c7f1229b189c3f45903d0e",
+  "coveredFiles": [
+    "src/core/dangerousCommandAnchor.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/unit/dangerous-command-guard-database-rules.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One letter in two places. No rule, answer, route, setting or right changes.",
+  "eli16Path": "upgrades/side-effects/the-command-check-prints-no-warning-of-its-own.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-command-check-prints-no-warning-of-its-own.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "389027bdc943e06123fb8403ca4f8d650ce3c67e9abdc76b3908ec59f3b7bf79",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T22:39:06.013Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
