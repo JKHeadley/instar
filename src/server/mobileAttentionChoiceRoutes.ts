@@ -5,7 +5,7 @@
  *
  * A Needs-you item is an attention item, not a health problem, so the health quick actions (hide for a
  * while, hide from me, ignore) never reached it, and the phone showed it with no way to act. This route
- * runs the dashboard's own `PATCH /attention/:id` (`done` → DONE, `ignore` → WONT_DO), so that route's
+ * shares the dashboard's `PATCH /attention/:id` write (`done` → DONE, `ignore` → WONT_DO), so that route's
  * rules stay in force: write admission on a standby, the not-found answer, the Telegram topic close.
  * Owner phones (device-signed, `ownerOnly` in DEVICE_ALLOWLIST) and the agent's token.
  */
@@ -23,8 +23,8 @@ export const ATTENTION_CHOICE_RESOLUTION: Record<AttentionChoice, string> = {
 const ID = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._:-]{1,200}$/;
 
 export interface AttentionChoiceDeps {
-  /** Call a route on this server with its token. status 0: not reached. */
-  call: (method: 'PATCH', path: string, body: unknown) => Promise<{ status: number; body: unknown }>;
+  /** Keep the original request in process for the owner check. Status 0 means the write was unreachable. */
+  call: (method: 'PATCH', path: string, body: { status: 'DONE' | 'WONT_DO'; resolution: string }, req: Request) => Promise<{ status: number; body: unknown }>;
   bearerOk: (req: Request) => boolean;
 }
 
@@ -46,7 +46,7 @@ export function mountMobileAttentionChoiceRoutes(router: Router, deps: Attention
     if (choice !== 'done' && choice !== 'ignore') { res.status(400).json({ error: 'bad-choice' }); return; }
     let r: { status: number; body: unknown };
     try {
-      r = await deps.call('PATCH', `/attention/${encodeURIComponent(id)}`, { status: ATTENTION_CHOICE_STATUS[choice], resolution: ATTENTION_CHOICE_RESOLUTION[choice] });
+      r = await deps.call('PATCH', `/attention/${encodeURIComponent(id)}`, { status: ATTENTION_CHOICE_STATUS[choice], resolution: ATTENTION_CHOICE_RESOLUTION[choice] }, req);
     } catch { r = { status: 0, body: null }; } // @silent-fallback-ok — worded as not reached below
     const a = choiceAnswer(choice, r);
     res.status(a.status).json(a.body);

@@ -3690,8 +3690,11 @@ export function wireTelegramRouting(
     const teamPhone = msg.metadata?.teamPhone === true;
     if (text.startsWith('/') && !teamPhone) {
       const privateChatId = msg.metadata?.telegramPrivateChatId;
+      const directSender = telegramUserId > 0 && msg.metadata?.verifiedTelegramForumChatId != null
+        && !isReplay && !signedByAgent && !msg.metadata?.forwarded
+        && !msg.metadata?.viaMobileDevice && !msg.metadata?.via && !msg.metadata?.edited;
       const handled = await telegram.handleCommand(text, topicId, telegramUserId,
-        typeof privateChatId === 'number' ? { privateChatId } : undefined);
+        typeof privateChatId === 'number' ? { privateChatId } : undefined, directSender);
       if (handled) return tap ? 'handled' : undefined;
     }
 
@@ -11299,7 +11302,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               let n = 0;
               for (const open of telegram!.getAttentionItems('OPEN')) {
                 if (open.category !== category) continue;
-                if (await telegram!.updateAttentionStatus(open.id, 'DONE', { silent: true })) n++;
+                if (await telegram!.updateAttentionStatus(open.id, 'DONE', { silent: true, closedBy: 'cause-cleared' })) n++;
               }
               return n;
             }
@@ -26420,7 +26423,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                     priority: existing.priority,
                     sourceContext: existing.sourceContext,
                   });
-                  return telegram!.updateAttentionStatus(id, 'DONE', { silent: true });
+                  return telegram!.updateAttentionStatus(id, 'DONE', { silent: true, closedBy: 'cause-cleared' });
                 }
               : undefined,
             attentionState: telegram
@@ -39359,7 +39362,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               sourceContext: 'agent-identity',
             });
           },
-          resolve: (id) => { void telegram?.updateAttentionStatus(id, 'DONE', { silent: true }); },
+          resolve: (id) => { void telegram?.updateAttentionStatus(id, 'DONE', { silent: true, closedBy: 'cause-cleared' }); },
         });
         const resolveItem = (id: string) => { identityItems.resolve(id); };
         const raiseItem = (item: { id: string; title: string; body: string; priority: string; metadata?: Record<string, unknown> }) => {

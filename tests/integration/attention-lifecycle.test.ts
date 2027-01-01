@@ -46,11 +46,11 @@ function makeAdapter(): TelegramAdapter {
   return a;
 }
 
-function mount(): express.Express {
+function mount(overrides: Partial<RouteContext> = {}): express.Express {
   adapter = makeAdapter();
   const app = express();
   app.use(express.json());
-  app.use('/', createRoutes(buildCtx(adapter)));
+  app.use('/', createRoutes({ ...buildCtx(adapter), ...overrides }));
   return app;
 }
 const auth = () => ({ Authorization: `Bearer ${AUTH}` });
@@ -69,6 +69,45 @@ describe('attention lifecycle routes', () => {
 
   const body = (id: string, over: Record<string, unknown> = {}) => ({
     id, title: 'Evolution actions are overdue', body: '3 actions are past their date.', priority: 'normal', source: 'evolution-overdue-check', ...over,
+  });
+
+  it('binds a session only to a matching running id and name and removes it on reopen', async () => {
+    const app = mount({
+      sessionManager: { listRunningSessions: () => [{ id: 'worker-id', tmuxSession: 'worker' }, { id: 'other-id', tmuxSession: 'other' }] } as never,
+    });
+    const url = '/attention/lamp';
+    await request(app).post('/attention').set(auth()).send(body('lamp')).expect(201);
+    await request(app).patch(url).set(auth()).send({ status: 'DONE', closedBy: 'operator' }).expect(400);
+    const headers = { 'X-Instar-Session-Id': 'worker-id', 'X-Session-Name': 'worker' };
+    const bound = await request(app).patch(url).set(auth()).set(headers).send({ status: 'DONE' }).expect(200);
+    expect(bound.body).toMatchObject({ closedBy: 'agent', closedBySession: 'worker' });
+    const open = await request(app).patch(url).set(auth()).send({ status: 'OPEN' }).expect(200);
+    for (const key of ['closedBy', 'closedBySession', 'closedVia']) expect(open.body).not.toHaveProperty(key);
+    const mismatch = await request(app).patch(url).set(auth()).set({ ...headers, 'X-Instar-Session-Id': 'other-id' }).send({ status: 'DONE' }).expect(200);
+    expect(mismatch.body.closedBy).toBe('agent');
+    expect(mismatch.body).not.toHaveProperty('closedBySession');
+    await request(app).delete(url).set(auth()).set(headers).expect(200);
+    expect(adapter.getAttentionItem('lamp')).toMatchObject({ closedBy: 'agent', closedBySession: 'worker' });
+  });
+
+  it('requires a live page session on both close routes and ignores a claimed phone header', async () => {
+    const app = mount({ verifyDashboardOperatorSession: token => token === 'live' });
+    const url = '/attention/bell';
+    await request(app).post('/attention').set(auth()).send(body('bell')).expect(201);
+    for (const method of ['patch', 'delete'] as const) {
+      for (const token of ['live', 'expired', '']) {
+        const q = (method === 'patch' ? request(app).patch(url) : request(app).delete(url))
+          .set(auth()).set('X-Instar-Close-Via', 'mobile-app');
+        if (token) q.set('X-Instar-Operator-Session', token);
+        if (method === 'patch') q.send({ status: 'DONE' });
+        await q.expect(200);
+        const row = adapter.getAttentionItem('bell');
+        expect(row?.closedBy).toBe(token === 'live' ? 'operator' : 'agent');
+        expect(row).not.toHaveProperty('closedBySession');
+        if (token === 'live') expect(row).toMatchObject({ closedVia: 'page' });
+        else expect(row).not.toHaveProperty('closedVia');
+      }
+    }
   });
 
   it('POST /attention twice with a conditionKey → ONE open row with occurrences:2; conditionKey/sticky are validated', async () => {
