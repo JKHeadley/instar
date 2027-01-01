@@ -9,6 +9,7 @@
  * Ri/Rb valid for any N; and `enabled:false` is byte-identical to the all-or-nothing
  * cap (no `lane` written).
  */
+import { getInitDefaults, getMigrationDefaults, applyDefaults } from '../../src/config/ConfigDefaults.js';
 import { describe, it, expect } from 'vitest';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -132,4 +133,32 @@ describe('HostSpawnSemaphore — garbage/missing lane is background, never dropp
     expect(st.liveInteractive).toBe(0);
     expect(st.liveBackground).toBe(2);
   });
+});
+
+it('reserves reply slots within the same host limit on fresh and updated agents', () => {
+  for (const kind of ['standalone', 'managed-project'] as const) {
+    const fresh = getInitDefaults(kind);
+    expect(fresh).toMatchObject({ intelligence: { spawnCap: { interactivePriority: { enabled: true } } } });
+    for (const choice of [undefined, false, true]) {
+      const prior = choice === undefined ? {} : { enabled: choice };
+      const updated = { intelligence: { spawnCap: { interactivePriority: { ...prior, ri: 0, rb: 1 } } } };
+      const defaults = getMigrationDefaults(kind);
+      applyDefaults(updated, defaults);
+      expect(updated).toMatchObject({ intelligence: { spawnCap: { interactivePriority: { enabled: choice ?? true, ri: 0, rb: 1 } } } });
+      expect(applyDefaults(updated, defaults).patched).toBe(false);
+    }
+  }
+  const { intelligence } = getInitDefaults('standalone') as { intelligence: { spawnCap: { interactivePriority: InteractivePriorityConfig } } };
+  const sem = new HostSpawnSemaphore({ holdersPath: tmpHolders(), cap: 20, totalMemBytes: 32 * 1024 ** 3,
+    interactivePriority: intelligence.spawnCap.interactivePriority, isPathHostLocal: () => true, pidAlive: () => true });
+  const ids = Array.from({ length: 20 }, (_, i) => `job-${i}`);
+  try {
+    expect(ids.filter(id => sem.acquire(id, 'background'))).toHaveLength(18);
+    expect(sem.acquire('reply-a', 'interactive')).toBe(true);
+    expect(sem.acquire('reply-b', 'interactive')).toBe(true);
+    expect(sem.acquire('overflow', 'interactive')).toBe(false);
+    expect(sem.status().liveHolders).toBe(20);
+  } finally {
+    for (const id of [...ids, 'reply-a', 'reply-b', 'overflow']) sem.release(id);
+  }
 });

@@ -13,7 +13,7 @@ import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { OrderStore, OrderError } from '../../src/orders/OrderStore.js';
 import { OrderService, type OrderServiceDeps, type ForwardOutcome } from '../../src/orders/OrderService.js';
-import { ORDER_OPT_OUT_REASON, replayOrder } from '../../src/orders/orderModel.js';
+import { ORDER_OPT_OUT_REASON, replayOrder, mergeOrderCopies, validatePeerEvent, closeOrderLine } from '../../src/orders/orderModel.js';
 
 let tmpDir: string;
 let tracker: CommitmentTracker;
@@ -430,5 +430,271 @@ describe('the list another machine reads', () => {
     }
     expect(new Set(got).size).toBe(got.length);
     expect(got).toEqual(expect.arrayContaining(before));
+  });
+});
+
+describe('elapsed time since the worker started', () => {
+  const worker = { session: 'orchard', conversationKey: input.assignee, verified: true };
+  function setup() {
+    let now = NOW;
+    let model = 'sample-one';
+    const triggerPass = vi.fn();
+    const { svc, store } = service({ now: () => now, triggerPass,
+      observe: () => ({ framework: 'sample', model, runType: 'interactive' }) });
+    return { svc, store, triggerPass, advance: () => { now += 60_000; }, change: () => { model = 'sample-two'; } };
+  }
+  const requestStart = (svc: OrderService, id: string, estimateMinutes?: number) =>
+    svc.act(id, 'confirm', { start: true, estimateMinutes }, worker);
+  const begin = async (svc: OrderService, id: string, estimateMinutes?: number) => {
+    const result = requestStart(svc, id, estimateMinutes);
+    await expect(result).resolves.toMatchObject({ block: { orderId: id } });
+    return result;
+  };
+  const done = (svc: OrderService, id: string) => svc.act(id, 'deliver', { evidence: 'planted' }, worker);
+
+  it('accepts safe estimates beyond a year and rejects unsafe integers', async () => {
+    const { svc } = setup();
+    const { block } = await svc.create(input, issuer);
+    await expect(requestStart(svc, block.orderId, Number.MAX_SAFE_INTEGER + 1)).rejects.toMatchObject({ status: 400 });
+    expect((await begin(svc, block.orderId, 525601)).block.history.at(-1)?.estimateMinutes).toBe(525601);
+  });
+
+  it('checks both edges of the estimate interval across conflicting copies and preserves tied starts', async () => {
+    const { svc, advance } = setup();
+    const { block: { orderId: id } } = await svc.create(input, issuer);
+    advance();
+    const first = (await begin(svc, id)).block;
+    advance();
+    const late = (await begin(svc, id, 4)).block.history.at(-1)!;
+    advance();
+    const delivery = (await done(svc, id)).block.history.at(-1)!;
+    for (const minute of [0, 1, 2, 3, 4]) {
+      const branch = { ...first, history: [...first.history, { ...late, at: new Date(NOW + minute * 60_000).toISOString() }] };
+      const closed = { ...first, history: [...first.history, delivery] };
+      const block = mergeOrderCopies([closed, branch]);
+      vi.spyOn(svc, 'list').mockResolvedValue({ orders: [{ block, view: replayOrder(block) }], unreadable: [] });
+      expect((await svc.calibration()).groups[0].estimateAfterStart.count).toBe(minute >= 1 && minute <= 3 ? 1 : 0);
+    }
+    const block = { ...first, history: [...first.history, { ...delivery, at: first.history.at(-1)!.at }] };
+    vi.spyOn(svc, 'list').mockResolvedValue({ orders: [{ block, view: replayOrder(block) }], unreadable: [] });
+    expect((await svc.calibration()).groups[0]).toMatchObject({ measured: 1, noStart: 0 });
+  });
+
+  it('excludes changed and unknown estimate labels even when the delivery matches the start', async () => {
+    for (const model of ['sample-two', 'unknown']) {
+      const { svc, advance } = setup();
+      const { block: { orderId: id } } = await svc.create({ ...input, retryId: model }, issuer);
+      await begin(svc, id);
+      advance();
+      const middle = service({ now: () => NOW + 60_000, observe: () => ({ model, framework: 'sample', runType: 'interactive' }) });
+      await begin(middle.svc, id, 4);
+      advance();
+      await done(svc, id);
+      const { block, view } = (await svc.read(id))!;
+      vi.spyOn(svc, 'list').mockResolvedValue({ orders: [{ block, view }], unreadable: [] });
+      expect((await svc.calibration()).groups[0]).toMatchObject({ model: 'sample-one',
+        modelChanged: model === 'unknown' ? 0 : 1, unknownRun: model === 'unknown' ? 1 : 0, estimateAfterStart: { count: 0 } });
+    }
+  });
+
+  it('scopes a reused start id to the assignment after a transfer back', async () => {
+    const { svc, advance } = setup();
+    const { block: { orderId: id } } = await svc.create(input, issuer);
+    const start = (estimateMinutes: number) => svc.act(id, 'confirm', { start: true, eventId: 'garden', estimateMinutes }, worker);
+    await expect(start(2)).resolves.toMatchObject({ block: { orderId: id } });
+    for (const assignee of ['telegram:3', input.assignee]) {
+      advance();
+      await svc.act(id, 'reassign', { assignee, reason: 'rotation' }, issuer);
+    }
+    advance();
+    await start(7);
+    await start(9);
+    const events = (await svc.read(id))!.block.history.filter(e => e.worker);
+    expect(events.map(e => e.estimateMinutes)).toEqual([2, 7]);
+    expect(events[0].eventId).not.toBe(events[1].eventId);
+  });
+
+  it('counts stripped markers apart from absent starts and separates missing from different closers', async () => {
+    const { svc, advance } = setup();
+    const { block: { orderId: id } } = await svc.create(input, issuer);
+    await begin(svc, id, 2);
+    advance();
+    const { block } = await done(svc, id);
+    const stripped = { ...block, history: block.history.map(e => e.worker ? { ...e, worker: undefined, assignment: undefined, estimateMinutes: undefined } : e) };
+    const missing = { ...block, history: block.history.map(e => e.kind === 'deliver' ? { ...e, actor: { verified: false } } : e) };
+    const different = { ...block, history: block.history.map(e => e.kind === 'deliver' ? { ...e, actor: issuer } : e) };
+    for (const copy of [stripped, missing, different]) {
+      vi.spyOn(svc, 'list').mockResolvedValue({ orders: [{ block: copy, view: replayOrder(copy) }], unreadable: [] });
+      expect((await svc.calibration()).groups[0]).toMatchObject({ noStart: 0, startUnreadable: Number(copy === stripped),
+        unknownDuration: Number(copy === stripped), otherCloser: Number(copy === different), closerUnknown: Number(copy === missing),
+        elapsed: { count: 0 }, estimateAtStart: { count: 0 } });
+    }
+  });
+
+  it('excludes stripped starts of former workers and markers after delivery while preserving ambiguous ties', async () => {
+    const { svc, advance } = setup();
+    const { block: { orderId: id } } = await svc.create(input, issuer);
+    const first = (await begin(svc, id)).block.history.at(-1)!;
+    const marker = { ...first, worker: undefined, assignment: undefined };
+    advance();
+    const next = { ...worker, conversationKey: 'telegram:3', session: 'field' };
+    const transfer = await svc.act(id, 'reassign', { assignee: next.conversationKey, reason: 'rotation' }, issuer);
+    advance();
+    const closed = await svc.act(id, 'deliver', { evidence: 'harvest' }, next);
+    const history = closed.block.history.filter(e => e.eventId !== first.eventId);
+    const ambiguous = { ...marker, actor: { verified: false } };
+    const transferAt = transfer.block.history.at(-1)!.at;
+    const end = closed.view.closingEvent!.at;
+    const variants = [
+      [marker, 0], [{ ...marker, at: transferAt }, 0], [ambiguous, 0],
+      [{ ...ambiguous, at: transferAt, assignment: id }, 0],
+      [{ ...ambiguous, at: new Date(Date.parse(end) + 1).toISOString() }, 0],
+      [{ ...ambiguous, at: transferAt }, 1], [{ ...ambiguous, at: end }, 1],
+    ] as const;
+    for (const [event, unreadable] of variants) {
+      const block = mergeOrderCopies([{ ...closed.block, history }, { ...closed.block, history: [event] }]);
+      vi.spyOn(svc, 'list').mockResolvedValue({ orders: [{ block, view: replayOrder(block) }], unreadable: [] });
+      expect((await svc.calibration()).groups[0]).toMatchObject({ startUnreadable: unreadable, noStart: 1 - unreadable });
+    }
+  });
+
+  it('names the session header and real order id in the optional start instruction', () => {
+    const line = closeOrderLine('ord_orchard').split('Close it')[0];
+    expect(line).toContain('/orders/ord_orchard/confirm');
+    expect(line).toContain('X-Instar-Session-Id: $INSTAR_SESSION_ID');
+    expect(line).toContain('estimateMinutes');
+  });
+
+  it('records elapsed time without inferring a missing estimate from the deadline', async () => {
+    const { svc, advance, triggerPass } = setup();
+    const { block } = await svc.create(input, issuer);
+    advance();
+    triggerPass.mockClear();
+    const first = await begin(svc, block.orderId);
+    expect(first.block.history.at(-1)).toMatchObject({ worker: 'start', at: new Date(NOW + 60_000).toISOString() });
+    expect(first.block).toMatchObject({ expectedResult: block.expectedResult, dueAt: due, creationNotice: block.creationNotice });
+    expect(triggerPass).not.toHaveBeenCalled();
+    advance();
+    await done(svc, block.orderId);
+    expect((await svc.calibration()).groups[0]).toMatchObject({ measured: 1, noEstimate: 1, estimateAtStart: { count: 0 } });
+  });
+
+  it('keeps the first late estimate apart and never restarts the clock', async () => {
+    const { svc, advance } = setup();
+    const { block: { orderId: id } } = await svc.create(input, issuer);
+    await begin(svc, id);
+    advance();
+    await begin(svc, id, 3);
+    advance();
+    const again = await begin(svc, id, 7);
+    expect(again.block.history.filter(e => e.worker).map(e => e.estimateMinutes)).toEqual([undefined, 3]);
+    await done(svc, id);
+    expect((await svc.calibration()).groups[0]).toMatchObject({ estimateAfterStart: { count: 1, status: 'too few' }, estimateAtStart: { count: 0 } });
+  });
+
+  it('records both models when a closing letter delivers after a model change', async () => {
+    const { svc, advance, change } = setup();
+    const { block: { orderId: id } } = await svc.create(input, issuer);
+    await begin(svc, id, 4);
+    change();
+    advance();
+    await svc.closeByLetter(id, { messageId: 'fruit', phase: 'delivered', receiverKey: issuer.conversationKey }, worker);
+    const view = await svc.calibration();
+    expect(view.groups[0]).toMatchObject({ model: 'sample-one', modelChanged: 1, estimateAtStart: { count: 0 } });
+    expect((await svc.read(id))!.view.closingEvent?.run?.model).toBe('sample-two');
+  });
+
+  it('keeps the originating stamps through a real forwarded delivery', async () => {
+    const { svc, advance } = setup();
+    const { block: { orderId: id } } = await svc.create(input, issuer);
+    const localStart = (await svc.create({ ...input, retryId: 'pear' }, issuer)).block.orderId;
+    const remote = service({ store: new OrderStore(new CommitmentTracker({ stateDir: path.join(tmpDir, 'peer'), liveConfig: new LiveConfig(path.join(tmpDir, 'peer')), originMachineId: 'peer' })),
+      now: () => NOW + 60_000, selfMachineId: () => 'peer', leaseHolder: () => 'm_self',
+      observe: () => ({ framework: 'sample', model: 'remote', runType: 'job' }),
+      readPeers: async () => ({ copies: [id, localStart].map(key => ({ block: svc.localForPeers().find(b => b.orderId === key)!, machineId: 'm_self', local: false })), unreadable: [] }),
+      forward: (_, payload) => svc.applyForwarded({ ...payload, verifiedSender: 'peer' }),
+    }).svc;
+    await begin(svc, localStart, 3);
+    const started = await begin(remote, id, 2);
+    expect(started.block.history.at(-1)).toMatchObject({ worker: 'start', run: { model: 'remote' } });
+    advance();
+    const out = await done(remote, id);
+    expect(out.view.closingEvent).toMatchObject({ originMachineId: 'peer', run: { model: 'remote', runType: 'job' } });
+    await done(remote, localStart);
+    expect((await svc.calibration()).groups).toEqual(expect.arrayContaining([
+      expect.objectContaining({ measured: 1, estimateAtStart: expect.objectContaining({ count: 1 }), model: 'remote' }),
+      expect.objectContaining({ measured: 1, modelChanged: 1, model: 'sample-one' }),
+    ]));
+  });
+
+  it('leaves withdrawals out and counts a delivery with no start once', async () => {
+    const { svc } = setup();
+    const { block } = await svc.create(input, issuer);
+    await begin(svc, block.orderId, 2);
+    await svc.act(block.orderId, 'withdraw', { reason: 'rain' }, issuer);
+    await done(svc, (await svc.create({ ...input, retryId: 'next' }, issuer)).block.orderId);
+    expect(await svc.calibration()).toMatchObject({ delivered: 1, groups: [{ noStart: 1, measured: 0, model: 'sample-one' }] });
+  });
+
+  it('starts afresh after a transfer back but preserves unchanged assignments and deadline moves', async () => {
+    const { svc, advance } = setup();
+    const { block: { orderId: id } } = await svc.create(input, issuer);
+    await begin(svc, id, 4);
+    const move = (assignee: string) => svc.act(id, 'reassign', { assignee, reason: 'rotation' }, issuer);
+    advance();
+    await move(input.assignee);
+    await svc.act(id, 'reschedule', { newTime: due, reason: 'weather' }, issuer);
+    expect((await begin(svc, id, 2)).block.history.filter(e => e.worker)).toHaveLength(1);
+    advance();
+    await move('telegram:3');
+    await expect(requestStart(svc, id)).rejects.toMatchObject({ status: 409 });
+    advance();
+    await move(input.assignee);
+    advance();
+    await done(svc, id);
+    expect((await svc.calibration()).groups[0]).toMatchObject({ noStart: 1, estimateAtStart: { count: 0 } });
+  });
+
+  it('withholds the median through nine samples and compares ten against the original estimates', async () => {
+    const { svc, advance } = setup();
+    for (let i = 0; i < 10; i++) {
+      const { block: { orderId: id } } = await svc.create({ ...input, retryId: 'plot-' + i }, issuer);
+      await begin(svc, id, 2);
+      advance();
+      await begin(svc, id, 8);
+      await done(svc, id);
+      if (i === 8) expect((await svc.calibration()).groups[0].estimateAtStart).toEqual({ count: 9, status: 'too few' });
+    }
+    expect((await svc.calibration()).groups[0].estimateAtStart).toMatchObject({ count: 10, medianRatio: 0.5, medianElapsedMinutes: 1 });
+  });
+
+  it('keeps worker confirms out of proposal replay and the choice of terms when merging', async () => {
+    const { svc, advance } = setup();
+    const { block } = await svc.create(input, issuer, { unconfirmed: true, localOnly: true });
+    await expect(requestStart(svc, block.orderId)).rejects.toMatchObject({ status: 409 });
+    advance();
+    const issued = await svc.act(block.orderId, 'confirm', { expectedResult: 'seedlings', kind: 'emergency' }, issuer);
+    expect(issued.block.history.at(-1)?.run?.model).toBe('sample-one');
+    advance();
+    const started = await begin(svc, block.orderId, 10);
+    const stale = { ...block, history: [...block.history, started.block.history.at(-1)!] };
+    expect(replayOrder(stale).unconfirmed).toBe(true);
+    expect(mergeOrderCopies([stale, issued.block])).toMatchObject({ expectedResult: 'seedlings', kind: 'emergency' });
+  });
+
+  it('drops invalid peer labels and leaves a missing stamp unknown', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    const started = (await begin(svc, block.orderId, 1)).block.history.at(-1)!;
+    const received = validatePeerEvent({ ...started, run: { model: 'invalid label', runType: 'secret' },
+      estimateMinutes: -4 }, NOW);
+    expect(received?.run).toEqual({ framework: 'unknown', model: 'unknown', runType: 'unknown' });
+    expect(received?.estimateMinutes).toBeUndefined();
+    expect(validatePeerEvent({ ...started, assignment: '' }, NOW)).toBeNull();
+    const legacy = validatePeerEvent({ eventId: started.eventId, originMachineId: started.originMachineId,
+      at: started.at, actor: started.actor, kind: 'confirm' }, NOW);
+    expect(legacy?.worker).toBeUndefined();
+    await done(svc, block.orderId);
+    expect((await svc.calibration()).groups[0]).toMatchObject({ unknownRun: 1, measured: 1, estimateAtStart: { count: 0 } });
   });
 });

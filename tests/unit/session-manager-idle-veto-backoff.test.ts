@@ -17,6 +17,7 @@
  *  migrateConfig: default written when absent; operator override untouched + idempotent
  */
 
+import { getInitDefaults, getMigrationDefaults, applyDefaults } from '../../src/config/ConfigDefaults.js';
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -500,19 +501,16 @@ describe('SessionManager idle-zombie veto-backoff — KEY CONSISTENCY (fix-the-f
 
 // ── migrateConfig default ──────────────────────────────────────────────────────
 describe('migrateConfigIdleKillVetoBackoffDefault (Migration Parity)', () => {
-  it('writes the tuning-only default block (enabled OMITTED so the dev-agent gate decides) when absent', async () => {
+  it('installs the idle retry delay when the entire block is missing', async () => {
     const { migrateConfigIdleKillVetoBackoffDefault } = await import('../../src/core/PostUpdateMigrator.js');
     const config: Record<string, unknown> = { monitoring: {} };
     expect(migrateConfigIdleKillVetoBackoffDefault(config)).toBe(true);
     const written = (config.monitoring as Record<string, unknown>).idleKillVetoBackoff as Record<string, unknown>;
-    // enable-path integrity: NO explicit `enabled` — resolveDevAgentGate governs it
-    // (live-on-dev / dark-on-fleet). An explicit `enabled:false` here would force-dark
-    // the dev agent and defeat the § Activation milestone-1 Echo soak.
     expect(written).toEqual({
+      enabled: true,
       cooldownMs: 1_800_000,
       escalateAfterEpisodes: 6,
     });
-    expect(Object.prototype.hasOwnProperty.call(written, 'enabled')).toBe(false);
   });
 
   it('creates monitoring when it is missing entirely', async () => {
@@ -531,4 +529,19 @@ describe('migrateConfigIdleKillVetoBackoffDefault (Migration Parity)', () => {
     // second run is a no-op too
     expect(migrateConfigIdleKillVetoBackoffDefault(config)).toBe(false);
   });
+});
+
+it('backfills idle veto backoff without changing a zero cooldown or a disabled ledger', () => {
+  for (const kind of ['standalone', 'managed-project'] as const) {
+    const fresh = getInitDefaults(kind);
+    expect(fresh).toMatchObject({ monitoring: { idleKillVetoBackoff: { enabled: true } } });
+    for (const choice of [undefined, false, true]) {
+      const prior = choice === undefined ? {} : { enabled: choice };
+      const updated = { monitoring: { idleKillVetoBackoff: { ...prior, cooldownMs: 0, escalateAfterEpisodes: 3 } } };
+      const defaults = getMigrationDefaults(kind);
+      applyDefaults(updated, defaults);
+      expect(updated).toMatchObject({ monitoring: { idleKillVetoBackoff: { enabled: choice ?? true, cooldownMs: 0, escalateAfterEpisodes: 3 } } });
+      expect(applyDefaults(updated, defaults).patched).toBe(false);
+    }
+  }
 });
