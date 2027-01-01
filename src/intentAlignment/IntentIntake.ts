@@ -14,8 +14,8 @@ import {
   intakePrompt, checkIntake, capturePrompt, checkCapture, parseJsonObject, similarity,
   type AskModel, type IntakeCandidate, type JudgedAsk,
 } from './IntentJudges.js';
-import { isOpen } from './IntentLedger.js';
-import { receiptKeyOf } from './IntentRecords.js';
+import { isOpen, resolveId } from './IntentLedger.js';
+import { receiptKeyOf, recordKeyOf } from './IntentRecords.js';
 import type { Provider, ReceiptRecord, ReplyRecord, ReceiptAsk, PromiseEntry, IntentRequest, SealedBlob } from './types.js';
 
 export interface IntakeSeams {
@@ -57,7 +57,7 @@ const RETRY_MS = 10 * 60_000;
 
 /** What the adapters write in place of something that was sent along and that the text does not say. */
 const ATTACHMENT_MARK = /\[(?:photo|voice note|video note|video|document|sticker)\]|\[(?:image|document|video|voice|file):[^\]\n]*\]|\[The user sent a [^\]\n]*could not be downloaded\.?\]|\[voice\](?= \(transcription unavailable)/g;
-const withoutMarks = (t: string): string => t.replace(ATTACHMENT_MARK, '').trim();
+export const withoutMarks = (t: string): string => t.replace(ATTACHMENT_MARK, '').trim();
 /** Does the message carry its meaning in something the judge cannot see: a picture, a voice note, a file, or nothing but links? */
 export const hasAttachment = (t: string): boolean => t.search(ATTACHMENT_MARK) >= 0 || /^(?:https?:\/\/\S+\s*)+$/i.test(t.trim());
 
@@ -279,7 +279,7 @@ export class IntentIntake {
    * Judge the messages of this machine whose answer has come or whose time is over. Runs on the runtime's timer and
    * reads only the record, so a restart loses none.
    */
-  wakeWaiting(): number {
+  wakeWaiting(mayJudgeOld?: () => boolean): number {
     const fold = this.s.store.fold(false); let n = 0;
     for (const rc of fold.receipts) {
       const late = rc.attachment === 'unread' && !rc.partOf && this.now() - Math.max(...[rc, ...this.laterParts(rc, fold)].map((r) => Date.parse(r.at))) < LATE_ANSWER_MS;
@@ -295,7 +295,32 @@ export class IntentIntake {
       else this.enqueueClassify(rc, rc.role === 'owner' ? 'intake-owner' : 'intake-member');
       n++;
     }
+    // Only the periodic wake supplies the old-work allowance. Offer one reply at a time.
+    if (mayJudgeOld && this.queue.idle() && this.queueOldReply(fold, mayJudgeOld)) n++;
     return n;
+  }
+
+  private nextReply = 0;
+  private nextOldTryAt = 0;
+
+  private queueOldReply(fold: ReturnType<IntentStore['fold']>, allowed: () => boolean): boolean {
+    if (this.now() < this.nextOldTryAt) return false;
+    const rows = fold.replies;
+    for (let i = 0; i < rows.length; i++) {
+      const index = (this.nextReply + i) % rows.length;
+      const rp = rows[index];
+      if (rp.status !== 'judged' || rp.firstPromises !== undefined || !rp.sealedText || fold.tombstones.has(rp.sourceKey)) continue;
+      if (!rp.promises.some((p) => {
+        const req = fold.requests.get(resolveId(fold.aliases, p.requestId));
+        return req && req.createdAt <= rp.at && isOpen(req) && !req.standingRule && req.places.includes(rp.conversationKey);
+      })) continue;
+      if (this.s.store.ownRecord('reply', recordKeyOf(rp)) !== rp || !this.s.keys.get(rp.sourceKey)) continue;
+      if (!allowed()) return false;
+      this.nextReply = index + 1; // An unavailable reply must not starve the rest.
+      this.queue.push('backfill', () => this.readReply(rp, fold, allowed));
+      return true;
+    }
+    return false;
   }
 
   /** The requests a message made that other messages were put with. */
@@ -583,30 +608,91 @@ export class IntentIntake {
       this.queue.push('capture', async () => { await new Promise((r) => setTimeout(r, 50)); await this.capture(sourceKey); });
       return;
     }
-    const text = await this.textOf(sourceKey, rp.sealedText); if (text === null) return;
+    await this.readReply(rp, fold);
+  }
+
+  private async readReply(rp: ReplyRecord, fold: ReturnType<IntentStore['fold']>, mayJudgeOld?: () => boolean): Promise<void> {
+    const { sourceKey } = rp;
+    const text = await this.textOf(sourceKey, rp.sealedText); if (text === null || (mayJudgeOld && !text)) return;
     // Candidates: the conversation's open requests, then the closest by meaning, all under the audience rule.
-    const open = [...fold.requests.values()].filter((r) => isOpen(r) && !r.standingRule);
+    const open = [...fold.requests.values()].filter((r) => isOpen(r) && !r.standingRule && r.createdAt <= rp.at);
     const here = open.filter((r) => r.places.includes(rp.conversationKey));
     // Audience rule: a request elsewhere is a candidate only if every place it came from is this conversation.
     const audienceOk = open.filter((r) => !here.includes(r) && r.places.every((p) => p === rp.conversationKey));
     const pool = [...here, ...audienceOk].map((r) => ({ id: r.id, summary: this.summaryOf(r, fold), state: r.state, conversationKey: r.conversationKey }));
-    if (!pool.length) { this.s.store.put({ ...rp, status: 'judged', attempts: rp.attempts + 1 }); return; }
+    if (!pool.length) {
+      if (!mayJudgeOld) this.s.store.put({ ...rp, status: 'judged', attempts: rp.attempts + 1 });
+      return;
+    }
+    const openIds = new Set(pool.map((c) => c.id));
+    const target = (id: string) => resolveId(fold.aliases, id);
+    // A sentence about a closed request still needs its own candidate on a second reading.
+    if (mayJudgeOld) {
+      for (const id of new Set(rp.promises.map((p) => target(p.requestId)))) {
+        const r = fold.requests.get(id);
+        if (!r || isOpen(r) || r.standingRule || r.createdAt > rp.at || !r.places.includes(rp.conversationKey)) continue;
+        pool.push({ id, summary: this.summaryOf(r, fold), state: r.state, conversationKey: r.conversationKey });
+      }
+    }
+    const ids = new Set(pool.map((c) => c.id));
+    const answeredHere = new Set<string>();
+    // Receipts are ordered by time. A conversation-only message also ends the previous turn.
+    for (let i = fold.receipts.length - 1; i >= 0; i--) {
+      const rc = fold.receipts[i];
+      if (rc.conversationKey !== rp.conversationKey || rc.at >= rp.at) continue;
+      const main = rc.partOf
+        ? fold.receipts.find((r) => r.sourceKey === rc.partOf && r.conversationKey === rp.conversationKey && r.at < rp.at)
+        : rc;
+      for (const a of main?.asks ?? []) {
+        const id = a.requestId ?? a.targetId;
+        if (id && ids.has(target(id))) answeredHere.add(target(id));
+      }
+      break;
+    }
+    if (mayJudgeOld) {
+      if (!this.s.enabled() || this.now() < this.nextOldTryAt || !mayJudgeOld()) return;
+      // Space attempts even when the provider fails and no spend is recorded.
+      this.nextOldTryAt = this.now() + 30 * 60_000;
+    }
+    const when = mayJudgeOld ? Date.parse(rp.at) : this.now();
     let reply: string;
-    try { reply = await this.s.ask(capturePrompt({ text, candidates: pool, nowIso: new Date(this.now()).toISOString(), timeZone: this.s.timeZone() }), 'fast', 'intent-capture'); } catch (e) { this.stats.deferredBudget++; this.s.log?.('intent-capture-deferred', { error: (e as Error)?.message }); return; }
-    const checked = checkCapture(parseJsonObject(reply), text, new Set(pool.map((c) => c.id)), this.now());
+    try { reply = await this.s.ask(capturePrompt({ text, candidates: pool, answeredHere, nowIso: new Date(when).toISOString(), timeZone: this.s.timeZone() }), 'frontier', 'intent-capture', 60_000); } catch (e) { this.stats.deferredBudget++; this.s.log?.('intent-capture-deferred', { error: (e as Error)?.message }); return; }
+    if (!reply.trim()) return;
+    const current = this.s.store.fold(false);
+    const latest = current.replies.find((r) => r.sourceKey === sourceKey);
+    if (current.tombstones.has(sourceKey) || (mayJudgeOld ? latest !== rp : latest?.status !== 'pending')) return;
+    const checked = checkCapture(parseJsonObject(reply), text, ids, when);
     const key = this.s.keys.get(sourceKey); if (!key) return;
     if (!checked.ok) {
+      if (mayJudgeOld) {
+        this.s.store.put({ ...rp, firstPromises: rp.promises });
+        return;
+      }
       this.s.store.put({ ...rp, attempts: rp.attempts + 1, status: rp.attempts + 1 >= 3 ? 'unknown' : 'pending' });
       if (rp.attempts + 1 < 3) this.queue.push('capture', () => this.capture(sourceKey));
       return;
     }
     // Idempotent on (reply, request, quote).
-    const seen = new Set<string>(); const promises: PromiseEntry[] = [];
-    for (const it of checked.items) {
-      const k = `${it.requestId}\u0000${it.quote}`; if (seen.has(k)) continue; seen.add(k);
-      promises.push({ requestId: it.requestId, dueAt: it.dueAt, claim: it.claim, commitment: null, sealed: seal(key, { quote: it.quote, statedTime: it.statedTime }) });
+    const seen = new Set<string>();
+    // Keep closed requests out of the correction, even on a reply that also covers open ones.
+    const promises = rp.promises.filter((p) => !openIds.has(target(p.requestId)));
+    if (mayJudgeOld) {
+      for (const id of openIds) {
+        const req = current.requests.get(id);
+        if (!req || !isOpen(req)) return;
+      }
     }
-    this.s.store.put({ ...rp, status: 'judged', attempts: rp.attempts + 1, promises });
+    for (const it of checked.items) {
+      if (!openIds.has(it.requestId)) continue;
+      const k = `${it.requestId}\u0000${it.quote}`; if (seen.has(k)) continue; seen.add(k);
+      const same = rp.promises.find((p) => target(p.requestId) === it.requestId && p.sealed && unseal<{ quote: string }>(key, p.sealed)?.quote === it.quote);
+      promises.push({ ...same, requestId: it.requestId, dueAt: it.dueAt, claim: it.claim, commitment: same?.commitment ?? null, sealed: seal(key, { quote: it.quote, statedTime: it.statedTime }) });
+    }
+    if (mayJudgeOld) {
+      this.s.store.put({ ...rp, firstPromises: rp.promises, promises: promises.length <= 20 ? promises : rp.promises });
+      return;
+    }
+    this.s.store.put({ ...rp, status: 'judged', attempts: rp.attempts + 1, firstPromises: null, promises });
     this.stats.promises += promises.length;
   }
 }

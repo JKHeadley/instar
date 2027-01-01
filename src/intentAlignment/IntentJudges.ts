@@ -9,7 +9,7 @@
 import { ASK_KINDS, TARGETED_KINDS, type AskKind, type RequestState } from './types.js';
 
 export type Tier = 'fast' | 'frontier';
-export type AskModel = (prompt: string, tier: Tier, component: string) => Promise<string>;
+export type AskModel = (prompt: string, tier: Tier, component: string, timeoutMs?: number) => Promise<string>;
 
 const fence = (label: string, body: string): string => `<<<${label}\n${body.replace(/<<<|>>>/g, '‹‹')}\n>>>${label}`;
 
@@ -118,11 +118,15 @@ export function checkIntake(raw: Record<string, unknown> | null, text: string, c
     if (!a || typeof a !== 'object') return { ok: false, reason: 'bad-ask' };
     const x = a as Record<string, unknown>;
     // A go-ahead to work we offered is a request like any other. Its piece of our message must really stand there; one that does not is left out, the request stays.
-    const goAhead = x.kind === 'go-ahead';
-    const kind = (goAhead ? 'new-request' : x.kind) as AskKind;
+    const bracket = typeof x.kind === 'string' ? /^([a-z-]+)\(([^()]+)\)$/.exec(x.kind) : null;
+    const explicit = typeof x.id === 'string' && x.id && x.id !== 'null' ? x.id : null;
+    if (bracket && (!candidateIds.has(bracket[2]) || (explicit && explicit !== bracket[2]))) return { ok: false, reason: 'bad-kind' };
+    const label = bracket ? bracket[1] : x.kind;
+    const goAhead = label === 'go-ahead';
+    const kind = (goAhead ? 'new-request' : label) as AskKind;
     const proposed = goAhead ? pieces(x.proposed, agentLines) : [];
     if (!(ASK_KINDS as readonly string[]).includes(kind)) return { ok: false, reason: 'bad-kind' };
-    const id = typeof x.id === 'string' && x.id && x.id !== 'null' ? x.id : null;
+    const id = bracket ? bracket[2] : explicit;
     if (TARGETED_KINDS.has(kind) && (!id || !candidateIds.has(id))) return { ok: false, reason: 'id-not-candidate' };
     if (kind === 'answer-or-approval' && id && !candidateIds.has(id)) return { ok: false, reason: 'id-not-candidate' };
     const quotes = strArr(x.quotes ?? [], 8); const priorityWords = strArr(x.priorityWords ?? [], 8);
@@ -146,7 +150,7 @@ export function checkIntake(raw: Record<string, unknown> | null, text: string, c
 
 // ── promise capture (§4) ──────────────────────────────────────────────────────
 
-export interface CaptureInput { text: string; candidates: IntakeCandidate[]; nowIso: string; timeZone: string }
+export interface CaptureInput { text: string; answeredHere?: ReadonlySet<string>; candidates: IntakeCandidate[]; nowIso: string; timeZone: string }
 export interface CapturedPromise { requestId: string; quote: string; claim: boolean; statedTime: string | null; dueAt: string | null }
 
 export function capturePrompt(i: CaptureInput): string {
@@ -155,10 +159,12 @@ export function capturePrompt(i: CaptureInput): string {
     'Find each promise of future work ("I will...", "on it", "by Friday") and each claim that work is finished ("done", "fixed", "shipped") that concerns one of the candidate requests.',
     'For each: "id" (a candidate id), "quote" (exact substring of the reply), "claim" (true for a claim of finished work, false for a promise), "statedTime" (exact substring stating when, or null), "dueAt" (statedTime resolved to ISO-8601 UTC using now and the time zone, or null).',
     'An answer to a question, and news or plans of other work, is neither a promise nor a claim.',
+    `Go through the reply sentence by sentence: a long reply can hold several promises and claims, each for another candidate. Give each to the candidate that asks for exactly that work, not to one that only shares its subject.`,
+    `Candidates marked "answered here" are what the person's last message before this reply was about, so a short reply like "on it" means those. This is a hint, not a rule.`,
     'If the reply promises or claims nothing about a candidate, return an empty list.',
     'Reply with JSON only: {"items":[{"id":"...","quote":"...","claim":false,"statedTime":null,"dueAt":null}]}',
     `Now: ${i.nowIso}. Time zone: ${i.timeZone}.`,
-    fence('CANDIDATES', i.candidates.map((c) => `${c.id} [${c.state}]: ${c.summary}`).join('\n') || '(none)'),
+    fence('CANDIDATES', i.candidates.map((c) => `${c.id} [${c.state}${i.answeredHere?.has(c.id) ? ', answered here' : ''}]: ${c.summary}`).join('\n') || '(none)'),
     fence('REPLY', i.text),
   ].join('\n');
 }

@@ -7,8 +7,9 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { projectViews } from '../../src/intentAlignment/runtime.js';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
-import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
+import { seal, SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
 import { IntentReads, type SurfaceId } from '../../src/intentAlignment/IntentReads.js';
 import { IntentReview, type ReviewSeams, type ProjectView, type CommitmentView } from '../../src/intentAlignment/IntentReview.js';
@@ -63,7 +64,7 @@ beforeEach(() => {
     toChiefOfStaff: async (l) => { cosLines.push(l); }, effort: () => effort, mayJudgeOld: () => mayJudgeOld(), machines: () => ['m1'], messageLink: () => null, degradation: () => {},
   };
   reviewSeams = seams;
-  review = new IntentReview(seams);
+  review = new IntentReview({ ...seams, ...{ projectListStatus: () => ({ registry: 200, work: 200 }) } });
 });
 afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/intent-alignment-review.test.ts' }); });
 
@@ -431,6 +432,32 @@ describe('IntentReview — a question is done when it is answered in the convers
     expect(only().state).toBe('done');
   });
 
+  it('does not reopen or rewrite a completed request when its project closes', async () => {
+    const { req, check } = await answered();
+    projectList = ['ink', 'paper'].map((key) => ({ key, title: key, goal: key, active: true, conversationKey: null, session: null, priority: null }));
+    stateAnswer = () => JSON.stringify({ state: 'done', cite: ['reply'], project: 'ink' });
+    await check();
+    expect(only()).toMatchObject({ state: 'done', link: { project: 'ink' } });
+    stateAnswer = () => JSON.stringify({ state: 'open', project: 'paper' });
+    for (const confirmed of [false, true]) {
+      const fold = store.fold(false);
+      const current = fold.requests.get(req.id)!;
+      const evaluate = () => review.evaluate(current, fold, review.linkCommitments(fold), true);
+      if (confirmed) {
+        projectList[0].active = true;
+        current.confirmedAt = new Date(now).toISOString();
+        await evaluate();
+        expect(only().evidence.some((e) => e.readId === 'person-confirmed')).toBe(true);
+      }
+      const before = store.get(`st-${req.id}`, false);
+      projectList[0].active = false;
+      now += 60000;
+      await evaluate();
+      expect(judged).toHaveLength(1);
+      expect(store.get(`st-${req.id}`, false)).toEqual(before);
+    }
+  });
+
   it('accepts later personal confirmation despite a pending commitment', async () => {
     const { req, check } = await answered();
     promised = [linkedPromise()];
@@ -478,12 +505,33 @@ describe('IntentReview — a question is done when it is answered in the convers
     expect(only().state).not.toBe('done');
   });
 
-  it('a request that asks no question is never done by a message', async () => {
-    await say(1, 'Paint the garden fence green');
-    await say(2, 'The fence is painted', false);
+  it('offers a complete information request without punctuation and withholds it when unreadable', async () => {
+    await say(1, 'List the colours in the sample box');
+    await say(2, 'The box contains amber and violet', false);
     stateAnswer = byReply;
     await review.run('full');
-    expect(message(judged[0], 'READS')).not.toContain('reply [');
+    expect(message(judged[0], 'READS')).toContain('The box contains amber and violet');
+    expect(only().state).toBe('done');
+    const receipt = store.fold(false).receipts[0];
+    const key = new SourceKeyStore(dir).get(receipt.sourceKey)!;
+    for (const sealedText of [seal(key, '[photo]'), undefined]) {
+      store.put({ ...receipt, sealedText });
+      now += 60_000;
+      await review.run('full');
+      expect(message(judged.at(-1)!, 'READS')).not.toContain('reply [');
+      expect(only().state).not.toBe('done');
+    }
+  });
+
+  it('shows a work request alongside later messages without treating them as proof', async () => {
+    await say(1, 'Paint the garden fence green');
+    await say(2, 'The fence is painted', false);
+    await say(3, 'The new sign is ready', false);
+    await review.run('full');
+    const reads = message(judged[0], 'READS');
+    expect(reads).toContain('The fence is painted');
+    expect(reads).toContain('The new sign is ready');
+    expect(judged[0]).toContain('a statement in it that work is finished never counts');
     expect(only().state).not.toBe('done');
   });
 
@@ -1009,6 +1057,161 @@ describe('IntentReview — a new request gets its owner and its project without 
     expect(get(id).link.project).toBe('proj-tiles');
   });
 
+  async function assigned() {
+    projectList = [withGoal('inks', 'telegram:7'), withGoal('paper', 'telegram:8'), withGoal('press', 'telegram:9')];
+    stateAnswer = answers('inks');
+    const id = await ask(3, 'Compare the print samples');
+    await review.run('full');
+    expect(get(id).link.project).toBe('inks');
+    now += MINUTES;
+    return id;
+  }
+
+  it('asks again on unchanged evidence when the chosen project closes and clears an explicit none', async () => {
+    const id = await assigned();
+    projectList[0].active = false;
+    stateAnswer = answers('none');
+    await review.run('full');
+    expect(get(id).link.project).toBeNull();
+    expect(message(judged[1], 'PROJECTS')).toContain('paper |');
+    expect(message(judged[1], 'PROJECTS')).not.toContain('inks |');
+  });
+
+  it('respects an owner pause and reconsiders an ordinary pause', async () => {
+    const id = await assigned();
+    projectList[0].active = false;
+    projectList[0].pausedByOwner = true;
+    stateAnswer = answers('paper');
+    await review.run('full');
+    expect(judged).toHaveLength(1);
+    expect(get(id).link.project).toBe('inks');
+    projectList[0].pausedByOwner = false;
+    await review.run('full');
+    expect(get(id).link.project).toBe('paper');
+    expect(judged).toHaveLength(2);
+  });
+
+  it.each(['missing', 'closed'])('keeps a %s link through a failed work list read and checks it after recovery', async (kind) => {
+    let work = 200;
+    review = new IntentReview({ ...(review as unknown as { s: ReviewSeams }).s,
+      ...{ projectListStatus: () => ({ registry: 200, work }) } });
+    const id = await assigned();
+    // Only the work list knows that the owner paused a project, so an inactive one waits for it too.
+    if (kind === 'missing') projectList.shift();
+    else projectList[0].active = false;
+    stateAnswer = answers('press');
+    work = 503;
+    await review.run('full');
+    expect(judged).toHaveLength(1);
+    expect(get(id).link.project).toBe('inks');
+    work = 200;
+    await review.run('full');
+    expect(get(id).link.project).toBe('press');
+    expect(judged).toHaveLength(2);
+  });
+
+  it('keeps a named project through default card placements until the card is filed elsewhere', async () => {
+    let placement = 'telegram:42';
+    review = new IntentReview({ ...(review as unknown as { s: ReviewSeams }).s,
+      ...{ cardProject: () => placement } });
+    promised = [{ id: 'proof', originMachineId: 'm1', status: 'pending', createdAt: new Date(now).toISOString(),
+      agentResponse: 'I will check the print', topicId: 42, sourceMessageId: '3', cardId: 'print' }];
+    projectList = [project('inks', 'telegram:7'), project('paper', 'telegram:8'), project('here', 'telegram:42'),
+      project('desk', 'telegram:43'), project('general', 'telegram:44')];
+    const id = await ask(3, 'Check the ink colours', 'inks');
+    for (const key of ['telegram:42', 'telegram:43', 'general', 'telegram:8']) {
+      placement = key;
+      await review.run('full');
+      expect(get(id).link.project).toBe(key === 'telegram:8' ? 'paper' : 'inks');
+    }
+    expect(judged).toHaveLength(1);
+  });
+
+  it('follows an active successor without judging again even when the old project is still active', async () => {
+    const id = await assigned();
+    projectList = projectViews({ items: [
+      { id: 'inks', status: 'active', telegramTopicId: '7', links: [{ ref: 'now-part-of:paper' }] },
+      { id: 'paper', status: 'active', telegramTopicId: '8' },
+    ] }, {});
+    await review.run('full');
+    expect(get(id).link.project).toBe('paper');
+    expect(judged).toHaveLength(1);
+  });
+
+  // A record that gives the chat as text never replaces a link once the join is gone: the link could be the judge's own choice.
+  it.each([['a number', 42, 'inks'], ['text', '42', 'paper']])('files requests of a joined chat recorded as %s under the successor on every pass', async (_form, topic, afterUndo) => {
+    let work = 200;
+    review = new IntentReview({ ...(review as unknown as { s: ReviewSeams }).s,
+      ...{ projectListStatus: () => ({ registry: 200, work }) } });
+    const lists = (joined: boolean, status = 'active') => projectViews({ items: [
+      { id: 'inks', status: 'active', title: 'Inks', telegramTopicId: topic, links: joined ? [{ ref: 'now-part-of:paper' }] : [] },
+      { id: 'paper', status, title: 'Paper', telegramTopicId: '8' },
+    ] }, {});
+    projectList = lists(false);
+    const id = await ask(3, 'Compare the print samples');
+    const named = await ask(4, 'Count the spare rolls', 'inks');
+    const both = async () => { now += MINUTES; await review.run('full'); return [get(id).link.project, get(named).link.project]; };
+    expect(await both()).toEqual(['inks', 'inks']);
+    const asked = judged.length;
+    projectList = lists(true);
+    expect(await both()).toEqual(['paper', 'inks']);
+    expect(await both()).toEqual(['paper', 'inks']);
+    work = 503;
+    expect(await both()).toEqual(['paper', 'inks']);
+    work = 200;
+    projectList = lists(true, 'paused');
+    expect(await both()).toEqual(['inks', 'inks']);
+    projectList = lists(true);
+    expect(await both()).toEqual(['paper', 'inks']);
+    projectList = lists(false);
+    expect(await both()).toEqual([afterUndo, 'inks']);
+    expect(judged).toHaveLength(asked);
+  });
+
+  it('offers neither a former project nor its inactive successor and accepts a different choice', async () => {
+    const id = await assigned();
+    projectList = projectViews({ items: [
+      { id: 'inks', status: 'active', title: 'Inks', links: [{ ref: 'now-part-of:paper' }] },
+      { id: 'paper', status: 'paused', title: 'Paper' },
+      { id: 'press', status: 'active', title: 'Press' },
+    ] }, {});
+    stateAnswer = answers('press');
+    await review.run('full');
+    expect(get(id).link.project).toBe('press');
+    expect(message(judged[1], 'PROJECTS')).toBe('press | Press | Press');
+  });
+
+  it('honours a card move on unchanged evidence and never reassigns its inactive project', async () => {
+    let placement: string | null = null;
+    review = new IntentReview({ ...(review as unknown as { s: ReviewSeams }).s,
+      ...{ cardProject: (key: string) => key === 'sample' ? placement : null } });
+    promised = [{ id: 'print', originMachineId: 'm1', status: 'pending', createdAt: new Date(now).toISOString(),
+      agentResponse: 'I will compare them', topicId: 42, sourceMessageId: '3', cardId: 'sample' }];
+    const id = await assigned();
+    placement = 'telegram:8';
+    projectList[1].active = false;
+    await review.run('full');
+    expect(get(id).link.project).toBe('paper');
+    expect(judged).toHaveLength(1);
+    now += 73 * 60 * MINUTES;
+    await review.run('full');
+    expect(judged).toHaveLength(2);
+    expect(judged[1]).not.toContain('<<<PROJECTS');
+    expect(get(id).link.project).toBe('paper');
+  });
+
+  it('keeps inactive named and conversation links when a conversation gains a project', async () => {
+    const id = await assigned();
+    projectList[0].active = false;
+    projectList.push(withGoal('local', 'telegram:42', { active: false }));
+    const local = await ask(4, 'Sort the offcuts');
+    const named = await ask(5, 'Check the ink supply', 'inks');
+    stateAnswer = answers('press');
+    await review.run('full');
+    expect([get(local).link.project, get(named).link.project, get(id).link.project]).toEqual(['local', 'inks', 'local']);
+    expect(judged.slice(1).every(p => !p.includes('<<<PROJECTS'))).toBe(true);
+  });
+
   describe('a request nobody has', () => {
     const DAY = 24 * 60 * MINUTES;
     const asked = async (id: number, text: string, topicId = 7): Promise<string> => {
@@ -1262,6 +1465,15 @@ describe('IntentReview — a request closes by a proof that somebody opened', ()
     await night();
     filed = [];
     expect(get(id).state).toBe('in-progress');
+  });
+
+  it('shows the reply for an unused screen without offering completion for a work request', async () => {
+    const id = await askAndMerge();
+    compareStatus = 'ahead'; changedFiles = ['dashboard/console/devices.js'];
+    await review.run('full');
+    expect(get(id).evidence.some((e) => e.readId === 'reply')).toBe(true);
+    expect(judged[0]).toContain('Allowed states (choose one of these only): open, in-progress.');
+    expect(store.get(`st-${id}`, false)).toMatchObject({ state: 'in-progress', fallback: false });
   });
 
   it('an answered question beside the released screen leaves the judge its choice', async () => {
