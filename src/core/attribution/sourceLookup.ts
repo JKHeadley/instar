@@ -7,8 +7,12 @@ import { checkEligibility, samePerson, type IdentityMap } from './recordEligibil
 
 export const IMPORT_NOTICE = 'Sender as recorded in imported history, not proven.';
 const DAY = 86_400_000;
-/** How long the first of the two model questions may take; the second also gets what the first left over. With the shared wait for other machines the answer stays under the route's 30 seconds. */
+/** Half of the time for the two model questions. The rewording may take three quarters of it all, because without it a short form is
+ * never looked for; the ranking gets the rest. With the shared wait for other machines the answer stays under the route's 30 seconds. */
 export const MODEL_WAIT_MS = 7_000;
+
+/** Suggestions shown when no model picked among them. */
+const UNRANKED_SHOWN = 5;
 
 /** A model that is late counts as unavailable, whatever its provider still does with the question. */
 async function inTime<T>(answer: Promise<T | null>, waitMs: number): Promise<T | null> {
@@ -51,8 +55,25 @@ export function importedReader(identity: IdentityMap, memory: LocalFindDeps['top
   };
 }
 
-function terms(options: FindOptions) {
-  return [...new Set([options.claim, ...(options.phrases ?? [])].flatMap(p => searchWords(p, options.person)))];
+/** VM, CI, PR: too short for the word list, but often the only word a message has for its subject. */
+const SHORT_FORM = /(?<![\p{L}\p{N}])[A-Z][A-Z0-9]{1,2}(?=s?(?![\p{L}\p{N}]))/gu;
+
+/** The words to look for, each with the number of wordings that use it: one that a single rewording brought in counts less. */
+function terms(options: FindOptions): Map<string, number> {
+  const uses = new Map<string, number>();
+  for (const wording of [options.claim, ...(options.phrases ?? [])]) {
+    for (const word of new Set([...searchWords(wording, options.person), ...(wording.match(SHORT_FORM) ?? []).map(w => w.toLowerCase())])) {
+      uses.set(word, (uses.get(word) ?? 0) + 1);
+    }
+  }
+  return uses;
+}
+
+/** A short form counts only as a word of its own ("vm" or "VMs"), never inside another word. */
+function matcher(word: string): (text: string) => boolean {
+  if (word.length > 3) return text => text.includes(word);
+  const alone = new RegExp(`(?<![\\p{L}\\p{N}])${word}s?(?![\\p{L}\\p{N}])`, 'u');
+  return text => alone.test(text);
 }
 
 function order(rows: FindCandidate[], options: FindOptions, warnings?: string[]): FindCandidate[] {
@@ -65,18 +86,18 @@ function order(rows: FindCandidate[], options: FindOptions, warnings?: string[])
     }
     else warnings?.push('No matches near the requested date. Searched all dates.');
   }
-  const words = terms(options);
+  const words = [...terms(options)].map(([word, uses]) => ({ uses, isIn: matcher(word) }));
   const counts = words.map(() => 0);
   const matches = rows.map(row => {
     const text = row.text.toLowerCase();
     return words.flatMap((word, i) => {
-      if (!text.includes(word)) return [];
+      if (!word.isIn(text)) return [];
       counts[i]++;
       return [i];
     });
   });
   const now = options.before ? Date.parse(options.before) : Date.now();
-  const weights = counts.map(n => Math.log((rows.length + 1) / (n + 1)) + 0.01);
+  const weights = counts.map((n, i) => (Math.log((rows.length + 1) / (n + 1)) + 0.01) * words[i].uses);
   return rows.map((row, i) => {
     const age = Math.max(0, (now - Date.parse(options.before && row.timestamp ? row.timestamp : row.ref.date)) / DAY);
     const score = matches[i].reduce((sum, j) => sum + weights[j], 0) * (0.15 + 0.5 ** (age / 14));
@@ -85,9 +106,11 @@ function order(rows: FindCandidate[], options: FindOptions, warnings?: string[])
 }
 
 async function collect(deps: LocalFindDeps, options: FindOptions) {
-  const words = terms(options);
+  const words = [...terms(options).keys()];
   const rows: FindCandidate[] = [];
   if (!words.length) return rows;
+  const matchers = words.map(matcher);
+  const shares = (text: string) => { const lower = text.toLowerCase(); return matchers.some(isIn => isIn(lower)); };
   const live = new Set<string>();
   const limit = options.before === undefined ? undefined : Date.parse(options.before);
   for (const channel of ['telegram', 'slack', 'imessage', 'whatsapp'] as const) {
@@ -97,7 +120,7 @@ async function collect(deps: LocalFindDeps, options: FindOptions) {
       if (channel === 'telegram') live.add(key);
       if (limit !== undefined && !withinLimit(row.timestamp, limit)) continue;
       const ref = refFor(channel, key, row.timestamp);
-      if (!ref || typeof row.text !== 'string' || !Number.isFinite(Date.parse(ref.date))) continue;
+      if (!ref || typeof row.text !== 'string' || !Number.isFinite(Date.parse(ref.date)) || !shares(row.text)) continue;
       if (options.around?.topicId !== undefined && ref.conversation !== String(options.around.topicId)) continue;
       const eligible = checkEligibility({ channel, conversation: ref.conversation, row, person: options.person, identity: deps.identity,
         authorship: channel === 'telegram' ? deps.readers.authorshipOf(row) : undefined });
@@ -112,8 +135,7 @@ async function collect(deps: LocalFindDeps, options: FindOptions) {
       const key = String(row.topicId) + '/' + row.messageId;
       if (live.has(key) || typeof row.text !== 'string') continue;
       if (limit !== undefined && !withinLimit(row.timestamp, limit)) continue;
-      const text = row.text.toLowerCase();
-      if (!words.some(word => text.includes(word))) continue;
+      if (!shares(row.text)) continue;
       const person = importedPerson(row, deps.identity);
       if (!person || !samePerson(options.person, person)) continue;
       const ref = refFor('telegram', key, row.timestamp)!;
@@ -136,8 +158,8 @@ type Peer = { machine: string; answered: boolean; candidates?: FindCandidate[] }
 export async function lookupSources(deps: LocalFindDeps & { judge: AttributionJudge; askPeers?: (options: FindOptions) => Promise<Peer[]> },
   input: FindOptions, waitMs = MODEL_WAIT_MS): Promise<FindResult> {
   const asked = performance.now();
-  const expansion = await inTime(deps.judge.reword(input.claim), waitMs);
-  const rankWaitMs = Math.max(waitMs, 2 * waitMs - (performance.now() - asked));
+  const expansion = await inTime(deps.judge.reword(input.claim), 1.5 * waitMs);
+  const rankWaitMs = Math.max(waitMs / 2, 2 * waitMs - (performance.now() - asked));
   const warnings = expansion ? [] : ['Rewording unavailable. Used the claim’s own words.'];
   const date = input.around?.date ?? input.claim.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0] ?? (expansion?.date && new RegExp('\\b0?' + Number(expansion.date.slice(8)) + '(?!\\d)').test(input.claim) ? expansion.date : undefined);
   const options = { ...input, phrases: expansion?.phrases, around: { ...input.around, date } };
@@ -155,9 +177,9 @@ export async function lookupSources(deps: LocalFindDeps & { judge: AttributionJu
   // The model may say that no message supports the claim. A question supports nothing, and the same claim gets
   // another answer a minute later, so its "none" never hides messages that share words with the claim.
   const wordMatch = ranking?.length === 0 && best.length > 0;
-  if (wordMatch) warnings.push('No message was found that clearly supports this. These only share words with it or with a rewording of it.');
-  const suggestions = wordMatch ? best.slice(0, 3).map(row => ({ ...row, notice: 'Word match only, no proof who said it. ' + row.notice }))
-    : ranking ? [...new Set(ranking)].map(i => best[i]) : best.slice(0, 3);
+  if (wordMatch) warnings.push('No message was found that clearly supports this. These only share words with it or with a rewording of it. A name, place or date from the message helps.');
+  const suggestions = wordMatch ? best.slice(0, UNRANKED_SHOWN).map(row => ({ ...row, notice: 'Word match only, no proof who said it. ' + row.notice }))
+    : ranking ? [...new Set(ranking)].map(i => best[i]) : best.slice(0, UNRANKED_SHOWN);
   const failed = peers.filter(p => !p.answered).map(p => p.machine);
   if (!suggestions.length) warnings.push(`Nothing found. That does not prove it was never said${failed.length ? `, and ${failed.length} other machine(s) could not be asked` : ''}.`);
   return { suggestions, warnings, note: suggestions.length ? 'found' : 'no-literal-match', failed };

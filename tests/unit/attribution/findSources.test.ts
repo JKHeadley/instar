@@ -89,8 +89,22 @@ describe('find', () => {
     const result = await lookup(evaluate).find({ person: 'Mira', claim: 'who ordered the greenhouse heater?' });
     expect(result.suggestions.map(s => s.ref.message)).toEqual(['5']);
     expect(result.suggestions[0].notice).toBe('Word match only, no proof who said it. Suggestion only.');
-    expect(result.warnings).toEqual(['No message was found that clearly supports this. These only share words with it or with a rewording of it.']);
+    expect(result.warnings).toEqual(['No message was found that clearly supports this. These only share words with it or with a rewording of it. A name, place or date from the message helps.']);
     expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
+  it('finds a message by the short form that a rewording names, as a word of its own', async () => {
+    write([{ ...row, text: 'is there no VM left for the greenhouse plan?' }, { ...row, messageId: 6, text: 'the svmx heater is warm' }]);
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["who ordered the VMs"]}').mockResolvedValueOnce('{"ranked":[]}');
+    const result = await lookup(evaluate).find({ person: 'Mira', claim: 'who ordered the virtual machines?' });
+    expect(result.suggestions.map(s => s.ref.message)).toEqual(['5']);
+  });
+
+  it('puts a word of most wordings before one that a single rewording brought in, and shows five', async () => {
+    write([...[1, 2, 3, 4, 5].map(messageId => ({ ...row, messageId, text: 'the heater is warm, note ' + messageId })), ...[6, 7, 8].map(messageId => ({ ...row, messageId, text: 'somebody provisioned the seedlings, note ' + messageId }))]);
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["who bought the heater","the heater was delivered","who provisioned the heater","who wanted a heater"]}').mockResolvedValueOnce('{"ranked":[]}');
+    const result = await lookup(evaluate).find({ person: 'Mira', claim: 'who ordered the heater?' });
+    expect(result.suggestions.map(s => s.ref.message).sort()).toEqual(['1', '2', '3', '4', '5']);
   });
 
   it('says that nothing was found only when no message shares a word', async () => {
