@@ -197,7 +197,8 @@ describe('sealed words', () => {
     expect(a.get(sk)).toBeNull();
   });
 
-  it('after a start no key is used before the withdrawn messages of the ledger are carried out', () => {
+  it('after a start no key is used before the withdrawn messages of the ledger are carried out, and the decision log is cleared with them', () => {
+    const cleared: string[] = [];
     const [gone, kept] = ['telegram:default:telegram_43:6', 'telegram:default:telegram_43:7'] as const;
     const before = new SourceKeyStore(dir);
     const [kg, kk] = [before.keyFor(gone)!, before.keyFor(kept)!]; // the revoke of the first never reached the disk
@@ -207,7 +208,7 @@ describe('sealed words', () => {
     const log = path.join(dir, 'state', 'intent-alignment', 'ledger.jsonl');
     fs.renameSync(log, `${log}.kept`);
     fs.mkdirSync(log); // there, but it cannot be read
-    const rt = startUserIntentAlignment({ config: { stateDir: dir }, machineId: 'm1', timers: false, sessions: () => [] } as unknown as Parameters<typeof startUserIntentAlignment>[0]);
+    const rt = startUserIntentAlignment({ config: { stateDir: dir }, machineId: 'm1', timers: false, sessions: () => [], clearJudgedText: () => { cleared.push('now'); } } as unknown as Parameters<typeof startUserIntentAlignment>[0]);
     try {
       expect(rt.keys.get(kept)).toBeNull();
       expect(rt.keys.put(gone, kg)).toBe(false);
@@ -220,6 +221,8 @@ describe('sealed words', () => {
       expect(rt.keys.keyFor(gone)).toBeNull();
       expect(rt.keys.get(kept)?.equals(kk)).toBe(true);
       expect(rt.keys.isRevokeSaved(gone)).toBe(true);
+      rt.keys.revoke(gone); // carried out already: nothing is cleared again
+      expect(cleared).toEqual(['now']);
     } finally { rt.stop(); }
   });
 

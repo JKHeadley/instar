@@ -27,6 +27,7 @@ import {
   DecisionQualityRecorderImpl,
   installDecisionQualityRecorder,
 } from '../../src/core/DecisionQualityRecorderImpl.js';
+import { startUserIntentAlignment } from '../../src/intentAlignment/runtime.js';
 import { SessionWatchdog } from '../../src/monitoring/SessionWatchdog.js';
 import { createLlmExtractFn } from '../../src/core/TopicIntentExtractor.js';
 import { AttributionJudge } from '../../src/core/attribution/AttributionJudge.js';
@@ -286,6 +287,38 @@ describe('three checks keep what they judged on this machine only', () => {
     await extract({ ...input, existingWorkNote } as never); // a person's message is not shown the note
     const bare = await look(DP_TOPIC_INTENT_EXTRACT);
     expect(bare.context._contentFull?.judged?.input).toEqual({ message: SAID });
+  });
+
+  it.each([['here', false], ['on another machine', true]])('a conversation deleted %s takes the words of every message out of the copies', async (_where, replicated) => {
+    await capture(() => true);
+    let deleted: (ev: never, how: { replicated: boolean }) => void = () => {};
+    const rt = startUserIntentAlignment({
+      config: { stateDir: tmpDir!, port: 0, developmentAgent: true }, machineId: 'pantry', sessions: () => [], isConfined: () => false, timers: false,
+      appStore: { addAppendListener: (fn) => { deleted = fn; return () => {}; } },
+      identity: { machineId: 'pantry', ownerPersonKey: () => null, deviceRecord: () => null, telegramOwnerId: () => null, teamPersonForTelegramId: () => null, slackOwnerId: () => null, teamPersonForSlackId: () => null },
+      clearJudgedText: () => jpl!.clearJudgedText(),
+    });
+    try {
+      const mixed = { topicId: 4711, arcId: 'arc-1', existingRefs: [], rollingSummary: 'another message names a copper kettle',
+        message: { id: 'm-1', text: SAID, fromUser: true, turn: 1, at: '2026-12-28T12:00:00.000Z' } } as never;
+      await createLlmExtractFn(makeRouter(ANSWERED).router)(mixed);
+      expect((await look(DP_TOPIC_INTENT_EXTRACT)).file).toContain('kettle');
+
+      // A second check is asked before the deletion and answers after it.
+      let answer: (reply: string) => void = () => {};
+      const slow = new IntelligenceRouter({ defaultProvider: { evaluate: () => new Promise<string>((done) => { answer = done; }) },
+        defaultFramework: 'claude-code' as IntelligenceFramework, resolveConfig: () => undefined, buildProvider: () => null });
+      const late = createLlmExtractFn(slow)(mixed);
+      deleted({ kind: 'tombstone', conversationKey: 'app:kitchen' } as never, { replicated });
+      answer(ANSWERED);
+      await late;
+
+      const { file, context, row } = await look(DP_TOPIC_INTENT_EXTRACT);
+      expect(file).not.toContain('kettle');
+      expect(file.split('\n').filter((l) => l.includes(DP_TOPIC_INTENT_EXTRACT))).toHaveLength(2);
+      expect(context).toMatchObject({ captureVersion: 'capture-cleared', topicId: 4711 });
+      expect(row.decision).toBe('unclassified');
+    } finally { rt.stop(); }
   });
 
   it('a row that would be too large drops the private copy and is marked incomplete', async () => {

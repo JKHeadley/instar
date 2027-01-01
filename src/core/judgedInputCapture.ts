@@ -3,7 +3,8 @@
  *
  * Kept only on a development agent, under the switch the outgoing-message check already has
  * (`toneGate.replayInput.enabled`), and only in the machine-local `_contentFull` part of the local
- * decision log: never served, never copied to another machine, gone with the log's own clean-up.
+ * decision log: never served, never copied to another machine, gone with the log's own clean-up or as soon
+ * as a conversation is deleted (`JudgmentProvenanceLog.clearJudgedText`, which reads the time of the copy).
  * Everything is masked before it is handed on. When that fails, the private part stays out and the
  * decision goes on unchanged; `captureVersion` says so, without any text.
  */
@@ -23,7 +24,7 @@ export function judgedInput(input: Record<string, string>): Record<string, unkno
   try {
     if (!enabled()) return {};
     const masked = Object.fromEntries(Object.entries(input).map(([part, text]) => [part, scrubToneGatePromptPartText(text)]));
-    return { captureVersion: JUDGED_INPUT_VERSION, [CONTENT_FULL_KEY]: { judged: { input: masked } } };
+    return { captureVersion: JUDGED_INPUT_VERSION, [CONTENT_FULL_KEY]: { judged: { at: Date.now(), input: masked } } };
   } catch {
     // @silent-fallback-ok — the copy is for grading only: it stays out, and the check runs as always
     return { captureVersion: 'capture-failed' };

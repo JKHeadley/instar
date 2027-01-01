@@ -22,7 +22,7 @@ Work cards are made when a session records a request. A scanner already notices 
 
 ## What it does not do
 
-It does not create cards, start sessions, or ask Justin to approve anything. When a stuck request needs more than one message, it goes to Project Momentum; until Momentum can take it, it stays on the summary marked "no handler". A reply in chat is never treated as an approval, and it never handles passwords or payments. Words only reach people who could already read them, and deleted words stay deleted.
+It does not create cards, start sessions, or ask Justin to approve anything. When a stuck request needs more than one message, it goes to Project Momentum; until Momentum can take it, it stays on the summary marked "no handler". A reply in chat is never treated as an approval, and it never handles passwords or payments. Words only reach people who could already read them, and deleted words stay deleted. That includes the private copies a development agent keeps to check how well its judges decide: when a conversation is deleted, the text is taken out of all of them. The copies of its other checks are separate, for example of messages it wanted to send. They go with the regular cleanup, normally after about two weeks.
 
 ## Why the new version is short
 
