@@ -12,15 +12,20 @@ const SCRIPT = fs.readFileSync(path.join(__dirname, '../../dashboard-pair/servic
 const json = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-function boot(namesAnswer: (body: Record<string, unknown>) => ReturnType<typeof json>) {
+function boot(namesAnswer: (body: Record<string, unknown>) => ReturnType<typeof json>, provider = false) {
   const dom = new JSDOM('<!doctype html><body><div id="pair-root"></div></body>', { url: 'https://echo.example.dev/dashboard/service-yes?service=bitwarden', runScripts: 'outside-only' });
   const posts: Array<Record<string, unknown>> = [];
   (dom.window as unknown as { fetch: unknown }).fetch = async (_url: string, o: { method?: string; body?: string } = {}) => {
+    if (provider && (o.method ?? 'GET') === 'GET') return json(200, {
+      service: 'second-ai-door', name: 'A second AI subscription', benefit: 'b', dataLeaves: 'd',
+      cost: 'c', account: 'a', canSetUp: true, reviewProvider: true, token: 'tok-2',
+    });
     if ((o.method ?? 'GET') === 'GET') return json(200, { service: 'bitwarden', name: 'Bitwarden', benefit: 'b', dataLeaves: 'd', cost: 'c', account: 'a', canSetUp: true, copiesCount: 3, token: 'tok-1' });
     const body = JSON.parse(o.body ?? '{}');
     posts.push(body);
     return namesAnswer(body);
   };
+  if (provider) dom.reconfigure({ url: 'https://demo.example/dashboard/service-yes?service=second-ai-door' });
   dom.window.eval(SCRIPT);
   return { doc: dom.window.document, posts, win: dom.window };
 }
@@ -57,4 +62,22 @@ describe('SEC-129: the confirm page shows secret names only after the PIN', () =
     expect(doc.body.textContent).not.toContain('by name:');
     expect((doc.querySelector('input[type=password]') as HTMLInputElement).value).toBe('');
   });
+});
+
+it('explains the code only after reviewing a fresh Claude sign-in', async () => {
+  for (const [provider, account, show] of [
+    ['Claude', null, true], ['Claude', 'demo@example.invalid', false], ['Codex (ChatGPT)', null, false],
+  ] as const) {
+    const { doc, posts, win } = boot(() => json(200, { provider, account, reviewId: 'choice' }), true);
+    try {
+      await flush();
+      expect(doc.body.textContent).not.toContain('Claude needs a sign-in code');
+      const review = button(doc, 'Review the provider and account');
+      expect(review).toBeDefined();
+      review!.click();
+      await flush();
+      expect(posts[0]?.answer).toBe('provider');
+      expect(doc.body.textContent?.includes('Claude needs a sign-in code')).toBe(show);
+    } finally { win.close(); }
+  }
 });

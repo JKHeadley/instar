@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { DOOR_NAMES, secondDoorCandidates } from '../recommended/aiDoors.js';
+import type { InstallDoor } from '../commands/setup-wizard/state-machine.js';
 /**
  * Routes for recommended outside services (docs/specs/recommended-services.md, Surfaces).
  * Reading is open to any session. A no is the operator's act, so it needs the PIN, never a
@@ -16,8 +19,8 @@ import type { Request, Response, Router } from 'express';
 import { parseCloudflareSecret } from '../recommended/cloudflareDomain.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { NO_REASONS, OFFER_LIST_EVERY_MS, type NoReason, type RecommendedServicesLedger, type ReofferRow } from '../recommended/RecommendedServicesLedger.js';
-import { EVENT_FRESH_MS, isDuplicateEvent, noteOutage, serviceForProblem, isProblemKind, nextReoffer, renderReoffer, type ReofferFacts } from '../recommended/reoffers.js';
-import { SHOW_ALL, newListId, offerCandidates, renderAllOffers, renderOfferList, renderShortOffers } from '../recommended/offerList.js';
+import { EVENT_FRESH_MS, REOFFER_DAILY_WINDOW_MS, PROBLEM_KINDS, eventBlock, isDuplicateEvent, noteOutage, serviceForProblem, isProblemKind, nextReoffer, renderReoffer, type ReofferFacts } from '../recommended/reoffers.js';
+import { SHOW_ALL, OFFER_TAP_TTL_MS, newOfferNonce, newListId, offerCandidates, renderAllOffers, renderOfferList, renderShortOffers } from '../recommended/offerList.js';
 import { MAX_OFFERS, OFFER_LINES } from '../recommended/offerChoice.js';
 import { OfferTapStore } from '../recommended/offerTaps.js';
 import { RECOMMENDED_SERVICE_CATALOG, isServiceAvailable, offerTextHash, type CatalogRow } from '../recommended/catalog.js';
@@ -32,6 +35,7 @@ import type { BitwardenSurface } from '../recommended/bitwardenVault.js';
 import type { GitHubBackupSurface } from '../recommended/githubBackup.js';
 import { readSetupStates, updateSetupState, type ServiceSetupState } from '../recommended/setupState.js';
 import { clearRestoreMarker, readRestoreMarker } from '../core/restoreMarker.js';
+import { ensureProviderAllowed, EMPTY_DOORS_DOWN, noteDoorsSample, type DoorsDownState } from '../recommended/noModelSetup.js';
 import { decideSetupRestart } from '../recommended/setupRestart.js';
 import { isMigrationComplete, markMigrationComplete, readDeliveredFirstResult } from '../recommended/offerPrerequisites.js';
 import { RECOMMENDED_SERVICE_IDS } from '../recommended/serviceIds.js';
@@ -134,6 +138,15 @@ export interface RecommendedServiceRouteDeps {
    * encrypted store was merged (a secret the config refers to is missing). Read once per server start.
    */
   unresolvedSecrets?: () => readonly string[];
+  /** The `provider-exhausted` source: true while every AI door this agent uses is unusable (noModelSetup.everyDoorDown). */
+  everyDoorDown?: () => boolean;
+  doorAccount?: (door: InstallDoor) => string | null;
+  providerNoticeOpen?: () => boolean;
+  /**
+   * Carries out a yes with no AI model, for a service that has fixed steps (today: second-ai-door). Used only while
+   * every door is down, when no setup session could run. `tell` and `stillWanted` are filled in by the routes.
+   */
+  noModelSetup?: (service: string, io: { signal: AbortSignal; tell: (text: string) => void; stillWanted: (beforeEnable?: boolean) => boolean }) => Promise<{ result: 'pass' | 'fail'; detail: string }> | null;
   /**
    * The `state-loss-risk` source: how many other machines this agent runs on (each holds a copy of its state).
    * With none, and no verified GitHub backup, a restore from a local snapshot means nothing exists off this machine.
@@ -151,7 +164,7 @@ export interface RecommendedServiceRouteDeps {
   /** Names the open services those messages ask for. Throws when there is no usable answer. */
   chooseOffers?: (rows: readonly CatalogRow[], texts: readonly string[]) => Promise<string[]>;
   /** The address the person can open the confirm page at from anywhere, or null when there is none. */
-  linkBase?: () => string | null;
+  linkBase?: (forProvider?: boolean) => string | null;
   /** Lets the adapter hand offer-button taps to these routes. */
   registerOfferTapHandler?: (handler: OfferTapHandler) => void;
   /** The email sender, for the email recipe (docs/specs/backup-email-sending.md). Absent: its check answers unknown. */
@@ -352,7 +365,8 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     if (!state) return;
     try {
       // Only forget a session that really stopped, so the next tick tries again if it didn't.
-      const stopped = !state.sessionName || !deps.isSetupRunning(state.sessionName) || deps.stopSetup(state.sessionName);
+      if (state.sessionName) noModelRunning.get(state.sessionName)?.abort();
+      const stopped = !state.sessionName || noModelRunning.delete(state.sessionName) || !isRunning(state.sessionName) || deps.stopSetup(state.sessionName);
       if (state.commitmentId) deps.withdrawCommitment(state.commitmentId, 'The owner said no.');
       updateSetupState(deps.stateDir, service, {
         sessionName: stopped ? undefined : state.sessionName, commitmentId: undefined, verified: undefined,
@@ -435,7 +449,10 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
   const syncCopy = async (row: CatalogRow): Promise<{ ok: boolean; copied: string[]; detail: string } | null> => {
     const recipe = recipeFor(row);
     if (!recipe?.sync) return null;
-    const outcome = await recipe.sync({ ...recipeDeps(), readSecret: (name) => (deps.readCopyValue ?? deps.readSecret)(name), secretNames: () => deps.readSecretNames?.() ?? [] });
+    const scope = setupScope(row.id);
+    if (scope.reviewed && !scope.authorized()) return { ok: false, copied: [], detail: 'The provider approval is no longer valid.' };
+    const outcome = await recipe.sync({ ...scope.inputs, readSecret: (name) => (deps.readCopyValue ?? deps.readSecret)(name), secretNames: () => deps.readSecretNames?.() ?? [] });
+    if (scope.reviewed && !scope.authorized()) return { ok: false, copied: [], detail: 'The provider approval is no longer valid.' };
     const before = readSetupStates(deps.stateDir)[row.id];
     updateSetupState(deps.stateDir, row.id, outcome.ok
       ? { lastSyncAt: nowIso(), lastSyncAttemptAt: nowIso(), copies: outcome.copied.length, syncFailures: undefined }
@@ -477,6 +494,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       updateSetupState(deps.stateDir, service, { commitmentId: undefined, attempts: undefined, exhausted: undefined, dormant: undefined });
       deps.clearStuck(service);
     } catch (err) {
+      // @silent-fallback-ok: reported on the next line; the service itself works.
       report(`Close the setup commitment for ${service}`, err, 'The service works, but its promise still reads as open.');
     }
   };
@@ -485,18 +503,115 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
    * A key already held must never lead to a new sign-up that replaces it, so an unreadable check starts
    * nothing and costs nothing: the next regular check looks again.
    */
-  const beginSetup = async (row: CatalogRow): Promise<void> => {
+  // A no-model setup runs in this process; its name stands in for a session's while it does.
+  type Selection = { door: InstallDoor; account: string | null };
+  const noModelRunning = new Map<string, AbortController>();
+  const previews = new Map<string, Selection & { reviewId: string }>();
+  const candidate = (): Selection | null => {
+    if (!deps.doorAccount || !deps.aiDoors) return null;
+    const door = secondDoorCandidates(deps.aiDoors.enabled())[0];
+    if (!door) return null;
+    try {
+      return { door, account: deps.doorAccount(door) };
+    } catch (err) {
+      // @silent-fallback-ok: reported on the next line, and no account means setup does not continue.
+      report('Read the second provider account', err, 'The account must be reviewed again before setup can continue.');
+      return null;
+    }
+  };
+  const isRunning = (sessionName: string): boolean => noModelRunning.has(sessionName) || deps.isSetupRunning(sessionName);
+  // Bind just the fields shown to the owner, without the transient preview nonce.
+  const choiceHash = ({ door, account }: Selection) =>
+    createHash('sha256').update(JSON.stringify([door, account])).digest('hex');
+
+  // A replacement yes cannot authorize work already in flight.
+  const setupScope = (service: string) => {
+    const active = () => {
+      const ledger = deps.ledger();
+      return ledger?.activeGrant(service, ledger.machineId());
+    };
+    const approval = active();
+    const grant = approval?.eventId;
+    const stillWanted = () => !!grant && active()?.eventId === grant && !readSetupStates(deps.stateDir)[service]?.held;
+    const reviewed = service === 'second-ai-door' && !!(deps.doorAccount || approval?.providerChoiceHash);
+    const selected = reviewed ? candidate() : null;
+    const matches = () => {
+      if (!stillWanted()) return false;
+      if (!reviewed) return true;
+      const now = candidate();
+      return !!selected && !!now && choiceHash(selected) === approval?.providerChoiceHash
+        && now.door === selected.door && now.account === selected.account;
+    };
+    // A hold survives restarts and is lifted by a fresh confirmation.
+    const review = (message = 'Open Outside services and review the provider and account again before I continue.') => {
+      if (!stillWanted() || !reach(service)) return;
+      updateSetupState(deps.stateDir, service, { held: true, verified: undefined });
+      deps.tellOwner(message);
+    };
+    const authorized = () => {
+      if (matches() && (!reviewed || selected?.account)) return true;
+      if (reviewed) review();
+      return false;
+    };
+    const inputs = recipeDeps();
+    const surface = inputs.aiDoors;
+    if (reviewed && surface) inputs.aiDoors = {
+      ...surface,
+      installed: door => door === selected?.door && surface.installed(door),
+      enable: door => door === selected?.door && authorized() && surface.enable(door),
+    };
+    return { grant, stillWanted, reviewed, selected, matches, review, authorized, inputs };
+  };
+  const beginSetup = async (row: CatalogRow, initialGrant?: string): Promise<void> => {
     const recipe = recipeFor(row);
     if (!recipe || starting.has(row.id)) return;
     const before = currentState(row.id);
-    if (before?.sessionName && deps.isSetupRunning(before.sessionName)) return;
+    if (before?.sessionName && isRunning(before.sessionName)) return;
     starting.add(row.id);
+    let requestReview: (() => void) | undefined;
     try {
-      const preflight = await recipe.verify(recipeDeps());
-      if (!hasGrant(row.id) || preflight.result === 'unknown') return;
-      // The check takes a moment, and a stop can land in it.
-      if (readSetupStates(deps.stateDir)[row.id]?.held) return;
+      const { grant, stillWanted, reviewed, selected, matches, review, authorized, inputs } = setupScope(row.id);
+      if (initialGrant && grant !== initialGrant) return;
+      if (reviewed) requestReview = review;
+      if (!matches() || (row.id === 'second-ai-door' && !initialGrant && !reviewed)) return review();
+      // Only retry a read for the same grant. A new identity needs a new decision.
+      const later = () => {
+        if (!matches()) return review();
+        updateSetupState(deps.stateDir, row.id, {
+          attempts: (before?.attempts ?? 0) + 1, lastAttemptAt: nowIso(),
+        });
+      };
+      const verifyTarget = () => recipe.verify(inputs);
+      const preflight = await verifyTarget();
+      if (!matches()) return review();
+      if (preflight.result === 'unknown') {
+        if (reviewed) later();
+        return;
+      }
       if (preflight.result === 'pass') {
+        if (reviewed) {
+          const surface = deps.aiDoors;
+          if (!surface || !selected?.account) return review();
+          const login = await surface.signedIn(selected.door);
+          if (login === 'unknown') return later();
+          if (login !== 'signed-in') return review();
+          if (!authorized()) return;
+          // Installation and sign-in can be checked without changing the agent's enabled providers.
+          const verified = await verifyTarget();
+          if (!authorized()) return;
+          if (verified.result === 'unknown') return later();
+          if (verified.result !== 'pass') {
+            return review('I could not verify the selected provider, so please open Outside services and review the account again.');
+          }
+          // No await between the final grant check, enabling, checking membership and recording success.
+          if (!ensureProviderAllowed(surface, selected.door)) {
+            return review('I could not enable the provider, so please open Outside services and review the account again.');
+          }
+          if (!authorized()) return;
+          recordVerify(row.id, verified, true);
+          deps.tellOwner(DOOR_NAMES[selected.door] + ' is enabled and verified.');
+          return;
+        }
         recordVerify(row.id, preflight, true);
         // The check took a moment; a no in it means nothing is said.
         if (hasGrant(row.id)) deps.tellOwner(`${row.name} was already working on this machine, so there's nothing for me to set up.`);
@@ -509,11 +624,52 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
         // after setup's own half-finished sign-in must not overwrite it.
         absentBeforeSetup: before?.absentBeforeSetup || preflight.absent === true ? true : undefined,
       });
+      // With every AI door down no setup session can run, so a service with fixed steps is set up without one.
+      let downNow = false;
+      try { downNow = !!deps.everyDoorDown?.(); } catch { /* @silent-fallback-ok — unknown means a session is tried, as before */ }
+      const tell = (text: string): void => {
+        if (!stillWanted() || !reach(row.id)) return;
+        if (!deps.sendOfferList) { deps.tellOwner(text); return; }
+        void deps.sendOfferList(text, []).catch(err => report('Send a setup step', err, 'Setup is still waiting for sign-in.'));
+      };
+      if (selected?.account) {
+        // Leave one regular retry available after the first failed sign-in check.
+        if (!initialGrant) review();
+        return;
+      }
+      if (reviewed && !initialGrant) return review();
+      const controller = new AbortController();
+      const fixed = downNow ? deps.noModelSetup?.(row.id, {
+        tell, signal: controller.signal, stillWanted: beforeEnable => !controller.signal.aborted && (beforeEnable ? authorized() : matches()),
+      }) : null;
+      if (fixed) {
+        const name = `no-model:${row.id}:${grant}`;
+        noModelRunning.set(name, controller);
+        updateSetupState(deps.stateDir, row.id, { sessionName: name, topicId: undefined });
+        void fixed.then(async outcome => {
+          if (!stillWanted()) return;
+          if (reviewed && (!matches() || outcome.result === 'pass')) return review();
+          if (outcome.result !== 'pass') return;
+          const check = await verifyTarget();
+          if (!stillWanted() || controller.signal.aborted) return;
+          recordVerify(row.id, check, false);
+          if (check.result === 'pass') tell(row.name + ' is enabled and verified.');
+          else tell('I could not verify ' + row.name + '.');
+        }).finally(() => {
+          noModelRunning.delete(name);
+          if (readSetupStates(deps.stateDir)[row.id]?.sessionName === name) {
+            updateSetupState(deps.stateDir, row.id, { sessionName: undefined });
+          }
+        }).catch(err => report('Complete setup without a model', err, 'The next regular check tries again, a limited number of times.'));
+        return;
+      }
+      if (reviewed && downNow) return review();
       const { sessionName, topicId } = await deps.startSetup(row.id, row.name, recipe.brief({ port: deps.port }), before?.topicId);
       updateSetupState(deps.stateDir, row.id, { sessionName, topicId });
       // A no can land while the session starts, when there was nothing yet to stop.
       if (!hasGrant(row.id)) endSetup(row.id);
     } catch (err) {
+      requestReview?.();
       report(`Start setup of ${row.id}`, err, `${row.name} is approved but nothing is setting it up yet. The next check tries again, a limited number of times.`);
     } finally {
       starting.delete(row.id);
@@ -529,10 +685,10 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
    * service. Saves the choice, then the records of it (a failure there is reported, never refused), then starts
    * setup. False only when the choice itself could not be saved.
    */
-  const applyYes = (ledger: RecommendedServicesLedger, row: CatalogRow, input: { origin: import('../recommended/RecommendedServicesLedger.js').ChoiceOrigin; offerTextHash: string; grantMachine: string; principal: string; recipientHash?: string; timezone?: string }): boolean => {
+  const applyYes = (ledger: RecommendedServicesLedger, row: CatalogRow, input: { origin: import('../recommended/RecommendedServicesLedger.js').ChoiceOrigin; offerTextHash: string; grantMachine: string; principal: string; recipientHash?: string; timezone?: string }, selected?: Selection): boolean => {
     let yes;
     try {
-      yes = ledger.recordYes({ service: row.id, origin: input.origin, offerTextHash: input.offerTextHash, grantMachine: input.grantMachine, principal: input.principal, ...(input.recipientHash ? { recipientHash: input.recipientHash, timezone: input.timezone } : {}) });
+      yes = ledger.recordYes({ service: row.id, origin: input.origin, offerTextHash: input.offerTextHash, grantMachine: input.grantMachine, principal: input.principal, ...(selected ? { providerChoiceHash: choiceHash(selected) } : {}), ...(input.recipientHash ? { recipientHash: input.recipientHash, timezone: input.timezone } : {}) });
     } catch {
       return false;
     }
@@ -561,7 +717,10 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     }
     liftHold(row.id);
     clearStop(row.id);
-    void beginSetup(row);
+    if (selected) updateSetupState(deps.stateDir, row.id, {
+      verified: undefined, attempts: undefined, lastAttemptAt: undefined, dormant: undefined, exhausted: undefined,
+    });
+    void beginSetup(row, yes.eventId);
     return true;
   };
 
@@ -770,7 +929,10 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
           // The stamp moves first, so a re-check that itself fails waits the same six hours instead of every tick.
           updateSetupState(deps.stateDir, row.id, { syncFailures: undefined, lastSyncAttemptAt: nowIso() });
           try {
-            const recheck = await copyRecipe.verify(recipeDeps());
+            const scope = setupScope(row.id);
+            if (scope.reviewed && !scope.authorized()) continue;
+            const recheck = await copyRecipe.verify(scope.inputs);
+            if (scope.reviewed && !scope.authorized()) continue;
             recordVerify(row.id, recheck, false);
             if (recheck.result === 'fail') {
               // Something only the person can give has changed (a new master password, a revoked login). The old
@@ -832,11 +994,12 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
         }
       }
       if (state?.verified?.result === 'pass' || state?.exhausted || state?.dormant || state?.held) continue;
-      if (state?.sessionName && deps.isSetupRunning(state.sessionName)) continue;
+      if (state?.sessionName && isRunning(state.sessionName)) continue;
       // Setup talks to the person. While this machine can't, a restart waits and costs no attempt.
       if (!reach(row.id)) continue;
       const decision = decideSetupRestart({ starts: state?.attempts ?? 0, lastStartMs: state?.lastAttemptAt ? Date.parse(state.lastAttemptAt) : null, nowMs });
       if (decision === 'restart') await beginSetup(row);
+      else if (row.id === 'second-ai-door' && (decision === 'dormant' || decision === 'give-up')) setupScope(row.id).review();
       else if (decision === 'dormant') updateSetupState(deps.stateDir, row.id, { dormant: true, sessionName: undefined });
       else if (decision === 'give-up' && await deps.notifyStuck(row.id, row.name)) updateSetupState(deps.stateDir, row.id, { exhausted: true });
     }
@@ -938,6 +1101,69 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       report('Count an address outage', err, 'This outage is not counted; the next one is.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
     }
   };
+  // `provider-exhausted`: sampled on each regular check; the run of "every door down" is kept per machine, so a
+  // restart in the middle of an outage doesn't forget it began.
+  const sampleDoors = (): void => {
+    if (!reoffersOn() || !deps.everyDoorDown) return;
+    try {
+      const file = path.join(deps.stateDir, 'state', 'recommended-service-setup', 'doors-down.json');
+      let state: DoorsDownState = EMPTY_DOORS_DOWN;
+      try {
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DoorsDownState>;
+        state = { downSince: typeof raw.downSince === 'number' ? raw.downSince : null, counted: raw.counted === true, episodes: Array.isArray(raw.episodes) ? raw.episodes.filter((t): t is number => typeof t === 'number') : [] };
+      } catch { /* @silent-fallback-ok — no file yet means no outage has been seen */ }
+      const next = noteDoorsSample(state, deps.everyDoorDown(), deps.now?.() ?? Date.now());
+      if (JSON.stringify(next.state) === JSON.stringify(state)) return;
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file + '.tmp', JSON.stringify(next.state));
+      fs.renameSync(file + '.tmp', file);
+      if (next.problem) handle.recordProblem('provider-exhausted', 'pool');
+    } catch (err) { // @silent-fallback-ok — reported; a problem signal never breaks the regular check
+      report('Check whether every AI provider is out', err, 'This check is not counted; the next one is.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
+    }
+  };
+  // `provider-exhausted` with no address (spec, "With every door down"): the yes page can't be reached, so an
+  // address comes first. Once per problem, and only while Tailscale is unanswered, the person gets Tailscale with
+  // an owner-only Yes button (the first list's address-service button); the problem itself stays waiting and asks
+  // with its yes link once there is an address. Not a re-offer of Tailscale, so it never touches a no.
+  const addressFirstFile = (): string => path.join(deps.stateDir, 'state', 'recommended-service-setup', 'address-first.json');
+  const maybeAddressFirst = async (rows: readonly ReofferRow[], facts: ReofferFacts, nowMs: number): Promise<void> => {
+    if (!deps.sendOfferList) return;
+    const tailscale = catalog.find((r) => r.id === 'tailscale');
+    if (!tailscale?.wayIn || !isServiceAvailable(tailscale) || deps.ledger()?.effective('tailscale').choice !== 'unset') return;
+    let sent: string[] = [];
+    try { const raw: unknown = JSON.parse(fs.readFileSync(addressFirstFile(), 'utf8')); if (Array.isArray(raw)) sent = raw.filter((x): x is string => typeof x === 'string'); } catch { /* @silent-fallback-ok — none sent yet */ }
+    const event = rows.find((r) => r.state === 'event' && r.kind === 'provider-exhausted' && !sent.includes(r.eventId) && eventBlock(r, rows, catalog, facts, nowMs) === null);
+    if (!event) return;
+    const nonce = newOfferNonce();
+    const text = [
+      PROBLEM_KINDS['provider-exhausted']!.why,
+      "You need a private link to open the confirmation page on your phone.",
+      '',
+      `${tailscale.name}: ${tailscale.benefit}`,
+      `What leaves this machine: ${tailscale.dataLeaves}`,
+      `Cost: ${tailscale.cost}`,
+      `Account: ${tailscale.account}`,
+      '',
+      "The button only approves the private address. You can decide about a second subscription separately.",
+      "If you don't want it, there's nothing to do.",
+    ].join('\n');
+    let messageId: string | number | null = null;
+    try {
+      messageId = await deps.sendOfferList(text, [{ text: `Yes to ${tailscale.name}`, data: `rs:y:${nonce}` }]);
+    } catch (err) {
+      report('Offer an address first', err, 'It is tried again on the next check.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
+      return;
+    }
+    if (messageId === null || messageId === undefined || messageId === '') return;
+    try {
+      taps.add([{ nonce, service: 'tailscale', action: 'yes', listId: `reoffer:${event.eventId}`, expiresAt: nowMs + OFFER_TAP_TTL_MS }]);
+      fs.mkdirSync(path.dirname(addressFirstFile()), { recursive: true });
+      fs.writeFileSync(addressFirstFile(), JSON.stringify([...sent, event.eventId].slice(-20)));
+    } catch (err) {
+      report('Record the address-first message', err, 'The button may answer "expired"; one repeat of the message is possible.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
+    }
+  };
   let lastReofferAttemptAt = 0;
   let reoffering = false;
   const maybeReoffer = async (ledger: RecommendedServicesLedger, nowMs: number): Promise<void> => {
@@ -959,8 +1185,22 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
           return ats.length ? Math.max(...ats) : null;
         },
       };
-      const decision = nextReoffer(rows, catalog, facts, nowMs);
-      if (decision.action === 'none') return;
+      // A second AI subscription is said yes to on the confirm page, which needs an address. With none, that
+      // problem waits (it stays fresh for 30 days) rather than sending a yes nobody can reach; others go ahead.
+      const providerBase = deps.linkBase?.(true);
+      const noAddress = !providerBase;
+      const providerWaiting = rows.some(r => r.kind === 'provider-exhausted');
+      const holdProvider = providerWaiting && (!!deps.providerNoticeOpen?.() || offering ||
+        nowMs - (ledger.lastListAt(firstOwner) ?? -Infinity) < OFFER_RESEND_AFTER_MS);
+
+      const decision = nextReoffer(rows, catalog, facts, nowMs, { hold: (r) => (noAddress || holdProvider) && r.kind === 'provider-exhausted' });
+      if (decision.action === 'none') {
+        if (decision.why === 'nothing-waiting' && providerWaiting && noAddress && !holdProvider &&
+            !rows.some(r => r.state === 'offered' && nowMs - Date.parse(r.at) < REOFFER_DAILY_WINDOW_MS)) {
+          await maybeAddressFirst(rows, facts, nowMs);
+        }
+        return;
+      }
       lastReofferAttemptAt = nowMs;
       let pending: ReofferRow;
       if (decision.action === 'resume') {
@@ -976,7 +1216,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       const row = catalog.find((r) => r.id === pending.service);
       if (!row) return;
       const deliveredBefore = rows.filter((r) => r.state === 'offered' && r.kind === pending.kind && r.service === pending.service).length;
-      const text = renderReoffer(pending.kind, row, { linkBase: deps.linkBase?.() ?? null, choice: ledger.effective(row.id).choice, deliveredBefore });
+      const text = renderReoffer(pending.kind, row, { linkBase: (pending.kind === 'provider-exhausted' ? providerBase : deps.linkBase?.()) ?? null, choice: ledger.effective(row.id).choice, deliveredBefore });
       let messageId: string | number | null = null;
       try {
         if (!pending.eventRef) return;
@@ -1005,6 +1245,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     admitExistingOwner();
     checkSecretsOnce();
     checkRestoreOnce();
+    sampleDoors();
     const ledger = deps.ledger();
     if (ledger) await maybeOfferList(ledger, deps.now?.() ?? Date.now());
     if (ledger) await maybeReoffer(ledger, deps.now?.() ?? Date.now());
@@ -1228,7 +1469,8 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       recipientFixed: readEmailCredential(deps.readSecret(EMAIL_SECRET))?.shape === 'A' && !!deps.readSecret(EMAIL_RECIPIENT_SECRET),
       awaitingCode: !!deps.email && deps.readSecret(EMAIL_RECIPIENT_SECRET) !== null && !deps.email.proven().proven && readEmailCredential(deps.readSecret(EMAIL_SECRET))?.shape !== 'B' && !!deps.readSecret(EMAIL_SECRET),
     } : {};
-    res.json({ service: row.id, name, benefit, dataLeaves, cost, account, backup, canSetUp: reach(row.id), workingHere, switchOffHere: workingHere && setupDidIt(recipeFor(row)?.secretName ?? null, state), ...(copiesCount !== undefined ? { copiesCount } : {}), ...emailFields, ...minted });
+    res.json({ service: row.id, name, benefit, dataLeaves, cost, account, backup,
+      ...(row.id === 'second-ai-door' && deps.doorAccount ? { reviewProvider: true } : {}), canSetUp: reach(row.id), workingHere, switchOffHere: workingHere && setupDidIt(recipeFor(row)?.secretName ?? null, state), ...(copiesCount !== undefined ? { copiesCount } : {}), ...emailFields, ...minted });
   });
 
   router.post('/recommended-services/:id/confirm', (req, res) => {
@@ -1259,6 +1501,18 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     }
     if (typeof token !== 'string' || !token || token.length > 128) {
       res.status(400).json({ error: 'token-refused' });
+      return;
+    }
+    if (answer === 'provider' && row.id === 'second-ai-door') {
+      if (!tokens.isLive(token, row.id)) { res.status(409).json({ error: 'token-refused' }); return; }
+      if (!confirmPinPasses(req, res)) return;
+      const selected = candidate();
+      if (!selected) { res.status(409).json({ error: 'text-changed' }); return; }
+      for (const key of previews.keys()) if (!tokens.isLive(key, row.id)) previews.delete(key);
+      const reviewId = newOfferNonce();
+      previews.set(token, { ...selected, reviewId });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ reviewId, provider: DOOR_NAMES[selected.door], account: selected.account });
       return;
     }
     if (answer !== 'yes' && answer !== 'no' && answer !== 'names') {
@@ -1305,6 +1559,15 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       return;
     }
     if (!confirmPinPasses(req, res)) return;
+    const selected = previews.get(token);
+    previews.delete(token);
+    if (answer === 'yes' && row.id === 'second-ai-door' && deps.doorAccount) {
+      const current = candidate();
+      if (!selected || req.body?.reviewId !== selected.reviewId || !current || current.door !== selected.door || current.account !== selected.account) {
+        res.status(409).json({ error: 'text-changed' });
+        return;
+      }
+    }
     const binding = tokens.consume(token, row.id);
     if (!binding) {
       res.status(409).json({ error: 'token-refused' });
@@ -1360,7 +1623,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       }
     }
     const already = ledger.activeGrant(row.id, binding.targetMachine);
-    if (already && already.offerTextHash === binding.offerTextHash && already.principal === binding.owner && already.recipientHash === recipientHash) {
+    if (!selected && already && already.offerTextHash === binding.offerTextHash && already.principal === binding.owner && already.recipientHash === recipientHash) {
       // The only thing a repeat yes changes: it lifts a hold, because the person has now asked again.
       if (readSetupStates(deps.stateDir)[row.id]?.held) {
         liftHold(row.id);
@@ -1370,7 +1633,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       res.json(ledger.effective(row.id));
       return;
     }
-    if (!applyYes(ledger, row, { origin: binding.origin, offerTextHash: binding.offerTextHash, grantMachine: binding.targetMachine, principal: binding.owner, ...(recipientHash ? { recipientHash, timezone: deps.emailTimezone?.() ?? 'UTC' } : {}) })) {
+    if (!applyYes(ledger, row, { origin: binding.origin, offerTextHash: binding.offerTextHash, grantMachine: binding.targetMachine, principal: binding.owner, ...(recipientHash ? { recipientHash, timezone: deps.emailTimezone?.() ?? 'UTC' } : {}) }, selected)) {
       res.status(503).json(storageErrorResponse({ error: 'recommended-services-unavailable', detail: 'That choice could not be saved. Nothing changed.' }, deps.stateDir));
       return;
     }
@@ -1400,10 +1663,19 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       return;
     }
     try {
-      const outcome = await recipe.verify(recipeDeps());
+      const scope = setupScope(row.id);
+      if (scope.reviewed && !scope.authorized()) {
+        res.status(409).json({ error: 'review-required' });
+        return;
+      }
+      const outcome = await recipe.verify(scope.inputs);
       // A no can land during the call. It wins, and nothing is recorded.
       if (!ledger.activeGrant(row.id, ledger.machineId())) {
         res.status(409).json({ error: 'not-granted-here' });
+        return;
+      }
+      if (scope.reviewed && !scope.authorized()) {
+        res.status(409).json({ error: 'review-required' });
         return;
       }
       recordVerify(row.id, outcome, false);

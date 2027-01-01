@@ -56,6 +56,12 @@ function page(d) {
   const switchOff = d.switchOffHere ? el('input', { type: 'checkbox', id: 'switch-off' }) : null;
   // Email: the one address mail will ever go to, typed by the owner here (docs/specs/backup-email-sending.md).
   const recipient = d.asksRecipient ? el('input', { type: 'email', autocomplete: 'email', inputmode: 'email', 'aria-label': 'Your email address', placeholder: 'Your email address' }) : null;
+  let reviewId = null;
+  const providerInfo = el('p', { class: 'pair-hint' });
+  if (d.reviewProvider) {
+    button.textContent = 'Review the provider and account';
+    providerInfo.textContent = 'Enter your PIN to see which account you can use.';
+  }
   const send = async (answer) => {
     error.textContent = '';
     button.disabled = true;
@@ -64,9 +70,18 @@ function page(d) {
       const r = await fetch(`/recommended-services/${encodeURIComponent(service)}/confirm`, {
         method: 'POST', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'X-Instar-Request': '1' },
-        body: JSON.stringify({ token: d.token, pin: pin.value, answer, reason: answer === 'no' ? reason.value : 'none', shutdown: answer === 'no' && !!(switchOff && switchOff.checked), ...(recipient && answer === 'yes' ? { recipient: recipient.value } : {}) }),
+        body: JSON.stringify({ token: d.token, pin: pin.value, answer, ...(reviewId ? { reviewId } : {}), reason: answer === 'no' ? reason.value : 'none', shutdown: answer === 'no' && !!(switchOff && switchOff.checked), ...(recipient && answer === 'yes' ? { recipient: recipient.value } : {}) }),
       });
       const body = await r.json().catch(() => ({}));
+      if (r.ok && answer === 'provider') {
+        reviewId = body.reviewId;
+        providerInfo.textContent = body.account
+          ? `Use ${body.provider} with ${body.account} on this computer? You can decline below.`
+          : `Set up ${body.provider} with your own sign-in? No subscription will be purchased.`;
+        if (!body.account && body.provider === 'Claude') providerInfo.textContent += ' Claude needs a sign-in code. I can finish setup when an AI service is available again.';
+        button.textContent = body.account ? 'Yes, use this account' : 'Yes, set up ' + body.provider;
+        return;
+      }
       if (r.ok && answer === 'no') {
         const again = `I won’t set up ${d.name} or bring it up again, unless a real problem comes up that it would help with, something changes that matters to you, or a long time has passed and there’s good reason to think you’d answer differently.`;
         message('Got it', body.switchingOff
@@ -98,7 +113,7 @@ function page(d) {
     }
   };
   noButton.addEventListener('click', () => send('no'));
-  button.addEventListener('click', () => send('yes'));
+  button.addEventListener('click', () => send(d.reviewProvider && !reviewId ? 'provider' : 'yes'));
   // Enter does nothing: someone typing their PIN to say no must never record a yes by pressing Go.
   // Where this machine can't message the person, the yes button is replaced by the reason, and the no still works.
   const form = el('form', { class: 'pair-pin', onsubmit: (e) => e.preventDefault() }, recipient, pin,
@@ -110,6 +125,7 @@ function page(d) {
     line('What leaves this machine', d.dataLeaves),
     line('Cost', d.cost),
     line('Account', d.account),
+    d.reviewProvider ? providerInfo : null,
     el('section', {}, el('h2', { text: 'Whose accounts' }), el('p', { text: 'I can fully manage your own accounts, use accounts of my own, or both. That’s your choice, and you can tell me in chat.' })),
     line('If you say no', d.backup || 'There’s no backup yet.'),
     // A service that keeps a copy of the agent's secrets says how many it would copy. SEC-129: the names come only

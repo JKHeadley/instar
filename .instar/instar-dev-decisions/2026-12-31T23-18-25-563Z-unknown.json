@@ -1,0 +1,41 @@
+{
+  "ts": "2026-12-31T23:18:25.563Z",
+  "slug": "unknown",
+  "headCommit": "7fc4d454f8533d8bd429e38261fd5a8d052b60ff",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 789,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard-pair/service-yes.js",
+      "src/core/PostUpdateMigrator.ts",
+      "src/data/awareness/recommended-services-reoffers.md",
+      "src/install/doorSteps.ts",
+      "src/recommended/RecommendedServicesLedger.ts",
+      "src/recommended/noModelSetup.ts",
+      "src/recommended/recipes.ts",
+      "src/recommended/reoffers.ts",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/recommendedServiceRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 738,
+    "deletedLines": 51
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "not-recorded"
+  },
+  "classClosure": null,
+  "verdict": "pass"
+}
