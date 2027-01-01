@@ -36,7 +36,7 @@ describe('commitments deliver — same-origin copies collapse to the origin (HTT
     return c.id;
   }
 
-  function app(replicaRecords: Array<Record<string, unknown>>, replicaOwner = PEER) {
+  function app(replicaRecords: Array<Record<string, unknown>>, replicaOwner = PEER, ignorePatch = false) {
     tracker = new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir), originMachineId: SELF });
     const a = express();
     a.use(express.json());
@@ -51,6 +51,7 @@ describe('commitments deliver — same-origin copies collapse to the origin (HTT
       },
       forwardCommitmentMutate: async (owner: string, payload: CommitmentMutatePayload) => {
         forwarded.push({ owner, payload });
+        if (ignorePatch) return { kind: 'verdict', outcome: { verdict: 'idempotent-noop', status: 'pending' } };
         return { kind: 'verdict', outcome: { verdict: 'applied', status: 'delivered' } };
       },
     } as any));
@@ -64,6 +65,17 @@ describe('commitments deliver — same-origin copies collapse to the origin (HTT
   afterEach(() => {
     tracker?.stop();
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/commitments-deliver-same-origin.test.ts' });
+  });
+
+  it('reports an ignored message link and never forwards a mixed update to an older owner', async () => {
+    const id = 'CMT-42';
+    const remote = app([{ id, originMachineId: PEER, status: 'pending' }], PEER, true);
+    const patch = (args: object) => request(remote).patch('/commitments/' + id).send(args);
+    const args = { answersMessageId: '7' };
+    const result = await patch(args);
+    expect([result.status, result.body.error]).toEqual([409, 'owner-did-not-apply-answersMessageId']);
+    expect((await patch({ ...args, priority: 'high' })).status).toBe(400);
+    expect(forwarded).toMatchObject([{ owner: PEER, payload: { op: 'patch-beacon', args } }]);
   });
 
   it('?origin=<peer> with a restored own copy + the peer replica → forwards to the origin (200), not 409', async () => {
