@@ -1,0 +1,173 @@
+{
+  "ts": "2027-01-01T06:02:46.673Z",
+  "slug": "group-promises-and-gaps-find-a-reader",
+  "headCommit": "45bc2e954a748ec16705b7118dd6a5923d49375b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 475,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/core/types.ts",
+      "src/data/awareness/failover-gap-reader.md",
+      "src/data/awareness/overdue-promise-follow-through.md",
+      "src/messaging/MessageRouter.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/SingleMachineFailoverGapDetector.ts",
+      "src/monitoring/promiseHandoff.ts",
+      "src/monitoring/singleMachineFailoverGapWiring.ts",
+      "src/server/routes.ts",
+      "src/threadline/peerDark.ts"
+    ],
+    "addedLines": 448,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e4685cbf2095959d6ed98dd9e821aff9ad2dc2715fe54f2fb7c06ccf797f96c4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both use looks that exist: the regular check of promises, and the look of the guard every half minute."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections inside the agent. The first writes one internal letter when a conversation with open promises has ended and never starts a session or writes to a person. The second adds one optional reader to a guard that stays in practice mode, so nothing is sent until somebody switches it on and names a session. No secret store is touched.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T06-02-14-010Z-group-promises-and-gaps-find-a-reader-95f62248.json",
+      "hash": "486918d1161a99d5d049cf6e873198f66d5b9058",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-promises-and-gaps-find-a-reader.md",
+      "hash": "e502b8963d961ed0dcccf46d2b273814e4d0eeae",
+      "stagedHash": "e502b8963d961ed0dcccf46d2b273814e4d0eeae"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 119
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 581
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 748
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "ce0f210c52570f753d2880095c95223a0b2c8b36",
+        "stagedBlob": "330b0981f863466968d095c32ea076bed70df598"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "0f5fdba575ed21e1e9792a0edd1d9ce497ac2859",
+        "stagedBlob": "76fbc29b7bff888db7601acf36efcd294196b98e"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "ab9dc4f5f8544e9a973f0db551cf8a244e251210",
+        "stagedBlob": "0d763772def400816c2353b4283a2a9b96c7f6d1"
+      },
+      {
+        "path": "src/data/awareness/failover-gap-reader.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3d311654d879401cc6c313a90c23799454e8710e"
+      },
+      {
+        "path": "src/data/awareness/overdue-promise-follow-through.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "d7803e1b90e077b39e88ad82eb423933fb066e10",
+        "stagedBlob": "fe91aa17ddaa43dec0677758c6b4a689b7ac6f3e"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 25,
+        "deleted": 4,
+        "baseBlob": "07cdcb56bd9a9402b5f392e6062405a1909aa1aa",
+        "stagedBlob": "b375599d53dac1662c07faac029d07af04aa0744"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "942525e48f0a50c837de0c0614130bbadb0afc91",
+        "stagedBlob": "cf30d5e4f37c934ed3e279f541d85f2444e5c5c4"
+      },
+      {
+        "path": "src/monitoring/SingleMachineFailoverGapDetector.ts",
+        "added": 123,
+        "deleted": 11,
+        "baseBlob": "246b86bdd734fa5f569c24c95ca26a68de62c0aa",
+        "stagedBlob": "e556070b39e780ee7c75bd6bb4ea436736da9019"
+      },
+      {
+        "path": "src/monitoring/promiseHandoff.ts",
+        "added": 117,
+        "deleted": 0,
+        "baseBlob": "96aa0221314867c10e7a25de74bf51a549ad433d",
+        "stagedBlob": "d7e473f9c053d22f9733f5a1fc54c55a5b9300bd"
+      },
+      {
+        "path": "src/monitoring/singleMachineFailoverGapWiring.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": "89d219a66554573da542163e0072a3023d2c4c94",
+        "stagedBlob": "94857a70320a0d87953adaf89379ce283c2b3594"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 74,
+        "deleted": 1,
+        "baseBlob": "219d99b39bf5789a5b39765b9bbcadebe8a5dc6f",
+        "stagedBlob": "dd38a0308eaa21662ca846685005df546df29020"
+      },
+      {
+        "path": "src/threadline/peerDark.ts",
+        "added": 17,
+        "deleted": 9,
+        "baseBlob": "c4e1549e19c05163a32b24ba5be87f5f87f4a9a7",
+        "stagedBlob": "750951aead61277a9e35e1c34799ec97e7a9a504"
+      }
+    ]
+  }
+}
