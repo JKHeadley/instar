@@ -242,12 +242,12 @@ These rules can be measured without a person. They are the ones to build automat
 - **Source**: Mac review finding 14. **Earned from**: DF-0001.
 
 ### DS-DATA-5 · Each fact appears once per item
-- **Rule**: Within one row or card, a fact is shown once. A summary line does not repeat numbers that the same card already shows as bars or figures, and an instruction is given once per screen, not once per card.
+- **Rule**: Show each item once across the list, including headings and expanded rows. Keep a mark only if it helps someone decide what to do. Within one row or card, a fact is shown once. A summary line does not repeat numbers that the same card already shows as bars or figures, and an instruction is given once per screen, not once per card.
 - **Why**: Repetition doubles the reading for no new information and buries the part that matters.
 - **Bad**: "100% of Fable weekly · resets Wed 3:59 PM · weekly 95%" printed beside bars labelled "Fable weekly 100%" and "weekly 95%".
 - **Good**: The bars carry the numbers; the line under the name carries something the bars do not, or is removed.
 - **Surfaces**: All.
-- **Check**: review. Cover the summary line: is any number lost? If not, the line fails.
+- **Check**: review. Before release, compare the finished screen beside the approved drawing at the same size in each relevant state. Record and resolve differences. For expandable lists, verify by identity that the main item never reappears among its children. Cover the summary line: is any number lost? If not, the line fails.
 - **Source**: dashboard quality rule 3; Mac review findings 3 and 11. **Earned from**: DF-0001.
 
 ### DS-DATA-6 · An item with several measures has one headline number

@@ -43,7 +43,19 @@ export function hashFor(ref) { return ref ? `#/work/chats?c=${encodeURIComponent
 export const KIND_LABEL = { app: 'App', telegram: 'Telegram', slack: 'Slack' };
 
 /** The list rows from GET /mobile/conversations?scope=pool. */
+// The server scopes remembered pages to the signed-in reader. Never cache them here.
+function waitingMachines(body) {
+  const waiting = new Map();
+  for (const item of Array.isArray(body?.pool?.waiting) ? body.pool.waiting : []) {
+    if (typeof item?.machineId !== 'string' || !item.machineId) continue;
+    const at = typeof item.rowsAt === 'string' ? Date.parse(item.rowsAt) : NaN;
+    waiting.set(item.machineId, Number.isFinite(at) && new Date(at).toISOString() === item.rowsAt ? at : null);
+  }
+  return waiting;
+}
+
 export function listRows(body) {
+  const waiting = waitingMachines(body);
   const rows = Array.isArray(body && body.conversations) ? body.conversations : [];
   const out = [];
   for (const r of rows) {
@@ -52,6 +64,7 @@ export function listRows(body) {
     if (!kind) continue;
     const ref = parseConversationRef(`${kind}:${r.id}`);
     if (!ref) continue;
+    const remembered = waiting.has(r.machine);
     // A reviewed Telegram import can stand alone. App imports also need current
     // evidence that nobody has written there. Never infer either from a title.
     const reviewed = ['helper', 'handoff', 'test', 'old'].includes(r.importKind)
@@ -61,7 +74,7 @@ export function listRows(body) {
     const quiet = kind === 'telegram' && r.quietAgentChat === true;
     const eligible = !quiet && !r.projectConversationKey && !r.ownerPerson && !r.agentWorkHuman && kind !== 'slack'
       && (r.hasUnread !== true || r.unreadCount > 0) && !r.unreadMore
-      && (!r.creationSource || r.creationSource.kind === 'session');
+      && !remembered && (!r.creationSource || r.creationSource.kind === 'session');
     out.push({
       ref, key: refString(ref), kind, kindLabel: KIND_LABEL[kind],
       title: kind === 'telegram'
@@ -70,10 +83,12 @@ export function listRows(body) {
       lastActivity: typeof r.lastActivity === 'string' ? r.lastActivity : null,
       preview: typeof r.lastPreview === 'string' ? r.lastPreview : '',
       machine: typeof r.machine === 'string' ? r.machine : null,
-      ...(kind === 'app' && r.messageActions ? { messageActions: chatMessageActions(r.messageActions) } : {}),
+      ...(remembered ? { remembered: true, rowsAt: waiting.get(r.machine) } : {}),
+      ...(remembered && (r.hasUnread === true || r.unreadCount > 0) ? { wasUnread: true } : {}),
+      ...(!remembered && kind === 'app' && r.messageActions ? { messageActions: chatMessageActions(r.messageActions) } : {}),
       // The unread hook (§4.10): built separately; a badge only when the server sends a count.
-      unread: Number.isInteger(r.unreadCount) && r.unreadCount >= 0 ? r.unreadCount : null,
-      ...(r.hasUnread === true || r.unreadCount > 0 ? {
+      unread: !remembered && Number.isInteger(r.unreadCount) && r.unreadCount >= 0 ? r.unreadCount : null,
+      ...(!remembered && (r.hasUnread === true || r.unreadCount > 0) ? {
         unreadMore: r.unreadMore === true,
         readUpTo: Number.isSafeInteger(r.readUpTo?.atMs) && typeof r.readUpTo.id === 'string' ? r.readUpTo : null,
       } : {}),
@@ -96,7 +111,7 @@ export function listRows(body) {
 export function listPinned(body) {
   const p = body && body.pinned;
   if (!p || typeof p !== 'object') return null;
-  const rows = listRows({ conversations: [p] });
+  const rows = listRows({ conversations: [p], pool: body.pool });
   return rows.length ? rows[0] : null;
 }
 /**
@@ -129,7 +144,7 @@ export function orderWithTree(rows, pinnedKey) {
 /** The first page's pinned rows, in pin order; null when the server sent no pin fields (feature off, later page). */
 export function listPinnedRows(body) {
   if (!body || !Array.isArray(body.pinnedRows)) return null;
-  return listRows({ conversations: body.pinnedRows });
+  return listRows({ conversations: body.pinnedRows, pool: body.pool });
 }
 /** The ref the pin route takes for a list row: `app:<uuid>`, `telegram:<topic>`, `slack:<machine>:<id>`. */
 export function listPinRefOf(row) { return row ? readRefOf(row.ref, row.machine) : null; }
@@ -165,7 +180,8 @@ export function listPinOutcomeWords(r) {
 }
 export function listMeta(body) {
   const failed = Array.isArray(body && body.pool && body.pool.failed) ? body.pool.failed.filter((f) => f && typeof f.machineId === 'string') : [];
-  return { nextCursor: typeof (body && body.nextCursor) === 'string' && body.nextCursor ? body.nextCursor : null, failed, slackOwnerUnset: Boolean(body && body.slackOwnerUnset) };
+  const waiting = waitingMachines(body);
+  return { waiting, nextCursor: typeof (body && body.nextCursor) === 'string' && body.nextCursor ? body.nextCursor : null, failed, slackOwnerUnset: Boolean(body && body.slackOwnerUnset) };
 }
 /** Appends a later page, keeping the first copy of each conversation. */
 export function mergeListPages(prev, next) {
@@ -707,6 +723,16 @@ export function createScheduler({ budget = POLL_BUDGET_PER_MIN } = {}) {
 
   function start(task, nowMs, { spend: countRead = true } = {}) { inFlight = task.id; if (countRead) window.push(nowMs); }
 
+  // Advance the ordinary list task, so visibility, cooldowns and the shared read budget still apply.
+  function repeatList(nowMs, delay) {
+    const t = tasks.get('list');
+    if (!t || inFlight === 'list' || t.repeating || !Number.isSafeInteger(delay) || delay <= 0 ||
+        nowMs + delay >= t.nextAt) return false;
+    t.nextAt = nowMs + delay;
+    t.repeating = true;
+    return true;
+  }
+
   /** outcome: { status, retryAfterMs? } */
   function finish(task, nowMs, outcome = {}) {
     if (inFlight === task.id) inFlight = null;
@@ -722,6 +748,11 @@ export function createScheduler({ budget = POLL_BUDGET_PER_MIN } = {}) {
       t.mult = Math.min(t.mult * 2, capOf(t) / INTERVAL[t.mode]);
     }
     t.nextAt = nowMs + intervalOf(t);
+    if (t.mode === 'list') {
+      const repeated = t.repeating;
+      delete t.repeating;
+      if (!repeated && status === 200) repeatList(nowMs, outcome.listDelay);
+    }
   }
 
   /** An app conversation not stored here yet (events 404): newest pool page every 15 s instead. */
@@ -753,7 +784,7 @@ export function createScheduler({ budget = POLL_BUDGET_PER_MIN } = {}) {
     }
   }
 
-  return { setConversations, next, start, finish, spend, canSpend, fallBack, recover, bump, snapshot, restore, tasks: () => [...tasks.values()].map((t) => ({ ...t })), intervalOf: (id) => { const t = tasks.get(id); return t ? intervalOf(t) : null; }, readsInLastMinute: (nowMs) => { prune(nowMs); return window.length; } };
+  return { setConversations, next, start, finish, repeatList, spend, canSpend, fallBack, recover, bump, snapshot, restore, tasks: () => [...tasks.values()].map((t) => ({ ...t })), intervalOf: (id) => { const t = tasks.get(id); return t ? intervalOf(t) : null; }, readsInLastMinute: (nowMs) => { prune(nowMs); return window.length; } };
 }
 
 // ── the setup card (§4.2, §4.6) ─────────────────────────────────────────────
@@ -959,7 +990,7 @@ export function projectsForGroups(members, tracked) {
   const out = new Map();
   if (!members || !tracked) return out;
   for (const [effortKey, keys] of members) {
-    for (const k of keys) { const p = tracked.get(k); if (p) { out.set(effortKey, { ...p, href: projectHref(p.key) }); break; } }
+    for (const k of keys) { const p = tracked.get(k); if (p) { out.set(effortKey, { ...p, mainKey: k, href: projectHref(p.key) }); break; } }
   }
   return out;
 }
@@ -1023,6 +1054,48 @@ export function groupSections(groups, projectsByGroup) {
   }
   return { projects, groups: plain };
 }
+// Rows are already unique, visible and newest first. Group by actual parent keys only.
+// An absent parent leaves the chat at the top. Detach one edge of any bad cycle.
+export function projectBranches(rows) {
+  const nodes = new Map(rows.map(row => [row.key, { row, children: [] }]));
+  const finished = new Set();
+  const roots = [];
+  for (const node of nodes.values()) {
+    const chain = new Set();
+    let cursor = node;
+    while (cursor && !finished.has(cursor)) {
+      if (chain.has(cursor)) { cursor.detached = true; break; }
+      chain.add(cursor);
+      cursor = nodes.get(cursor.row.parent);
+    }
+    for (const seen of chain) finished.add(seen);
+  }
+  for (const node of nodes.values()) {
+    const parent = !node.detached && nodes.get(node.row.parent);
+    (parent ? parent.children : roots).push(node);
+  }
+  return roots;
+}
+
+// Group membership has already been filtered for this reader. Do not fill gaps from the graph.
+export function projectListRow(group, open) {
+  const rows = new Map(group.rows.map(row => [row.key, row]));
+  const key = group.project.mainKey;
+  const ref = parseConversationRef(key);
+  const candidate = rows.get(key);
+  // The mobile list also filters hidden app chats. A project summary cannot lift that filter.
+  const main = candidate && !candidate.summaryOnly ? candidate : (ref && group.canLinkMain && !group.mainFiltered
+    ? { key, ref, kind: ref.kind, title: group.displayTitle, summaryOnly: true } : null);
+  rows.delete(key);
+  const time = row => Date.parse(row?.lastActivity) || 0;
+  const others = [...rows.values()].filter(row => !row.summaryOnly).sort((a, b) => time(b) - time(a));
+  const latest = main && !main.summaryOnly && time(main) >= time(others[0]) ? main : others[0];
+  const previous = [main, ...others].find(row => row?.wasUnread && row.key !== open);
+  const unread = others.reduce((n, row) => n + (row.key === open ? 0 : row.unread || 0),
+    main && main.key !== open ? main.unread || 0 : 0);
+  return { main, others, latest, unread, previous };
+}
+
 /** "3 conversations" / "1 conversation". */
 export function groupCountWords(n) { return `${n} conversation${n === 1 ? '' : 's'}`; }
 // ── inline markdown in a message (docs/specs/console-chat-markdown.eli16.md) ──
@@ -1211,7 +1284,7 @@ export function projectChatTree(rows, data, hierarchy, chiefKey, sort, source) {
     const effort = hierarchy?.get(key)?.key;
     if (effort) effortRoots.set(effort, effortRoots.has(effort) ? null : group);
     index.set(key, group);
-    links.set(group.key, { ...project, href: projectHref(project.key) });
+    links.set(group.key, { ...project, mainKey: key, href: projectHref(project.key) });
     if (!byKey.has(key)) byKey.set(key, { key, ref, kind: ref.kind, kindLabel: KIND_LABEL[ref.kind],
       title, preview: 'Open conversation', unread: null, lastActivity: null, parent: null, summaryOnly: true });
   }

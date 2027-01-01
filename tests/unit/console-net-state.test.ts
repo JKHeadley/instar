@@ -142,8 +142,8 @@ describe('the top line', () => {
   it('says weak connection and that it is trying again', () => {
     expect(lineText({ mode: 'weak', shownAt: new Date(2026, 10, 16, 13, 52).getTime() }, now)).toBe('Connecting… Showing what I had at 1:52 pm.');
   });
-  it('says plainly when nothing is saved', () => {
-    expect(lineText({ mode: 'offline', shownAt: null }, now)).toMatch(/^Waiting for network… Nothing saved on this device yet\./);
+  it('does not infer that the device is empty from a missing page timestamp', () => {
+    expect(lineText({ mode: 'offline', shownAt: null }, now)).toBe('Waiting for network… I’ll keep trying.');
     expect(lineText({ mode: 'weak', shownAt: null }, now)).toBe('Connecting… Still trying to reach the agent.');
   });
   it('names yesterday and older days', () => {

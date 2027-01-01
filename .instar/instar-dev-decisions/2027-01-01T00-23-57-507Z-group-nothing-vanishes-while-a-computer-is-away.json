@@ -1,0 +1,159 @@
+{
+  "ts": "2027-01-01T00:23:57.507Z",
+  "slug": "group-nothing-vanishes-while-a-computer-is-away",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/CrossMachineRelayQueue.ts matches relay / delivery path"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 461,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css",
+      "dashboard/console/net-state.js",
+      "src/commands/server.ts",
+      "src/messaging/CrossMachineRelayQueue.ts",
+      "src/messaging/DeliveryRetryManager.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/types.ts",
+      "src/messaging/wakeForMessage.ts"
+    ],
+    "addedLines": 399,
+    "deletedLines": 62
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e7e552da63adbada2bea1c2c0214444773a70e73a837d487fac30ffcdafa2b97",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One early request in an ordinary round and the look at waiting letters that exists already."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrections of paths that exist. The chat list shows rows that the server already holds for the signed-in reader, with their time. Each project gets one row with an arrow for its other chats, from the reads the page already makes. A letter between sessions waits in the store that exists and goes on under its signature. No access token is read or sent anew, no setting is added, and no person or session gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T00-23-33-737Z-group-nothing-vanishes-while-a-computer-is-away-6dcf9259.json",
+      "hash": "21aab9a6f4d9f6ac6c5882ec55d2ccebaefdbddb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-nothing-vanishes-while-a-computer-is-away.md",
+      "hash": "4f0461da84ce0d84b050e8f48d944cabb085b4de",
+      "stagedHash": "4f0461da84ce0d84b050e8f48d944cabb085b4de"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 143
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2152
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2951
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 83,
+        "deleted": 10,
+        "baseBlob": "3125d369269cd17a2bc7532127a797df7d3a67cc",
+        "stagedBlob": "a0a8dcefd261b1cab9e61e9040e3d3602d4f2d1a"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 189,
+        "deleted": 31,
+        "baseBlob": "c92e2cdafd5558aff394758a56c5d313047715bc",
+        "stagedBlob": "7e3521437d094a088a6d2c6975ba42123dd2218c"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 16,
+        "deleted": 3,
+        "baseBlob": "5bae255928297f5af8fc529cda3b64fc2994c4e7",
+        "stagedBlob": "b871e926020c7f5ebf99232c77071ad23086b21c"
+      },
+      {
+        "path": "dashboard/console/net-state.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "172e3101f26dc30b06d84316727bd9b3d5262ef2",
+        "stagedBlob": "4eae1750178cc92ff69b044e222f5231fb581549"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "1e944d980b19bfa6d8e684dd0e68a4ed56ea9fcc",
+        "stagedBlob": "525e083f3906fe4e47a6d825bfe28f8a82b0b928"
+      },
+      {
+        "path": "src/messaging/CrossMachineRelayQueue.ts",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "75bedb266cc6e6dd7f61228032bacd300cb6cc5a",
+        "stagedBlob": "c31416463cc1dca99cf753c1b562da2f1329e0f9"
+      },
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bf18815ddc202068325b13f30fb57a9544a6b1fa",
+        "stagedBlob": "52969872035f237d4b7e798d21bb56e9fd7b051e"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 56,
+        "deleted": 9,
+        "baseBlob": "a717e366f2387b1a6ed26af7fda3517ff7941631",
+        "stagedBlob": "07cdcb56bd9a9402b5f392e6062405a1909aa1aa"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "d1d264ec36edbad7d1593ef3c3c36a41e55a319e",
+        "stagedBlob": "ca1a52b0df98c66d2842d837d0ccfe2260c3d1bb"
+      },
+      {
+        "path": "src/messaging/wakeForMessage.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": "4baa5c091f06eb045d2140f47ec99e2c7453ffe8",
+        "stagedBlob": "40c71412b386e4d5f4af6cdb9a57652da074688c"
+      }
+    ]
+  }
+}
