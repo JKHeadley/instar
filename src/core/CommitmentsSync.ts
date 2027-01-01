@@ -304,6 +304,10 @@ export class CommitmentReplicaStore {
   private readonly now: () => Date;
   private readonly logger: (msg: string) => void;
   private cache = new Map<string, ReplicaFileShape>();
+  private static readonly writeIntervalMs = 30 * 60_000;
+  private readonly lastWrite = new Map<string, number>();
+  private readonly pending = new Map<string, NodeJS.Timeout>();
+  private stopping = false;
   /**
    * When the owner's advert last showed this replica fully caught up (same
    * incarnation, cursor at or past its replication seq). Kept in memory only:
@@ -317,7 +321,7 @@ export class CommitmentReplicaStore {
     this.stateDir = config.stateDir;
     this.dir = path.join(config.stateDir, 'state', 'commitment-replicas');
     this.now = config.now ?? (() => new Date());
-    this.logger = config.logger ?? (() => {});
+    this.logger = config.logger ?? ((msg) => console.warn(msg)); // warning-path: report replica failures without a server logger
   }
 
   /** The cursor to request next from a peer (0 + no incarnation when fresh). */
@@ -340,7 +344,7 @@ export class CommitmentReplicaStore {
       // or refused page must not turn an incomplete copy into an empty one);
       // rows the new incarnation never re-sends are dropped once it is done.
       const previous = replica?.records ?? {};
-      const populated = Object.keys(previous).length > 0;
+      const replay = !!replica || page.incarnationChanged;
       replica = {
         version: 1,
         ownerMachineId: senderMachineId,
@@ -348,13 +352,13 @@ export class CommitmentReplicaStore {
         sinceSeq: 0,
         receivedAt: this.now().toISOString(),
         records: { ...previous },
-        ...(populated ? { replaySeen: [] } : {}),
+        ...(replay ? { replaySeen: [] } : {}),
       };
       replaced = true;
       if (page.incarnationChanged) {
         // The fence response carries no records; persist the reset cursor so
         // the next request starts from 0 under the new incarnation.
-        this.persist(senderMachineId, replica);
+        this.save(senderMachineId, replica, true);
         return { applied: 0, forgedRows: 0, replaced };
       }
     }
@@ -381,7 +385,8 @@ export class CommitmentReplicaStore {
     }
     replica.sinceSeq = Math.max(replica.sinceSeq, page.nextSinceSeq);
     replica.receivedAt = this.now().toISOString();
-    this.persist(senderMachineId, replica);
+    // An ordinary delta can also be done. Only a replay has a seen set.
+    this.save(senderMachineId, replica, replaced || seen !== null);
     return { applied, forgedRows, replaced };
   }
 
@@ -424,6 +429,11 @@ export class CommitmentReplicaStore {
       names = fs.readdirSync(this.dir).filter((n) => n.endsWith('.json') && !n.includes('.corrupt-'));
     } catch { /* @silent-fallback-ok: replica dir absent = no replicas yet (single-machine or fresh boot) — an empty merge, never an error (COMMITMENTS-COHERENCE-SPEC §3.3) */
     }
+    // A first write can fail before there is a directory entry.
+    for (const owner of this.pending.keys()) {
+      const name = path.basename(this.fileFor(owner));
+      if (!names.includes(name)) names.push(name);
+    }
     for (const name of names) {
       const owner = name.replace(/\.json$/, '');
       if (name === 'pending-mutations.json') continue; // sibling store, not a replica
@@ -455,6 +465,7 @@ export class CommitmentReplicaStore {
       const parsed = JSON.parse(raw) as ReplicaFileShape;
       if (parsed?.version !== 1 || typeof parsed.records !== 'object') throw new Error('shape');
       this.cache.set(owner, parsed);
+      this.lastWrite.set(owner, this.now().getTime());
       return parsed;
     } catch {
       // Corrupt → quarantine + fresh re-pull (never silently empty, §3.2).
@@ -467,13 +478,45 @@ export class CommitmentReplicaStore {
     }
   }
 
-  private persist(owner: string, replica: ReplicaFileShape): void {
-    fs.mkdirSync(this.dir, { recursive: true });
-    const file = this.fileFor(owner);
-    const tmp = `${file}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify(replica, null, 2));
-    fs.renameSync(tmp, file);
+  /** Drain each owner independently. A pull already in flight may still finish. */
+  stop(): void {
+    this.stopping = true;
+    for (const owner of [...this.pending.keys()]) this.persist(owner);
+  }
+
+  private save(owner: string, replica: ReplicaFileShape, immediate: boolean): void {
     this.cache.set(owner, replica);
+    const interval = CommitmentReplicaStore.writeIntervalMs;
+    const elapsed = this.now().getTime() - (this.lastWrite.get(owner) ?? -Infinity);
+    if (immediate || this.stopping || elapsed >= interval) {
+      this.persist(owner, true);
+    } else if (!this.pending.has(owner)) {
+      // Later pages update the same cache without postponing this deadline.
+      this.schedule(owner, interval - Math.max(0, elapsed));
+    }
+  }
+
+  private schedule(owner: string, delay: number): void {
+    const timer = setTimeout(() => this.persist(owner), delay);
+    timer.unref();
+    this.pending.set(owner, timer);
+  }
+
+  private persist(owner: string, propagate = false): void {
+    clearTimeout(this.pending.get(owner));
+    this.pending.delete(owner);
+    try {
+      fs.mkdirSync(this.dir, { recursive: true });
+      const file = this.fileFor(owner);
+      const tmp = `${file}.tmp-${process.pid}`;
+      fs.writeFileSync(tmp, JSON.stringify(this.cache.get(owner)!));
+      fs.renameSync(tmp, file);
+      this.lastWrite.set(owner, this.now().getTime());
+    } catch (error) {
+      this.schedule(owner, 60_000);
+      this.logger(`replica write failed for ${owner}, retrying in one minute: ${String(error)}`);
+      if (propagate) throw error;
+    }
   }
 }
 
