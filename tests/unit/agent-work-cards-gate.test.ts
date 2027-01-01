@@ -493,6 +493,20 @@ describe('one card per verified request', () => {
     expect(t.svc.view(linked.cardId)!.card.approvalValid).toBe(false);
   });
 
+  it('asks only after the other promise on the same card has ended', () => {
+    const t = rig();
+    const { id, a, b } = pair(t);
+    a.status = 'delivered';
+    const first = t.gate.onDeliver(a, { evidence: 'Draft attached' });
+    expect(first).not.toHaveProperty('question');
+    expect(first.claimed).toBe(false);
+    b.status = 'delivered';
+    expect(t.gate.onDeliver(b, { evidence: 'Review attached' })).toMatchObject({
+      cardId: id, claimed: false, question: expect.any(String), openItems: [{ id: 'm1' }],
+    });
+    expect(t.svc.view(id)!.card.evidence).toHaveLength(0);
+  });
+
   it('keeps the first delivery as evidence until the last promise is delivered', () => {
     const t = rig();
     const { id, a, b } = pair(t);

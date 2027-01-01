@@ -135,6 +135,33 @@ describe('buildGreenPrDeps — config-threading (M2)', () => {
   });
 });
 
+describe('buildGreenPrDeps — verifyFailedBefore reads the last finished Local Verify answer of one head', () => {
+  it('only a failed test run of our own account counts; the pending notes above it do not hide it', async () => {
+    const row = (state: string, description: string | null, over: object = {}) => ({ context: 'instar/local-verify', state, description, creator: { login: 'me' }, ...over });
+    const red = row('failure', 'failed · 25m21s · unit 103459t/1f'), waiting = [row('pending', 'verifying'), row('pending', 'awaiting-verify')];
+    const asked: string[][] = [];
+    const read = async (stdout: string, code = 0) => {
+      const ghExec = async (args: string[]) => { asked.push(args); return { code, stderr: '', stdout }; };
+      const opts = baseOpts({ ghExec, expectedGhLogin: 'me' });
+      return buildGreenPrDeps(opts, buildGuardLatchStore(opts)).verifyFailedBefore!('c'.repeat(40));
+    };
+    const list = (...rows: unknown[]) => read(JSON.stringify(rows));
+    expect(await list(...waiting, red)).toBe(true);
+    expect(asked[0]).toEqual(['api', `repos/${baseOpts().repo}/commits/${'c'.repeat(40)}/statuses?per_page=100`]);
+    expect(await list(...waiting, row('failure', '#7 failed · 9m02s · unit 1t/1f'))).toBe(true); // a head two changes share
+    expect(await list(...waiting, row('success', 'verified · 24m'), red)).toBe(false);
+    expect(await list(...waiting, row('failure', 'error:install · 0m12s ·'), red)).toBe(false);
+    expect(await list(row('failure', 'lane-counts · verified · 24m'))).toBe(false);
+    expect(await list(...waiting)).toBe(false);
+    expect(await list()).toBe(false);
+    expect(await list({ ...red, creator: { login: 'someone-else' } }, { ...red, creator: null }, { ...red, context: 'unit' })).toBe(false);
+    expect(await list(row('failure', null))).toBe(false);
+    expect(await read('', 1)).toBeNull();
+    expect(await read('{}')).toBeNull();
+    expect(await read('not json')).toBeNull();
+  });
+});
+
 describe('resolveGreenPrAgentNamespace', () => {
   it('prefers the explicit watcher prefix over project identity', () => {
     expect(resolveGreenPrAgentNamespace('agent', 'instar-codey')).toBe('agent');

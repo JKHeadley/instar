@@ -3,7 +3,7 @@ import { isPlacementBatch, parsePlacementRows, PLACEMENT_ROWS_MAX } from '../cor
 import { poolList, ListFailure } from './poolListRead.js';
 import { hostname } from 'node:os';
 import { isOwnReminder, isReminderCreate, noteReminder, reminderToPause } from '../core/trustJourney/ownReminders.js';
-import { promiseTimeChange } from '../core/CommitmentMutation.js';
+import { deliveryCard, promiseTimeChange } from '../core/CommitmentMutation.js';
 import { digestOf, parseTaskStepRequest, publishSignedOnce, signerOf } from '../core/trustJourney/taskStep.js';
 import { tappedCard } from '../messaging/settledCard.js';
 import { dropAnswerHead } from '../core/JudgmentProvenanceLog.js';
@@ -45372,6 +45372,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(out.error === 'not-found' ? 404 : out.error === 'reason-required' ? 400 : 409).json({
         error: out.error,
         ...(out.error === 'reopen-behavioral-withdrawn' ? { detail: 'A withdrawn rule is not reopened here: the record does not show whether the operator or a session withdrew it. If the person wants the rule back, record it as a new commitment from their own message.' } : {}),
+        ...(out.error === 'reopen-window-passed' ? { detail: 'This promise is too old to open again. Record a new promise for the same message, with the same words in userRequest: it is linked to the same card.' } : {}),
       });
       return;
     }
@@ -46977,7 +46978,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     if (v.verdict === 'applied' || v.verdict === 'idempotent-noop') {
-      res.json({ delivered: payload.op === 'deliver' ? true : undefined, op: payload.op, id: payload.id, owner, verdict: v.verdict, status: v.status, ...(v.staleObservation ? { staleObservation: true } : {}) });
+      res.json({ delivered: payload.op === 'deliver' ? true : undefined, op: payload.op, id: payload.id, owner, verdict: v.verdict, status: v.status, ...(v.card ? { card: v.card } : {}), ...(v.staleObservation ? { staleObservation: true } : {}) });
       return;
     }
     res.status(v.verdict === 'not-found' ? 404 : 409).json({ error: v.reason ?? `owner verdict: ${v.verdict}`, owner, status: v.status });
@@ -47049,17 +47050,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     const before = ctx.commitmentTracker.get(req.params.id);
-    const updated = ctx.commitmentTracker.deliver(req.params.id, deliveryMessageId, evidence); // deliver() keeps its own 500-character resolution slice
+    const gate = ctx.workBoard?.()?.gate;
+    const followUp = before?.status === 'delivered' && !!gate && !!itemId && (says(evidence) || says(deliveryMessageId))
+      && (before.source === 'agent' || before.source === 'manual');
+    const message = says(deliveryMessageId) ? String(deliveryMessageId) : undefined;
+    const updated = followUp ? before : ctx.commitmentTracker.deliver(req.params.id, message, evidence);
     if (!updated) {
       res.status(404).json({ error: `Commitment ${req.params.id} not found or already in terminal status` });
       return;
     }
-    let card: Record<string, unknown> | undefined;
-    const gate = ctx.workBoard?.()?.gate ?? null;
-    if (gate && before && (before.source === 'agent' || before.source === 'manual')) {
-      try { card = gate.onDeliver({ ...updated, originMachineId: updated.originMachineId ?? (ctx.meshSelfId ?? 'local') } as never, { deliveryMessageId, evidence, itemId }) as unknown as Record<string, unknown>; }
-      catch (err) { card = { error: err instanceof Error ? err.message : String(err) }; }
-    }
+    const card = deliveryCard(gate, updated, ctx.meshSelfId ?? 'local', { deliveryMessageId: message, evidence, itemId }, followUp);
     res.json({ delivered: true, id: updated.id, commitment: updated, ...(card ? { card } : {}) });
   });
 
