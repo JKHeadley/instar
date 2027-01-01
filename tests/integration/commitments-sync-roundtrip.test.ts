@@ -145,6 +145,12 @@ describe('commitments-sync round-trip (B pulls from A over real signed MeshRpc, 
     const merged2 = mergeCommitmentViews({ ownMachineId: MACHINE_B, own: [], replicas: replicas.allReplicas() });
     expect(merged2[0].status).toBe('delivered');
 
+    // A crash before the next checkpoint replays from the older durable cursor.
+    const restarted = new CommitmentReplicaStore({ stateDir: dirB });
+    expect(restarted.cursorFor(MACHINE_A).sinceSeq).toBe(page1.nextSinceSeq);
+    await pullOnce(restarted);
+    expect(restarted.allReplicas()[0].records).toEqual(replicas.allReplicas()[0].records);
+
     // Caught up: the next pull is empty (the cheap unchanged answer).
     const page3 = await pullOnce(replicas);
     expect(page3.records).toHaveLength(0);

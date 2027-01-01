@@ -10,7 +10,7 @@
  * backfill seeds a full first pull; rewind re-mints the incarnation;
  * origin stamping at creation.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -247,6 +247,87 @@ describe('CommitmentReplicaStore — receive side (§3.2)', () => {
     return { ...fakeCommitment(), originMachineId: 'm_peer', ...over } as ReplicatedCommitment;
   }
 
+  describe('replica checkpoints', () => {
+    const interval = 30 * 60_000;
+    const file = () => path.join(tmpDir, 'state', 'commitment-replicas', 'm_peer.json');
+    const fresh = () => new CommitmentReplicaStore({ stateDir: tmpDir, now: () => new Date(Date.now()) });
+    const page = (seq: number) => ({
+      incarnation: 'first', replicationSeq: seq, nextSinceSeq: seq, done: true,
+      records: [servedRow({ id: 'row-' + seq, lastMutatedSeq: seq })],
+    });
+
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    it('writes ten ordinary pages once and flushes the latest rows when the peer goes quiet', () => {
+      const store = fresh();
+      const rename = vi.spyOn(fs, 'renameSync');
+      const writes = () => rename.mock.calls.filter(([, dest]) => dest === file()).length;
+      for (let seq = 1; seq <= 10; seq++) {
+        store.applyPage('m_peer', page(seq));
+        expect(store.allReplicas()[0].records).toHaveLength(seq);
+        expect(store.cursorFor('m_peer').sinceSeq).toBe(seq);
+        expect(writes()).toBe(1);
+        vi.advanceTimersByTime(60_000);
+      }
+      vi.advanceTimersByTime(interval - 10 * 60_000 - 1);
+      expect(fresh().cursorFor('m_peer').sinceSeq).toBe(1);
+      vi.advanceTimersByTime(1);
+      expect(writes()).toBe(2);
+      expect(fresh().allReplicas()[0].records).toHaveLength(10);
+    });
+
+    it('saves a compact first page before the rest arrives', () => {
+      fresh().applyPage('m_peer', { ...page(1), done: false, replicationSeq: 2 });
+      const raw = fs.readFileSync(file(), 'utf8');
+      expect(raw).toBe(JSON.stringify(JSON.parse(raw)));
+      expect(fresh().cursorFor('m_peer').sinceSeq).toBe(1);
+    });
+
+    it('keeps the reset and the full previous rows across a partial replay and commits the final pruning', () => {
+      const store = fresh();
+      store.applyPage('m_peer', page(1));
+      store.applyPage('m_peer', page(2));
+      store.applyPage('m_peer', { ...page(0), incarnation: 'next', incarnationChanged: true, records: [], done: false });
+      const restart = fresh();
+      expect(restart.cursorFor('m_peer')).toEqual({ incarnation: 'next', sinceSeq: 0 });
+      expect(restart.allReplicas()[0].records).toHaveLength(2);
+      restart.applyPage('m_peer', { ...page(3), incarnation: 'next', done: false, replicationSeq: 4 });
+      const resume = fresh();
+      expect(resume.cursorFor('m_peer').sinceSeq).toBe(3);
+      expect(resume.allReplicas()[0].records).toHaveLength(3);
+      resume.applyPage('m_peer', { ...page(4), incarnation: 'next' });
+      vi.advanceTimersByTime(interval);
+      expect(fresh().allReplicas()[0].records.map(r => r.id).sort()).toEqual(['row-3', 'row-4']);
+    });
+
+    it('keeps a failed first write readable and retries it without a directory entry', () => {
+      const store = new CommitmentReplicaStore({ stateDir: tmpDir, logger: vi.fn() });
+      vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('busy'); });
+      expect(() => store.applyPage('m_peer', page(1))).toThrow('busy');
+      expect(store.allReplicas()[0]?.records[0].id).toBe('row-1');
+      vi.advanceTimersByTime(60_000);
+      expect(fresh().cursorFor('m_peer').sinceSeq).toBe(1);
+    });
+
+    it('reports a failed timed rename and retries without another page', () => {
+      const logger = vi.fn();
+      const store = new CommitmentReplicaStore({ stateDir: tmpDir, logger });
+      store.applyPage('m_peer', page(1));
+      store.applyPage('m_peer', page(2));
+      vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('disk busy'); });
+      vi.advanceTimersByTime(interval);
+      expect(logger).toHaveBeenCalledWith(expect.stringContaining('disk busy'));
+      expect(fresh().cursorFor('m_peer').sinceSeq).toBe(1);
+      expect(store.cursorFor('m_peer').sinceSeq).toBe(2);
+      vi.advanceTimersByTime(60_000);
+      expect(fresh().cursorFor('m_peer').sinceSeq).toBe(2);
+    });
+  });
+
   it('applies a page, persists atomically, survives a new instance (restart-proof)', () => {
     const a = new CommitmentReplicaStore({ stateDir: tmpDir });
     const r = a.applyPage('m_peer', { incarnation: 'inc-1', replicationSeq: 5, records: [servedRow()], nextSinceSeq: 5, done: true });
@@ -343,6 +424,8 @@ describe('CommitmentReplicaStore — receive side (§3.2)', () => {
     expect(fresh.cursorFor('m_peer')).toEqual({ sinceSeq: 0 }); // full re-pull
     const quarantined = fs.readdirSync(path.dirname(file)).filter((n) => n.includes('.corrupt-'));
     expect(quarantined).toHaveLength(1);
+    fresh.applyPage('m_peer', { incarnation: 'rebuilt', replicationSeq: 1, records: [servedRow()], nextSinceSeq: 1, done: true });
+    expect(new CommitmentReplicaStore({ stateDir: tmpDir }).cursorFor('m_peer')).toEqual({ incarnation: 'rebuilt', sinceSeq: 1 });
   });
 });
 

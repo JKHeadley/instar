@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-save-copied-promises-together",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T19:34:27.020Z",
+  "artifactPath": "upgrades/side-effects/group-save-copied-promises-together.md",
+  "artifactSha256": "c4c8febe80a85d0e3a555f5093d40447f616d0c2d09d7b86125ed926b05b897d",
+  "coveredFiles": [
+    "src/core/CommitmentsSync.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/commitments-api-lifecycle.test.ts",
+    "tests/integration/commitments-sync-roundtrip.test.ts",
+    "tests/unit/CommitmentsSync.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change affects local copies only. The original promises and the rules for editing them stay the same.",
+  "eli16Path": "upgrades/side-effects/save-copied-promises-together.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-save-copied-promises-together.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d507b06f8c07b98cf2eff505e410522852211659b734c5c21aa6c3fd85882fbd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T19:34:27.330Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "At most one pending timer for each other computer. A successful save clears it. After a failed save one attempt a minute follows while the server runs, and each new page may try as before this change."
+  }
+}
