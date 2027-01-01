@@ -108,6 +108,7 @@ export function projectViews(registry: unknown, work: unknown, isConfined: (conv
 }
 
 export interface RuntimeDeps {
+  evolution?: import('../core/EvolutionManager.js').EvolutionManager;
   config: { stateDir: string; port: number; authToken?: string; developmentAgent?: boolean; userIntentAlignment?: IntentAlignmentConfig; timezone?: string };
   liveConfig?: { get<T>(path: string, fallback: T): T };
   machineId: string;
@@ -316,7 +317,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   const lastPass = store.fold(false).passes.find((p) => p.kind === 'full');
   if (lastPass?.summaryDocId) summaryDoc = { id: lastPass.summaryDocId, url: lastPass.summaryUrl };
   const review = new IntentReview({
-    store, intake, keys, reads, ask, now, repo, enabled,
+    store, intake, keys, reads, ask, now, repo, enabled, evolution: d.evolution,
     holdsLease: () => (seams ? seams.holdsLease() : true),
     appEventId: (key, id) => d.appStore?.getMessageEvent?.(key, id)?.eventId,
     appMessageId: (key, id) => (d.appStore?.getEvent?.(key, id) as { messageId?: string } | null | undefined)?.messageId,

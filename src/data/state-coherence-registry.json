@@ -403,7 +403,7 @@
     },
     {
       "category": "undated-action-resurfacer-ledger",
-      "description": "Pool-agreed stable-owner event ledger for undated high/critical action cooldown, delivery claims, outcome observation, and terminal disposition. It is keyed to one machine's local action-id namespace and may act only when every registered pool member's latest authenticated advert agrees on that owner and the same owner holds the serving lease; missing or divergent adverts and handoffs away pause instead of starting a fresh ledger.",
+      "description": "Retired reminder ledger. Existing local records remain on disk without further writes.",
       "scope": "machine-local",
       "freshness": "live",
       "conflictShape": "append-only",
@@ -417,7 +417,7 @@
         "access": "whole-sync",
         "maxBytes": 4194304,
         "keepSegments": 0,
-        "note": "The writer refuses before crossing 4 MiB and emits one stable-id HIGH Attention item instead of dropping an unacted action or rewriting the append-only history. At this ceiling whole-file reads remain below the repository's 8 MiB synchronous-read limit."
+        "note": "Historical file with a fixed size ceiling. No active reader or writer uses it."
       }
     },
     {

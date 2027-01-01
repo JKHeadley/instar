@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { projectViews } from '../../src/intentAlignment/runtime.js';
+import { EvolutionManager } from '../../src/core/EvolutionManager.js';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
 import { INTENT_REQUEST_STORE } from '../../src/intentAlignment/IntentRecords.js';
 import { seal, SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
@@ -1331,6 +1332,41 @@ describe('IntentReview — a new request gets its owner and its project without 
     };
     const commitment = (id: string): CommitmentView => ({ originMachineId: 'm1', id, status: 'pending', createdAt: new Date(now).toISOString(), agentResponse: 'I will build it', topicId: 7, sourceMessageId: '4' });
     beforeEach(() => { projectList = [project('proj-tiles', 'telegram:7')]; });
+
+    it('puts actions and requests in one internal letter without moving either to the summary', async () => {
+      const id = await asked(4, 'Show the signal strength on the tile');
+      await letter();
+      const work = new EvolutionManager({ stateDir: dir });
+      const a = work.addAction({ title: 'Private repair', description: 'secret text', dueBy: '2020-01-01' });
+      review = new IntentReview({ ...reviewSeams, evolution: work, projectListStatus: () => ({ registry: 200, work: 200 }) });
+      expect(work.refreshActionWork).toBeTypeOf('function');
+      work.refreshActionWork(now);
+      expect(await letter(1)).toEqual([[id, 1, false]]);
+      expect(cosLines.filter(l => l.includes(a.id) || l.includes(id))).toHaveLength(1);
+      expect(cosLines.join()).toContain(a.id);
+      expect(cosLines.join()).not.toMatch(/Private repair|secret text/);
+      expect(summaries.join()).not.toContain(a.id);
+      projectList = [];
+      expect(await letter(2)).toEqual([]);
+      expect(cosLines.join()).toContain(a.id + ', overdue, LATE');
+    });
+
+    it('with review off a failed handoff is retried, then the next one waits a day', async () => {
+      const work = new EvolutionManager({ stateDir: dir });
+      work.addAction({ title: 'New reader', description: 'Internal', dueBy: '2020-01-01' });
+      review = new IntentReview({ ...reviewSeams, evolution: work, enabled: () => false });
+      expect(work.refreshActionWork).toBeTypeOf('function');
+      work.refreshActionWork(now);
+      accept = false;
+      await review.sendActionsWithoutReview(work);
+      accept = true;
+      await review.sendActionsWithoutReview(work);
+      await review.sendActionsWithoutReview(work);
+      expect(sent.map(x => x.session)).toEqual(['echo-cos', 'echo-cos']);
+      now += DAY;
+      await review.sendActionsWithoutReview(work);
+      expect(sent).toHaveLength(3);
+    });
 
     it('stands once in one list from the second review on, the longest wait first, and is late after three days', async () => {
       const first = await asked(4, 'Show the signal strength on the tile');

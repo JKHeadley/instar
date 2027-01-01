@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { EvolutionManager } from '../../src/core/EvolutionManager.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
@@ -280,3 +281,42 @@ esac
     } finally { home.mockRestore(); vi.unstubAllEnvs(); }
   });
 });
+
+it.each([true, false])('hands the list only to the running coordinator with review enabled=%s', async (enabled) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-work-'));
+  const config = makeConfig(tmp, { developmentAgent: false, userIntentAlignment: { enabled }, mobile: { native: { enabled: true } } });
+  const state = new StateManager(config.stateDir);
+  state.set('chief-of-staff-topic', 77);
+  const sessionManager = createMockSessionManager();
+  sessionManager._sessions.push({ id: 'co', name: 'co', status: 'running', tmuxSession: 'co', startedAt: new Date().toISOString(), telegramTopicId: 77 } as never);
+  const evolution = new EvolutionManager({ stateDir: config.stateDir });
+  const action = evolution.addAction({ title: 'Sensitive title', description: 'Sensitive text', dueBy: '2020-05-01' });
+  const send = vi.fn(async (..._args: unknown[]) => ({ phase: 'delivered' }));
+  const server = new AgentServer({ config, sessionManager: sessionManager as never, state, evolution, messageRouter: { send } as never });
+  try {
+    await server.start();
+    config.port = server.boundPort!;
+    const rt = await waitFor(() => getIntentAlignmentRuntime());
+    expect(rt.enabled()).toBe(enabled);
+    const url = '/evolution/actions/work-list';
+    const client = request(server.getApp());
+    const auth = { Authorization: 'Bearer ' + AUTH, 'X-Instar-AgentId': config.projectName };
+    expect((await client.post(url)).status).toBe(401);
+    expect((await client.post(url).set(auth)).body).toEqual({ count: 1 });
+    expect((await client.get(url).set(auth)).body.actions[0].id).toBe(action.id);
+    expect((await client.post(url).set(auth)).status).toBe(200);
+    if (enabled) {
+      expect(send).not.toHaveBeenCalled();
+      expect((await rt.review.run('full')).ok).toBe(true);
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][1]).toMatchObject({ session: 'co' });
+    expect(send.mock.calls[0][4]).toBe('Actions awaiting an answer');
+    expect(send.mock.calls[0][5]).toContain(action.id);
+    expect(send.mock.calls[0][5]).not.toContain('Sensitive');
+    expect(evolution.listActions()[0].status).toBe('pending');
+  } finally {
+    await server.stop();
+    SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/intent-alignment-alive.test.ts' });
+  }
+}, 30000);
