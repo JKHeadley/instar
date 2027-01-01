@@ -1,6 +1,6 @@
 /**
  * SingleMachineFailoverGapDetector — the leading machine asks all the time: is there a second machine that
- * may lead AND can answer? If not for fifteen minutes, one line to the owner names each machine and its reason.
+ * may lead AND can answer? If not for fifteen minutes, warn the repair session first if configured, otherwise the owner.
  *
  * What it closes: other machines are online and none of them may lead, or the one that may cannot answer.
  * Asking only whether another machine is online stays silent then.
@@ -30,7 +30,22 @@ export interface FailoverGapAttention {
 /** The stored line: never written, open, closed because the gap ended, or closed by a person. */
 export type FailoverGapItemState = 'none' | 'open' | 'cleared' | 'dismissed';
 
+export interface GapReader { session: string; machine: string }
+export interface GapReceipt {
+  first: number;
+  last: number;
+  letter: number | null;
+  owner: number | null;
+  unreachable: number | null;
+}
+const OWNER_DELAY = 60 * 60_000;
+
 export interface SingleMachineFailoverGapDetectorDeps {
+  reader?: () => GapReader | null;
+  hasOwner?: () => boolean;
+  sendLetter?: (to: GapReader, body: string) => Promise<boolean>;
+  load?: () => GapReceipt | null;
+  save?: (receipt: GapReceipt | null) => void;
   /** Dark gate. When false the detector is a strict no-op (never reads, never raises). */
   enabled: () => boolean;
   /** Compute and audit a would-raise, but send and close nothing. */
@@ -77,6 +92,7 @@ export interface SingleMachineFailoverGapResolvedConfig {
 export interface SingleMachineFailoverGapConfigBlock {
   enabled?: boolean;
   dryRun?: boolean;
+  reader?: GapReader;
 }
 
 /**
@@ -112,6 +128,12 @@ export interface SingleMachineFailoverGapStatus {
   machines: TakeoverReading[];
   openGapMode: FailoverGapMode | null;
   gapSince: string | null;
+  reader: boolean;
+  letterAt: string | null;
+  ownerAt: string | null;
+  ownerDueAt: string | null;
+  ownerUnavailable: boolean;
+  repeatedAt: string | null;
   counters: { ticks: number; raises: number; wouldRaise: number; errors: number };
 }
 
@@ -130,7 +152,11 @@ export class SingleMachineFailoverGapDetector {
   private gap: FailoverGapMode | null = null;
   private gapSinceMs: number | null = null;
   private followsSinceMs: number | null = null;
-  private wouldHaveRaised = false;
+  private wouldHaveRaised: 'reader' | 'owner' | null = null;
+  private receipt: GapReceipt | null | undefined;
+  private pending: GapReceipt | null = null;
+  private reader: GapReader | null = null;
+  private ownerAt: number | null = null;
   private raisedAtMs: number | null = null;
   /** Rides a 30s tick, so evidence is written only when the outcome changes. */
   private lastEvidenceKey: string | null = null;
@@ -150,15 +176,20 @@ export class SingleMachineFailoverGapDetector {
       this.leading = this.deps.leads();
       if (!this.leading) return this.follow(nowMs);
       this.followsSinceMs = null;
+      this.reader = this.deps.reader?.() ?? null;
       this.close((s) => s === 'open', EARLIER_ID);
       this.machines = this.deps.readOthers();
       const gap = gapOf(this.machines);
+      if ((this.gap === 'one-machine') !== (gap === 'one-machine')) this.ownerAt = null;
       this.gap = gap;
+      if (this.receipt === undefined) this.receipt = this.deps.load?.() ?? null;
+      if (gap === null || gap === 'one-machine') this.resetLetter();
       if (gap === null) {
         this.over();
         this.evidence('held', 'second-machine-ready', null);
         return { ran: true, mode: null, raised: false };
       }
+      // Never from the receipt: a fresh server reads every other machine as offline until it has heard it.
       this.gapSinceMs ??= nowMs;
       if (nowMs - this.gapSinceMs < FAILOVER_GAP_SETTLE_MS) return { ran: true, mode: gap, raised: false };
       const raised = this.say(gap);
@@ -182,14 +213,22 @@ export class SingleMachineFailoverGapDetector {
     this.gap = null;
     this.gapSinceMs = null;
     this.followsSinceMs ??= nowMs;
-    if (nowMs - this.followsSinceMs >= FAILOVER_GAP_SETTLE_MS) this.close((s) => s === 'open');
+    if (nowMs - this.followsSinceMs >= FAILOVER_GAP_SETTLE_MS) {
+      // A server that just started follows until it has the lead again: the letter and its hour outlast that.
+      if (this.receipt === undefined) this.receipt = this.deps.load?.() ?? null;
+      this.resetLetter();
+      this.ownerAt = null;
+      this.wouldHaveRaised = null;
+      this.close((s) => s === 'open');
+    }
     return { ran: true, mode: null, raised: false };
   }
 
   /** A machine is ready. Also a line the owner closed becomes `cleared`, so the next gap may speak again. */
   private over(): void {
     this.gapSinceMs = null;
-    this.wouldHaveRaised = false;
+    this.wouldHaveRaised = null;
+    this.ownerAt = null;
     this.close((s) => s === 'open' || s === 'dismissed');
     this.close((s) => s === 'open', ONE_MACHINE_ONLY_ID); // it has a second machine now
   }
@@ -200,21 +239,86 @@ export class SingleMachineFailoverGapDetector {
     this.audit('closed', { id });
   }
 
+  private persist(receipt: GapReceipt | null): void {
+    this.receipt = receipt;
+    try {
+      this.deps.save?.(receipt);
+    } catch (err) {
+      // @silent-fallback-ok: keep the deadline in memory even if a restart could repeat a letter.
+      this.counters.errors += 1;
+      this.audit('receipt-error', { error: String(err) });
+    }
+  }
+
+  private resetLetter(): void {
+    if (this.receipt) this.persist(null);
+    this.pending = null;
+  }
+
+  /** The shared tick never waits on delivery. A late answer cannot reopen a resolved gap. */
+  private notify(reader: GapReader, gap: FailoverGapMode, now: number, repeat: boolean): void {
+    const r = this.receipt ?? {
+      first: now, last: now, letter: null, owner: null, unreachable: null,
+    };
+    if (this.pending === r || (this.receipt && now - r.last < FAILOVER_GAP_SETTLE_MS)) return;
+    r.last = now;
+    this.persist(r);
+    const deadline = new Date(r.first + OWNER_DELAY).toTimeString().slice(0, 5);
+    const line = repeat ? 'I have no way to tell the owner.' : `If this still stands at ${deadline}, the owner gets one line.`;
+    if (!this.deps.sendLetter) return;
+    const item = buildAttention(gap, this.deps.selfName(), this.machines, 'reader');
+    this.pending = r;
+    void this.deps.sendLetter(reader, `${item.body}\n${line}`).then(accepted => {
+      if (this.receipt !== r || !accepted) return;
+      if (repeat) r.unreachable = this.now();
+      else r.letter = this.now();
+      this.persist(r);
+    }).catch(err => {
+      this.audit('letter-error', { error: String(err) });
+    }).finally(() => {
+      if (this.pending === r) this.pending = null;
+    });
+  }
+
   private say(gap: FailoverGapMode): boolean {
     const item = buildAttention(gap, this.deps.selfName(), this.machines);
     if (this.deps.dryRun()) {
-      if (!this.wouldHaveRaised) { this.counters.wouldRaise += 1; this.audit('would-raise', { mode: gap }); }
-      this.wouldHaveRaised = true;
-      this.evidence('fired', 'would-raise', gap);
+      const due = this.receipt && this.now() >= this.receipt.first + OWNER_DELAY;
+      const target = gap !== 'one-machine' && this.reader && (!due || this.deps.hasOwner?.() === false) ? 'reader' : 'owner';
+      if (this.wouldHaveRaised !== target) {
+        this.counters.wouldRaise += 1;
+        this.audit('would-raise', { mode: gap, target });
+      }
+      this.wouldHaveRaised = target;
+      this.evidence('fired', 'would-raise', gap, target);
       return false;
     }
-    const state = this.deps.itemState(item.dedupKey);
+    this.wouldHaveRaised = null;
+    const reader = gap === 'one-machine' ? null : this.reader;
+    const missing = reader && this.deps.hasOwner?.() === false;
+    const state = missing ? 'none' : this.deps.itemState(item.dedupKey);
     const nowMs = this.now();
     // A line the limit on notices held is tried again. What was sent is stored with the item, so a restart repeats nothing.
     const again = state === 'open' && (this.raisedAtMs === null || nowMs - this.raisedAtMs >= FAILOVER_GAP_SETTLE_MS) && this.deps.unsent(item.dedupKey);
     if (state !== 'none' && !(state === 'cleared' && gap !== 'one-machine') && !again) return false;
+    if (reader && !again) {
+      const r = this.receipt;
+      if (!r || nowMs < r.first + OWNER_DELAY) {
+        if (r?.letter == null) this.notify(reader, gap, nowMs, false);
+        return false;
+      }
+      if (missing) {
+        if (r.unreachable === null && r.owner === null) this.notify(reader, gap, nowMs, true);
+        return false;
+      }
+    }
     this.raisedAtMs = nowMs;
     this.deps.raiseAttention(item);
+    this.ownerAt ??= nowMs;
+    if (this.receipt && this.receipt.owner === null) {
+      this.receipt.owner = nowMs;
+      this.persist(this.receipt);
+    }
     this.counters.raises += 1;
     this.audit('raised', { mode: gap });
     this.evidence('fired', 'raised', gap);
@@ -222,6 +326,8 @@ export class SingleMachineFailoverGapDetector {
   }
 
   status(): SingleMachineFailoverGapStatus {
+    const iso = (ms: number | null | undefined) => ms == null ? null : new Date(ms).toISOString();
+    const r = this.receipt;
     return {
       enabled: this.deps.enabled(),
       dryRun: this.deps.dryRun(),
@@ -230,16 +336,22 @@ export class SingleMachineFailoverGapDetector {
       machines: this.machines,
       openGapMode: this.gap,
       gapSince: this.gapSinceMs === null ? null : new Date(this.gapSinceMs).toISOString(),
+      reader: !!this.deps.reader?.(),
+      letterAt: iso(r?.letter),
+      ownerAt: iso(r?.owner ?? this.ownerAt),
+      ownerDueAt: r ? iso(r.first + OWNER_DELAY) : null,
+      ownerUnavailable: !!r && r.owner === null && this.now() >= r.first + OWNER_DELAY && this.deps.hasOwner?.() === false,
+      repeatedAt: iso(r?.unreachable),
       counters: { ...this.counters },
     };
   }
 
-  private evidence(kind: 'fired' | 'held', reason: string, mode: FailoverGapMode | null): void {
-    const key = `${reason}:${mode}`;
+  private evidence(kind: 'fired' | 'held', reason: string, mode: FailoverGapMode | null, target?: 'reader' | 'owner'): void {
+    const key = `${reason}:${mode}:${target ?? ''}`;
     if (key === this.lastEvidenceKey) return;
     this.lastEvidenceKey = key;
     featureEvidence.record('monitoring.singleMachineFailoverGap', {
-      kind, reason, context: { mode, others: this.machines.length, dryRun: this.deps.dryRun() },
+      kind, reason, context: { mode, ...(target ? { target } : {}), others: this.machines.length, dryRun: this.deps.dryRun() },
     });
   }
 
@@ -251,16 +363,22 @@ export class SingleMachineFailoverGapDetector {
 const REASON_WORDS: Record<TakeoverReason, string> = {
   offline: 'does not answer. If it is switched off, please switch it on.',
   'may-not-lead': 'is set never to take over. If it should, tell me in our chat and I change it.',
-  telegram: 'has no key for Telegram, so it could not write to you.',
+  telegram: 'cannot use Telegram, so it could not answer you there.',
   owner: 'has no record of who you are, so it could not answer you.',
   model: 'cannot use an AI account right now.',
   'no-report': 'runs an older version that does not say whether it could take over.',
   'old-report': 'has not said for a while whether it could take over.',
 };
+/** Only for the repair session: which setting it is, and what it does and does not do. */
+const CAUSE_WORDS: Record<NonNullable<TakeoverReading['cause']>, string> = {
+  'polling-default': 'The cause there: multiMachine.telegramPolling is false, so it follows by default. Setting only leaseSelfHeal.leaseRole to active would let it lead without reading Telegram. This may be deliberate. Ask whoever looks after that computer before you change it.',
+  'explicit-role': 'The cause there: multiMachine.leaseSelfHeal.leaseRole is set to observe-only. This may be deliberate. Ask whoever looks after that computer before you change it.',
+  'telegram-muted': 'The cause there: it may lead, but its Telegram polling is switched off, so it would lead without reading Telegram. This may be deliberate. Ask whoever looks after that computer before you change it.',
+};
 const UNSURE_WORDS = 'could not check everything it needs to take over.';
 
-/** The line to the owner: which machine, why, and what they have to do, which is mostly nothing. */
-export function buildAttention(gap: FailoverGapMode, selfName: string, others: readonly TakeoverReading[]): FailoverGapAttention {
+/** The warning, with configuration details only for the repair session: which machine, why, and what they have to do, which is mostly nothing. */
+export function buildAttention(gap: FailoverGapMode, selfName: string, others: readonly TakeoverReading[], audience: 'owner' | 'reader' = 'owner'): FailoverGapAttention {
   const base = { priority: 'high' as const, source: 'single-machine-failover-gap' as const };
   if (gap === 'one-machine') {
     return {
@@ -273,7 +391,7 @@ export function buildAttention(gap: FailoverGapMode, selfName: string, others: r
   const lines = others.map((o) => {
     const words = o.ready === 'unknown' && !o.reasons.some((r) => r === 'no-report' || r === 'old-report')
       ? UNSURE_WORDS : o.reasons.map((r) => REASON_WORDS[r]).join(' It ');
-    return `${o.name} ${words}`;
+    return `${o.name} ${words}${audience === 'reader' && o.cause ? ' ' + CAUSE_WORDS[o.cause] : ''}`;
   });
   return {
     ...base,

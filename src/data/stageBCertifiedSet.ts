@@ -44,6 +44,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Process-local memo of files already flushed, reached through SecretStore. It only skips a repeat fsync of unchanged content and holds no inbound-delivery or lifecycle logic."
     },
     {
+      "file": "src/lifeline/pollDecision.ts",
+      "reason": "Pure reading of the polling settings, reached through takeoverReadiness, whose report shape the shared types name. No imports, no I/O and no state; it has no part in the certified delivery path."
+    },
+    {
       "file": "src/core/takeoverReadiness.ts",
       "reason": "Whether a machine may lead and could answer, as each machine reports it in its heartbeat. The shared types name only its report shape, erased at runtime; no I/O and no state, and it has no part in the certified Codex Stage-B delivery path."
     },

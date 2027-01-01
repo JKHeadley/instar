@@ -46,12 +46,13 @@ function mkStateDir(tmpDir: string, name: string): string {
   return stateDir;
 }
 
-function buildDetector(): SingleMachineFailoverGapDetector {
+function buildDetector(peers: import('../../src/core/takeoverReadiness.js').TakeoverPeer[] = []): SingleMachineFailoverGapDetector {
   return makeSingleMachineFailoverGapDetector({
+    ...{ reader: () => ({ session: 'fixture-reader', machine: 'fixture-peer' }) },
     enabled: () => true,
     dryRun: () => true, // dry-run first — a harmless tick raises nothing
     leads: () => true,
-    getCapacities: () => [{ machineId: 'self', online: true }],
+    getCapacities: () => [{ machineId: 'self', online: true }, ...peers],
     selfMachineId: () => 'self',
     ownReadiness: () => ({ mayLead: true, lacks: [], unsure: [] }),
     attention: () => { throw new Error('e2e: must not raise on a benign tick'); },
@@ -105,6 +106,29 @@ describe('single-machine failover-gap route E2E (feature is alive)', () => {
     expect(r.body.lastTickAt).not.toBeNull();
     expect(r.body).toMatchObject({ leads: true, machines: [], openGapMode: 'one-machine' });
     expect(typeof r.body.counters.ticks).toBe('number');
+  });
+
+  it('shows the configured reader and empty delivery times before a warning', async () => {
+    const r = await request(enabledApp).get('/pool/failover-gap').set(auth());
+    expect(r.body).toMatchObject({ reader: true, letterAt: null, ownerAt: null, ownerUnavailable: false });
+  });
+
+  it('shows the reported polling default through the authenticated status route', async () => {
+    const original = detector;
+    try {
+      detector = buildDetector([{
+        machineId: 'm-pine', online: true, seamlessnessFlagsReceivedAt: new Date().toISOString(),
+        seamlessnessFlags: { takeover: { mayLead: false, lacks: [], unsure: [], cause: 'polling-default' } },
+      }]);
+      detector.tick();
+      const r = await request(enabledApp).get('/pool/failover-gap').set(auth());
+      expect(r.status).toBe(200);
+      expect(r.body.machines).toMatchObject([{
+        machineId: 'm-pine', ready: 'no', reasons: ['may-not-lead'], cause: 'polling-default',
+      }]);
+    } finally {
+      detector = original;
+    }
   });
 
   it('(b) DARK: GET /pool/failover-gap → 503 (strict no-op)', async () => {
