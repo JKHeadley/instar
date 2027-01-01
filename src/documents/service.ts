@@ -368,16 +368,46 @@ export class DocumentService {
   }
 
   /** A saved version may add references but cannot undo a person's removal or replace a manual reason. */
-  linkSavedReferences(docId: string, caller: Caller, markdown: string, visible: (to: NodeRef) => boolean): void {
-    if (!markdown.includes('/docs/')) return;
+  linkSavedReferences(docId: string, caller: Caller, markdown: string, visible: (to: NodeRef) => boolean,
+    addresses?: { origin?: string | null; topic: (url: string, group: string, thread: number) => ConversationRef | null }): void {
+    const chatPath = '/dashboard/console/#/work/chats?c=';
+    if (!markdown.includes('/docs/') && !markdown.includes(chatPath) && !markdown.includes('https://t.me/c/')) return;
     const f = this.facts(docId);
     if (!f || !mayDoDocument(caller.principal, f, 'link', this.team).ok) return;
+    const discussions = new Set<string>([f.primary]);
     const blocked = new Set<string>(['doc:' + docId]);
     for (const row of this.store.rowsOf(docId)) {
-      if ((row.eventKind === 'link' || row.eventKind === 'unlink') && row.kind === 'references') blocked.add(row.to);
+      if (row.eventKind !== 'link' && row.eventKind !== 'unlink') continue;
+      if (row.kind === 'references') blocked.add(row.to);
+      if (row.kind === 'discusses') discussions.add(row.to);
     }
-    const header = this.header(caller, this.ownerState(docId).primaryRowKey);
+    const state = this.ownerState(docId);
+    for (const link of state.links.values()) if (link.kind === 'discusses') discussions.add(link.to);
+    const header = this.header(caller, state.primaryRowKey);
     let checks = 0;
+    const discuss = (to: ConversationRef) => {
+      if (!isConversationRef(to) || discussions.has(to) || checks >= 50) return;
+      discussions.add(to);
+      checks++;
+      if (visible(to)) this.store.append(docId, { eventKind: 'link', to, kind: 'discusses' }, header);
+    };
+    const origin = addresses?.origin;
+    if (addresses && markdown.includes('https://t.me/c/')) {
+      for (const match of markdown.matchAll(/(?:^|[\s(<"'])(https:\/\/t\.me\/c\/(\d{1,15})\/([1-9]\d{0,9}))(?=[.,;:!?]*(?:$|[\s)>"']))/gu)) {
+        if (checks >= 50) break;
+        const to = addresses.topic(match[1], match[2], Number(match[3]));
+        if (to) discuss(to);
+      }
+    }
+    // Compare complete console addresses, never a path found inside a foreign URL.
+    if (markdown.includes(chatPath)) {
+      for (const match of markdown.matchAll(/(?:^|[\s(<"'])((?:https?:\/\/[^\s/]+)?\/dashboard\/console\/#\/work\/chats\?c=((?:telegram|app)%3A[\da-f-]+))(?=[.,;:!?]*(?:$|[\s)>"']))/gu)) {
+        if (checks >= 50) break;
+        if (match[1] === chatPath + match[2] || (origin && match[1] === origin + chatPath + match[2])) {
+          discuss(match[2].replace('%3A', ':'));
+        }
+      }
+    }
     for (const match of markdown.matchAll(/\/docs\/([a-f0-9-]{36})(?![\p{L}\p{N}/-]|[_.][\p{L}\p{N}])/gu)) {
       if (!isUuid(match[1])) continue;
       const to: NodeRef = `doc:${match[1]}`;
@@ -427,20 +457,40 @@ export class DocumentService {
     return out;
   }
 
-  /** Documents whose primary is this conversation, filtered to what the caller may see (§3.7). */
-  listForConversation(ref: ConversationRef, caller: Caller): Array<{ id: string; title: string | null; version: number | null; openComments: number; decision: string | null }> {
-    const out = [];
+  personReadsConversation(person: string, ref: ConversationRef): boolean {
+    return this.team.personMay(person, ref, 'read');
+  }
+
+  /** Primary documents get the session budget first. A discussion grants no access to either end. */
+  listForConversation(ref: ConversationRef, caller: Caller, options: { primaryOnly?: boolean; readerOf?: (primary: ConversationRef) => Reader } = {}): Array<{ id: string; title: string | null; version: number | null; openComments: number; decision: string | null }> {
+    const own = [];
+    const linked = [];
+    const key = 'discusses|' + ref;
+    const p = caller.principal;
+    const includeLinked = !options.primaryOnly && (p.kind !== 'person' || this.team.personMay(p.personKey, ref, 'read'));
     for (const id of this.store.docIds()) {
-      // Another conversation's document is skipped before facts(): facts() asks the team model who can
-      // read the conversation, which reads files on the server's only thread, twice per document.
-      if (!isUuid(id) || this.ownerState(id).primary !== ref) continue;
-      const f = this.facts(id);
-      if (!f || f.primary !== ref) continue;
-      if (!mayDoDocument(caller.principal, f, 'read-metadata', this.team).ok) continue;
-      const m = this.metadata(id, caller);
-      out.push({ id, title: m.title, version: m.version, openComments: m.openComments, decision: m.title !== null ? this.decisionWords(id) : null });
+      if (!isUuid(id)) continue;
+      const rows = this.store.rowsOf(id);
+      const state = foldDocument(id, rows, { kind: 'owner' });
+      const primary = state.primary === ref;
+      // Only a match may ask the team model for facts. Those reads block the server thread.
+      if (!primary && (!includeLinked || !state.links.has(key))) continue;
+      const f = this.factsFrom(id, state);
+      if (!f || !mayDoDocument(p, f, primary ? 'read-metadata' : 'read', this.team).ok) continue;
+      let view = state;
+      if (!primary) {
+        if (p.kind === 'agent' && !p.ownerReach && !this.team.sessionInPlace(p.placeKey, ref)) continue;
+        if (p.kind === 'pin-session' || (p.kind === 'owner-device' && p.client === 'browser' && p.approvedVia === 'dashboard-pin')) continue;
+        const reader = options.readerOf?.(f.primary) ?? caller.reader;
+        view = reader.kind === 'owner' ? state : foldDocument(id, rows, reader);
+        if (!view.links.has(key)) continue;
+      }
+      const m = this.metadataFrom(id, caller, f, view);
+      const entry = { id, title: m.title, version: m.version, openComments: m.openComments, decision: m.title !== null ? this.decisionWords(id, view) : null };
+      if (primary) own.push(entry);
+      else linked.push(entry);
     }
-    return out.sort((a, b) => b.openComments - a.openComments);
+    return [...own.sort((a, b) => b.openComments - a.openComments), ...linked.sort((a, b) => b.openComments - a.openComments)];
   }
 
   /** Edit one's own comment (a new revision; the old one stays in history). */
@@ -523,8 +573,7 @@ export class DocumentService {
   }
 
   /** One short decision-state word for the documents block (§3.5), or null. */
-  decisionWords(id: string): string | null {
-    const s = this.ownerState(id);
+  decisionWords(id: string, s = this.ownerState(id)): string | null {
     if (s.asks.size === 0) return null;
     const v = decisionView(s);
     if (!v.ask) return null;

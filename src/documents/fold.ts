@@ -8,7 +8,7 @@
  *     rows concurrent with a move withheld, the team 2b rule for rows after it, place
  *     disclosures for later grantees, and a cascade so a withheld row's dependants are withheld).
  */
-import { commentKeyOf, rowKeyOf, streamOf, type AnchorRef, type CommentKey, type ConversationRef, type DocRow, type RowKey, type Vector } from './rows.js';
+import { conversationOfPlace, isConversationRef, commentKeyOf, rowKeyOf, streamOf, type AnchorRef, type CommentKey, type ConversationRef, type DocRow, type RowKey, type Vector } from './rows.js';
 
 // ── Ordering ────────────────────────────────────────────────────────────────────────────
 
@@ -258,8 +258,27 @@ export function foldDocument(docId: string, rows: ReadonlyArray<DocRow>, reader:
   const ordered = orderRows(rows.filter((r) => r.docId === docId));
   const visible = visibleRows(ordered, reader);
   const s = emptyState(docId);
+  // A move can be concurrent with a save. Use the primary stamped on that save.
+  // Even a discussion decision outside this reader's grants precludes inference.
+  const primaries = new Map<RowKey, ConversationRef>();
+  const explicit = new Set<string>();
   for (const r of ordered) {
-    if (!visible.has(rowKeyOf(r))) continue;
+    if (r.eventKind === 'created' || r.eventKind === 'primary-set') primaries.set(rowKeyOf(r), r.primary);
+    if ((r.eventKind === 'link' || r.eventKind === 'unlink') && r.kind === 'discusses') explicit.add(r.to);
+  }
+  for (const r of ordered) {
+    if (!visible.has(rowKeyOf(r))) {
+      // A narrower reader must not retain an earlier visible link after removal.
+      if (r.eventKind === 'unlink' && r.kind === 'discusses') s.links.delete('discusses|' + r.to);
+      continue;
+    }
+    if (r.eventKind === 'version' && r.actor.type === 'agent' && !s.versions.has(r.versionId)) {
+      const primary = r.primaryRow && primaries.get(r.primaryRow);
+      const to = conversationOfPlace(r.actor.placeKey);
+      if (primary && isConversationRef(to) && to !== primary && !explicit.has(to)) {
+        s.links.set('discusses|' + to, { kind: 'discusses', to });
+      }
+    }
     applyRow(s, r);
   }
   return s;
