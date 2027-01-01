@@ -242,7 +242,10 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   if (Number.isFinite(lastCheck) && ctx.now - lastCheck >= stalledAfterMs(r.cadenceHours)) return { state: 'unknown', stateWords: `Couldn't check: no check has run since ${dayWords(r.lastCheckAt, ctx.now, ctx.timeZone)}`, stateSince: null };
   if (!since || !happened) return { state: 'unknown', stateWords: "Couldn't check: no check has been able to read the project's evidence", stateSince: null };
   const open = items.some(stillOpen);
-  if (open && ctx.now - Date.parse(happened) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}`, stateSince: since };
+  // A stall worked out from old evidence is not said while the project's session is at work. A time in the future is no proof.
+  const idleFor = ctx.now - (ctx.workedAt?.(r.conversationKey) ?? NaN);
+  const atWork = idleFor >= 0 && idleFor < MOVING_MS;
+  if (open && !atWork && ctx.now - Date.parse(happened) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}`, stateSince: since };
   return movingOrQuiet(since, r.conversationKey, ctx);
 }
 
@@ -442,13 +445,15 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     if (settled.waiting) waiting.add(r.conversationKey);
     // A message alone cannot lift a recorded pause. Recent evidence or progress can.
     const pausedAt = pausedRecords.get(r.conversationKey);
-    const recentWork = pausedAt !== undefined && [r.lastEvidenceChangeAt, r.lastProgressAt].some(at => {
-      const time = Date.parse(at ?? '');
-      return time <= ctx.now && ctx.now - time < MOVING_MS && (!pausedAt || time > Date.parse(pausedAt));
-    });
-    const byRecord = (settled.state === 'stalled' || settled.state === 'quiet' || settled.state === 'unknown'
-      || (settled.state === 'moving' && !settled.active && !recentWork && settled.stateWords === PROJECT_STATE_WORDS.moving)) && pausedRecords.has(r.conversationKey);
-    const { state, stateWords, stateSince, active } = byRecord ? { ...settled, state: 'paused' as const, stateWords: pausedWords(pausedRecords.get(r.conversationKey) ?? null), stateSince: null } : settled;
+    const parked = base === 'stopped-retrying';
+    const times = pausedAt !== undefined || parked
+      ? [Date.parse(r.lastEvidenceChangeAt ?? ''), Date.parse(r.lastProgressAt ?? '')] : [];
+    if (parked && pausedAt === undefined && !r.lastCheckUnreadable) times.push(ctx.workedAt?.(r.conversationKey) ?? NaN);
+    const recentWork = Math.max(...times.filter(time =>
+      time <= ctx.now && ctx.now - time < MOVING_MS && (!pausedAt || time > Date.parse(pausedAt))));
+    const byRecord = (parked || settled.state === 'stalled' || settled.state === 'quiet' || settled.state === 'unknown'
+      || (settled.state === 'moving' && !settled.active && !Number.isFinite(recentWork) && settled.stateWords === PROJECT_STATE_WORDS.moving)) && pausedRecords.has(r.conversationKey);
+    let { state, stateWords, stateSince, active } = byRecord ? { ...settled, state: 'paused' as const, stateWords: pausedWords(pausedRecords.get(r.conversationKey) ?? null), stateSince: null } : settled;
     const cards = cardsOf(r.conversationKey);
     // A moving verdict can describe a hold, an owner decision or even measured completion.
     // Leave uncertain cases in the ordinary list. The existing owner strip owns all requests.
@@ -456,7 +461,24 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     const waitingForYou = items.filter(yours).length;
     // A point the owner judges at the end asks nothing while other points are open. Left alone, it is the owner's turn.
     const onlyYoursLeft = waitingForYou > 0 && !items.some((i) => !yours(i) && stillOpen(i));
-    const canFold = state === 'moving' && !extras.waitingOnYou && r.lastWaitFacet !== 'owner'
+    // Any decision of the owner gives its reason, also behind a stopped retry. A card alone already names its own.
+    if (parked && !byRecord && (r.lastVerdict === 'waiting-on-user' || r.lastWaitFacet === 'owner' || onlyYoursLeft)) {
+      extras.waitingOnYou = rowExtras(r, 'waiting-on-you', ctx).waitingOnYou;
+    }
+    // A paused project asks nothing itself. A card still waiting for the owner stays their turn.
+    const chatNeedsOwner = (state !== 'paused' && (!!extras.waitingOnYou || r.lastWaitFacet === 'owner' || onlyYoursLeft))
+      || !!byKey.get(r.conversationKey)?.some(c => c.lane === 'waiting-on-you');
+    // Keep the retry details and actions from the original verdict. Past work does not imply a live session.
+    if (parked && !byRecord) {
+      if (chatNeedsOwner) {
+        state = 'waiting-on-you';
+        stateWords = PROJECT_STATE_WORDS[state];
+      } else if (!r.lastCheckUnreadable && Number.isFinite(recentWork)) {
+        state = 'moving';
+        stateWords = `Last work · ${dayWords(new Date(recentWork).toISOString(), ctx.now, ctx.timeZone)}`;
+      }
+    }
+    const canFold = !parked && state === 'moving' && !extras.waitingOnYou && r.lastWaitFacet !== 'owner'
       && !byKey.get(r.conversationKey)?.some((c) => c.lane !== 'done') && !onlyYoursLeft;
     const chatActivity: ProjectRow['chatActivity'] = !canFold ? null
       : settled.waiting || r.agentWait || r.lastWaitFacet === 'all-held' || r.lastWaitFacet === 'fix-in-progress' ? 'waiting'
@@ -469,8 +491,7 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
       // `met` stays the count of passing items: an owner's check is shown in `checkedByYou`, never as a pass.
       done: { items, met: items.filter((i) => i.state === 'pass').length, total: items.length, checkedByYou: items.filter((i) => i.checkedByYou).length, waitingForYou },
       // Use every card here, including those beyond the display limit.
-      chatNeedsOwner: !!extras.waitingOnYou || r.lastWaitFacet === 'owner' || onlyYoursLeft
-        || !!byKey.get(r.conversationKey)?.some(c => c.lane === 'waiting-on-you'),
+      chatNeedsOwner,
       ...cards, chatActivity,
       conversationKey: r.conversationKey,
       ...extras,
