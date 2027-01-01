@@ -1391,7 +1391,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
  * self-heal first"): that park, not the clock, is what makes a card `quiet`. The clock still derives `quiet` for a
  * card no holder has re-picked-up yet, after a grace past `quietAfterHours` so the self-heal comes first.
  */
-export function deriveStatus(f: CardFold, pickup: { pendingOrParked: boolean; parked: boolean; quietParked?: boolean }, now: number, quietAfterHours: number): CardStatus {
+export function deriveStatus(f: CardFold, pickup: { pendingOrParked: boolean; parked: boolean; quietParked?: boolean; promiseAhead?: boolean }, now: number, quietAfterHours: number): CardStatus {
   if (f.redacted) return 'removed';
   if (f.unknown.length) return 'unknown';
   if (f.archives.length) return 'archived';
@@ -1406,7 +1406,7 @@ export function deriveStatus(f: CardFold, pickup: { pendingOrParked: boolean; pa
   if (f.openQuestion && typeof f.openQuestion.principal === 'object') return 'waiting-on-person';
   if (typeof f.carrier === 'object') return 'with-person';
   // A held card does not derive `quiet` (§3): the recording conversation is doing the work.
-  if (f.pickupHeld) return 'with-agent';
+  if (f.pickupHeld || pickup.promiseAhead) return 'with-agent';
   if (!pickup.pendingOrParked && !f.quietRepickups.some((q) => q.newestAgentRecordId === f.newestAgentRecordId) && now - f.newestAgentRecordAt > quietAfterHours * 3_600_000 + QUIET_CLOCK_GRACE_MS) return 'quiet';
   return 'with-agent';
 }

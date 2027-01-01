@@ -189,6 +189,7 @@ export class WorkBoardRuntime {
       ownerPersonKey: seams.ownerPersonKey,
       detectCredential: seams.detectCredential,
       dayOf: (ms) => this.dayOf(ms),
+      promiseDay: (card) => this.promiseStatus()?.(card).day ?? 0,
       displayName: seams.displayName,
       onLocalWrite: (cardId, type, data) => this.afterWrite(cardId, type, data, true),
       log: seams.log,
@@ -229,6 +230,17 @@ export class WorkBoardRuntime {
   }
 
   // ── agent-work-cards-default: the gate, notes and the holder's pass ────────
+
+  // Nested board reads and the holder pass walk many cards synchronously. Drop the
+  // shared index at the microtask boundary so later requests see new commitments.
+  private promiseLook?: ReturnType<WorkBoardRequestGate['holdStatus']>;
+  private promiseStatus() {
+    if (!this.promiseLook && this.gate) {
+      this.promiseLook = this.gate.holdStatus();
+      queueMicrotask(() => { this.promiseLook = undefined; });
+    }
+    return this.promiseLook;
+  }
 
   /** The server attaches the commitments and adapter seams once they exist; the gate then runs on every recorded request. */
   attachRequestGate(deps: Omit<RequestGateDeps, 'svc' | 'machineId' | 'now' | 'settings' | 'ownerPersonKey' | 'detectCredential' | 'writeNote' | 'caughtUpWithAllPeers'>): WorkBoardRequestGate {
@@ -379,7 +391,7 @@ export class WorkBoardRuntime {
    */
   private liftOneHold(budget: number): number {
     const quietMs = this.settings().quietAfterHours * 3_600_000;
-    const status = this.gate?.holdStatus();
+    const status = this.promiseStatus();
     const held: Array<{ id: string; at: string; reason: 'quiet' | 'person-cause' }> = [];
     const groups = new Map<string, HoldLine[]>();
     const recent = new Set<string>();
@@ -489,6 +501,7 @@ export class WorkBoardRuntime {
   private repickupOneQuiet(): boolean {
     const s = this.settings();
     const quietMs = s.quietAfterHours * 3_600_000;
+    const now = this.now();
     const due: Array<{ id: string; at: number }> = [];
     for (const id of this.svc.cardIds()) {
       const v = this.svc.view(id); if (!v) continue;
@@ -497,7 +510,7 @@ export class WorkBoardRuntime {
       if (!this.seams.conversation.serves(c.conversationKey)) continue;
       if (v.pickups.some((p) => p.status === 'pending' || p.status === 'parked')) continue; // a park (the quiet row) or a wait stands
       if (c.quietRepickups.some((q) => q.newestAgentRecordId === c.newestAgentRecordId)) continue; // one per quiet period
-      if (this.now() - c.newestAgentRecordAt <= quietMs) continue;
+      if (now - c.newestAgentRecordAt <= quietMs || v.promiseAhead) continue;
       due.push({ id, at: c.newestAgentRecordAt });
     }
     if (!due.length) return false;
