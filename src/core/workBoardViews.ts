@@ -52,8 +52,9 @@ export function needLine(v: CardView, opts: { phoneOnly?: boolean; appStopped?: 
     }
     case 'waiting-on-person': return c.openQuestion?.text ?? 'The agent has a question';
     case 'with-person': return 'Yours to do';
-    case 'quiet': return 'The agent has gone quiet on this';
+    case 'quiet': return v.quietLine ?? 'The agent has gone quiet on this';
     case 'with-agent': {
+      if (v.promiseLine) return v.promiseLine;
       if (c.pickupHeld) return 'The agent is working on this in the conversation that asked for it';
       const waiting = v.pickups.find((p) => p.status === 'pending');
       return waiting ? 'Approved; waiting for the agent to pick it up' : 'The agent is working on this';
@@ -182,7 +183,9 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     unreadable: c.unknown.length ? c.unknown : null,
     workable: c.workable,
     mayHaveBeenHandedOver: v.mayHaveBeenHandedOver,
-    pickups: pending.map((p) => ({ causeId: p.cause.id, kind: p.cause.kind, status: p.status, attempts: p.attempts, parkId: p.parkId, parkReason: p.status === 'parked' ? plainParkReason(p.closedReason ?? '') : null })),
+    pickups: pending.map((p) => ({ causeId: p.cause.id, kind: p.cause.kind, status: p.status, attempts: p.attempts, parkId: p.parkId, parkReason: p.status === 'parked'
+      ? (p.cause.repickup && p.closedReason === 'decision:agent-churn' && v.quietLine) || plainParkReason(p.closedReason ?? '')
+      : null })),
     capacity: extra?.capacity ? { reason: extra.capacity.reason, nextCheckAt: new Date(extra.capacity.nextCheckAt).toISOString(), since: new Date(extra.capacity.since).toISOString(), words: `Approved; waiting for a free session (${extra.capacity.reason})` } : null,
     retryOf: retryTargetFor(svc, v),
     lineIds: svc.lineIds(c.cardId),
