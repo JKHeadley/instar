@@ -56,6 +56,8 @@ export type MeshCommand =
        * `parseInboundMediaField`. An older peer ignores it and injects the payload's path-free sentence.
        */
       media?: unknown;
+      /** The message this one answers, for a machine that does not hold the conversation. Checked by `parseCarriedQuote`; an older peer ignores it. */
+      answered?: unknown;
     }
   | {
       /** Signed cross-machine carrier into the existing A2A inbox accept boundary. */

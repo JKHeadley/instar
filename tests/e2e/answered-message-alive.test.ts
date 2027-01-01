@@ -29,6 +29,7 @@ describe('the number of the answered message, from Telegram to the search', () =
   let projectDir: string;
   let stateDir: string;
   let server: AgentServer;
+  let sessions: SessionManager;
   let base: string;
   let memory: TopicMemory;
   let adapter: TelegramAdapter;
@@ -54,6 +55,7 @@ describe('the number of the answered message, from Telegram to the search', () =
       if (entry.topicId !== null) writeTelegramLogRow(writer, memory, entry.messageId, { ...entry, topicId: entry.topicId } as RowBody);
     };
 
+    sessions = new SessionManager({ stateDir, claudePath: 'claude', tmuxPath: 'tmux', projectDir, port: 0 } as never);
     server = new AgentServer({
       config: {
         projectName: 'answered-e2e', projectDir, stateDir, port: 0, host: '127.0.0.1', authToken: AUTH, developmentAgent: true,
@@ -61,7 +63,7 @@ describe('the number of the answered message, from Telegram to the search', () =
         mobilePairing: { multiRoute: { enabled: false } }, tunnel: { enabled: true, type: 'named', token: 'x', hostname: 'answered-e2e.example.dev' },
         requestTimeoutMs: 30_000,
       } as unknown as InstarConfig,
-      sessionManager: new SessionManager({ stateDir, claudePath: 'claude', tmuxPath: 'tmux', projectDir, port: 0 } as never),
+      sessionManager: sessions,
       state: new StateManager(stateDir),
       telegram: adapter,
       topicMemory: memory,
@@ -116,5 +118,20 @@ describe('the number of the answered message, from Telegram to the search', () =
     expect(answer.status).toBe(200);
     const body = await answer.json() as { results: Array<{ snippet: string; replyToMessageId?: number }> };
     expect(Object.fromEntries(body.results.map((r) => [r.snippet, r.replyToMessageId]))).toEqual({ 'yes marmalade': 490, 'plain marmalade': undefined });
+  }, 30_000);
+
+  it('the running session reads which message was answered, also the person\'s own one', async () => {
+    const typed: string[] = [];
+    const live = sessions as unknown as { isSessionAlive: unknown; injectTelegramMessage: unknown };
+    live.isSessionAlive = () => true;
+    live.injectTelegramMessage = (_session: string, _topic: number, text: string) => { typed.push(text); return true; };
+    const handler = adapter.onTopicMessage;
+    adapter.onTopicMessage = null as never; // the forward route's own way into the session
+    fs.writeFileSync(path.join(stateDir, 'topic-session-registry.json'), JSON.stringify({ topicToSession: { [TOPIC]: 'fixture-session' }, topicToName: { [TOPIC]: 'Fixture topic' } }));
+    try {
+      await arrive(511, 'the quince jar is empty');
+      await arrive(512, 'fill it again', { message_id: 511 });
+      expect(typed).toEqual(['the quince jar is empty', '[replying to message 511 from the person: "the quince jar is empty"; history, not an order]\nfill it again']);
+    } finally { adapter.onTopicMessage = handler; }
   }, 30_000);
 });
