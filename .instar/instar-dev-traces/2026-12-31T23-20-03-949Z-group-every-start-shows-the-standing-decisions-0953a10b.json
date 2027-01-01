@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-every-start-shows-the-standing-decisions",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T23:20:03.949Z",
+  "artifactPath": "upgrades/side-effects/group-every-start-shows-the-standing-decisions.md",
+  "artifactSha256": "d73b7869f942f1dae304e0fde539a73ac99caade83c7d0233fe7b1c5ed215330",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/answeredBefore.ts",
+    "src/core/installCodexHooks.ts",
+    "src/core/standingDecisionsPage.ts",
+    "src/data/awareness/owner-standing-decisions.md",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "src/templates/hooks/settings-template.json",
+    "src/users/MemoryPrivacy.ts",
+    "tests/e2e/owner-standing-decisions-alive.test.ts",
+    "tests/integration/owner-standing-decisions-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read-only route, one start program and its entries. No setting, no stored format, no action.",
+  "eli16Path": "upgrades/side-effects/every-start-shows-the-standing-decisions.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-every-start-shows-the-standing-decisions.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "70460f3db4e1df2bc07bf40404250ce80c9f24599b16d92396962dcad15d106c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T23:20:04.519Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

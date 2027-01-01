@@ -1,0 +1,186 @@
+{
+  "ts": "2026-12-31T23:20:25.323Z",
+  "slug": "group-every-start-shows-the-standing-decisions",
+  "headCommit": "9f49f82ee9f19acb07e561b090f714997bd02193",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 209,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/answeredBefore.ts",
+      "src/core/installCodexHooks.ts",
+      "src/core/standingDecisionsPage.ts",
+      "src/data/awareness/owner-standing-decisions.md",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/settings-template.json",
+      "src/users/MemoryPrivacy.ts"
+    ],
+    "addedLines": 196,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "70460f3db4e1df2bc07bf40404250ce80c9f24599b16d92396962dcad15d106c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read-only route, one start program and its entries. No setting, no stored format, no action.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T23-20-03-949Z-group-every-start-shows-the-standing-decisions-0953a10b.json",
+      "hash": "929467dc7c530275808108ca3b2275effa14b32c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-every-start-shows-the-standing-decisions.md",
+      "hash": "328e0e34766bb8215e24c30eaccb68940544123d",
+      "stagedHash": "328e0e34766bb8215e24c30eaccb68940544123d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 212
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 273
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 157
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 23
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 251
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 84
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 220
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 232
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1687
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "f98767c914e14c2aae17784b1bacc4523fc32219",
+        "stagedBlob": "87a54f133866ea676f83dcd030804259ff93863d"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 66,
+        "deleted": 1,
+        "baseBlob": "7256d299dc294dcef1fd9c16131c1e3d1a639101",
+        "stagedBlob": "fc533d8bddef0aacf2ff9f4df91d4637ef696829"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "54fde393869096740d10ddfe623fe0770a79de0b",
+        "stagedBlob": "e16cd5884d70e1cd88cf0bb9c68994404260ae34"
+      },
+      {
+        "path": "src/core/answeredBefore.ts",
+        "added": 2,
+        "deleted": 10,
+        "baseBlob": "2338729f616485c0cf201cb93424969f23f9ca23",
+        "stagedBlob": "4ad62b5dcbd163e94a9364da1fbdd6b338fd63e3"
+      },
+      {
+        "path": "src/core/installCodexHooks.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9d881630136f313adaa660944d05f377b83a1575",
+        "stagedBlob": "a5b3a22416445c90e957efdaf2067d54c99d0f5c"
+      },
+      {
+        "path": "src/core/standingDecisionsPage.ts",
+        "added": 62,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a268e55112bc501eaab2275c00ea4117fdad689d"
+      },
+      {
+        "path": "src/data/awareness/owner-standing-decisions.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ff58be81993fb3558b410801007d6b69b2c249b4"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "7f80b7dcdb470d6c07db8abfe61c91f45db93d5a",
+        "stagedBlob": "5da67f77bf2e3bde952f8dc71758a25725ca92ea"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 24,
+        "deleted": 0,
+        "baseBlob": "b44b854cad789f0358a927501d2f92de6e71eb77",
+        "stagedBlob": "fb9a3dfebf94372cf2c199eb1161bc6afb4dfb0d"
+      },
+      {
+        "path": "src/templates/hooks/settings-template.json",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "2e383e52cf702bf42937884064c3f86a26941a98",
+        "stagedBlob": "793c3812cfbe3281c6d0cdf95ae26e7e1b24bf85"
+      },
+      {
+        "path": "src/users/MemoryPrivacy.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "5815827bf0d2dd37e58746918b6c90980c471925",
+        "stagedBlob": "260b80d4d7aba22e6f543d19bbe1d3e716dafbe7"
+      }
+    ]
+  }
+}

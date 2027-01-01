@@ -11,12 +11,11 @@
  * The word list below decides only whether a look is worth it. A request with none of the words is
  * not seen. A standing decision may also settle an ask when there is no similar question.
  */
-import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
 import { EMBED_CHARS, type Embedder } from '../memory/ConversationEmbeddingIndex.js';
 import type { OwnerReplyRow, TopicMessage } from '../memory/TopicMemory.js';
 import { scrubForStore } from './durableSecretScrub.js';
+import { readStandingPage } from './standingDecisionsPage.js';
 import type { IntelligenceProvider } from './types.js';
 
 export const ANSWERED_BEFORE_RULE = 'B28_ANSWERED_BEFORE';
@@ -203,14 +202,7 @@ export async function judgeStandingDecision(
 ): Promise<AnsweredBeforeHit | null> {
   try {
     if (!stateDir || askingSentences(text).length === 0) return null;
-    const file = path.join(stateDir, 'state', 'owner-standing-decisions.md');
-    const info = await fs.promises.stat(file);
-    if (!info.isFile() || (info.mode & 0o444) === 0 || info.size > 65536) return null;
-    const raw = await fs.promises.readFile(file, 'utf8');
-    const start = '<!-- card:start -->', end = '<!-- card:end -->';
-    const parts = raw.split(start);
-    if (parts.length !== 2 || raw.split(end).length !== 2 || !parts[1]!.includes(end)) return null;
-    const card = parts[1]!.split(end)[0]!.trim();
+    const card = (await readStandingPage(stateDir))?.card;
     if (!card || card.length > 12000) return null;
     const safe = scrubForStore(card, { maxBytes: 48000 });
     const outgoing = scrubForStore(text.slice(0, 3500), { maxBytes: 14000 });

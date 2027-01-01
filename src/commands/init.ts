@@ -70,7 +70,7 @@ import { defaultIdentity } from '../scaffold/bootstrap.js';
 import { MachineIdentityManager, ensureGitignore } from '../core/MachineIdentity.js';
 import { KEY_MATERIAL_GITIGNORE_STATE, SETTINGS_GITIGNORE_STATE } from '../core/keyMaterialPaths.js';
 import { OrgPolicyGateHooks } from '../core/OrgPolicyGateHooks.js';
-import { PostUpdateMigrator, CLEAR_SEED_SETTINGS_HOOK, LASTING_WORDS_SETTINGS_HOOKS, missingLastingWordsHooks, COMPACT_SESSION_START_TIMEOUT_SECONDS, POST_COMPACT_SETTINGS_HOOK, PRE_COMPACT_STEER_SETTINGS_HOOK } from '../core/PostUpdateMigrator.js';
+import { PostUpdateMigrator, CLEAR_SEED_SETTINGS_HOOK, LASTING_WORDS_SETTINGS_HOOKS, missingLastingWordsHooks, STANDING_DECISIONS_SETTINGS_ENTRY, addStandingDecisionsHook, COMPACT_SESSION_START_TIMEOUT_SECONDS, POST_COMPACT_SETTINGS_HOOK, PRE_COMPACT_STEER_SETTINGS_HOOK } from '../core/PostUpdateMigrator.js';
 import { normalizeSkillFrontmatter } from '../core/skillCanonicalFrontmatter.js';
 import { findCoreRegion, REFERENCE_DIR_REL as CLAUDE_MD_REFERENCE_DIR_REL } from '../scaffold/claudeMdLayout.js';
 import { ProjectMapper } from '../core/ProjectMapper.js';
@@ -4750,6 +4750,7 @@ if [ -n "$COHERENCE_NOTICE" ]; then printf '{%s}\\n' "$COHERENCE_NOTICE"; fi
   // The recovery-output fitter the session-start hook pipes the block through (§9.1: hook output over 10,000 chars reaches the model only as a preview).
   fs.writeFileSync(path.join(hooksDir, 'fit-recovery-output.mjs'), PostUpdateMigrator.getFitRecoveryOutput(), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'lasting-words.mjs'), PostUpdateMigrator.getLastingWordsHook(), { mode: 0o755 });
+  fs.writeFileSync(path.join(hooksDir, 'standing-decisions.mjs'), PostUpdateMigrator.getStandingDecisionsHook(), { mode: 0o755 });
 
 
   // Deferral detector, post-action reflection, external communication guard
@@ -5575,6 +5576,7 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
       { matcher: 'compact', hooks: [sessionStartHook] },
       { matcher: 'clear', hooks: [{ ...CLEAR_SEED_SETTINGS_HOOK }] },
       { matcher: 'compact', hooks: LASTING_WORDS_SETTINGS_HOOKS },
+      structuredClone(STANDING_DECISIONS_SETTINGS_ENTRY),
     ];
   } else {
     // Merge: ensure all matchers are covered
@@ -5589,6 +5591,7 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
     }
     const pages = missingLastingWordsHooks(sessionStart);
     if (pages.length > 0) sessionStart.push({ matcher: 'compact', hooks: pages });
+    addStandingDecisionsHook(sessionStart);
   }
 
   // PostCompact (context-budget-layered-summaries §9.1): store Claude's compaction summary.

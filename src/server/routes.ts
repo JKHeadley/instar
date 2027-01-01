@@ -129,6 +129,7 @@ import { writtenChoiceReader } from './writtenChoiceReader.js';
 import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
 import { resolveSessionConversations, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
 import { isOwnersOwnWords } from '../core/ownerWords.js';
+import { readStandingPage, standingDecisionsBlock } from '../core/standingDecisionsPage.js';
 import { mountProjectMomentumWriteRoutes } from './projectMomentumWriteRoutes.js';
 import { foldProjectMomentum } from '../core/ProjectMomentumFold.js';
 import { judgmentsFor } from '../core/MomentumJudgmentFold.js';
@@ -41021,6 +41022,29 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return mayShowOwnSentences((session?.memoryAudience ?? '').split(':')[0]!, ctx.sessionManager?.memoryPrivacyStatus?.());
     } catch { return false; } // @silent-fallback-ok: a caller that cannot be checked reads the reworded wishes
   };
+  /**
+   * May this caller read the page of standing decisions? As mayReadExactWords, and wider in two places: a scheduled
+   * run, whose record carries no audience, is the agent's own work; and where memory privacy is off, every conversation
+   * shares one memory anyway, so the page is shown unless the settings name several people.
+   */
+  const mayReadStandingPage = async (req: ExpressRequest, res: ExpressResponse): Promise<boolean> => {
+    if (await mayReadExactWords(req, res)) return true;
+    if ((req as unknown as { instarPrincipal?: unknown }).instarPrincipal || res.locals.memorySession) return false;
+    if (!['', 'open', 'owner', 'system'].includes(req.get('X-Instar-Memory-Scope') ?? '')) return false;
+    try {
+      const session = provenSession(req);
+      if (session?.memoryScopeDir || session?.memoryAudience) return false;
+      const enabled = ctx.sessionManager?.memoryPrivacyStatus?.().enabled;
+      if (enabled === true) return Boolean(session?.jobSlug);
+      return enabled === false && ctx.sessionManager.settingsNameSeveralPeople() === false;
+    } catch { return false; } // @silent-fallback-ok: a caller that cannot be checked reads nothing, and no hint
+  };
+  // For the start of a session (hook standing-decisions.mjs). No page, or a caller who may not read it: the same empty answer.
+  router.get('/owner-standing-decisions/session-context', async (req, res) => {
+    const block = await mayReadStandingPage(req, res) ? standingDecisionsBlock(await readStandingPage(ctx.config.stateDir)) : '';
+    res.set('Cache-Control', 'no-store');
+    res.json({ present: block.length > 0, block });
+  });
   /** The owner's own message by number: proven not forwarded, and not one that came from another agent or an import. */
   const ownerMessage = (topicId: number, messageId: number) => {
     try {
