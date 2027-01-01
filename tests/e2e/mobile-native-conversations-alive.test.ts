@@ -11,7 +11,7 @@
  * Wiring integrity: the service, its store, the dispatch, the request store, the signer and the
  * ledger are real.
  */
-import { describe, it, expect, afterAll, vi } from 'vitest';
+import { describe, it, expect, afterAll, onTestFinished, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -77,6 +77,9 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
   return { server, stateDir, spawned, tracker };
 }
 
+/** Asks again until it holds. Seldom enough for the request limit, and it ends with the check's own words. */
+const until = (check: () => void | Promise<void>): Promise<void> => vi.waitFor(check, { timeout: 15_000, interval: 250 });
+
 describe('native app conversations — production wiring', () => {
   it('a chat under a recorded project says so in the list, paused projects too, and a closed project does not', async () => {
     const topics = [201, 202, 203, 204, 205, 206].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}` }));
@@ -87,13 +90,21 @@ describe('native app conversations — production wiring', () => {
       ['telegram:202', { conversationKey: 'telegram:202', parentConversationKey: 'telegram:201' }],
       ['telegram:204', { conversationKey: 'telegram:204', parentConversationKey: 'telegram:203' }],
       ['telegram:206', { conversationKey: 'telegram:206', parentConversationKey: null, importKind: 'test' }],
+      ['telegram:207', { conversationKey: 'telegram:207', parentConversationKey: 'telegram:201' }], // only the second machine holds it
     ]);
+    const second = http.createServer((req, res) => {
+      res.statusCode = req.url?.startsWith('/mobile/conversations?') ? 200 : 404;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(res.statusCode === 404 ? {} : { conversations: [{ id: 207, platform: 'telegram', title: 'Invented topic 207', lastActivity: '2026-01-02T03:04:05.000Z', lastPreview: null }], nextCursor: null, listCoverageComplete: true, ownerProjectionVersion: 1 }));
+    });
+    await new Promise<void>((ready) => { second.listen(0, '127.0.0.1', ready); });
+    onTestFinished(() => { second.close(); });
     const parents = new Map([...nodes].map(([key, node]) => [key, (node as { parentConversationKey: string | null }).parentConversationKey]));
     const closed = new Map<string, number>();
     const { server, stateDir, tracker } = await boot(true, telegram, {
       tree: () => nodes, creationPlacementSnapshot: () => ({ version: 'v1', complete: true, parents, confirmedProjects: new Set() }),
       closedProjects: () => closed, closedProjectTimes: () => closed,
-    }, true);
+    }, true, `http://127.0.0.1:${(second.address() as { port: number }).port}`);
     for (const id of [201, 203, 205]) {
       await tracker.create({ id: `invented-${id}`, title: `Invented project ${id}`, kind: 'project', description: 'Invented', phases: [{ id: 'first', name: 'First' }], telegramTopicId: String(id) });
     }
@@ -129,6 +140,8 @@ describe('native app conversations — production wiring', () => {
     const ofProjects = beside.map((r) => [201, 203, 205].includes(r.id));
     expect(ofProjects).toEqual([...ofProjects].sort((a, b) => Number(b) - Number(a)));
     expect(page.projectRowsLeft).toBeUndefined();
+    // A project chat that only the second machine holds comes too, once that machine was asked in the background.
+    await until(async () => { expect(((await send('GET', '/mobile/conversations?scope=pool&limit=1')).body.pinnedRows ?? []).map((r: { id: number }) => r.id)).toContain(207); });
     const own = await request(server.getApp()).get('/mobile/conversations?limit=1').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
     expect(own.body.pinnedRows).toBeUndefined();
     // The switch acts on the running server.
@@ -210,6 +223,38 @@ describe('native app conversations — production wiring', () => {
       second = { ok: false, status: 530 };
       expect(await folded()).toEqual([301]);
     } finally { installPoolRouteGet(null); }
+  });
+
+  it('the owner\'s app is not named the folded chats in the topics answer; one with an open question stays', async () => {
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    const topics = [311, 312, 313].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}` }));
+    const telegram = { on: () => undefined, getAllTopicMappings: () => topics, getTopicHistory: () => [], latestTopicEntries: () => new Map(topics.map((t) => [t.topicId, null])), getChatId: () => '-1001234567890', getLifelineTopicId: () => undefined,
+      getTopicForSession: () => null, getAttentionItems: () => [{ id: 'invented', status: 'OPEN', topicId: 312 }],
+      humanTopicHistory: { has: () => false, remember: () => undefined }, topicHasHuman: () => false, topicWorkEvidence: () => false, topicHistoryScan: () => ({ humans: new Set(), from: days(60) }) };
+    const nodes = new Map([311, 312].map((id) => [`telegram:${id}`, { conversationKey: `telegram:${id}`, parentConversationKey: null, noPersonFound: { checkedAt: days(2), source: 'logs' } }]));
+    const { server } = await boot(true, telegram, {
+      tree: () => nodes, creationPlacementSnapshot: () => ({ version: 'v1', complete: true, parents: new Map(), confirmedProjects: new Set() }),
+      closedProjects: () => new Map(), closedProjectTimes: () => new Map(),
+    });
+    const app = server.getApp(), pairing = server.mobilePairing!, dev = makeDevice();
+    const c = pairing.devices.createPending({ deviceName: 'e2e phone', label: null, publicKey: dev.publicKey, host: HOST });
+    if (!c.ok) throw new Error('setup');
+    const signed = (method: 'GET' | 'POST', p: string, body?: unknown) => {
+      const raw = body === undefined ? undefined : JSON.stringify(body), time = String(Date.now());
+      const q = (method === 'GET' ? request(app).get(p) : request(app).post(p).set('Content-Type', 'application/json')).set('X-Instar-Device', c.device.id)
+        .set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', dev.sign(canonicalString(c.device.id, HOST, method, p, time, raw === undefined ? undefined : Buffer.from(raw))));
+      return raw === undefined ? q : q.send(raw);
+    };
+    expect((await signed('POST', '/mobile/device/confirm', { code: pairing.confirm.issue(c.device.id, Date.now() + 60_000) })).body.status).toBe('active');
+    const named = async (q = '') => {
+      const answer = await signed('GET', `/telegram/topics?scope=pool${q}`);
+      expect(answer.status).toBe(200);
+      return answer.body.topics.map((t: { topicId: number; quietAgentChat?: boolean }) => (t.quietAgentChat ? `folded ${t.topicId}` : t.topicId));
+    };
+    await until(async () => { expect(await named()).toEqual([312, 313]); });
+    expect(await named('&foldMark=1')).toEqual(['folded 311', 312, 313]);
+    const agent = await request(app).get('/telegram/topics?scope=pool').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+    expect(agent.body.topics).toHaveLength(3);
   });
 
   it('keeps the original app conversation reachable when an owner joins a worker after an index rebuild', async () => {
