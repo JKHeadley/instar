@@ -1,0 +1,159 @@
+{
+  "ts": "2027-01-01T03:14:20.831Z",
+  "slug": "group-an-agent-sees-the-lists-of-its-other-machines",
+  "headCommit": "7f816cf3aaebcdd05ab3df7faa213771f32c4d28",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 241,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PeerMemoryReads.ts",
+      "src/core/ReplicatedPeerStreamReader.ts",
+      "src/data/awareness/lists-of-my-other-machines.md",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 232,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c6be29fbff77e42146ea8610a90aab41569c0840422d84f1debc992bf395afca",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It widens what an answer shows, so one session read the code and another read who may see it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T03-13-58-988Z-group-an-agent-sees-the-lists-of-its-other-machines-f937fb06.json",
+      "hash": "1afe0a109498a85306aa80eebb5f09e15a886fbb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-an-agent-sees-the-lists-of-its-other-machines.md",
+      "hash": "48b26ac32b3c442254a31ddf7915f0e8c59dc30f",
+      "stagedHash": "48b26ac32b3c442254a31ddf7915f0e8c59dc30f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 211
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 186
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 178
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 163
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 98
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 212
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 106
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 243
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1269
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1972
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "8231cb44b1aefc0b8e5459812b729c7c6a9fbb57",
+        "stagedBlob": "1eb423579870414469af7f3915a512cdd721d9f6"
+      },
+      {
+        "path": "src/core/PeerMemoryReads.ts",
+        "added": 64,
+        "deleted": 1,
+        "baseBlob": "72803effc799f78d5ba77032fad9c4bd86e4cfee",
+        "stagedBlob": "3ad4b4a98befe357922ddabba1ff9f659ab45337"
+      },
+      {
+        "path": "src/core/ReplicatedPeerStreamReader.ts",
+        "added": 119,
+        "deleted": 3,
+        "baseBlob": "9a306c4aafbc2ee3a5b7276d26d4bfcb1ac1d91f",
+        "stagedBlob": "747f4b9fee38c2feb64e0c9eaae03f917bf0c558"
+      },
+      {
+        "path": "src/data/awareness/lists-of-my-other-machines.md",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e3fee2b4f1ee15c5666cdd2603bc0c66b1cc25d7"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "9cd683d4b4f6b1e15be4e127407a70816bd42b4b",
+        "stagedBlob": "f70b947adac785a10fac92af64190c8053239205"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "516d6827d757fc88cc3c78a27de979a3a96292fc",
+        "stagedBlob": "e4966a87f90d9e5b31f85a0e246df8db93baa39a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 28,
+        "deleted": 2,
+        "baseBlob": "bbf859427abcc486b9944595735a8d3aab7fd4fe",
+        "stagedBlob": "cc660dbfe7bf9788499c2db45dc582fb9e5ac37a"
+      }
+    ]
+  }
+}

@@ -345,6 +345,79 @@ describe('ReplicatedPeerStreamReader', () => {
       expect(r.loadPeerOriginRecords(LEARNING_STORE_KEY).size).toBe(2);
     });
 
+    it('readNamingGaps takes only what was added, and reads a file written anew from its start', async () => {
+      for (let i = 1; i <= 40; i++) write(`LRN-${i}`, 1000 + i, i);
+      const file = path.join(dir, 'state', 'coherence-journal', 'peers', `${PEER}.${LEARNING_RECORD_KIND}.jsonl`);
+      const first = fs.statSync(file).size;
+      let bytes = 0;
+      const io = { ...fs } as unknown as JournalFs;
+      io.readSync = ((...args: Parameters<typeof fs.readSync>) => { const n = fs.readSync(...args); bytes += n; return n; }) as typeof fs.readSync;
+      const r = new ReplicatedPeerStreamReader({ stateDir: dir, registry: reg(), selfMachineId: SELF, fsImpl: io, autoRebuild: false });
+      const titles = async () => [...(await r.readNamingGaps(LEARNING_STORE_KEY, [PEER])).records.values()].flat().map((x) => x.data.title);
+      expect(await titles()).toHaveLength(40);
+      bytes = 0;
+      expect(await titles()).toHaveLength(40);
+      expect(bytes).toBe(0);
+      write('LRN-41', 2000, 41);
+      expect(await titles()).toHaveLength(41);
+      expect(bytes).toBeLessThan(first / 4);
+      // The same file, longer than before, with other content.
+      const lines = fs.readFileSync(file, 'utf-8').trimEnd().split('\n');
+      fs.writeFileSync(file, `${lines.slice(20).concat(lines.slice(20), lines.slice(20)).join('\n')}\n`);
+      expect(await titles()).toHaveLength(21);
+    });
+
+    it('readNamingGaps sees a file rewritten at the same length, and one put in its place by a rename', async () => {
+      write('LRN-001', 1000, 1); write('LRN-900', 1001, 2);
+      const file = path.join(dir, 'state', 'coherence-journal', 'peers', `${PEER}.${LEARNING_RECORD_KIND}.jsonl`);
+      const text = fs.readFileSync(file, 'utf-8');
+      const [oldKey, newKey] = ['LRN-001', 'LRN-002'].map((id) => deriveLearningRecordKey(id, 'ops', SRC)!);
+      const titles = async () => [...(await reader.readNamingGaps(LEARNING_STORE_KEY, [PEER])).records.values()].flat().map((x) => x.data.title).sort();
+      expect(await titles()).toEqual(['LRN-001', 'LRN-900']);
+      fs.writeFileSync(file, text.replaceAll('LRN-001', 'LRN-002').replaceAll(oldKey, newKey));
+      fs.utimesSync(file, new Date(), new Date(Date.now() + 5000));
+      expect(fs.statSync(file).size).toBe(Buffer.byteLength(text));
+      expect(await titles()).toEqual(['LRN-002', 'LRN-900']);
+      fs.writeFileSync(`${file}.tmp`, `${text}${text}`);
+      fs.renameSync(`${file}.tmp`, file);
+      expect(await titles()).toEqual(['LRN-001', 'LRN-900']);
+    });
+
+    it.each(['split', 'new'])('readNamingGaps has the whole answer when a peer file is %s while the others are read', async (what) => {
+      write('LRN-001', 1000, 1);
+      const file = path.join(dir, 'state', 'coherence-journal', 'peers', `${PEER}.${LEARNING_RECORD_KIND}.jsonl`);
+      const added = file.replace(PEER, 'm_late');
+      let done = false;
+      const io = { ...fs } as unknown as JournalFs;
+      io.readSync = ((...args: Parameters<typeof fs.readSync>) => {
+        const n = fs.readSync(...args);
+        if (!done) {
+          done = true;
+          if (what === 'split') { fs.renameSync(file, file.replace(/jsonl$/, '1700000000000.jsonl')); write('LRN-002', 2000, 2); }
+          else fs.copyFileSync(file, added);
+        }
+        return n;
+      }) as typeof fs.readSync;
+      const r = new ReplicatedPeerStreamReader({ stateDir: dir, registry: reg(), selfMachineId: SELF, fsImpl: io, autoRebuild: false });
+      const first = r.readNamingGaps(LEARNING_STORE_KEY, [PEER]);
+      const second = r.readNamingGaps(LEARNING_STORE_KEY, [PEER, 'm_late']);
+      expect((await first).missing).toEqual([]);
+      expect((await first).records.size).toBe(what === 'split' ? 2 : 1);
+      expect((await second).missing).toEqual(what === 'split' ? ['m_late'] : []);
+    });
+
+    it('readNamingGaps names a machine that sent nothing and one whose copy is torn, until it is whole again', async () => {
+      write('LRN-001', 1000, 1);
+      const file = path.join(dir, 'state', 'coherence-journal', 'peers', `${PEER}.${LEARNING_RECORD_KIND}.jsonl`);
+      const whole = fs.readFileSync(file, 'utf-8');
+      const missing = async () => (await reader.readNamingGaps(LEARNING_STORE_KEY, [PEER, 'm_silent'])).missing;
+      expect(await missing()).toEqual(['m_silent']);
+      fs.appendFileSync(file, whole.slice(0, 40));
+      expect(await missing()).toEqual([PEER, 'm_silent']);
+      fs.writeFileSync(file, whole + whole);
+      expect(await missing()).toEqual(['m_silent']);
+    });
+
     it('a failed read is not remembered as an empty store', () => {
       write('LRN-001', 1000, 1);
       const io = { ...fs } as unknown as JournalFs;

@@ -1122,9 +1122,15 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: ({ ctx }) => ctx.config.monitoring,
   },
   {
+    key: 'knowledge',
+    prefixes: ['/knowledge'],
+    description: 'GET /knowledge/catalog (?tag=): the knowledge sources held on this machine, and beside them (`otherMachines`) the entries of this agent\'s other machines. The text of a source stays on the machine that holds it.',
+    build: () => ({ endpoints: ['GET /knowledge/catalog'] }),
+  },
+  {
     key: 'evolution',
     prefixes: ['/evolution'],
-    description: 'Evolution proposals, learnings, gaps and actions. Soft total retention targets preserve open work; finished memory remains in the full-content archive. Read /evolution/retention for pressure/coverage and /evolution/archive for paginated local memory including peer copies.',
+    description: 'Evolution proposals, learnings, gaps and actions. Soft total retention targets preserve open work; finished memory remains in the full-content archive. Read /evolution/retention for pressure/coverage and /evolution/archive for paginated local memory including peer copies. The lists of learnings and actions also name what this agent\'s other machines hold (`otherMachines`; `missing` = machines whose records are not here).',
     build: ({ ctx }) => ({
       enabled: !!ctx.evolution,
       subsystems: ['proposals', 'learnings', 'gaps', 'actions'],
