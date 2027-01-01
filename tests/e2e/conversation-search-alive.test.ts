@@ -132,6 +132,13 @@ describe('conversation search — production wiring', () => {
     expect(meaning.status).toBe(200);
     expect(meaning.body).toMatchObject({ mode: 'meaning', coverage: 1, partial: false });
     expect(meaning.body.results.map((h: { messageId: string }) => h.messageId)).toEqual(['e-agent-1']);
+    for (const mode of ['keyword', 'meaning']) {
+      const path = '/mobile/conversations/search?q=rocket&kind=app&mode=' + mode;
+      const excluded = await send('GET', path + '&sender=user');
+      expect(excluded.body.results).toEqual([]);
+      const included = await send('GET', path + '&sender=agent');
+      expect(included.body).toMatchObject({ count: 1, results: [{ messageId: 'e-agent-1' }] });
+    }
     // The keyword answer carries no meaning field.
     expect(tokenRead.body.coverage).toBeUndefined();
   });

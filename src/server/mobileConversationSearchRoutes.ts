@@ -24,6 +24,7 @@
  * `false` ⇒ meaning answers 503 `meaning-unavailable`, keyword is untouched). No LLM calls.
  */
 import { Router, type Request, type Response } from 'express';
+import { MEDIA_KINDS, type MediaKind } from '../core/appMediaTypes.js';
 import type { InstarConfig } from '../core/types.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
 import { deviceMayUse, devicePersonOf, isMobileNativeEnabled } from './mobilePairingRoutes.js';
@@ -53,10 +54,60 @@ export function isMeaningSearchEnabled(config: InstarConfig): boolean {
 
 export type SearchPlatform = 'app' | 'telegram' | 'slack';
 
+export interface SearchFilters {
+  kind?: SearchPlatform;
+  sender?: 'user' | 'agent';
+  media?: MediaKind;
+  startAt?: string;
+  before?: string;
+}
+
+function validDay(v: unknown): v is string {
+  return typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) &&
+    isoOf(v)?.slice(0, 10) === v;
+}
+
+function validInstant(v: unknown): v is string {
+  return typeof v === 'string' && v.length === 24 && isoOf(v) === v;
+}
+
+function isMediaKind(v: unknown): v is MediaKind {
+  return typeof v === 'string' && MEDIA_KINDS.has(v);
+}
+
+function readFilters({ kind, sender, media, from, through, startAt, before }: Request['query']): SearchFilters | false | undefined {
+  if (kind !== undefined && kind !== 'app' && kind !== 'telegram' && kind !== 'slack') return false;
+  if (sender !== undefined && sender !== 'user' && sender !== 'agent') return false;
+  if (from !== undefined && !validDay(from)) return false;
+  if (through !== undefined && !validDay(through)) return false;
+  if (media !== undefined && !isMediaKind(media)) return false;
+  if (startAt !== undefined && !validInstant(startAt)) return false;
+  if (before !== undefined && !validInstant(before)) return false;
+  if ((from || through) && (startAt || before)) return false;
+  const start = from ? new Date(from).toISOString() : startAt;
+  const end = through ? new Date(Date.parse(through) + 86_400_000).toISOString() : before;
+  if (end && (!validInstant(end) || (start && start >= end))) return false;
+  if (!kind && !sender && !media && !start && !end) return undefined;
+  return { ...(kind && { kind }), ...(sender && { sender }), ...(media && { media }),
+    ...(start && { startAt: start }), ...(end && { before: end }) };
+}
+
+function filterQuery(filters?: SearchFilters): string {
+  return filters ? '&' + new URLSearchParams({ ...filters }).toString() : '';
+}
+
+export function matchesFilters(h: Pick<ConversationSearchHit, 'platform' | 'fromUser' | 'at'>, f?: SearchFilters): boolean {
+  if (!f) return true;
+  return (!f.kind || h.platform === f.kind) && (!f.sender || h.fromUser === (f.sender === 'user')) &&
+    (!f.startAt || h.at >= f.startAt) && (!f.before || h.at < f.before);
+}
+
 /** One hit as the app receives it. */
 export interface ConversationSearchHit {
   ref: string;
   platform: SearchPlatform;
+  /** Only the requested matching kind, never attachment records. */
+  media?: MediaKind;
   /** Slack only: the machine that holds the conversation (the history read's `machine=`). */
   machine?: string;
   title: string | null;
@@ -140,7 +191,7 @@ function hitFrom(base: Omit<ConversationSearchHit, 'snippet' | 'marks' | 'rank'>
  */
 export function searchLocal(
   deps: ConversationSearchRouteDeps,
-  q: { terms: string[]; limit: number; only: string | null; nativeUserLeadsOnly?: boolean },
+  q: { terms: string[]; limit: number; only: string | null; nativeUserLeadsOnly?: boolean; filters?: SearchFilters },
   access: { may: (accessKey: string) => boolean; mayReadApp: (key: string, m: Parameters<MobilePairingService['mayReadStored']>[2]) => boolean },
 ): LocalSearchResult {
   const out: ConversationSearchHit[] = [];
@@ -149,7 +200,7 @@ export function searchLocal(
   const { terms, only, nativeUserLeadsOnly } = q;
   if (terms.length === 0) return { results: [], capped, unsearched };
   const self = deps.machineId();
-  const want = (p: SearchPlatform) => (!nativeUserLeadsOnly || p === 'app') && (!only || only.startsWith(`${p}:`));
+  const want = (p: SearchPlatform) => (!q.filters?.media || p !== 'slack') && (!q.filters?.kind || q.filters.kind === p) && (!nativeUserLeadsOnly || p === 'app') && (!only || only.startsWith(`${p}:`));
 
   // App conversations: the store, newest first, bounded.
   const svc = deps.service;
@@ -181,15 +232,18 @@ export function searchLocal(
       for (;;) {
         // Reads the original native event bytes, not a search projection.
         const page = svc.store.browseMessages(key, before, 100);
+        if (page.incomplete && !unsearched.includes('app')) unsearched.push('app');
         for (const m of page.messages) {
           if (!access.mayReadApp(key, m)) continue;
           if (nativeUserLeadsOnly && (m.role !== 'operator' || m.systemSource || !POSITION_ID_RE.test(m.eventId))) continue;
+          const media = q.filters?.media;
+          if (media && !m.attachments?.some(a => a.kind === media)) continue;
           const text = typeof m.text === 'string' ? m.text : '';
           const found = termMarks(text, terms);
           if (!found.all) continue;
           const at = isoOf(m.at);
           if (!at) continue;
-          out.push(hitFrom({ ref: `app:${key.toLowerCase()}`, platform: 'app', title, messageId: m.eventId, at, fromUser: m.role === 'operator' }, text, found.marks));
+          out.push(hitFrom({ ref: `app:${key.toLowerCase()}`, platform: 'app', ...(media && { media }), title, messageId: m.eventId, at, fromUser: m.role === 'operator' }, text, found.marks));
         }
         here += page.messages.length;
         scanned += page.messages.length;
@@ -209,17 +263,21 @@ export function searchLocal(
     }
     if (topics.size > 0) {
       const tm = deps.topicMemory?.() ?? null;
-      const rows = tm ? tm.searchKeyword(ftsMatchExpression(terms), [...topics.keys()], Math.min(150, q.limit * 3), HIGHLIGHT_OPEN, HIGHLIGHT_CLOSE) : null;
+      const candidates = q.filters ? 150 : Math.min(150, q.limit * 3);
+      const rows = tm ? tm.searchKeyword(ftsMatchExpression(terms), [...topics.keys()], candidates, HIGHLIGHT_OPEN, HIGHLIGHT_CLOSE, q.filters) : null;
+      if (q.filters && rows?.length === candidates) capped = true;
       if (rows === null) unsearched.push('telegram');
       for (const r of rows ?? []) {
         const at = isoOf(r.timestamp);
         if (!at || !Number.isSafeInteger(r.messageId)) continue;
+        const media = q.filters?.media;
+        if (media && (!r.fromUser || !svc?.store.getPlatformMedia(`telegram:${r.topicId}`, String(r.messageId))?.attachments.some(a => a.kind === media))) continue;
         const shown = deviceTextForRow(r.text);
         const parsed = marksFromHighlight(r.marked);
         // The index's own spans when the text the phone sees is the indexed text; else the word matcher.
         const marks = parsed && parsed.text === shown ? parsed.marks : termMarks(shown, terms).marks;
         const messageId = deps.telegramHistoryId?.(r.topicId, r.messageId, r.fromUser) ?? `${r.fromUser ? 'in' : 'out'}:${r.messageId}`;
-        out.push(hitFrom({ ref: `telegram:${r.topicId}`, platform: 'telegram', title: topics.get(r.topicId) ?? null, messageId, at, fromUser: r.fromUser, ...(r.replyToMessageId !== undefined ? { replyToMessageId: r.replyToMessageId } : {}) }, shown, marks));
+        out.push(hitFrom({ ref: `telegram:${r.topicId}`, platform: 'telegram', ...(media && { media }), title: topics.get(r.topicId) ?? null, messageId, at, fromUser: r.fromUser, ...(r.replyToMessageId !== undefined ? { replyToMessageId: r.replyToMessageId } : {}) }, shown, marks));
       }
     }
   }
@@ -249,7 +307,8 @@ export function searchLocal(
   }
 
   out.sort(compareHits);
-  return { results: dedupeHits(out).slice(0, q.limit), capped, unsearched };
+  const visible = q.filters ? out.filter(h => matchesFilters(h, q.filters)) : out;
+  return { results: dedupeHits(visible).slice(0, q.limit), capped, unsearched };
 }
 
 /** The same message from two sources or machines collapses to its first (best-ranked) copy. */
@@ -292,7 +351,7 @@ export function sanitizePeerHit(raw: unknown, machineId: string): ConversationSe
   const replyToMessageId = platform === 'telegram' ? messageNumber(r.replyToMessageId) : undefined;
   const title = typeof r.title === 'string' ? r.title.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 128) : null;
   return {
-    ref, platform, ...(platform === 'slack' ? { machine: machineId } : {}), title, messageId: r.messageId, at, fromUser: r.fromUser,
+    ref, platform, ...(isMediaKind(r.media) && platform !== 'slack' ? { media: r.media } : {}), ...(platform === 'slack' ? { machine: machineId } : {}), title, messageId: r.messageId, at, fromUser: r.fromUser,
     ...(replyToMessageId !== undefined ? { replyToMessageId } : {}), snippet: r.snippet, marks, rank,
   };
 }
@@ -305,8 +364,9 @@ async function searchPeers(ctx: PoolReadCtx, path: string, waits: PeerWaits): Pr
   results: Array<{ machineId: string; body: Record<string, unknown> }>; failed: string[]; waiting: ReturnType<typeof waitingFields>;
 }> {
   const results: Array<{ machineId: string; body: Record<string, unknown> }> = [];
-  const failed: string[] = [];
-  const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
+  const available = ctx.resolvePeerUrls?.() ?? [];
+  const peers = available.slice(0, 16);
+  const failed = available.slice(16).map(p => p.machineId);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   const parts: PeerPart<unknown>[] = [];
   waits.retain(peers.map((p) => p.machineId));
@@ -327,8 +387,9 @@ async function searchPeers(ctx: PoolReadCtx, path: string, waits: PeerWaits): Pr
       const body = JSON.parse(text) as Record<string, unknown>;
       // The conversation is not on that machine: nothing there, not a failure. Any other refusal
       // (an older machine without this route, search off there) means its messages were not searched.
-      if (r.status === 404 && body.error === 'unknown-conversation') return { kind: 'empty' };
+      if (r.status === 404 && body?.error === 'unknown-conversation') return { kind: 'empty' };
       if (!r.ok) return { kind: 'failed', reason: `HTTP ${r.status}`, silent: r.status >= 500 };
+      if (!body || !Array.isArray(body.results)) return { kind: 'failed', reason: 'invalid-results', silent: false };
       return { kind: 'page', value: body, bytes: 0 };
     });
     if (!('fresh' in part)) { parts.push(part); failed.push(p.machineId); } // named in failedMachines, and the answer says partial
@@ -352,6 +413,8 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
     if (req.query.scope !== undefined && req.query.scope !== 'pool') { res.status(400).json({ error: 'invalid-scope' }); return; }
     const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     if (query.length < 1 || query.length > MAX_QUERY_CHARS) { res.status(400).json({ error: 'bad-query', detail: 'Type 1-200 characters to search for.' }); return; }
+    const filters = readFilters(req.query);
+    if (filters === false) { res.status(400).json({ error: 'bad-filters' }); return; }
     const rawLimit = Number(req.query.limit);
     const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(MAX_LIMIT, Math.floor(rawLimit)) : DEFAULT_LIMIT;
     let only: string | null = null;
@@ -368,10 +431,10 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
       if (!pool && !heldHere(deps, only)) { res.status(404).json({ error: 'unknown-conversation' }); return; }
     }
     const terms = searchTerms(query);
-    if (mode === 'meaning') { await meaningSearch(deps, req, res, { query, terms, limit, only, pool, person, may, waits }); return; }
+    if (mode === 'meaning') { await meaningSearch(deps, req, res, { query, terms, limit, only, pool, person, may, waits, filters }); return; }
     let local: LocalSearchResult;
     try {
-      local = searchLocal(deps, { terms, limit, only }, { may, mayReadApp: (key, m) => deps.pairing.mayReadStored(person, key, m) });
+      local = searchLocal(deps, { terms, limit: filters ? Infinity : limit, only, filters }, { may, mayReadApp: (key, m) => deps.pairing.mayReadStored(person, key, m) });
     } catch (err) {
       deps.service.deps.reportDegradation?.('AppConversations.search', err instanceof Error ? err.message : String(err));
       res.status(503).json({ error: 'search-unavailable', detail: 'Search could not read the conversations right now. Try again shortly.' });
@@ -380,28 +443,13 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
     const base = { query, mode: 'keyword' as const, ref: only };
     // A team phone reads what this machine holds (as the list does): a peer's rows cannot be judged here. The answer says so.
     if (!pool || person?.role === 'team' || terms.length === 0 || !deps.pool) {
-      res.json({ ...base, ...ownScope(pool, person), results: local.results, partial: local.capped || local.unsearched.length > 0, failedMachines: [], capped: local.capped, unsearched: local.unsearched });
+      res.json({ ...base, ...ownScope(pool, person), ...resultPage(local.results, limit, filters), partial: local.capped || local.unsearched.length > 0, failedMachines: local.unsearched.length ? [deps.machineId()] : [], capped: local.capped, unsearched: local.unsearched });
       return;
     }
-    const path = `/mobile/conversations/search?mode=keyword&limit=${limit}&q=${encodeURIComponent(query)}${only ? `&ref=${encodeURIComponent(only)}` : ''}`;
+    const path = `/mobile/conversations/search?mode=keyword&limit=${filters ? MAX_LIMIT : limit}&q=${encodeURIComponent(query)}${only ? `&ref=${encodeURIComponent(only)}` : ''}${filterQuery(filters)}`;
     const peers = await searchPeers(deps.pool, path, waits);
-    let capped = local.capped;
-    const unsearched = new Set<SearchPlatform>(local.unsearched);
-    const all: ConversationSearchHit[] = [...local.results];
-    for (const p of peers.results) {
-      if (p.body.capped === true) capped = true;
-      for (const u of Array.isArray(p.body.unsearched) ? p.body.unsearched : []) if (u === 'app' || u === 'telegram' || u === 'slack') unsearched.add(u);
-      for (const raw of Array.isArray(p.body.results) ? p.body.results.slice(0, MAX_LIMIT) : []) {
-        const h = sanitizePeerHit(raw, p.machineId);
-        // Judged on THIS machine: an app conversation not replicated here is not shown to a phone that needs its owner record (fail closed).
-        if (h && may(accessKeyOf(h.ref)) && !deletedAppConversation(deps.service!, h.platform, accessKeyOf(h.ref))) all.push(h);
-      }
-    }
-    // Local hits sort ahead of an equal peer copy, so the dedupe keeps this machine's row.
-    const ordered = all.map((h, i) => ({ h, i })).sort((a, b) => compareHits(a.h, b.h) || a.i - b.i).map((x) => x.h);
-    const results = dedupeHits(ordered).slice(0, limit);
-    const failedMachines = [...new Set(peers.failed)].sort();
-    res.json({ ...base, ...(req.query.waiting === '1' && peers.waiting.waiting ? { pool: peers.waiting } : {}), results, partial: failedMachines.length > 0 || capped || unsearched.size > 0, failedMachines, capped, unsearched: [...unsearched] });
+    res.json({ ...base, ...(req.query.waiting === '1' && peers.waiting.waiting ? { pool: peers.waiting } : {}),
+      ...mergeSearch(deps, local, peers, may, only, limit, filters) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });
@@ -411,6 +459,14 @@ export function createConversationSearchRouter(deps: ConversationSearchRouteDeps
     }
   });
   return router;
+}
+
+// Count only visible, distinct hits before paging. A peer total cannot be
+// trusted here, as some of its conversations may have been deleted here.
+function resultPage(hits: ConversationSearchHit[], limit: number, filters?: SearchFilters) {
+  return filters
+    ? { results: hits.slice(0, limit), filtered: true, count: hits.length, more: hits.length > limit }
+    : { results: hits.slice(0, limit) };
 }
 
 /** Every machine was asked for, but a team phone is answered from this one only: the answer names that scope and nothing about the others. */
@@ -423,7 +479,7 @@ const meaningUnavailable = (res: Response, reason: 'off' | 'no-index' | 'model-f
 /** `mode=meaning` (§4): the same visibility, shape and pool rules as keyword, ranked by meaning. */
 async function meaningSearch(
   deps: ConversationSearchRouteDeps, req: Request, res: Response,
-  q: { query: string; terms: string[]; limit: number; only: string | null; pool: boolean; person: ReturnType<typeof devicePersonOf>; may: (accessKey: string) => boolean; waits: PeerWaits },
+  q: { query: string; terms: string[]; limit: number; only: string | null; pool: boolean; person: ReturnType<typeof devicePersonOf>; may: (accessKey: string) => boolean; waits: PeerWaits; filters?: SearchFilters },
 ): Promise<void> {
   if (!isMeaningSearchEnabled(deps.config)) { meaningUnavailable(res, 'off'); return; }
   const meaning = deps.meaning?.() ?? null;
@@ -438,7 +494,7 @@ async function meaningSearch(
   }
   let local: LocalSearchResult;
   try {
-    local = searchMeaningLocal(deps, meaning, { queryVec, terms: q.terms, limit: q.limit, only: q.only }, {
+    local = searchMeaningLocal(deps, meaning, { queryVec, terms: q.terms, limit: q.filters ? Infinity : q.limit, only: q.only, filters: q.filters }, {
       may: q.may, mayReadApp: (key, m) => deps.pairing.mayReadStored(q.person, key, m),
     });
   } catch (err) {
@@ -446,33 +502,52 @@ async function meaningSearch(
     meaningUnavailable(res, 'index-failed');
     return;
   }
+  const { filters, limit } = q;
   const base = { query: q.query, mode: 'meaning' as const, ref: q.only };
   const ownCoverage = meaning.coverage();
   if (!q.pool || q.person?.role === 'team' || !deps.pool) {
-    res.json({ ...base, ...ownScope(q.pool, q.person), results: local.results, partial: local.capped || local.unsearched.length > 0, failedMachines: [], capped: local.capped, unsearched: local.unsearched, coverage: ownCoverage });
+    res.json({ ...base, ...ownScope(q.pool, q.person), ...resultPage(local.results, limit, filters), partial: local.capped || local.unsearched.length > 0, failedMachines: local.unsearched.length ? [deps.machineId()] : [], capped: local.capped, unsearched: local.unsearched, coverage: ownCoverage });
     return;
   }
-  const path = `/mobile/conversations/search?mode=meaning&limit=${q.limit}&q=${encodeURIComponent(q.query)}${q.only ? `&ref=${encodeURIComponent(q.only)}` : ''}`;
+  const path = `/mobile/conversations/search?mode=meaning&limit=${filters ? MAX_LIMIT : limit}&q=${encodeURIComponent(q.query)}${q.only ? `&ref=${encodeURIComponent(q.only)}` : ''}${filterQuery(filters)}`;
   const peers = await searchPeers(deps.pool, path, q.waits);
-  let capped = local.capped;
   let coverage = ownCoverage;
+  for (const p of peers.results) {
+    const c = p.body.coverage;
+    if (typeof c === 'number' && Number.isFinite(c) && c >= 0 && c <= 1) coverage = coverage === null ? c : Math.min(coverage, c);
+  }
+  res.json({ ...base, ...(req.query.waiting === '1' && peers.waiting.waiting ? { pool: peers.waiting } : {}),
+    ...mergeSearch(deps, local, peers, q.may, q.only, limit, filters), coverage });
+}
+
+function mergeSearch(
+  deps: ConversationSearchRouteDeps, local: LocalSearchResult, peers: Awaited<ReturnType<typeof searchPeers>>,
+  may: (key: string) => boolean, only: string | null, limit: number, filters?: SearchFilters,
+) {
+  const failed = new Set(peers.failed);
+  if (local.unsearched.length) failed.add(deps.machineId());
+  let capped = local.capped;
   const unsearched = new Set<SearchPlatform>(local.unsearched);
   const all: ConversationSearchHit[] = [...local.results];
   for (const p of peers.results) {
-    if (p.body.capped === true) capped = true;
-    // The pool's coverage is the lowest of the machines that answered (the most "still learning").
-    const c = p.body.coverage;
-    if (typeof c === 'number' && Number.isFinite(c) && c >= 0 && c <= 1) coverage = coverage === null ? c : Math.min(coverage, c);
+    if (!Array.isArray(p.body.results) || (filters && p.body.filtered !== true)) {
+      failed.add(p.machineId);
+      continue;
+    }
+    if (p.body.capped === true || (filters && p.body.more === true)) capped = true;
+    if (Array.isArray(p.body.unsearched) && p.body.unsearched.length) failed.add(p.machineId);
     for (const u of Array.isArray(p.body.unsearched) ? p.body.unsearched : []) if (u === 'app' || u === 'telegram' || u === 'slack') unsearched.add(u);
-    for (const raw of Array.isArray(p.body.results) ? p.body.results.slice(0, MAX_LIMIT) : []) {
+    for (const raw of p.body.results.slice(0, MAX_LIMIT)) {
       const h = sanitizePeerHit(raw, p.machineId);
-      if (h && q.may(accessKeyOf(h.ref)) && !deletedAppConversation(deps.service!, h.platform, accessKeyOf(h.ref))) all.push(h);
+      // Judged on THIS machine: an app conversation not replicated here is not shown to a phone that needs its owner record (fail closed).
+      if (h && (!filters?.media || h.media === filters.media) && (!only || only === h.ref) && matchesFilters(h, filters) && may(accessKeyOf(h.ref)) && !deletedAppConversation(deps.service!, h.platform, accessKeyOf(h.ref))) all.push(h);
     }
   }
+  // Local hits sort ahead of an equal peer copy, so the dedupe keeps this machine's row.
   const ordered = all.map((h, i) => ({ h, i })).sort((a, b) => compareHits(a.h, b.h) || a.i - b.i).map((x) => x.h);
-  const results = dedupeHits(ordered).slice(0, q.limit);
-  const failedMachines = [...new Set(peers.failed)].sort();
-  res.json({ ...base, ...(req.query.waiting === '1' && peers.waiting.waiting ? { pool: peers.waiting } : {}), results, partial: failedMachines.length > 0 || capped || unsearched.size > 0, failedMachines, capped, unsearched: [...unsearched], coverage });
+  const page = resultPage(dedupeHits(ordered), limit, filters);
+  const failedMachines = [...failed].sort();
+  return { ...page, partial: failedMachines.length > 0 || capped || unsearched.size > 0, failedMachines, capped, unsearched: [...unsearched] };
 }
 
 /** Does this machine hold the conversation a ref names? */
