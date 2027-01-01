@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-longer-history-and-pairing-note",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T05:23:48.922Z",
+  "artifactPath": "upgrades/side-effects/group-longer-history-and-pairing-note.md",
+  "artifactSha256": "36b767a27705fd3e887f3584175e9d484dfd4184d6f821025f5d645b4cd126c6",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffDashboardJournal.ts",
+    "src/core/CoherenceJournal.ts",
+    "src/threadline/AgentTrustManager.ts",
+    "tests/e2e/threadline-verified-pairing-alive.test.ts",
+    "tests/unit/ChiefOfStaffDashboardJournal.test.ts",
+    "tests/unit/CoherenceJournal-read-complete.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections. The first lets two readers take in one growing history up to 128 MiB instead of 64; what is written stays the same. The second records one internal note for an accepted invitation that was not finished within three days; it sends nothing, gives no permission and changes no level of trust. No secret store is touched and nothing is deleted.",
+  "eli16Path": "upgrades/side-effects/longer-history-and-pairing-note.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-longer-history-and-pairing-note.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dcc8d737d456d588f380fe69dbb111cd6f51085a71882852c3b123b1d7b96543",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T05:23:49.435Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The note rides along with the existing six-hour check, and the history is read no more often than before."
+  }
+}

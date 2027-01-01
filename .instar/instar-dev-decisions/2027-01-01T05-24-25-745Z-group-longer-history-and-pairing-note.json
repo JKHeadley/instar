@@ -1,0 +1,109 @@
+{
+  "ts": "2027-01-01T05:24:25.745Z",
+  "slug": "group-longer-history-and-pairing-note",
+  "headCommit": "7f816cf3aaebcdd05ab3df7faa213771f32c4d28",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 75,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffDashboardJournal.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/threadline/AgentTrustManager.ts"
+    ],
+    "addedLines": 65,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dcc8d737d456d588f380fe69dbb111cd6f51085a71882852c3b123b1d7b96543",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The note rides along with the existing six-hour check, and the history is read no more often than before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections. The first lets two readers take in one growing history up to 128 MiB instead of 64; what is written stays the same. The second records one internal note for an accepted invitation that was not finished within three days; it sends nothing, gives no permission and changes no level of trust. No secret store is touched and nothing is deleted.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T05-23-48-922Z-group-longer-history-and-pairing-note-0847995d.json",
+      "hash": "27daf95a22a95f69e855d88363e29c7df3219141",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-longer-history-and-pairing-note.md",
+      "hash": "ec26ce7c661003438053df46b7a27afac14959df",
+      "stagedHash": "ec26ce7c661003438053df46b7a27afac14959df"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 87
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "8231cb44b1aefc0b8e5459812b729c7c6a9fbb57",
+        "stagedBlob": "52f301877c104237a104ee2ce4f163ec49bc45f5"
+      },
+      {
+        "path": "src/core/ChiefOfStaffDashboardJournal.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "089ecbb3fe65f7142ece664b206affb3dab4fcbe",
+        "stagedBlob": "a90a2cc1d3076e1327f3007df799bef73d938433"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "52cc65c4fc075e5697a1245b43f8c484746cf6ec",
+        "stagedBlob": "986043d6065ae514ebe1af7f516bda921f3eeebc"
+      },
+      {
+        "path": "src/threadline/AgentTrustManager.ts",
+        "added": 49,
+        "deleted": 3,
+        "baseBlob": "9667e7f20fffc6a4de5956c191e7c22fbe8772c3",
+        "stagedBlob": "6b188607f1ab67cec02da4743ec38e2771c7ce88"
+      }
+    ]
+  }
+}
