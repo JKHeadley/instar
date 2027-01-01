@@ -73,6 +73,22 @@ describe('CorrectionLoopDriver', () => {
       expect(d.attentionRoute).not.toHaveBeenCalled();
     });
 
+    it('uses the time of the newest message and skips the memory suggestion after withdrawal', async () => {
+      const l = fresh();
+      for (const i of [1, 2, 3, 4]) {
+        l.record({ kind: 'user-preference', learning: 'Sort the shells by size.', scrubbedSummary: 'Shell order',
+          deterministicWeight: 3, topicId: 1, messageId: i, sessionId: `shell-${i}`,
+          detectedAt: `2026-05-0${i}T10:00:00Z` });
+      }
+      const preferences = await import('../../src/core/PreferencesManager.js');
+      const recordPreference = vi.fn(() => { throw new preferences.WithdrawnPreference(); });
+      const d = deps({ recordPreference, messageTime: (_, id) => `2026-04-0${5 - id}T10:00:00Z` });
+      const result = await new CorrectionLoopDriver(l, new CorrectionAnalyzer(l), d.deps).route();
+      expect(recordPreference).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: '2026-04-04T10:00:00.000Z' }));
+      expect(result.toPreferences).toBe(0);
+      expect(d.addAction).not.toHaveBeenCalled();
+    });
+
     it('routes one clustered preference once and retires every supporting paraphrase', async () => {
       const l = fresh();
       [
@@ -228,6 +244,7 @@ describe('CorrectionLoopDriver', () => {
       expect(result.toPreferences).toBe(1);
       expect(d.recordPreference).toHaveBeenCalledWith({
         learning: records[3][0], dedupeKey: earliestKey, confidence: records[3][2],
+        recordedAt: '2026-06-02T10:00:00.000Z',
       });
       expect(d.addAction.mock.calls[0][0].title).toContain(records[3][1]);
     });
