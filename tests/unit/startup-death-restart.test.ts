@@ -90,6 +90,17 @@ describe('wireStartupDeathRestart', () => {
   });
   afterEach(() => { handle.dispose(); vi.useRealTimers(); });
 
+  it('checks the exited session again when the retry timer fires', async () => {
+    const taken = vi.fn(() => false);
+    deps.startupRetryTaken = taken;
+    die(STARTUP_DEATH_REASON, { id: 'amber' });
+    expect(taken).not.toHaveBeenCalled();
+    taken.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(STARTUP_DEATH_RETRY_DELAYS_MS[0]);
+    expect(taken).toHaveBeenCalledWith('amber');
+    expect(deps.respawn).not.toHaveBeenCalled();
+  });
+
   it('restarts after 30 s, then 120 s, then raises one attention item and restarts no more', async () => {
     die();
     await vi.advanceTimersByTimeAsync(STARTUP_DEATH_RETRY_DELAYS_MS[0] - 1);
