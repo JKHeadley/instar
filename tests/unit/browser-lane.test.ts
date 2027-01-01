@@ -3,6 +3,8 @@
  * time per machine. Every case uses a throwaway lock path and injected holder
  * liveness, so nothing here starts Chrome or touches the shared lane.
  */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -184,7 +186,7 @@ describe('warmChrome — pays the cold first Chrome start before any case runs, 
   }
 
   const none = () => [] as number[];
-  const fast = { chromePath: () => '/fake/chrome', timeoutMs: 400, cleanupMs: 200, minWorkMs: 0, platform: 'darwin' as const, processesUsing: none };
+  const fast = { chromePath: () => '/fake/chrome', timeoutMs: 400, cleanupMs: 200, minWorkMs: 0, platform: 'darwin' as const, processesUsing: none, endProcesses: () => {} };
 
   function fake(o: { open?: () => Promise<unknown>; close?: () => Promise<unknown> } = {}) {
     const calls: string[] = [];
@@ -267,12 +269,35 @@ describe('warmChrome — pays the cold first Chrome start before any case runs, 
   it('a close that resolves while a process still uses the profile is uncertain, and the profile is kept', async () => {
     const f = fake();
     const t0 = Date.now();
-    expect(await warm({ ...fast, createBrowser: f.createBrowser, processesUsing: () => [4242] })).toBe('uncertain');
-    expect(Date.now() - t0).toBeLessThan(1_000);
+    const ended: number[][] = []; // it is ended, and stays all the same
+    expect(await warm({ ...fast, timeoutMs: 2_600, cleanupMs: 2_400, createBrowser: f.createBrowser, processesUsing: () => [4242], endProcesses: (pids) => { ended.push(pids); } })).toBe('uncertain');
+    expect(Date.now() - t0).toBeLessThan(3_000);
+    expect(ended[0]).toEqual([4242]);
     expect(f.calls).toEqual(['create', 'open:about:blank', 'close']);
     expect(fs.existsSync(f.dirs[0])).toBe(true);
     roots.push(f.dirs[0]);
   });
+
+  it('ends a process that a closed browser left behind on its profile, and no other', async () => {
+    let left: ChildProcess | undefined;
+    let beside: ChildProcess | undefined; // another lane's browser: its folder is not ours, though its name begins the same
+    const start = (dir: string) => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '--', `--user-data-dir=${dir}`], { stdio: 'ignore' });
+    const createBrowser = async (dir: string): Promise<WarmableBrowser> => ({
+      open: async () => {
+        left = start(dir);
+        beside = start(`${dir}-beside`);
+        roots.push(dir);
+        throw new Error('cdp-timeout:Target.setAutoAttach');
+      },
+      close: async () => {}, // ends the browser itself, not this one
+    });
+    try {
+      // The real look at the process table and the real end.
+      expect(await warm({ ...fast, timeoutMs: 10_000, cleanupMs: 9_800, createBrowser, processesUsing: undefined, endProcesses: undefined })).toBe('failed');
+      expect(left!.signalCode ?? (await once(left!, 'exit'))[1]).toBe('SIGKILL');
+      expect([beside!.exitCode, beside!.signalCode, beside!.kill(0)]).toEqual([null, null, true]);
+    } finally { left?.kill('SIGKILL'); beside?.kill('SIGKILL'); }
+  }, 30_000);
 
   it('a process that leaves the profile after a few checks is waited for; an unreadable process table is uncertain', async () => {
     let n = 0;
