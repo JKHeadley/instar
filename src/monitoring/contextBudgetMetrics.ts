@@ -214,6 +214,23 @@ export function computeOverallRework(ledger: ContextBudgetMetricsDeps['ledger'],
 
 /** Compute the §11 metrics. Bounded: ≤ 50 sessions, ≤ 50 topics, ≤ 48 series points per session. */
 export function computeContextBudgetMetrics(deps: ContextBudgetMetricsDeps, q: ContextBudgetMetricsQuery = {}) {
+  const steps = contextBudgetMetricsSteps(deps, q);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+export async function computeContextBudgetMetricsAsync(deps: ContextBudgetMetricsDeps, q: ContextBudgetMetricsQuery = {}) {
+  const steps = contextBudgetMetricsSteps(deps, q);
+  let step = steps.next();
+  while (!step.done) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    step = steps.next();
+  }
+  return step.value;
+}
+
+function* contextBudgetMetricsSteps(deps: ContextBudgetMetricsDeps, q: ContextBudgetMetricsQuery) {
   const now = (deps.now ?? Date.now)();
   const weights = deps.weights ?? COST_WEIGHTS;
   const sinceHours = Math.min(MAX_SINCE_HOURS, q.sinceHours ?? DEFAULT_SINCE_HOURS);
@@ -239,17 +256,19 @@ export function computeContextBudgetMetrics(deps: ContextBudgetMetricsDeps, q: C
       topicLastTs.set(b.topicId, Math.max(topicLastTs.get(b.topicId) ?? 0, b.lastTs));
     }
   }
+  yield;
   const scopedIds = q.topicId !== undefined ? (topicSessions.get(q.topicId) ?? []) : undefined;
   const totals = !ledger || (scopedIds && scopedIds.length === 0) ? [] : ledger.sessionRequestTotals({ sinceMs, limit: MAX_SESSIONS, ...(scopedIds ? { sessionIds: scopedIds } : {}) });
   // Uncapped: the overall numbers never depend on the per-session list's bound.
   const overallTotals = ledger ? ledger.windowTotals({ sinceMs, ...(scopedIds ? { sessionIds: scopedIds } : {}) }) : null;
 
-  const sessions = totals.map((t) => {
+  const sessions = [];
+  for (const t of totals) {
     const lag = ledger!.sessionScanLag(t.sessionId, { now, toleranceMs: POLLER_LAG_TOLERANCE_MS });
     const rework = reworkWithFreshness(ledger!.reworkForSession(t.sessionId, { sinceMs, windowTurns: REWORK_WINDOW_TURNS }), lag);
     const ctxSeries = ledger!.contextSizeSeries(t.sessionId, { sinceMs, maxPoints: SERIES_POINTS });
     const prompts = ledger!.promptsInContext(t.sessionId);
-    return {
+    sessions.push({
       sessionId: t.sessionId,
       topicId: sessionTopic.get(t.sessionId) ?? null,
       firstTs: t.firstTs,
@@ -267,8 +286,9 @@ export function computeContextBudgetMetrics(deps: ContextBudgetMetricsDeps, q: C
         compactions: prompts.compactions,
         lastCompactionAt: prompts.lastCompactionAt,
       },
-    };
-  });
+    });
+    yield;
+  }
 
   // ── Topics ──
   const root = contextLayersRoot(deps.stateDir);
@@ -284,7 +304,8 @@ export function computeContextBudgetMetrics(deps: ContextBudgetMetricsDeps, q: C
   // Most recently active first (operator prompts), then by id; the cut is flagged.
   const orderedTopics = [...topicIds].sort((a, b) => (topicLastTs.get(b) ?? 0) - (topicLastTs.get(a) ?? 0) || a - b);
   const topicsTruncated = orderedTopics.length > MAX_TOPICS;
-  const topics = orderedTopics.slice(0, MAX_TOPICS).map((topicId) => {
+  const topics = [];
+  for (const topicId of orderedTopics.slice(0, MAX_TOPICS)) {
     const key = String(topicId);
     const mine = sessions.filter((s) => s.topicId === topicId);
     const allIds = topicSessions.get(topicId) ?? [];
@@ -297,14 +318,25 @@ export function computeContextBudgetMetrics(deps: ContextBudgetMetricsDeps, q: C
     const latest = [...mine].sort((a, b) => b.lastTs - a.lastTs)[0];
     const capture = (deps.topicIntentStore?.read(topicId).telemetry?.capture ?? null) as Record<string, unknown> | null;
     const corpus = deps.topicMemory?.operatorCorpusSize(topicId) ?? null;
+    yield;
+    const archiveBytes = deps.layers.archive.topicBytes(key);
+    yield;
+    const layerBytes = deps.layers.store.topicBytes(key);
+    yield;
     const g = recordGrowth(root, key, 'ledger-entry', sinceMs);
+    yield;
     const c = recordGrowth(root, key, 'chunk', sinceMs);
+    yield;
+    const anchorLedger = measureAnchorLedger(deps.layers.store, key);
+    yield;
+    const h3 = measureH3(deps.layers.store, key, (id) => deps.topicMemory?.countMessagesAfter?.(topicId, id) ?? null);
+    yield;
     const growth = (r: typeof g) => (r.entries === 0
       ? { status: 'no-records-yet' as const, entries: 0, bytes: 0, writtenPerDay: r.writtenPerDay, truncated: r.truncated }
       : { status: 'measured' as const, ...r, entriesPerDay: +(Object.values(r.writtenPerDay).reduce((a, b) => a + b, 0) / Math.max(1 / 24, sinceHours / 24)).toFixed(3) });
     const noLedger = { unavailable: 'token-ledger-unavailable' as const };
     const noSession = { unavailable: 'no-session-in-window' as const };
-    return {
+    topics.push({
       topicId,
       sessions: mine.map((s) => s.sessionId),
       sessionsInWindow: inWindow,
@@ -324,13 +356,13 @@ export function computeContextBudgetMetrics(deps: ContextBudgetMetricsDeps, q: C
       operatorVerbatimShare: latest
         ? { sessionId: latest.sessionId, ledgerFreshness: latest.ledgerFreshness.status, ...latest.operatorMessages }
         : { unavailable: 'no-session-with-operator-prompts-in-window' },
-      archiveBytes: deps.layers.archive.topicBytes(key),
-      layerBytes: deps.layers.store.topicBytes(key),
+      archiveBytes,
+      layerBytes,
       liveSetBudgetInputs: { g: growth(g), c: growth(c) },
-      anchorLedger: measureAnchorLedger(deps.layers.store, key),
-      h3: measureH3(deps.layers.store, key, (id) => deps.topicMemory?.countMessagesAfter?.(topicId, id) ?? null),
-    };
-  });
+      anchorLedger,
+      h3,
+    });
+  }
 
   // ── Anchors and the ledger (§6.1, §6.2): every topic with layer records on this machine ──
   const allKeys = layerTopicKeys(root);
@@ -351,6 +383,7 @@ export function computeContextBudgetMetrics(deps: ContextBudgetMetricsDeps, q: C
       if (backfill.pendingTopics.length < 50) backfill.pendingTopics.push(k);
     }
     if (b.confirmation === 'expired') backfill.expiredConfirmations++;
+    yield;
   }
   const ledgerTotals = ledgerCounts([]);
   for (const t of topics) {
@@ -360,6 +393,7 @@ export function computeContextBudgetMetrics(deps: ContextBudgetMetricsDeps, q: C
   }
   const al = deps.layers.anchorLedger?.() ?? null;
 
+  yield;
   const spendDays: LayerSpendDay[] = deps.layers.spend.byDay(Math.max(1, Math.ceil(sinceHours / 24)));
   return {
     generatedAt: now,

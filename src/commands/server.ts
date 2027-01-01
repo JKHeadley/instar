@@ -1257,6 +1257,7 @@ let _compactionSentinelForHeal: import('../monitoring/CompactionSentinel.js').Co
 /** True once the canary heal ladder is built on this boot (a staged heal re-seed resumes only then). */
 let _canaryHealWired = false;
 let _contextLayers: import('../monitoring/contextLayers/contextLayersBoot.js').ContextLayers | null = null;
+let _stopByteMeasurements: (() => void) | undefined;
 let _layerTicker: { stop(): void } | null = null;
 let _chunkBuilder: import('../monitoring/contextLayers/chunkBuilder.js').ChunkBuilder | null = null;
 let _inboxCatchUp: import('../monitoring/contextLayers/inboxCatchUp.js').InboxCatchUp | null = null;
@@ -15296,6 +15297,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             forceFileKey: config.secrets?.forceFileKey,
             emitter: replicatedRecordEmitter as unknown as LayerEmitter | undefined,
           });
+          _stopByteMeasurements = _contextLayers.startByteMeasurements();
         } catch (err) {
           DegradationReporter.getInstance().report({
             feature: 'contextBudget.layers',
@@ -41919,6 +41921,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       _requiredAckService?.stop(); // a2a-required-acknowledgment 30-second timer
       try { _topicProfileOrchestrator?.dispose(); } catch { /* @silent-fallback-ok: orchestrator dispose clears timers/locks on shutdown — a dispose fault must not block the shutdown sequence (TOPIC-PROFILE-SPEC §8) */ } // §8 dispose
       spawnManager.dispose(); // §4.4: stop drain loop + clear DRR state
+      _stopByteMeasurements?.();
       summarySentinel.stop();
       memoryMonitor.stop();
       caffeinateManager.stop();

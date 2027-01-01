@@ -119,6 +119,7 @@ export interface FoldCandidate { tmuxSession: string; transcriptPath: string | n
 export interface AttentionNotice { id: string; title: string; summary: string; priority: 'NORMAL' | 'HIGH' | 'URGENT' }
 
 export interface ContextBudgetSentinelDeps {
+  recordEvidence?(row: { kind: 'fired' | 'error'; reason: string; context?: { failedSteps: number } }): void;
   stateDir: string;
   machineId: string;
   coordinator: FoldCoordinator;
@@ -380,30 +381,40 @@ export class ContextBudgetSentinel {
     if (this.ticking) return;
     this.ticking = true;
     this.lastError = null;
-    let clean = true;
+    const failures: string[] = [];
+    const run = async (name: string, fn: () => unknown) => {
+      if (!await this.step(name, fn)) failures.push(name);
+    };
     try {
-      clean = await this.step('quarantine', () => this.reconcileQuarantines()) && clean;
-      clean = await this.step('torn', () => this.escalateTorn()) && clean;
-      clean = await this.step('outbox', () => this.flushOutbox()) && clean;
+      await run('quarantine', () => this.reconcileQuarantines());
+      await run('torn', () => this.escalateTorn());
+      await run('outbox', () => this.flushOutbox());
       if (this.d.canary) {
         const k = this.d.canary;
-        clean = await this.step('canary', () => k.instance.scanYielding(k.sessions(), k.switchOn())) && clean;
+        await run('canary', () => k.instance.scanYielding(k.sessions(), k.switchOn()));
         // Heal and press act only with compaction recovery on (§9.1: off ⇒ today's behaviour, nothing acts).
         let on = false;
         try { on = k.switchOn() === true; } catch { on = false; } // @silent-fallback-ok — an unreadable switch acts on nothing
         // A scan that outlived its step timeout is still moving the ledger: heal and press wait for the next tick.
-        if (on && this.d.heal) { const h = this.d.heal; clean = await this.step('heal', () => (k.instance.scanInFlight() ? undefined : h.tick())) && clean; }
-        if (on && this.d.press) { const pr = this.d.press; clean = await this.step('press', () => (k.instance.scanInFlight() ? undefined : pr.tick())) && clean; }
+        if (on && this.d.heal) { const h = this.d.heal; await run('heal', () => (k.instance.scanInFlight() ? undefined : h.tick())); }
+        if (on && this.d.press) { const pr = this.d.press; await run('press', () => (k.instance.scanInFlight() ? undefined : pr.tick())); }
       }
-      if (this.d.adapterSuite) clean = await this.step('adapter-suite', () => this.maybeRunAdapterSuite(CLAUDE_CODE_FRAMEWORK)) && clean;
-      if (this.d.codexAdapterSuite) clean = await this.step('adapter-suite-codex', () => this.maybeRunAdapterSuite(CODEX_CLI_FRAMEWORK)) && clean;
-      if (this.d.layers && this.d.liveTopics) clean = await this.step('layer-freshness', () => this.checkFreshness()) && clean;
-      if (this.d.holdHealth) clean = await this.step('hold-health', () => this.checkHolds()) && clean;
-      if (this.d.liveTopics) clean = await this.step('eligible-without-fold', () => this.observeEligible()) && clean;
-      clean = await this.step('checkpoints', () => { this.checkpointsPruned += pruneSettledCheckpoints(this.d.stateDir, this.now()).length; }) && clean;
-      clean = await this.step('prune', () => { this.gate.pruneTerminal(); this.orphanGate?.pruneTerminal(); this.d.heal?.prune(); this.d.press?.prune(); }) && clean;
+      if (this.d.adapterSuite) await run('adapter-suite', () => this.maybeRunAdapterSuite(CLAUDE_CODE_FRAMEWORK));
+      if (this.d.codexAdapterSuite) await run('adapter-suite-codex', () => this.maybeRunAdapterSuite(CODEX_CLI_FRAMEWORK));
+      if (this.d.layers && this.d.liveTopics) await run('layer-freshness', () => this.checkFreshness());
+      if (this.d.holdHealth) await run('hold-health', () => this.checkHolds());
+      if (this.d.liveTopics) await run('eligible-without-fold', () => this.observeEligible());
+      await run('checkpoints', () => { this.checkpointsPruned += pruneSettledCheckpoints(this.d.stateDir, this.now()).length; });
+      await run('prune', () => { this.gate.pruneTerminal(); this.orphanGate?.pruneTerminal(); this.d.heal?.prune(); this.d.press?.prune(); });
       // The heartbeat means a WORKING sentinel: a tick with a failed step does not refresh it.
-      if (clean) this.lastTickAt = this.now();
+      if (!failures.length) this.lastTickAt = this.now();
+      try {
+        this.d.recordEvidence?.(failures.length
+          ? { kind: 'error', reason: failures[0], context: { failedSteps: failures.length } }
+          : { kind: 'fired', reason: 'Sentinel round completed' });
+      } catch {
+        // @silent-fallback-ok — evidence is observational and cannot change the heartbeat.
+      }
     } finally {
       this.ticking = false;
     }

@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-context-page-lets-others-pass",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T19:24:22.224Z",
+  "artifactPath": "upgrades/side-effects/group-context-page-lets-others-pass.md",
+  "artifactSha256": "91f62c96be9299cd6a3e522b4d0a2de2b24798f4eb2fa63ca981d5bfc02006be",
+  "coveredFiles": [
+    "dashboard/console/context-model.js",
+    "src/commands/server.ts",
+    "src/monitoring/ContextBudgetSentinel.ts",
+    "src/monitoring/compactionCanary.ts",
+    "src/monitoring/contextBudgetMetrics.ts",
+    "src/monitoring/contextBudgetSentinelBoot.ts",
+    "src/monitoring/contextLayers/contextLayersBoot.ts",
+    "src/server/routes.ts",
+    "tests/e2e/context-budget-metrics-alive.test.ts",
+    "tests/e2e/context-budget-sentinel-lifecycle.test.ts",
+    "tests/e2e/context-layer-store-alive.test.ts",
+    "tests/integration/context-budget-metrics-route.test.ts",
+    "tests/integration/context-layer-store.test.ts",
+    "tests/unit/ContextBudgetSentinel.test.ts",
+    "tests/unit/codex-seed.test.ts",
+    "tests/unit/compaction-canary.test.ts",
+    "tests/unit/console-context.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections behind one page that shows figures, and one test. The first measures the storage totals in the background and counts missing notes apart from missing records. The second cuts a calculation into pieces. The third changes one test case only. Neither decides anything, neither reads a sign-in nor opens a secret store, no right is given, and no message to a person is added.",
+  "eli16Path": "upgrades/side-effects/context-page-lets-others-pass.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-context-page-lets-others-pass.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "18edff4b6a7fc0cba70379548364c21edcfc822947ae38d0347c841a41500042",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2027-01-01T19:24:23.498Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A failed measurement is not repeated faster, and the timer ends with the server."
+  }
+}

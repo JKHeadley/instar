@@ -16,6 +16,8 @@ import { FencedLease, type LeaseCrypto } from '../../src/core/FencedLease.js';
 import { KeyedLeaseLock, LocalKeyedLeaseStore } from '../../src/core/KeyedLease.js';
 import { FoldCoordinator, FoldRecordStore, type FoldCarrier, type FoldRecord, type FoldState } from '../../src/monitoring/FoldCoordinator.js';
 import { ContextBudgetSentinel, QUARANTINE_RECONCILE_BOUND_MS, CONTEXT_BUDGET_SENTINEL_TICK_MS, type AttentionNotice, type FoldCandidate } from '../../src/monitoring/ContextBudgetSentinel.js';
+import { productionSentinelSessionDeps } from '../../src/monitoring/contextBudgetSentinelBoot.js';
+import { featureEvidence } from '../../src/monitoring/FeatureEvidenceLog.js';
 import { InMemorySelfHealEpisodeStore } from '../../src/core/SelfHealGate.js';
 import { engineCheckpointCarrier } from '../../src/monitoring/engineCheckpoint.js';
 import type { AdmissionToken } from '../../src/monitoring/selfaction/types.js';
@@ -87,6 +89,39 @@ describe('ContextBudgetSentinel', () => {
     ...over,
   });
   const advance = (ms: number) => { now += ms; };
+
+  it('records each quiet round once and skips an overlapping call through production wiring', async () => {
+    const record = vi.spyOn(featureEvidence, 'record').mockReturnValue(null);
+    try {
+      const s = make(productionSentinelSessionDeps({
+        projectDir: stateDir, sessions: { listRunningSessions: () => [], killSessionByTmuxName: () => false },
+      }));
+      await Promise.all([s.tick(), s.tick()]);
+      await s.tick();
+      const rows = record.mock.calls.filter(([id]) => id === 'contextBudget.sentinel');
+      expect(rows).toEqual(Array(2).fill(['contextBudget.sentinel', expect.objectContaining({ kind: 'fired' })]));
+    } finally {
+      record.mockRestore();
+    }
+  });
+
+  it('records only the first failed step and the failure count while status keeps the last error', async () => {
+    const recordEvidence = vi.fn();
+    const s = make({ recordEvidence });
+    vi.spyOn(store, 'topics')
+      .mockImplementationOnce(() => { throw new Error('private detail'); })
+      .mockImplementationOnce(() => { throw new Error('second failure'); });
+    await s.tick();
+    expect(recordEvidence.mock.calls).toEqual([[{ kind: 'error', reason: 'quarantine', context: { failedSteps: 2 } }]]);
+    expect(s.status().lastError).toBe('torn: second failure');
+    expect(s.heartbeatFresh()).toBe(false);
+  });
+
+  it('keeps the heartbeat fresh if the evidence log throws', async () => {
+    const s = make({ recordEvidence: () => { throw new Error('log unavailable'); } });
+    await s.tick();
+    expect(s.heartbeatFresh()).toBe(true);
+  });
 
   it('heartbeat: absent before the first tick, fresh after, stale after two missed intervals', async () => {
     const s = make();

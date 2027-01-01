@@ -1,0 +1,143 @@
+{
+  "ts": "2027-01-01T19:24:51.890Z",
+  "slug": "group-context-page-lets-others-pass",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 317,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/context-model.js",
+      "src/commands/server.ts",
+      "src/monitoring/ContextBudgetSentinel.ts",
+      "src/monitoring/compactionCanary.ts",
+      "src/monitoring/contextBudgetMetrics.ts",
+      "src/monitoring/contextBudgetSentinelBoot.ts",
+      "src/monitoring/contextLayers/contextLayersBoot.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 254,
+    "deletedLines": 63
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "18edff4b6a7fc0cba70379548364c21edcfc822947ae38d0347c841a41500042",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A failed measurement is not repeated faster, and the timer ends with the server."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections behind one page that shows figures, and one test. The first measures the storage totals in the background and counts missing notes apart from missing records. The second cuts a calculation into pieces. The third changes one test case only. Neither decides anything, neither reads a sign-in nor opens a secret store, no right is given, and no message to a person is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T19-24-22-224Z-group-context-page-lets-others-pass-9ddda657.json",
+      "hash": "aba1f1bbfd96d93481bfca5fea7b6ba13fda2ff5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-context-page-lets-others-pass.md",
+      "hash": "5539b2b6eaf90db8456123f394e8a0b846ffb7e0",
+      "stagedHash": "5539b2b6eaf90db8456123f394e8a0b846ffb7e0"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 142
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 876
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1041
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/context-model.js",
+        "added": 52,
+        "deleted": 9,
+        "baseBlob": "759f6dcaa3ded291ee4bc2dc8041fb60aa117442",
+        "stagedBlob": "188827db2846713966b768565f66449e71600a27"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "f7a3ba3ca86a8629559901dde95fc6cfe13554df",
+        "stagedBlob": "69c7479d787500f8b35ef62788032a30851ae9ad"
+      },
+      {
+        "path": "src/monitoring/ContextBudgetSentinel.ts",
+        "added": 26,
+        "deleted": 15,
+        "baseBlob": "0b4f5a874ae31b021c0c070e3f7d85e72381c365",
+        "stagedBlob": "5d66593b6fc44170471d08d269a3a42722593e6c"
+      },
+      {
+        "path": "src/monitoring/compactionCanary.ts",
+        "added": 23,
+        "deleted": 4,
+        "baseBlob": "9b966b3c4e7f93e5dc476bd9031030e9f813213b",
+        "stagedBlob": "f7bdebc2b8a5148083d75b34a37d326ccc0fa4ee"
+      },
+      {
+        "path": "src/monitoring/contextBudgetMetrics.ts",
+        "added": 46,
+        "deleted": 12,
+        "baseBlob": "b23c710c476f7e10c422076c9471ba4c83d911dc",
+        "stagedBlob": "f957dd8c174bc9f5a2fb271d28769b02625fd864"
+      },
+      {
+        "path": "src/monitoring/contextBudgetSentinelBoot.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "b419473b9d226f0ad761485f38cba41f5393b4a1",
+        "stagedBlob": "ac93165218f0eef4842102eab6afe5173c857282"
+      },
+      {
+        "path": "src/monitoring/contextLayers/contextLayersBoot.ts",
+        "added": 63,
+        "deleted": 5,
+        "baseBlob": "e0620766e2ca67739e85f2a199bfcc8837fe842a",
+        "stagedBlob": "1b805b9cc0403a27779a84839f113d55c1c83f0b"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 38,
+        "deleted": 17,
+        "baseBlob": "f9f92487531f3147875c9402e8ccdfa4391db7e2",
+        "stagedBlob": "878c836061437ea870094227708f06abf06ce18a"
+      }
+    ]
+  }
+}
