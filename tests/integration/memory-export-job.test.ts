@@ -33,6 +33,7 @@ describe('Memory Export Job (integration)', () => {
   let scheduler: JobScheduler;
   let memory: SemanticMemory;
   let server: AgentServer;
+  let standbyConfig: InstarConfig;
   let app: ReturnType<AgentServer['getApp']>;
   const AUTH_TOKEN = 'mem-export-test-token';
 
@@ -112,6 +113,7 @@ describe('Memory Export Job (integration)', () => {
       },
     };
 
+    standbyConfig = config;
     server = new AgentServer({
       config,
       sessionManager: mockSM as any,
@@ -140,6 +142,38 @@ describe('Memory Export Job (integration)', () => {
     const jobs = res.body.jobs ?? res.body;
     const slugs = (jobs as Array<{ slug: string }>).map(j => j.slug);
     expect(slugs).toContain('memory-export');
+  });
+
+  it('says when its jobs last ran, with and without a scheduler, to a machine that takes over', async () => {
+    const lastRun = '2031-03-04T07:00:05.000Z';
+    project.state.saveJobState({ slug: 'memory-export', lastRun, lastResult: 'success', consecutiveFailures: 0 });
+    const leading = await request(app).get('/jobs').set(auth);
+    const standby = new AgentServer({ config: standbyConfig, sessionManager: mockSM as any, state: project.state });
+    const answer = await request(standby.getApp()).get('/jobs').set(auth);
+    expect(answer.body.jobs).toEqual([]);
+    expect(answer.body.lastRuns).toMatchObject({ 'memory-export': lastRun });
+    // A former lead may still have a scheduler, with an empty list.
+    const jobsFile = path.join(project.stateDir, 'no-jobs.json');
+    fs.writeFileSync(jobsFile, '[]');
+    const emptyScheduler = new JobScheduler({ jobsFile, enabled: true, maxParallelJobs: 1,
+      quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } }, mockSM as any, project.state, project.stateDir);
+    const formerLead = new AgentServer({ config: standbyConfig, sessionManager: mockSM as any, state: project.state, scheduler: emptyScheduler });
+    const former = await request(formerLead.getApp()).get('/jobs').set(auth);
+    expect(former.body.jobs).toEqual([]);
+    const { lastRunsOf } = await import('../../src/scheduler/otherMachineRuns.js');
+    for (const { body } of [leading, answer, former]) expect(lastRunsOf(body)?.['memory-export']).toBe(lastRun);
+    expect(lastRunsOf({ jobs: [], scheduler: null, rejectedJobs: null })).toBeNull(); // an older version does not know
+  });
+
+  it('says what a missed run becomes when a new daily job names nothing', async () => {
+    const save = (slug: string, more: object) => request(app).post(`/jobs/${slug}/save`).set(auth).send({ mdBody: 'body',
+      manifest: { slug, origin: 'user', priority: 'low', expectedDurationMinutes: 1, enabled: false, execute: { type: 'agentmd' }, ...more } });
+    expect((await save('new-daily', { schedule: '0 7 * * *' })).body).toMatchObject({ ok: true, catchUpHint: expect.stringContaining('catchUpPolicy') });
+    for (const [slug, more] of [['new-hourly', { schedule: '0 * * * *' }], ['new-skip', { schedule: '0 7 * * *', catchUpPolicy: 'skip' }]] as const) {
+      const body = (await save(slug, more)).body;
+      expect(body.ok).toBe(true);
+      expect(body.catchUpHint).toBeUndefined();
+    }
   });
 
   // 2. Job has correct attributes via API
