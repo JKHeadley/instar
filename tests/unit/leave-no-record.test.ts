@@ -7,14 +7,19 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ClaudeCliIntelligenceProvider } from '../../src/core/ClaudeCliIntelligenceProvider.js';
 import { CodexCliIntelligenceProvider } from '../../src/core/CodexCliIntelligenceProvider.js';
 import { GeminiCliIntelligenceProvider } from '../../src/core/GeminiCliIntelligenceProvider.js';
+import { DecisionQualityRecorderImpl, installDecisionQualityRecorder } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { IntelligenceRouter } from '../../src/core/IntelligenceRouter.js';
 import { InteractivePoolIntelligenceProvider } from '../../src/core/InteractivePoolIntelligenceProvider.js';
+import { JudgmentProvenanceLog } from '../../src/core/JudgmentProvenanceLog.js';
 import { PiCliIntelligenceProvider } from '../../src/core/PiCliIntelligenceProvider.js';
 import { ReloginLastResortProvider } from '../../src/core/ReloginLastResortProvider.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import type { IntelligenceOptions } from '../../src/core/types.js';
+import { _resetDecisionQualityForTest } from '../../src/core/decisionQualityTypes.js';
+import type { IntelligenceOptions, IntelligenceProvider } from '../../src/core/types.js';
+import { getCensusEntry } from '../../src/data/provenanceCoverage.js';
 import { neutralName } from '../../src/feedback-factory/agreedReports.js';
 import { FEEDBACK_READINESS_DECISION_POINT, FEEDBACK_READINESS_PROMPT_ID, FEEDBACK_READINESS_SCHEMA_ID, FeedbackReadinessArbiter } from '../../src/feedback-factory/drain/FeedbackReadinessArbiter.js';
+import { FEEDBACK_TRIAGE_DECISION_POINT, FEEDBACK_TRIAGE_PROMPT_ID, FEEDBACK_TRIAGE_SCHEMA_ID, FeedbackTriageArbiter } from '../../src/feedback-factory/triage/FeedbackTriageArbiter.js';
 import { GeminiInternalProvider } from '../../src/providers/gemini-internal/GeminiInternalProvider.js';
 import { GeminiApiProvider } from '../../src/providers/metered/gemini-api/GeminiApiProvider.js';
 import { writeStandInScript } from '../helpers/standInScript.js';
@@ -97,5 +102,64 @@ describe('a call that must leave no record', () => {
         return /class \w+[^{]* implements [^{]*\bIntelligenceProvider\b/.test(text) && !/leaveNoRecord|refuseLeaveNoRecord/.test(text);
       });
     expect(silent).toEqual([]);
+  });
+});
+
+/** The local record of decisions keeps the beginning of an answer it cannot name, and for some checks the whole answer. */
+describe('the local record of decisions keeps nothing of the answer to such a call', () => {
+  const answering = (answer: string): IntelligenceProvider => ({
+    frameworkId: 'codex-cli',
+    evaluate: async (_prompt: string, o?: IntelligenceOptions) => { o?.onModel?.({ model: 'gpt-6-astra', framework: 'codex-cli' }); return answer; },
+  } as IntelligenceProvider);
+  const routerFor = (answer: string) => new IntelligenceRouter({ defaultProvider: answering(answer), defaultFramework: 'codex-cli', resolveConfig: () => undefined, buildProvider: () => null });
+
+  /** Runs one call with the real recorder and gives back what lies in the file afterwards. */
+  async function written(call: () => Promise<unknown>): Promise<{ file: string; row: Record<string, any> }> {
+    const folder = fs.mkdtempSync(path.join(dir, 'record-'));
+    const log = new JudgmentProvenanceLog({ dir: folder, log: () => {} });
+    _resetDecisionQualityForTest();
+    installDecisionQualityRecorder(new DecisionQualityRecorderImpl({
+      ledger: null, judgmentProvenance: log, census: { getCensusEntry, getVolumeClass: () => 'full' },
+      config: { developmentAgent: true, provenance: { uniformSeam: { enabled: true, dryRun: false } } },
+    }));
+    try { await call(); await log.flush(); } finally { installDecisionQualityRecorder(null); _resetDecisionQualityForTest(); await log.close(); }
+    const file = fs.readdirSync(folder).filter((f) => f.endsWith('.jsonl')).map((f) => fs.readFileSync(path.join(folder, f), 'utf8')).join('');
+    return { file, row: JSON.parse(file.trim().split('\n').pop()!) };
+  }
+
+  it.each<[string, IntelligenceOptions, Record<string, unknown>]>([
+    ['an answer nobody can name', {}, {}],
+    ['a check whose naming of the answer fails', { classifyVerdict: () => { throw new Error('cannot name it'); } }, {}],
+    ['a check that keeps its input with the whole answer', {}, { _contentFull: { judged: { input: { asked: 'an invented question' } } } }],
+    ['a reference read out of the answer', { classifyVerdict: (answer: string) => ({ acted: true, verdictId: answer.slice(0, 13) }) }, {}],
+  ])('%s', async (_name, form, context) => {
+    const answer = 'violet kettle, said the invented report';
+    const ask = (more: IntelligenceOptions) => routerFor(answer).evaluate('an invented question', {
+      ...form, ...more, provenance: { decisionPoint: 'stop-gate-invented', context: { size: 7, ...context }, optionsPresented: ['yes', 'no'], promptId: 'invented-v1' },
+    });
+    expect((await written(() => ask({}))).file).toContain('violet kettle');
+    const { file, row } = await written(async () => expect(await ask({ leaveNoRecord: true })).toBe(answer));
+    expect(file).not.toContain('kettle');
+    expect(row).toMatchObject({ kind: 'decision', decisionPoint: 'stop-gate-invented', model: 'gpt-6-astra', contextFull: { size: 7 } });
+  });
+
+  it('sorting an agreed report leaves its result, and no word of the summary', async () => {
+    const answer = JSON.stringify({ decisions: [{
+      summary: 'The violet kettle whistles twice.', clusterId: neutralName('invented'), disposition: 'work', reason: 'actionable', duplicateOf: null, fixedBy: null,
+      severity: 'low', effort: 's', needsSpec: false, userFacing: true, priority: 10, confidence: 0.9, brief: { component: 'kettle', symptom: '', expected: '', reproduction: '' },
+    }] });
+    const { file, row } = await written(async () => {
+      const { rows } = await new FeedbackTriageArbiter(routerFor(answer)).decideBatch({
+        authorityId: 'invented', agentId: 'invented', ownerMachineId: 'invented', ownerEpoch: 1, provider: 'codex-cli', modelFamily: 'gpt-6-astra',
+        promptVersion: FEEDBACK_TRIAGE_PROMPT_ID, schemaVersion: FEEDBACK_TRIAGE_SCHEMA_ID, decisionPointId: FEEDBACK_TRIAGE_DECISION_POINT,
+        maxBatch: 50, maxTokens: 500, maxDailySpendUsd: 1, generation: 1, revoked: false,
+      }, [{
+        clusterId: 'invented', title: 'Invented fault', type: 'bug', reportCount: 1, firstSeenAt: '2026-01-01T00:00:00.000Z', lastSeenAt: '2026-01-01T00:00:00.000Z',
+        recurrenceCount: 0, reports: [], truncation: null, neighbours: [], mergedPrs: [],
+      }]);
+      expect(rows).toMatchObject([{ clusterId: 'invented', disposition: 'work', summary: 'The violet kettle whistles twice.' }]);
+    });
+    expect(file).not.toContain('kettle');
+    expect(row).toMatchObject({ kind: 'decision', decisionPoint: 'feedback-triage', model: 'gpt-6-astra' });
   });
 });

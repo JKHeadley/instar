@@ -283,7 +283,7 @@ export function signinProfileGuardHook(): string {
   // Reading words about such a check answers none, so a pure read passes it; the spending check below stays for reads too.
   if (!reading && /captcha|cf-turnstile|challenges\.cloudflare\.com|capsolver/i.test(text)) {
     record('refused:presence-check');
-    deny('site-human-presence-check-refused', 'A site check that a person is present (a CAPTCHA, or a passkey or code on their device) is the owner\'s to answer; automating it would tell the site a person was there when none was (owner decision, 11 Dec 2026). Ask the owner to do that one step.'); return;
+    deny('site-human-presence-check-refused', 'A site check that a person is present (a CAPTCHA, or a passkey or code on their device) is the owner\'s to answer; automating it would tell the site a person was there when none was (owner decision, 11 Dec 2026). Ask the owner to do that one step. This check can also flag a draft that mentions a human check. If you were only saving a draft, leave it stopped and report the refusal for review.'); return;
   }
   // A page may import two reviewed files of its own, ./ui.js and ./conversations.js; a third name needs a reading, not
   // a wider rule. The same text has to show a handler for every request, awaited on that page before the page is used,

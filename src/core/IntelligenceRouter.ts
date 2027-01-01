@@ -1305,6 +1305,12 @@ export class IntelligenceRouter implements IntelligenceProvider {
         /* contained: a throwing classifier leaves 'unclassified' */
       }
     }
+    // The words of a call that must leave no record can be taken back, so nothing of its answer is kept here: not its
+    // beginning, not the whole, and no reference read out of it. That it ran, its model, cost, time and class stay.
+    if (decision.internal.leaveNoRecord) {
+      this.recordSettlement(decision, verdictClass, undefined, undefined);
+      return;
+    }
     // §5.1.5: an ENROLLED unclassified settlement carries a bounded raw-response
     // head for the provenance row's context (the seam scrubs + clamps to 300);
     // it never enters the served `decision` field, and unenrolled settlements

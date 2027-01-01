@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-clear-refusals-and-no-leftover-words",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T01:08:10.229Z",
+  "artifactPath": "upgrades/side-effects/group-clear-refusals-and-no-leftover-words.md",
+  "artifactSha256": "1d9a1e68d660b5bcd394709c274880bae0ecb63e3b930e605b716b74e0b55cdc",
+  "coveredFiles": [
+    "src/core/IntelligenceRouter.ts",
+    "src/core/SigninProfileGuard.ts",
+    "tests/unit/leave-no-record.test.ts",
+    "tests/unit/signin-profile-guard.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections. One adds two sentences to an existing refusal; what is refused and what passes stays the same. The other stores less in one existing record. No access token is read, no setting is added, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/clear-refusals-and-no-leftover-words.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-clear-refusals-and-no-leftover-words.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "97dfb0add50f1d30e7977f058e537383fd5a74b4a54d3bee02ac9be376b82b17",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T01:08:10.502Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One text and one condition."
+  }
+}
