@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-jobs-explain-a-skip-and-remember-a-run",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T03:46:56.790Z",
+  "artifactPath": "upgrades/side-effects/group-jobs-explain-a-skip-and-remember-a-run.md",
+  "artifactSha256": "73f1231712f08a0bd9ce48e0c2cd437d281bee970e54666c5e56e0a57e306158",
+  "coveredFiles": [
+    "dashboard/console/schedule-model.js",
+    "src/core/types.ts",
+    "src/scheduler/JobRunHistory.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/e2e/job-nothing-to-do-is-not-late.test.ts",
+    "tests/unit/JobScheduler-email.test.ts",
+    "tests/unit/JobScheduler.test.ts",
+    "tests/unit/console-schedule.test.ts",
+    "tests/unit/job-check-nothing-to-do-next-time.test.ts",
+    "tests/unit/security-preflight-scheduler.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections in the scheduler. One asks the own server once more after a refused check, with the key the scheduler already uses, and never sends it elsewhere. The other adds a few lines of the existing history to the start text of a job and takes notes out of its reports. No secret store is touched, nothing is deleted, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/jobs-explain-a-skip-and-remember-a-run.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-jobs-explain-a-skip-and-remember-a-run.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "73f6ea7c2a39b59844997f368326097abd6ac7300c1bb14f322cedb2772e6d88",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2027-01-01T03:46:57.391Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One request after a failed check and a few lines in a start text."
+  }
+}
