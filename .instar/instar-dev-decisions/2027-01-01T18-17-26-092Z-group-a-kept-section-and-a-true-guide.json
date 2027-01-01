@@ -1,0 +1,144 @@
+{
+  "ts": "2027-01-01T18:17:26.092Z",
+  "slug": "group-a-kept-section-and-a-true-guide",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 287,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/monitoring/GeminiCapacityEscalationMonitor.ts",
+      "src/scaffold/claudeMdLayout.ts",
+      "src/scheduler/jobTranscriptEvidence.ts",
+      "src/server/CapabilityIndex.ts"
+    ],
+    "addedLines": 143,
+    "deletedLines": 144
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7184d2936de2ad015e36ceea34c8de10112dd95e6f93947a937cd4273d5f6b21",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The first runs only when an update writes the document, and the second changes no rhythm."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections of texts. The first lets an update keep a local wording of a startup section and puts the full text into a reference file. Whoever can place such a text can already write into the same document. The second corrects a description and removes a reader without users. Neither reads a sign-in nor opens a secret store, no right is given, and no message to a person is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T18-16-52-463Z-group-a-kept-section-and-a-true-guide-dffdb534.json",
+      "hash": "d4c87de4d492b400629f8464e3246beebd07b73f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-kept-section-and-a-true-guide.md",
+      "hash": "d5b79d838778b306d6cdf9058cc52c136f18d515",
+      "stagedHash": "d5b79d838778b306d6cdf9058cc52c136f18d515"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 69
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "5f130ba2410bd05025dc74079fa144a5fc2443f5",
+        "stagedBlob": "c5ff17f0f0341a14e6d83e5f7512a740cb92114a"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 72,
+        "deleted": 6,
+        "baseBlob": "cc5dbe8cb6be7020ba5bb644bd76dfb8b30040c4",
+        "stagedBlob": "6ba340589f54bab45394b057e19b284acd171797"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b3243920bd305ae97303a3f4016b594ed204a9d1",
+        "stagedBlob": "71e8865bcc203d5728b88af102ea5d33484b19aa"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "86972b8710ad86540e08c127b3822695a784fc55",
+        "stagedBlob": "ae96da236e754bd44d14bffd1fc2953cbcb10688"
+      },
+      {
+        "path": "src/monitoring/GeminiCapacityEscalationMonitor.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "953d041a04bf99e411fd88b5742d04b2bafd3a0b",
+        "stagedBlob": "43da2bb681722ac244b88cffcea7e2a2e4dd5481"
+      },
+      {
+        "path": "src/scaffold/claudeMdLayout.ts",
+        "added": 62,
+        "deleted": 14,
+        "baseBlob": "6c95c45984144f2ed302593ebe21d7e3cdec8085",
+        "stagedBlob": "17522278afa1f73547977af4236a47526c312936"
+      },
+      {
+        "path": "src/scheduler/jobTranscriptEvidence.ts",
+        "added": 1,
+        "deleted": 116,
+        "baseBlob": "eb467b3fd494add7652f066b25a9d5b52255e03e",
+        "stagedBlob": "e5d0468be7de8a64d1efe622e09634c4e413127f"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "06680d1fa48293b0b225e56e0f39f79513f2e920",
+        "stagedBlob": "12f90972ebbc3a3f34a83a17341a4cb1f9e191dd"
+      }
+    ]
+  }
+}

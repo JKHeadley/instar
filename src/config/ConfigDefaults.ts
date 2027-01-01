@@ -838,8 +838,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       overdueAfterMinutes: 120,
     },
     // GeminiCapacityEscalationMonitor — observe-only escalation when Gemini is
-    // capacity-blocked (deferred by #708) longer than escalateAfterMinutes.
-    // Ships OFF; raises one Attention item per deferral episode, never mutates
+    // deferred with at least escalateAfterMinutes left in the pause.
+    // Off by default. Reports long deferrals to the agent and never changes
     // the gate. Closes item-3's "escalate, not silently stall" half.
     geminiCapacityEscalation: {
       enabled: false,
