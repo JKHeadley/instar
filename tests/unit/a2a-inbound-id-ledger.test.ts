@@ -979,7 +979,7 @@ describe('boot ordering (source ordinal)', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'commands', 'server.ts'), 'utf-8');
     const open = src.indexOf('_inboundIdLedger = buildInboundIdLedgerController(');
     const sweep = src.indexOf('// ── Durable Inbound Message Queue: unconditional boot sweep');
-    const recover = src.indexOf('void sessionManager.recoverPendingInjects()');
+    const recover = src.indexOf('void sessionManager.recoverPendingInjects(');
     expect(open).toBeGreaterThan(0);
     expect(open).toBeLessThan(sweep);
     expect(open).toBeLessThan(recover);
