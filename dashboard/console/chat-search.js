@@ -6,10 +6,11 @@
 import { el, setKids } from './ui.js';
 import { machineNames } from './home-model.js';
 import { signInFenceMatches } from './outbox-runner.js';
-import { listRows, hashFor, messageTarget } from './chats-model.js';
+import { listRows, hashFor, messageTarget, readRefOf } from './chats-model.js';
 
 const LIMIT = 30;
 const OFF = {
+  'unknown-conversation': 'This conversation is not available here.',
   'bad-filters': 'Check the search dates and try again.',
   'search-off': 'Searching conversations is switched off on this agent.',
   'native-conversations-off': 'Conversations are switched off on this agent.',
@@ -96,6 +97,64 @@ export class ChatSearch {
       this.filters, this.mediaNote, this.modes, this.status, this.gaps, this.results);
   }
 
+  /** Move the one field between the list and the open chat. Invalidate the previous answer first. */
+  scope(view) {
+    this.clear();
+    this.input.value = '';
+    this.mode = 'keyword';
+    for (const [mode, chip] of Object.entries(this.chips)) chip.setAttribute('aria-pressed', String(mode === this.mode));
+    this.view = view;
+    this.page.searchAll.hidden = !view;
+    this.away = [];
+    const label = view ? 'Search this conversation' : 'Search all conversations';
+    this.input.placeholder = label;
+    this.input.setAttribute('aria-label', label);
+    if (!view) {
+      this.page.viewToggleEl.before(this.el);
+      return;
+    }
+    const day = el('input', { type: 'date', required: true, 'aria-label': 'Jump to date' });
+    const jump = el('form', { class: 'chat-day-form', onsubmit: ev => {
+      ev.preventDefault();
+      if (!day.value || !view.live) return;
+      this.selectTarget({ day: new Date(day.value + 'T12:00:00').toDateString() });
+    } }, day, el('button', { class: 'btn-quiet', type: 'submit', text: 'Jump to date' }));
+    view.searchPanel = el('details', { class: 'chat-search-panel' }, el('summary', { text: label }), jump, this.el);
+    return view.searchPanel;
+  }
+
+  invalidate() {
+    this.input.value = '';
+    this.clear();
+    const day = this.view?.searchPanel.querySelector('.chat-day-form input');
+    if (day) day.value = '';
+  }
+
+  // Move only the panel, leaving the chat and the reader's keyboard focus in place.
+  revealAnswer() {
+    const panel = this.view?.searchPanel;
+    if (!panel?.open) return;
+    const top = panel.getBoundingClientRect().top + panel.firstElementChild.offsetHeight;
+    // Keep both search buttons whole when they and the answer fit together.
+    const bottom = Math.min(panel.getBoundingClientRect().bottom, panel.ownerDocument.defaultView.innerHeight);
+    const end = this.results.firstElementChild || this.status;
+    const fits = !this.modes.hidden && end.getBoundingClientRect().bottom - this.modes.getBoundingClientRect().top + 2 <= bottom - top;
+    panel.scrollTop += (fits ? this.modes : this.status).getBoundingClientRect().top - top - 2;
+  }
+
+  selectTarget(target) {
+    const v = this.view;
+    v.searchPanel.open = false;
+    v.sourceTarget = target;
+    v.refreshQuestion?.();
+    if (v.historyReady) void this.page.findSource(v);
+  }
+
+  conversation() {
+    const ref = this.view?.ref;
+    return ref && readRefOf(ref, ref.kind === 'slack' ? this.page.slackMachine(ref) : null);
+  }
+
   filtersChanged() {
     this.mediaNote.hidden = !this.fields.media.value;
     const active = Object.values(this.fields).some(field => field.value);
@@ -125,7 +184,12 @@ export class ChatSearch {
     for (const [m, chip] of Object.entries(this.chips)) chip.setAttribute('aria-pressed', String(m === mode));
     void this.run();
   }
-  say(text) { this.status.textContent = text; setKids(this.gaps); setKids(this.results); }
+  say(text) {
+    this.status.textContent = text;
+    setKids(this.gaps);
+    setKids(this.results);
+    if (text) this.revealAnswer();
+  }
 
   async run() {
     const page = this.page;
@@ -137,6 +201,11 @@ export class ChatSearch {
       return;
     }
     const seq = ++this.seq;
+    const ref = this.conversation();
+    if (this.view && !ref) {
+      this.say('This conversation is not available here.');
+      return;
+    }
     const current = () => this.page === page && page.live && this.seq === seq && signInFenceMatches(page.authFence);
     this.el.classList.add('active');
     this.modes.hidden = false;
@@ -156,13 +225,19 @@ export class ChatSearch {
       end.setHours(0, 0, 0, 0);
       filters.set('before', end.toISOString());
     }
+    const scope = ref ? '&ref=' + encodeURIComponent(ref) : '';
     this.say('Searching…');
     page.spent();
-    const r = await page.catchupRead(`/mobile/conversations/search?scope=pool&mode=${this.mode}&limit=${LIMIT}&q=${encodeURIComponent(q)}${filters.toString() ? '&' + filters : ''}`);
+    const r = await page.catchupRead(`/mobile/conversations/search?scope=pool&mode=${this.mode}&limit=${LIMIT}&q=${encodeURIComponent(q)}${scope}${filters.toString() ? '&' + filters : ''}`);
     if (!current()) return;
     const data = r.ok ? r.data : null;
     if (!Array.isArray(data?.results)) {
+      if (ref && ([401, 403, 410].includes(r.status) || r.data?.error === 'unknown-conversation')) this.invalidate();
       this.say(OFF[r.data?.error] || 'The computer serving this page could not finish the search. Try again.');
+      return;
+    }
+    if (ref && (ref !== this.conversation() || data.ref !== ref)) {
+      this.say('This computer could not search this conversation.');
       return;
     }
     if (filters.toString() && data.filtered !== true) {
@@ -177,9 +252,11 @@ export class ChatSearch {
   }
 
   paint(data, names) {
-    const hits = data.results.map(searchHit).filter(Boolean);
+    const ref = this.conversation();
+    const hits = data.results.filter(h => !ref || (h?.ref === ref && h.platform === this.view.ref.kind &&
+      (h.platform !== 'slack' || h.machine === this.page.slackMachine(this.view.ref)))).map(searchHit).filter(Boolean);
     const gaps = searchGaps(data, names);
-    const count = data.filtered && Number.isSafeInteger(data.count) && data.count >= hits.length ? data.count : hits.length;
+    const count = hits.length === data.results.length && data.filtered && Number.isSafeInteger(data.count) && data.count >= hits.length ? data.count : hits.length;
     const incomplete = data.partial || data.capped || data.failedMachines?.length || data.unsearched?.length || (typeof data.coverage === 'number' && data.coverage < 1);
     if (data.filtered && hits.length) {
       const prefix = incomplete ? 'At least ' : '';
@@ -193,6 +270,7 @@ export class ChatSearch {
     this.away = [];
     setKids(this.results, hits.map((h) => el('li', {}, this.hitEl(h))));
     this.nameMachines(data, names);
+    this.revealAnswer();
   }
 
   /** Writes the machines' names. The matches stay the same elements, so a name that comes late does not take the focus from one. */
@@ -206,7 +284,16 @@ export class ChatSearch {
     const away = h.kind === 'slack' && h.machine !== this.page.slackMachine(h.ref);
     const note = away ? el('span', { class: 'chat-muted' }) : null;
     if (note) this.away.push({ note, machine: h.machine });
-    return el(away ? 'div' : 'a', { class: 'chat-row', href: away ? null : `${hashFor(h.ref)}&m=${encodeURIComponent(h.messageId)}` },
+    const onclick = this.view ? ev => {
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+      ev.preventDefault();
+      if (h.kind === 'slack' && h.machine !== this.page.slackMachine(h.ref)) {
+        this.say('This conversation moved. Search again.');
+        return;
+      }
+      this.selectTarget(h.messageId);
+    } : null;
+    return el(away ? 'div' : 'a', { class: 'chat-row', onclick, href: away ? null : `${hashFor(h.ref)}&m=${encodeURIComponent(h.messageId)}` },
       el('span', { class: 'chat-row-main' },
         el('span', { class: 'chat-row-top' }, el('span', { class: 'chat-row-title', text: h.title }), el('span', { class: `chat-kind chat-kind-${h.kind}`, text: h.kindLabel })),
         el('span', { class: 'chat-row-preview' }, markedText(h.snippet, h.marks)),

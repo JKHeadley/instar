@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-search-inside-one-conversation",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T13:20:27.658Z",
+  "artifactPath": "upgrades/side-effects/group-search-inside-one-conversation.md",
+  "artifactSha256": "55c38412987b4a803926aad94ae463e4001bcee79c8b82b1f511ac3b8adfffcc",
+  "coveredFiles": [
+    "dashboard/console/chat-search.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/unit/console-chat-list-states.test.ts",
+    "tests/unit/console-chats-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Search reads messages the reader already has permission to see.",
+  "eli16Path": "upgrades/side-effects/search-inside-one-conversation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-search-inside-one-conversation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7252101b50b8666ee56ec1dbbb9a2687777f2b47efe4779749f93272090cdb84",
+    "excludedPaths": [],
+    "withheldPathCount": 13,
+    "checkedAt": "2027-01-01T13:20:28.500Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
