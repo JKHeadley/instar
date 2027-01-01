@@ -230,7 +230,7 @@ export type MeshCommand =
   | import('./ownerRecordSync.js').OwnerRecordPullCmd
   | { type: 'machine-care-control'; action: 'skip' | 'unskip' }
   | { type: 'machine-care-control'; action: 'window'; window: { start: string; end: string } | null }
-  | { type: 'session-status'; session?: string }
+  | { type: 'session-status'; session?: string; invitePins?: import('../threadline/InvitePins.js').Offer }
   | { type: 'secret-share'; encrypted: string }
   // org-pack-and-join §Multi-machine: a validated organization pack change for the same agent's other machines.
   | { type: 'org-state-pull' }
@@ -299,6 +299,7 @@ export type MeshCommand =
       //   • request — "serve me your own <kind> from > fromSeq" (first-hop).
       //   • batch   — durably-flushed own-stream entries the sender is pushing.
       type: 'journal-sync';
+      invitePins?: import('../threadline/InvitePins.js').Page;
       advert?: Record<string, Record<string, { incarnation: string; lastSeq: number }>>;
       request?: { machineId: string; kind: string; fromSeq: number };
       batch?: { kind: string; incarnation: string; entries: unknown[]; oldestRetainedSeq?: number }[];

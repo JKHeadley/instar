@@ -524,17 +524,3 @@ export function attachThreadlinePairingReplication(deps: {
   }
   return wiring;
 }
-
-/**
- * The startup note for item 7: enforce encrypt-to-pinned on a multi-machine agent needs
- * pairing replication, or a machine that takes over the relay has no pin and no method.
- * Returns the line to log, or null when it does not apply.
- */
-export function encryptToPinnedMultiMachineNote(args: {
-  encryptToPinnedMode: 'off' | 'watch' | 'enforce';
-  activeMachineCount: number;
-  pairingReplicationEnabled: boolean;
-}): string | null {
-  if (args.encryptToPinnedMode !== 'enforce' || args.activeMachineCount < 2 || args.pairingReplicationEnabled) return null;
-  return `threadline.encryptToPinned is enforce on a ${args.activeMachineCount}-machine agent, but multiMachine.stateSync.threadlinePairing.enabled is off: another machine that takes the relay has no inherited pin, so invite peers get the older rule there (encrypted only when the relay supplied their keys). This machine still always encrypts to them. Turn pairing replication on so every machine does (spec threadline-standalone-pairing D9, rollout step 5b).`;
-}

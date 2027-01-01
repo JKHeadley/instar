@@ -7,6 +7,10 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
+import { randomUUID } from 'node:crypto';
+import * as pinModule from '../../src/threadline/encryptToPinned.js';
+import { AgentTrustManager } from '../../src/threadline/AgentTrustManager.js';
+import { generateIdentityKeyPair } from '../../src/threadline/ThreadlineCrypto.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -29,6 +33,7 @@ async function listen(app: express.Express): Promise<Server> {
 describe('POST /mesh/rpc (§L0)', () => {
   let dir: string;
   let server: Server;
+  let pins: pinModule.InvitePins | undefined;
   let peerPriv: string;
   let peerPub: string;
 
@@ -49,7 +54,13 @@ describe('POST /mesh/rpc (§L0)', () => {
       },
       rbac: { routerHolder: () => 'ROUTER', ownerOf: () => null, placementTargetOf: () => null },
       recordNonce: (s, n) => seenNonces.add(`${s}:${n}`),
-      handlers: { 'capacity-report': () => ({ load: 0.5 }) },
+      handlers: {
+        'capacity-report': () => ({ load: 0.5 }),
+        'session-status': (cmd, _, env) => ({ load: 0.5,
+          inviteAdvert: cmd.type === 'session-status' ? pins?.advertise(env.sender, cmd.invitePins) : undefined }),
+        'journal-sync': (cmd, _, env) => ({ inviteKeys: cmd.type === 'journal-sync' && cmd.invitePins
+          ? pins?.serve(env.sender, cmd.invitePins) : undefined }),
+      },
     });
     const ctx: any = { config: { authToken: 'test', stateDir: dir, port: 0 }, stateDir: dir, meshRpcDispatcher: dispatcher };
     const app = express();
@@ -73,6 +84,39 @@ describe('POST /mesh/rpc (§L0)', () => {
     const res = await fetch(server.url + '/mesh/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(env) });
     return { status: res.status, body: await res.json().catch(() => ({})) };
   }
+
+  it('a signed invite page cannot be redirected or served after permission changes', async () => {
+    expect(pinModule).toHaveProperty('InvitePins');
+    const trust = new AgentTrustManager({ stateDir: dir });
+    const key = generateIdentityKeyPair().publicKey.toString('hex');
+    expect(trust.markInviteVerified(key.slice(0, 32), { peerIdentityPub: key, via: 'fixture' })).toBe(true);
+    trust.flush();
+    let allow = true;
+    const signer = generateSigningKeyPair();
+    pins = new pinModule.InvitePins({
+      stateDir: dir, self: 'SELF', trust, enabled: () => undefined, allowed: () => allow,
+      active: id => id === 'SELF' || id === 'PEER', sign: text => sign(text, signer.privateKey),
+      verify: () => false,
+    });
+    const send = (command: MeshCommand) => sealed({ sender: 'PEER', recipient: 'SELF', command, nonce: randomUUID() });
+    const offer = () => ({ eligible: true, version: 1, nonce: randomUUID(), time: Date.now() } as const);
+    const old = await post(send({ type: 'session-status' }));
+    expect(old.body.result).toEqual({ load: 0.5 });
+    const ad = await post(send({ type: 'session-status', invitePins: offer() }));
+    const ticket = ad.body.result.inviteAdvert;
+    expect(verify(JSON.stringify(['threadline-invite-pin/v1', 'SELF', 'PEER', ticket.offer, ticket.token, ticket.marks]),
+      ticket.signature, signer.publicKey)).toBe(true);
+    const page = () => send({ type: 'journal-sync', invitePins: { offer: offer(), offset: 0, token: ticket.token } });
+    const forged = await post({ ...page(), sender: 'OTHER' });
+    expect(forged.status).toBe(401);
+    expect(JSON.stringify(forged.body)).not.toContain(key);
+    expect((await post(page())).body.result.inviteKeys).toEqual([key]);
+    allow = false;
+    const denied = await post(page());
+    expect(denied.body.result).toEqual({});
+    expect(JSON.stringify(denied.body)).not.toContain(key);
+    expect((await post(send({ type: 'capacity-report' }))).body.result).toEqual({ load: 0.5 });
+  });
 
   it('is alive: a valid signed capacity-report addressed to this machine → 200 + result', async () => {
     const r = await post(sealed({ sender: 'PEER', recipient: 'SELF', command: { type: 'capacity-report' } }));

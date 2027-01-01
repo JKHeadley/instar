@@ -18,7 +18,7 @@ describe('wsOwnerOf quiet-topic fallbacks (#926 + #930)', () => {
     // The narrowing return is now the SHARED `narrowSessionStatusToPeerCapacity`
     // helper (STATESYNC-PEER-ADVERT-PROPAGATION-FIX extracted it so production +
     // the round-trip test run ONE mapping); server.ts delegates to it.
-    const block = src.slice(idx, idx + 1800);
+    const block = src.slice(idx, idx + 2600);
     expect(block).toContain('narrowSessionStatusToPeerCapacity(res.result, journalAdvert)');
     // The advert pass-throughs now live (and are unit-tested) in the helper. The
     // dropped-advert bugs (#931 commitments + A2 quotaState) must still survive.

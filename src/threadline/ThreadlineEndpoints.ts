@@ -15,6 +15,7 @@
  * Part of Threadline Protocol Phase 3.
  */
 
+import { invitePinsAt } from './InvitePins.js';
 import { parseKindedAck } from './requiredAck.js';
 import { Router } from 'express';
 import crypto from 'node:crypto';
@@ -417,6 +418,7 @@ export function createThreadlineRoutes(
       try { agentRelay = await config.agentRelayStatus(); } catch { /* report unknown rather than a false local answer */ }
     }
     res.json({
+      ...(authenticated ? { outboundInvitePins: invitePinsAt(config.stateDir)?.health() } : {}),
       ...(req.query.scope !== 'local' && config.agentRelayStatus ? { agentRelay: agentRelay ?? {
         state: relay.report.state === 'connected' ? 'reachable' : relay.report.state === 'withheld-by-policy' ? 'withheld-by-policy' : 'unknown', throughMachine: null, throughMachineId: null,
         reason: authenticated ? 'The agent-wide relay status could not be checked.' : 'Authenticate to check the holder; this public view does not probe sibling machines.',

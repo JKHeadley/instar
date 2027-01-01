@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-keep-invited-agents-in-reach-after-a-handover",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T23:54:14.975Z",
+  "artifactPath": "upgrades/side-effects/group-keep-invited-agents-in-reach-after-a-handover.md",
+  "artifactSha256": "3ae553fd47adb25efed8c15b27ad0f0f3b15bbaa16323895d6bee255db7af6e0",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/threadline/AgentTrustManager.ts",
+    "src/threadline/InvitePins.ts",
+    "src/threadline/ThreadlineBootstrap.ts",
+    "src/threadline/ThreadlineEndpoints.ts",
+    "src/threadline/encryptToPinned.ts",
+    "src/threadline/pairingReplicationWiring.ts",
+    "tests/e2e/threadline-verified-pairing-alive.test.ts",
+    "tests/integration/mesh-rpc-route.test.ts",
+    "tests/unit/peer-presence-wiring.test.ts",
+    "tests/unit/threadline/pairing-replication-merge.test.ts",
+    "tests/unit/working-set-ownerof-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change affects how several computers store and select a destination for outgoing messages. It preserves the separate checks for credentials and incoming messages.",
+  "eli16Path": "upgrades/side-effects/keep-invited-agents-in-reach-after-a-handover.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-keep-invited-agents-in-reach-after-a-handover.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "36394ef66e2f0ade75232818811195d2f0c26f0ad2ae14228ed71b9b482e9e00",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T23:54:15.652Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
