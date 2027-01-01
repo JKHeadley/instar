@@ -1245,7 +1245,7 @@ export function teamMayReadBoard(req: Request): boolean {
 }
 
 // Keep one opaque key per exact question. The underlying request, deadline and read position never change.
-const REMINDABLE = new Set(['attention', 'workBoard', 'document-decisions', 'plans']);
+const REMINDABLE = new Set(['attention', 'workBoard', 'document-decisions', 'plans', 'repos']);
 export function reminderRef(item: NeedItem): string | null {
   const waiting = item.source === 'chief-of-staff' && /^(?:need:)?cos:waiting:/.test(item.id) && !!item.waitEpisode;
   if (!waiting && !REMINDABLE.has(item.source)) return null;

@@ -27,7 +27,7 @@ export const OWNER_NEEDS_SOURCE_DISPOSITIONS: Readonly<Record<string, 'hidden' |
   attention: 'legacy',
   promises: 'legacy',
   health: 'mixed', // hidden when ownerAction === false
-  repos: 'hidden',
+  repos: 'mixed', // Only a missing login for an owned repository needs the owner.
   'test-line': 'legacy', // a stopped test-line repair: the owner's Acknowledge, behind the PIN, on the Machines page
   'waiting-machines': 'legacy', // Keep or Remove, behind the PIN, on the Machines page
   // E2E-PAIRING: EXEMPT — one disposition value in an existing provider; no route added; GET /needs stays covered by
@@ -82,6 +82,8 @@ export function createOwnerNeedsSourceProvider(trust: TrustAccountPathRuntime | 
         break;
     }
     switch (item.source) {
+      case 'repos':
+        return row?.ownerAction === true ? OWNER_NEEDS_LEGACY : undefined;
       case 'health':
       case 'context':
         return row?.ownerAction === false ? undefined : OWNER_NEEDS_LEGACY;

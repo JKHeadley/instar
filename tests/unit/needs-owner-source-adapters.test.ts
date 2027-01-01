@@ -9,7 +9,7 @@ import request from 'supertest';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { recordOwnerAskPreservation, type ReplayAnswer, mountNeedsRoutes, NeedsCanary, NEEDS_CONTRACT_V2, type NeedsContract, createNeedsComposer, foldRepeatedLegacyRows, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
+import { reminderRef, recordOwnerAskPreservation, type ReplayAnswer, mountNeedsRoutes, NeedsCanary, NEEDS_CONTRACT_V2, type NeedsContract, createNeedsComposer, foldRepeatedLegacyRows, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
 import { createOwnerNeedsSourceProvider, OWNER_NEEDS_SOURCE_DISPOSITIONS, ownerNeedsSourceDisposition } from '../../src/server/ownerNeedsSources.js';
 import type { OwnerNeedsCandidate } from '../../src/core/OwnerNeedsCardAdmission.js';
 import fs from 'node:fs';
@@ -76,6 +76,80 @@ function app(over: Record<string, NeedsSelfRead>, extra: Partial<NeedsDeps> = {}
   return a;
 }
 const gated = (over: Record<string, NeedsSelfRead>, extra: Partial<NeedsDeps> = {}) => app(over, { ownerCardCandidate: createOwnerNeedsSourceProvider(noisyTrust), ...extra });
+
+it('asks once for private access across machines and days and clears on a remote', async () => {
+  const repo = { repoId: 'a'.repeat(64), displayPath: '~/garden', class: 'owned', state: 'ok',
+    pastGrace: true, hasOffMachineRemote: false, remotes: [] };
+  const machine = (machineId: string, source: string) => ({
+    machineId, source, hasGitHubLogin: false, needsPrivateAccess: true, repos: [{ ...repo, machineId }],
+  });
+  const first = machine('box-a', 'self');
+  const second = machine('box-b', 'live');
+  const machines = [first, second];
+  const defects = machines.map(({ machineId }) => ({ machineId, key: `repos:no-remote:${machineId}`,
+    title: 'Missing remote', kind: 'no-remote', repos: [repo.displayPath] }));
+  let now = NOW;
+  const answer = { status: 200, body: { machines, defects } };
+  const server = gated({ ...common, '/repos?scope=pool': answer }, { now: () => now });
+  const read = async (contract: string) => {
+    const res = await request(server).get('/needs').set('X-Instar-Needs-Contract', contract).expect(200);
+    return res.body.items.filter((item: NeedItem) => item.source === 'repos');
+  };
+  const id = 'need:repos:access';
+  expect(await read('in-place-v1')).toEqual([expect.objectContaining({
+    id, title: expect.stringContaining('garden'), why: 'There is no copy online, so this work could be lost with the computer. I need a GitHub login to make a private copy.',
+    action: { kind: 'href', href: expect.stringMatching(/^#\/work\/sessions\?ask=.*garden/) },
+  })]);
+  const [item] = await read(NEEDS_CONTRACT_V2);
+  expect(reminderRef(item)).toMatch(/^later:/);
+  now += 86_400_000;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([expect.objectContaining({ id })]);
+  const copy = second.repos.shift()!;
+  second.needsPrivateAccess = false;
+  expect(await read(NEEDS_CONTRACT_V2)).toHaveLength(1);
+  second.hasGitHubLogin = undefined as unknown as boolean;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  second.hasGitHubLogin = true;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  second.source = 'replicated';
+  second.repos.push({ ...copy, hasOffMachineRemote: true });
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  second.repos[0] = copy;
+  second.hasGitHubLogin = false;
+  second.needsPrivateAccess = true;
+  first.repos.pop();
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  first.repos.push({ ...repo, machineId: first.machineId });
+  second.source = 'live';
+  const arbor = { ...repo, machineId: 'box-a', repoId: 'b'.repeat(64), displayPath: '~/arbor' };
+  first.repos.push(arbor);
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([expect.objectContaining({
+    id, title: 'Connect GitHub to back up “arbor” and 1 more',
+    why: 'There are no copies online, so this work could be lost with the computer. I need a GitHub login to make private copies.',
+    action: { kind: 'href', href: '#/work/sessions?ask=' + encodeURIComponent(
+      'Help me connect GitHub so you can keep a private backup of “arbor”, “garden”. If you need a key, send me a secure link for it.') },
+  })]);
+  arbor.hasOffMachineRemote = true;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([expect.objectContaining({ id, title: 'Connect GitHub to back up “garden”' })]);
+  first.repos.pop();
+  answer.status = 500;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  answer.status = 200;
+  second.needsPrivateAccess = false;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  second.needsPrivateAccess = true;
+  second.repos[0].hasOffMachineRemote = true;
+  expect(await read('in-place-v1')).toEqual([]);
+  machines.pop();
+  first.repos[0].state = 'unknown';
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  first.repos[0].state = 'ok';
+  first.repos[0].pastGrace = false;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  first.repos[0].pastGrace = true;
+  first.repos[0].class = 'candidate';
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+});
 
 describe('dispositions (§1, §2)', () => {
   it('every one of the 22 composer sources has a declared disposition; an unknown source is legacy', async () => {

@@ -5,6 +5,8 @@
  * Switch: `noDataLoss.repos.enabled`, resolved by the development-agent gate (live on a
  * development agent, dark on the fleet; an explicit value wins).
  */
+import { GH_TOKEN_VAULT_KEYS } from '../../core/ghToken.js';
+import { SecretStore } from '../../core/SecretStore.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -83,6 +85,21 @@ export function auditWriter(file: string): (e: Record<string, unknown>) => void 
 }
 
 export function createOwnedRepos(input: OwnedReposInput): OwnedReposHandle {
+  // Only confirmed absence of every GitHub login here needs an owner.
+  // A token may suffice. Checking its scopes or creating a remote is not a list read.
+  const hasGitHubLogin = (): boolean | undefined => {
+    if (process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim()) return true;
+    try {
+      // Without a key of its own the agent works with this machine's gh login.
+      const ghHome = process.env.GH_CONFIG_DIR?.trim() || path.join(userHome, '.config', 'gh');
+      const hosts = path.join(ghHome, 'hosts.yml');
+      if (fs.existsSync(hosts) && fs.statSync(hosts).size > 0) return true;
+      const vault = new SecretStore({ stateDir: input.stateDir });
+      return GH_TOKEN_VAULT_KEYS.some(key => !!vault.get(key));
+    } catch { // @silent-fallback-ok — an unreadable vault proves no need for a new login
+      return undefined;
+    }
+  };
   const agentHome = path.dirname(input.stateDir);
   const userHome = input.userHome ?? os.homedir();
   const declared = () => (input.config.noDataLoss?.repos?.roots ?? []).filter((r) => typeof r === 'string' && path.isAbsolute(r));
@@ -127,7 +144,7 @@ export function createOwnedRepos(input: OwnedReposInput): OwnedReposHandle {
   let timer: ReturnType<typeof setInterval> | null = null;
   return {
     registry,
-    routeDeps: () => ({ registry, machineId: input.machineId, peers: input.peers, authToken: input.authToken, replicas }),
+    routeDeps: () => ({ registry, hasGitHubLogin, machineId: input.machineId, peers: input.peers, authToken: input.authToken, replicas }),
     start: (intervalMs = OWNED_REPO_TICK_MS) => {
       const first = setTimeout(() => { void registry.tick(); }, 30_000);
       first.unref?.();

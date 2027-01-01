@@ -18,6 +18,7 @@ import { validateOwnedRepoReplica, type OwnedRepoReplica } from '../core/OwnedRe
 
 export interface OwnedRepoRouteDeps {
   registry: OwnedRepoRegistry;
+  hasGitHubLogin?: () => boolean | undefined;
   machineId: string;
   /** Active peers with a URL the credential guard admits (allowed false ⇒ url-rejected). */
   peers: () => Array<{ machineId: string; name: string; url: string | null; allowed: boolean }>;
@@ -35,6 +36,8 @@ interface MachineAnswer {
   machineName: string;
   source: 'self' | 'live' | 'replicated' | 'unknown';
   error?: string;
+  hasGitHubLogin?: boolean;
+  needsPrivateAccess?: boolean;
   repos: unknown[];
   defects: RepoDefect[];
 }
@@ -59,7 +62,11 @@ export function mountOwnedRepoRoutes(router: Router, get: () => OwnedRepoRouteDe
   router.get('/repos', async (req, res) => {
     const d = get();
     if (!d) { res.status(503).json({ error: OWNED_REPOS_OFF }); return; }
-    const own = d.registry.status();
+    const status = d.registry.status();
+    const hasGitHubLogin = d.hasGitHubLogin?.();
+    const needsPrivateAccess = hasGitHubLogin === false && status.repos.some(r => r.class === 'owned' && r.state === 'ok'
+      && r.pastGrace && !r.hasOffMachineRemote);
+    const own = { ...status, hasGitHubLogin, needsPrivateAccess };
     if (req.query.scope !== 'pool') { res.json({ scope: 'machine', ...own }); return; }
 
     const now = Date.now();
@@ -83,15 +90,17 @@ export function mountOwnedRepoRoutes(router: Router, get: () => OwnedRepoRouteDe
           const r = (await signedPoolRouteGet(p.machineId, '/repos', AbortSignal.timeout(PEER_WAIT_MS))) ?? await doFetch(`${url.replace(/\/$/, '')}/repos`, { headers: d.authToken ? { Authorization: `Bearer ${d.authToken}` } : {}, signal: AbortSignal.timeout(PEER_WAIT_MS) });
           if (r.status === 503) return { machineId: p.machineId, machineName: p.name, source: 'live', error: 'switched-off', repos: [], defects: [] };
           if (!r.ok) throw new ListFailure(`HTTP ${r.status}`, r.status >= 500);
-          const body = await r.json() as { repos?: unknown[]; defects?: RepoDefect[]; machineName?: string };
-          return { machineId: p.machineId, machineName: typeof body.machineName === 'string' ? body.machineName : p.name, source: 'live', repos: Array.isArray(body.repos) ? body.repos : [], defects: Array.isArray(body.defects) ? body.defects.filter((x) => x && typeof x.key === 'string' && x.machineId === p.machineId) : [] };
+          const body = await r.json() as { hasGitHubLogin?: boolean; needsPrivateAccess?: boolean; repos?: unknown[]; defects?: RepoDefect[]; machineName?: string };
+          return { machineId: p.machineId, machineName: typeof body.machineName === 'string' ? body.machineName : p.name, source: 'live',
+            hasGitHubLogin: typeof body.hasGitHubLogin === 'boolean' ? body.hasGitHubLogin : undefined,
+            needsPrivateAccess: body.needsPrivateAccess === true, repos: Array.isArray(body.repos) ? body.repos : [], defects: Array.isArray(body.defects) ? body.defects.filter((x) => x && typeof x.key === 'string' && x.machineId === p.machineId) : [] };
         }, error => { reason = error; });
         return page ?? fallback(reason);
       } catch (e) { // @silent-fallback-ok — an unreachable peer is read from its replicated records or named unknown in couldNotRead
         return fallback(e instanceof Error ? e.message : String(e));
       }
     }));
-    const machines: MachineAnswer[] = [{ machineId: own.machineId, machineName: own.machineName, source: 'self', repos: own.repos, defects: own.defects }, ...peers];
+    const machines: MachineAnswer[] = [{ machineId: own.machineId, machineName: own.machineName, source: 'self', hasGitHubLogin, needsPrivateAccess, repos: own.repos, defects: own.defects }, ...peers];
     const missing = peers.filter(p => p.source !== 'live' || p.error);
     const waiting = read.fields(missing);
     res.json({
