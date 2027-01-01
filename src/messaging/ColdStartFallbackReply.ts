@@ -58,6 +58,11 @@ export const RESPAWN_COLLISION_NOTICE =
   `I got this message while the session was already restarting, so it was not queued or delivered. ` +
   `Please resend it once the restart finishes.`;
 
+/** A message that waited for the start and then could not be handed over. */
+export const KEPT_MESSAGE_LOST_NOTICE =
+  `I kept a message of yours while the session was starting, but could not hand it over afterwards. ` +
+  `Please send it again.`;
+
 /**
  * Route the collision notice through the adapter's deterministic topic-send
  * funnel. Kept injectable so the exact user-visible send is behaviorally tested.
