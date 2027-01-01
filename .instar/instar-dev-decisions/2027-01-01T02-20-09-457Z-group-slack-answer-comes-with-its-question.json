@@ -1,0 +1,149 @@
+{
+  "ts": "2027-01-01T02:20:09.457Z",
+  "slug": "group-slack-answer-comes-with-its-question",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 93,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PendingInboundStore.ts",
+      "src/core/SessionRouter.ts",
+      "src/core/SlackForwardBridge.ts",
+      "src/core/deviceClientWording.ts",
+      "src/core/platformMediaForSession.ts",
+      "src/messaging/slack/SlackAdapter.ts"
+    ],
+    "addedLines": 84,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "549c1350d1d6b9f17b946a6859d7a9f3794305e3eb1dc68150a0736eda897414",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It adds one line of context to a message that is delivered anyway; no store, no setting, no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T02-19-44-130Z-group-slack-answer-comes-with-its-question-c497f851.json",
+      "hash": "324b24cad4590b26edd1f54455c44a835a9af305",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-slack-answer-comes-with-its-question.md",
+      "hash": "0fa8f02541c2c0e06b0ad3acbab496a48e419452",
+      "stagedHash": "0fa8f02541c2c0e06b0ad3acbab496a48e419452"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 117
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 319
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 202
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 104
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 291
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 341
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 301
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 139
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1300
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 15,
+        "deleted": 9,
+        "baseBlob": "da4c95fcd11235f504141b0ed179601a577bd63f",
+        "stagedBlob": "8c9186187bd8b50eb74373e227e7b10604a79ab8"
+      },
+      {
+        "path": "src/core/PendingInboundStore.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "eae6c3a3c87e98ce9f9badf9750e9e850c9188c8",
+        "stagedBlob": "a3a54796cdad3d6b40da8ca99bbb430ecbd02f3e"
+      },
+      {
+        "path": "src/core/SessionRouter.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0db512fb438f60f2e5cef71e0a708154e2f3c8ea",
+        "stagedBlob": "f3e238652ca0d02aaf211e4e12abbe53a52ba482"
+      },
+      {
+        "path": "src/core/SlackForwardBridge.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "d27d9ecd6b253e3180a483ea9053fe349d5b5c88",
+        "stagedBlob": "7f9d399f007c06fc31555c7b46b40ea56855a482"
+      },
+      {
+        "path": "src/core/deviceClientWording.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "e274885d617891a660091db40d5b20fdae7a5b80",
+        "stagedBlob": "23182be171c4e1ee3433ff20082744e241c639a7"
+      },
+      {
+        "path": "src/core/platformMediaForSession.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "c1c35b9e2c5d23c48449a42299ebba9028e028d8",
+        "stagedBlob": "eda9012cd0aafa34d7504d4160a0b7e3c23559cd"
+      },
+      {
+        "path": "src/messaging/slack/SlackAdapter.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": "f171151d93c18d6f118ab74cdc3f813e84eb2ed2",
+        "stagedBlob": "6547b28b5c23f93919598e98bd0476b7705bd31c"
+      }
+    ]
+  }
+}
