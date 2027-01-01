@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { GitSyncManager, type GitSyncConfig } from '../../src/core/GitSync.js';
-import { generateSigningKeyPair } from '../../src/core/MachineIdentity.js';
+import { generateSigningKeyPair, MachineIdentityManager, pemToBase64 } from '../../src/core/MachineIdentity.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
@@ -19,8 +19,7 @@ import { writeStandInScript } from '../helpers/standInScript.js';
  *
  * The invariant under test: after configureCommitSigning, a commit ALWAYS
  * succeeds — signing is enabled only when a real test-sign works, otherwise it
- * is explicitly disabled (commit verification is a no-op today, so unsigned is
- * safe; broken signing is not).
+ * is explicitly disabled.
  */
 
 function git(cwd: string, args: string[]): string {
@@ -83,6 +82,170 @@ describe('GitSync.configureCommitSigning — commits never break (signing regres
     return mgr.commitAndPush('chore(mesh): lease epoch', [f]);
   }
 
+  it('signs with the original PEM when the native signer cannot read it and clears the outage', () => {
+    const machine = path.join(work, '.instar', 'machine');
+    const key = path.join(machine, 'signing-key.pem');
+    const keys = generateSigningKeyPair();
+    fs.writeFileSync(key, keys.privateKey, { mode: 0o600 });
+    const bin = path.join(root, 'native');
+    fs.mkdirSync(bin);
+    const original = process.env.PATH;
+    const mgr = manager();
+    try {
+      process.env.PATH = bin + path.delimiter + original;
+      const program = path.join(bin, 'ssh-keygen');
+      writeStandInScript(program, '#!/bin/sh\nexit 1\n');
+      expect(mgr.configureCommitSigning()).toMatch(/unsigned/);
+      git(work, ['commit', '--allow-empty', '-m', 'during outage']);
+      expect(git(work, ['cat-file', 'commit', 'HEAD'])).not.toContain('gpgsig ');
+      writeStandInScript(program, `#!/bin/sh
+case "$1:$2" in
+  -y:*|-Y:sign) echo "invalid format" >&2; exit 1 ;;
+esac
+PATH="${original}" exec ssh-keygen "$@"
+`);
+      expect(mgr.configureCommitSigning()).toBeNull();
+      expect(DegradationReporter.getInstance().getRecentEvents().filter(e => e.feature === 'GitSync.commitSigning')).toEqual([]);
+      expect(commitSucceeds(mgr)).toBe(true);
+      const trust = path.join(root, 'trusted');
+      fs.writeFileSync(trust, 'fixture ssh-ed25519 ' + sshBlob(keys.publicKey) + '\n');
+      git(work, ['config', 'gpg.ssh.allowedSignersFile', trust]);
+      expect(git(work, ['log', '-1', '--format=%G?'])).toBe('G');
+      expect(fs.readFileSync(key, 'utf8') === keys.privateKey).toBe(true);
+      expect(fs.readdirSync(machine).filter(name => !name.endsWith('.pub'))).toEqual(['signing-key.pem']);
+    } finally {
+      process.env.PATH = original;
+    }
+  }, 60_000);
+
+  function sshBlob(pem: string): string {
+    // SPKI for Ed25519 ends in the 32-byte public key.
+    const raw = Buffer.from(pemToBase64(pem), 'base64').subarray(-32);
+    return Buffer.concat([Buffer.from('0000000b7373682d6564323535313900000020', 'hex'), raw]).toString('base64');
+  }
+
+  function signingPeer() {
+    const peer = path.join(root, 'peer');
+    git(work, ['commit', '--no-gpg-sign', '--allow-empty', '-m', 'common']);
+    git(root, ['clone', work, peer]);
+    git(peer, ['config', 'user.name', 'fixture']);
+    git(peer, ['config', 'user.email', 'fixture@example.invalid']);
+    git(peer, ['config', 'gpg.format', 'ssh']);
+    git(work, ['remote', 'add', 'origin', peer]);
+    git(work, ['config', 'branch.main.remote', 'origin']);
+    git(work, ['config', 'branch.main.merge', 'refs/heads/main']);
+    const sign = (name: string) => {
+      const key = path.join(root, name);
+      sshKeygen(['-t', 'ed25519', '-N', '', '-C', 'fixture', '-f', key]);
+      git(peer, ['config', 'user.signingkey', key]);
+      git(peer, ['commit', '-S', '--allow-empty', '-m', name]);
+      const raw = Buffer.from(fs.readFileSync(key + '.pub', 'utf8').split(' ')[1], 'base64').subarray(-32);
+      return Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]).toString('base64');
+    };
+    return { peer, sign };
+  }
+
+  function diskManager() {
+    const stateDir = path.join(work, '.instar');
+    const identityManager = new MachineIdentityManager(stateDir);
+    const mgr = new GitSyncManager({ ...mkDeps(), identityManager,
+      projectDir: work, stateDir, machineId: 'local', autoPush: false });
+    return { mgr, identityManager };
+  }
+
+  it('leaves a signed pull unchecked when the registry file is absent', async () => {
+    const { peer, sign } = signingPeer();
+    sign('unknown');
+    const { mgr, identityManager } = diskManager();
+    expect(fs.existsSync(identityManager.registryPath)).toBe(false);
+    expect(await mgr.sync()).toMatchObject({ pulled: true, rejectedCommits: [], commitChecks: [
+      { commit: git(peer, ['rev-parse', 'HEAD']), status: 'unchecked' },
+    ] });
+  }, 60_000);
+
+  it('verifies a known signer but leaves a nonmatch unchecked when an active identity is missing', async () => {
+    const { peer, sign } = signingPeer();
+    const signingPublicKey = sign('known');
+    sign('missing');
+    const { mgr, identityManager } = diskManager();
+    const dir = path.join(path.dirname(identityManager.registryPath), 'known');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(identityManager.registryPath, JSON.stringify({ version: 1, machines: {
+      known: { status: 'active' }, missing: { status: 'active' },
+    } }));
+    fs.writeFileSync(path.join(dir, 'identity.json'), JSON.stringify({ machineId: 'known', signingPublicKey }));
+    expect(identityManager.loadRemoteIdentity('missing')).toBeNull();
+    expect(await mgr.sync()).toMatchObject({ pulled: true, rejectedCommits: [], commitChecks: [
+      { commit: git(peer, ['rev-parse', 'HEAD~1']), status: 'verified' },
+      { commit: git(peer, ['rev-parse', 'HEAD']), status: 'unchecked' },
+    ] });
+  }, 60_000);
+
+  it('checks only incoming commits against active keys known before the pull and applies them all', async () => {
+    const { peer, sign } = signingPeer();
+    const trusted = sign('known');
+    git(peer, ['commit', '--no-gpg-sign', '--allow-empty', '-m', 'unsigned']);
+    const revoked = sign('removed');
+    const newKey = sign('newcomer');
+    // A trusted signature under a text that was changed afterwards.
+    git(peer, ['config', 'user.signingkey', path.join(root, 'known')]);
+    git(peer, ['commit', '-S', '--allow-empty', '-m', 'as signed']);
+    const altered = path.join(root, 'altered');
+    fs.writeFileSync(altered, git(peer, ['cat-file', 'commit', 'HEAD']).replace('as signed', 'altered') + '\n');
+    git(peer, ['update-ref', 'HEAD', git(peer, ['hash-object', '-t', 'commit', '-w', altered])]);
+    const tip = git(peer, ['rev-parse', 'HEAD']);
+    git(work, ['commit', '--no-gpg-sign', '--allow-empty', '-m', 'local only']);
+    const deps = mkDeps();
+    deps.identityManager.loadRegistry = () => ({ machines: {
+      known: { status: 'active' }, removed: { status: 'active', revokedAt: 'earlier' },
+    } });
+    deps.identityManager.loadRemoteIdentity = (id: string) => ({
+      machineId: id,
+      signingPublicKey: id === 'removed' ? revoked : fs.existsSync(path.join(work, '.git', 'FETCH_HEAD')) ? newKey : trusted,
+    });
+    const append = vi.fn();
+    const mgr = new GitSyncManager({ ...deps, securityLog: { ...deps.securityLog, append },
+      projectDir: work, stateDir: path.join(work, '.instar'), machineId: 'local', autoPush: false });
+    const result = await mgr.sync();
+    git(work, ['merge-base', '--is-ancestor', tip, 'HEAD']);
+    expect(result.rejectedCommits).toEqual([]);
+    const checks = ['verified', 'unsigned', 'failed', 'failed', 'failed'].map((status, i) => ({
+      commit: git(peer, ['rev-parse', 'HEAD~' + (4 - i)]),
+      status,
+    }));
+    expect(result).toMatchObject({ commitsPulled: 5, commitChecks: checks });
+    expect(append).toHaveBeenCalledWith(expect.objectContaining({ event: 'git_sync', commitChecks: checks }));
+
+    deps.identityManager.loadRegistry = () => { throw new Error('unreadable'); };
+    git(peer, ['commit', '-S', '--allow-empty', '-m', 'snapshot unavailable']);
+    const next = await mgr.sync();
+    expect(next).toMatchObject({ pulled: true, rejectedCommits: [], commitChecks: [
+      { commit: git(peer, ['rev-parse', 'HEAD']), status: 'unchecked' },
+    ] });
+
+    // The key is known, only the program cannot read the list: a tool problem is no finding.
+    deps.identityManager.loadRegistry = () => ({ machines: { known: { status: 'active' } } });
+    deps.identityManager.loadRemoteIdentity = (id: string) => ({ machineId: id, signingPublicKey: trusted });
+    git(peer, ['commit', '-S', '--allow-empty', '-m', 'list unreadable']);
+    const bin = path.join(root, 'native');
+    fs.mkdirSync(bin);
+    const original = process.env.PATH;
+    writeStandInScript(path.join(bin, 'ssh-keygen'), `#!/bin/sh
+case "$1:$2" in
+  -Y:verify) echo "Unable to open allowed keys file" >&2; exit 255 ;;
+esac
+PATH="${original}" exec ssh-keygen "$@"
+`);
+    try {
+      process.env.PATH = bin + path.delimiter + original;
+      expect(await mgr.sync()).toMatchObject({ pulled: true, rejectedCommits: [], commitChecks: [
+        { commit: git(peer, ['rev-parse', 'HEAD']), status: 'unchecked' },
+      ] });
+    } finally {
+      process.env.PATH = original;
+    }
+  }, 60_000);
+
   /**
    * The product's OWN criterion, run the product's way: derive the public
    * sibling, then sign a scratch file with `ssh-keygen -Y sign -n git`.
@@ -117,19 +280,20 @@ describe('GitSync.configureCommitSigning — commits never break (signing regres
     }
   }
 
-  it('with the codebase PEM key: signing is on only if the host can sign with it, and the commit lands either way', () => {
+  it('with the codebase PEM key: a working native signer stays enabled and the commit lands either way', () => {
     const keys = generateSigningKeyPair(); // PKCS#8 PEM — the format the codebase generates
     const keyPath = path.join(work, '.instar', 'machine', 'signing-key.pem');
     fs.writeFileSync(keyPath, keys.privateKey, { mode: 0o600 });
 
     const mgr = manager();
-    mgr.configureCommitSigning();
+    const problem = mgr.configureCommitSigning();
 
     // Never left in a broken ON state: 'true' is only permitted when this host
     // can genuinely sign with this key, 'false' otherwise. That is the actual
     // invariant — the host's ssh-keygen build is not under test.
     const hostSigns = hostCanSshSign(keyPath);
-    expect(git(work, ['config', '--get', 'commit.gpgsign'])).toBe(hostSigns ? 'true' : 'false');
+    if (hostSigns) expect(problem).toBeNull();
+    expect(git(work, ['config', '--get', 'commit.gpgsign'])).toBe(problem ? 'false' : 'true');
     // The core guarantee, identical on both branches: the commit lands.
     expect(commitSucceeds(mgr)).toBe(true);
   });

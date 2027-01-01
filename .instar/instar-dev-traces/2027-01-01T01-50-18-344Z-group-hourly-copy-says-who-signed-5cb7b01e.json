@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-hourly-copy-says-who-signed",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T01:50:18.344Z",
+  "artifactPath": "upgrades/side-effects/group-hourly-copy-says-who-signed.md",
+  "artifactSha256": "399f50b35c4dfe79725cb19b1ee2533ff5a178857b58e5b36fb4121234fac72c",
+  "coveredFiles": [
+    "scripts/git-machine-sign.mjs",
+    "src/core/GitSync.ts",
+    "tests/unit/git-sync-commit-signing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One class and one small program, no refusal and no new right. Real signatures are made and checked in the cases, and reverting the commit brings the unsigned form back.",
+  "eli16Path": "upgrades/side-effects/hourly-copy-says-who-signed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-hourly-copy-says-who-signed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "43c9daa2c12fb16faf1ab31dfdb52531fbe781e1f42e1848965899e51df35d1e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T01:50:18.579Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
