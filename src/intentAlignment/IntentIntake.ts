@@ -154,8 +154,8 @@ export class IntentIntake {
     this.queue = new LaneQueue(2, (e) => { this.stats.errors++; this.s.log?.('intent-intake-error', { error: (e as Error)?.message }); });
   }
 
-  /** Waiting messages: when each was last tried, and with how many of our answers. */
-  private readonly tried = new Map<string, { at: number; answers: number }>();
+  /** Waiting messages: when last tried and how many attachment replies were available. Null marks an unanswered text reading. */
+  private readonly tried = new Map<string, { at: number; answers: number | null }>();
   private readonly judging = new Set<string>();
 
   private now(): number { return (this.s.now ?? Date.now)(); }
@@ -277,11 +277,21 @@ export class IntentIntake {
 
   /**
    * Judge the messages of this machine whose answer has come or whose time is over. Runs on the runtime's timer and
-   * reads only the record, so a restart loses none.
+   * also retries unanswered first readings. After a restart the full pass recovers pending text receipts.
    */
   wakeWaiting(mayJudgeOld?: () => boolean): number {
     const fold = this.s.store.fold(false); let n = 0;
     for (const rc of fold.receipts) {
+      if (!rc.attachment) {
+        const last = this.tried.get(rc.sourceKey);
+        if (last?.answers !== null || this.now() - last.at < RETRY_MS) continue;
+        if (!rc.requester || rc.partOf || rc.status !== 'pending' || this.judging.has(rc.sourceKey)) continue;
+        if (!this.s.store.ownRecord('receipt', receiptKeyOf(rc.sourceKey))) continue;
+        this.tried.delete(rc.sourceKey);
+        this.enqueueClassify(rc, rc.backfill ? 'backfill' : rc.role === 'owner' ? 'intake-owner' : 'intake-member');
+        n++;
+        continue;
+      }
       const late = rc.attachment === 'unread' && !rc.partOf && this.now() - Math.max(...[rc, ...this.laterParts(rc, fold)].map((r) => Date.parse(r.at))) < LATE_ANSWER_MS;
       if (!late && (rc.attachment !== 'waiting' || rc.status !== 'pending')) continue;
       if (!rc.requester || this.judging.has(rc.sourceKey)) continue;
@@ -459,7 +469,7 @@ export class IntentIntake {
     return { lines, omitted: rows.length - lines.length };
   }
 
-  /** Classify one receipt. `frontier` = the re-judge. Failure keeps it pending; a second failure after the re-judge records `unknown`. */
+  /** Classify one receipt. Both passes use the frontier tier. The flag selects the separate re-judge. */
   async classify(sourceKey: string, frontier: boolean, again = false): Promise<void> {
     if (this.judging.has(sourceKey)) return; // its answer, its timer and the review may all call for it
     this.judging.add(sourceKey);
@@ -474,6 +484,11 @@ export class IntentIntake {
     const rc = fold.receipts.find((r) => r.sourceKey === sourceKey);
     if (!rc || !rc.requester || rc.partOf) return;
     if (rc.status !== 'pending' && !frontier) return;
+    if (!frontier && !rc.attachment) {
+      const last = this.tried.get(sourceKey);
+      if (last?.answers === null && this.now() - last.at < RETRY_MS) return;
+      this.tried.delete(sourceKey);
+    }
     const over = this.waitOver(rc);
     if (rc.attachment && rc.status === 'pending' && !over && this.answersTo(rc, fold).length <= (rc.answersRead ?? 0)) return;
     const text = await this.textOf(sourceKey, rc.sealedText);
@@ -488,8 +503,12 @@ export class IntentIntake {
     const prompt = intakePrompt({ text, context: ctx.lines, omitted: ctx.omitted, candidates, nowIso: new Date(now).toISOString(), timeZone: this.s.timeZone(), ...(answers ? { answers } : {}) });
     if (answers && !answers.length) { if (over || again) this.fileUnread(rc, text, again); return; } // nobody has said what it was: no model can tell
     let reply: string;
-    try { reply = await this.s.ask(prompt, frontier || answers ? 'frontier' : 'fast', frontier ? 'intent-intake-rejudge' : 'intent-intake'); } catch (e) {
+    try {
+      reply = await this.s.ask(prompt, 'frontier', frontier ? 'intent-intake-rejudge' : 'intent-intake');
+      if (!reply?.trim()) throw new Error('intent-intake-empty');
+    } catch (e) {
       // A budget refusal or provider failure defers, never drops (§14): the receipt stays pending.
+      if (!frontier && !rc.attachment) this.tried.set(sourceKey, { at: this.now(), answers: null });
       this.stats.deferredBudget++; this.s.log?.('intent-intake-deferred', { error: (e as Error)?.message });
       return;
     }
