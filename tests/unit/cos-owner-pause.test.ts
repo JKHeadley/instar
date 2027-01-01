@@ -140,11 +140,11 @@ describe('loop: a paused project is left alone', () => {
     const w = w0(); bind(w);
     w.j.emit('m_a')('lc:1', buildOwnerPauseEvent(CK, 'owner-pause', bs(w).bindingHlc!, rec, 'a'.repeat(16)));
     const l = loop(w); const projects = boundProjects(w.j.entries);
-    const parked = new Map([[CK, { parked: true, breakerTripped: false, restartsWithoutProgress: 3, lastVerdict: 'stalled' } as never]]);
+    const parked = new Map([[CK, { parked: true, breakerTripped: false, restartsWithoutProgress: 3, lastVerdict: 'waiting-on-user' } as never]]);
     expect(l.derivedNeeds(w.j.entries, projects, parked, clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS }), true)).toHaveLength(0);
   });
   it('the dashboard Needs-you rows skip a paused project', () => {
-    const p = { conversationKey: CK, title: 'Instar 2.0', parked: true, restartsWithoutProgress: 3 };
+    const p = { conversationKey: CK, title: 'Instar 2.0', parked: true, restartsWithoutProgress: 3, lastVerdict: 'waiting-on-user' };
     expect(chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects: [p] } }, T0)).toHaveLength(1);
     expect(chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects: [{ ...p, pausedBy: rec }] } }, T0)).toEqual([]);
   });

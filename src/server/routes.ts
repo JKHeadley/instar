@@ -123,7 +123,7 @@ import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
 import { captureRetryId, cleanOrderText, closeOrderLine, farDay, isClosed, ORDER_ID_RE, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
-import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
+import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, agentUnparkRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes, readRegistryTopics } from './workProjectsRoutes.js';
@@ -12051,6 +12051,12 @@ export function createRoutes(ctx: RouteContext): Router {
   router.post('/chief-of-staff/projects/:key/items/:itemId/agent-report', async (req, res) => {
     const session = await callerSession(req, res);
     const r = await agentItemReportRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), String(req.params.itemId ?? ''), req.body);
+    res.status(r.status).json(r.body);
+  });
+  // A park is the program's own hold: the project's session or the Chief's ends it with a reason. The owner's pause never ends here.
+  router.post('/chief-of-staff/projects/:key/unpark', async (req, res) => {
+    const session = await callerSession(req, res);
+    const r = await agentUnparkRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), req.body);
     res.status(r.status).json(r.body);
   });
   // cos-measured-done-items §2.1: review (a distinct place-bound conversation), designate and move-notice (the Chief's
@@ -45797,6 +45803,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   /** Set below: closes the order a letter answers with `closesOrder`, or says why it stays open. */
   let closeOrderOfLetter: ((m: { orderId: string; messageId: string; phase: string; fromSession: string; to: { session?: string; machine?: string } }) => Promise<{ orderClosed: string } | { orderNotClosed: string }>) | null = null;
+  /** A project's own session kept an order or reported: that is new work, so a park the program made ends. Never fails its caller. */
+  const ownWork = async (conversationKey: string, reason: string): Promise<void> => {
+    try { await ctx.chiefOfStaffLoop?.agentUnpark?.({ conversationKey, by: 'project-session', reason }); }
+    catch (err) { console.warn(`[chief-of-staff] new work of ${conversationKey} was not noted: ${err instanceof Error ? err.message : String(err)}`); } // @silent-fallback-ok: the park stays; the next sign of work or an unpark with a reason ends it
+  };
+  /** Set below: a report to the Chief of Staff is new work of the conversation that sent it. */
+  let reportOfLetter: ((m: { fromSession: string; to: { session?: string; machine?: string } }) => Promise<void>) | null = null;
   /** Set below: records the order of a letter sent with `orderDueAt`, or says why there is none. */
   let recordOrderOfLetter: ((m: { messageId: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; dueAt: string }) => Promise<{ orderRecorded: string } | { orderNotRecorded: string }>) | null = null;
   /** Set below: stores the order of a letter before it leaves, so the letter can name it. Null: the way above, after the send. */
@@ -46081,7 +46094,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (ftCfg<boolean>('enabled', true) === false) return { orderNotClosed: 'orders are switched off on this agent' };
         const caller = { session: m.fromSession, conversationKey: conversationOfTmux(m.fromSession) ?? undefined, verified: false };
         await runtime.service.closeByLetter(m.orderId, { messageId: m.messageId, phase: m.phase, receiverKey: await conversationOfReceiver(m.to) }, caller);
+        await ownWork(caller.conversationKey!, 'The project kept an order.');
         return { orderClosed: m.orderId };
+      };
+      reportOfLetter = async (m) => {
+        const from = conversationOfTmux(m.fromSession);
+        const chief = ctx.chiefOfStaffLoop?.rootKey?.();
+        if (from && chief && from !== chief && await conversationOfReceiver(m.to) === chief) await ownWork(from, 'The project reported to the Chief of Staff.');
       };
       // The sender asked for an order with `orderDueAt`; a time in the text never makes one.
       recordOrderOfLetter = async (m) => {
@@ -46123,6 +46142,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
           .map((c) => ({ id: c.id, text: c.agentResponse || c.userRequest }));
       },
+      onKept: (key) => ownWork(key, 'The project kept an order.'),
       conversationOfSessionId: (id) => {
         const s = ctx.sessionManager.getSessionById(id);
         return s ? conversationOfTmux(s.tmuxSession) : null;
@@ -51612,6 +51632,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           // An order held on another machine is closed there; the answer waits 5 s for it at most.
           new Promise<{ orderNotClosed: string }>((r) => { setTimeout(() => r({ orderNotClosed: `not known yet: read GET /orders/${closesOrder}` }), 5_000).unref?.(); }),
         ]);
+      if (report === true) void reportOfLetter?.({ fromSession, to }).catch(() => { /* @silent-fallback-ok: the letter is sent; the park stays until the next sign of work */ });
       // S11 §5: purposeReplyOf on the stored session-to-session message (metadata only; after the send).
       stampPurposeReply('messages-send', null, typeof from?.session === 'string' ? from.session : null, (result as { messageId?: unknown }).messageId, req.body?.purposeReplyOf);
       const senderNotice = ctx.messageRouter.senderSessionNotice?.(from) ?? undefined;

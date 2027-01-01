@@ -6,7 +6,8 @@
  * only a session whose binding names this project's conversation may report, exactly as for the project question.
  */
 import { bindingNamesConversation } from './workBoardRoutes.js';
-import type { RemeasureSender } from '../core/ChiefOfStaffMeasuredItems.js';
+import { CHIEF_SESSION_WRITER, PROJECT_SESSION_WRITER, type RemeasureSender } from '../core/ChiefOfStaffMeasuredItems.js';
+import type { ChiefOfStaffLoop } from '../core/ChiefOfStaffLoop.js';
 
 type R = { ok: true; [k: string]: unknown } | { ok: false; status: number; error: string };
 
@@ -86,6 +87,19 @@ export async function agentWaitRoute(loop: AgentItemReportLoop | null | undefine
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const r = await loop.setAgentWait({ conversationKey: key, itemId, until: b.until, reason: b.reason, session: sessionName(session, 'chief-of-staff-session') });
   return out(r, r.ok && (r as { retry?: boolean }).retry ? 200 : 201);
+}
+
+/**
+ * POST …/projects/:key/unpark: the project's own session, or the Chief of Staff's, ends a park this program made, with a
+ * reason. Anyone else gets one and the same refusal, whether or not such a project exists.
+ */
+export async function agentUnparkRoute(loop: Pick<ChiefOfStaffLoop, 'rootKey' | 'agentUnpark'> | null | undefined, session: Session, key: string, body: unknown) {
+  if (!loop) return { status: 503, body: { error: 'chief-of-staff not enabled on this agent' } };
+  const root = loop.rootKey();
+  const by = session && bindingNamesConversation(session.placeKey, key) ? PROJECT_SESSION_WRITER
+    : session && root && bindingNamesConversation(session.placeKey, root) ? CHIEF_SESSION_WRITER : null;
+  if (!by) return { status: 403, body: { error: 'project-or-chief-session-required' } };
+  return out(await loop.agentUnpark({ conversationKey: key, by, reason: (body as { reason?: unknown } | null | undefined)?.reason }));
 }
 
 /** POST …/items/:itemId/move-notice (§2.1): the Chief's session records the message id of the notice it sent. */
