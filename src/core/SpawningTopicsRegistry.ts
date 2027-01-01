@@ -27,15 +27,67 @@ export interface SpawningEntry {
   token: string;
   /** ms epoch when this spawn entered the registry. */
   startedAtMs: number;
+  /** The platform's number of the message this start began with, where there is one. */
+  messageId?: number | null;
+}
+
+/** A person's message that arrived while their conversation's session was starting. */
+export interface KeptMessage {
+  /** The platform's number of the message; null when it has none. */
+  messageId: number | null;
+  keptAtMs: number;
+  /** The history the running start was given holds the words of this message in full. */
+  inHistory: boolean;
+  /** Told whether the history holds the words: what the session gets beyond them (a file, a quote, a label) must still be typed. */
+  handOver: (inHistory: boolean) => Promise<unknown>;
 }
 
 export class SpawningTopicsRegistry {
   private readonly map = new Map<number, SpawningEntry>();
+  private readonly kept = new Map<number, KeptMessage[]>();
   private readonly now: () => number;
+  private readonly onClear?: (topic: number) => void;
   private seq = 0;
 
-  constructor(deps: { now?: () => number } = {}) {
+  constructor(deps: { now?: () => number; onClear?: (topic: number) => void } = {}) {
     this.now = deps.now ?? (() => Date.now());
+    this.onClear = deps.onClear;
+  }
+
+  /** Keep a message until the start is over. The same message forwarded twice, or the one the start began with, is not kept again. */
+  keep(topic: number, message: Pick<KeptMessage, 'messageId' | 'handOver'>): void {
+    const list = this.kept.get(topic) ?? [];
+    if (message.messageId !== null && (this.map.get(topic)?.messageId === message.messageId || list.some((m) => m.messageId === message.messageId))) return;
+    list.push({ ...message, keptAtMs: this.now(), inHistory: false });
+    this.kept.set(topic, list);
+  }
+
+  hasKept(topic: number): boolean {
+    return this.kept.has(topic);
+  }
+
+  /** The oldest kept message, taken out of the list. One written before a stop of the conversation is left out. */
+  takeKept(topic: number, stoppedSince?: (sinceIso: string) => boolean): KeptMessage | undefined {
+    const list = this.kept.get(topic) ?? [];
+    let first = list.shift();
+    while (first && stoppedSince?.(new Date(first.keptAtMs).toISOString())) {
+      console.log('[telegram→session] A message kept during a start is not handed over: the conversation was stopped');
+      first = list.shift();
+    }
+    if (list.length === 0) this.kept.delete(topic);
+    return first;
+  }
+
+  /**
+   * The history a starting session is given has just been read. Compared by message number, never by
+   * text; a message the history cuts at `maxChars` is not in it in full. `rows` is read only when
+   * something is kept.
+   */
+  noteHistory(topic: number, maxChars: number, rows: () => ReadonlyArray<{ messageId?: number | string; text?: string }>): void {
+    const list = this.kept.get(topic);
+    if (!list) return;
+    const whole = new Set(rows().filter((r) => (r.text ?? '').length <= maxChars).map((r) => Number(r.messageId)));
+    for (const m of list) if (m.messageId !== null && whole.has(m.messageId)) m.inHistory = true;
   }
 
   /**
@@ -44,9 +96,13 @@ export class SpawningTopicsRegistry {
    * with a fresh token+timestamp — the new spawn supersedes the old, and the old
    * spawn's later `clear(old token)` becomes a no-op (ABA-safe).
    */
-  add(topic: number): string {
+  add(topic: number, messageId?: number | null, mode?: 'retry'): string {
     const token = `spawn:${topic}:${this.now().toString(36)}:${(this.seq++).toString(36)}`;
-    this.map.set(topic, { token, startedAtMs: this.now() });
+    this.map.set(topic, { token, startedAtMs: this.now(), messageId });
+    // A retry reuses the original prompt. Only a fresh start reads history again.
+    if (mode !== 'retry') {
+      for (const m of this.kept.get(topic) ?? []) m.inHistory = false;
+    }
     return token;
   }
 
@@ -57,7 +113,9 @@ export class SpawningTopicsRegistry {
    */
   clear(topic: number, token: string): void {
     const e = this.map.get(topic);
-    if (e && e.token === token) this.map.delete(topic);
+    if (!e || e.token !== token) return;
+    this.map.delete(topic);
+    if (this.kept.has(topic)) this.onClear?.(topic);
   }
 
   /** Is `topic` currently marked spawning? (The hot-path double-spawn guard read.) */
