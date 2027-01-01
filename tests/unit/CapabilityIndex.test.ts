@@ -16,6 +16,12 @@ import {
 } from '../../src/server/CapabilityIndex.js';
 
 describe('CapabilityIndex — invariants on the registry itself', () => {
+  it('describes the agent as the recipient of long Gemini pause reports', () => {
+    const entry = CAPABILITY_INDEX.find(e => e.key === 'geminiCapacity');
+    expect(entry?.description).toContain('reports long pauses to the agent');
+    expect(entry?.description).not.toMatch(/attention item/i);
+  });
+
   it('CAPABILITY_INDEX has at least the expected core capabilities', () => {
     const keys = CAPABILITY_INDEX.map((e) => e.key);
     for (const required of [

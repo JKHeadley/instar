@@ -8527,9 +8527,9 @@ export interface MonitoringConfig {
   };
   /**
    * GeminiCapacityEscalationMonitor — observe-only escalation when Gemini is
-   * capacity/quota-blocked (deferred by #708's policy) for longer than
-   * escalateAfterMinutes. Raises one Attention item per deferral episode so a
-   * multi-hour block isn't a silent outage. Never mutates the gate. Ships OFF.
+   * capacity/quota-blocked (deferred by #708's policy) with at least
+   * escalateAfterMinutes remaining. It reports to the agent and leaves the
+   * gate unchanged. Off by default.
    */
   geminiCapacityEscalation?: {
     /** Master kill switch (default: false). */

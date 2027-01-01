@@ -1257,7 +1257,7 @@ export const DARK_GATE_EXCLUSIONS: DarkGateExclusion[] = [
   {
     configPath: 'monitoring.geminiCapacityEscalation.enabled',
     category: 'action-bearing',
-    reason: 'D4-grounded action-bearing: same pattern as apprenticeshipCycleSla — auto-ticks the TokenLedgerPoller cadence and, on a capacity-block deferral episode (>escalateAfterMinutes), auto-posts a user-facing Telegram attention topic (dedup-bounded per episode). The auto-send contradicts the observe-only claim — held off-on-dev, opt-in per agent.',
+    reason: 'The monitor reports long Gemini pauses to the agent during the polling cycle. This creates an internal report and leaves the capacity policy unchanged. Each agent opts in separately.',
   },
   // ── optional-integration — inert until per-deployment config/credential exists
   //    (must name the gating config); not unsafe, just nothing to dogfood. (CMT-1438) ──

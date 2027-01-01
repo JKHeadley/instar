@@ -10,7 +10,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 const transcript = vi.hoisted(() => ({ owner: '' }));
 vi.mock('../../src/scheduler/jobTranscriptEvidence.js', () => ({
   findClaudeJobTranscript: vi.fn(() => null),
-  readJobTranscriptEvidence: vi.fn(() => ''),
   renderJobReportForOwner: vi.fn(() => transcript.owner),
 }));
 

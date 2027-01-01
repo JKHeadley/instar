@@ -3,9 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  renderClaudeTranscript,
   findClaudeJobTranscript,
-  readJobTranscriptEvidence,
   renderJobReportForOwner,
 } from '../../src/scheduler/jobTranscriptEvidence.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -23,41 +21,7 @@ function reply(text: string) {
   return line({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
 }
 
-describe('renderClaudeTranscript', () => {
-  it('renders each command and its result, final reply last (a silent health check is no longer blank)', () => {
-    const out = renderClaudeTranscript([
-      toolUse('a', 'curl -s http://localhost:4042/health'),
-      toolResult('a', '{"status":"ok"}'),
-      toolUse('b', 'df -h'),
-      toolResult('b', '/dev/disk3s1s1 926Gi 16Gi 682Gi 3% /'),
-      reply('All healthy.'),
-    ].join('\n'));
-    expect(out).toContain('[job transcript: 2 tool step(s)]');
-    expect(out).toContain('$ curl -s http://localhost:4042/health');
-    expect(out).toContain('{"status":"ok"}');
-    expect(out).toContain('$ df -h');
-    expect(out.trim().endsWith('[final reply] All healthy.')).toBe(true);
-  });
-
-  it('marks failed steps so the audit can see an error the job glossed over', () => {
-    const out = renderClaudeTranscript([toolUse('a', 'curl -sf x'), toolResult('a', 'exit 7', true), reply('Done.')].join('\n'));
-    expect(out).toContain('result (error): exit 7');
-  });
-
-  it('clamps a huge result so several steps fit the audit tail', () => {
-    const out = renderClaudeTranscript([toolUse('a', 'cat big'), toolResult('a', 'x'.repeat(50_000))].join('\n'));
-    expect(out.length).toBeLessThan(1_500);
-    expect(out).toMatch(/\[\+\d+ chars\]/);
-  });
-
-  it('tolerates a torn first line and returns empty for no usable records', () => {
-    expect(renderClaudeTranscript('{"type":"assi')).toBe('');
-    const out = renderClaudeTranscript(`{"torn\n${reply('ok')}`);
-    expect(out).toContain('[final reply] ok');
-  });
-});
-
-describe('findClaudeJobTranscript / readJobTranscriptEvidence', () => {
+describe('findClaudeJobTranscript and renderJobReportForOwner', () => {
   let home: string;
   const projectDir = '/Users/someone/.instar/agents/echo';
   const encoded = projectDir.replace(/[\/.]/g, '-');
@@ -98,10 +62,13 @@ describe('findClaudeJobTranscript / readJobTranscriptEvidence', () => {
     expect(findClaudeJobTranscript('../../etc/passwd', projectDir, home)).toBeNull();
   });
 
-  it('reads and renders; any failure yields empty so the caller keeps the pane capture', () => {
-    const p = writeAt('.claude', [toolUse('a', 'df -h'), toolResult('a', 'disk ok'), reply('fine')].join('\n'));
-    expect(readJobTranscriptEvidence(p)).toContain('$ df -h');
-    expect(readJobTranscriptEvidence(null)).toBe('');
-    expect(readJobTranscriptEvidence(path.join(home, 'missing.jsonl'))).toBe('');
+  it('reports only the final reply after a tool call, even if the first line is torn', () => {
+    const text = 'x'.repeat(1600);
+    writeAt('.claude', ['{"torn', toolUse('a', 'df -h'), toolResult('a', 'disk ok'), reply(text)].join('\n'));
+    expect(renderJobReportForOwner({ claudeSessionId: SID, projectDir, homeDir: home })).toBe(text);
+  });
+
+  it('returns an empty report when the transcript is missing', () => {
+    expect(renderJobReportForOwner({ claudeSessionId: SID, projectDir, homeDir: home })).toBe('');
   });
 });

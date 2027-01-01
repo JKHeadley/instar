@@ -15,7 +15,7 @@
  * Design = observe-and-escalate (NOT a callback threaded into the two low-level
  * provider call sites): the deferral state is already a queryable module-global
  * via getGeminiCapacityGate(), so a monitor riding the existing cadence reads it
- * and raises ONE attention item per deferral episode. Observe-only — it never
+ * and reports long deferrals to the agent. Observe-only — it never
  * mutates the gate, never blocks a call, never auto-recovers. Ships OFF.
  *
  * Mirrors ApprenticeshipCycleSlaMonitor: injectable clock + gate reader +
