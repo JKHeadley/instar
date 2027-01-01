@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { IntentReview } from '../../src/intentAlignment/IntentReview.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
@@ -261,6 +262,25 @@ describe('Agent work cards E2E (feature is alive)', () => {
         expect(card.body.card).toMatchObject({ projectKey: 'telegram:42', projectTitle: 'Harbour Lights' });
         const projects = await request(server.getApp()).get('/work/projects').set(auth());
         expect(projects.body.projects.find((p: { key: string }) => p.key === 'telegram:42').cards.map((c: { id: string }) => c.id)).toEqual([kept.body.cardId]);
+        // An older promise without a source can cover that request without opening another card.
+        const old = rig.tracker.record({ type: 'one-time-action', topicId: 42, source: 'manual',
+          userRequest: 'Check the entries', agentResponse: 'I will check each entry', checkInAt: now });
+        const patch = (answersMessageId: string) => request(server.getApp()).patch('/commitments/' + old.id).set(auth()).send({ answersMessageId });
+        const refused = await patch('99');
+        expect(refused.status).toBe(409);
+        expect(rig.tracker.get(old.id)).toEqual(old);
+        const linked = await patch('9');
+        expect(linked.status).toBe(200);
+        expect(linked.body).toMatchObject({ answersMessages: ['9'], checkInAt: now });
+        expect(linked.body.sourceMessageId).toBeUndefined();
+        const mesh = await request(server.getApp()).get('/commitments?scope=mesh').set(auth()).expect(200);
+        const fold = { passes: [], aliases: new Map(), receipts: [
+          { sourceKey: 'source', conversationKey: 'telegram:42', nativeId: '9', aliases: [], asks: [{ requestId: 'print' }] },
+        ] };
+        const review = new IntentReview({ store: { fold: () => fold },
+          commitments: () => ({ rows: mesh.body.commitments, fresh: true }) } as never);
+        expect(review.linkCommitments(fold as never).byRequest.get('print')?.map(c => c.id)).toContain(old.id);
+        expect(rig.runtime.svc.cardIds()).toEqual([kept.body.cardId]);
         const result = await request(server.getApp()).post(`/commitments/${kept.body.id}/deliver`).set(auth())
           .send({ evidence: 'The corrected list is in the folder.' }).expect(200);
         expect(result.body.card).toMatchObject({

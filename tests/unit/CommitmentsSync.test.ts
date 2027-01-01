@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  clampReplicatedRow,
   buildCommitmentsSyncPage,
   MAX_TIED_GROUP_PAGE_BYTES,
   CommitmentReplicaStore,
@@ -64,6 +65,16 @@ describe('buildCommitmentsSyncPage — tied lastMutatedSeq groups never split', 
   const big = 'x'.repeat(400);
   const tied = (n: number, seq = 1) =>
     Array.from({ length: n }, (_, i) => fakeCommitment({ id: `CMT-T${String(i).padStart(3, '0')}`, lastMutatedSeq: seq, userRequest: big }));
+
+  it('keeps the peer promise and its first hundred distinct intact message identifiers', () => {
+    const ids = Array.from({ length: 101 }, (_, i) => String(i + 1));
+    const row = { ...fakeCommitment(), originMachineId: 'm_a' };
+    const clamp = (value: unknown) => clampReplicatedRow({ ...row, answersMessages: value as string[] });
+    expect(clamp([null, {}, '', ' ', 'x'.repeat(201), '1', ...ids])).toMatchObject({ id: row.id, answersMessages: ids.slice(0, 100) });
+    expect(clamp(ids.slice(0, 11)).answersMessages).toEqual(ids.slice(0, 11));
+    expect(clamp('bad').id).toBe(row.id);
+    expect(clamp('bad').answersMessages).toBeUndefined();
+  });
 
   it('a pull from 0 ships the whole tied group even past the page cap (the 960-legacy-records skip)', () => {
     const records = tied(6); // ~6 x 600 B, cap fits about 1.5 of them

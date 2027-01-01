@@ -39,6 +39,7 @@ import { signedInPinSource } from './ownerPinSource.js';
 import { OrgPackStore } from '../core/OrgPackStore.js';
 import { PROFILE_DEFAULTS as ORG_PROFILE_DEFAULTS } from '../core/AutonomyProfileManager.js';
 import { bootReadiness } from './BootReadiness.js';
+import { invalidAnswerPatch, linkAnswer } from '../core/CommitmentMutation.js';
 import { readLastRestartRequest } from '../core/restartRequestAttribution.js';
 import { PAIRING_OUTCOME_PRODUCER } from '../core/PairingOutcomeText.js';
 import { recoveryPoolHealth } from '../recovery/RecoveryPoolHealth.js';
@@ -47002,6 +47003,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(404).json({ error: 'CommitmentTracker not configured' });
       return;
     }
+    const answer = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'answersMessageId');
     // P1.5b §3.4 owner-routing (replica-targeted beacon-field PATCH forwards).
     {
       const pOrigin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
@@ -47011,12 +47013,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return;
       }
       if (typeof pRoute === 'object') {
+        if (answer) {
+          // An older owner could apply a sibling field and silently ignore the link.
+          const invalid = invalidAnswerPatch(req.body);
+          if (invalid) { res.status(400).json({ error: invalid }); return; }
+        }
         // A Refusal Stays a Refusal: an older owner silently drops `priority` and
         // answers idempotent-noop — report that as not applied, never as success.
         const keys = Object.keys(req.body ?? {});
         const onlyPriority = keys.length > 0 && keys.every((k) => k === 'priority' || k === 'priorityReason');
         await forwardMutation(res, pRoute.forward.owner, mutatePayload(req, pRoute.forward.owner, 'patch-beacon', req.body ?? {}),
-          onlyPriority ? 'owner-does-not-support-priority' : keys.join() === 'checkInAt' ? 'owner-did-not-change-check-in' : undefined);
+          answer ? 'owner-did-not-apply-answersMessageId' : onlyPriority ? 'owner-does-not-support-priority' : keys.join() === 'checkInAt' ? 'owner-did-not-change-check-in' : undefined);
         return;
       }
     }
@@ -47030,10 +47037,22 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
+    if (answer) {
+      try {
+        const result = await linkAnswer(ctx.commitmentTracker, existing, req.body, ctx.workBoard?.()?.gate);
+        if (result.refusal) res.status(result.invalid ? 400 : 409).json({ error: result.refusal });
+        else res.json(result.row);
+      } catch (err) {
+        // @silent-fallback-ok: persistence failures are returned to the caller.
+        res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'mutate failed' });
+      }
+      return;
+    }
+
     const { nextUpdateDueAt, softDeadlineAt, hardDeadlineAt, cadenceMs, beaconEnabled, priority, priorityReason } = req.body ?? {};
 
     // Reject unknown keys to surface typos early.
-    const allowed = new Set(['nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt', 'checkInAt', 'cadenceMs', 'beaconEnabled', 'autoExpiryHold', 'priority', 'priorityReason']);
+    const allowed = new Set(['nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt', 'checkInAt', 'cadenceMs', 'beaconEnabled', 'autoExpiryHold', 'priority', 'priorityReason', 'answersMessageId']);
     const unknown = Object.keys(req.body ?? {}).filter(k => !allowed.has(k));
     if (unknown.length > 0) {
       res.status(400).json({ error: `Unknown field(s): ${unknown.join(', ')}. Allowed: ${[...allowed].join(', ')}` });
