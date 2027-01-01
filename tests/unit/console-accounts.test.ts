@@ -112,13 +112,41 @@ describe('accounts page model', () => {
     const p = buildAccountsPage(ok({ accounts }), NOW);
     expect(p.repairs).toEqual([expect.objectContaining({ machine: 'Mini', total: 14, signedIn: 10, rows: expect.any(Array) })]);
     expect(p.repairs[0].rows).toHaveLength(4);
+    expect(p.hasUncheckedSignIn).toBe(false);
     expect(p.signedInMachines).toEqual(['Bench', 'Laptop', 'Spare', 'Studio']);
   });
-  it('keeps an active but unchecked login outside the all-signed-in summary', () => {
-    const p = buildAccountsPage(ok({ accounts: [row({ loginCheck: 'unavailable' })] }), NOW);
+  it('counts active accounts while the first login checks are unavailable after restart', () => {
+    const accounts = Array.from({ length: 16 }, (_, i) => row({
+      id: 'garden-' + i, nickname: 'Garden ' + i, framework: i === 15 ? 'antigravity' : 'claude-code',
+      loginCheck: 'unavailable',
+    }));
+    for (const checked of [0, 15]) {
+      const p = buildAccountsPage(ok({ accounts: accounts.map((r, i) => i < checked ? { ...r, loginCheck: 'ok' } : r) }), NOW);
+      expect(p.repairs).toEqual([]);
+      expect(p.needs).toEqual([]);
+      expect(p.hasUncheckedSignIn).toBe(true);
+      expect(p.signedInMachines).toEqual(['Mac Studio']);
+      expect(p.accounts.find((a: { id: string }) => a.id === 'garden-15')?.cells[0].label).toBe('signed in (not re-checked)');
+    }
+  });
+  it('keeps a failed login check in the repair list alongside an unchecked active account', () => {
+    const p = buildAccountsPage(ok({ accounts: [row({ loginCheck: 'signed-out' }),
+      row({ id: 'other', nickname: 'Other', loginCheck: 'unavailable' })] }), NOW);
+    expect(p.repairs[0]).toMatchObject({ total: 2, signedIn: 1, rows: [{ accountId: 'luna', ownerAction: null }] });
+    expect(p.accounts.find((a: { id: string }) => a.id === 'luna')?.cells[0]).toMatchObject({ state: 'attn', label: 'login check failed', actionable: false });
+  });
+  it.each(['waiting-operator-only', 'failed', 'device-limit-benched', 'owner-relogin-required'])('keeps %s visible only until the login is checked', reason => {
+    const cell = { accountId: 'luna', machineId: 'm1' };
+    const page = (loginCheck: string) => buildAccountsPage(ok({ accounts: [row({ loginCheck,
+      identityDrift: reason === 'owner-relogin-required' ? { repairState: reason } : undefined })] }), NOW, {
+      episodes: reason === 'waiting-operator-only' || reason === 'failed' ? [{ ...cell, state: reason }] : [],
+      blockers: reason === 'device-limit-benched' ? [{ ...cell, reason }] : [],
+    });
+    const p = page('unavailable');
+    expect(p.repairs[0]).toMatchObject({ signedIn: 0, rows: [{ accountId: 'luna', ownerAction: null }] });
+    expect(p.needs).toEqual([]);
     expect(p.signedInMachines).toEqual([]);
-    expect(p.repairs[0]).toMatchObject({ total: 1, signedIn: 0,
-      rows: [{ status: 'Waiting for the agent to recheck the sign-in', ownerAction: null }] });
+    expect(page('ok')).toMatchObject({ repairs: [], signedInMachines: ['Mac Studio'], hasUncheckedSignIn: false });
   });
   it('an unconfirmed or blocked sign-in is shown but is not "needs you"', () => {
     const noIncident = buildAccountsPage(ok({ accounts: [row({ status: 'needs-reauth', loginCheck: 'unavailable' })] }), NOW, {
@@ -314,7 +342,7 @@ describe('accounts page in a DOM', () => {
           fable: { utilizationPct: 64, resetsAt: new Date(Date.now() + 120_000).toISOString() },
         } }),
         row({ machineId: 'm2', machineNickname: 'Mac Mini', status: 'needs-reauth', lastQuota: null }),
-        row({ id: 'gear', nickname: 'Gear', email: 'gear@x.io', machineId: 'm2', machineNickname: 'Mac Mini' }),
+        row({ id: 'gear', nickname: 'Gear', loginCheck: 'unavailable', email: 'gear@x.io', machineId: 'm2', machineNickname: 'Mac Mini' }),
       ], pool: { failed: [] } },
       '/subscription-relogin?scope=pool&retryTimeout=1': { enabled: true, episodes: [{ id: 'owner', accountId: 'luna', machineId: 'm2', state: 'waiting-operator-only' }] },
       '/subscription-pool/in-use': { enabled: true, activeAccountId: 'luna' },
@@ -343,6 +371,7 @@ describe('accounts page in a DOM', () => {
     expect(doc.querySelector('.page-title')?.textContent).toBe('Sign-in repair');
     expect(doc.querySelector('.acct-list')).toBeNull();
     expect(doc.querySelector('#sec-needs')?.textContent).toContain('Waiting for the agent to set up this account');
+    expect(doc.querySelector('#sec-needs')?.textContent).toContain('sign-in has not been rechecked');
     doc.querySelector<HTMLAnchorElement>('nav[aria-label="Accounts views"] a[href="#/capacity/accounts"]')!.click();
     await tick(15);
     expect(doc.querySelector('.acct-list .mchip')).toBeNull();
@@ -364,7 +393,7 @@ describe('accounts page in a DOM', () => {
   });
   it('signs in a cell: asks the PIN, sends it once, shows the sign-in page link, sends the code', async () => {
     const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
-    dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:4040/dashboard/console/#/capacity/accounts?s=needs' });
+    dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:4040/dashboard/console/#/capacity/accounts?s=needs&account=luna&machine=m2' });
     const g = globalThis as Record<string, unknown>;
     Object.assign(g, { window: dom.window, document: dom.window.document, location: dom.window.location, history: dom.window.history, localStorage: dom.window.localStorage, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
     dom.window.localStorage.setItem('instar_token', 't');
@@ -393,6 +422,7 @@ describe('accounts page in a DOM', () => {
     expect(doc.querySelector('.page-title')!.textContent).toBe('Sign-in repair');
     expect(doc.querySelector('#sec-notices')).toBeNull();
     expect(doc.querySelector('#sec-needs')?.textContent).toContain('This repair needs you to complete sign-in.');
+    expect(doc.querySelector('#sec-needs details[open] [aria-current="true"]')?.textContent).toContain('From Needs you');
 
     (doc.querySelector('#sec-needs button.btn-quiet') as HTMLButtonElement).click();
     await tick(3);
