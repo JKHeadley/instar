@@ -7,7 +7,7 @@ import { HybridLogicalClock } from './HybridLogicalClock.js';
 import type { BuildRecordData } from './ReplicatedRecordEmitter.js';
 import type { OwnOriginRecord } from './ReplicatedPeerStreamReader.js';
 import type { OriginRecord } from './UnionReader.js';
-import type { PreferenceEntry } from './PreferencesManager.js';
+import type { PreferenceEntry, PreferencesStore } from './PreferencesManager.js';
 import { buildPrefRecordData, prefEntryToOriginRecord, PREF_STORE_KEY } from './PreferencesReplicatedStore.js';
 import { deriveTopicOperatorRecordKey, renderForeignTopicOperatorContext, TOPIC_OPERATOR_STORE_KEY } from './TopicOperatorReplicatedStore.js';
 import { TOPIC_NAMES_STORE_KEY } from '../messaging/TelegramTopicNameReplication.js';
@@ -43,28 +43,43 @@ function readPeers<T>(what: string, read: () => T, alone: () => T): T {
  * on any machine wins; then the entry recorded last, so every machine follows the same wording. A
  * wish this machine held once and its file no longer does is not brought back by a peer.
  */
-export function readPreferenceRecords(selfId: string, own: PreferenceEntry[], deps: PeerMemoryDeps): Map<string, OriginRecord[]> {
+export function readPreferenceRecords(selfId: string, own: PreferenceEntry[], deps: PeerMemoryDeps, removed: PreferencesStore['removed'] = []): Map<string, OriginRecord[]> {
   const mineAs = (p: PreferenceEntry): OriginRecord[] => [prefEntryToOriginRecord(p, selfId)];
   return readPeers('preferences', () => {
     const streams = deps.streams();
     const active = deps.activePeers(PREF_STORE_KEY);
+    const withdrawals = new Map(removed.map(r => [r.dedupeKey, Date.parse(r.at)]));
     const ownByKey = new Map(own.map((p) => [p.dedupeKey, p]));
     const out = new Map<string, OriginRecord[]>();
     for (const key of new Set([...ownByKey.keys(), ...(streams?.listRecordKeys(PREF_STORE_KEY) ?? [])])) {
       const held = (streams?.loadOriginRecords(PREF_STORE_KEY, key) ?? []).filter((r) => r.origin === selfId || active.has(r.origin));
       const last = newest(held);
       const mine = ownByKey.get(key);
+      // The file changes before the journal flushes. A delayed put must also be
+      // newer in source time than the withdrawal, even when it arrived last.
+      const cutoff = held.reduce((at, r) => r.envelope.op === 'delete'
+        ? Math.max(at, Date.parse(String(r.data.recordedAt)) || r.envelope.hlc.physical) : at,
+        withdrawals.get(key) ?? -Infinity);
       if (last?.envelope.op === 'delete') continue;
-      if (mine) out.set(key, last && last.origin !== selfId && String(last.data.recordedAt) > mine.recordedAt ? [last] : mineAs(mine));
-      else if (last && !held.some((r) => r.origin === selfId)) out.set(key, [last]);
+      const local = mine && (cutoff === -Infinity || Date.parse(mine.recordedAt) > cutoff) ? mine : undefined;
+      // After a withdrawal, a late old put from one machine must not hide a valid new one from another.
+      const from = cutoff === -Infinity ? last : newest(held.filter((r) => r.envelope.op === 'put' && r.origin !== selfId
+        && Date.parse(String(r.data.recordedAt)) > cutoff));
+      const remote = from && from.origin !== selfId ? from : undefined;
+      if (local) out.set(key, remote && String(remote.data.recordedAt) > local.recordedAt ? [remote] : mineAs(local));
+      else if (remote && (withdrawals.has(key) || !held.some(r => r.origin === selfId))) out.set(key, [remote]);
     }
     return out;
   }, () => new Map(own.map((p) => [p.dedupeKey, mineAs(p)])));
 }
 
+export function preferenceWithdrawal(dedupeKey: string, recordedAt: string): BuildRecordData {
+  const entry: PreferenceEntry = { learning: '(withdrawn)', confidence: 0, dedupeCount: 1, provenance: 'correction-loop', recordedAt, dedupeKey };
+  return (hlc, origin, observed) => buildPrefRecordData({ entry, hlc, op: 'delete', origin, observed });
+}
+
 /**
- * Tell the other machines which wishes were taken out of this machine's file. The file has no delete
- * method, so a withdrawal is a wish this machine once published that a readable file no longer holds.
+ * Tell the other machines about withdrawals inferred from older files as well as explicit removals.
  * A missing or unreadable file says nothing, and a file started anew after a loss says nothing about
  * wishes older than itself: it knows when it was started, a file from before that field by its oldest wish.
  */
@@ -87,9 +102,7 @@ export async function announceWithdrawnPreferences(deps: {
   if (since === undefined) return 0;
   const gone = [...published].filter(([key, record]) => record.op === 'put' && !held.has(key) && String(record.storeFields.recordedAt) >= since).map(([key]) => key);
   for (const dedupeKey of gone) {
-    // The text goes with the withdrawal: the record only has to say which wish is gone.
-    const entry = { learning: '(withdrawn)', confidence: 0, dedupeCount: 1, provenance: 'correction-loop', recordedAt: deps.now().toISOString(), dedupeKey } as PreferenceEntry;
-    deps.emit(dedupeKey, (hlc, origin, observed) => buildPrefRecordData({ entry, hlc, op: 'delete', origin, observed }));
+    deps.emit(dedupeKey, preferenceWithdrawal(dedupeKey, deps.now().toISOString()));
   }
   return gone.length;
 }
