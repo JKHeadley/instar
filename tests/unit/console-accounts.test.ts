@@ -16,6 +16,15 @@ const row = (over: Record<string, unknown>) => ({ id: 'luna', nickname: 'Luna', 
   lastQuota: { measuredAt: iso(-5), fiveHour: { utilizationPct: 30, resetsAt: iso(120) }, sevenDay: { utilizationPct: 60, resetsAt: iso(3000) } }, ...over });
 
 describe('accounts page model', () => {
+  it('names the computer serving the local quota refusal, never a different account host', () => {
+    const accounts = [row({ id: 'sample', framework: 'antigravity-cli', machineNickname: 'Orchid' })];
+    const agyQuota = { accounts: [{ accountId: 'sample', lastRefusal: { reason: 'antigravity-machine', lane: 'session' } }] };
+    const poolMachines = ok({ selfMachineId: 'local' });
+    for (const [nickname, expected] of [['Spruce', 'Spruce'], ['local', 'that computer'], ['', 'that computer']]) {
+      const page = buildAccountsPage(ok({ accounts }), NOW, { agyQuota, poolMachines, names: { local: nickname } });
+      expect(page.accounts[0].agy.refusalDetail).toBe(`A conversation: Antigravity isn’t set up on ${expected}`);
+    }
+  });
   it('fails honestly', () => {
     expect(buildAccountsPage({ ok: false, reason: 'x' }, NOW).ok).toBe(false);
     expect(buildAccountsPage(ok({ enabled: false }), NOW).reason).toContain('not set up');
@@ -115,6 +124,7 @@ describe('accounts page model', () => {
     expect(other.needs).toHaveLength(0);
     const device = buildAccountsPage(ok({ accounts: [row({ status: 'needs-reauth' })] }), NOW, { blockers: [{ accountId: 'luna', machineId: 'm1', reason: 'device-limit-benched' }] });
     expect(device.needs).toHaveLength(1);
+    expect(device.needs[0].sub).toBe('The sign-in limit has been reached.');
   });
   it('a slot stuck on another login remains agent work even though the account reads active', () => {
     const p = buildAccountsPage(ok({ accounts: [row({ identityDrifted: true, loginCheck: 'unavailable',
@@ -150,7 +160,7 @@ describe('accounts page model', () => {
       const p = buildAccountsPage(ok({ accounts: two(), pool: { failed: [] } }), NOW);
       const gear = p.accounts.find((a: any) => a.id === 'gear');
       const studio = gear.cells.find((c: any) => c.machineId === 'm1');
-      expect(studio).toMatchObject({ state: 'missing', label: 'not on this machine', missing: true, machine: 'Mac Studio', actionable: true });
+      expect(studio).toMatchObject({ state: 'missing', label: `not on ${row({}).machineNickname}`, missing: true, machine: row({}).machineNickname, actionable: true });
       expect(p.needs).toHaveLength(0);
       expect(p.headline).toBe('Account usage');
     });
