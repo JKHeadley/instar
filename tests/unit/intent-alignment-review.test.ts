@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { projectViews } from '../../src/intentAlignment/runtime.js';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
+import { INTENT_REQUEST_STORE } from '../../src/intentAlignment/IntentRecords.js';
 import { seal, SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
 import { IntentReads, type SurfaceId } from '../../src/intentAlignment/IntentReads.js';
@@ -28,13 +29,15 @@ let dir: string; let now: number; let store: IntentStore; let intake: IntentInta
 let stateAnswer: (p: string) => string; let compareStatus: string; let release: string; let githubDown: boolean; let prState: string; let sent: Array<{ session: string; body: string; ep: string }>; let accept: boolean;
 let ownerKey: string | null; let cosLines: string[]; let effort: Map<string, number>; let mayJudgeOld: () => boolean; let judged: string[]; let read: string[];
 let summaries: string[]; let confinedRoom: boolean; let checkedFile: string | null; let projectList: ProjectView[]; let chiefChat: string | null; let promised: CommitmentView[]; let changedFiles: string[]; let filed: Array<{ id: string; title: string; createdAt: string }> = [];
+let holdersFile: string | null; let running: string[]; let zone: string; let replicas: Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number }>;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-review-'));
   now = Date.parse('2026-12-02T18:00:00.000Z');
-  store = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
+  store = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now, loadReplicas: (name) => (name === INTENT_REQUEST_STORE ? replicas : []) });
   const keys = new SourceKeyStore(dir);
   compareStatus = 'behind'; release = '1.3.2215'; githubDown = false; prState = 'MERGED'; sent = []; accept = true; summaries = []; confinedRoom = false; checkedFile = null; projectList = []; chiefChat = 'telegram:43'; promised = []; changedFiles = ['src/core/Tide.ts'];
+  replicas = []; holdersFile = null; running = ['echo-reef', 'echo-tiles']; zone = 'UTC';
   ownerKey = 'owner-p'; cosLines = []; effort = new Map(); mayJudgeOld = () => true; judged = []; read = [];
   stateAnswer = () => JSON.stringify({ state: 'in-progress', cite: [], expectedHours: 24, reason: 'working' });
   const ask = async (p: string, _tier: string, component: string): Promise<string> => {
@@ -56,7 +59,7 @@ beforeEach(() => {
   const reads = new IntentReads({
     getLocal: async () => ({ status: 200, body: {} }),
     gh: async (args) => githubDown ? JSON.parse('') : args[1] === '--paginate' ? [[], changedFiles.map((filename) => ({ filename }))] : args[1] === 'graphql' ? { data: { repository: { p4321: { number: 4321, state: prState, title: 'Devices rename', mergeCommit: { oid: 'abc123' } } } } } : { status: compareStatus },
-    latestRelease: async () => release, repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => filed, ...{ checkedProofs: () => checkedFile }, ...{ documentTitle: (id: string) => (id.startsWith('0') ? null : `Plan ${id.slice(0, 8)}`) },
+    latestRelease: async () => release, repo: 'JKHeadley/instar', devicesOf: () => [], documentsIn: () => filed, ...{ checkedProofs: () => checkedFile }, ...{ holders: () => holdersFile, sessionRuns: (name: string) => running.includes(name), timeZone: () => zone }, ...{ documentTitle: (id: string) => (id.startsWith('0') ? null : `Plan ${id.slice(0, 8)}`) },
   }, () => now);
   const seams: ReviewSeams & { mayJudgeOld: () => boolean } = {
     store, intake, keys, reads, ask, now: () => now, holdsLease: () => true, enabled: () => true, repo: 'JKHeadley/instar',
@@ -1431,6 +1434,125 @@ describe('IntentReview — a new request gets its owner and its project without 
       expect(await letter(1)).toHaveLength(1);
       projectList[0].pausedByOwner = true;
       expect(await letter(1)).toEqual([]);
+    });
+
+    describe('held by a session with a day', () => {
+      const day = (days: number): string => new Date(now + days * DAY).toISOString().slice(0, 10);
+      const hold = (request: string, over: object = {}, file: object = {}): void => {
+        holdersFile = JSON.stringify({ on: true, requests: [{ request, session: 'echo-reef', day: day(2), at: new Date(now).toISOString(), ...over }], ...file });
+      };
+
+      it('leaves the list it already stands on, belongs to that session, and comes back by itself after its day', async () => {
+        stateAnswer = () => JSON.stringify({ state: 'in-progress', cite: [], expectedHours: 72, reason: 'working' }); // not yet due: nothing else asks the judge again
+        const id = await asked(4, 'Show the signal strength on the tile');
+        await letter();
+        expect(await letter(1)).toEqual([[id, 1, false]]);
+        const before = get(id); const asks = judged.length;
+        hold(id);
+        expect(await letter()).toEqual([]);
+        expect(get(id)).toMatchObject({ ownerSession: 'echo-reef', state: before.state, waits: null });
+        expect(judged).toHaveLength(asks); // who has it is no question for the judge
+        expect(await letter(2)).toEqual([]); // the whole of its day counts
+        expect(get(id).ownerSession).toBe('echo-reef');
+        expect(await letter(1)).toEqual([]); // the first review that finds nobody again
+        expect(get(id).ownerSession).toBe(before.ownerSession);
+        expect(await letter(1)).toEqual([[id, 1, false]]);
+      });
+
+      it('an entry that says less than who, until when and since when holds nothing, and neither does a file that is broken or off', async () => {
+        const id = await asked(4, 'Show the signal strength on the tile');
+        await letter(); await letter(1);
+        const useless: Array<[string, () => void]> = [
+          ['day passed', () => hold(id, { day: day(-1) })], ['no day', () => hold(id, { day: undefined })], ['no such day', () => hold(id, { day: '2026-99-01' })],
+          ['a session that does not run', () => hold(id, { session: 'echo-kites' })], ['no session', () => hold(id, { session: undefined })],
+          ['no time', () => hold(id, { at: undefined })], ['a time without its zone', () => hold(id, { at: new Date(now).toISOString().slice(0, -1) })],
+          ['a time to come', () => hold(id, { at: new Date(now + MINUTES).toISOString() })], ['older than the request', () => hold(id, { at: '2026-12-01T00:00:00.000Z' })],
+          ['another request', () => hold('ir-0000')], ['off', () => hold(id, {}, { on: false })], ['broken', () => { holdersFile = '{"on": true, "requests": ['; }],
+          ['the day is over where the owner lives', () => { zone = 'Pacific/Kiritimati'; hold(id, { day: day(0) }); }],
+        ];
+        for (const [name, write] of useless) { write(); expect(await letter(), name).toHaveLength(1); expect(get(id).ownerSession, name).toBeNull(); }
+        zone = 'Pacific/Pago_Pago'; hold(id, { day: day(0) });
+        expect(await letter()).toEqual([]);
+      });
+
+      it('a new word of the person about it ends the hold', async () => {
+        const id = await asked(4, 'Show the signal strength on the tile');
+        hold(id, { day: day(9) });
+        await letter();
+        expect(get(id).ownerSession).toBe('echo-reef');
+        now += 2 * 60 * MINUTES;
+        await asked(5, 'The signal strength is still not right');
+        expect(get(id).sources).toHaveLength(2);
+        await letter();
+        expect(get(id).ownerSession).toBeNull();
+        hold(id, { day: day(9) }); // written down again, after it was read
+        await letter();
+        expect(get(id).ownerSession).toBe('echo-reef');
+      });
+
+      it('gives a project to a request that has none, only one from the list, and never takes one away', async () => {
+        const none = await asked(4, 'Plan the summer trip', 44);
+        const has = await asked(5, 'Show the wind on the tile');
+        projectList.push(project('proj-trips', 'telegram:9'));
+        await letter();
+        hold(none, { project: 'proj-boats' });
+        await letter();
+        expect(get(none)).toMatchObject({ ownerSession: 'echo-reef', link: { project: null } });
+        const asks = judged.length;
+        hold(none, { project: 'proj-trips' });
+        await letter();
+        expect(get(none).link.project).toBe('proj-trips');
+        hold(has, { project: 'proj-trips' });
+        await letter();
+        expect(get(has)).toMatchObject({ ownerSession: 'echo-reef', link: { project: 'proj-tiles' } });
+        expect(get(none).link.project).toBe('proj-trips'); // the project stays when the hold is over
+        expect(judged).toHaveLength(asks);
+      });
+
+      it('a confined request and one of a member stay with their own chat', async () => {
+        const member = await asked(4, 'Show the signal strength on the tile', 42);
+        const receipt = store.fold(false).receipts.find((x) => x.sourceKey.endsWith(':4'))!;
+        store.put({ ...receipt, role: 'member' });
+        confinedRoom = true;
+        const confined = await asked(5, 'Show the wind on the tile', 42);
+        await letter();
+        for (const id of [member, confined]) {
+          hold(id);
+          await letter();
+          expect(get(id).ownerSession).toBe('echo-devices');
+        }
+        confinedRoom = false;
+        const open = await asked(6, 'Tell me the battery level each morning', 42);
+        hold(open);
+        await letter();
+        expect(get(open).ownerSession).toBe('echo-reef');
+      });
+
+      it('after another machine led the review, the hold is back and the newer conclusion of that machine stays', async () => {
+        const id = await asked(4, 'Show the signal strength on the tile');
+        hold(id, { day: day(9) });
+        await letter();
+        const mine = store.get(`st-${id}`)!;
+        now += MINUTES; // the other machine has no file of holders
+        replicas = [{ origin: 'm2', hlcPhysical: now, data: { rec: { ...mine, held: false, ownerSession: 'echo-kites', state: 'landed-not-live', checkedAt: new Date(now).toISOString() } } }];
+        now += MINUTES;
+        await review.run('light');
+        expect(get(id)).toMatchObject({ ownerSession: 'echo-reef', state: 'landed-not-live' });
+      });
+
+      it('is not asked for a commitment as well; when it is stuck, its session reads that it holds it', async () => {
+        stateAnswer = () => JSON.stringify({ state: 'in-progress', cite: [], expectedHours: 72, reason: 'working' });
+        const id = await asked(4, 'Show the signal strength on the tile', 42);
+        hold(id, { day: day(9) });
+        await letter(); await letter(1);
+        expect(sent).toEqual([]);
+        now += 2 * 60 * MINUTES;
+        await asked(5, 'The signal strength is still not right', 42); // a complaint makes it stuck
+        hold(id, { day: day(9) });
+        await letter();
+        expect(sent.map((x) => x.session)).toEqual(['echo-reef']);
+        expect(sent[0].body).toContain('stalled. You hold it until 2026-12-12.');
+      });
     });
   });
 

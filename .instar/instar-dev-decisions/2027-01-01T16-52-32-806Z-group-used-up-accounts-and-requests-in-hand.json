@@ -1,0 +1,141 @@
+{
+  "ts": "2027-01-01T16:52:32.806Z",
+  "slug": "group-used-up-accounts-and-requests-in-hand",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 146,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/UsageWallRescue.ts",
+      "src/data/awareness/user-intent-alignment.md",
+      "src/intentAlignment/IntentReads.ts",
+      "src/intentAlignment/IntentRecords.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/intentAlignment/types.ts",
+      "src/monitoring/rateLimitDetection.ts"
+    ],
+    "addedLines": 118,
+    "deletedLines": 28
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "234fa00f3bae5a85712dc1593a2b85c851dc8ce06275d672d4a708793e459baa",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing look at sessions at their limit and the daily review run as often as before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections inside the agent. The first recognises the limit line of Codex and then uses the existing move to an account the agent already has. It reads and prints no sign-in and opens no secret store. The second lets a session name a request it has until a day, which closes nothing. No right is given and no message to a person is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T16-52-03-061Z-group-used-up-accounts-and-requests-in-hand-88a0c87c.json",
+      "hash": "66b98c7c8530460b47fe001dd25663a26f47b9b7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-used-up-accounts-and-requests-in-hand.md",
+      "hash": "341baaae205d881fdbe84a7d1dbb559794e5468f",
+      "stagedHash": "341baaae205d881fdbe84a7d1dbb559794e5468f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 68
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "cedf404ae1bb27a8d20fc29dc6b8615447eea1d2",
+        "stagedBlob": "280536fec07d39ebc00b455a9a0826afca9989c3"
+      },
+      {
+        "path": "src/data/awareness/user-intent-alignment.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b2d09867a1a862ace09cb2c60461cb53d4ae208c",
+        "stagedBlob": "0d2dcbb437d56707f06d08f6834f9e30a983aba2"
+      },
+      {
+        "path": "src/intentAlignment/IntentReads.ts",
+        "added": 44,
+        "deleted": 9,
+        "baseBlob": "29970b5fbf610943c95447899059b6aa5e2332c6",
+        "stagedBlob": "8500cc2befe94cca19dc4b1c9af39b11c56c19f0"
+      },
+      {
+        "path": "src/intentAlignment/IntentRecords.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "4e29a0f817fa18f6f47a515cc7845899e4a8afeb",
+        "stagedBlob": "1b7d9c87273944d702a27d48390c91d2a417a0a6"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 39,
+        "deleted": 11,
+        "baseBlob": "79e41e0496c1bc7375ceecea97ef6cada90b6e7b",
+        "stagedBlob": "b14785ead6fd229c5121e91fd04ba49690aa464f"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "97bc1e5a76d6a9b3352ece0a6e4096a5312dc90c",
+        "stagedBlob": "d85ea1bd8d73c91ef836909ee0d1a3b96b4040f4"
+      },
+      {
+        "path": "src/intentAlignment/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "60e927070abd94d9a902483f83db50c8821f672b",
+        "stagedBlob": "1382a200ed055104336f9c006bcba8dd0099198b"
+      },
+      {
+        "path": "src/monitoring/rateLimitDetection.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "da322ce3d84747703b7741586b3371e23f90c9bc",
+        "stagedBlob": "3d564eef18c95d4ca191e215f285d5123c3dca18"
+      }
+    ]
+  }
+}

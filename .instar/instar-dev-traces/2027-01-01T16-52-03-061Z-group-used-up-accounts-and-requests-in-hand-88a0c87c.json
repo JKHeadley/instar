@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-used-up-accounts-and-requests-in-hand",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T16:52:03.061Z",
+  "artifactPath": "upgrades/side-effects/group-used-up-accounts-and-requests-in-hand.md",
+  "artifactSha256": "3dc073303fb1e458ce1ff42e42ec058652d6fd62f045d70ba272264cc1cbe079",
+  "coveredFiles": [
+    "src/core/UsageWallRescue.ts",
+    "src/data/awareness/user-intent-alignment.md",
+    "src/intentAlignment/IntentReads.ts",
+    "src/intentAlignment/IntentRecords.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/runtime.ts",
+    "src/intentAlignment/types.ts",
+    "src/monitoring/rateLimitDetection.ts",
+    "tests/e2e/intent-alignment-alive.test.ts",
+    "tests/fixtures/usage-wall/codex-usage-limit-2026-12-30.txt",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/usage-wall-codex.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections inside the agent. The first recognises the limit line of Codex and then uses the existing move to an account the agent already has. It reads and prints no sign-in and opens no secret store. The second lets a session name a request it has until a day, which closes nothing. No right is given and no message to a person is added.",
+  "eli16Path": "upgrades/side-effects/used-up-accounts-and-requests-in-hand.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-used-up-accounts-and-requests-in-hand.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "234fa00f3bae5a85712dc1593a2b85c851dc8ce06275d672d4a708793e459baa",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T16:52:03.691Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing look at sessions at their limit and the daily review run as often as before."
+  }
+}
