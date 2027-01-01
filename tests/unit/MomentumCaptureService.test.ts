@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MomentumCaptureService, MomentumWakeService, sourceProgressed, authorToken, linkedSources, openEpisode, latestFreshness, momentumRetryObservation, wakeBrief, claimVerdict, boundSourceId, MAX_WAKE_ATTEMPTS, linkedChangeKey, unlinkedActivity, type CaptureRecord, type CaptureDeps, type WakeDeps } from '../../src/core/MomentumCaptureService.js';
+import { buildIntent, buildOutcome, hlcKey, linkedProgressScope, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { MomentumTurnEndQueue } from '../../src/core/MomentumTurnEndQueue.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 
@@ -168,6 +169,53 @@ describe('MomentumCaptureService', () => {
     const { svc } = capture(s);
     await svc.handle(ev as never); await svc.handle(ev as never);
     expect(s.written.filter((w) => w.type === 'stop-record')).toHaveLength(1);
+  });
+
+  it('keeps the turn baseline across a refused reminder and resets it for started and lost attempts', async () => {
+    const key = 'telegram:77';
+    const step = node({ conversationKey: key, check: { type: 'pr-merged', spec: '7' } });
+    step.data.conversationKey = key;
+    const s = store([step]);
+    const entries: UnionEntry[] = [];
+    const binding = { physical: T0, logical: 0, node: 'garden' };
+    const append = (build: ReturnType<typeof buildIntent>) => {
+      const data = build({ ...binding, logical: entries.length + 1 }, binding.node);
+      if (!data) throw new Error('Expected a journal record');
+      entries.push({ data, origin: binding.node });
+    };
+    const claim = (sequence: number) => append(buildIntent({
+      conversationKey: key, action: 'restart-inject', leaseEpoch: 1, sequence,
+      claimedAt: new Date(T0).toISOString(), machine: binding.node, holderSignature: 'fixture',
+    }));
+    const outcome = (sequence: number, transition: 'executing' | 'started' | 'rejected' | 'lost') => append(buildOutcome({
+      intentKey: key + ':1:' + sequence, transition, writer: transition === 'lost' ? 'holder' : 'ownership-machine',
+      machine: binding.node, at: new Date(T0).toISOString(), bindingHlc: binding,
+      ...(transition === 'rejected' ? { reason: 'next-action-not-allowed' } : {}),
+    }));
+    const scope = () => linkedProgressScope(entries, key, hlcKey(binding));
+    const { svc } = capture(s, { linkedProgressAttempt: scope });
+    const turn = async (i: number) => {
+      await svc.handle({ ...turnEnd(T0 + i * MIN), conversationKey: key, id: 'garden-' + i });
+      return latestFreshness(s.entries, key)!;
+    };
+    const baseline = await turn(1);
+    claim(1);
+    outcome(1, 'rejected');
+    expect(await turn(2)).toMatchObject({
+      verdict: 'stalled', fingerprintScope: baseline.fingerprintScope, baseFingerprints: { 'pr:7': 'fp0' },
+    });
+    claim(2);
+    outcome(2, 'executing');
+    outcome(2, 'started');
+    const started = await turn(3);
+    expect(started).toMatchObject({ verdict: 'couldnt-check', baseFingerprints: {} });
+    expect(scope().attemptKey).toBe(key + ':1:2');
+    claim(3);
+    outcome(3, 'rejected');
+    expect(await turn(4)).toMatchObject({ verdict: 'stalled', fingerprintScope: started.fingerprintScope });
+    outcome(3, 'lost');
+    expect(await turn(5)).toMatchObject({ verdict: 'couldnt-check', baseFingerprints: {} });
+    expect(scope().attemptKey).toBeNull();
   });
 
   it('a new attempt and a failed read cannot inherit a prior fingerprint', async () => {

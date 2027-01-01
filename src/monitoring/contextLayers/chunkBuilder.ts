@@ -296,8 +296,6 @@ export async function readTranscriptSpan(file: string, o: { afterLineUuid: strin
 
 export interface Watermark { sessionKey: string; lastLineUuid: string; at: number }
 
-function maxOr<T>(xs: number[], d: T): number | T { return xs.length ? Math.max(...xs) : d; }
-
 export class ChunkBuilder {
   private readonly chains = new Map<string, Promise<void>>();
   private readonly st: ChunkBuilderStatus = { enqueued: 0, builds: 0, closed: 0, pending: 0, c2: 0, preLayer: 0, nothingNew: 0, failed: 0, inFlight: 0, lastEventAt: null };
@@ -435,7 +433,8 @@ export class ChunkBuilder {
     const existing = this.chunks(req.topicKey);
     if (existing.length === 0) this.writePreLayer(req.topicKey, firstTs);
     const seq = existing.reduce((m, r) => Math.max(m, Number(r.data.seq ?? 0)), 0) + 1;
-    const messageIds = [...new Set(entries.flatMap((e) => e.messageIds))].sort((a, b) => a - b).slice(0, 2_000); // bounded-input-reviewed: a cap on an id list stored on the chunk record (TopicMemory's getMessagesSince bound); no prompt reads this list, the prompt renders each entry's own ids
+    // Preserve transcript order and keep the endpoint even when the list reaches its cap.
+    const messageIds = [...new Set(entries.flatMap((e) => e.messageIds))].slice(-2_000); // bounded-input-reviewed: a cap on an id list stored on the chunk record (TopicMemory's getMessagesSince bound); no prompt reads this list, the prompt renders each entry's own ids
     const base = {
       kind: 'span', seq, spanId, trigger: req.trigger, author: 'derived',
       entryRange: { firstEntryId: entries[0]?.entryId ?? firstId, lastEntryId: entries[entries.length - 1]?.entryId ?? lastId, entries: entries.length, firstTs, lastTs },
@@ -507,7 +506,7 @@ export class ChunkBuilder {
     const ids = (base.messageIds as number[]) ?? [];
     const r = this.d.store.writeDerived(topicKey, 'chunk', spanId, {
       ...base, gap: `unsummarized gap: entries ${range.firstEntryId}..${range.lastEntryId}, chunk pending`, pendingReason: reason,
-    }, this.meta('pending', [spanId], sessionId, maxOr(ids, null)));
+    }, this.meta('pending', [spanId], sessionId, ids.at(-1) ?? null));
     return r.written;
   }
 
@@ -595,7 +594,7 @@ export class ChunkBuilder {
     const w = this.d.store.writeDerived(topicKey, 'chunk', spanId, {
       ...base, attempts, sampledFrom: sample.sampledFrom, sampling: sample.disclosure, dropped: sample.dropped,
       ...v.value,
-    }, this.meta('closed', [spanId], sessionId, maxOr(ids, null)));
+    }, this.meta('closed', [spanId], sessionId, ids.at(-1) ?? null));
     if (!w.written) { keepPending(`chunk write failed: ${w.reason}`); return; }
     this.st.closed++;
     this.event({ kind: 'closed', topicKey, detail: spanId });
@@ -677,12 +676,12 @@ export class ChunkBuilder {
     const spanIds = [...new Set(members.flatMap((r) => r.spanIds ?? []))];
     const firstRange = members[0].data.entryRange as { firstEntryId?: string; firstTs?: string | null } | undefined;
     const lastRange = members[members.length - 1].data.entryRange as { lastEntryId?: string; lastTs?: string | null } | undefined;
-    const messageIds = [...new Set(members.flatMap((r) => (r.data.messageIds as number[]) ?? []))].sort((a, b) => a - b).slice(0, 4_000); // bounded-input-reviewed: an id-list cap on the range record (20 to 40 chunks of at most 2,000 ids); the C2 prompt never reads it
+    const messageIds = [...new Set(members.flatMap((r) => (r.data.messageIds as number[]) ?? []))].slice(-4_000); // bounded-input-reviewed: an id-list cap on the range record (20 to 40 chunks of at most 2,000 ids); the C2 prompt never reads it
     const w = this.d.store.writeDerived(topicKey, 'c2', rangeId, {
       kind: 'range', rangeId, author: 'derived', chunkKeys: members.map((r) => r.entryKey), seqRange: [Math.min(...seqs), Math.max(...seqs)],
       entryRange: { firstEntryId: firstRange?.firstEntryId ?? null, lastEntryId: lastRange?.lastEntryId ?? null, firstTs: firstRange?.firstTs ?? null, lastTs: lastRange?.lastTs ?? null },
       messageIds, ...v.value,
-    }, this.meta('closed', spanIds, null, maxOr(messageIds, null)));
+    }, this.meta('closed', spanIds, null, messageIds.at(-1) ?? null));
     if (!w.written) return false;
     // A failed stamp is repaired at the next range check (repairStamps), never counted into a second range.
     for (const r of members) this.stamp(topicKey, r, rangeId);

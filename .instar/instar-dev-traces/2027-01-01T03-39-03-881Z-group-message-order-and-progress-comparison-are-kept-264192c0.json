@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-message-order-and-progress-comparison-are-kept",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T03:39:03.881Z",
+  "artifactPath": "upgrades/side-effects/group-message-order-and-progress-comparison-are-kept.md",
+  "artifactSha256": "4bd5a5ba4d594732ce172f6efe518e20bdda7ba5cf4075b12826c804bbe1e8cb",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffStore.ts",
+    "src/core/ForwardedTopicContext.ts",
+    "src/core/WrittenProjectChoice.ts",
+    "src/core/topicMessageOrder.ts",
+    "src/memory/TopicMemory.ts",
+    "src/monitoring/contextLayers/chunkBuilder.ts",
+    "src/monitoring/contextLayers/h3Builder.ts",
+    "src/monitoring/contextLayers/layerCaptureWiring.ts",
+    "tests/unit/ForwardedTopicContext.test.ts",
+    "tests/unit/MomentumCaptureService.test.ts",
+    "tests/unit/context-layer-cadence.test.ts",
+    "tests/unit/context-layer-chunks.test.ts",
+    "tests/unit/context-layer-h3.test.ts",
+    "tests/unit/topic-memory.test.ts",
+    "tests/unit/written-project-choice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections of reading. One decides which of two messages of a conversation came later, the other which earlier attempt the progress of a project is compared with. Both only read records that exist already. No secret store is touched, no message is sent or deleted, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/message-order-and-progress-comparison-are-kept.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-message-order-and-progress-comparison-are-kept.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9db74555ef755533b696819e6201156d98c3a77e9a1d24dc7091a1261fd23eca",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T03:39:04.548Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Two places that read existing records choose the right one."
+  }
+}
