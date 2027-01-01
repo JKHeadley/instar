@@ -18151,69 +18151,73 @@ export function createRoutes(ctx: RouteContext): Router {
   // (which to thin, which to strengthen). 503-stubs via the null ledger when
   // stateDir/metrics is unavailable. Phase 1a — the funnel tap that feeds it is
   // Phase 1b (on top of #638).
-  router.get('/metrics/features', (req, res) => {
-    if (!ctx.featureMetricsLedger) {
-      res.status(503).json({ error: 'feature-metrics ledger unavailable' });
-      return;
-    }
-    const sinceHours = req.query.sinceHours ? Number(req.query.sinceHours) : undefined;
-    const feature = typeof req.query.feature === 'string' ? req.query.feature : undefined;
-    const summary = ctx.featureMetricsLedger.summary(
-      sinceHours && sinceHours > 0 ? { sinceHours } : {},
-    );
-    const features = feature
-      ? summary.features.filter((f) => f.feature === feature)
-      : summary.features;
-    // ?feature= composes with the per-model breakdown (token-audit-
-    // completeness): each FeatureRollup carries its own byModel slice, and
-    // totals.byModel narrows to the selected feature's partition.
-    const totals = feature
-      ? {
-          ...summary.totals,
-          byModel: features.flatMap((f) =>
-            (f.byModel ?? []).map(({ feature: _f, successRowsWithUsage: _s, errorRowsWithUsage: _e, ...m }) => m),
-          ),
-        }
-      : summary.totals;
-    const classReview = ctx.classReviewStore?.health() ?? null;
-    const claimVerificationServerAdmittedOnly = ctx.completionClaimVerifier?.stats?.() ?? null;
-    res.json({ ...summary, totals, features, classReview, claimVerificationServerAdmittedOnly });
+  router.get('/metrics/features', async (req, res, next) => {
+    try {
+      if (!ctx.featureMetricsLedger) {
+        res.status(503).json({ error: 'feature-metrics ledger unavailable' });
+        return;
+      }
+      const sinceHours = req.query.sinceHours ? Number(req.query.sinceHours) : undefined;
+      const feature = typeof req.query.feature === 'string' ? req.query.feature : undefined;
+      const summary = await ctx.featureMetricsLedger.summaryAsync(
+        sinceHours && sinceHours > 0 ? { sinceHours } : {},
+      );
+      const features = feature
+        ? summary.features.filter((f) => f.feature === feature)
+        : summary.features;
+      // ?feature= composes with the per-model breakdown (token-audit-
+      // completeness): each FeatureRollup carries its own byModel slice, and
+      // totals.byModel narrows to the selected feature's partition.
+      const totals = feature
+        ? {
+            ...summary.totals,
+            byModel: features.flatMap((f) =>
+              (f.byModel ?? []).map(({ feature: _f, successRowsWithUsage: _s, errorRowsWithUsage: _e, ...m }) => m),
+            ),
+          }
+        : summary.totals;
+      const classReview = ctx.classReviewStore?.health() ?? null;
+      const claimVerificationServerAdmittedOnly = ctx.completionClaimVerifier?.stats?.() ?? null;
+      res.json({ ...summary, totals, features, classReview, claimVerificationServerAdmittedOnly });
+    } catch (error) { next(error); }
   });
 
   // Jev-first decision coverage. These are observed call counts; token savings
   // remain unmeasured until a comparable pre/post window exists, so the API
   // deliberately returns null rather than laundering a baseline estimate.
-  router.get('/jev-first/summary', (req, res) => {
-    if (!ctx.featureMetricsLedger) {
-      res.status(503).json({ error: 'feature-metrics ledger unavailable' });
-      return;
-    }
-    const rawHours = Number(req.query.sinceHours ?? 168);
-    const sinceHours = Number.isFinite(rawHours) && rawHours > 0 ? Math.min(rawHours, 24 * 30) : 168;
-    const byName = new Map(ctx.featureMetricsLedger.summary({ sinceHours }).features.map((f) => [f.feature, f]));
-    const pointIds = Array.from(byName.keys())
-      .filter((name) => name.startsWith('jev-first:'))
-      .map((name) => name.slice('jev-first:'.length))
-      .sort();
-    const points = pointIds.map((id) => {
-      const decisions = byName.get(`jev-first:${id}`)!;
-      const jev = byName.get(`jev-first-jev:${id}`);
-      const audit = byName.get(`jev-first-audit:${id}`);
-      const total = decisions.fired + decisions.noop;
-      const auditTotal = (audit?.fired ?? 0) + (audit?.noop ?? 0);
-      return {
-        id, decisions: total, jevSettled: decisions.fired, incumbentHandled: decisions.noop,
-        settledShare: total ? decisions.fired / total : null,
-        jevCalls: jev?.realLlmCalls ?? 0, jevErrors: jev?.llmErrors ?? 0,
-        jevTokensIn: jev?.tokensIn ?? 0, jevP50LatencyMs: jev?.p50LatencyMs ?? null,
-        compared: auditTotal, disagreements: audit?.fired ?? 0,
-        disagreementRate: auditTotal ? (audit?.fired ?? 0) / auditTotal : null,
-        bigModelCallsAvoided: decisions.fired,
-        bigModelTokensSaved: null,
-        tokenSavingsStatus: 'unmeasured-pre-post-baseline',
-      };
-    });
-    res.json({ sinceHours, points });
+  router.get('/jev-first/summary', async (req, res, next) => {
+    try {
+      if (!ctx.featureMetricsLedger) {
+        res.status(503).json({ error: 'feature-metrics ledger unavailable' });
+        return;
+      }
+      const rawHours = Number(req.query.sinceHours ?? 168);
+      const sinceHours = Number.isFinite(rawHours) && rawHours > 0 ? Math.min(rawHours, 24 * 30) : 168;
+      const byName = new Map((await ctx.featureMetricsLedger.summaryAsync({ sinceHours })).features.map((f) => [f.feature, f]));
+      const pointIds = Array.from(byName.keys())
+        .filter((name) => name.startsWith('jev-first:'))
+        .map((name) => name.slice('jev-first:'.length))
+        .sort();
+      const points = pointIds.map((id) => {
+        const decisions = byName.get(`jev-first:${id}`)!;
+        const jev = byName.get(`jev-first-jev:${id}`);
+        const audit = byName.get(`jev-first-audit:${id}`);
+        const total = decisions.fired + decisions.noop;
+        const auditTotal = (audit?.fired ?? 0) + (audit?.noop ?? 0);
+        return {
+          id, decisions: total, jevSettled: decisions.fired, incumbentHandled: decisions.noop,
+          settledShare: total ? decisions.fired / total : null,
+          jevCalls: jev?.realLlmCalls ?? 0, jevErrors: jev?.llmErrors ?? 0,
+          jevTokensIn: jev?.tokensIn ?? 0, jevP50LatencyMs: jev?.p50LatencyMs ?? null,
+          compared: auditTotal, disagreements: audit?.fired ?? 0,
+          disagreementRate: auditTotal ? (audit?.fired ?? 0) / auditTotal : null,
+          bigModelCallsAvoided: decisions.fired,
+          bigModelTokensSaved: null,
+          tokenSavingsStatus: 'unmeasured-pre-post-baseline',
+        };
+      });
+      res.json({ sinceHours, points });
+    } catch (error) { next(error); }
   });
 
   // ── GrowthMilestoneAnalyst (the proactive growth & milestone analyst) ──────
