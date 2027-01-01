@@ -40,7 +40,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-native-conversations.test.ts' });
 });
 
-interface Opts { lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; catchUp?: { ready: boolean }; gate?: MessagingToneGate }
+interface Opts { peerUrl?: string; working?: () => Promise<{ working: { v: 1; freshForMs: number } }>; lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; catchUp?: { ready: boolean }; gate?: MessagingToneGate }
 
 function setup(opts: Opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mnative-'));
@@ -88,7 +88,8 @@ function setup(opts: Opts = {}) {
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
   app.use(createRoutes(ctx));
-  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, machineId: () => 'm1', now: () => Date.now(), ...(opts.catchUp ? { catchUp: () => opts.catchUp!.ready } : {}) }));
+  const elsewhere = opts.peerUrl ? { workingPeer: () => 'm_peer', pool: { config: config as never, resolvePeerUrls: () => [{ machineId: 'm_peer', url: opts.peerUrl!, kind: 'lan' as const }] } } : {};
+  app.use(createMobileConversationRouter({ ...{ working: opts.working }, ...elsewhere, config: config as never, pairing, service: svc, machineId: () => 'm1', now: () => Date.now(), ...(opts.catchUp ? { catchUp: () => opts.catchUp!.ready } : {}) }));
   app.use(createMobilePairingRouter(pairing, deps, ctx));
   const dev = makeDevice();
   const c = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
@@ -116,6 +117,57 @@ async function create(e: Env, title = 'Weekend plans') {
 }
 
 describe('native app conversations — routes', () => {
+  it('asks only the computer that holds the chat, only for a device, and still shows the history when it is silent', async () => {
+    const asked: string[] = [];
+    let silent = false;
+    const peer = express().use((req, res) => {
+      asked.push(req.originalUrl);
+      if (silent) { req.socket.destroy(); return; }
+      res.json({ conversationKey: decodeURIComponent(req.path.split('/')[4]), messages: [], working: { v: 1, freshForMs: 7000, extra: 'discard' } });
+    }).listen(0, '127.0.0.1');
+    cleanups.push(() => { peer.close(); });
+    await new Promise<void>((done) => peer.once('listening', () => done()));
+    const here = vi.fn(async () => ({ working: { v: 1 as const, freshForMs: 6000 } }));
+    const e = setup({ working: here, peerUrl: `http://127.0.0.1:${(peer.address() as { port: number }).port}` });
+    const key = await create(e);
+    asked.length = 0;
+    const url = `/mobile/chat/app/${key}/messages`;
+    expect((await signed(e, 'GET', url)).body.working).toEqual({ v: 1, freshForMs: 7000 });
+    expect(asked).toEqual([`${url}?limit=1`]);
+    const token = await bearer(e, 'get', url);
+    expect(token.status).toBe(200);
+    expect(token.body.working).toBeUndefined();
+    expect(asked).toHaveLength(1);
+    silent = true;
+    const quiet = await signed(e, 'GET', url);
+    expect(quiet.status).toBe(200);
+    expect(quiet.body.conversationKey).toBe(key);
+    expect(Array.isArray(quiet.body.messages)).toBe(true);
+    expect(quiet.body.working).toBeUndefined();
+    expect(asked).toHaveLength(2);
+    expect(here).not.toHaveBeenCalled();
+  });
+
+  it('keeps the working sign behind the same history and event permissions', async () => {
+    const working = vi.fn(async () => ({ working: { v: 1 as const, freshForMs: 6000 } }));
+    const e = setup({ working });
+    const key = await create(e);
+    const read = (part: string) => signed(e, 'GET', `/mobile/chat/app/${key}/${part}`);
+    expect((await read('messages')).body.working).toEqual({ v: 1, freshForMs: 6000 });
+    const first = await read('events');
+    const delta = await read('events?cursor=' + encodeURIComponent(first.body.cursor));
+    expect(delta.body.events).toEqual([]);
+    expect(delta.body.working?.v).toBe(1);
+    working.mockClear();
+    vi.spyOn(e.pairing, 'mayUse').mockReturnValue(false);
+    for (const part of ['messages', 'events']) {
+      const denied = await read(part);
+      expect(denied.status).toBe(404);
+      expect(denied.body.working).toBeUndefined();
+    }
+    expect(working).not.toHaveBeenCalled();
+  });
+
   it('keeps Telegram setup private on a signed non-owner device', async () => {
     const e = setup();
     e.ctx.telegram = null;

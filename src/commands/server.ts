@@ -32973,8 +32973,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 const qs = new URLSearchParams({ limit: String(q.limit), includeOrigin: '1' });
                 if (q.before !== undefined) qs.set('before', String(q.before));
                 if (q.beforeMessageId !== undefined) qs.set('beforeMessageId', String(q.beforeMessageId));
-                const body = await ownRead(`/telegram/topics/${q.topic}/messages?${qs}`) as { messages?: unknown } | null;
-                return body && Array.isArray(body.messages) ? body.messages : null;
+                const body = await ownRead(`/telegram/topics/${q.topic}/messages?${qs}`) as { messages?: unknown; working?: unknown } | null;
+                return body && Array.isArray(body.messages) ? { messages: body.messages, working: body.working } : null;
               } : null,
             }),
             transcript: createSessionTranscriptPullHandler({
