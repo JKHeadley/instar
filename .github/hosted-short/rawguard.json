@@ -1,0 +1,1 @@
+{"rows": [{"label": "rawguard1R", "head": "cd187f026cd86d74817b3f7fb50a85535a2eda27", "base": "68c041d9de409526ea28738087fd1700741492dc", "files": ["tests/unit/dangerous-command-guard-database-rules.test.ts"]}]}
