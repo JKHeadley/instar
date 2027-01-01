@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { CoherenceJournal } from './CoherenceJournal.js';
+import { CoherenceJournal, PROJECT_JOURNAL_MAX_BYTES } from './CoherenceJournal.js';
 import {
   CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND,
   CHIEF_OF_STAFF_STORE_KEY, type UnionEntry,
@@ -37,8 +37,7 @@ type ReadResult =
   | { unchanged: true }
   | { unchanged: false; version: string | null; union: ChiefOfStaffDashboardUnion };
 
-// The complete own reader already caps journal input at 64 MiB. Use that
-// ceiling for the dashboard's combined own/peer input in each store as well.
+// Each store has one budget for the combined local and peer files.
 const DASHBOARD_SOURCE_MAX_BYTES = 64 * 1024 * 1024;
 const DASHBOARD_READ_TIMEOUT_MS = 10_000;
 
@@ -82,7 +81,7 @@ export function readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVer
   const unfolded = new Set<string>();
   let momentumProjects: string[] | undefined;
   const momentumObservations: ChiefOfStaffDashboardUnion['momentumObservations'] = {};
-  if (momentumBefore && momentumBefore.bytes <= DASHBOARD_SOURCE_MAX_BYTES) {
+  if (momentumBefore && momentumBefore.bytes <= PROJECT_JOURNAL_MAX_BYTES) {
     // The own files are read by readKindComplete below; here only the other machines' files, so no own record counts twice.
     const peerFiles = momentumBefore.files.filter((file) => path.basename(path.dirname(file)) === 'peers');
     const fold = peerReader.loadAllOriginRecordsWithCoverage(PROJECT_MOMENTUM_STORE_KEY, peerFiles);
