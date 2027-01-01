@@ -33,6 +33,8 @@ export interface RunInstallFlowOptions {
   io: InstallIo;
   /** Answers given up front, by state id. A harness writes these, and `--yes` supplies consent. */
   preset?: Record<string, string>;
+  /** Started with --restart: the same command again would begin anew instead of continuing. */
+  restarted?: boolean;
   now?: () => Date;
 }
 
@@ -85,7 +87,18 @@ export async function runInstallFlow(options: RunInstallFlowOptions): Promise<In
     }
 
     if (state.kind === 'narrative-then-prompt') {
-      const answer = await obtainAnswer(state, progress, io, preset);
+      let answer: string | null;
+      try {
+        answer = await obtainAnswer(state, progress, io, preset);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          const status = stop('needs-answers'); // Saved first: a failed save must not read as saved.
+          io.print('');
+          io.print(`  Setup stopped. Your progress is saved. ${options.restarted ? 'To continue, run the install command again without --restart.' : 'Run the same install command again to continue.'}`);
+          return status;
+        }
+        throw err;
+      }
       if (answer === null) return stop('needs-answers');
       const { state: next, updates } = state.next(answer, progress.answers);
       Object.assign(progress.answers, updates);

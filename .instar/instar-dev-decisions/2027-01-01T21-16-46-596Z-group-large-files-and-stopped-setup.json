@@ -1,0 +1,117 @@
+{
+  "ts": "2027-01-01T21:16:46.596Z",
+  "slug": "group-large-files-and-stopped-setup",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 49,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/check-e2e-pairing.cjs",
+      "scripts/check-rule3-coverage.cjs",
+      "src/commands/install.ts",
+      "src/commands/install/engine.ts",
+      "src/commands/server.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0988dd76775bf419b949322d2a14e08554e5d1e875089a446b70c1d6986d9338",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both run only when somebody makes a commit or answers the installer."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections. The first lets two scripts for developers read larger files and stops a commit that cannot be read. The second saves the progress of a setup and prints one line. Nobody gets a message, no right is given, no secret store is touched and no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T21-16-23-098Z-group-large-files-and-stopped-setup-b525f8eb.json",
+      "hash": "98d6b223f0c72aff1f8253c86e4f036aeba0ebb7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-large-files-and-stopped-setup.md",
+      "hash": "feb85b651d244a62bda6b28edfecf0452f63daaa",
+      "stagedHash": "feb85b651d244a62bda6b28edfecf0452f63daaa"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 85
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/check-e2e-pairing.cjs",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fbaec189188c9fa0e177dd45dec3e30c812f941f",
+        "stagedBlob": "f1814bd98b0763b703b55ec4f888974ce5f68954"
+      },
+      {
+        "path": "scripts/check-rule3-coverage.cjs",
+        "added": 16,
+        "deleted": 6,
+        "baseBlob": "32c318fe6a98475cee724b8cee60d4d4d39efd26",
+        "stagedBlob": "074918c12c62a391fc7267c5a3d641ca2d46da91"
+      },
+      {
+        "path": "src/commands/install.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5df675dfd77cecd9f679cd0f424b80927e6e4ab3",
+        "stagedBlob": "66121b613e96d2a45960be603a360af424c9e29c"
+      },
+      {
+        "path": "src/commands/install/engine.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "5ab113ae2b43e3a4296cbcafbfc159fab6918102",
+        "stagedBlob": "9ce564a2da3165caf6e47bcf8e1791ad166a2d5d"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "f7a3ba3ca86a8629559901dde95fc6cfe13554df",
+        "stagedBlob": "577ed0713fe51976cdca19ba4227f66d07743ad9"
+      }
+    ]
+  }
+}

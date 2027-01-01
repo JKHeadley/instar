@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-large-files-and-stopped-setup",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T21:16:23.098Z",
+  "artifactPath": "upgrades/side-effects/group-large-files-and-stopped-setup.md",
+  "artifactSha256": "9341ff8a92ccc20e7e8b56b9baaff0334c56c9affc8b78ed39b9ba750904541e",
+  "coveredFiles": [
+    "scripts/check-e2e-pairing.cjs",
+    "scripts/check-rule3-coverage.cjs",
+    "specs/provider-portability/06-state-detector-registry.md",
+    "src/commands/install.ts",
+    "src/commands/install/engine.ts",
+    "src/commands/server.ts",
+    "tests/unit/install-flow.test.ts",
+    "tests/unit/scripts/check-e2e-pairing.test.ts",
+    "tests/unit/scripts/check-rule3-coverage.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections. The first lets two scripts for developers read larger files and stops a commit that cannot be read. The second saves the progress of a setup and prints one line. Nobody gets a message, no right is given, no secret store is touched and no setting is added.",
+  "eli16Path": "upgrades/side-effects/large-files-and-stopped-setup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-large-files-and-stopped-setup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0988dd76775bf419b949322d2a14e08554e5d1e875089a446b70c1d6986d9338",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T21:16:23.655Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both run only when somebody makes a commit or answers the installer."
+  }
+}
