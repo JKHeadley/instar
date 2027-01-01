@@ -103,6 +103,33 @@ describe('SessionManager.terminateSession (single-writer CAS)', () => {
 
   const spawn = (name: string) => manager.spawnSession({ name, prompt: 'p' });
 
+  it('only a deliberate stop and operator close require immediate handoff', async () => {
+    const ends: boolean[] = [];
+    manager.on('conversationEnded', (_s, immediate) => ends.push(immediate));
+    const stopped = await spawn('paused');
+    expect(manager.killSession(stopped.id, { endCommands: true })).toBe(true);
+    const closed = await spawn('closed');
+    await terminateAuthority(closed.id, 'operator-kill', { origin: 'operator', finalStatus: 'killed' });
+    const idle = await spawn('quiet');
+    await manager.terminateSession(idle.id, 'reaped-idle', { workEvidence: [] });
+    expect(manager.killSession((await spawn('switch')).id)).toBe(true);
+    await manager.terminateSession((await spawn('restart')).id, 'session-recovery', { disposition: 'recovery-bounce' });
+    await manager.terminateSession((await spawn('transfer')).id, 'topic moved');
+    await manager.terminateSession((await spawn('busy')).id, 'reaped-idle', { workEvidence: ['uncommitted-worktree-work'] });
+    expect(ends).toEqual([true, true, false, false, false, false, false]);
+  });
+
+  it('a dead conversation found before listeners attach is handed on once after startup', async () => {
+    const s = await spawn('before-boot');
+    await terminateAuthority(s.id, 'boot-purge-dead', { knownDead: true });
+    const ends = vi.fn();
+    manager.on('conversationEnded', ends);
+    manager.replayBootEnds?.();
+    manager.replayBootEnds?.();
+    expect(ends).toHaveBeenCalledTimes(1);
+    expect(ends).toHaveBeenCalledWith(expect.objectContaining({ id: s.id }), false);
+  });
+
   it('terminates a running session exactly once, sets endedReason, emits sessionComplete once', async () => {
     const s = await spawn('job-a');
     let completeCount = 0;

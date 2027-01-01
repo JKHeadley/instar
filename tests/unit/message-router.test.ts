@@ -136,6 +136,38 @@ describe('MessageRouter', () => {
     expect(tmux.sendKeys.mock.calls.map(call => call[1])).toEqual([expect.stringContaining('failure'), expect.stringContaining('success')]);
   });
 
+  it('an untyped queued report that expires gets one replacement on the next pass', async () => {
+    const tmux = createMockTmuxOps();
+    tmux.hasActiveHumanInput.mockReturnValueOnce(true);
+    const save = vi.spyOn(store, 'save');
+    const r = new MessageRouter(store, new MessageDelivery(new MessageFormatter(), tmux as any), {
+      localAgent: 'my-agent', localMachine: 'my-machine', serverUrl: 'http://localhost:3000',
+    });
+    const send = () => r.sendPromiseReport?.({ session: 'orchard', machineId: 'local' }, 'winter', 'Pack the pears');
+    expect(await send()).toBe(false);
+    const id = save.mock.calls[0][0].message.id;
+    const queued = (await store.get(id))!.delivery;
+    expect(queued.phase).toBe('queued');
+    expect(await send()).toBe(false);
+    await store.deadLetter(id, 'TTL expired');
+    expect(await send()).toBe(true);
+    expect(await send()).toBe(true);
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it('a changed quote after a lost receipt still produces one report that cannot wake a session', async () => {
+    const tmux = createMockTmuxOps();
+    const save = vi.spyOn(store, 'save');
+    const send = (words: string) => new MessageRouter(store, new MessageDelivery(new MessageFormatter(), tmux as any), {
+      localAgent: 'my-agent', localMachine: 'my-machine', serverUrl: 'http://localhost:3000',
+    }).sendPromiseReport?.({ session: 'orchard', machineId: 'local' }, 'autumn', words);
+    expect(await send('Sort the pears')).toBe(true);
+    expect(await send('Sort the ripe pears')).toBe(true);
+    expect(tmux.sendKeys).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][0].message).toMatchObject({ type: 'handoff', report: true });
+  });
+
   it('retries a refused wait after the session returns but never repeats uncertain typing', async () => {
     const tmux = createMockTmuxOps();
     let alive = false;
