@@ -29933,6 +29933,10 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
             return (out.telegram || out.slack) ? out : undefined;
           };
+          const { PlaywrightProfileRegistry } = await import('../core/PlaywrightProfileRegistry.js');
+          const browserRegistry = new PlaywrightProfileRegistry({
+            stateDir: config.stateDir, projectDir: config.projectDir, listVaultNames: () => null,
+          });
           // Self guard-posture block riding the capacity heartbeat (spec §2.3).
           // Computed per beat from the same one-read snapshot GET /guards uses;
           // a failed compute omits the block (older-peer semantics), never throws.
@@ -30039,7 +30043,13 @@ export async function startServer(options: StartOptions): Promise<void> {
                           // runtime-demoted machine and defeat the skew alarm.
                           governorClassMode: (controllerId) => _selfActionGovernor?.getClassMode(controllerId) ?? 'observe',
                         },
-                        { instarVersion: ProcessIntegrity.getInstance()?.runningVersion ?? 'unknown', beatSeq: _coherenceBeatSeq, verifier: _lineSteward?.advertBlock(_coherenceBeatSeq) ?? null },
+                        { instarVersion: ProcessIntegrity.getInstance()?.runningVersion ?? 'unknown', beatSeq: _coherenceBeatSeq,
+                          verifier: _lineSteward?.advertBlock(_coherenceBeatSeq) ?? null,
+                          inventory: {
+                            machines: () => poolIdMgr.getActiveMachines().map(m => m.machineId),
+                            profiles: coordinator.isLeaseObserveOnly ? undefined : () => browserRegistry.listAccountsLight(),
+                          },
+                        },
                       ),
                     };
                   } catch { return {}; } // @silent-fallback-ok: a builder fault must never kill the liveness beat; self degrades to advert-less (loud via version-class after grace), never a dead heartbeat
@@ -37280,6 +37290,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   // election — electRaiser then falls to the lowest machineId).
                   leaseHolderMachineId: () => (leaseCoordinatorRef ? leaseCoordinatorRef.currentHolder() : null),
                   now: () => Date.now(),
+                  inventoryIssues: degradationReporter,
                   // §4 episode machinery: the per-agent state root + the nickname
                   // resolver (registry display label). With these the sentinel
                   // owns a durable EpisodeManager and emits raise/append/resolve

@@ -461,6 +461,8 @@ coherenceAdvert?: {
   map is a different contract; overloading the existing block risks its
   consumers.
 
+**Lists of computers and browser accounts.** The heartbeat may include a fingerprint of sorted active computer identifiers. Computers eligible to lead may also include browser account labels, their confirmation marks and a fingerprint of the sorted distinct labels. Confirmation does not affect membership. Omit the whole browser list if it exceeds the label or byte limit or fails validation.
+
 ### 3.3 The evaluator (pure, tick-driven, fails toward silence)
 
 `MachineCoherenceSentinel` (`src/monitoring/MachineCoherenceSentinel.ts`), a
@@ -566,6 +568,8 @@ pure-core + thin-wiring module in the `checkPoolFlagCoherence` shape:
   call anywhere in its path (Token-Audit Completeness is trivially satisfied;
   there is nothing for a Tier-1 supervisor to validate that the unit tests do
   not already pin).
+
+**Daily comparison of both lists.** After warmup the elected live guard compares each list with each online peer on the first fresh, readable pair of reports per UTC day with matching protocol and manifest. A restart clears the daily comparison history. A difference opens a local health record outside the alert process. A changed explanation replaces it and agreement closes it. An unavailable report leaves the record alone. Records stay on the computer that wrote them.
 
 ### 3.4 Raiser election — exactly ONE machine owns the alarm (C1)
 
