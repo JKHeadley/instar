@@ -4,6 +4,7 @@
  * keeps the job on its existing default route.
  */
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { hashBody } from './AgentMdLockFile.js';
 
 export interface JobModelPin {
@@ -35,7 +36,7 @@ export interface JobRouteEvidence {
 export type JobRouteDecision =
   | { routeBasis: 'default'; reason: 'no-pin' }
   | { routeBasis: 'fallback'; reason: string }
-  | { routeBasis: 'bench'; framework: IntelligenceFramework; model: string };
+  | { routeBasis: 'manual' | 'bench'; framework: IntelligenceFramework; model: string };
 
 export interface JobBenchmarkMirror {
   tasks?: Record<string, {
@@ -55,6 +56,22 @@ export function isJobPinBenchmarkCurrent(
   if (!task || !task.perModel || !Object.hasOwn(task.perModel, model)) return false;
   const expected = hashBody(body).slice('sha256:'.length);
   return task.benchedPromptHash === expected;
+}
+
+/**
+ * A choice made by hand in one job's file. Antigravity only: it needs no benchmark, because
+ * its first runs are read and graded one by one (docs/specs/job-model-routing.md §5.2a), and it
+ * opens nothing for the other engines. Null means this pin is not such a choice.
+ * Antigravity cannot apply a tool list, so a job that has one keeps its usual engine.
+ */
+export function decideManualJobRoute(
+  pin: JobModelPin,
+  enabledFrameworks: ReadonlySet<string>,
+): JobRouteDecision | null {
+  if (pin.framework !== ANTIGRAVITY_CLI_FRAMEWORK || !pin.frameworkModel) return null;
+  if (!enabledFrameworks.has(pin.framework)) return { routeBasis: 'fallback', reason: 'framework-disabled' };
+  if (pin.toolAllowlist !== '*') return { routeBasis: 'fallback', reason: 'antigravity-tool-allowlist' };
+  return { routeBasis: 'manual', framework: pin.framework, model: pin.frameworkModel };
 }
 
 /** Pure decision seam: callers never skip a run because a pin is unusable. */
