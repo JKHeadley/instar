@@ -13,6 +13,8 @@ type Frame = { type: string; text?: string; key?: string; clientInputId?: string
 
 let dom: JSDOM;
 let sent: Frame[];
+let poolRows: unknown[]; // the slower list of all computers
+let poolReads: number;
 let answers: boolean; // the machine says what it can do as soon as it is asked for the session
 let socket: { readyState: number; onmessage?: (e: { data: string }) => void; onclose?: () => void };
 
@@ -49,9 +51,13 @@ beforeEach(async () => {
   });
   const at = new Date(Date.now() - 600_000).toISOString();
   const demo = { id: 'uuid-1', name: 'demo', tmuxSession: 'demo', status: 'running', startedAt: at, platform: 'telegram', platformId: 1, platformName: 'Example', machineId: 'm1', machineNickname: 'Machine A', telemetry: { lastActivity: at, toolsUsed: [], eventCount: 1, subagentsSpawned: [] } };
+  const other = { ...demo, id: 'uuid-2', name: 'orchard', tmuxSession: 'orchard', platformId: 2 };
+  poolRows = [demo, other]; poolReads = 0;
   const table: Record<string, unknown> = {
+    '/dashboard/unlock': { token: 'fresh' },
+    '/work-board': { lanes: [{ lane: 'waiting-on-you', cards: [] }] },
     '/sessions': [demo], '/health': { project: { name: 'demo' } }, '/pool': { enabled: false, machines: [] },
-    '/sessions?scope=pool': { sessions: [demo], pool: { enabled: false, selfMachineId: 'm1', selfMachineNickname: 'Machine A', machines: [], failed: [], duplicateTopics: [] } },
+    '/sessions?scope=pool': { sessions: poolRows, pool: { enabled: false, selfMachineId: 'm1', selfMachineNickname: 'Machine A', machines: [], failed: [], duplicateTopics: [] } },
   };
   const answer = (a: Answer) => ({ ok: a.status === 200, status: a.status, json: async () => a.body });
   for (const [k, v] of Object.entries({
@@ -69,7 +75,7 @@ beforeEach(async () => {
       }
       close() {}
     },
-    fetch: async (url: string) => (url in table ? answer({ status: 200, body: table[url] }) : answer({ status: 404, body: {} })),
+    fetch: async (url: string) => (url === '/sessions?scope=pool' && poolReads++, url in table ? answer({ status: 200, body: table[url] }) : answer({ status: 404, body: {} })),
   })) vi.stubGlobal(k, v);
   vi.resetModules();
   await import('../../dashboard/console/console.js');
@@ -78,6 +84,117 @@ beforeEach(async () => {
 });
 
 afterEach(() => { dom.window.close(); vi.unstubAllGlobals(); });
+
+const edit = (value: string) => {
+  box().value = value;
+  box().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+};
+const open = async (key: string) => {
+  dom.window.location.hash = '#/work/sessions?s=' + key;
+  await until(() => expect(find('[data-open="' + key + '"] .sess-input')).not.toBeNull());
+};
+
+it('keeps unsent edits in their own session across the Board and forgets only the submitted text', async () => {
+  const draft = '  Fold the map.\nKeep the blue edge.  ';
+  edit(draft);
+  dom.window.location.hash = '#/work/board';
+  await until(() => expect(box()).toBeNull());
+  await open('orchard');
+  expect(box().value).toBe('');
+  edit('Count the pears.');
+  await open('demo');
+  expect(box().value).toBe(draft);
+  expect(find<{ rows: number }>('.sess-input').rows).toBe(2);
+  expect(sent).toEqual([]);
+  for (const store of [dom.window.localStorage, dom.window.sessionStorage]) {
+    expect(JSON.stringify(store)).not.toContain('Fold the map');
+  }
+
+  sendButton().click();
+  expect(sent.map((m) => m.text)).toEqual([draft]);
+  await open('orchard');
+  answerLast({ type: 'input_ack', success: true });
+  expect(box().value).toBe('Count the pears.');
+  edit('');
+  await open('demo');
+  expect(box().value).toBe('');
+  await open('orchard');
+  expect(box().value).toBe('');
+  expect(sent).toHaveLength(1);
+});
+
+it('keeps a definite refusal through a second visit to another session', async () => {
+  edit('Sort the tiles.');
+  sendButton().click();
+  await open('orchard');
+  answerLast({ type: 'error', code: 'input-not-allowed' });
+  expect(box().value).toBe('');
+  await open('demo');
+  expect(box().value).toBe('Sort the tiles.');
+  await open('orchard');
+  await open('demo');
+  expect(box().value).toBe('Sort the tiles.');
+  expect(sent).toHaveLength(1);
+});
+
+it('replaces the open box when a new session takes the same terminal', () => {
+  edit('Keep the violet spool.');
+  push({ type: 'sessions', sessions: [{ id: 'uuid-3', tmuxSession: 'demo', name: 'demo', status: 'running' }] });
+  expect(box().value).toBe('');
+  expect(sent).toEqual([]);
+});
+
+it('keeps the edit of a session the pool list learns about later, until another one takes its terminal', async () => {
+  const live = (id: string) => push({ type: 'sessions', sessions: [
+    { id: 'uuid-1', tmuxSession: 'demo', name: 'demo', status: 'running' },
+    { id, tmuxSession: 'plum', name: 'plum', status: 'running' },
+  ] });
+  live('uuid-4'); // only the live list knows it, and that one names no computer
+  await open('plum');
+  edit('Stew the plums.');
+  poolRows.push({ id: 'uuid-4', tmuxSession: 'plum', name: 'plum', status: 'running', machineId: 'm1', machineNickname: 'Machine A' });
+  const before = poolReads;
+  dom.window.location.hash = '#/work/board';
+  await until(() => expect(box()).toBeNull());
+  await open('plum');
+  await until(() => expect(poolReads).toBeGreaterThan(before));
+  live('uuid-4');
+  expect(box().value).toBe('Stew the plums.');
+  live('uuid-5');
+  expect(box().value).toBe('');
+  expect(sent).toEqual([]);
+});
+
+it('does not return a late refusal to a replacement after navigation', async () => {
+  send('Fold the ribbon.');
+  await open('orchard');
+  push({ type: 'sessions', sessions: [
+    { id: 'uuid-3', tmuxSession: 'demo', name: 'demo', status: 'running' },
+    { id: 'uuid-2', tmuxSession: 'orchard', name: 'orchard', status: 'running' },
+  ] });
+  answerLast({ type: 'error', code: 'input-not-allowed' });
+  await open('demo');
+  expect(box().value).toBe('');
+  expect(sent).toHaveLength(1);
+});
+
+it('forgets edits and refused messages on another tab signing out before a same-page unlock', async () => {
+  send('Cut the blue thread.');
+  await open('orchard');
+  answerLast({ type: 'error', code: 'input-not-allowed' });
+  edit('Put the needle away.');
+  dom.window.localStorage.removeItem('instar_token');
+  dom.window.dispatchEvent(new dom.window.StorageEvent('storage', { key: 'instar_token', newValue: null }));
+  await until(() => expect(find('form.unlock-card')).not.toBeNull());
+  find<Box>('.pin-input').value = '1234';
+  find<Box>('form.unlock-card').dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await until(() => expect(box()).not.toBeNull());
+  const orchard = box().value;
+  await open('demo');
+  const demo = box().value;
+  expect([orchard, demo]).toEqual(['', '']);
+  expect(sent).toHaveLength(1);
+});
 
 describe('the line under a session message', () => {
   it('"Sending…" goes when the message is confirmed', async () => {
