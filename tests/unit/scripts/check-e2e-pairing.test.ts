@@ -102,4 +102,27 @@ describe('check-e2e-pairing.cjs', () => {
     stage(repo, 'tests/unit/something.test.ts', 'import { it } from "vitest"; it("x", () => {});');
     expect(runCheck(repo).exitCode).toBe(1);
   });
+
+  it('asks for a paired test behind a list of names larger than one megabyte', () => {
+    stage(repo, 'src/server/lastRoutes.ts', 'export function createLastRoutes() { return {}; }');
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: repo,
+      input: 'x\n',
+      encoding: 'utf-8',
+      stdio: 'pipe',
+      env: childEnv,
+    }).trim();
+    const indexInfo =
+      Array.from({ length: 6000 }, (_, i) => {
+        const name = `${String(i).padStart(5, '0')}-${'a'.repeat(194)}`;
+        return `100644 ${blob}\tdocs/${name}`;
+      }).join('\n') + '\n';
+    execFileSync('git', ['update-index', '--index-info'], {
+      cwd: repo,
+      input: indexInfo,
+      stdio: 'pipe',
+      env: childEnv,
+    });
+    expect(runCheck(repo).exitCode).toBe(1);
+  });
 });
