@@ -1096,7 +1096,7 @@ DB_NAMES = r'(?:psql|sqlite3?|mysql|mariadb|mysqlsh|duckdb|sqlcmd|cockroach|clic
 DB_PROGRAM = re.compile(DB_NAMES + r'\Z', re.I)
 DB_MARK = re.compile(r'(?<![\w-])' + DB_NAMES + r'(?![\w-])|better-sqlite3|DatabaseSync|psycopg|asyncpg|pymysql|aiosqlite|sqlalchemy|knex|sequelize|typeorm|drizzle|require\([^)]*pg[' + chr(39) + chr(34) + r']\)|from [' + chr(39) + chr(34) + r']pg', re.I)
 # The names that only a database has count also without a call: a script may keep the method under another name.
-DB_CALL = re.compile(r'[.]\s*(?:(?:exec|prepare|query|run|raw|unsafe)\s*[(' + TICK + ']|(?:execute(?:many|script)?|[$]?(?:execute|query)Raw(?:Unsafe)?)(?!\w))')
+DB_CALL = re.compile(r'[.]\s*(?:(?:exec|prepare|query|run|raw|unsafe)\s*[(' + TICK + r']|(?:execute(?:many|script)?|[$]?(?:execute|query)Raw(?:Unsafe)?)(?!\w))')
 SCRIPTS = re.compile(r'(?:python[0-9.]*|perl|ruby|node|deno|bun|tsx|ts-node|php)\Z')
 SHELL_NAMES = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'source', '.', 'eval'}
 
