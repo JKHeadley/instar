@@ -23,13 +23,13 @@
  * Harness mirrors tests/e2e/file-viewer-e2e.test.ts (express app +
  * createFileRoutes) but uses supertest like the integration route suites.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { createFileRoutes, isNeverServed, NEVER_SERVED_PREFIXES } from '../../src/server/fileRoutes.js';
+import { createFileRoutes, isNeverEditable, isNeverServed, NEVER_SERVED_PREFIXES } from '../../src/server/fileRoutes.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -64,6 +64,17 @@ describe('isNeverServed (unit)', () => {
     expect(isNeverServed('.instar/state/subscription-login-ledger-refusals.json')).toBe(true);
     expect(isNeverServed('.instar/state/subscription-relogin/repairs.db')).toBe(true);
     expect(isNeverServed('.instar/state/claim-verification/claim-benchmark-v1.jsonl')).toBe(true);
+  });
+
+  it('holds for every entry with the path rules of Windows, for reading and for writing', () => {
+    const sep = path.sep;
+    const windows = vi.spyOn(path, 'normalize').mockImplementation(path.win32.normalize);
+    Object.assign(path, { sep: path.win32.sep });
+    try {
+      expect(NEVER_SERVED_PREFIXES.filter((p) => !isNeverServed(p) || !isNeverServed(p.replaceAll('/', '\\')))).toEqual([]);
+      expect(NEVER_SERVED_PREFIXES.filter((p) => !isNeverEditable(p))).toEqual([]);
+      expect([isNeverServed('docs/notes.md'), isNeverServed('docs\\notes.md')]).toEqual([false, false]);
+    } finally { Object.assign(path, { sep }); windows.mockRestore(); }
   });
 
   it('matches legacy-layout paths (regression pin for the legacy literal)', () => {
