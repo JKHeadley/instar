@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-an-agent-sees-the-lists-of-its-other-machines",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T03:13:58.988Z",
+  "artifactPath": "upgrades/side-effects/group-an-agent-sees-the-lists-of-its-other-machines.md",
+  "artifactSha256": "71ddc515e8a78b32a86c1eb706680e122e3ba9d5fd49a65e24eccaa728325034",
+  "coveredFiles": [
+    "site/src/content/docs/reference/api.md",
+    "src/commands/server.ts",
+    "src/core/PeerMemoryReads.ts",
+    "src/core/ReplicatedPeerStreamReader.ts",
+    "src/data/awareness/lists-of-my-other-machines.md",
+    "src/server/AgentServer.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "tests/e2e/peer-memory-two-homes.test.ts",
+    "tests/integration/team-access-guards.test.ts",
+    "tests/unit/ReplicatedPeerStreamReader.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It widens what an answer shows, so one session read the code and another read who may see it.",
+  "eli16Path": "upgrades/side-effects/an-agent-sees-the-lists-of-its-other-machines.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-an-agent-sees-the-lists-of-its-other-machines.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c6be29fbff77e42146ea8610a90aab41569c0840422d84f1debc992bf395afca",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2027-01-01T03:13:59.778Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

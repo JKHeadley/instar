@@ -1761,6 +1761,7 @@ export class AgentServer {
     preferencesUnionReader?: import('../core/ReplicatedStoreReader.js').ReplicatedStoreReader;
     /** Whom another machine recorded for a conversation, as quoted context (PeerMemoryReads). Never a verified operator. */
     peerOperatorContext?: (topicId: string) => string | null;
+    otherMachines?: import('./routes.js').OtherMachinesOf;
     /** Jev memory picker (docs/specs/jev-memory-picker.md). Absent ⇒ its route 503s. */
     jevMemoryPicker?: import('../core/JevMemoryPicker.js').JevMemoryPicker;
     /** Orders come back: late-bound mesh sender, topic start path and handler slot. */
@@ -7844,6 +7845,7 @@ export class AgentServer {
       droppedOriginRegistry: options.droppedOriginRegistry ?? null,
       preferencesUnionReader: options.preferencesUnionReader ?? null,
       peerOperatorContext: options.peerOperatorContext ?? null,
+      otherMachines: options.otherMachines ?? null,
       jevMemoryPicker: options.jevMemoryPicker ?? null,
       forwardCommitmentMutate: options.forwardCommitmentMutate ?? null,
       ordersBridge: options.ordersBridge ?? null,

@@ -78,6 +78,22 @@ export interface OwnOriginRecord {
   lastPutFields?: Record<string, unknown>;
 }
 
+type StreamFold = Map<string, Map<string, OriginRecord>>;
+
+/** One stream file as far as it has been read. Streams only grow, so the next read takes what was added. */
+interface FollowedFile {
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  /** Behind the last whole line read. */
+  offset: number;
+  /** The last whole line (or its last 64 KB): it carries the number and time of its entry. */
+  tail: Buffer;
+  /** A line that is no journal entry, or a last line that was never finished. */
+  damaged: boolean;
+  fold: StreamFold;
+}
+
 interface RegisteredStreamRecord {
   store: string;
   recordKey: string;
@@ -145,6 +161,10 @@ export class ReplicatedPeerStreamReader {
   private readonly momentumFiles = new Map<string, {
     stamp: string; records: OriginRecord[]; bytes: number;
   }>();
+  /** store → file → what was read of it. Holds the newest record per key, not the lines, so no size limit applies. */
+  private readonly followed = new Map<string, Map<string, FollowedFile>>();
+  /** store → the reading under way. Each question reads after the one before it, so none is answered from before it was asked. */
+  private readonly following = new Map<string, Promise<unknown>>();
   private readonly witnessIndex = new Map<string, WitnessIndexEntry>();
   private loggedWitnessParityMismatch = false;
   private witnessGeneration = 0;
@@ -223,6 +243,100 @@ export class ReplicatedPeerStreamReader {
     }
     if (stamp && !readFailed && stamp.bytes <= FOLD_CACHE_MAX_BYTES) this.historyCache.set(cacheKey, { signature: stamp.signature, records });
     return structuredClone(records);
+  }
+
+  /**
+   * The newest record of each key and origin, and which of the named machines have no whole copy here: nothing
+   * received yet, or a file that cannot be read in full. `ownWhole` says the same of this machine's own stream.
+   * The first call reads the streams in small steps that let other work in between; later ones read only what
+   * was added. The records are shared: do not change them.
+   */
+  async readNamingGaps(store: string, machineIds: readonly string[]): Promise<{ records: Map<string, OriginRecord[]>; missing: string[]; ownWhole: boolean }> {
+    const reg = this.registry.getByStore(store);
+    if (!reg) return { records: new Map(), missing: [...machineIds], ownWhole: false };
+    const kind = reg.kind as JournalKind;
+    const turn = (this.following.get(store) ?? Promise.resolve()).then(() => this.followStore(store, kind, reg.schema));
+    this.following.set(store, turn.catch(() => undefined));
+    const { records, whole } = await turn;
+    const missing = machineIds.filter((id) => {
+      const safe = sanitizeMachineId(id);
+      const current = path.join(this.peersDir(), `${safe}.${kind}.jsonl`);
+      const files = [...(this.io.existsSync(current) ? [current] : []), ...this.archivesFor(this.peersDir(), safe, kind)];
+      return files.length === 0 || !files.every((file) => whole.has(file));
+    });
+    return { records, missing, ownWhole: this.ownStreamFiles(this.selfMachineId, kind).every((file) => whole.has(file)) };
+  }
+
+  private async followStore(store: string, kind: JournalKind, schema: StoreFieldSchema): Promise<{ records: Map<string, OriginRecord[]>; whole: Set<string> }> {
+    const own = () => this.ownStreamFiles(this.selfMachineId, kind);
+    const inoOf = (file: string): number | null => {
+      try { return this.io.statSync(file).ino; } catch { /* @silent-fallback-ok: a file that is gone counts as changed and is read again */ return null; }
+    };
+    let now = this.followed.get(store) ?? new Map<string, FollowedFile>();
+    // A stream can be split or replaced while it is read: then once more, and what is still open is not called whole.
+    for (let round = 1; ; round++) {
+      const before = now;
+      const files = [...own(), ...this.peerStreamFiles(kind)];
+      now = new Map();
+      for (const file of files) {
+        try { now.set(file, await this.followFile(file, kind, schema, before.get(file))); } catch { /* @silent-fallback-ok: the file is not called whole, and the caller names its machine */ }
+      }
+      const after = [...own(), ...this.peerStreamFiles(kind)];
+      const changed = after.filter((file) => now.get(file)?.ino !== inoOf(file));
+      if (round < 3 && (changed.length > 0 || after.length !== files.length)) continue;
+      this.followed.set(store, now);
+      const mine = new Set(own());
+      const whole = new Set<string>();
+      const all: StreamFold = new Map();
+      for (const [file, seen] of now) {
+        if (!seen.damaged && !changed.includes(file) && (mine.has(file) || seen.fold.size > 0)) whole.add(file);
+        for (const byOrigin of seen.fold.values()) for (const rec of byOrigin.values()) this.keepLatest(all, rec);
+      }
+      const records = new Map<string, OriginRecord[]>();
+      for (const [recordKey, byOrigin] of all) records.set(recordKey, [...byOrigin.values()]);
+      return { records, whole };
+    }
+  }
+
+  /**
+   * The writers append whole lines, cut off a last line that was never finished, or put a new file in place by a
+   * rename. So what stands before `offset` never changes in one file, and `tail` tells another file with its number.
+   */
+  private async followFile(file: string, kind: JournalKind, schema: StoreFieldSchema, known?: FollowedFile): Promise<FollowedFile> {
+    const { ino, size, mtimeMs } = this.io.statSync(file);
+    if (known && known.ino === ino && known.size === size && known.mtimeMs === mtimeMs) return known;
+    const fd = this.io.openSync(file, 'r');
+    try {
+      const grown = known !== undefined && known.ino === ino && size > known.size && size >= known.offset && !known.damaged && this.bytesAt(fd, known.offset - known.tail.length, known.tail.length).equals(known.tail);
+      const seen: FollowedFile = grown ? known : { ino, size, mtimeMs, offset: 0, tail: Buffer.alloc(0), damaged: false, fold: new Map() };
+      let rest: Buffer = Buffer.alloc(0);
+      for (;;) {
+        const chunk = this.bytesAt(fd, seen.offset + rest.length, STREAM_CHUNK_BYTES);
+        if (chunk.length === 0) break;
+        rest = Buffer.concat([rest, chunk]);
+        const end = rest.lastIndexOf(0x0a) + 1;
+        if (end > 0) {
+          const entries: JournalEntry[] = [];
+          for (const line of rest.toString('utf-8', 0, end).split('\n')) {
+            if (line && !this.parseJournalLine(line, (entry) => entries.push(entry))) seen.damaged = true;
+          }
+          this.foldEntries(seen.fold, entries, kind, schema);
+          seen.offset += end;
+          seen.tail = Buffer.from(rest.subarray(Math.max(end - 1 > 0 ? rest.lastIndexOf(0x0a, end - 2) + 1 : 0, end - STREAM_CHUNK_BYTES), end));
+          rest = rest.subarray(end);
+        }
+        await new Promise<void>((resolve) => { setImmediate(resolve); });
+      }
+      if (rest.length > 0) seen.damaged = true;
+      return Object.assign(seen, { size, mtimeMs });
+    } finally {
+      this.io.closeSync(fd);
+    }
+  }
+
+  private bytesAt(fd: number, position: number, length: number): Buffer {
+    const buf = Buffer.alloc(length);
+    return buf.subarray(0, this.io.readSync(fd, buf, 0, length, position));
   }
 
   /** Every recordKey the store currently holds across ALL origins (for readAll). */
@@ -797,13 +911,15 @@ export class ReplicatedPeerStreamReader {
     }
   }
 
-  private parseJournalLine(line: string, visit: (entry: JournalEntry) => void): void {
-    if (!line) return;
+  /** False = the line is no journal entry. */
+  private parseJournalLine(line: string, visit: (entry: JournalEntry) => void): boolean {
+    if (!line) return false;
     try {
       const obj = JSON.parse(line) as JournalEntry;
-      if (typeof obj.seq === 'number' && typeof obj.kind === 'string') visit(obj);
+      if (typeof obj.seq === 'number' && typeof obj.kind === 'string') { visit(obj); return true; }
     } catch { /* @silent-fallback-ok: tolerant journal readers skip corrupt/torn lines; authoritative repair happens at the journal layer. */
     }
+    return false;
   }
 
   // ── Path enumeration ───────────────────────────────────────────────────────
