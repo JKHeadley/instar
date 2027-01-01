@@ -264,7 +264,7 @@ export function registerLineStewardRoutes(router: Router, d: LineStewardRouteDep
       const r = await d.applyExact(version, { reason, ...(episodeId ? { episodeId } : {}), ...(sourceSha ? { sourceSha } : {}) });
       const ok = !!(r && typeof r === 'object' && (r as { ok?: unknown }).ok === true);
       const why = r && typeof r === 'object' ? (r as { reason?: unknown }).reason : undefined;
-      res.status(ok ? 200 : why === 'applier-busy' || why === 'custody-hold' ? 409 : why === 'bad-version' ? 400 : why === 'released-package-invalid' ? 422 : 500).json(r);
+      res.status(ok ? 200 : why === 'applier-busy' || why === 'custody-hold' || why === 'low-disk-space' ? 409 : why === 'bad-version' ? 400 : why === 'released-package-invalid' ? 422 : 500).json(r);
     } catch (err) {
       res.status(500).json({ ok: false, reason: 'install-failed', detail: err instanceof Error ? err.constructor.name : 'Error' });
     }

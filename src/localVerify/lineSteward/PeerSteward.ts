@@ -52,7 +52,7 @@ export type WaitingCode =
   | 'components-unavailable' | 'lead-unstable-block' | 'manual-fence' | 'unknown-fence' | 'memory' | 'qualification' | 'parked'
   | 'lead-update-pending' | 'lead-row-missing' | 'budget-exhausted' | 'breaker' | 'attempt-spacing' | 'draining' | 'restart-held' | 'applier-busy' | 'restart-pending' | 'standby' | 'nothing-to-do'
   // The previous install on this machine is under custody (docs/specs/rollback-keeps-previous.md): installs are held on purpose.
-  | 'custody-hold';
+  | 'custody-hold' | 'low-disk-space';
 
 export interface PendingRepair {
   episodeId: string;
@@ -96,6 +96,8 @@ export interface PeerStewardDeps {
   memoryHold: () => boolean;
   /** The previous install here is under custody (docs/specs/rollback-keeps-previous.md); true ⇒ install nothing. */
   custodyHold?: () => boolean;
+  /** Too little disk space here for an install; true ⇒ install nothing and leave the line open. */
+  spaceHold?: () => boolean;
   /** No Local Verify run in flight or starting, no peer run, no diagnosis, no wrapper holder, no wrapped push. */
   drained: () => boolean;
   /** Close/open admission through the same pending-update pause the updater uses. */
@@ -336,6 +338,8 @@ export class PeerSteward {
       // A custody hold refuses every install: wait before closing admission or taking a reservation. A restart-only
       // repair (no skew) moves nothing, so it still proceeds.
       if (skew && this.d.custodyHold?.() === true) return this.waiting('custody-hold', episodeId);
+      // The same for a full disk: asked only inside the install, every try would close and drain the line for nothing.
+      if (skew && this.d.spaceHold?.() === true) return this.waiting('low-disk-space', episodeId);
 
       // B5: budget, breakers, acks, spacing, rungs.
       const busy = this.busy && this.busy.episodeId === episodeId ? this.busy : null;
@@ -378,11 +382,10 @@ export class PeerSteward {
             return this.waiting('applier-busy', episodeId, { retries });
           }
           this.busy = null;
-          // Custody appeared after the precondition (a race): close the reservation without charging a failed
-          // repair rung, and wait (giving the line back); the precondition holds every later tick.
-          if (r.reason === 'custody-hold') {
-            await this.report(episodeId, 'outcome', 'superseded', 'custody-hold', { targetVersion: target, reservationId });
-            return this.waiting('custody-hold', episodeId, { detail: r.detail });
+          // Neither hold spent a repair attempt. Close the reservation and give the line back.
+          if (r.reason === 'custody-hold' || r.reason === 'low-disk-space') {
+            await this.report(episodeId, 'outcome', 'superseded', r.reason, { targetVersion: target, reservationId });
+            return this.waiting(r.reason, episodeId, { detail: r.detail });
           }
           this.releasePause();
           await this.report(episodeId, 'outcome', 'failed', r.reason === 'bad-version' ? 'bad-target-version' : 'install-failed', { targetVersion: target, reservationId });

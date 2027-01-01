@@ -34036,7 +34036,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(503).json({ error: 'Update checker not configured' });
       } else {
         const r = await ctx.autoUpdater.applyExactVersion(version, { reason: 'updates-apply' });
-        res.status(r.ok ? 200 : r.reason === 'applier-busy' || r.reason === 'custody-hold' ? 409 : 500).json(r);
+        res.status(r.ok ? 200 : r.reason === 'applier-busy' || r.reason === 'custody-hold' || r.reason === 'low-disk-space' ? 409 : 500).json(r);
       }
       return;
     }
@@ -34133,7 +34133,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const tarball = path.join(dir, 'instar.tgz');
       fs.writeFileSync(tarball, Buffer.from(await got.arrayBuffer()));
       const r = await autoUpdater.applyExactVersion(version, { reason: 'pool-roll', artifact: { path: tarball, sha512 } });
-      if (!r.ok) { res.status(r.reason === 'applier-busy' || r.reason === 'custody-hold' ? 409 : 500).json(r); return; }
+      if (!r.ok) { res.status(r.reason === 'applier-busy' || r.reason === 'custody-hold' || r.reason === 'low-disk-space' ? 409 : 500).json(r); return; }
       // An install whose restart the gate deferred (in-flight work, active sessions) is not a failure. Say why,
       // so the roll reports "installed, restart deferred because ..." instead of a red machine.
       const deferral = r.restartRequested ? null : autoUpdater.getStatus().restartDeferral;
