@@ -84,6 +84,12 @@ function wrongLogin(row, now) {
   return { kind: settling ? 'settling' : 'stuck', who: verifiedDisplayName(drift.actualEmail, drift.actualAccountId) || null };
 }
 
+function requiresOwnerSignIn(row, episode, blocker) {
+  return episode?.state === 'waiting-operator-only'
+    || blocker?.reason === 'device-limit-benched'
+    || row.identityDrift?.repairState === 'owner-relogin-required';
+}
+
 /**
  * A cell's state in words, from the pool row, its repair episode and its repair blocker (when any).
  * `waiting` means a warning with nothing only the operator can do: it is shown, but it is not "needs you".
@@ -105,6 +111,10 @@ export function cellState(row, episode, blocker, now = Date.now()) {
   }
   // warning-path: row
   if (NEEDS_SIGN_IN.has(row.status)) return { state: 'attn', label: 'needs sign-in' };
+  // An active row can contradict a repair or an explicit failure. Keep it visible without creating a new owner action.
+  if (row.status === 'active' && (requiresOwnerSignIn(row, episode, blocker) || row.loginCheck === 'signed-out')) {
+    return { state: 'attn', label: row.loginCheck === 'signed-out' ? 'login check failed' : 'needs sign-in', checkOnly: true };
+  }
   if (row.status === 'active' && row.loginCheck === 'ok') return { state: 'ok', label: 'signed in' };
   if (row.status === 'active') return { state: 'ok', label: 'signed in (not re-checked)' };
   return { state: 'unknown', label: String(row.status || 'unknown').replace(/-/g, ' ') };
@@ -331,7 +341,6 @@ export function accountCounts(accounts) {
  */
 function repairStatus(cell) {
   if (cell.held) return cell.label;
-  if (cell.state === 'ok') return 'Waiting for the agent to recheck the sign-in';
   if (cell.state === 'working') return 'Signing in';
   if (cell.episode?.state === 'failed') return 'Last repair stopped. Waiting for the agent to review it.';
   if (cell.episode?.state === 'suggested') return 'Ready for the agent to repair';
@@ -527,25 +536,25 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
   }
   for (let i = 0; i < accounts.length; i++) for (const c of accounts[i].cells) {
     const accountKey = accountKeys[i];
-    c.actionable = Boolean(!c.held && accountKey && accountKeys.indexOf(accountKey) === accountKeys.lastIndexOf(accountKey)
+    c.actionable = Boolean(!c.held && !c.checkOnly && accountKey && accountKeys.indexOf(accountKey) === accountKeys.lastIndexOf(accountKey)
       && verifiedDisplayName(c.machine, c.machineId) && machineCounts.get(c.machine.toLocaleLowerCase()) === 1);
   }
 
   const needs = [];
   const repairGroups = new Map();
+  let hasUncheckedSignIn = false;
   for (const account of accounts) for (const cell of account.cells) {
     if (failedIds.has(cell.machineId)) continue;
     const machineKey = cell.machineId ?? cell.machine;
     if (!repairGroups.has(machineKey)) repairGroups.set(machineKey, { key: machineKey, machine: cell.machine, cells: new Map() });
     const machine = repairGroups.get(machineKey);
-    if (cell.state === 'ok' && cell.row.loginCheck === 'ok') {
+    if (cell.state === 'ok') {
+      if (cell.row.loginCheck !== 'ok') hasUncheckedSignIn = true;
       machine.cells.set(account.id, null);
       continue;
     }
     const episode = cell.episode;
-    const signInRequired = episode?.state === 'waiting-operator-only'
-      || cell.blocker?.reason === 'device-limit-benched'
-      || cell.row.identityDrift?.repairState === 'owner-relogin-required';
+    const signInRequired = requiresOwnerSignIn(cell.row, episode, cell.blocker);
     let action;
     if (cell.actionable && ['attn', 'waiting'].includes(cell.state)) {
       if (signInRequired) action = 'start';
@@ -604,5 +613,5 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
   const partial = failed.length ? `${failed.map((f) => unreachableSentence(verifiedDisplayName(f.nickname, f.machineId) || verifiedDisplayName(f.machineNickname, f.machineId) || machineNames[f.machineId] || null,
     poolMachine(poolMachines, f.machineId), f, now)).join(' ')} ${failed.length === 1 ? 'Its accounts' : 'Their accounts'} may be out of date.` : null;
   // warning-path: pageHead
-  return { ok: true, needs, notices, accounts, usageAccounts, repairs, signedInMachines, headline, sub, facts, partial, tone: 'ok' };
+  return { ok: true, needs, notices, accounts, usageAccounts, repairs, signedInMachines, hasUncheckedSignIn, headline, sub, facts, partial, tone: 'ok' };
 }
