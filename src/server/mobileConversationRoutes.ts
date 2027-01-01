@@ -2,7 +2,8 @@ import { readdirSync } from 'node:fs';
 import { CONVERSATION_PEER_DEADLINE_MS } from './conversationPeerDeadline.js';
 import { ConversationKnownRows } from './conversationKnownRows.js';
 import { ConversationListShown } from './conversationListShown.js';
-import { ConversationPeerPages, READ_AGAIN_MS, sendWithSteadyTag, type PeerAnswer, type PeerPart, type WaitingMachine } from './conversationPeerPages.js';
+import { workingField, type Working } from './chatWorking.js';
+import { BACKGROUND_LIMIT_MS, ConversationPeerPages, READ_AGAIN_MS, sendWithSteadyTag, type PeerAnswer, type PeerPart, type WaitingMachine } from './conversationPeerPages.js';
 import {DegradationReporter} from '../monitoring/DegradationReporter.js';
 /**
  * Native app conversations — the device routes (docs/specs/mobile-native-conversations.md,
@@ -85,7 +86,7 @@ import { isConversationListPinsEnabled, MAX_LIST_PINS_PER_READER, type Conversat
 import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { mediaOffBody } from './mobileMediaOff.js';
 import { AppCreationHierarchyProjection, listProjectFor, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope, type RecordedProjects } from './appCreationHierarchy.js';
-import { KnownTopicDates, readTopicHistory, sendTopicHistory, silentSince, type TopicHistoryScan } from './quietAgentChats.js';
+import { KnownTopicDates, readTopicHistory, sendTopicHistory, mayStandFolded, PeerChatFacts, type PeerChatAnswer, type TopicHistoryScan } from './quietAgentChats.js';
 import { isSignedPeerRead } from '../core/poolRouteGet.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
 import {
@@ -425,6 +426,8 @@ interface PeerListPage { rows: ConversationListRow[]; agentRows: ReadonlyMap<str
   olderVersion: boolean }
 
 export interface MobileConversationRouteDeps {
+  working?: (key: string) => Promise<Working>;
+  workingPeer?: (key: string) => string | null;
   historyAcquisition?: import('./historyAcquisitionRoutes.js').HistoryAcquisitionChat;
   config: InstarConfig;
   /** SEC-164 §4.5: posts the fixed removed-key notice into the conversation. Absent ⇒ no notice. */
@@ -490,6 +493,12 @@ export interface MobileConversationRouteDeps {
   listPins?: ConversationListPinStore | null;
   /** `mobilePairing.native.projectRows.enabled`, read live: false = the first page brings only its own chats and the pinned ones. */
   projectRowsBeside?: () => boolean;
+  /** `mobilePairing.native.foldedTopics.enabled`, read live: false = the topics answer names every chat, as before. */
+  foldedTopics?: () => boolean;
+  /** Chats with an open question to the owner and those the owner placed (topicsKeptOpen); null when unreadable. */
+  topicsKeptOpen?: () => Promise<ReadonlySet<number> | null>;
+  /** Takes the function that GET /telegram/topics asks: the folded chats for this reader, null while that is not known. */
+  foldedTopicsReader?: (read: (req: Request) => ReadonlySet<number> | null) => void;
   now?: () => number;
 }
 
@@ -895,6 +904,64 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   /** The access ref the shared check takes for a canonical ref (Slack: the `slack:` grant). */
   const pinAccessRef = (ref: string): string => (ref.startsWith('slack:') ? 'slack:' : accessRefOf(ref));
 
+  // ── The folded chats, for the topics answer (GET /telegram/topics?scope=pool) ──
+  const peerChats = new PeerChatFacts(now);
+  let foldedSaid = '';
+  /**
+   * An app makes a row from every topic it is told of, so a folded chat would stand there again. For the owner's paired
+   * app this says which chats the list folds, with more reasons to keep one: an open question, and a place the owner
+   * gave it. Null = not known (every other reader, a server just started, anything unreadable): then nothing is left out.
+   */
+  const foldedTopics = (req: Request): ReadonlySet<number> | null => {
+    try {
+      if (!deps.pairing.enabled() || !svc || deps.foldedTopics?.() === false || !ownerMetadata(req) || !pairedApp(req)) return null;
+      const checked = deps.chiefOfStaff?.()?.noPersonFound, history = deps.telegramHumanHistory, scope = creationScope(req);
+      if (deps.telegramLeader?.() !== true || !checked?.size || !history || !deps.topicsKeptOpen || !scope.source?.complete) return null;
+      const scan = deps.telegramHistoryScan?.(), fixed = deps.telegramFixedTopic?.(), inUse = deps.telegramInUse?.(), topics = deps.telegramTopics?.();
+      if (!scan || !fixed || !inUse || !topics || topics.partial) return null;
+      const reader = readerOf(req), unread = unreadOn(), pinReader = pinReaderOf(req);
+      const since = [...checked.values()].sort()[0];
+      const path = (cursor: string | null) => `/mobile/conversations?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${reader ? `&reader=${encodeURIComponent(reader.key)}` : ''}`;
+      const { asked, refused } = deps.pool ? peersFor(deps.pool, path(null)) : { asked: [], refused: [] };
+      if (refused.length) return null;
+      const ask = async (machineId: string, cursor: string | null): Promise<PeerChatAnswer> => {
+        const a = await askPeer(deps.pool!, asked.find((p) => p.machineId === machineId)!, path(cursor), MAX_POOL_LIST_BYTES, BACKGROUND_LIMIT_MS, (body): PeerChatAnswer => {
+          if (!Array.isArray(body.conversations)) return 'refused';
+          const rows = body.conversations.map((r) => ({ row: sanitizePeerConversation(r, machineId), human: (r as { agentWorkHuman?: unknown } | null)?.agentWorkHuman === true }));
+          return {
+            rows: rows.flatMap(({ row, human }) => (row?.platform === 'telegram' ? [{ id: Number(row.id), lastActivity: row.lastActivity,
+              keep: human || row.hasUnread === true || !!row.unreadMore || (row.unreadCount ?? 0) > 0 }] : [])),
+            history: body.telegramHistory === undefined ? undefined : readTopicHistory(body.telegramHistory),
+            lastAt: rows[rows.length - 1]?.row?.lastActivity ?? null,
+            next: typeof body.nextCursor === 'string' && body.nextCursor ? body.nextCursor : null, unreadBehind: body.unreadBeyondPage === true,
+          };
+        });
+        return a.kind === 'page' ? a.value : a.kind === 'failed' ? (a.silent ? 'silent' : 'refused') : 'nothing';
+      };
+      const others = peerChats.look(asked.map((p) => p.machineId), since, ask, deps.topicsKeptOpen);
+      if (!others) return null;
+      const own = new Map(topics.map((t) => [t.topicId, t.lastActivity]));
+      const pinned = new Set((pinReader ? listPinsOn()?.pinnedFor(pinReader.key) ?? [] : []).map((p) => p.ref));
+      const recorded = deps.recordedProjects?.() ?? null, readAt = now();
+      const out = new Set<number>();
+      for (const [key, checkedAt] of checked) {
+        const id = Number(/^telegram:([1-9]\d*)$/.exec(key)?.[1]);
+        if (!Number.isSafeInteger(id)) continue;
+        const there = others(id), newest = topicDates.newest(id, own.get(id) ?? null);
+        // A mark that is not known yet counts as unread.
+        const mark = unread && reader ? unread.rowMark(reader, id) : { hasUnread: false };
+        if (mayStandFolded({ checkedAt, logFrom: scan.from, lastActivity: (atMsOf(there.newest) ?? 0) > (atMsOf(newest) ?? 0) ? there.newest : newest, keeps: {
+          project: scope.source.confirmedProjects.has(key) || listProjectFor(key, scope, recorded) !== undefined, fixed: fixed(id), pinned: pinned.has(key),
+          unread: !mark || mark === 'later' || mark.hasUnread, inUse: inUse.has(id),
+          person: scan.humans.has(id) || deps.telegramHuman?.(id) === true || history.has(id), elsewhere: there.keep,
+        } }, readAt)) out.add(id);
+      }
+      if (foldedSaid !== (foldedSaid = String(out.size))) console.log(`[mobile] folded chats known for the topics answer: ${foldedSaid}`);
+      return out;
+    } catch { return null; } // @silent-fallback-ok: missing evidence leaves every chat in the answer.
+  };
+  deps.foldedTopicsReader?.(foldedTopics);
+
   router.get('/mobile/conversations/parent-preview', (req: Request, res: Response) => {
     if (!readGate(req, res)) return;
     if (!ownerMetadata(req)) { res.status(403).json({ error: 'owner-only' }); return; }
@@ -1085,12 +1152,13 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
           const id = Number(r.id), key = rowKey(r), checkedAt = checked.get(key);
           const last = r.platform === 'telegram' ? topicDates.newest(id, ownDates.get(id) ?? null) : null;
           const seenAt = (atMsOf(r.lastActivity) ?? 0) > (atMsOf(last) ?? 0) ? r.lastActivity : last;
-          if (r.platform !== 'telegram' || !checkedAt || r.projectConversationKey || scope.source!.confirmedProjects.has(key)
-            || r.hasUnread === true || r.unreadMore || (r.unreadCount ?? 0) > 0 || unreadSomewhere.has(key) || pinned.has(key) || fixed(id)
-            || inUse.has(id) || scan.humans.has(id) || deps.telegramHuman?.(id) === true || history.has(id)
-            || peers.results.some((p) => p.history?.humans.has(id) || p.history?.inUse.has(id))
-            || !silentSince(checkedAt, seenAt, scan.from, readAt)) return r;
-          return { ...r, quietAgentChat: true as const };
+          if (r.platform !== 'telegram' || !checkedAt) return r;
+          return mayStandFolded({ checkedAt, lastActivity: seenAt, logFrom: scan.from, keeps: {
+            project: !!r.projectConversationKey || scope.source!.confirmedProjects.has(key), fixed: fixed(id), pinned: pinned.has(key),
+            unread: r.hasUnread === true || !!r.unreadMore || (r.unreadCount ?? 0) > 0 || unreadSomewhere.has(key),
+            inUse: inUse.has(id) || peers.results.some((p) => p.history?.inUse.has(id)),
+            person: scan.humans.has(id) || deps.telegramHuman?.(id) === true || history.has(id) || peers.results.some((p) => p.history?.humans.has(id)),
+          } }, readAt) ? { ...r, quietAgentChat: true as const } : r;
         });
       } catch {
         // @silent-fallback-ok: missing evidence never folds a conversation.
@@ -1826,6 +1894,27 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   registerMobileAttachmentBrowseRoute(router, deps, attachmentOpenTokens);
   registerMobileAttachmentContentRoute(router, deps, attachmentOpenTokens);
 
+  async function activity(req: Request, key: string, pages?: { machineId: string; working?: unknown }[]): Promise<Working> {
+    try { return await readActivity(req, key, pages); }
+    catch { return {}; } // @silent-fallback-ok — no activity evidence when placement is unreadable.
+  }
+
+  async function readActivity(req: Request, key: string, pages?: { machineId: string; working?: unknown }[]): Promise<Working> {
+    if (req.query.before !== undefined) return {};
+    const holder = deps.workingPeer?.(key);
+    if (!holder) return (await deps.working?.(key)) ?? {};
+    if (devicePersonOf(req)?.role === 'team') return {};
+    if (pages) return workingField(pages.find(p => p.machineId === holder)?.working);
+    // Only a device read may make a hop. A peer's own token read never forwards.
+    if (!deps.pool || principalOf(req).kind !== 'device') return {};
+    const path = `/mobile/chat/app/${encodeURIComponent(key)}/messages?limit=1`;
+    const peer = peersFor(deps.pool, path).asked.find(p => p.machineId === holder);
+    if (!peer) return {};
+    const answer = await askPeer(deps.pool, peer, path, MAX_POOL_BROWSE_BYTES, 500,
+      body => body.conversationKey === key ? workingField(body.working) : {});
+    return answer.kind === 'page' && deps.workingPeer?.(key) === holder ? answer.value : {};
+  }
+
   // ── Browse ──
   router.get('/mobile/chat/app/:key/messages', async (req: Request, res: Response) => {
     if (!readGate(req, res)) return;
@@ -1856,7 +1945,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const readUpTo = unreadReader && unreadOn() ? { readUpTo: unreadOn()!.readUpTo(unreadReader, `app:${key.toLowerCase()}`) } : {};
     // Pinned messages (conversation-pinned-messages) ride on every history answer, so a poll sees new pins.
     const pins = pinsOn() && live ? { pins: pinRowsFor(svc!.store, key, (id) => deps.pairing.mayReadMessageId(reader, key, id)) } : {};
-    if (!pool) { res.json({ conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins, ...attachmentContext(req, key) }); return; }
+    if (!pool) { res.json({ ...await activity(req, key), conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins, ...attachmentContext(req, key) }); return; }
     // Pool read (§4.5/§4.8): each machine's page before the same boundary, merged by eventId
     // (this machine's row wins). A row only a peer holds is not yet replicated here, so this
     // machine cannot check it: `originVerified: "unknown"`, never the peer's verdict. Never
@@ -1867,6 +1956,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const q = `/mobile/chat/app/${encodeURIComponent(key)}/messages?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
     const peers = deps.pool
       ? await fetchPeers(deps.pool, q, MAX_POOL_BROWSE_BYTES, (body, machineId) => ({
+        machineId, working: body.conversationKey === key ? body.working : undefined,
         rows: (Array.isArray(body.messages) ? body.messages.slice(0, limit) : [])
           .map((r) => sanitizePeerMessage(r, machineId, display, originCtx.agentName))
           .filter((r): r is Record<string, unknown> => r !== null && isBefore(String(r.at), String(r.eventId))),
@@ -1889,6 +1979,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const more = desc.length > limit || page.nextBefore !== null || peers.results.some((p) => p.more);
     const oldest = pageRows[pageRows.length - 1];
     res.json({
+      ...await activity(req, key, peers.results),
       conversationKey: key, messages: pageRows.reverse(),
       nextBefore: more && oldest ? `${String(oldest.at)},${String(oldest.eventId)}` : null, pool: { failed: peers.failed }, ...readUpTo, ...pins,
     });
@@ -1915,7 +2006,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   });
 
   // ── Sync ──
-  router.get('/mobile/chat/app/:key/events', (req: Request, res: Response) => {
+  router.get('/mobile/chat/app/:key/events', async (req: Request, res: Response) => {
     if (!readGate(req, res)) return;
     const key = String(req.params.key);
     if (!allowed(req, res, key)) return;
@@ -1923,6 +2014,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 100));
     const page = svc!.store.syncEvents(key, typeof req.query.cursor === 'string' ? req.query.cursor : null, limit);
     res.json({
+      ...(svc!.liveConversation(key) ? await activity(req, key) : {}),
       conversationKey: key,
       events: page.events.filter((e) => {
         // A message, and anything about one, such as its transcript or a pin (conversation-pinned-messages).
