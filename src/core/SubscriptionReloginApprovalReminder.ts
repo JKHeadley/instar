@@ -31,6 +31,106 @@
 import type { SubscriptionReloginEpisode, SubscriptionReloginEvent } from './SubscriptionReloginStore.js';
 
 export const DEFAULT_APPROVAL_REMINDER_HOURS = 4;
+
+export interface RepairReceipt {
+  stop: string; attempted: number; first: number | null; reminded: boolean; messageId?: string;
+}
+export interface RepairHandover {
+  read: (cell: string) => RepairReceipt | null;
+  save: (cell: string, receipt: RepairReceipt) => void;
+  machineName?: () => string;
+  ready?: () => boolean;
+  phase: (messageId: string) => Promise<string | undefined>;
+  deliver: (line: string) => Promise<string | null>;
+}
+
+export interface RepairReader { machine: string; session: string }
+
+/** Resolve afresh on each delivery. A configured remote reader needs no local session. */
+export async function deliverRepairLetter(line: string, route: {
+  reader: unknown;
+  sessions: () => ReadonlyArray<{ tmuxSession: string }>;
+  main: () => string | null | undefined;
+  alive: (session: string) => boolean;
+  send: (target: RepairReader, body: string) => Promise<{ phase: string; messageId: string }>;
+}): Promise<string | null> {
+  let target: RepairReader;
+  if (route.reader != null) {
+    const { machine, session } = route.reader as Partial<RepairReader>;
+    if (typeof machine !== 'string' || !machine.trim() || typeof session !== 'string' || !session.trim()) return null;
+    target = { machine, session };
+  } else {
+    const watcher = route.sessions().find(s => (s.tmuxSession === 'token-pacing' || s.tmuxSession.endsWith('-token-pacing'))
+      && route.alive(s.tmuxSession));
+    const session = watcher?.tmuxSession ?? route.main();
+    if (!session || !route.alive(session)) return null;
+    target = { machine: 'local', session };
+  }
+  const receipt = await route.send(target, line);
+  return ['queued', 'received', 'delivered', 'relaying', 'read'].includes(receipt.phase) ? receipt.messageId : null;
+}
+
+const explanations: Record<string, string> = {
+  'token-refused-after-closure': 'The account token was refused after it had cleared the repair.',
+  'login-method-not-autonomous': 'No sign-in method is registered for this account on this machine.',
+  'agent-hard-line': 'The helper reached a step reserved for the account holder.',
+  'phone-confirmation': 'The account holder needs to confirm on their device.',
+  'automation-permission': 'The machine needs permission to operate the browser.',
+  'permission-expansion': 'The requested permissions changed.',
+  'vault-reference-missing': 'The saved sign-in details are incomplete.',
+  'passkey-refused': 'The provider declined the passkey.',
+  'wrong-identity': 'The signed-in identity did not match.',
+  'unexpected-origin': 'The sign-in opened an unexpected site.',
+  'provider-rejected': 'The sign-in was declined or approval expired.',
+  'authority-degraded': 'The machine could not verify permission to proceed.',
+  'no-healthy-seat': 'No other account could run the helper.',
+  'uncertain-external-outcome': 'The previous attempt has no confirmed result.',
+  'captcha': 'The provider needs the account holder to verify their presence.',
+};
+
+/** Use the repair scan and existing agent state. A refused delivery keeps its attempt time only. */
+export async function handOverRepair(port: RepairHandover, account: string, machine: string, stop: string,
+  reason: string, handsOff: boolean, now: number): Promise<void> {
+  try {
+    await deliverHandover(port, account, machine, stop, reason, handsOff, now);
+  } catch {
+    // @silent-fallback-ok: leave delivery due for the next repair scan if the session or state is unavailable.
+    return;
+  }
+}
+
+async function deliverHandover(port: RepairHandover, account: string, machine: string, stop: string,
+  reason: string, handsOff: boolean, now: number): Promise<void> {
+  if (port.ready?.() === false) return;
+  const cell = JSON.stringify([machine, account]);
+  const prior = port.read(cell);
+  const last = prior?.stop === stop ? prior : null;
+  if (last && now - last.attempted < 15 * 60_000) return;
+  let first = last?.first ?? null;
+  if (last?.messageId) {
+    const phase = await port.phase(last.messageId);
+    if (phase === 'failed' || phase === 'dead-lettered') {
+      if (!last.reminded) first = null;
+    } else if (last.reminded) return;
+  }
+  const repeat = first !== null;
+  if (first !== null && (handsOff || reason === 'agent-hard-line' || reason === 'token-refused-after-closure'
+      || now - first < 86_400_000)) return;
+  const label = (value: string, fallback: string) =>
+    /^[a-zA-Z0-9 ._-]{1,100}$/.test(value) && !/\d{4}|oauth_token|vault/i.test(value) ? value : fallback;
+  const why = Object.prototype.hasOwnProperty.call(explanations, reason) ? explanations[reason]
+    : `The repair stopped (${label(reason, 'unknown reason')}).`;
+  const next = handsOff ? 'This account is not touched by us. Leave it alone.'
+    : 'Use the subscription-signin procedure to sign in by hand. Leave any step only the account holder can take to them.';
+  const reminder = repeat ? ' Please name a day for follow-up.' : '';
+  const where = label(port.machineName?.() || machine, 'the originating machine');
+  const who = label(account, 'the account shown in the repair record');
+  // Persist the attempt before sending so a refusal or exception is paced across restarts.
+  const attempt = { stop, attempted: now, first, reminded: false };
+  port.save(cell, attempt);
+  const messageId = await port.deliver(`Internal only. Do not message a person about this letter. Sign-in stopped for ${who} on ${where}. ${why} ${next}${reminder}`);
+  if (messageId) port.save(cell, { ...attempt, first: first ?? now, reminded: repeat, messageId });
+}
 const MIN_TICK_MS = 60_000;
 
 export interface ApprovalReminderDue {

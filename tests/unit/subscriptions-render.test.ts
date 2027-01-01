@@ -489,6 +489,37 @@ describe('renderAccountMatrix', () => {
     expect(t.querySelector('.sub-matrix-active')).toBeNull();
   });
 
+  it('hides sign-in and repair controls for a protected account with or without an offer', () => {
+    const account = { id: 'a1', email: 'a@example.test', status: 'needs-reauth', machineId: 'm1', machineNickname: 'Desk' };
+    const blockers = [{ accountId: 'a1', machineId: 'm1', reason: 'hands-off' }];
+    for (const rows of [[], [{ id: 'r1', accountId: 'a1', machineId: 'm1', state: 'suggested' }]]) {
+      const matrix = el(), cards = el();
+      renderAccountMatrix(doc, matrix, { enabled: true, scope: 'pool', pool: { selfMachineId: 'm1', failed: [] },
+        accounts: [account] }, { enabled: true, logins: [] }, {}, rows, [], blockers);
+      renderAccounts(doc, cards, [account], NOW, null, rows, blockers);
+      for (const surface of [matrix, cards]) {
+        expect(surface.textContent).toContain('Left alone on purpose until the account holder has answered.');
+        expect(surface.querySelector('[data-matrix-relogin], [data-matrix-setup], [data-relogin-action]')).toBeNull();
+        expect(surface.textContent).not.toContain('needs your help');
+      }
+    }
+  });
+
+  it('hides an obsolete waiting repair on an active cell', () => {
+    const t = el();
+    renderAccountMatrix(doc, t, { enabled: true, scope: 'pool', pool: { selfMachineId: 'm1', failed: [] },
+      accounts: [{ id: 'a1', email: 'a@example.test', status: 'active', machineId: 'm1', machineNickname: 'Desk' }] },
+      { enabled: true, logins: [] }, {}, [{ id: 'r1', accountId: 'a1', machineId: 'm1', state: 'waiting-operator-only' }]);
+    const cell = t.querySelector('[data-cell-key="a1::m1"]')!;
+    const waiting = el();
+    renderAccountMatrix(doc, waiting, { enabled: true, scope: 'pool', pool: { selfMachineId: 'm1', failed: [] },
+      accounts: [{ id: 'a1', email: 'a@example.test', status: 'needs-reauth', machineId: 'm1', machineNickname: 'Desk' }] },
+      { enabled: true, logins: [] }, {}, [{ id: 'r1', accountId: 'a1', machineId: 'm1', state: 'waiting-operator-only' }]);
+    expect(waiting.querySelector('[data-cell-key="a1::m1"]')!.querySelector('[data-matrix-relogin]')).toBeTruthy();
+    expect(cell.textContent).not.toContain('needs your help');
+    expect(cell.querySelector('[data-matrix-relogin]')).toBeNull();
+  });
+
   it('keeps every durable autonomous-repair state on the repair surface and suppresses competing manual sign-in', () => {
     const pool = {
       enabled: true,

@@ -16,6 +16,30 @@ const row = (over: Record<string, unknown>) => ({ id: 'luna', nickname: 'Luna', 
   lastQuota: { measuredAt: iso(-5), fiveHour: { utilizationPct: 30, resetsAt: iso(120) }, sevenDay: { utilizationPct: 60, resetsAt: iso(3000) } }, ...over });
 
 describe('accounts page model', () => {
+  it('keeps a held sign-in out of owner actions only on the affected machine', () => {
+    const accounts = ['desk', 'bench'].map((machineId, i) => ({
+      id: 'sample', nickname: 'Example account', email: 'sample@example.test', framework: 'claude-code',
+      status: 'needs-reauth', loginCheck: 'signed-out', machineId, machineNickname: i ? 'Blue room' : 'Green room',
+    }));
+    for (const [reason, words] of [
+      ['hands-off', 'Left alone on purpose until the account holder has answered.'],
+      ['exclusions-unreadable', 'Repairs are paused until the account rules can be read.'],
+    ] as const) {
+      for (const state of [null, 'suggested', 'failed', 'waiting-operator-only']) {
+        const episodes = accounts.map(({ machineId }) => ({ id: machineId, machineId, accountId: 'sample',
+          mode: 'approval', state: machineId === 'desk' ? state : 'suggested', updatedAt: iso(-1) })).filter(e => e.state);
+        const page = buildAccountsPage(ok({ accounts }), NOW, { episodes,
+          blockers: [{ accountId: 'sample', machineId: 'desk', reason }] });
+        expect(page.accounts[0].cells).toContainEqual(expect.objectContaining({
+          machineId: 'desk', label: words, actionable: false,
+        }));
+        expect(page.repairs).toContainEqual(expect.objectContaining({
+          rows: [expect.objectContaining({ machineId: 'desk', status: words, ownerAction: null })],
+        }));
+        expect(page.needs).toMatchObject([{ machineId: 'bench', buttonLabel: 'Repair' }]);
+      }
+    }
+  });
   it('fails honestly', () => {
     expect(buildAccountsPage({ ok: false, reason: 'x' }, NOW).ok).toBe(false);
     expect(buildAccountsPage(ok({ enabled: false }), NOW).reason).toContain('not set up');

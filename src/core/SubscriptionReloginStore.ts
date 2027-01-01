@@ -181,7 +181,8 @@ const READMIT_BLOCKING_FAILURES: ReadonlySet<string> = new Set([
  * artifact-expired / provider-transient / verification-failed ran out — `retry()` is only ever
  * called with those), `repair-time-budget-exhausted` (the 10-minute wall clock), and
  * `agent-sign-in-unfinished` (the helper exited or hit its cap without a code or a hard-line
- * report). Never retried: security classes, `authority-degraded`, `provider-rejected` (including
+ * report). A waiting seat shortage also qualifies. Uncertain outcomes require reconciliation.
+ * Never retried: security classes, `authority-degraded`, `provider-rejected` (including
  * a lapsed approval), `vault-reference-missing`, `passkey-refused` — assisted-subscription-relogin §7.
  */
 const SLOW_RETRY_FAILURES: ReadonlySet<string> = new Set([
@@ -194,13 +195,15 @@ const SLOW_RETRY_FAILURES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * True when a terminal episode may be retried automatically later: state `failed`, a non-safety
- * class, and the operator has not said "don't retry this".
+ * A shortage can leave a repair waiting before the first attempt. An uncertain
+ * outcome needs a fresh refusal and no pending attempt at each boundary.
  */
 export function isSlowRetryEligible(episode: Pick<SubscriptionReloginEpisode, 'state' | 'failureClass'>
-  & Partial<Pick<SubscriptionReloginEpisode, 'slowRetryHeld'>>): boolean {
-  return episode.state === 'failed' && episode.slowRetryHeld !== true
-    && SLOW_RETRY_FAILURES.has(episode.failureClass ?? '');
+  & Partial<Pick<SubscriptionReloginEpisode, 'slowRetryHeld'>>, reconciled = false): boolean {
+  if (episode.slowRetryHeld || (episode.state !== 'failed' && episode.state !== 'waiting-operator-only')) return false;
+  if (episode.failureClass === 'uncertain-external-outcome') return reconciled;
+  return episode.failureClass === 'no-healthy-seat'
+    || (episode.state === 'failed' && SLOW_RETRY_FAILURES.has(episode.failureClass ?? ''));
 }
 
 export class SubscriptionReloginConflictError extends Error {
@@ -291,7 +294,8 @@ export class SubscriptionReloginStore {
         const reopenedBefore = Number((this.db.prepare(`SELECT COUNT(*) n FROM repair_events WHERE episodeId=?
           AND eventClass='candidate-readmitted-source-reopened'`).get(prior.id) as { n: number }).n) > 0;
         const closedBySource = lastEvent?.eventClass === 'source-incident-closed' && !reopenedBefore;
-        if (!readmittable || (prior.inputDigest === input.inputDigest && !closedBySource)) return priorEp;
+        if (!readmittable || lastEvent?.eventClass === 'account-works-by-own-token'
+            || (prior.inputDigest === input.inputDigest && !closedBySource)) return priorEp;
         // An operator-cancelled repair is never restarted without a tap: re-admitted, it is re-offered,
         // and stays approval-only on later re-admissions until the operator approves it again.
         const operatorCancelPending = Number((this.db.prepare(`SELECT COUNT(*) n FROM repair_events WHERE episodeId=?
@@ -391,14 +395,14 @@ export class SubscriptionReloginStore {
 
   /**
    * Record (or clear, with `null`) when this failed episode's next slow automatic retry is due. Only
-   * a slow-retry-eligible `failed` row may carry it; no state change. Version-checked.
+   * a slow-retry-eligible failed or waiting row may carry it; no state change. Version-checked.
    */
   scheduleSlowRetry(id: string, expectedVersion: number, nextAttemptAt: string | null, at = this.isoNow(),
-    reason?: string): SubscriptionReloginEpisode {
+    reason?: string, reconciled = false): SubscriptionReloginEpisode {
     return this.db.transaction(() => {
       const ep = this.mustGet(id);
       if (ep.version !== expectedVersion) throw new SubscriptionReloginConflictError('episode-version-conflict');
-      if (nextAttemptAt !== null && !isSlowRetryEligible(ep)) throw new SubscriptionReloginConflictError('episode-not-slow-retryable');
+      if (nextAttemptAt !== null && !isSlowRetryEligible(ep, reconciled)) throw new SubscriptionReloginConflictError('episode-not-slow-retryable');
       if (nextAttemptAt !== null && !Number.isFinite(Date.parse(nextAttemptAt))) throw new Error('invalid-next-attempt-at');
       if (ep.nextAttemptAt === nextAttemptAt) return ep;
       const info = this.db.prepare(`UPDATE repair_episodes SET nextAttemptAt=?,version=version+1,updatedAt=?
@@ -425,7 +429,7 @@ export class SubscriptionReloginStore {
      * repair on the CURRENT inputs (always `suggested`, so the operator approves what is current),
      * without spending the slow-retry budget and regardless of a hold.
      */
-    operatorRequested?: boolean;
+    operatorRequested?: boolean; reconciled?: boolean;
     /** The fresh admission's profile and login method (the digest covers them; the row must match). */
     profileId?: string; loginMethod?: string | null }): SubscriptionReloginEpisode {
     if (!DIGEST_RE.test(input.inputDigest)) throw new Error('invalid-input-digest');
@@ -436,7 +440,7 @@ export class SubscriptionReloginStore {
       const ep = this.mustGet(id);
       if (ep.version !== input.expectedVersion) throw new SubscriptionReloginConflictError('episode-version-conflict');
       const operator = input.operatorRequested === true;
-      if (operator ? ep.state !== 'failed' : (!isSlowRetryEligible(ep) || this.challengedSinceAdmission(ep.id)))
+      if (operator ? ep.state !== 'failed' : (!isSlowRetryEligible(ep, input.reconciled) || this.challengedSinceAdmission(ep.id)))
         throw new SubscriptionReloginConflictError('episode-not-slow-retryable');
       if (!operator && ep.slowRetryCount >= Math.max(0, Math.floor(input.maxRetries)))
         throw new SubscriptionReloginConflictError('slow-retry-budget-exhausted');
@@ -579,10 +583,10 @@ export class SubscriptionReloginStore {
    * transition to the terminal `cancelled` state with failure class `resolved-elsewhere` — never a
    * raw delete, never counted as a repair success (graduation evidence) or a failure (breaker).
    */
-  resolveElsewhere(id: string, at = this.isoNow()): SubscriptionReloginEpisode {
+  resolveElsewhere(id: string, at = this.isoNow(), ownToken = false): SubscriptionReloginEpisode {
     const ep = this.mustGet(id); if (TERMINAL.has(ep.state)) return ep;
     return this.transition(id, { expectedVersion: ep.version, to: 'cancelled', at,
-      eventClass: 'resolved-elsewhere', failureClass: 'resolved-elsewhere' });
+      eventClass: ownToken ? 'account-works-by-own-token' : 'resolved-elsewhere', failureClass: 'resolved-elsewhere' });
   }
   recordReissue(id: string, expectedVersion: number, count: number, at = this.isoNow()): SubscriptionReloginEpisode {
     const bounded = Math.max(0, Math.min(100, Math.floor(count)));
@@ -636,19 +640,27 @@ export class SubscriptionReloginStore {
    * have been produced by one) and never for `google-passkey`.
    */
   getUnattendedEvidence(accountId: string, machineId: string, provider: string,
-    framework: string, loginMethod?: string | null): SubscriptionReloginEvidence {
+    framework: string, loginMethod?: string | null, asOf = this.now()): SubscriptionReloginEvidence {
     const method = typeof loginMethod === 'string' && loginMethod.length > 0 ? loginMethod : null;
     const legacyRowsCount = method !== null && method !== 'google-passkey' ? 1 : 0;
     const successScope = method === null ? '1' : '(loginMethod=? OR (loginMethod IS NULL AND ?=1))';
     const scopeParams = method === null ? [] : [method, legacyRowsCount];
-    const row = this.db.prepare(`SELECT
+    // Successful repairs still graduate only the requested method. A later verified
+    // browser success clears historical stops across methods in this exact cell.
+    const cutoff = new Date(asOf - 30 * 86_400_000).toISOString();
+    const row = this.db.prepare(`WITH cell AS (
+      SELECT * FROM repair_episodes WHERE accountId=? AND machineId=? AND provider=? AND framework=?
+    ), history AS (
+      SELECT *, (finishedAt IS NULL OR (finishedAt>=? AND finishedAt>=COALESCE(
+        (SELECT MAX(finishedAt) FROM cell WHERE state='succeeded'), ''))) AS relevant FROM cell
+    ) SELECT
       SUM(CASE WHEN state='succeeded' AND ${successScope} THEN 1 ELSE 0 END) successfulRepairs,
       MIN(CASE WHEN state='succeeded' AND ${successScope} THEN finishedAt ELSE NULL END) oldestSuccessAt,
-      SUM(CASE WHEN failureClass='wrong-identity' THEN 1 ELSE 0 END) identityMismatches,
-      SUM(CASE WHEN failureClass IN ('unexpected-origin','permission-expansion') THEN 1 ELSE 0 END) unexpectedOrigins
-      FROM repair_episodes WHERE accountId=? AND machineId=? AND provider=? AND framework=?`)
-      .get(...scopeParams, ...scopeParams, normalizeId(accountId, 'account'), normalizeId(machineId, 'machine'),
-        normalizeId(provider, 'provider'), normalizeId(framework, 'framework')) as Record<string, unknown>;
+      SUM(CASE WHEN relevant AND failureClass='wrong-identity' THEN 1 ELSE 0 END) identityMismatches,
+      SUM(CASE WHEN relevant AND failureClass IN ('unexpected-origin','permission-expansion') THEN 1 ELSE 0 END) unexpectedOrigins
+      FROM history`)
+      .get(normalizeId(accountId, 'account'), normalizeId(machineId, 'machine'),
+        normalizeId(provider, 'provider'), normalizeId(framework, 'framework'), cutoff, ...scopeParams, ...scopeParams) as Record<string, unknown>;
     // Counted from the audit events, not the row's current class: a later operator cancel rewrites
     // the row's failureClass, and must not erase the report.
     const hardLines = this.db.prepare(`SELECT COUNT(*) n FROM repair_events e JOIN repair_episodes r ON e.episodeId=r.id

@@ -106,7 +106,7 @@ export function isDeviceLimitBenched(account) {
 
 export function repairAppliesToCurrentState(repair, currentState) {
   if (!repair || !KNOWN_REPAIR_STATES.has(repair.state)) return false;
-  if (repair.state === 'suggested' || repair.state === 'failed') {
+  if (repair.state === 'suggested' || repair.state === 'failed' || repair.state === 'waiting-operator-only') {
     return currentState === 'needs-reauth';
   }
   return true;
@@ -351,7 +351,7 @@ export function groupAccountsByProvider(accounts) {
  *  `inUseAccountId` (optional) is the account the agent is CURRENTLY running on —
  *  that card gets an "In use" marker so "active" (healthy) reads distinct from
  *  "actually running right now". */
-export function renderAccounts(doc, target, accounts, now = Date.now(), inUseAccountId = null, reloginEpisodes = []) {
+export function renderAccounts(doc, target, accounts, now = Date.now(), inUseAccountId = null, reloginEpisodes = [], blockers = []) {
   if (!target) return;
   target.replaceChildren();
   if (!Array.isArray(accounts) || accounts.length === 0) {
@@ -378,7 +378,8 @@ export function renderAccounts(doc, target, accounts, now = Date.now(), inUseAcc
     const head = el(doc, 'div', 'sub-account-head');
     head.appendChild(el(doc, 'span', 'sub-account-nick', sanitizeForDisplay(verifiedDisplayName(a && a.nickname, a && a.id) || verifiedDisplayName(a && a.email, a && a.id) || 'Account name unavailable', 'label')));
     if (inUse) head.appendChild(el(doc, 'span', 'sub-account-inuse-badge', '● In use now'));
-    head.appendChild(el(doc, 'span', 'sub-account-status', friendlyStatus(effectiveAccountStatus(a))));
+    const hold = blockers.find(b => b && a && b.accountId === a.id && ['hands-off', 'exclusions-unreadable'].includes(b.reason));
+    if (!hold) head.appendChild(el(doc, 'span', 'sub-account-status', friendlyStatus(effectiveAccountStatus(a))));
     card.appendChild(head);
     card.appendChild(el(doc, 'div', 'sub-account-meta',
       `${friendlyProvider(a && a.provider)} · ${sanitizeForDisplay(a && a.framework, 'label')}`));
@@ -424,7 +425,8 @@ export function renderAccounts(doc, target, accounts, now = Date.now(), inUseAcc
     const repairCandidate = Array.isArray(reloginEpisodes)
       ? reloginEpisodes.find((episode) => episode && a && episode.accountId === a.id)
       : null;
-    const repair = repairAppliesToCurrentState(repairCandidate, effectiveAccountStatus(a))
+    if (hold) card.appendChild(el(doc, 'div', 'sub-account-repair-status', repairBlockerText(hold.reason)));
+    const repair = !hold && repairAppliesToCurrentState(repairCandidate, effectiveAccountStatus(a))
       ? repairCandidate
       : null;
     const benched = isDeviceLimitBenched(a);
@@ -1017,6 +1019,8 @@ export function groupMatrixRowsByProvider(rows) {
  * GET /subscription-relogin `blockers`). Unknown reasons get a generic line, never silence.
  */
 const REPAIR_BLOCKER_TEXT = {
+  'hands-off': 'Left alone on purpose until the account holder has answered.',
+  'exclusions-unreadable': 'Repairs are paused until the account rules can be read.',
   'no-open-incident': 'Won’t repair on its own: this machine has no confirmed sign-in failure for it yet (its saved login can’t be read).',
   'profile-unresolved': 'Won’t repair on its own: this machine has no browser profile signed in to this account.',
   'profile-directory-missing': 'Won’t repair on its own: this account’s browser profile folder is missing on this machine.',
@@ -1103,6 +1107,13 @@ export function renderAccountMatrix(doc, target, poolScope, pendingScope, transi
       const td = el(doc, 'td', `sub-matrix-cell sub-matrix-${c.state}${justVerified && c.state !== 'just-verified' ? ' sub-matrix-just-verified' : ''}`);
       // Stable cell identity for the interaction-hold rule + targeted merge updates (F9).
       td.setAttribute('data-cell-key', sanitizeForDisplay(`${c.accountId}::${c.machineId}`, 'url'));
+      const hold = Array.isArray(reloginBlockers) && reloginBlockers.find(b => b && b.accountId === c.accountId
+        && b.machineId === c.machineId && ['hands-off', 'exclusions-unreadable'].includes(b.reason));
+      if (hold) {
+        td.appendChild(el(doc, 'div', 'sub-matrix-held-detail', repairBlockerText(hold.reason)));
+        tr.appendChild(td);
+        continue;
+      }
       const machineRecord = model.machines.find((m) => m.machineId === c.machineId);
       const accountName = verifiedDisplayName(row.account.email, c.accountId);
       const machineName = verifiedDisplayName(machineRecord && machineRecord.nickname, c.machineId);
@@ -1480,7 +1491,9 @@ export function createController(opts) {
     // episode to a same-account local card; remote repairs belong to the exact
     // account×machine matrix cell below.
     const localReloginEpisodes = state.reloginEpisodes.filter((episode) => episode && episode.remote !== true);
-    renderAccounts(doc, els.accounts, accounts, now(), inUseAccountId, localReloginEpisodes);
+    const self = poolBody && poolBody.pool && poolBody.pool.selfMachineId;
+    const localBlockers = state.reloginBlockers.filter(b => b && (self ? b.machineId === self : b.remote !== true));
+    renderAccounts(doc, els.accounts, accounts, now(), inUseAccountId, localReloginEpisodes, localBlockers);
     wireReloginActions();
     purgeTransients();
     // Episode reconciliation runs FIRST so a terminal transition it derives (expired /

@@ -113,12 +113,17 @@ export interface SetupTokenReader {
    * usable token (missing, refused, wrong name): `token` null, and only this account's stored sign-in may step in.
    */
   forSession(accountId: string): OwnTokenStart | null;
+  /** Latest completed read of the exact configured session token, without exposing it. */
+  latestRefusalAt?(accountId: string): number | null;
+  latestAnswerAt?(accountId: string): number | null;
 }
 
 export interface SetupTokenReaderDeps {
   run: FreshProbeRunnerDeps;
   /** `subscriptionPool.setupTokens`, read on every call. */
   pairs: () => unknown;
+  /** Local enrollment identity, used only to invalidate repair evidence when a slot changes. */
+  binding?: (accountId: string) => string | null;
   /** One entry of the vault, by its exact name. */
   readSecret: (name: string) => unknown;
   /** Runs one child under the machine's cap for such calls; null when there is no room now. Injected for tests. */
@@ -148,6 +153,19 @@ export function buildSetupTokenReader(deps: SetupTokenReaderDeps): SetupTokenRea
     return null;
   };
   const answered = new Map<string, string>();
+  const measuredBinding = new Map<string, string>();
+  const matches = (id: string) => !deps.binding || measuredBinding.get(id) === deps.binding(id);
+  const latest = new Map<string, { token: string; at: number }>();
+  const rejectedAt = new Map<string, number>();
+  const latestRefusalAt = (id: string): number | null => {
+    const denied = refused.get(id);
+    if (!denied || !matches(id) || forSession(id) === null || held(id)?.token !== denied) return null;
+    return rejectedAt.get(id) ?? null;
+  };
+  const latestAnswerAt = (accountId: string): number | null => {
+    const read = latest.get(accountId);
+    return read && matches(accountId) && forSession(accountId)?.token === read.token ? read.at : null;
+  };
   const forSession = (accountId: string): OwnTokenStart | null => {
     const pairs = deps.pairs();
     if (!Array.isArray(pairs) || !pairs.some((row) => object(row)?.accountId === accountId && object(row)?.startsSessions === true)) return null;
@@ -159,6 +177,7 @@ export function buildSetupTokenReader(deps: SetupTokenReaderDeps): SetupTokenRea
     if (!own) return null;
     const { name, token } = own;
     if (refused.get(accountId) === token) return { kind: 'refused' };
+    const binding = deps.binding?.(accountId);
     const once = async (): Promise<SetupTokenReading> => {
       fs.mkdirSync(deps.run.cwd, { recursive: true });
       // A login folder of its own that nobody signs in to: nothing but this token can answer.
@@ -177,10 +196,21 @@ export function buildSetupTokenReader(deps: SetupTokenReaderDeps): SetupTokenRea
       reading = await once();
       if (reading.kind === 'refused') { await wait(SECOND_TRY_MS); reading = await once(); }
     } catch { reading = { kind: 'no-level', reason: 'call-failed' }; } // @silent-fallback-ok: logged below; the error text could hold the environment
-    if (reading.kind === 'refused') refused.set(accountId, token); else refused.delete(accountId);
-    if (reading.kind === 'level' || (reading.kind === 'no-level' && reading.reason === 'another-limit')) answered.set(accountId, token);
+    if (binding) measuredBinding.set(accountId, binding);
+    else measuredBinding.delete(accountId);
+    if (reading.kind === 'refused') {
+      refused.set(accountId, token);
+      rejectedAt.set(accountId, now());
+    } else {
+      refused.delete(accountId);
+      rejectedAt.delete(accountId);
+    }
+    if (reading.kind === 'level' || (reading.kind === 'no-level' && reading.reason === 'another-limit')) {
+      answered.set(accountId, token);
+      latest.set(accountId, { token, at: now() });
+    } else latest.delete(accountId);
     deps.log(`[SetupToken] account ${accountId}: ${name} ${reading.kind === 'refused' ? 'refused twice (401); not asked again until it is replaced'
       : reading.kind === 'level' ? 'ok' : `gave no level (${reading.reason})`}`);
     return reading;
-  }, { forSession });
+  }, { forSession, latestAnswerAt, latestRefusalAt });
 }

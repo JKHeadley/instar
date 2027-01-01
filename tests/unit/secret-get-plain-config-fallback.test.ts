@@ -5,6 +5,7 @@ import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { ensureBindTokenSecret, mintBindToken } from '../../src/core/conversationBindToken.js';
 import { SecretStore } from '../../src/core/SecretStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -32,6 +33,154 @@ describe('secret-get.mjs — plain config.json fallback', () => {
     cwd: tmpDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe', 'pipe'], env: { ...process.env, VITEST: '1' },
   });
   const writeConfig = (cfg: unknown) => fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(cfg));
+
+  describe('one local owner check', () => {
+    const sessionName = 'fixture-session';
+    const authToken = 'invented-local-auth';
+    const vault = {
+      authToken, lantern: { login: 'invented-login' }, former: 'invented-login',
+      pins: ['invented-factor'], spare: 'invented-spare',
+      owner_only: { orchard: { password: { lantern: true, former: true }, factor: { pins: { 0: true } } } },
+    };
+    let bind: string;
+    let audit: string;
+    let encrypted: string;
+    let uses: string;
+    beforeEach(() => {
+      const store = new SecretStore({ stateDir, forceFileKey: true });
+      store.write(vault);
+      writeConfig({ local: 'invented-local', ordinary: 'invented-other', owner_only: { garden: { password: { local: true } } } });
+      bind = mintBindToken(ensureBindTokenSecret(stateDir), {
+        sessionName, bootstrapConversationIds: [], mintedAt: new Date().toISOString(),
+      });
+      audit = path.join(stateDir, 'logs', 'owner-checks.jsonl');
+      encrypted = path.join(stateDir, 'secrets', 'config.secrets.enc');
+      uses = path.join(stateDir, 'state', 'owner-releases.jsonl');
+      fs.writeFileSync(uses, '{}\n');
+    });
+
+    function check(input: string, outcome: string, extra: string[] = [], proof = bind, token = authToken, name = sessionName) {
+      const previous = outcome !== 'audit failure' && fs.existsSync(audit) ? fs.readFileSync(audit, 'utf8') : '';
+      const snapshots = [encrypted, uses, path.join(stateDir, 'config.json')].map(file =>
+        [file, fs.existsSync(file) ? fs.readFileSync(file) : null] as const);
+      const child = spawnSync(process.execPath, [scriptSrc, '--check-owner', ...extra], {
+        cwd: tmpDir, input, encoding: 'utf8', timeout: 20_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+        env: { VITEST: '1', INSTAR_AUTH_TOKEN: token, INSTAR_BIND_TOKEN: proof, INSTAR_SESSION_NAME: name },
+      });
+      expect(child.stderr).toBe('');
+      expect(child.output[3]).toBe('');
+      const present = outcome === 'marked' || outcome === 'unmarked';
+      const known = present || outcome === 'absent';
+      const failed = outcome === 'audit failure';
+      expect(child.status).toBe(failed ? 3 : known ? 0 : 1);
+      expect(child.stdout).toBe(failed ? '' : JSON.stringify(known ? { present, marked: outcome === 'marked' } : 'unknown') + '\n');
+      for (const [file, prior] of snapshots) {
+        if (prior) expect(fs.readFileSync(file)).toEqual(prior);
+        else expect(fs.existsSync(file)).toBe(false);
+      }
+      if (failed) return;
+      const lines = fs.readFileSync(audit, 'utf8');
+      expect(lines.startsWith(previous)).toBe(true);
+      const row = JSON.parse(lines.slice(previous.length));
+      expect(row).toEqual({
+        session: proof === bind && name === sessionName ? expect.stringMatching(/^[a-f0-9]{64}$/) : 'unverified',
+        machine: expect.stringMatching(/^[a-f0-9]{64}$/), at: new Date(row.at).toISOString(),
+        correlation: expect.stringMatching(/^[a-f0-9-]{36}$/), outcome,
+      });
+      expect(previous).not.toContain(row.correlation);
+      expect(lines).not.toMatch(/invented|orchard|lantern|former|pins|spare|garden|fixture-session/);
+    }
+
+    it('checks only the supplied leaf including its ancestor mark, alias and second factor', () => {
+      check('lantern.login\n', 'marked');
+      check('former', 'marked');
+      check('pins[0]', 'marked');
+      check('spare', 'unmarked');
+      check('form', 'absent');
+    }, 120_000);
+
+    it('checks plain fallback and refuses to count unresolved references as absence', () => {
+      check('local', 'marked');
+      check('ordinary', 'unmarked');
+      writeConfig({ local: { secret: true } });
+      check('local', 'unknown');
+      fs.writeFileSync(path.join(stateDir, 'config.json'), '{');
+      check('spare', 'unknown');
+    }, 100_000);
+
+    it('withholds a verdict for conflicting aliases and malformed mark trees', () => {
+      writeConfig({ owner_only: { garden: { password: { former: true } } } });
+      check('former', 'unknown');
+      writeConfig({ owner_only: { orchard: { password: { former: 'yes' } } } });
+      check('former', 'unknown');
+    }, 60_000);
+
+    it('never infers absence or plain status from a locked, unreadable or missing vault', () => {
+      const key = path.join(stateDir, 'machine', 'secrets-master.key');
+      fs.renameSync(key, key + '.away');
+      check('local', 'unknown');
+      fs.renameSync(key + '.away', key);
+      fs.writeFileSync(encrypted, 'unsupported');
+      check('former', 'unknown');
+      fs.renameSync(encrypted, encrypted + '.away');
+      check('missing', 'unknown');
+    }, 80_000);
+
+    it('requires a signed local session and matching authorization before disclosing status', () => {
+      check('former', 'denied', [], 'invalid');
+      check('former', 'denied', [], bind, 'wrong');
+      check('former', 'denied', [], bind, authToken, 'another-session');
+    }, 60_000);
+
+    it('rejects wildcards, malformed paths, bulk input and delivery switches', () => {
+      for (const value of ['lantern.*', 'pins[]', 'former\nspare', 'owner_only.orchard', 'metered_fixture']) {
+        check(value, 'invalid');
+      }
+      check('former', 'invalid', ['--pipe-fd3']);
+      check('former', 'invalid', ['--names']);
+      check('former', 'invalid', ['--owner-message', 'app:fixture/7', '--purpose', 'fixture only']);
+    }, 180_000);
+
+    it('releases no status when the audit cannot be appended', () => {
+      fs.mkdirSync(audit, { recursive: true });
+      check('former', 'audit failure');
+    }, 40_000);
+
+    // Windows knows no such owner and mode, and the helper makes no claim about them there.
+    it.skipIf(process.platform === 'win32')('releases no status when other accounts can read the existing audit', () => {
+      fs.mkdirSync(path.dirname(audit), { recursive: true });
+      fs.writeFileSync(audit, '', { mode: 0o600 });
+      fs.chmodSync(audit, 0o644);
+      check('former', 'audit failure');
+      expect(fs.readFileSync(audit, 'utf8')).toBe('');
+      fs.chmodSync(audit, 0o600);
+      check('former', 'marked');
+    }, 60_000);
+
+    it('keeps the report of a second vault key out of both streams', () => {
+      // The installed copy comes first. This one gives the real store an invented keychain with another key,
+      // so the vault opens only with its second source, the file.
+      const core = path.join(stateDir, 'shadow-install', 'node_modules', 'instar', 'dist', 'core');
+      const real = (name: string) => JSON.stringify(path.resolve(__dirname, '../../dist/core', name));
+      fs.mkdirSync(core, { recursive: true });
+      fs.writeFileSync(path.join(core, 'package.json'), '{"type":"module"}');
+      fs.writeFileSync(path.join(core, 'conversationBindToken.js'), `export * from ${real('conversationBindToken.js')};\n`);
+      fs.writeFileSync(path.join(core, 'SecretStore.js'), `import { SecretStore as Real } from ${real('SecretStore.js')};
+export class SecretStore extends Real {
+  constructor(config) { super({ ...config, keychainOps: { read: () => Buffer.alloc(32, 7), write: () => false } }); }
+}
+`);
+      const direct = spawnSync(process.execPath, ['--input-type=module', '-e',
+        `import { SecretStore } from ${JSON.stringify(path.join(core, 'SecretStore.js'))}; new SecretStore({ stateDir: ${JSON.stringify(stateDir)} }).read();`],
+      { cwd: tmpDir, encoding: 'utf8', timeout: 20_000, env: { VITEST: '1' } });
+      expect(direct.status).toBe(0);
+      expect(direct.stderr).toContain('SecretStore.dualKeyRead');
+      check('former', 'marked');
+      SafeFsExecutor.safeRmSync(audit, { force: true, operation: 'tests/unit/secret-get-plain-config-fallback.test.ts:second-key' });
+      fs.mkdirSync(audit);
+      check('former', 'audit failure');
+    }, 100_000);
+  });
 
   it('refuses aggregate reads and transfers only one array leaf through a private channel', () => {
     writeConfig({ messaging: [{ config: { token: 'synthetic-array-token', appToken: 'synthetic-other-token' } }] });

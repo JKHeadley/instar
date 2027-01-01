@@ -69,14 +69,17 @@ describe('failed sign-in repair attention — production composition alive', () 
     let loginCheck: 'ok' | 'signed-out' | 'unavailable' = 'signed-out';
     const source = { id: 11, accountId: 'acct-1', machineId: 'machine-1', openedAt: '2026-10-26T20:00:00Z', closedAt: null as string | null,
       causeClass: 'exchange-failed', corroboration: 'exchange-corroborated', outcome: null, provenance: 'observed' };
+    let answer: number | null = null;
+    const now = Date.now();
     const runtime = createSubscriptionReloginRuntime({ stateDir, projectDir: root,
+      ownTokenAnswerAt: id => id === 'acct-1' ? answer : null, now: () => now,
       seatLease: new PlaywrightSeatLease({ filePath: path.join(root, 'seat-lease.json') }),
       machineId: 'machine-1', mode: 'unattended',
       pool: { getAvailability: () => ({ state: 'ready' }), get: (id: string) => (id === 'acct-1' ? { ...account } : null), update: vi.fn(), list: () => [{ ...account }] } as never,
       ledger: { listEpisodes: () => [{ ...source }], recordStatus: vi.fn(() => ({ changed: false })) } as never,
       enrollment: { getById: () => null, start: vi.fn(), refresh: vi.fn() } as never,
       profiles: { resolve: () => ({ profile: { id: 'profile-1' }, dirExists: true }), listProfiles: () => [] } as never,
-      quotaPoller: { pollAccount: vi.fn(), loginCheck: () => loginCheck } as never,
+      quotaPoller: { pollAccount: vi.fn(), loginCheck: () => loginCheck, pollInterval: () => 60_000 } as never,
       identityOracle: { resolveSlotTenant: vi.fn(async () => ({ email: 'a@example.test' })) } as never,
       pasteBack: { finish: vi.fn() } as never,
       createBrowser: () => { throw new Error('no browser in this test'); }, resolveSecret: async () => null,
@@ -117,8 +120,16 @@ describe('failed sign-in repair attention — production composition alive', () 
     await runtime.service.tick();
     expect(await openRelogin()).toHaveLength(1);
 
-    // Verified: active + live login check ok + no identity drift → the next tick closes it.
-    loginCheck = 'ok'; source.closedAt = '2026-10-26T20:28:28Z';
+    loginCheck = 'ok';
+    expect(runtime.cellVerifiedHealthy('acct-1', 'machine-1')).toBe(true);
+    loginCheck = 'unavailable';
+    answer = now - 120_001;
+    expect(runtime.cellVerifiedHealthy('acct-1', 'machine-1')).toBe(false);
+    answer = now;
+    account = { ...account, status: 'rate-limited', identityDrifted: true };
+    expect(runtime.cellVerifiedHealthy('acct-1', 'machine-1')).toBe(false);
+    account = { ...account, identityDrifted: false };
+    source.closedAt = new Date(now).toISOString();
     expect(runtime.cellVerifiedHealthy('acct-1', 'machine-1')).toBe(true);
     expect(runtime.cellVerifiedHealthy('acct-1', 'machine-2')).toBe(false); // another machine's cell is never verifiable here
     await runtime.service.tick();
@@ -127,6 +138,8 @@ describe('failed sign-in repair attention — production composition alive', () 
     expect(row.status).toBe(200);
     expect(row.body).toMatchObject({ status: 'DONE', closedBy: 'cause-cleared' });
 
+    answer = null;
+    account = { ...account, status: 'active' };
     // The repair succeeded elsewhere. Enrollment still requires live local proof.
     const id = 'agent:account-follow-me-email:acct-1:this-machine';
     await adapter.createAttentionItem({ id, conditionKey: id, title: 'Check account setup',

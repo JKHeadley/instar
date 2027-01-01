@@ -50,6 +50,8 @@ export interface PlacementExclusionsRead {
   state: 'absent' | 'ok' | 'unreadable';
   /** Account ids honoured as excluded right now (empty unless state is 'ok'). */
   excluded: Set<string>;
+  /** Explicit no-touch orders only. They do not change the placement decision. */
+  handsOff?: Set<string>;
   /** Entries ignored as malformed (not an object, blank accountId). */
   malformed: number;
   /** Placement entries not honoured because their source is incomplete. */
@@ -99,7 +101,8 @@ export function evaluatePlacementExclusions(record: unknown, nowMs: number): Pla
     if (!e || typeof e !== 'object') { out.malformed++; continue; }
     const row = e as { accountId?: unknown; scope?: unknown; source?: { by?: unknown; messageId?: unknown; quote?: unknown } | null; expires?: unknown };
     if (!nonEmpty(row.accountId)) { out.malformed++; continue; }
-    if (!isPlacementScope(row.scope)) continue;
+    const handsOff = row.scope === 'hands-off';
+    if (!handsOff && !isPlacementScope(row.scope)) continue;
     const src = row.source;
     if (!src || !nonEmpty(src.by) || !nonEmpty(src.messageId) || !nonEmpty(src.quote)) { out.unsourced++; continue; }
     if (row.expires !== null && row.expires !== undefined) {
@@ -107,7 +110,8 @@ export function evaluatePlacementExclusions(record: unknown, nowMs: number): Pla
       if (!Number.isFinite(endMs)) out.badExpiry++;
       else if (endMs <= nowMs) continue;
     }
-    out.excluded.add((row.accountId as string).trim());
+    if (handsOff) (out.handsOff ??= new Set()).add((row.accountId as string).trim());
+    else out.excluded.add((row.accountId as string).trim());
   }
   return out;
 }
@@ -173,6 +177,7 @@ export function createPlacementExclusionGate(
   } = {},
 ): PlacementExcludedFn & {
   current: () => PlacementGateState;
+  repairHold: (id: string) => 'hands-off' | 'exclusions-unreadable' | undefined;
   excludesLogin: (provider: string, email: string) => boolean;
 } {
   let lastKey = '';
@@ -220,7 +225,7 @@ export function createPlacementExclusionGate(
       }
     }
     const state: PlacementGateState = { ...read, usingLastGood, twinsUnknown };
-    const key = `${state.state}|${usingLastGood}|${twinsUnknown}|${state.malformed}|${state.unsourced}|${state.badExpiry}|${[...state.excluded].sort().join(',')}`;
+    const key = `${state.state}|${usingLastGood}|${twinsUnknown}|${state.malformed}|${state.unsourced}|${state.badExpiry}|${[...state.excluded].sort().join(',')}|${[...(state.handsOff ?? [])].sort().join(',')}`;
     if (key !== lastKey) {
       lastKey = key;
       try { opts.onState?.(state); } catch { /* @silent-fallback-ok: a log hook never changes the decision */ }
@@ -256,6 +261,11 @@ export function createPlacementExclusionGate(
   };
   return Object.assign((id: string) => decide(id), {
     current: () => current(),
+    repairHold: (id: string) => {
+      const s = current();
+      if (s.state === 'unreadable' && !s.usingLastGood) return 'exclusions-unreadable' as const;
+      return s.handsOff?.has(id) ? 'hands-off' as const : undefined;
+    },
     excludesLogin: (provider: string, email: string) => decide('', { provider, email }),
   });
 }
