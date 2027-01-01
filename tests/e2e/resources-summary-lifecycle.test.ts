@@ -16,6 +16,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { AutoUpdater } from '../../src/core/AutoUpdater.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -42,6 +43,7 @@ describe('Per-agent ResourceLedger Phase B (CPU/memory) E2E lifecycle — featur
   let server: AgentServer;
   let app: express.Express;
   const AUTH = 'test-e2e-resources-summary';
+  let memoryRequests = 0;
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'resources-summary-e2e-'));
@@ -53,7 +55,10 @@ describe('Per-agent ResourceLedger Phase B (CPU/memory) E2E lifecycle — featur
     // developmentAgent:true → the ResourceSampler is constructed (dark on the
     // fleet, live on dev agents) so the ledger exists and the route is alive.
     const config = bootConfig(tmpDir, stateDir, AUTH, { developmentAgent: true } as Partial<InstarConfig>);
-    server = new AgentServer({ config, sessionManager: createMockSessionManager() as any, state: new StateManager(stateDir) });
+    const state = new StateManager(stateDir);
+    const updater = new AutoUpdater({ getInstalledVersion: () => '0.0.0' } as any, state, stateDir);
+    updater.requestMemoryRestart = async () => { memoryRequests++; return true as const; };
+    server = new AgentServer({ config, sessionManager: createMockSessionManager() as any, state, autoUpdater: updater });
     await server.start();
     app = server.getApp();
   });
@@ -64,6 +69,52 @@ describe('Per-agent ResourceLedger Phase B (CPU/memory) E2E lifecycle — featur
   });
 
   const auth = () => ({ Authorization: `Bearer ${AUTH}` });
+
+  it('shows sustained server memory above one third of a small host through the health route', async () => {
+    const sampler = (server as any).resourceSampler;
+    const { memoryUsageFn, totalMemory } = sampler;
+    const third = 3 * 1024 ** 3;
+    let rss = third;
+    const findings = async () => {
+      const res = await request(app).get('/health/degradations').set(auth()).expect(200);
+      return res.body.events.filter((event: { feature: string }) => event.feature === 'ResourceSampler.serverMemory');
+    };
+    try {
+      const baseline = (await findings()).length;
+      sampler.totalMemory = () => third * 3;
+      sampler.memoryUsageFn = () => ({ rss, heapUsed: 32 });
+      await sampler.tick();
+      rss++;
+      await sampler.tick();
+      expect(await findings()).toHaveLength(baseline);
+      await sampler.tick();
+      expect(await findings()).toHaveLength(baseline + 1);
+      rss = third;
+      await sampler.tick();
+      expect((await findings())[baseline].resolvedAt).toBeTruthy();
+    } finally { Object.assign(sampler, { memoryUsageFn, totalMemory }); }
+  });
+
+  it('the live sampler requests one restart on the tenth reading above half of a small host', async () => {
+    const sampler = (server as any).resourceSampler;
+    const { memoryUsageFn, totalMemory } = sampler;
+    const half = 5 * 1024 ** 3;
+    let rss = half;
+    try {
+      sampler.totalMemory = () => 2 * half;
+      sampler.memoryUsageFn = () => ({ rss, heapUsed: 32 });
+      await sampler.tick();
+      rss++;
+      for (let i = 0; i < 9; i++) await sampler.tick();
+      expect(memoryRequests).toBe(0);
+      await sampler.tick();
+      await sampler.tick();
+      expect(memoryRequests).toBe(1);
+    } finally {
+      Object.assign(sampler, { memoryUsageFn, totalMemory });
+      await sampler.tick();
+    }
+  });
 
   it('GET /resources/summary is alive (200, not 503) with a real summary shape', async () => {
     const res = await request(app).get('/resources/summary?sinceHours=1').set(auth());
