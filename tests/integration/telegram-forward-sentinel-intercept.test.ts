@@ -125,13 +125,13 @@ function makeApp(ctx: RouteContext): express.Express {
   return app;
 }
 
-function forward(app: express.Express, text: string, sender = { id: 1, forwarded: false, verified: true }, timestamp = new Date().toISOString(), sourceChatId = -1001): Promise<request.Response> {
+function forward(app: express.Express, text: string, sender = { id: 1, forwarded: false, verified: true }, timestamp = new Date().toISOString(), sourceChatId = -1001, answers: { replyToMessageId?: number; replyToText?: string } = {}): Promise<request.Response> {
   const pending = request(app)
     .post('/internal/telegram-forward')
     .set('Authorization', `Bearer ${AUTH_TOKEN}`)
     .set('Content-Type', 'application/json');
   if (sender.verified) pending.set(LIFELINE_SECRET_HEADER, app.locals.ingressSecret);
-  return pending.send({ topicId: TOPIC, text, forwarded: sender.forwarded, fromUserId: sender.id, fromUsername: 't', fromFirstName: 'T', messageId: 99, sourceChatId, stopProofVersion: 1, timestamp });
+  return pending.send({ topicId: TOPIC, text, forwarded: sender.forwarded, fromUserId: sender.id, fromUsername: 't', fromFirstName: 'T', messageId: 99, sourceChatId, stopProofVersion: 1, timestamp, ...answers });
 }
 
 describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept', () => {
@@ -200,6 +200,16 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal', reason: 'no model answered' }), spies);
     const res = await forward(makeApp(ctx), 'Stop everything.');
     expect(res.body).toMatchObject({ ok: true, sentinel: 'emergency-stop', killed: true });
+    expect(spies.killed).toContain(SESSION);
+    expect(spies.routed).toHaveLength(0);
+  });
+
+  it.each([['Stop', []], ['please end this work now', ['please end this work now']]])('%j as an answer to another message ends the session, and the answered words never reach the stop check', async (words, judged) => {
+    const heard: string[] = [];
+    const ctx = buildContext(stateDir, async (msg) => { heard.push(msg); return { disposition: 'kill', category: 'emergency-stop' }; }, spies);
+    const res = await forward(makeApp(ctx), words, undefined, undefined, undefined, { replyToMessageId: 41, replyToText: 'Shall I water the pear trees?' });
+    expect(res.body).toMatchObject({ ok: true, sentinel: 'emergency-stop', killed: true });
+    expect(heard).toEqual(judged);
     expect(spies.killed).toContain(SESSION);
     expect(spies.routed).toHaveLength(0);
   });

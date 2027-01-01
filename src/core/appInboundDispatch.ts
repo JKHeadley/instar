@@ -22,6 +22,9 @@ import type { AppConversationStore, BrowsedMessage } from './AppConversationStor
 import { cleanConversationTitle } from './appConversationText.js';
 import { historyLine } from './appMediaTypes.js';
 import { FROM_WORK_CARD, ANSWER_PEOPLE, ANSWER_THERE } from '../messaging/shared/answerPeople.js';
+import { withRepliedAgentMessage } from './platformMediaForSession.js';
+import { transcriptForDelivery } from './AppConversationService.js';
+import type { QuotedMessage, StoredReplyReference } from './quotedReply.js';
 
 export interface AppDispatchInput {
   conversationKey: string;
@@ -30,6 +33,8 @@ export interface AppDispatchInput {
   /** The text as delivered (authority tokens already removed). */
   text: string;
   messageId: string;
+  /** The message this one answers. Its text reaches the session as history; `text` never carries it. */
+  replyTo?: StoredReplyReference;
   ownerName: string;
   /** The origin verdict; increment 1 always passes 'unknown' (never 'verified'). */
   originVerdict: 'verified' | 'redacted' | 'failed' | 'unknown' | 'none';
@@ -103,7 +108,7 @@ export interface AppInboundDispatchDeps {
    */
   onInjected?: (tmuxSession: string, input: AppDispatchInput) => void;
   /** Is this stored message held from any current reader of the conversation? */
-  heldFromAReader?: (conversationKey: string, message: BrowsedMessage) => boolean;
+  heldFromAReader?: (conversationKey: string, message: Pick<BrowsedMessage, 'accessStamp' | 'senderPerson'>) => boolean;
   sessions: AppDispatchSessions;
   channels: SessionChannelRegistry;
   store: AppConversationStore;
@@ -257,6 +262,29 @@ function writeContext(deps: AppInboundDispatchDeps, input: Pick<AppDispatchInput
     return { ctxPath, contextData, fileFor };
 }
 
+/** The answered message, by the rule of the history above: what one reader may not see, the session does not get. */
+function quotedFor(deps: AppInboundDispatchDeps, input: AppDispatchInput): QuotedMessage | null {
+  const link = input.replyTo;
+  if (!link) return null;
+  const proof = input.originVerdict === 'verified' ? {} : { unproven: true as const };
+  const missing: QuotedMessage = { messageId: link.messageId, author: 'person', text: null, ...proof };
+  try {
+    const own = deps.store.getMessageEvent(input.conversationKey, input.messageId);
+    const ev = link.eventId ? deps.store.getEvent(input.conversationKey, link.eventId) : null;
+    if (!ev || (ev.kind !== 'message' && ev.kind !== 'media-message') || ev.messageId !== link.messageId
+      || deps.heldFromAReader?.(input.conversationKey, ev)) return missing;
+    const files = ev.kind === 'media-message' ? ev.attachments.map((a) => historyLine(a)) : [];
+    const mine = own && (own.kind === 'message' || own.kind === 'media-message') ? own : null;
+    const same = !!mine && (ev.senderPerson?.userId ?? null) === (mine.senderPerson?.userId ?? null);
+    const name = ev.senderName ?? deps.ownerDisplayName?.() ?? input.ownerName;
+    return {
+      messageId: ev.messageId, author: ev.role === 'agent' ? 'agent' : same ? 'person' : { name: cleanConversationTitle(name) ?? 'somebody else' },
+      text: transcriptForDelivery([...files, ev.text].filter(Boolean).join(' ')),
+      ...proof,
+    };
+  } catch { return missing; } // @silent-fallback-ok — an unreadable original reads "not available"; the person's own words still arrive
+}
+
 export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInboundDispatch {
   const log = deps.log ?? (() => undefined);
   const detailed = async (input: AppDispatchInput): Promise<AppDispatchResult> => {
@@ -271,7 +299,8 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
     const channelKey = String(input.alias);
     const tag = appInjectionTag(input.alias, input.title, input.ownerName, input.originVerdict, input.originClient ?? 'phone', system);
     const { ctxPath, contextData, fileFor } = writeContext(deps, input);
-    const full = `${tag} ${input.text} (IMPORTANT: Read ${ctxPath} for conversation history and app relay instructions. ${system ? FROM_WORK_CARD : ANSWER_THERE})`;
+    const words = withRepliedAgentMessage(input.text, quotedFor(deps, input));
+    const full = `${tag} ${words} (IMPORTANT: Read ${ctxPath} for conversation history and app relay instructions. ${system ? FROM_WORK_CARD : ANSWER_THERE})`;
     let bootstrap = full;
     if (full.length > 500) {
       const msgPath = fileFor(`msg-${input.alias}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.txt`);
