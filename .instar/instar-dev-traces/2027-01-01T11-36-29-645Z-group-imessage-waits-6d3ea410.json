@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-imessage-waits",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T11:36:29.645Z",
+  "artifactPath": "upgrades/side-effects/group-imessage-waits.md",
+  "artifactSha256": "d6e266ced9d506e697d3c5d90ccaf2a988aca96207fc9698283da3e4f73a4f99",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "tests/unit/imessage-second-message-during-start.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One function and one test file. No setting, no stored form changes. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/imessage-waits.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-imessage-waits.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "269f624c7b80b7cfcf1e7f3b6a9e7c9ea0d337653e9cb6bc2de71b325a972e2f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T11:36:29.859Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change repeats nothing: what waited is handed over and taken off the list. After a failed start a waiting message starts the session once more, and each such start uses up at least one waiting message. No registered class names this fault."
+  }
+}
