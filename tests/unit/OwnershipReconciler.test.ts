@@ -189,6 +189,37 @@ const TWO: ReconcilerMachineView[] = [
 ];
 
 describe('OwnershipReconciler — cooperative convergence', () => {
+  it('settles a tie before returning once to the pinned larger machine', () => {
+    const sim = makeSim(TWO);
+    try {
+      for (const { machineId } of TWO) {
+        const registry = sim.registryFor(machineId);
+        const claim = { sessionKey: '42', sender: machineId };
+        expect(registry.cas({ type: 'place', machineId }, { ...claim, nonce: 'place' }).ok).toBe(true);
+        expect(registry.cas({ type: 'claim', machineId }, { ...claim, nonce: 'claim' }).ok).toBe(true);
+        sim.pinStoreFor(machineId).set('42', 'm_b');
+        sim.journal.push({ topic: 42, machine: machineId,
+          data: { owner: machineId, epoch: registry.read('42')!.ownershipEpoch, reason: 'placed' } });
+      }
+      sim.pump();
+      expect(sim.read('42', 'm_b')?.ownerMachineId).toBe('m_a');
+      const left = sim.reconcilerFor('m_a');
+      const right = sim.reconcilerFor('m_b');
+      for (let round = 0; round < 3; round++) {
+        left.tick();
+        sim.pump();
+        right.tick();
+        sim.pump();
+        for (const { machineId } of TWO) {
+          expect(sim.read('42', machineId)).toMatchObject({ status: 'active', ownerMachineId: 'm_b' });
+        }
+      }
+      expect(sim.placements.map(p => p.reason)).toEqual(['reconcile-transfer', 'reconcile-claim']);
+    } finally {
+      sim.cleanup();
+    }
+  });
+
   it('owner transfers to the pin target; the target claims; record converges (the 13481 fix)', () => {
     const sim = makeSim(TWO);
     seedActive(sim, '13481', 'm_b'); // owner = Mini
