@@ -77,6 +77,50 @@ function app(over: Record<string, NeedsSelfRead>, extra: Partial<NeedsDeps> = {}
 }
 const gated = (over: Record<string, NeedsSelfRead>, extra: Partial<NeedsDeps> = {}) => app(over, { ownerCardCandidate: createOwnerNeedsSourceProvider(noisyTrust), ...extra });
 
+it('asks once for private access across machines and days and clears on a remote', async () => {
+  const repo = { repoId: 'a'.repeat(64), displayPath: '~/garden', class: 'owned', state: 'ok',
+    pastGrace: true, hasOffMachineRemote: false, remotes: [] };
+  const machine = (machineId: string, source: string) => ({
+    machineId, source, needsPrivateAccess: true, repos: [{ ...repo, machineId }],
+  });
+  const first = machine('box-a', 'self');
+  const second = machine('box-b', 'live');
+  const machines = [first, second];
+  const defects = machines.map(({ machineId }) => ({ machineId, key: `repos:no-remote:${machineId}`,
+    title: 'Missing remote', kind: 'no-remote', repos: [repo.displayPath] }));
+  let now = NOW;
+  const answer = { status: 200, body: { machines, defects } };
+  const server = gated({ ...common, '/repos?scope=pool': answer }, { now: () => now });
+  const read = async (contract: string) => {
+    const res = await request(server).get('/needs').set('X-Instar-Needs-Contract', contract).expect(200);
+    return res.body.items.filter((item: NeedItem) => item.source === 'repos');
+  };
+  const id = `need:repos:access:${repo.repoId}`;
+  expect(await read('in-place-v1')).toEqual([expect.objectContaining({
+    id, title: expect.stringContaining('garden'),
+    action: { kind: 'href', href: expect.stringMatching(/^#\/work\/sessions\?ask=.*garden/) },
+  })]);
+  now += 86_400_000;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([expect.objectContaining({ id })]);
+  answer.status = 500;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  answer.status = 200;
+  second.needsPrivateAccess = false;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  second.needsPrivateAccess = true;
+  second.repos[0].hasOffMachineRemote = true;
+  expect(await read('in-place-v1')).toEqual([]);
+  machines.pop();
+  first.repos[0].state = 'unknown';
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  first.repos[0].state = 'ok';
+  first.repos[0].pastGrace = false;
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+  first.repos[0].pastGrace = true;
+  first.repos[0].class = 'candidate';
+  expect(await read(NEEDS_CONTRACT_V2)).toEqual([]);
+});
+
 describe('dispositions (§1, §2)', () => {
   it('every one of the 21 composer sources has a declared disposition; an unknown source is legacy', async () => {
     const { NEED_SOURCES } = await import(path.join(CONSOLE, 'needs-model.js'));
