@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-decisions-up-front-and-a-steady-forecast",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T01:06:30.681Z",
+  "artifactPath": "upgrades/side-effects/group-decisions-up-front-and-a-steady-forecast.md",
+  "artifactSha256": "0c4f8a1070170296c397ba27dc9b7c4091d0c66fbbdf457efe49a8ec2d73857e",
+  "coveredFiles": [
+    "src/monitoring/quotaPacing.ts",
+    "src/scaffold/messagingGuide.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/claude-md-reference-layout-init-lifecycle.test.ts",
+    "tests/integration/claude-md-reference-layout-migration.test.ts",
+    "tests/unit/claude-md-reference-layout.test.ts",
+    "tests/unit/quota-pacing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections. One changes wording that agents read when they write messages; it does not change how a message is sent. The other changes a condition in a calculation that only informs. No secret store and no access token is touched, nothing is deleted, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/decisions-up-front-and-a-steady-forecast.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-decisions-up-front-and-a-steady-forecast.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "605dcf518c1f853443df8958062f852bd4bd4eaa9ce92173340b272d1cc944ef",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T01:06:31.174Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One text and one calculation."
+  }
+}

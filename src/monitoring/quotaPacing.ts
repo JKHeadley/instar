@@ -262,12 +262,13 @@ export function segmentWindow(rows: readonly HistoryRow[], window: ForecastWindo
     }
     if (delta > PACING.RESET_TOLERANCE_MS) {
       // A fixed weekly window keeps its reset; a reset that keeps creeping forward is a rolling window.
-      forwardMoves++;
+      // A move together with a drop is a reset given early, not creep.
+      if (prev.pct - p.pct <= PACING.EARLY_DROP_POINTS) forwardMoves++;
       if (forwardMoves > PACING.ROLLING_MOVES_MAX) rolling = true;
     }
     cycle.push(p);
     resetsAt = p.resetsAt;
-    if (sameReset(p.resetsAt, prev.resetsAt) && prev.pct - p.pct > PACING.EARLY_DROP_POINTS) {
+    if (prev.pct - p.pct > PACING.EARLY_DROP_POINTS) {
       segment = [p]; // early provider reset or a credit: a new rate segment, never negative burn
     } else {
       segment.push(p);
