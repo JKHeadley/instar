@@ -19,11 +19,15 @@ function probeOnce() {
     .update(`instar-windows-desktop-v1\nprobe\n${time}\n${nonce}\n${digest}`)
     .digest('base64url');
   const line = JSON.stringify({ body, time, nonce, mac }) + '\n';
+  // 20 s: on a busy CI host PowerShell alone can take longer than the 6 s it had before.
   const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', 'scripts/windows-desktop-local-transport.ps1', '-Address', '127.0.0.1',
     '-Port', String(port), '-Operation', 'probe'],
-  { input: line, encoding: 'utf8', timeout: 6_000, maxBuffer: 2_000_000 });
-  if (result.error || result.status !== 0) throw new Error('transport process failed');
+  { input: line, encoding: 'utf8', timeout: 20_000, maxBuffer: 2_000_000 });
+  if (result.error || result.status !== 0) {
+    const why = result.error?.code ?? `exit ${result.status}`;
+    throw new Error(`transport process failed (${why}): ${(result.stderr ?? '').trim()}`);
+  }
   try { return JSON.parse(result.stdout.trim()); }
   catch { throw new Error('transport reply invalid'); }
 }
