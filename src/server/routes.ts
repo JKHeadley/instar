@@ -569,6 +569,7 @@ import { annotateDecisionOutcome, decisionQualityRecordingLive, getDecisionAnnot
 import { annotateCompletionRealcheck } from '../core/AutonomousRealCheckAnnotator.js';
 import { emptyJudgedSampleView } from '../monitoring/FeatureMetricsLedger.js';
 import { DP_COMPLETION_EVALUATE, DP_MESSAGING_TONE_GATE, PROVENANCE_COVERAGE, backlogTrackerExists, canonicalDecisionPoint, findWiredWithoutGraders } from '../data/provenanceCoverage.js';
+import { endedByAPerson } from '../monitoring/AutonomousProgressHeartbeat.js';
 import { CheckInReminderReconciler } from '../monitoring/CheckInReminderReconciler.js';
 import { buildDateMissingHint } from '../monitoring/lateNoticeCore.js';
 import { detectPromisedTime } from '../monitoring/promisedUpdateDetector.js';
@@ -17293,6 +17294,28 @@ export function createRoutes(ctx: RouteContext): Router {
         return;
       }
       res.json({ ok: true, killed: req.params.id });
+      // Keep the manual close on existing promises even if session history
+      // expires before their pickup window opens. Later promises are independent.
+      const tracker = ctx.commitmentTracker;
+      if (tracker && !target.jobSlug) {
+        try {
+          const topic = target.telegramTopicId ?? ctx.telegram?.getTopicForSession(target.tmuxSession);
+          if (topic) {
+            const ended = Date.now();
+            const dated = (row: import('../monitoring/CommitmentTracker.js').Commitment) =>
+              !row.order && row.status === 'pending' && Date.parse(row.createdAt) <= ended
+              && [row.nextUpdateDueAt, row.hardDeadlineAt, row.softDeadlineAt, row.checkInAt]
+                .some(value => Number.isFinite(Date.parse(value ?? '')));
+            for (const c of tracker.getActiveByTopicId(topic)) {
+              if (!dated(c)) continue;
+              await tracker.mutate(c.id, row => dated(row) && row.topicId === topic
+                && (row.pickupEndedByHand ?? 0) < ended ? { ...row, pickupEndedByHand: ended } : row);
+            }
+          }
+        } catch (err) {
+          console.warn('[check-in-reminder] Could not retain a manual close on open promises', err);
+        }
+      }
     } catch (err) {
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
     }
@@ -45652,6 +45675,29 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // Live, so tickEnabled and dryRun take effect without a restart: ctx.config is the boot snapshot.
   const checkInReminderConfig = () => ctx.liveConfig?.get?.<CheckInReminderConfig | undefined>('commitments.checkInReminder', undefined)
     ?? ((ctx.config as Record<string, any>).commitments?.checkInReminder as CheckInReminderConfig | undefined);
+  const poolListing = async (): Promise<unknown> => {
+    const r = await fetch(`http://127.0.0.1:${ctx.config.port}/sessions?scope=pool`, {
+      headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(10_000),
+    });
+    return r.ok ? r.json() : null;
+  };
+  const startBlocked = (key: string) => {
+    const q = ctx.quotaTracker?.shouldSpawnSession('medium');
+    if (q && !q.allowed) return `quota: ${q.reason}`;
+    const sched = ctx.scheduler?.guardStatus?.();
+    if (sched && ctx.scheduler && sched.enabled === false && sched.jobCount > 0) return 'the scheduler is paused';
+    try { if (ctx.chiefOfStaffLoop?.isOwnerPaused(key)) return 'the owner paused this conversation'; } catch { /* @silent-fallback-ok — no pause read is no pause */ }
+    // Stay below maxSessions (spec: pickup floor), counted the way the session limit counts.
+    const maxSessions = ctx.config.sessions?.maxSessions;
+    if (typeof maxSessions === 'number' && maxSessions > 0) {
+      try { if (ctx.sessionManager.listRunningSessions().length >= maxSessions) return `the session limit (${maxSessions}) is reached`; } catch { /* @silent-fallback-ok — an unreadable count leaves the start function's own admission */ }
+    }
+    const topic = /^telegram:(\d+)$/.exec(key);
+    if (topic) {
+      try { if (ctx.standDownRegistry?.getByTopic(Number(topic[1]))) return 'the conversation is standing down'; } catch { /* @silent-fallback-ok */ }
+    }
+    return null;
+  };
   const runCheckInReminderPass = async ({ quiet }: { quiet: boolean }) => {
     const cfg = checkInReminderConfig();
     const tracker = ctx.commitmentTracker;
@@ -45661,8 +45707,88 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // no agent prose, so there is nothing for a tone gate to judge.
     const telegram = ctx.telegram;
     const dryRun = cfg?.dryRun !== false;
+    // One fresh pool view per pass, fetched only for an eligible promise.
+    let listing: Promise<unknown> | undefined;
+    const sessions = () => listing ??= poolListing().catch(err => {
+      // @silent-fallback-ok: an unread pool blocks pickup and the next pass retries.
+      console.warn('[check-in-reminder] Could not read the session pool', err);
+      return null;
+    });
+    const chiefKey = () => {
+      const chief = ctx.state.get<number>('chief-of-staff-topic');
+      return ctx.liveConfig?.get?.<string | undefined>('followThrough.chiefOfStaffConversation', undefined)
+        ?? (ctx.config as { followThrough?: { chiefOfStaffConversation?: string } }).followThrough?.chiefOfStaffConversation
+        ?? (chief && chief > 1 ? `telegram:${chief}` : null);
+    };
+    let history: ReturnType<typeof ctx.state.listSessions> | undefined;
+    const start = ctx.ordersBridge?.startConversation;
+    const paused = (topic: number) => !!ctx.chiefOfStaffLoop?.isOwnerPaused(`telegram:${topic}`)
+      || !!ctx.standDownRegistry?.getByTopic(topic);
     const reconciler = new CheckInReminderReconciler(
       {
+        pickup: start && telegram ? {
+          intervalMs: resolveCheckInTickIntervalMs(cfg?.tickIntervalMs),
+          startBlocked,
+          manualClose: c => {
+            const topic = c.topicId!;
+            const name = telegram.getSessionForTopic(topic) ?? null;
+            history ??= ctx.state.listSessions();
+            const latest = history.filter(s => !s.jobSlug && (s.telegramTopicId === topic || s.tmuxSession === name))
+              .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+            let ended = c.pickupEndedByHand;
+            if (ended === undefined && latest && endedByAPerson([latest], topic, name)) {
+              ended = Date.parse(latest.endedAt ?? '') || Date.now();
+              if (ended < Date.parse(c.createdAt)) return null;
+            }
+            if (!ended || (latest && Date.parse(latest.startedAt) > ended)) return null;
+            const closedAt = ended;
+            const resumed = telegram.getTopicHistory?.(topic, 1000).some(e =>
+              e.fromUser && !e.teamPhone && e.forwarded !== true && Date.parse(e.timestamp) > closedAt);
+            return resumed ? null : ended;
+          },
+          inspect: async (topic, held) => {
+            const local = telegram.getSessionForTopic(topic);
+            if (local && ctx.sessionManager.isSessionAlive(local)) return 'live';
+            if (!listing && (held || paused(topic)) && !chiefKey()) return held ? 'none' : 'paused';
+            const view = await sessions() as {
+              sessions?: Array<{ telegramTopicId?: number }>;
+              pool?: { failed?: unknown[]; truncated?: unknown[]; enabled?: boolean };
+            } | null;
+            if (!Array.isArray(view?.sessions) || !Array.isArray(view.pool?.failed)
+              || view.pool.truncated?.length || (view.pool.enabled && !ctx.meshSelfId)) return 'unknown';
+            if (view.sessions.some(s => s.telegramTopicId === topic)) return 'live';
+            let owner: string | null | undefined;
+            if (ctx.meshSelfId) {
+              try { owner = ctx.sessionOwnershipRegistry?.ownerOf(String(topic)); }
+              catch { /* @silent-fallback-ok — without ownership every unread peer counts */ }
+            }
+            const state = locateFromPoolListing(view, `telegram:${topic}`, owner ? [owner] : undefined).state;
+            if (state === 'live') return state;
+            const current = telegram.getSessionForTopic(topic);
+            if (current && ctx.sessionManager.isSessionAlive(current)) return 'live';
+            return paused(topic) ? 'paused' : state;
+          },
+          start: async (topic, brief, since) => {
+            if (paused(topic)) return { started: false };
+            return start(`telegram:${topic}`, brief, { since });
+          },
+          tellChief: async lines => {
+            const key = chiefKey();
+            if (!key) return;
+            const to = locateFromPoolListing(await sessions(), key);
+            const match = /^telegram:(\d+)$/.exec(key);
+            const session = to.state === 'live' ? to.session : match && telegram.getSessionForTopic(Number(match[1]));
+            if (!ctx.messageRouter || !session || session === '*' || session === 'best') throw new Error('No Chief of Staff letter destination');
+            const agent = ctx.config.projectName ?? 'self';
+            const result = await ctx.messageRouter.send(
+              ctx.messageRouter.forceLocalSender({ agent, session: 'check-in-reminder', machine: 'local' }),
+              { agent, session, machine: to.state === 'live' ? to.machineId : 'local' },
+              'handoff', 'high', 'A promise needs attention',
+              [...lines, 'Check the records internally. Do not notify the person.'].join('\n'),
+            );
+            if (result.phase === 'failed' || result.delivered === false) throw new Error('Chief of Staff letter failed');
+          },
+        } : undefined,
         promiseStopHolds: ctx.promiseStopHolds,
         tracker,
         ...(quiet ? { log: () => {} } : {}),
@@ -45846,12 +45972,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!s) return null;
       return conversationRefForSession(tmux, orderPresent(s) as unknown as { platform: string; platformId?: number | string });
     };
-    const poolListing = async (): Promise<unknown> => {
-      const r = await fetch(`http://127.0.0.1:${ctx.config.port}/sessions?scope=pool`, {
-        headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(10_000),
-      });
-      return r.ok ? r.json() : null;
-    };
     const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
     const peerReaderDeps: PeerOrderReaderDeps | undefined = ctx.resolvePeerUrls ? {
       peers: () => (ctx.resolvePeerUrls?.() ?? []).filter((p) => isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, extraAllowlist).ok),
@@ -46030,23 +46150,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           }
         },
         startConversation: ordersBridge?.startConversation ? (k, brief, o) => ordersBridge.startConversation!(k, brief, o) : undefined,
-        startBlocked: (key) => {
-          const q = ctx.quotaTracker?.shouldSpawnSession('medium');
-          if (q && !q.allowed) return `quota: ${q.reason}`;
-          const sched = ctx.scheduler?.guardStatus?.();
-          if (sched && ctx.scheduler && sched.enabled === false && sched.jobCount > 0) return 'the scheduler is paused';
-          try { if (ctx.chiefOfStaffLoop?.isOwnerPaused(key)) return 'the owner paused this conversation'; } catch { /* @silent-fallback-ok — no pause read is no pause */ }
-          // Stay below maxSessions (spec: pickup floor), counted the way the session limit counts.
-          const maxSessions = ctx.config.sessions?.maxSessions;
-          if (typeof maxSessions === 'number' && maxSessions > 0) {
-            try { if (ctx.sessionManager.listRunningSessions().length >= maxSessions) return `the session limit (${maxSessions}) is reached`; } catch { /* @silent-fallback-ok — an unreadable count leaves the start function's own admission */ }
-          }
-          const topic = /^telegram:(\d+)$/.exec(key);
-          if (topic) {
-            try { if (ctx.standDownRegistry?.getByTopic(Number(topic[1]))) return 'the conversation is standing down'; } catch { /* @silent-fallback-ok */ }
-          }
-          return null;
-        },
+        startBlocked,
         chiefOfStaffKey: () => ftCfg<string | null>('chiefOfStaffConversation', null),
         enabled: () => ftCfg<boolean>('enabled', true) !== false,
         digestHour: () => { const h = ftCfg<number>('digestHour', 8); return Number.isInteger(h) && h >= 0 && h <= 23 ? h : 8; },

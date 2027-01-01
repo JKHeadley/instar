@@ -292,6 +292,10 @@ owner), so the count follows the topic, not the deciding machine. Only probe mem
 (per-(claimant, owner, episode) reachability verdicts) stay machine-local — a
 verdict is only meaningful from the machine that judged it.
 
+The budget bounds flapping, not the life of a conversation: when the newest annotation
+is at least 24 hours old, by its own HLC time, counting starts again from zero. Nothing
+is erased, and a declined demote is not affected.
+
 ### 2.6 Honesty surfaces (a refusal stays a refusal)
 
 - **Durable decision trace:** every stale-detect, probe verdict, would-claim

@@ -80,7 +80,8 @@ you when a conversation changes machines.
 ## The safeguards
 
 Every ambiguity fails toward "wait and ask" — a brief strand beats a split-brain.
-Claims are capped per pass, budgeted per topic with a loud give-up, and resumed
+Claims are capped per pass, budgeted per topic with a loud give-up (24 quiet hours
+start the count again), and resumed
 sessions go through the existing one-at-a-time calm queue — never a mass spawn.
 Your "no" is durable and follows the topic across captain changes — conditions
 drifting never resurrects the ask. Messages during a takeover may very rarely

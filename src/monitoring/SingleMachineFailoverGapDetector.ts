@@ -256,7 +256,7 @@ export class SingleMachineFailoverGapDetector {
   }
 
   /** The shared tick never waits on delivery. A late answer cannot reopen a resolved gap. */
-  private notify(reader: GapReader, item: FailoverGapAttention, now: number, repeat: boolean): void {
+  private notify(reader: GapReader, gap: FailoverGapMode, now: number, repeat: boolean): void {
     const r = this.receipt ?? {
       first: now, last: now, letter: null, owner: null, unreachable: null,
     };
@@ -266,6 +266,7 @@ export class SingleMachineFailoverGapDetector {
     const deadline = new Date(r.first + OWNER_DELAY).toTimeString().slice(0, 5);
     const line = repeat ? 'I have no way to tell the owner.' : `If this still stands at ${deadline}, the owner gets one line.`;
     if (!this.deps.sendLetter) return;
+    const item = buildAttention(gap, this.deps.selfName(), this.machines, 'reader');
     this.pending = r;
     void this.deps.sendLetter(reader, `${item.body}\n${line}`).then(accepted => {
       if (this.receipt !== r || !accepted) return;
@@ -304,11 +305,11 @@ export class SingleMachineFailoverGapDetector {
     if (reader && !again) {
       const r = this.receipt;
       if (!r || nowMs < r.first + OWNER_DELAY) {
-        if (r?.letter == null) this.notify(reader, item, nowMs, false);
+        if (r?.letter == null) this.notify(reader, gap, nowMs, false);
         return false;
       }
       if (missing) {
-        if (r.unreachable === null && r.owner === null) this.notify(reader, item, nowMs, true);
+        if (r.unreachable === null && r.owner === null) this.notify(reader, gap, nowMs, true);
         return false;
       }
     }
@@ -363,16 +364,22 @@ export class SingleMachineFailoverGapDetector {
 const REASON_WORDS: Record<TakeoverReason, string> = {
   offline: 'does not answer. If it is switched off, please switch it on.',
   'may-not-lead': 'is set never to take over. If it should, tell me in our chat and I change it.',
-  telegram: 'has no key for Telegram, so it could not write to you.',
+  telegram: 'is not ready to answer you on Telegram.',
   owner: 'has no record of who you are, so it could not answer you.',
   model: 'cannot use an AI account right now.',
   'no-report': 'runs an older version that does not say whether it could take over.',
   'old-report': 'has not said for a while whether it could take over.',
 };
+/** Only for the repair session: which setting it is, and what it does and does not do. */
+const CAUSE_WORDS: Record<NonNullable<TakeoverReading['cause']>, string> = {
+  'polling-default': 'The cause there: multiMachine.telegramPolling is false, so it follows by default. Permission to lead and the ability to read Telegram are checked separately. This may be deliberate. Ask whoever looks after that computer before you change it.',
+  'explicit-role': 'The cause there: multiMachine.leaseSelfHeal.leaseRole is set to observe-only. This may be deliberate. Ask whoever looks after that computer before you change it.',
+  'telegram-muted': 'The cause there: it may lead, but its Telegram polling is switched off, so it would lead without reading Telegram. This may be deliberate. Ask whoever looks after that computer before you change it.',
+};
 const UNSURE_WORDS = 'could not check everything it needs to take over.';
 
-/** The line to the owner: which machine, why, and what they have to do, which is mostly nothing. */
-export function buildAttention(gap: FailoverGapMode, selfName: string, others: readonly TakeoverReading[]): FailoverGapAttention {
+/** The warning, with configuration details only for the repair session: which machine, why, and what they have to do, which is mostly nothing. */
+export function buildAttention(gap: FailoverGapMode, selfName: string, others: readonly TakeoverReading[], audience: 'owner' | 'reader' = 'owner'): FailoverGapAttention {
   const base = { priority: 'high' as const, source: 'single-machine-failover-gap' as const };
   if (gap === 'one-machine') {
     return {
@@ -385,7 +392,7 @@ export function buildAttention(gap: FailoverGapMode, selfName: string, others: r
   const lines = others.map((o) => {
     const words = o.ready === 'unknown' && !o.reasons.some((r) => r === 'no-report' || r === 'old-report')
       ? UNSURE_WORDS : o.reasons.map((r) => REASON_WORDS[r]).join(' It ');
-    return `${o.name} ${words}`;
+    return `${o.name} ${words}${audience === 'reader' && o.cause ? ' ' + CAUSE_WORDS[o.cause] : ''}`;
   });
   return {
     ...base,

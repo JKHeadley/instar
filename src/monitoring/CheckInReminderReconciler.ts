@@ -25,9 +25,11 @@ import {
   type NotDueReason,
 } from './checkInReminderCore.js';
 import type { Commitment, CommitmentTracker } from './CommitmentTracker.js';
+import { CHECK_IN_TICK_DEFAULT_INTERVAL_MS } from './CheckInReminderTicker.js';
 import { isQuietReceipt } from '../messaging/NotificationSelectivityGate.js';
 import { isPromisedUpdateCommitment } from './PromisedUpdateCapture.js';
 import {
+  pickupTime, recentPickups, PICKUP_LIMIT, DAY_MS,
   isLateNoticeDue,
   isUnresolvedExhaustion,
   isDueSoonNudgeDue,
@@ -74,6 +76,14 @@ export interface CheckInReminderDeps {
    * nudge; the person-facing late notice is unaffected.
    */
   handOffPromise?: (topicId: number, text: string) => Promise<boolean>;
+  pickup?: {
+    inspect: (topic: number, held: boolean) => Promise<'none' | 'paused' | 'live' | 'unknown'>;
+    manualClose: (c: Commitment) => number | null;
+    start: (topic: number, brief: string, since: string) => Promise<{ started: boolean }>;
+    intervalMs?: number;
+    startBlocked: (key: string) => string | null;
+    tellChief: (lines: string[]) => Promise<void>;
+  };
   /**
    * This machine's late-notice epoch (first live pass). `read` returns null
    * before the first live pass; `writeOnce` persists it. Absent → the late
@@ -267,6 +277,114 @@ export class CheckInReminderReconciler {
 
   // ── Late notices (docs/specs/overdue-promise-follow-through.md) ──────────
 
+  private async pickUpPromises(all: Commitment[], now: number, report: CheckInReminderPassReport): Promise<void> {
+    const pickup = this.deps.pickup;
+    if (!pickup || this.config.dryRun) return;
+    const self = this.config.selfMachineId;
+    const stopped = (c: Commitment) => pickup.manualClose(c) !== null
+      || this.deps.promiseStopHolds?.(c.topicId!, c.createdAt);
+    const queue = all.flatMap(c => {
+      const due = pickupTime(c, now, self);
+      return due === null ? [] : [{ c, due }];
+    }).sort((a, b) => a.due - b.due);
+    let attempts = all.reduce((n, c) => n + recentPickups(c, now).length, 0);
+    const today = new Date(now).toISOString().slice(0, 10);
+    const started = new Set<number>();
+    const letters: Array<{ id: string; day: string; line: string }> = [];
+    for (const { c, due } of queue) {
+      const topic = c.topicId!;
+      const iso = new Date(due).toISOString();
+      const day = iso.slice(0, 10);
+      const lastLook = due <= now + (pickup.intervalMs ?? CHECK_IN_TICK_DEFAULT_INTERVAL_MS);
+      const reserved = (row: Commitment) => row.promisePickups?.some(p => p.day === day);
+      const previous = c.pickupLetters?.find(p => p.day === day);
+      if (previous?.sent && due <= now) continue;
+      const pending = previous && !previous.sent ? previous.reason : '';
+      const assess = async (): Promise<string> => {
+        // A start is not yet a kept promise: once the time has passed, look again.
+        if ((reserved(c) && due > now) || started.has(topic)) return pending;
+        const ended = pickup.manualClose(c);
+        const held = this.deps.promiseStopHolds?.(topic, c.createdAt) === true;
+        const state = await pickup.inspect(topic, ended !== null || held);
+        const mark = state === 'live' ? null : ended;
+        if ((c.pickupEndedByHand ?? null) !== mark) {
+          // A newer manual close wins over this pass's snapshot.
+          await this.deps.tracker.mutate(c.id, row => row.pickupEndedByHand === c.pickupEndedByHand
+            ? { ...row, pickupEndedByHand: mark } : row);
+        }
+        if (state === 'live') return '';
+        if (mark !== null) {
+          return 'The session of this conversation was ended by hand. Leave it ended; the promise is still open.';
+        }
+        const stopReason = 'A person ended this. Leave it ended; the promise is still open.';
+        if (held) return stopReason;
+        if (state === 'paused') return 'The project is paused. Leave it paused.';
+        if (state === 'unknown') return lastLook ? 'The conversation could not be located across machines.' : pending;
+        if (due <= now) return pending || 'The due time has passed and no session is running.';
+        if (attempts >= PICKUP_LIMIT) return 'The limit of three starts in 24 hours was reached.';
+        const key = `telegram:${topic}`;
+        const block = pickup.startBlocked(key);
+        if (block) return lastLook ? `A start was blocked because ${block}.` : pending;
+
+        // Recheck admission and the due date on every CAS retry.
+        let won = false;
+        const row = await this.deps.tracker.mutate(c.id, current => {
+          won = current.topicId === topic && pickupTime(current, now, self) === due
+            && !reserved(current) && !stopped(current) && !pickup.startBlocked(key);
+          if (!won) return current;
+          const history = (current.promisePickups ?? []).filter(p => p.day >= today || p.at > now - DAY_MS);
+          return { ...current, promisePickups: [...history, { day, at: now }] };
+        });
+        if (!won) return pending;
+        attempts++;
+        if (stopped(row)) return stopReason;
+        const brief = buildPromiseHandoffText({
+          kind: 'pickup', id: row.id, origin: row.originMachineId, promisedTime: iso,
+          agentResponse: row.agentResponse || row.userRequest,
+        });
+        try {
+          if ((await pickup.start(topic, brief, row.createdAt)).started) {
+            started.add(topic);
+            return pending;
+          }
+        } catch (err) {
+          report.errors.push({ id: row.id, error: `promise-start: ${err}` });
+        }
+        return stopped(row) ? stopReason : 'The session could not be started.';
+      };
+      try {
+        const reason = await assess();
+        if (!reason || previous?.sent) continue;
+        if (reason !== previous?.reason) {
+          await this.deps.tracker.mutate(c.id, row => {
+            const cutoff = new Date(now - 7 * DAY_MS).toISOString().slice(0, 10);
+            const history = (row.pickupLetters ?? []).filter(p => p.day !== day && p.day >= cutoff);
+            return { ...row, pickupLetters: [...history, { day, reason, sent: false }] };
+          });
+        }
+        letters.push({ id: c.id, day, line: `Promise ${c.id} in telegram:${topic} is due at ${iso}. ${reason}` });
+      } catch (err) {
+        report.errors.push({ id: c.id, error: `promise-pickup: ${err}` });
+      }
+    }
+    if (!letters.length) return;
+    try {
+      await pickup.tellChief(letters.map(item => item.line));
+    } catch (err) {
+      report.errors.push({ id: 'promise-pickup', error: `${err} — ${letters.map(item => item.line).join(' ')}` });
+      return;
+    }
+    for (const { id, day } of letters) {
+      try {
+        await this.deps.tracker.mutate(id, row => ({
+          ...row, pickupLetters: row.pickupLetters?.map(p => p.day === day ? { ...p, sent: true } : p),
+        }));
+      } catch (err) {
+        report.errors.push({ id, error: `promise-letter: ${err}` });
+      }
+    }
+  }
+
   private async runLatePass(now: number, report: CheckInReminderPassReport): Promise<void> {
     const late = report.late;
     const epochStore = this.deps.lateEpoch;
@@ -314,6 +432,9 @@ export class CheckInReminderReconciler {
         }
       }
     }
+
+    // The earlier, silent pickup has its own stamp. A live session keeps its ordinary nudge.
+    await this.pickUpPromises(all, now, report);
 
     // 3. Late notices: select, group by topic, order by oldest promised time.
     const groups = new Map<number, Array<{ c: Commitment; time: string; ms: number }>>();
