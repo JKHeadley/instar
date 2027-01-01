@@ -60,12 +60,15 @@ export interface PickupDeps {
    * (the request-card sweep, the note drain, hold lifts and quiet re-pickups). Its records are causes this tick acts on.
    */
   beforeTick?: () => void;
+  hasQuietDestination?: (view: CardView) => boolean;
+  remindOneQuietPark?: (ids: ReadonlySet<string>) => void;
   log?: (event: string, detail: Record<string, unknown>) => void;
 }
 
 export interface PickupStatus { pending: number; waitingForCapacity: number; waitingSince: number | null; parked: number; lastTickAt: number | null }
 
 export class WorkBoardPickupController {
+  private quietParks = new Set<string>();
   private running = false;
   private rerun = false;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -145,6 +148,7 @@ export class WorkBoardPickupController {
     if (this.deps.enabled && !this.deps.enabled()) return; // switched off live: no hand-over, no record
     if (this.running) { this.rerun = true; return; }
     this.running = true;
+    this.quietParks = new Set<string>();
     try {
       do {
         this.rerun = false;
@@ -158,6 +162,8 @@ export class WorkBoardPickupController {
         }
         for (const id of this.deps.svc.cardIds()) {
           const v = this.deps.svc.view(id); if (!v) continue;
+          // The lease holder may differ from this conversation's routing owner.
+          if (v.quietParkId) this.quietParks.add(id);
           const ck = v.card.conversationKey;
           if (!this.deps.ownsConversation(ck)) { this.ownedSince.delete(ck); this.seenNotOwned.add(ck); continue; }
           if (!this.ownedSince.has(ck)) {
@@ -182,6 +188,7 @@ export class WorkBoardPickupController {
           }
         }
       } while (this.rerun);
+      if (this.quietParks.size) this.deps.remindOneQuietPark?.(this.quietParks);
     } catch (err) { // @silent-fallback-ok: logged; the next tick runs the pass again
       this.deps.log?.('work-board-pickup-tick-failed', { error: (err as Error)?.message });
     } finally {
@@ -200,11 +207,14 @@ export class WorkBoardPickupController {
     const fresh = this.deps.svc.view(cardId)!;
     const parkRec = this.deps.svc.recordsOf(cardId).filter((r) => r.d.recordType === 'dispatched' && r.d.for === p.cause.id && r.d.outcome === 'parked').pop();
     if (parkRec) {
-      const line = transcriptLineFor('dispatched', parkRec.d, { name: this.deps.name, when: this.deps.when });
+      const quiet = p.cause.repickup && reason === 'decision:agent-churn';
+      if (quiet) this.quietParks.add(cardId);
+      const line = quiet
+        ? (this.deps.hasQuietDestination?.(fresh) ? undefined : fresh.quietChatLine)
+        : transcriptLineFor('dispatched', parkRec.d, { name: this.deps.name, when: this.deps.when });
       if (line) await this.deps.appendLine(v.card.conversationKey, lineIdFor(parkRec.id), line).catch(() => { /* @silent-fallback-ok: the park is recorded; the line is presentation */ });
     }
     this.deps.degradation('work-board-pickup-parked', { cardId, reason, spec: 'docs/specs/work-board-asks.md' });
-    void fresh;
   }
 
   private agentChurn(cardId: string, p: PickupState): boolean {
