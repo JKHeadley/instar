@@ -306,7 +306,9 @@ describe('safety checks', () => {
     const g = buildGuards(ok({ machineId: 'm1', nickname: null, guards: [gap] }));
     expect(g.multi).toBe(false);
     expect(g.look[0].sub).toBe('off, nothing guards it');
-    expect(g.look[0].where).toBe('this machine');
+    expect(g.look[0].where).toBe('that computer');
+    const hidden = buildGuards(ok({ machineId: 'local', nickname: 'local', guards: [gap], pool: { failed: [{ machineId: 'away' }] } }));
+    expect(hidden.look[0].where).toBe('that computer');
     expect(buildGuards(fail('the server answered 500')).reason).toContain('500');
     expect(buildGuards(ok({ summary: {} })).ok).toBe(false);
   });

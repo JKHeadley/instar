@@ -55,10 +55,10 @@ const RELAY_WORDS = {
   // warning-path: askLink
   displaced: { word: 'Another connection using my identity took the network (usually my other machine); I try again after a 15-minute pause', tone: 'bad' },
   // warning-path: askLink
-  'not-provisioned': { word: 'No agent-network identity on this machine yet', tone: 'attn' },
+  'not-provisioned': { word: computer => `No agent-network identity on ${computer} yet`, tone: 'attn' },
   'not-configured': { word: 'The agent network is off on this agent', tone: 'off' },
   // warning-path: askLink
-  'withheld-by-policy': { word: 'Closed on purpose by this machine’s pairing policy. It reopens by itself when the policy allows it', tone: 'off' },
+  'withheld-by-policy': { word: computer => `Closed on purpose by the pairing policy on ${computer}. It reopens by itself when the policy allows it`, tone: 'off' },
 };
 const IDENTITY_WORDS = {
   agree: { word: 'My machines agree on who I am on the network', tone: 'ok' },
@@ -68,7 +68,7 @@ const IDENTITY_WORDS = {
   'cannot-tell': { word: 'Not enough observation to compare my machines’ identities', tone: 'unknown' },
 };
 
-export function relayModel(res, now = Date.now()) {
+export function relayModel(res, now = Date.now(), computer = 'that computer') {
   if (!res || !res.ok) {
     return { state: 'cant-tell', word: `Can’t tell whether I’m connected to the agent network: ${res ? res.reason : 'not read'}`, tone: 'unknown', connected: false, since: null, fingerprint: null, shortFp: '', mutualVerifiedCount: null, identity: null, raw: null };
   }
@@ -81,7 +81,7 @@ export function relayModel(res, now = Date.now()) {
   const idc = d.identityCoherence && typeof d.identityCoherence === 'object' ? d.identityCoherence : null;
   const identity = idc && IDENTITY_WORDS[idc.state] ? { state: idc.state, ...IDENTITY_WORDS[idc.state] } : idc && idc.state === 'not-run' ? { state: 'not-run', word: 'Identity check not run yet', tone: 'unknown' } : null;
   return {
-    state, word: w.word, tone: w.tone, connected: state === 'connected' || state === 'standby',
+    state, word: typeof w.word === 'function' ? w.word(computer) : w.word, tone: w.tone, connected: state === 'connected' || state === 'standby',
     since: r.since ? ago(r.since, now) : null,
     fingerprint: fpOk(d.fingerprint) ? d.fingerprint : null, shortFp: shortFp(d.fingerprint),
     mutualVerifiedCount: typeof d.mutualVerifiedCount === 'number' ? d.mutualVerifiedCount : null,
@@ -346,9 +346,10 @@ export function waitingCards(pairing, now = Date.now()) {
 
 // ── The page ─────────────────────────────────────────────────────────────────
 export function buildAgentsPage({ health, pairingRes, invitesRes, peersRes, convRes, threadsRes, poolRes, topicNames = {} }, now = Date.now()) {
-  const relay = relayModel(health, now);
   const pairing = pairingModel(pairingRes, invitesRes, poolRes, now);
   const { names, selfMachineId } = machineNames(poolRes);
+  const computer = (selfMachineId && verifiedDisplayName(names[selfMachineId], selfMachineId)) || 'that computer';
+  const relay = relayModel(health, now, computer);
   const conversations = conversationRows(convRes, threadsRes, { selfMachineId, names, topicNames }, now);
   const { agents, peersState, peersReason } = buildAgents({ pairing, peersRes, conversations, threadsRes }, now);
   const waiting = waitingCards(pairing, now);
@@ -379,10 +380,10 @@ export function buildAgentsPage({ health, pairingRes, invitesRes, peersRes, conv
       : `${waiting.length} things are waiting on you.`;
     tone = 'attn';
   } else if (pairing.state === 'off' && paired.length === 0) {
-    headline = 'The agent network is off on this machine.';
+    headline = `The agent network is off on ${computer}.`;
     tone = 'muted';
   } else if (!relay.connected && relay.state !== 'cant-tell' && !relayOff) {
-    headline = relay.state === 'displaced' ? 'I’m not connected to the agent network — another connection took my place.' : relay.state === 'not-provisioned' ? 'I have no agent-network identity on this machine yet.' : relay.state === 'withheld-by-policy' ? 'The agent network is closed on purpose for now.' : 'I’m not connected to the agent network — checking again.';
+    headline = relay.state === 'displaced' ? 'I’m not connected to the agent network — another connection took my place.' : relay.state === 'not-provisioned' ? `I have no agent-network identity on ${computer} yet.` : relay.state === 'withheld-by-policy' ? 'The agent network is closed on purpose for now.' : 'I’m not connected to the agent network — checking again.';
     tone = relayWithheld ? 'muted' : relay.tone === 'bad' ? 'bad' : 'attn';
   } else if (dark.length) {
     headline = dark.length === 1 ? `${dark[0].name} hasn’t answered ${dark[0].health.word.replace(/^Nothing back /, '')}.` : `${dark.length} agents haven’t answered in a while.`;

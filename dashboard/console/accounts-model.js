@@ -376,14 +376,13 @@ const AGY_REFUSAL_WORDS = {
   'antigravity-credit-verification-hold': 'the paid AI credit protection was being checked',
   'antigravity-gates-not-ready': 'its safety checks were not ready yet',
   'antigravity-not-owner-work': "the work wasn't the owner's own",
-  'antigravity-machine': "this machine isn't set up for Antigravity",
 };
 
 /**
  * Antigravity details for one account row, from GET /subscription-pool/antigravity/quota:
  * each home's state and the last admission refusal, in plain words. Null without data.
  */
-export function agyAccountDetails(entry, now = Date.now()) {
+export function agyAccountDetails(entry, now = Date.now(), computer = 'that computer') {
   if (!entry || typeof entry !== 'object') return null;
   const homes = entry.homes || {};
   const word = (h) => AGY_HOME_WORDS[(h && h.state) || 'unknown'] || 'unknown';
@@ -391,16 +390,19 @@ export function agyAccountDetails(entry, now = Date.now()) {
   const r = entry.lastRefusal;
   const at = r && Date.parse(r.at);
   const lane = r && (r.lane === 'reviewer' ? 'a review' : r.lane === 'session' ? 'a conversation' : 'a job');
-  const why = r && typeof r.reason === 'string' ? `${AGY_REFUSAL_WORDS[r.reason] || 'a safety check stopped it'}${Number.isFinite(at) ? `, ${ago(at, now)}` : ''}` : null;
+  const words = r?.reason === 'antigravity-machine' ? `Antigravity isn’t set up on ${computer}`
+    : r && typeof r.reason === 'string' ? (AGY_REFUSAL_WORDS[r.reason] || 'a safety check stopped it') : null;
+  const why = words ? `${words}${Number.isFinite(at) ? `, ${ago(at, now)}` : ''}` : null;
   const refusalText = why ? `Last turned away (${lane}): ${why}.` : null;
   // For the details panel, under the label "Last turned away": "A job: kept the reserve …, 5m ago".
   const refusalDetail = why ? `${lane.charAt(0).toUpperCase()}${lane.slice(1)}: ${why}` : null;
-  const words = r && typeof r.reason === 'string' ? (AGY_REFUSAL_WORDS[r.reason] || 'a safety check stopped it') : null;
   const attention = agyAttentionLine(homes, r, words, at, now);
   return { homes, homesText, lastRefusal: r || null, refusalText, refusalDetail, attention };
 }
 
 export function buildAccountsPage(res, now = Date.now(), { episodes = [], blockers = [], inUse = null, names: extraNames = {}, poolMachines = null, agyQuota = null } = {}) {
+  const selfId = poolMachines?.ok && poolMachines.data?.selfMachineId;
+  const serverName = selfId && verifiedDisplayName(extraNames?.[selfId], selfId);
   const agyById = new Map(Array.isArray(agyQuota && agyQuota.accounts) ? agyQuota.accounts.map((a) => [a.accountId, a]) : []);
   if (!res.ok) return { ok: false, reason: `Couldn't read accounts: ${res.reason}.` };
   if (res.data && res.data.enabled === false) return { ok: false, reason: 'The account pool is not set up on this agent.' };
@@ -455,7 +457,7 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
       if (held.has(machineId)) continue;
       const ep = epFor(g.id, machineId);
       const working = ep && cellState({}, ep, null, now).state === 'working';
-      g.cells.push({ machineId, machine, ...(working ? { state: 'working', label: 'signing in' } : { state: 'missing', label: 'not on this machine' }), missing: true, episode: ep, row: {} });
+      g.cells.push({ machineId, machine, ...(working ? { state: 'working', label: 'signing in' } : { state: 'missing', label: `not on ${verifiedDisplayName(machine, machineId) || 'that computer'}` }), missing: true, episode: ep, row: {} });
     }
   }
   const accounts = [...byId.values()].map(({ readings, groupsReading, ...g }) => {
@@ -487,7 +489,7 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
       groupsMeasuredOn,
       groupsSource: groupsReading ? `Read on ${groupsMeasuredOn || 'another machine'}, ${ago(groupsReading.at, now)}` : null,
       // Antigravity: each home's state and the last admission refusal (plain words).
-      agy: g.framework === 'antigravity-cli' ? agyAccountDetails(agyById.get(g.id), now) : null,
+      agy: g.framework === 'antigravity-cli' ? agyAccountDetails(agyById.get(g.id), now, serverName || 'that computer') : null,
       line: !t ? (groups.length ? groupsText[0] : g.framework === 'grok-build' ? "Usage isn't readable for this kind of account." : 'No reading yet.')
         : `${Math.round(t.pct)}% of ${t.label}${resetWords(t.resetsAt, now) ? ' · ' + resetWords(t.resetsAt, now) : ''}`,
       second: t && t.second ? `${t.second.label} ${Math.round(t.second.pct)}%` : null,
@@ -553,7 +555,7 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
         : `${action === 'approve' ? 'Approve' : 'Retry'} sign-in repair for ${frameworkName(account.framework)} (${account.email || account.name}) on ${cell.machine}`,
       sub: action === 'approve' ? 'This repair is ready and needs your approval.'
         : action === 'retry' ? 'The last repair stopped. You can try again.'
-        : cell.blocker?.reason === 'device-limit-benched' ? 'This machine has reached its sign-in limit.'
+        : cell.blocker?.reason === 'device-limit-benched' ? 'The sign-in limit has been reached.'
         : 'This repair needs you to complete sign-in.',
     } : null;
     if (ownerAction) needs.push(ownerAction);

@@ -218,7 +218,7 @@ export function originMark(row, own) {
   if (v === 'redacted') return { label: 'signed — an invite or desktop code was removed', tone: 'ok' };
   // warning-exempt: a delivery or signature state on the operator's own message, shown inside the open conversation where it is read and answered
   if (v === 'failed') return { label: '⚠ signature does not check out', tone: 'bad' };
-  if (v === 'unknown') return { label: 'couldn\'t check on this machine', tone: 'muted' };
+  if (v === 'unknown') return { label: 'couldn\'t check on that computer', tone: 'muted' };
   return null;
 }
 
@@ -804,7 +804,7 @@ export function setupRefusal(status, data) {
     'setup-ended': 'This setup ended. Start it again.',
     'browser-setup-waiting': 'Another browser is already waiting for approval. Approve or decline it first.',
     'browser-setups-paused': 'A browser setup was declined in the last hour, so new browser setups are paused for now.',
-    'too-many-browsers': 'This machine already has the most browsers it allows. Remove one in People > Devices first.',
+    'too-many-browsers': 'The computer serving this page already has the most browsers it allows. Remove one in People > Devices first.',
     'too-many-setups': 'Too many browsers were set up in the last hour.',
     'replaces-invalid': 'The earlier key of this browser could not be checked.',
     'approval-unavailable': d.detail || 'Set up this browser from the machine serving Telegram.',
@@ -1202,7 +1202,7 @@ export function inboxActivity(data, now = Date.now()) {
     else if (at > (times.get(key) ?? 0)) times.set(key, Math.min(at, now));
   }
   const unchecked = [...missing].map(id => verifiedDisplayName(machines.get(id)?.nickname, id)
-    || (id === pool.selfMachineId ? 'this machine' : 'another machine'));
+    || 'that computer');
   return { times, unchecked };
 }
 

@@ -194,7 +194,7 @@ function guardRow(g, machine, local) {
     end: '',
     // warning-path: row
     tone: look ? 'attn' : g.loadBearingAccepted ? 'unknown' : undefined,
-    local, machine: machine.name, where: machine.name || machine.here || 'this machine', needsLook: look, record: g, actions: guardActions(g, local),
+    local, machine: machine.name, where: machine.name || machine.here || 'that computer', needsLook: look, record: g, actions: guardActions(g, local),
   };
 }
 
@@ -210,7 +210,7 @@ export function buildGuards(res, { pool: poolRows = null, now = Date.now() } = {
   const peers = pool && Array.isArray(pool.machines) ? pool.machines : [];
   const failed = pool && Array.isArray(pool.failed) ? [...pool.failed] : [];
   const multi = peers.length + failed.length > 0;
-  const selfName = verifiedDisplayName(d.nickname, d.machineId) || (multi ? 'this machine' : null);
+  const selfName = verifiedDisplayName(d.nickname, d.machineId) || (multi ? 'that computer' : null);
   const rows = d.guards.filter((g) => g && g.key).map((g) => guardRow(g, { id: d.machineId || 'self', name: multi ? selfName : null, here: selfName }, true));
   for (const m of peers) {
     const name = verifiedDisplayName(m.nickname, m.machineId) || 'another machine';

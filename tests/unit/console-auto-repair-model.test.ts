@@ -38,7 +38,7 @@ describe('auto-repair section model', () => {
   it('older and unreachable machines are listed but cannot be ticked', () => {
     const m = buildAutoRepair(read([], { configsMissing: ['old'], failed: [{ machineId: 'gone', error: 'timeout' }] }), { names: { old: 'Laptop' } });
     expect(m.rows.find((r: any) => r.machineId === 'old').unreadable).toBe('Needs an Instar update first');
-    expect(m.rows.find((r: any) => r.machineId === 'gone')).toMatchObject({ unreadable: 'Still checking this machine.', retryable: true });
+    expect(m.rows.find((r: any) => r.machineId === 'gone')).toMatchObject({ name: 'that computer', unreadable: 'Still checking.', retryable: true });
     expect(m.unresolved).toBe(true);
   });
 
@@ -84,7 +84,7 @@ describe('auto-repair section model', () => {
     ]));
     const by = Object.fromEntries(m.rows.map((r: any) => [r.machineId, r]));
     expect(by.peerNull).toMatchObject({ canTurnOn: false, canSwitchBack: false, defaultTick: false });
-    expect(by.peerEmpty).toMatchObject({ canTurnOn: false, canSwitchBack: false, blockedWhy: 'No accounts on this machine yet.' });
+    expect(by.peerEmpty).toMatchObject({ canTurnOn: false, canSwitchBack: false, blockedWhy: 'No accounts yet.' });
   });
 
   it('builds the exact request: turning any machine on sets 0/0, a machine already on keeps its waits; approval keeps list and waits', () => {
@@ -111,7 +111,7 @@ describe('auto-repair section model', () => {
 
   it('result words and confirmation', () => {
     expect(resultWords({ ok: true, mode: 'unattended', restartRequested: true })).toMatch(/restarting/);
-    expect(resultWords({ ok: false, error: 'delivery-refused' })).toMatch(/update/);
+    expect(resultWords({ ok: false, error: 'delivery-refused' })).toBe('The request was refused. An Instar update may be needed.');
     expect(resultWords({ ok: false, error: 'outcome-unknown' })).toMatch(/checking again/);
     expect(confirmation({ revision: 'r2', activationPending: false }, { revision: 'r2' })).toBe('confirmed');
     expect(confirmation({ revision: 'r2', activationPending: true }, { revision: 'r2' })).toBe('pending');
@@ -131,7 +131,8 @@ describe('auto-repair result lines', () => {
     expect(lines).toHaveLength(3);
     expect(lines[0]).toEqual({ ok: false, name: 'Laptop', words: resultWords({ ok: false, error: 'target-unreachable' }) });
     expect(lines[1]).toMatchObject({ ok: true, name: 'Studio' });
-    expect(lines[2].name).toBe('A machine');
+    expect(lines[2].name).toBe('that computer');
+    expect(lines[0].words).toBe('Couldn’t connect. Try again.');
     expect(resultLines(null, rows)).toEqual([]);
   });
 });
