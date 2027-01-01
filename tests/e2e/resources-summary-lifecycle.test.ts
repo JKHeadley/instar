@@ -65,6 +65,30 @@ describe('Per-agent ResourceLedger Phase B (CPU/memory) E2E lifecycle — featur
 
   const auth = () => ({ Authorization: `Bearer ${AUTH}` });
 
+  it('shows sustained server memory above one third of a small host through the health route', async () => {
+    const sampler = (server as any).resourceSampler;
+    const { memoryUsageFn, totalMemory } = sampler;
+    const third = 3 * 1024 ** 3;
+    let rss = third;
+    const findings = async () => {
+      const res = await request(app).get('/health/degradations').set(auth()).expect(200);
+      return res.body.events.filter((event: { feature: string }) => event.feature === 'ResourceSampler.serverMemory');
+    };
+    try {
+      sampler.totalMemory = () => third * 3;
+      sampler.memoryUsageFn = () => ({ rss, heapUsed: 32 });
+      await sampler.tick();
+      rss++;
+      await sampler.tick();
+      expect(await findings()).toHaveLength(0);
+      await sampler.tick();
+      expect(await findings()).toHaveLength(1);
+      rss = third;
+      await sampler.tick();
+      expect((await findings())[0].resolvedAt).toBeTruthy();
+    } finally { Object.assign(sampler, { memoryUsageFn, totalMemory }); }
+  });
+
   it('GET /resources/summary is alive (200, not 503) with a real summary shape', async () => {
     const res = await request(app).get('/resources/summary?sinceHours=1').set(auth());
     expect(res.status).toBe(200);
