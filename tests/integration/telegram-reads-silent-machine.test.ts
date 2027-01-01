@@ -436,6 +436,23 @@ describe('an app that sends back the ETag of its last answer', () => {
     expect([all, aFailed]).not.toContain(whole.tag);
   });
 
+  it('takes a late machine and a newer time of an app summary together as nothing new, and another headline as new', async () => {
+    let body: Parameters<typeof sendWithSteadyTag>[1] = {};
+    const app = express();
+    app.get('/', (_req, res) => sendWithSteadyTag(res, body));
+    const url = await listen(app);
+    const read = async (headline: string, asOf: string, isLate: boolean, tag = '') => {
+      body = { projects: [{ apps: [{ appRef: 'custom:garden', summary: { headline, asOf } }] }], pool: isLate
+        ? { failed: [{ machineId: 'a', error: 'deadline' }], waiting: [{ machineId: 'a', state: 'answering', rowsAt: '2031-01-01T07:00:00.000Z' }] } : { failed: [] } };
+      const r = await fetch(url, { headers: { 'Cache-Control': 'max-age=0', 'If-None-Match': tag } });
+      await r.text();
+      return { status: r.status, tag: r.headers.get('etag')! };
+    };
+    const first = await read('Three beds planted', '2031-01-01T08:00:00.000Z', false);
+    expect((await read('Three beds planted', '2031-01-01T08:01:00.000Z', true, first.tag)).status).toBe(304);
+    expect((await read('Four beds planted', '2031-01-01T08:01:00.000Z', true, first.tag)).status).toBe(200);
+  });
+
   it('never shares an ETag with a reader who may see other rows', async () => {
     const app = express();
     app.get('/:reader', (req, res) => sendWithSteadyTag(res, {
