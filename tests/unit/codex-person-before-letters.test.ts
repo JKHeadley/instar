@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { codexFollowupFixture } from '../helpers/codexFollowupFixture.js';
 import type { InboundDeliveryStore } from '../../src/core/InboundDeliveryStore.js';
@@ -167,6 +168,44 @@ describe('a message for a Codex session at work', () => {
     s.show(screen(HINT));
     next.seam.dispatchPreparedInboundDeliveries();
     expect(next.paste.mock.calls.map((call) => String(call[1]))).toEqual([person('the red boat')]);
+  });
+
+  it.each([['at once', 0, []], ['a few seconds after the typing', 3_000, [person('the red boat')]]])(
+    'that the session has not read yet: after a server restart a person waits only until it has settled (%s)', (_when, ms, expected) => {
+      const s = boot();
+      s.send(letter(1));
+      const at = Date.now();
+      const next = s.restart();
+      vi.spyOn(Date, 'now').mockReturnValue(at + ms);
+      next.manager.sendInput(PANE, person('the red boat'));
+      expect(next.paste.mock.calls.map((call) => String(call[1]))).toEqual(expected);
+    });
+
+  it('is not held by the first message of the session, when the second came before anybody looked', async () => {
+    const s = boot();
+    const event = (type: string, payload: object) => fs.appendFileSync(fixture!.rollout, `${JSON.stringify({ type, payload })}\n`);
+    const turn = (id: string, text: string) => {
+      event('event_msg', { type: 'task_started', turn_id: id });
+      event('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
+      event('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'yes' }] });
+      event('event_msg', { type: 'task_complete', turn_id: id });
+    };
+    // The first message made the transcript: when it was typed there was none yet.
+    const known = s.manager as unknown as { inboundDeliveryHmacKey: string; localMachineId(): string; codexDeliveryObserver: { sweep(): Promise<void> } };
+    const first = s.store.prepare({ conversationId: PANE, incarnation: PANE, framework: 'codex-cli', envelope: person('the red boat'),
+      hmacKey: known.inboundDeliveryHmacKey, ownerMachineId: known.localMachineId(), ownerEpoch: 0 });
+    for (const [from, to] of [['prepared', 'dispatch-armed'], ['dispatch-armed', 'dispatch-started'], ['dispatch-started', 'dispatched']] as const) {
+      expect(s.store.transition(PANE, first.deliveryId, from, to)).toBe(true);
+    }
+    turn('turn-1', person('the red boat'));
+    s.manager.recordStrandedDraftMarker(PANE, person('the red boat'), 'codex-cli', first.deliveryId, PANE); s.later();
+    s.send(person('the blue boat'));
+    expect(s.typed()).toEqual([person('the blue boat')]);
+    turn('turn-2', person('the blue boat'));
+    await known.codexDeliveryObserver.sweep();
+    expect(s.state()).toEqual(['consumed', 'consumed']);
+    s.send(letter(3));
+    expect(s.typed()).toEqual([person('the blue boat'), letter(3)]);
   });
 
   it('arrives although a waiting row of an ended session cannot be read', () => {
