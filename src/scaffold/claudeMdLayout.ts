@@ -287,6 +287,7 @@ export interface ReferencePart {
 }
 
 export interface SplitResult {
+  ownTopics?: ReferenceTopic[];
   /** The preamble of the full document (e.g. "# CLAUDE.md — Name"). */
   preamble: string;
   /** Core units' text in document order. */
@@ -327,10 +328,40 @@ function partFileName(topicFile: string, index: number): string {
   return index === 0 ? topicFile : topicFile.replace(/\.md$/, `-${index + 1}.md`);
 }
 
-export function splitAwareness(full: string): SplitResult {
+export interface OwnSection {
+  topic: ReferenceTopic;
+  markdown: string;
+}
+
+/** Only canonical core headings can supply a file name. Ignore ambiguous base titles. */
+export function ownSectionTargets(full: string): Map<string, ReferenceTopic> {
+  const targets = new Map<string, ReferenceTopic>();
+  const seen = new Set<string>();
+  for (const u of parseAwarenessUnits(full)) {
+    if (u.level <= 0 || !isCoreHeading(u.title)) continue;
+    const key = baseTitle(u.title);
+    const slug = key.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const file = slug + '.md';
+    if (!slug || slug === 'index' || allTopics().some(t => t.file === file)) continue;
+    if (seen.has(key)) {
+      targets.delete(key);
+      continue;
+    }
+    seen.add(key);
+    const title = displayTitle(u);
+    targets.set(key, { file, title, when: title, keywords: [] });
+  }
+  return targets;
+}
+
+export type OwnSections = ReadonlyMap<string, OwnSection>;
+
+export function splitAwareness(full: string, own?: OwnSections): SplitResult {
   const units = parseAwarenessUnits(full);
   const preamble = units[0].text;
   let enclosingCore = false;
+  const ownTopics: ReferenceTopic[] = [];
+  let replacement: OwnSection | undefined;
   // Topic of the nearest enclosing heading unit (for bold-lead paragraphs).
   let enclosingTopic: ReferenceTopic = OTHER_TOPIC;
   // Open heading ancestry: a generic sub-section of a reference section
@@ -347,6 +378,7 @@ export function splitAwareness(full: string): SplitResult {
       const parent = stack[stack.length - 1];
       const container = isCoreContainerHeading(u.title);
       enclosingCore = isCoreHeading(u.title);
+      replacement = enclosingCore ? own?.get(baseTitle(u.title)) : undefined;
       // A sub-heading nested inside a core section that is not itself on the
       // allowlist is reported (tests fail on it in the canonical document), not
       // pulled into the core: an instar section appended at the end of the file
@@ -362,7 +394,19 @@ export function splitAwareness(full: string): SplitResult {
       stack.push({ level: u.level, topic, core: enclosingCore, container });
     }
     if (enclosingCore) {
-      coreBody += u.text;
+      if (!replacement) {
+        coreBody += u.text;
+        continue;
+      }
+      // Bold-lead units (including the individual traps) belong to the
+      // preceding core heading until the next heading, just as in the core.
+      const { topic, markdown } = replacement;
+      if (u.level > 0) {
+        coreBody += markdown.replace(/\n*$/, '\n\n');
+        ownTopics.push(topic);
+        topicUnits.set(topic.file, []);
+      }
+      topicUnits.get(topic.file)!.push({ text: u.text, title: displayTitle(u), cuttable: false });
       continue;
     }
     // A bold-lead paragraph inside a #### (or deeper) sub-section is part of it:
@@ -394,11 +438,11 @@ export function splitAwareness(full: string): SplitResult {
     parts.push(cur);
     referenceParts.set(file, parts);
   }
-  return { preamble, coreBody, referenceBodies, referenceTitles, referenceParts, nestedOutsideCore };
+  return { preamble, coreBody, referenceBodies, referenceTitles, referenceParts, nestedOutsideCore, ...(ownTopics.length ? { ownTopics } : {}) };
 }
 
-function allTopics(): ReferenceTopic[] {
-  return [...REFERENCE_TOPICS, OTHER_TOPIC];
+function allTopics(split?: SplitResult): ReferenceTopic[] {
+  return [...REFERENCE_TOPICS, OTHER_TOPIC, ...(split?.ownTopics ?? [])];
 }
 
 /**
@@ -498,10 +542,14 @@ export function capabilityListLines(split: SplitResult): CapabilityListLine[] {
 
 /** The dispatch section that ends the core block. */
 export function renderDispatchSection(split: SplitResult): string {
-  const topics = allTopics().filter(t => split.referenceParts.has(t.file));
+  const topics = allTopics(split).filter(t => split.referenceParts.has(t.file));
   const fileList = (t: ReferenceTopic) => split.referenceParts.get(t.file)!
     .map(part => `\`${REFERENCE_DIR_REL}/${part.file}\``).join(', ');
-  const rows = topics.map(t => `| ${t.when} | ${fileList(t)} |`);
+  // A section with a file of its own is no longer named in the row of the topic it came from.
+  const own = (split.ownTopics ?? []).map(t => baseTitle(normaliseTitle(t.title)));
+  const when = (t: ReferenceTopic) => split.ownTopics?.includes(t)
+    ? t.when : t.when.split(', ').filter(p => !own.some(o => p.toLowerCase().startsWith(o))).join(', ');
+  const rows = topics.map(t => `| ${when(t)} | ${fileList(t)} |`);
   const features = capabilityListLines(split).map(l => l.line);
   return [
     '## Instar Reference — read on demand',
@@ -520,18 +568,18 @@ export function renderDispatchSection(split: SplitResult): string {
 }
 
 /** The full text between (and including) the core markers. */
-export function renderCoreRegion(full: string, layout: 'reference' | 'full' = 'reference'): string {
+export function renderCoreRegion(full: string, layout: 'reference' | 'full' = 'reference', own?: OwnSections): string {
   if (layout === 'full') {
     return `${CLAUDE_MD_CORE_START}\n${full.replace(/\n*$/, '\n')}${CLAUDE_MD_CORE_END}\n`;
   }
-  const split = splitAwareness(full);
+  const split = splitAwareness(full, own);
   const body = (split.preamble + split.coreBody).replace(/\n*$/, '\n\n') + renderDispatchSection(split);
   return `${CLAUDE_MD_CORE_START}\n${body.replace(/\n*$/, '\n')}${CLAUDE_MD_CORE_END}\n`;
 }
 
 /** Reference file name → full file content (header included), plus INDEX.md. */
-export function renderReferenceFiles(full: string): Map<string, string> {
-  const split = splitAwareness(full);
+export function renderReferenceFiles(full: string, own?: OwnSections): Map<string, string> {
+  const split = splitAwareness(full, own);
   const out = new Map<string, string>();
   const indexLines: string[] = [
     REFERENCE_FILE_HEADER,
@@ -540,7 +588,7 @@ export function renderReferenceFiles(full: string): Map<string, string> {
     'Every capability section and the file that holds it. Read the file when a task needs the feature.',
     '',
   ];
-  for (const t of allTopics()) {
+  for (const t of allTopics(split)) {
     const parts = split.referenceParts.get(t.file);
     if (!parts) continue;
     parts.forEach((part, i) => {
@@ -742,8 +790,8 @@ export function differingLinesPointer(count: number): string {
 }
 
 /** A new-layout CLAUDE.md: the core region, then any kept operator text. */
-export function renderLayoutClaudeMd(full: string, keptOperatorText: string, layout: 'reference' | 'full' = 'reference', note = ''): string {
-  const region = renderCoreRegion(full, layout);
+export function renderLayoutClaudeMd(full: string, keptOperatorText: string, layout: 'reference' | 'full' = 'reference', note = '', own?: OwnSections): string {
+  const region = renderCoreRegion(full, layout, own);
   if (!keptOperatorText.trim() && !note) return stampTail(region, '');
   const keptPart = keptOperatorText.trim()
     ? `<!-- Kept from the previous CLAUDE.md because instar did not write it. The whole previous file is at ${CLAUDE_MD_LEGACY_BACKUP_REL}. -->\n\n${keptOperatorText.replace(/\n*$/, '\n')}`

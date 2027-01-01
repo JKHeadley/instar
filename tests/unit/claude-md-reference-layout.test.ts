@@ -13,7 +13,7 @@ import os from 'node:os';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { installMessagingGuide, MESSAGING_GUIDE } from '../../src/scaffold/messagingGuide.js';
-import { generateClaudeMd } from '../../src/scaffold/templates.js';
+import { APPROVAL_NOT_CHORE_TRAP_MARKER, SOMEONE_ELSES_WORK_TRAP_MARKER, generateClaudeMd } from '../../src/scaffold/templates.js';
 import {
   CLAUDE_MD_CORE_BUDGET_CHARS,
   CLAUDE_MD_CORE_END,
@@ -28,6 +28,7 @@ import {
   findCoreRegion,
   parseAwarenessUnits,
   renderCoreRegion,
+  renderLayoutClaudeMd,
   renderReferenceFiles,
   splitAwareness,
   capabilityListLines,
@@ -316,6 +317,134 @@ describe('PostUpdateMigrator — reference layout conversion', () => {
   beforeEach(() => { h = makeHome(); });
   afterEach(() => {
     SafeFsExecutor.safeRmSync(h.tmp, { recursive: true, force: true, operation: 'tests/unit/claude-md-reference-layout.test.ts' });
+  });
+
+  describe('agent sections', () => {
+    const short = '### Gravity Wells\n\nCheck the tide chart.  \n';
+    const ref = 'gravity-wells.md';
+    const folder = () => path.join(h.stateDir, 'context', 'own-sections');
+    const core = () => fs.readFileSync(h.claudeMd, 'utf8');
+    const reference = (name: string) => fs.readFileSync(path.join(h.refDir, name), 'utf8');
+    function put(name: string, markdown: string) {
+      fs.mkdirSync(folder(), { recursive: true });
+      fs.writeFileSync(path.join(folder(), name), markdown);
+    }
+    function convert() {
+      const m = migrator(h);
+      fs.writeFileSync(h.claudeMd, m.buildCanonicalClaudeMd());
+      const result = fresh();
+      m.migrateClaudeMdReferenceLayout(result, { freshInit: true });
+      expect(result.errors).toEqual([]);
+      return m;
+    }
+    function refresh(m = migrator(h)) {
+      const result = fresh();
+      m['migrateClaudeMd'](result);
+      expect(result.errors).toEqual([]);
+      return result;
+    }
+
+    it('keeps the ordinary core and every reference byte without a local directory', () => {
+      const full = convert().buildCanonicalClaudeMd();
+      expect(core()).toBe(renderLayoutClaudeMd(full, ''));
+      const files = renderReferenceFiles(full);
+      expect(fs.readdirSync(h.refDir).sort()).toEqual([...files.keys()].sort());
+      for (const [name, value] of files) expect(reference(name)).toBe(value);
+      put('empty.md', '### Gravity Wells\n   \n');
+      put('missing.md', '## Unlisted Section\nTry the green door.');
+      refresh();
+      expect(core()).toBe(renderLayoutClaudeMd(full, ''));
+      expect(fs.existsSync(path.join(h.refDir, ref))).toBe(false);
+    });
+
+    it('puts the complete trap section in one indexed file during conversion', () => {
+      put('local.md', short);
+      const full = convert().buildCanonicalClaudeMd();
+      expect(core()).toContain(short);
+      expect(core()).toContain('.instar/reference/' + ref);
+      const after = core().slice(core().indexOf(short) + short.length);
+      expect(after).toMatch(/^\n#/);
+      expect(core()).not.toContain('gravity wells (traps)');
+      expect(reference('INDEX.md')).toContain('## ' + ref);
+      const start = full.indexOf('### Gravity Wells');
+      const section = full.slice(start, full.indexOf('### Evidence Hierarchy', start)).trimEnd();
+      expect(section).toContain(APPROVAL_NOT_CHORE_TRAP_MARKER);
+      expect(reference(ref).startsWith(REFERENCE_FILE_HEADER)).toBe(true);
+      expect(reference(ref)).toContain(section);
+      expect(reference('principles-and-practices.md')).not.toContain(APPROVAL_NOT_CHORE_TRAP_MARKER);
+    });
+
+    it('selects two core headings in document order and reports ignored files by name', () => {
+      convert();
+      put('z.md', '### Gravity Wells (alternate)\nLater copy.');
+      put('b.md', '### Evidence Hierarchy\nUse the blue notebook.');
+      put('a.md', short);
+      put('blank.md', '  \n');
+      put('unknown.md', '## Wind charts\nUnlisted.');
+      put('reference.md', '## Writing for Telegram and Slack\nLeave this out.');
+      fs.mkdirSync(path.join(folder(), 'directory.md'));
+      const outside = path.join(h.tmp, 'outside.md');
+      fs.writeFileSync(outside, '### Standing Ground\nOutside copy.');
+      fs.symlinkSync(outside, path.join(folder(), 'outside.md'));
+      const r = refresh();
+      expect(core()).toContain(short);
+      expect(core()).toContain('Use the blue notebook.');
+      expect(core().indexOf(short)).toBeLessThan(core().indexOf('Use the blue notebook.'));
+      expect(core()).not.toContain('Later copy.');
+      expect(core()).not.toContain('Outside copy.');
+      expect(core()).not.toContain('Leave this out.');
+      expect(reference('INDEX.md')).toContain('## evidence-hierarchy.md');
+      for (const file of ['z.md', 'blank.md', 'unknown.md', 'reference.md', 'directory.md', 'outside.md']) {
+        expect(r.skipped.filter(line => line.includes('/' + file + ':'))).toHaveLength(1);
+      }
+    });
+
+    it('refreshes the product reference when a later release changes its text', () => {
+      put('local.md', short);
+      const full = convert().buildCanonicalClaudeMd();
+      const before = core();
+      const later = migrator(h);
+      later.buildCanonicalClaudeMd = () => full.replace(SOMEONE_ELSES_WORK_TRAP_MARKER, SOMEONE_ELSES_WORK_TRAP_MARKER + ' A new lighthouse example.');
+      refresh(later);
+      expect(core()).toContain(short);
+      expect(core()).toBe(before);
+      expect(reference(ref)).toContain('A new lighthouse example.');
+      expect(reference(ref)).toContain(SOMEONE_ELSES_WORK_TRAP_MARKER);
+    });
+
+    it('keeps both individual traps out of the short core across two updates', () => {
+      convert();
+      put('local.md', short);
+      refresh();
+      const once = core();
+      const again = refresh();
+      expect(core()).toBe(once);
+      expect(again.upgraded).toEqual([]);
+      for (const marker of [SOMEONE_ELSES_WORK_TRAP_MARKER, APPROVAL_NOT_CHORE_TRAP_MARKER]) {
+        expect(core()).not.toContain(marker);
+        expect(reference(ref).split(marker)).toHaveLength(2);
+      }
+    });
+
+    it('restores the original bytes and drops the generated file after editing then withdrawing a section', () => {
+      convert();
+      fs.appendFileSync(h.claudeMd, '\n## Dock notes\nStore the ropes indoors.\n');
+      refresh();
+      const original = core();
+      const index = reference('INDEX.md');
+      put('local.md', short);
+      refresh();
+      expect(core()).toContain(short);
+      put('local.md', '### Gravity Wells\nRead the new chart.');
+      refresh();
+      expect(core()).not.toContain(short);
+      expect(core()).toContain('Read the new chart.');
+      fs.renameSync(path.join(folder(), 'local.md'), path.join(folder(), 'local.off'));
+      refresh();
+      expect(core()).toBe(original);
+      expect(reference('INDEX.md')).toBe(index);
+      expect(fs.existsSync(path.join(h.refDir, ref))).toBe(false);
+    });
   });
 
   it('converts a legacy file: small CLAUDE.md, backup, reference files, operator section kept', () => {
