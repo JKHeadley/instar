@@ -38,7 +38,7 @@ function app(config: unknown, session?: { placeKey: string; kind: string }, owne
   a.use(express.json({ limit: '2mb' }));
   if (session) a.use((_req, res, next) => { res.locals.memorySession = { sessionId: 's', placeKey: session.placeKey, audience: { kind: session.kind } }; next(); });
   a.use(createDocumentRoutes(deps));
-  return { a, service, store };
+  return { a, service, store, deps };
 }
 
 describe('documents routes', () => {
@@ -160,4 +160,74 @@ it('verifies the requested publication only for the project that can read the HT
     expect(service.publishedVersion(OWN, id, 2)).toBe(saved.body.versionId);
     expect(service.publishedVersion(SHARED, id, 2)).toBeNull();
   }
+});
+
+it('links only named local console and Telegram addresses and checks both ends on return', async () => {
+  const { a, deps } = app({ developmentAgent: true });
+  deps.linkOrigin = () => 'https://grove.invalid';
+  deps.telegramChats = () => ({ chatId: '-10042' });
+  deps.conversationName = ref => ref === 'telegram:21' ? null : 'Garden';
+  const path = '/dashboard/console/#/work/chats?c=telegram%3A';
+  const source = await request(a).post('/docs').send({ title: 'Seedlings', markdown: 'Notes', primary: OWN, placeKey: 'telegram:topic:16' }).expect(201);
+  const id = source.body.id;
+  const markdown = ['[Beds](https://grove.invalid' + path + '12)', path + '12', path + '7',
+    'https://other.invalid' + path + '13', path + '14more', path + '15/next', '#/work/chats?c=telegram%3A16',
+    path + '17&extra', path + '21', 'https://t.me/c/42/21', 'https://t.me/c/42/22',
+    'https://t.me/c/43/23', 'https://t.me/c/42/24/2', 'https://t.me/c/42/25more', '/dashboard/console/#/work/chats?c=telegram:18',
+    path + '26.', 'https://t.me/c/42/27, https://t.me/c/42/28.html'].join(' ');
+  await request(a).post('/docs/' + id + '/versions').send({ markdown }).expect(201);
+  const read = await request(a).get('/docs/' + id + '/links').expect(200);
+  expect(read.body.primary).toBe(OWN);
+  expect(read.body.links).toEqual(expect.arrayContaining([
+    { kind: 'discusses', to: 'telegram:12' }, { kind: 'discusses', to: 'telegram:22' },
+    { kind: 'discusses', to: 'telegram:26' }, { kind: 'discusses', to: 'telegram:27' },
+  ]));
+  expect(read.body.links).toHaveLength(4);
+  for (const conversation of [OWN, 'telegram:12', 'telegram:22']) {
+    const list = await request(a).get('/docs').query({ conversation }).expect(200);
+    expect(list.body.documents.map((d: { id: string }) => d.id)).toEqual([id]);
+    const graph = await request(a).get('/docs/graph').query({ from: conversation }).expect(200);
+    expect(graph.body.nodes).toContainEqual({ ref: 'doc:' + id, title: 'Seedlings' });
+  }
+  // A confined session can see the destination but has no right to the source.
+  const confined = express();
+  confined.use((_req, res, next) => { res.locals.memorySession = { placeKey: 'telegram:topic:12', audience: { kind: 'place' } }; next(); });
+  confined.use(createDocumentRoutes(deps));
+  const hidden = await request(confined).get('/docs?conversation=telegram:12').expect(200);
+  expect(hidden.body).toEqual({ documents: [] });
+  // Nor does a browser let in by the PIN alone get the links that the owner just read.
+  const pin = express();
+  pin.use((req, _res, next) => {
+    Object.assign(req, { instarPrincipal: { kind: 'device', deviceId: 'plum' }, instarDeviceClient: 'browser', instarDevicePerson: { ok: true, role: 'owner', userId: null, name: 'Plum' } });
+    next();
+  });
+  pin.use(createDocumentRoutes(deps));
+  expect((await request(pin).get('/docs/' + id + '/links').expect(200)).body.links).toEqual([]);
+  const around = await request(pin).get('/docs/graph').query({ from: 'doc:' + id }).expect(200);
+  expect(around.body.nodes).toEqual([{ ref: 'doc:' + id, title: 'Seedlings' }]);
+  await request(pin).get('/docs/graph').query({ from: 'telegram:12' }).expect(404);
+});
+
+it('keeps primary documents when a removed conversation loses its discussions', async () => {
+  const to = 'app:44444444-4444-4444-8444-444444444444';
+  const { a, deps } = app({ developmentAgent: true }, undefined, [OWN, to]);
+  deps.conversationName = () => 'Greenhouse';
+  const create = (primary: string, markdown: string) => request(a).post('/docs').send({ primary, title: 'Seeds', markdown }).expect(201);
+  const own = await create(to, 'Table');
+  const linked = await create(OWN, '/dashboard/console/#/work/chats?c=' + encodeURIComponent(to));
+  const ids = async () => (await request(a).get('/docs').query({ conversation: to }).expect(200)).body.documents.map((d: { id: string }) => d.id);
+  expect(await ids()).toEqual([own.body.id, linked.body.id]);
+  const place = express();
+  place.use((_req, res, next) => { res.locals.memorySession = { placeKey: to, audience: { kind: 'place' } }; next(); });
+  place.use(createDocumentRoutes(deps));
+  const graph = (from: string) => request(place).get('/docs/graph').query({ from });
+  const doc = 'doc:' + own.body.id;
+  const refs = async (from: string) => (await graph(from).expect(200)).body.nodes.map((n: { ref: string }) => n.ref).sort();
+  expect(await refs(to)).toEqual([to, doc]);
+  expect(await refs(doc)).toEqual([to, doc]);
+  deps.conversationRemoved = ref => ref === to;
+  expect(await ids()).toEqual([own.body.id]);
+  // A session left over from the removed conversation no longer finds it in the graph.
+  await graph(to).expect(404);
+  expect(await refs(doc)).toEqual([doc]);
 });
