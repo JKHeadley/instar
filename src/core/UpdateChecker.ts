@@ -12,6 +12,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { availableBytes, MIN_FREE_BYTES } from './installDiskSpace.js';
 import { runWithDeadline } from './deadlineExec.js';
 import { olderBuild, versionAtLeast } from './poolSignedReads.js';
 import { belowFence, lastVerifiedFenceAt } from './identityBuildFence.js';
@@ -109,6 +110,7 @@ export function buildDeclaresPolicyCapability(packageJsonPath: string): boolean 
 }
 
 export interface UpdateCheckerConfig {
+  freeBytes?: (dir: string) => number | null;
   stateDir: string;
   /** Required for post-update migrations */
   projectDir?: string;
@@ -131,6 +133,7 @@ const NPM_INSTALL_TIMEOUT_MS = 10 * 60_000;
 
 export class UpdateChecker {
   private stateDir: string;
+  private readonly freeBytes: (dir: string) => number | null;
   private stateFile: string;
   private rollbackFile: string;
   private migratorConfig: MigratorConfig | null;
@@ -160,6 +163,7 @@ export class UpdateChecker {
   private downgradeGuards: Array<{ guard: DowngradeGuard; compat: boolean }> = [];
 
   constructor(config: string | UpdateCheckerConfig) {
+    this.freeBytes = typeof config === 'string' ? availableBytes : config.freeBytes ?? availableBytes;
     // Backwards-compatible: accept plain string (stateDir) or config object
     if (typeof config === 'string') {
       this.stateDir = config;
@@ -549,6 +553,24 @@ export class UpdateChecker {
     // (docs/specs/rollback-keeps-previous.md). So no leftover is retired here.
     // On a restricted host a predecessor without the policy capability is held, not restored.
     const heldPrevious = this.restoreInterruptedPromotion(restrictedAtStart);
+
+    // Room for the candidate, read once the active install is in its place again: that recovery only renames.
+    let free: number | null = null;
+    try {
+      free = this.freeBytes(this.stateDir);
+    } catch {
+      // @silent-fallback-ok: like first install, an unreadable volume does not block updates.
+    }
+    if (free !== null && free < MIN_FREE_BYTES) {
+      // Round down so a near miss never reads as enough space.
+      const have = (Math.floor(free / 1024 ** 3 * 100) / 100).toFixed(2);
+      const need = (MIN_FREE_BYTES / 1024 ** 3).toFixed(1);
+      return {
+        success: false, previousVersion, newVersion: previousVersion, restartNeeded: false, healthCheck: 'skipped',
+        refusal: { code: 'low-disk-space', httpStatus: 409 },
+        message: `The update is waiting for disk space. This computer has ${have} GB free and needs ${need} GB free.`,
+      };
+    }
 
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
       if (attempt > 0) {

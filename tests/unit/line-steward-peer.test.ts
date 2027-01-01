@@ -265,6 +265,21 @@ describe('PeerSteward (Part B)', () => {
     expect(posted.filter((p) => p.kind === 'outcome')).toHaveLength(0);
   });
 
+  it('releases a space hold without charging a failure or delaying the next peer check', async () => {
+    let full = true;
+    const s = build({ applyExact: async () => full
+      ? { ok: false, reason: 'low-disk-space' }
+      : { ok: true, restartRequested: true } });
+    await stabilise(s);
+    expect(await s.tick()).toMatchObject({ waiting: 'low-disk-space' });
+    expect(s.view()).toMatchObject({ pending: null, paused: false });
+    expect(posted.filter(p => p.kind === 'outcome')).toEqual([expect.objectContaining({ outcome: 'superseded' })]);
+    full = false;
+    nowMs += 60_000;
+    leadBlock = block();
+    expect(await s.tick()).toMatchObject({ action: 'installed-restart-requested' });
+  });
+
   it('a custody hold waits before pausing the line or taking a reservation, across spacing windows', async () => {
     const s = build({ custodyHold: () => true });
     await stabilise(s);
