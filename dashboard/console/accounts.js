@@ -431,11 +431,11 @@ function autoRepairSection(model, currentVisit) {
     const lines = [];
     if (row.finalList) lines.push(`Accounts: ${row.finalList.join(', ')}`);
     if (row.removals.length) lines.push(`Stops: ${row.removals.join(', ')}`);
-    if (row.uncovered.length && row.mode === 'unattended') lines.push(`${row.uncovered.length} account${row.uncovered.length === 1 ? '' : 's'} on this machine ${row.uncovered.length === 1 ? 'isn’t' : 'aren’t'} covered yet`);
+    if (row.uncovered.length && row.mode === 'unattended') lines.push(`${row.uncovered.length} account${row.uncovered.length === 1 ? '' : 's'} ${row.uncovered.length === 1 ? 'isn’t' : 'aren’t'} covered yet`);
     lines.push(...row.holdLines);
     if (row.stillAsk.length) lines.push(`${row.stillAsk.length} of ${row.stillAskTotal} will still ask: ${[...new Set(row.stillAsk)].join('; ')}`);
     if (row.waitsLine) lines.push(row.waitsLine);
-    if (row.mode !== 'unattended' && row.canTurnOn) lines.push((row.mode === 'off' || row.mode === 'observe' ? 'Turning this on switches repair on here (it is ' + (row.mode === 'off' ? 'off' : 'only watching') + ' now). ' : '') + 'Repairs run without asking, including accounts never repaired on this machine.' + (row.minimums[0] || row.minimums[1] ? ` It also removes the wait of ${row.minimums[0]} repairs / ${row.minimums[1]} days.` : ''));
+    if (row.mode !== 'unattended' && row.canTurnOn) lines.push((row.mode === 'off' || row.mode === 'observe' ? 'Turning this on enables repair (it is ' + (row.mode === 'off' ? 'off' : 'only watching') + ' now). ' : '') + `Repairs run without asking, even for accounts with no previous repairs on ${row.name}.` + (row.minimums[0] || row.minimums[1] ? ` It also removes the wait of ${row.minimums[0]} repairs / ${row.minimums[1]} days.` : ''));
     if (row.blockedWhy) lines.push(row.blockedWhy);
     const prior = lastResult(row.machineId);
     if (prior) {
@@ -448,7 +448,7 @@ function autoRepairSection(model, currentVisit) {
     return el('div', { class: 'row' },
       box ? el('label', { class: 'row-check' }, box) : el('span', { class: 'row-check', 'aria-hidden': 'true' }),
       el('span', { class: 'row-main' },
-        el('span', { class: 'row-title', text: `${row.name}${row.self ? ' (this machine)' : ''}: ${row.stateWords}${row.activationPending ? ' — restarting' : ''}` }),
+        el('span', { class: 'row-title', text: `${row.name}${row.self ? ' (serves this dashboard)' : ''}: ${row.stateWords}${row.activationPending ? ' — restarting' : ''}` }),
         ...lines.map((t) => el('span', { class: 'row-sub', text: t }))),
       end);
   }));
