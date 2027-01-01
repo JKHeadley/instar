@@ -1417,6 +1417,13 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .chat-row { display: flex; gap: var(--s-3); align-items: center; text-decoration: none; color: inherit; padding: var(--s-3) var(--s-2); border-radius: var(--r-md); }
 .chat-row.open { background: var(--accent-wash); }
 /* Search over all conversations: while an answer is shown it stands in place of the list. */
+.chat-search-panel { overflow-anchor: none; max-height: 36dvh; overflow-y: auto; }
+/* Room below a short answer, so it can stand at the top of the panel, also when the panel reaches past the window's edge. */
+.chat-search-panel .chat-search.active { padding-bottom: 24dvh; }
+.chat-search-all[hidden] { display: none; }
+.chat-search-panel > summary { position: sticky; top: 0; z-index: 1; background: var(--surface-solid); cursor: pointer; line-height: 44px; color: var(--accent); }
+.chat-day-form { display: flex; gap: var(--s-2); min-height: 44px; }
+.chat-day-form input { flex: 1; min-width: 0; font: inherit; font-size: 16px; }
 .chat-search { margin: var(--s-2) 0; }
 .chat-search-filters { margin-top: var(--s-1); }
 .chat-search-filters summary { cursor: pointer; line-height: 44px; color: var(--accent); }
