@@ -38,6 +38,20 @@ describe('PreferencesManager', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/PreferencesManager.test.ts:afterEach' });
   });
 
+  it('a saved withdrawal survives another write and rejects old and simultaneous corrections', () => {
+    const at = '2026-03-02T00:00:00.000Z';
+    const note = { dedupeKey: 'shell', learning: 'List shells by size.' };
+    fs.writeFileSync(mgr.getPath(), JSON.stringify({ schemaVersion: 1, preferences: [], removed: [{ dedupeKey: note.dedupeKey, at }] }));
+    mgr.recordPreference({ dedupeKey: 'stone', learning: 'Group stones by colour.' });
+    const reopened = new PreferencesManager(stateDir);
+    for (const recordedAt of ['2026-03-01T23:59:59Z', at]) {
+      expect(() => reopened.recordPreference({ ...note, recordedAt })).toThrow('This preference was removed');
+    }
+    expect(reopened.read().preferences.map(p => p.dedupeKey)).toEqual(['stone']);
+    reopened.recordPreference({ ...note, recordedAt: '2026-03-02T00:00:00.001Z' });
+    expect(reopened.read().preferences.map(p => p.dedupeKey)).toEqual(['stone', 'shell']);
+  });
+
   describe('absent file ≡ empty store', () => {
     it('read() returns an empty, schema-versioned store when no file exists', () => {
       expect(mgr.exists()).toBe(false);

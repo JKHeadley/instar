@@ -132,6 +132,7 @@ Start with the version that the running process reports. If machines disagree ab
 | `GET /corrections/:id` | Read a correction by ID. Access to the record alone does not grant access to the original messages. |
 | `POST /corrections` | **Records a correction from the agent.** Send the `X-Instar-Request: 1` header, a nonempty `learning` and a `kind` of `infra-gap`, `user-preference` or `noise`. A successful write returns 201. |
 | `GET /corrections/:id/failure-episodes` | Read up to three failures for one correction. To request older episodes, pass a non-null `nextBeforeVersion` back as `beforeVersion`. |
+| `DELETE /preferences/:key` | **Removes a learned preference.** Use the URL-encoded `dedupeKey` from `GET /preferences`. Future conversations no longer load it. Current conversations and the correction history keep their copies. The removal reaches only computers that share preferences. |
 | `GET /evolution/retention` | Review retention across machines and check `complete` for missing replies. Use `?scope=local` to read only this machine. |
 | `GET /evolution/archive` | Page through archived records with `offset` and `limit` (1–50). Filter by `kind` using `proposals`, `learnings`, `gaps` or `actions`. |
 | `GET /evolution/actions/archive` | Read the list of archived actions and its count in one response. |
