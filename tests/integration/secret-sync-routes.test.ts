@@ -184,6 +184,25 @@ describe('Secret-sync routes (cross-machine secret distribution)', () => {
     expect((await api('/secrets/sync-status')).raw).not.toContain('owner_only');
   });
 
+  it.each([false, true])('keeps the owner\'s marks when one arrives spelled out as a path (missing only: %s)', async (missingOnly) => {
+    const marks = { 'boat-club': { password: { boat: true } } };
+    peerStore.write({ boat: 'invented-one', owner_only: marks });
+    localStore.write({ fresh: 'here', 'owner_only.boat-club.password.boat': false, 'owner_only.boat-club.factor.boat': false });
+    expect((await api('/secrets/sync-now', { method: 'POST', body: JSON.stringify({ missingOnly }) })).status).toBe(200);
+    expect(peerStore.read()).toEqual({ boat: 'invented-one', owner_only: marks, fresh: 'here' });
+  });
+
+  it.each([false, true])('adds only true marks, so a later true one still arrives (missing only: %s)', async (missingOnly) => {
+    const send = async () => expect((await api('/secrets/sync-now', { method: 'POST', body: JSON.stringify({ missingOnly }) })).status).toBe(200);
+    peerStore.write({ boat: 'invented-one', owner_only: { 'boat-club': { password: { boat: true } } } });
+    localStore.write({ fresh: false, owner_only: { 'boat-club': { password: { boat: false, oar: true } }, 'lamp-shop': { password: { lamp: false, list: [true] } }, 'tea-house': false } });
+    await send();
+    expect(peerStore.read()).toEqual({ boat: 'invented-one', fresh: false, owner_only: { 'boat-club': { password: { boat: true, oar: true } } } });
+    localStore.write({ owner_only: { 'lamp-shop': { password: { lamp: true } }, 'tea-house': { password: { tea: true } } } });
+    await send();
+    expect(peerStore.get('owner_only')).toEqual({ 'boat-club': { password: { boat: true, oar: true } }, 'lamp-shop': { password: { lamp: true } }, 'tea-house': { password: { tea: true } } });
+  });
+
   it('answers only a proven session about the owner\'s message', async () => {
     const bind = createConversationBindAuth(dir);
     const asked: unknown[] = [];

@@ -92,6 +92,27 @@ export const MACHINE_LOCAL_DROP_KEY = 'secretDrops';
  */
 export const OWNER_ONLY_KEY = 'owner_only';
 
+/**
+ * Take every owner mark in an unknown form out of a received batch, in place; returns how many. The vault holds the
+ * marks nested and is sent that way: a spelled-out path would be split by the store and replace a mark, and a value
+ * other than `true` would keep the true mark of that entry from being added later.
+ */
+function leaveOutUnknownMarks(secrets: Secrets): number {
+  let left = 0;
+  const visit = (marks: Secrets, depth: number) => {
+    for (const [key, value] of Object.entries(marks)) {
+      if (value && typeof value === 'object' && !Array.isArray(value)) visit(value as Secrets, depth + 1);
+      // Account and part come first; only what stands below them names an entry.
+      else if (value !== true || depth < 3) { delete marks[key]; left += 1; }
+    }
+  };
+  for (const [key, value] of Object.entries(secrets)) {
+    if (key === OWNER_ONLY_KEY && value && typeof value === 'object' && !Array.isArray(value)) visit(value as Secrets, 1);
+    else if (key === OWNER_ONLY_KEY || key.startsWith(`${OWNER_ONLY_KEY}.`)) { delete secrets[key]; left += 1; }
+  }
+  return left;
+}
+
 /** True for the root drop namespace, or a top-level dotted key inside it. Root only. */
 export function isMachineLocalDropKey(topLevelKey: string): boolean {
   return topLevelKey === MACHINE_LOCAL_DROP_KEY || topLevelKey.startsWith(`${MACHINE_LOCAL_DROP_KEY}.`);
@@ -327,6 +348,7 @@ export class SecretShareHandler {
       delete secrets[key];
     }
     this.lastDroppedMetered = droppedMetered;
+    const skippedMarks = leaveOutUnknownMarks(secrets);
     const stored: string[] = [];
     // Prototype passkey keys from an older-build sender are dropped and audited, never
     // stored — and the rest of the batch is still stored (spec §6 Increment 1: a
@@ -359,6 +381,9 @@ export class SecretShareHandler {
     this.deps.log?.(`[secret-sync] stored ${stored.length} secret(s) from ${sender}`);
     if (droppedMetered > 0) {
       this.deps.log?.(`[secret-sync] stripped ${droppedMetered} metered key(s) from ${sender} (this machine is not the designated spender)`);
+    }
+    if (skippedMarks > 0) {
+      this.deps.log?.(`[secret-sync] left out ${skippedMarks} owner mark(s) in an unknown form from ${sender}`);
     }
     if (droppedLocalDrops > 0) {
       this.deps.log?.(`[secret-sync] ignored ${droppedLocalDrops} Secret Drop value(s) from ${sender} (machine-local; an older sender)`);

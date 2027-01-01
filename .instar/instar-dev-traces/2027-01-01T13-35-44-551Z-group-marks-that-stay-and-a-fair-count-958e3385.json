@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-marks-that-stay-and-a-fair-count",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T13:35:44.551Z",
+  "artifactPath": "upgrades/side-effects/group-marks-that-stay-and-a-fair-count.md",
+  "artifactSha256": "370815aa970470f1ddfc7880e48bbdd2ca241893e22aca6f58b8a53ecfb5c752",
+  "coveredFiles": [
+    "src/core/SecretSync.ts",
+    "tests/e2e/presence-proxy.test.ts",
+    "tests/integration/secret-sync-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One correction of a receiving side and one repair of a test. The first touches the exchange of saved sign-ins between the computers of one agent, which is the secret store: a received batch can do less than before, no entry is read, printed or sent in a new way, and nothing that was refused is now allowed. The second changes no product code. No message goes to a person.",
+  "eli16Path": "upgrades/side-effects/marks-that-stay-and-a-fair-count.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-marks-that-stay-and-a-fair-count.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d69ed82cfd1e0fcf0d364a555da04a1b8d935581dea5a99f0d52688074ac233e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T13:35:44.800Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer or job is added."
+  }
+}
