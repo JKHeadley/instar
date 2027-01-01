@@ -14,6 +14,7 @@ import path from 'node:path';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { buildTopicStartPath } from '../../src/orders/orderBridge.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -42,6 +43,7 @@ describe('overdue promise follow-through — routes', () => {
   let injected: Array<{ session: string; text: string }>;
   let onTopicMessage: ReturnType<typeof vi.fn>;
 
+  let context: Record<string, unknown>;
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'overdue-promise-int-'));
     fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
@@ -92,6 +94,7 @@ describe('overdue promise follow-through — routes', () => {
       config: { authToken: 'test', stateDir: dir, port: 0, commitments: { checkInReminder: { enabled: true, dryRun: false } } },
       stateDir: dir,
     };
+    context = ctx;
     app.use(createRoutes(ctx));
     await new Promise<void>((resolve) => {
       const srv = app.listen(0, () => {
@@ -118,6 +121,262 @@ describe('overdue promise follow-through — routes', () => {
     type: 'one-time-action', userRequest: 'x', agentResponse, topicId, source: 'agent',
     beaconEnabled: true, softDeadlineAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
   } as never);
+
+  it('a sleeping peer permits pickup only when the owner answers and a replacement session stays live', async () => {
+    const startConversation = vi.fn(async () => ({ started: true }));
+    const send = vi.fn(async () => ({ phase: 'delivered' }));
+    context.ordersBridge = { startConversation };
+    context.meshSelfId = 'east';
+    let owner = 'west';
+    let pruned = false;
+    context.sessionOwnershipRegistry = { ownerOf: () => owner };
+    context.chiefOfStaffLoop = { isOwnerPaused: (key: string) => key === 'telegram:3' };
+    context.messageRouter = { forceLocalSender: (from: unknown) => from, send };
+    context.state = {
+      get: (key: string) => key === 'chief-of-staff-topic' ? 5 : undefined,
+      listSessions: () => pruned ? [] : [{ telegramTopicId: 4, tmuxSession: 'old', startedAt: new Date().toISOString(), endedReason: 'operator-kill' }],
+    };
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/sessions?scope=pool')) return realFetch(input, init);
+      return Response.json({
+        pool: { failed: [{ machineId: 'west' }] },
+        sessions: [
+          { conversationRef: 'telegram:2', tmuxSession: 'replacement', machineId: 'east' },
+          { conversationRef: 'telegram:5', tmuxSession: 'chief' },
+        ],
+      });
+    });
+    for (const topicId of [2, 3, 4, 6]) tracker.record({
+      type: 'one-time-action', userRequest: `Sample ${topicId}`, agentResponse: `Inspect sample ${topicId}.`,
+      topicId, ownerMachineId: 'east', source: 'agent', hardDeadlineAt: new Date(Date.now() + 3600_000).toISOString(),
+    } as never);
+    const run = async () => expect((await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' })).status).toBe(200);
+    await run();
+    expect(startConversation).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'handoff', 'high',
+      expect.any(String), expect.stringContaining('ended by hand. Leave it ended'));
+    pruned = true;
+    owner = 'east';
+    await run();
+    await run();
+    expect(startConversation).toHaveBeenCalledTimes(1);
+    expect(startConversation).toHaveBeenCalledWith('telegram:6', expect.stringContaining('Inspect sample 6.'), expect.anything());
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ session: 'chief' }),
+      'handoff', 'high', expect.any(String), expect.stringContaining('telegram:3'));
+    expect(sends).toEqual([]);
+    expect(onTopicMessage).not.toHaveBeenCalled();
+  });
+
+  it('an app stop during startup leaves the promise open with one letter and no retry', async () => {
+    const key = 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd';
+    const send = vi.fn(async (..._args: unknown[]) => ({ delivered: true }));
+    let stopped = false;
+    const spawn = vi.fn(async (_brief: string, _recheck: () => boolean, check?: () => boolean) => {
+      stopped = true;
+      if (check?.()) throw Object.assign(new Error('cancelled'), { code: 'PICKUP_STOPPED' });
+      return true;
+    });
+    const pickupTarget = () => ({
+      session: () => null, standDown: () => null, stopped: () => stopped,
+      bindingMatches: () => true, claim: () => 'dark' as const, spawn,
+    });
+    context.ordersBridge = { pickupTarget, startConversation: buildTopicStartPath({
+      pickupTarget, sessionForTopic: () => null, isAlive: () => false, claim: () => 'error',
+      spawn: async () => {}, respawn: async () => {},
+    }) };
+    context.messageRouter = { forceLocalSender: (from: unknown) => from, send };
+    const transport = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/sessions?scope=pool') ? Promise.resolve(Response.json({
+        sessions: [{ conversationRef: 'telegram:6', tmuxSession: 'chief' }], pool: { failed: [] },
+      })) : transport(input, init));
+    const c = tracker.record({
+      type: 'one-time-action', source: 'agent', userRequest: 'Study the clay.', agentResponse: 'Check the kiln.',
+      sourceConversationKey: key, sourceVerified: true, nextUpdateDueAt: new Date(Date.now() + 3600_000).toISOString(),
+    } as never);
+    for (let i = 0; i < 2; i++) {
+      expect((await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' })).body.errors).toEqual([]);
+    }
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(tracker.get(c.id)?.status).toBe('pending');
+    expect(send).toHaveBeenCalledOnce();
+    expect(String(send.mock.calls[0][5])).toContain('A person ended this. Leave it ended; the promise is still open.');
+    expect(sends).toEqual([]);
+  });
+
+  it('the pass starts verified app and Slack promises once and sends one internal letter for stops', async () => {
+    const thread = 'slack:TDEMO:CDEMO:' + '1'.repeat(10) + '.' + '2'.repeat(6);
+    const keys = ['app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd', 'slack:TDEMO:CDEMO', thread];
+    const removed = 'slack:TDEMO:CGONE';
+    const startConversation = vi.fn(async (_key: string, _brief: string) => ({ started: true }));
+    const send = vi.fn(async (..._args: unknown[]) => ({ delivered: true }));
+    let stopped = true;
+    context.ordersBridge = {
+      startConversation,
+      pickupTarget: ({ ref }: { ref: string }) => ref === removed ? null : {
+        session: () => null, standDown: () => null, stopped: () => stopped,
+      },
+    };
+    context.messageRouter = { forceLocalSender: (from: unknown) => from, send };
+    const transport = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/sessions?scope=pool') ? Promise.resolve(Response.json({
+        sessions: [{ conversationRef: 'telegram:6', tmuxSession: 'chief' }], pool: { failed: [] },
+      })) : transport(input, init));
+    const due = new Date(Date.now() + 23 * 3600_000).toISOString();
+    for (const sourceConversationKey of [...keys, removed, 'slack:TDEMO:CUNVERIFIED']) {
+      tracker.record({
+        type: 'one-time-action', source: 'agent', userRequest: 'Study the clay.', agentResponse: 'Weigh ' + sourceConversationKey,
+        sourceConversationKey, sourceVerified: !sourceConversationKey.endsWith('CUNVERIFIED'), nextUpdateDueAt: due,
+      } as never);
+    }
+    const run = async () => expect((await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' })).body.errors).toEqual([]);
+    await run();
+    await run();
+    expect(send).toHaveBeenCalledTimes(1);
+    const letter = String(send.mock.calls[0][5]);
+    for (const key of keys) expect(letter).toContain('in ' + key + ' is due');
+    expect(letter).not.toMatch(/CGONE|CUNVERIFIED|Weigh/);
+    expect(letter.split('Its conversation cannot be started or named here.')).toHaveLength(3);
+    expect(startConversation).not.toHaveBeenCalled();
+    stopped = false;
+    await run();
+    await run();
+    expect(startConversation.mock.calls.map(([key]) => key).sort()).toEqual([...keys].sort());
+    for (const [, brief] of startConversation.mock.calls) expect(brief).toContain(due);
+    expect(sends).toEqual([]);
+  });
+
+  it('closing an app or Slack session retains the marker after its channel mapping disappears', async () => {
+    const app = 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd';
+    const slack = 'slack:TDEMO:CDEMO';
+    let current = '';
+    const registry = {
+      resolve: () => ({ platform: 'app', conversationKey: app.slice(4) }),
+      resolveByKey: () => ({ platform: 'slack', key: slack }),
+    };
+    context.appConversations = { deps: { registry }, channels: { getChannelForSession: () => current === app ? '-4' : null } };
+    context.slack = { getChannelForSession: () => current === slack ? 'CDEMO' : null };
+    context.state = { getSession: () => ({ id: 'kiln', tmuxSession: 'kiln' }) };
+    context.terminateSessionAuthority = async () => { current = ''; return { terminated: true }; };
+    for (const key of [app, slack]) {
+      current = key;
+      const c = tracker.record({
+        type: 'one-time-action', source: 'agent', userRequest: 'Check the kiln.', agentResponse: 'Inspect ' + key,
+        sourceConversationKey: key, sourceVerified: true, nextUpdateDueAt: new Date(Date.now() + 3600_000).toISOString(),
+      } as never);
+      expect((await api('/sessions/kiln', { method: 'DELETE' })).status).toBe(200);
+      await vi.waitFor(() => expect(tracker.get(c.id)?.pickupEndedByHand).toEqual(expect.any(Number)));
+    }
+  });
+
+  async function closeGarden(overdue = false) {
+    const startConversation = vi.fn(async () => ({ started: true }));
+    const send = vi.fn();
+    const pool = vi.fn(() => Response.json({ pool: { failed: [] }, sessions: [] }));
+    const messages: Array<{ fromUser: boolean; timestamp: string; forwarded?: boolean; teamPhone?: string }> = [];
+    const records: Array<{ telegramTopicId: number; startedAt: string; tmuxSession: string }> = [];
+    Object.assign(context.telegram as object, { getTopicHistory: () => messages });
+    context.ordersBridge = { startConversation };
+    context.messageRouter = { forceLocalSender: (from: unknown) => from, send };
+    context.terminateSessionAuthority = async () => ({ terminated: true });
+    context.state = {
+      get: () => undefined, listSessions: () => records,
+      getSession: () => ({ id: 'garden', tmuxSession: 'garden', telegramTopicId: 8 }),
+    };
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/sessions?scope=pool') ? pool() : realFetch(input, init));
+    const sample = {
+      type: 'one-time-action', userRequest: 'Study the plants.', agentResponse: 'Check the seedlings.',
+      topicId: 8, source: 'agent',
+    };
+    const undated = tracker.record({ ...sample, agentResponse: 'Study the leaves.' } as never);
+    const c = tracker.record({
+      ...sample, externalKey: 'promised-update:seedlings',
+      ...(overdue ? { checkInAt: new Date(Date.now() - 60_000).toISOString() }
+        : { nextUpdateDueAt: new Date(Date.now() + 3600_000).toISOString() }),
+    } as never);
+    expect((await api('/sessions/garden', { method: 'DELETE' })).status).toBe(200);
+    const mark = () => (tracker.get(c.id) as { pickupEndedByHand?: number | null }).pickupEndedByHand;
+    await vi.waitFor(() => expect(mark()).toEqual(expect.any(Number)));
+    expect(tracker.get(undated.id)).not.toHaveProperty('pickupEndedByHand');
+    const later = new Date(mark()! + 1).toISOString();
+    const run = async () => {
+      const result = await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' });
+      expect(result.status).toBe(200);
+      expect(result.body.errors).toEqual([]);
+    };
+    return { startConversation, send, pool, messages, records, run, mark, later, c };
+  }
+
+  it('a manual close survives pruned history without a chief, a pool lookup or a delivery error', async () => {
+    const { run, pool, send, startConversation, c } = await closeGarden();
+    await run();
+    await run();
+    expect(pool).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(tracker.get(c.id)?.status).toBe('pending');
+    expect(startConversation).not.toHaveBeenCalled();
+    expect(onTopicMessage).not.toHaveBeenCalled();
+    expect(sends).toEqual([]);
+  });
+
+  it('a configured but unreachable chief keeps the letter pending for the next pass', async () => {
+    const { pool, startConversation } = await closeGarden();
+    Object.assign(context.state as object, { get: (key: string) => key === 'chief-of-staff-topic' ? 5 : undefined });
+    for (let pass = 0; pass < 2; pass++) {
+      const result = await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' });
+      expect(result.body.errors).toEqual([{ id: 'promise-pickup', error: expect.stringContaining('No Chief of Staff letter destination') }]);
+    }
+    expect(pool).toHaveBeenCalledTimes(2);
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it('only a new message from the person releases a manual close for one start', async () => {
+    const { run, messages, later, mark, startConversation } = await closeGarden();
+    messages.push({ fromUser: true, timestamp: later, forwarded: true },
+      { fromUser: true, timestamp: later, teamPhone: 'team' }, { fromUser: false, timestamp: later });
+    await run();
+    expect(startConversation).not.toHaveBeenCalled();
+    messages.push({ fromUser: true, timestamp: later });
+    await run();
+    await run();
+    expect(mark()).toBeNull();
+    expect(startConversation).toHaveBeenCalledTimes(1);
+    expect(sends).toEqual([]);
+  });
+
+  it('a newer session releases a manual close even if the replacement has already ended', async () => {
+    const { run, records, later, mark, startConversation } = await closeGarden();
+    records.push({ telegramTopicId: 8, startedAt: later, tmuxSession: 'new-garden' });
+    await run();
+    expect(mark()).toBeNull();
+    expect(startConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it('a live replacement clears the manual close without a pool lookup or a second start', async () => {
+    const { run, pool, mark, startConversation } = await closeGarden();
+    Object.assign(context.telegram as object, { getSessionForTopic: () => 'new-garden' });
+    Object.assign(context.sessionManager as object, { isSessionAlive: () => true });
+    await run();
+    expect(mark()).toBeNull();
+    expect(pool).not.toHaveBeenCalled();
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it('a manual close leaves the overdue promised update notice and its existing handoff intact', async () => {
+    const { run, startConversation } = await closeGarden(true);
+    await run();
+    await run();
+    expect(sends).toHaveLength(1);
+    expect(sends[0].topicId).toBe(8);
+    expect(onTopicMessage).toHaveBeenCalledTimes(1);
+    expect(startConversation).not.toHaveBeenCalled();
+  });
 
   it('a pass tells the person once, and hands the promise to the RUNNING session as a system notice (never the inbound pipeline)', async () => {
     const c = promise(7, 'Laptop run time by noon', 30);

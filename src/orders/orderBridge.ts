@@ -7,11 +7,13 @@
  * `startConversation`, and passes it to the server; the routes fill
  * `applyForwarded`, which the `order-write` mesh handler calls.
  */
+import { conversationKeys, type ConversationKeys } from '../core/conversationKeys.js';
 import { isSameOrInsideDir } from '../core/pathContainment.js';
 import type { OrderWritePayload, ForwardOutcome } from './OrderService.js';
 
 export interface OrdersBridge {
   forward?: (machineId: string, payload: OrderWritePayload) => Promise<ForwardOutcome>;
+  pickupTarget?: PickupResolver;
   startConversation?: StartConversation;
   applyForwarded?: (payload: OrderWritePayload) => Promise<ForwardOutcome>;
 }
@@ -50,7 +52,23 @@ export function claimAllowsStart(claim: TopicClaim): boolean {
   return claim === 'claimed' || claim === 'already-owned' || claim === 'dark' || claim === 'unwired';
 }
 
+// Only an existing, visible conversation may supply these reads. Never mint an
+// identity from the address on an order or a promise.
+export interface PickupTarget {
+  starting?(): boolean;
+  session(): string | null;
+  stopped(since: string): boolean | 'unknown';
+  standDown(): string | null;
+  bindingMatches(): boolean;
+  claim(): TopicClaim;
+  spawn(notice: string, recheck: () => boolean): Promise<boolean>;
+}
+export type PickupResolver = (key: ConversationKeys) => PickupTarget | null;
+
 export interface TopicStartDeps {
+  pickupTarget?: PickupResolver;
+  probeSession?: (name: string) => Promise<boolean | 'indeterminate'>;
+  telegramAvailable?: boolean;
   /** The session registered for the topic, if any (live or dead). */
   sessionForTopic: (topicId: number) => string | null;
   isAlive: (session: string) => boolean;
@@ -70,7 +88,7 @@ export interface TopicStartDeps {
 }
 
 /**
- * The Telegram-topic start path for an overdue order (docs/specs/orders-come-back.md,
+ * The shared silent start for a promise or an overdue order (docs/specs/orders-come-back.md,
  * "Pickup, not only listing"). It follows the autonomous wake sequence: a live
  * session is never doubled, a topic another machine owns is never started here,
  * and the reality checks the resume queue applies (operator stop, stand-down,
@@ -79,21 +97,44 @@ export interface TopicStartDeps {
 export function buildTopicStartPath(d: TopicStartDeps): StartConversation {
   return async (conversationKey, brief, opts) => {
     const m = /^telegram:([1-9]\d{0,15})$/.exec(conversationKey);
-    if (!m) return { started: false, reason: 'no start path for this conversation kind' };
-    const topicId = Number(m[1]);
+    const ref = m ? null : conversationKeys(conversationKey);
+    if (m ? d.telegramAvailable === false : !ref || ref.kind === 'telegram' || !d.pickupTarget) {
+      return { started: false, reason: 'no start path for this conversation kind' };
+    }
+    const topicId = m ? Number(m[1]) : 0;
     try {
-      const live = d.sessionForTopic(topicId);
-      if (live && d.isAlive(live)) return { started: false, reason: 'a session is already running for it' };
-      if (opts?.since && d.operatorStoppedSince) {
-        const stopped = d.operatorStoppedSince(topicId, opts.since);
+      const target = ref && d.pickupTarget?.(ref);
+      if (ref && !target) return { started: false, reason: 'conversation unavailable' };
+      if (target?.starting?.()) return { started: false, reason: 'a session is already starting for it' };
+      const live = target ? target.session() : d.sessionForTopic(topicId);
+      if (live) {
+        const alive = target && d.probeSession ? await d.probeSession(live) : d.isAlive(live);
+        if (alive === 'indeterminate') return { started: false, reason: 'session status is unknown' };
+        if (alive) return { started: false, reason: 'a session is already running for it' };
+      }
+      const since = opts?.since;
+      if (target || since) {
+        const stopped = target ? target.stopped(since ?? '') : d.operatorStoppedSince?.(topicId, since ?? '');
         if (stopped === 'unknown') return { started: false, reason: "the operator's stop record could not be read on this machine" };
         if (stopped) return { started: false, reason: 'the operator stopped this conversation after the order was given' };
       }
-      const sd = d.standDown?.(topicId) ?? null;
+      const sd = target ? target.standDown() : d.standDown?.(topicId) ?? null;
       if (sd) return { started: false, reason: `the Chief of Staff stood this conversation down (${sd})` };
-      if (d.bindingMatches && !d.bindingMatches(topicId)) return { started: false, reason: 'the conversation is bound to another project' };
-      const claim = d.claim(topicId);
+      if (target ? !target.bindingMatches() : d.bindingMatches && !d.bindingMatches(topicId)) return { started: false, reason: 'the conversation is bound to another project' };
+      const claim = target ? target.claim() : d.claim(topicId);
       if (!claimAllowsStart(claim)) return { started: false, reason: `the conversation's ownership answered ${claim}` };
+      if (target && ref) {
+        // The app start can wait for a message or a memory check under its lock.
+        const recheck = () => {
+          const current = d.pickupTarget?.(ref);
+          if (!current || current.starting?.()) return false;
+          const name = current.session();
+          return (!name || !d.isAlive(name)) && current.stopped(opts?.since ?? '') === false
+            && current.standDown() === null && current.bindingMatches() && claimAllowsStart(current.claim());
+        };
+        const started = await target.spawn(`Internal notice. Write nothing in the conversation because of this.\n${brief}`, recheck);
+        return { started, reason: started ? 'started its session' : 'the conversation declined the start' };
+      }
       if (live) {
         await d.respawn(live, topicId, brief);
         return { started: true, reason: 'restarted its session' };
@@ -101,6 +142,14 @@ export function buildTopicStartPath(d: TopicStartDeps): StartConversation {
       await d.spawn(topicId, brief);
       return { started: true, reason: 'started its session' };
     } catch (err) {
+      if (ref) {
+        // Exception messages and stacks can include the brief or session name.
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        const failure = code && ['ENOENT', 'EACCES', 'ETIMEDOUT', 'ECONNREFUSED', 'EAGAIN', 'ENOMEM', 'ENOSPC'].includes(code) ? code
+          : err instanceof TypeError ? 'TypeError' : err instanceof RangeError ? 'RangeError' : 'Error';
+        console.error(`[pickup] ${ref.kind} conversation check or start failed (${failure}).`);
+        return { started: false, reason: 'a conversation check or start failed' };
+      }
       return { started: false, reason: `the start failed: ${err instanceof Error ? err.message : String(err)}` };
     }
   };

@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { buildTopicStartPath } from '../../src/orders/orderBridge.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
@@ -132,6 +133,26 @@ describe('FollowThroughPass', () => {
     now = T0 + 29 * H; // next UTC day
     await pass.run();
     expect(starts).toHaveLength(2);
+  });
+
+  it('an overdue app order reaches the shared silent starter once', async () => {
+    const assignee = 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd';
+    const startConversation = buildTopicStartPath({
+      sessionForTopic: () => null, isAlive: () => false, claim: () => 'error',
+      spawn: async () => {}, respawn: async () => {},
+      pickupTarget: key => ({
+        session: () => null, stopped: since => Date.parse(since) !== T0,
+        standDown: () => null, bindingMatches: () => true, claim: () => 'already-owned',
+        spawn: async brief => { starts.push({ key: key.ref, brief }); return true; },
+      }),
+    });
+    const { svc, pass } = rig({ startConversation });
+    await svc.create(order({ assignee }), issuer);
+    now = T0 + 5 * H;
+    await pass.run();
+    await pass.run();
+    expect(starts).toEqual([{ key: assignee, brief: expect.stringContaining('Internal notice') }]);
+    expect(starts[0].brief).toContain('started because an order it owes is past its date');
   });
 
   it('a refused start is listed with its reason and not retried that day', async () => {
