@@ -1,0 +1,109 @@
+{
+  "ts": "2027-01-01T18:15:42.491Z",
+  "slug": "group-waits-named-and-recent-work-shown",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 204,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/projectStateWords.ts",
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 131,
+    "deletedLines": 73
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "66692fb0e4d72873bd4d7443e8ad3cf02d0ac19e8e36ddf1bec4443e27e9eb1e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only when a list is read."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections of what a list says. The first shares the words for a wait and sorts work ahead of it. The second lets a note on recent work appear without a message of the person and keeps the description of the project. Neither changes a verdict or a restart, neither reads a sign-in nor opens a secret store, no right is given, and no message to a person is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T18-15-16-099Z-group-waits-named-and-recent-work-shown-32ef7cc1.json",
+      "hash": "9a12c8555edc2934ebc1e1d680c1e8756ca87e0e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-waits-named-and-recent-work-shown.md",
+      "hash": "f5e1aae880478c50ce006fd3ca7f3a698ec7e7d5",
+      "stagedHash": "f5e1aae880478c50ce006fd3ca7f3a698ec7e7d5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 121
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "f7a3ba3ca86a8629559901dde95fc6cfe13554df",
+        "stagedBlob": "526b55524318806bfff5c654d93eae110bdb168b"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 28,
+        "deleted": 3,
+        "baseBlob": "fcbca8120aea43e74d763856c555655c9d510f66",
+        "stagedBlob": "60c3d7fde64aaa6f9a1c8de85376c685a18004c0"
+      },
+      {
+        "path": "src/core/projectStateWords.ts",
+        "added": 79,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b7150b23bef7c885c1c03e5f08716b68e6542594"
+      },
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 23,
+        "deleted": 70,
+        "baseBlob": "4ac351b8ffdd3f78e972073279e7a64170321f26",
+        "stagedBlob": "a2e941c896db2d50f1a2b3c01d0ceb06ff3e35ff"
+      }
+    ]
+  }
+}
