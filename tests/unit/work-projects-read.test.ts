@@ -60,7 +60,7 @@ describe('projectState', () => {
   });
   it('a project the loop gave up on reads "I stopped retrying", never paused by the owner; done still wins', () => {
     expect(projectState({ lastVerdict: 'stalled', parked: true })).toBe('stopped-retrying');
-    expect(PROJECT_STATE_WORDS['stopped-retrying']).toBe('I stopped retrying: needs a look');
+    expect(PROJECT_STATE_WORDS['stopped-retrying']).toBe('I stopped retrying');
     expect(PROJECT_STATE_WORDS['stopped-retrying']).not.toMatch(/paused/i);
     expect(projectState({ lastVerdict: 'done-verified', parked: true })).toBe('done');
   });
