@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-waits-named-and-recent-work-shown",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T18:15:16.099Z",
+  "artifactPath": "upgrades/side-effects/group-waits-named-and-recent-work-shown.md",
+  "artifactSha256": "b1ba28c2cb8c9d58c886192e6dc009b82975457c04d3d299cf2f5668f8a99e96",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/projectStateWords.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/e2e/work-projects-alive.test.ts",
+    "tests/unit/ChiefOfStaffLoop.test.ts",
+    "tests/unit/cos-measured-loop.test.ts",
+    "tests/unit/work-projects-quiet-stalled.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of what a list says. The first shares the words for a wait and sorts work ahead of it. The second lets a note on recent work appear without a message of the person and keeps the description of the project. Neither changes a verdict or a restart, neither reads a sign-in nor opens a secret store, no right is given, and no message to a person is added.",
+  "eli16Path": "upgrades/side-effects/waits-named-and-recent-work-shown.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-waits-named-and-recent-work-shown.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "66692fb0e4d72873bd4d7443e8ad3cf02d0ac19e8e36ddf1bec4443e27e9eb1e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T18:15:16.749Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only when a list is read."
+  }
+}
