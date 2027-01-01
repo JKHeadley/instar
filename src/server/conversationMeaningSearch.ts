@@ -10,9 +10,9 @@
  * conversations the caller can list (`access.may`), and every candidate is re-read from its store
  * and, inside an app conversation, passed through `mayReadStored` before it becomes a hit.
  */
-import type { ConversationSearchRouteDeps, ConversationSearchHit, LocalSearchResult, SearchPlatform } from './mobileConversationSearchRoutes.js';
+import type { SearchFilters, ConversationSearchRouteDeps, ConversationSearchHit, LocalSearchResult, SearchPlatform } from './mobileConversationSearchRoutes.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
-import { compareHits, dedupeHits, APP_SCAN_PER_CONVERSATION } from './mobileConversationSearchRoutes.js';
+import { matchesFilters, compareHits, dedupeHits, APP_SCAN_PER_CONVERSATION } from './mobileConversationSearchRoutes.js';
 import { deviceTextForRow, slackDeviceText } from '../core/appPlatformMedia.js';
 import { buildSnippet, termMarks } from '../core/conversationKeywordSearch.js';
 import { type ConversationEmbeddingIndex, type Embedder, type IndexSource, type SourceItem } from '../memory/ConversationEmbeddingIndex.js';
@@ -108,14 +108,15 @@ export function conversationIndexSources(deps: ConversationSearchRouteDeps): Ind
 export function searchMeaningLocal(
   deps: ConversationSearchRouteDeps,
   meaning: MeaningSearchDeps,
-  q: { queryVec: Float32Array; terms: string[]; limit: number; only: string | null },
+  q: { queryVec: Float32Array; terms: string[]; limit: number; only: string | null; filters?: SearchFilters },
   access: { may: (accessKey: string) => boolean; mayReadApp: (key: string, m: Parameters<MobilePairingService['mayReadStored']>[2]) => boolean },
 ): LocalSearchResult {
   const { only } = q;
   const unsearched: SearchPlatform[] = [];
   let capped = false;
   const self = deps.machineId();
-  const want = (p: SearchPlatform) => !only || only.startsWith(`${p}:`);
+  const media = q.filters?.media;
+  const want = (p: SearchPlatform) => (!media || p !== 'slack') && (!q.filters?.kind || q.filters.kind === p) && (!only || only.startsWith(`${p}:`));
   // The refs the caller can list (the keyword path's own checks), with their titles.
   const titles = new Map<string, string | null>();
   const svc = deps.service;
@@ -157,7 +158,9 @@ export function searchMeaningLocal(
   }
   if (titles.size === 0) return { results: [], capped, unsearched };
 
-  const rows = meaning.index.search(q.queryVec, [...titles.keys()], Math.min(150, q.limit * 3));
+  const candidates = q.filters ? 150 : Math.min(150, q.limit * 3);
+  const rows = meaning.index.search(q.queryVec, [...titles.keys()], candidates, q.filters);
+  if (q.filters && rows.length === candidates) capped = true;
   const out: ConversationSearchHit[] = [];
   const slackRows = new Map<number, Map<string, { ts: string; text: string; fromUser: boolean; at: string; eventId?: string }>>();
   for (const row of rows) {
@@ -170,6 +173,7 @@ export function searchMeaningLocal(
       const ev = svc.store.getEvent(key, row.key);
       if (ev && (ev.kind === 'message' || ev.kind === 'media-message')) {
         if (!access.mayReadApp(key, ev)) continue; // held from this reader: never a hit, never forgotten
+        if (media && (ev.kind !== 'media-message' || !ev.attachments.some(a => a.kind === media))) continue;
         const at = isoOf(ev.at);
         if (at) found = { text: typeof ev.text === 'string' ? ev.text : '', at, fromUser: ev.role === 'operator', messageId: ev.eventId, platform: 'app' };
       }
@@ -179,6 +183,7 @@ export function searchMeaningLocal(
       const r = tm.messageByKey(topicId, nativeId);
       const at = r ? isoOf(r.timestamp) : null;
       if (r && at) {
+        if (media && (!r.fromUser || !svc?.store.getPlatformMedia(row.ref, String(nativeId))?.attachments.some(a => a.kind === media))) continue;
         const messageId = deps.telegramHistoryId?.(topicId, nativeId, r.fromUser) ?? `${r.fromUser ? 'in' : 'out'}:${nativeId}`;
         found = { text: deviceTextForRow(r.text), at, fromUser: r.fromUser, messageId, platform: 'telegram' };
       }
@@ -196,11 +201,12 @@ export function searchMeaningLocal(
       continue; // its store is not open here right now: not a hit, and not evidence the message is gone
     }
     if (!found) { meaning.index.forget(row.ref, row.key); continue; } // the message is gone
+    if (!matchesFilters(found, q.filters)) continue;
     // The snippet: the first literal query word when one occurs (marked), else the message start.
     const words = termMarks(found.text, q.terms).marks;
     const s = buildSnippet(found.text, words);
     out.push({
-      ref: row.ref, platform: found.platform, ...(found.machine ? { machine: found.machine } : {}), title,
+      ref: row.ref, platform: found.platform, ...(media && { media }), ...(found.machine ? { machine: found.machine } : {}), title,
       messageId: found.messageId, at: found.at, fromUser: found.fromUser, snippet: s.snippet, marks: s.marks,
       rank: Math.round(row.similarity * 1e6) / 1e6,
     });

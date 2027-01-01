@@ -113,6 +113,19 @@ describe('ranking', () => {
 });
 
 describe('the index query', () => {
+  it('filters the index before newer word matches can fill the page', async () => {
+    const tm = new TopicMemory(tmp()); memories.push(tm);
+    await tm.open();
+    tm.insertMessages([
+      { messageId: 1, topicId: 7, text: 'copper', fromUser: true, timestamp: '2025-02-01T00:00:00.000Z', sessionName: null },
+      { messageId: 2, topicId: 7, text: 'copper', fromUser: false, timestamp: '2025-02-01T23:59:59.999Z', sessionName: null },
+      { messageId: 3, topicId: 7, text: 'copper', fromUser: true, timestamp: '2025-02-02T00:00:00.000Z', sessionName: null },
+    ]);
+    const filters = { sender: 'user', startAt: '2025-02-01T00:00:00.000Z', before: '2025-02-02T00:00:00.000Z' };
+    const rows = tm.searchKeyword(ftsMatchExpression(['copper']), [7], 1, HIGHLIGHT_OPEN, HIGHLIGHT_CLOSE, filters);
+    expect(rows?.map(r => r.messageId)).toEqual([1]);
+  });
+
   it('finds prefix and stemmed words only in the named topics, best first, with highlight spans', async () => {
     const tm = new TopicMemory(tmp()); memories.push(tm);
     await tm.open();
