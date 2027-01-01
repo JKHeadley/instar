@@ -265,6 +265,30 @@ describe('PeerSteward (Part B)', () => {
     expect(posted.filter((p) => p.kind === 'outcome')).toHaveLength(0);
   });
 
+  it('waits for disk space before pausing the line or taking a reservation, then installs on the first check with room', async () => {
+    let full = true;
+    const s = build({ spaceHold: () => full });
+    await stabilise(s);
+    for (let i = 0; i < 12; i++) { expect(await s.tick()).toMatchObject({ waiting: 'low-disk-space' }); nowMs += 60_000; leadBlock = block(); }
+    expect(applied).toEqual([]);
+    expect(pauses).toEqual([]);
+    expect(posted.filter((p) => p.kind === 'reservation')).toHaveLength(0);
+    expect(posted.filter((p) => p.kind === 'waiting')).toHaveLength(1);
+    full = false;
+    expect(await s.tick()).toMatchObject({ action: 'installed-restart-requested' });
+  });
+
+  it('disk space lost after that check closes the reservation without charging a failure and keeps the ordinary spacing', async () => {
+    const s = build({ applyExact: async () => ({ ok: false, reason: 'low-disk-space' }) });
+    await stabilise(s);
+    expect(await s.tick()).toMatchObject({ waiting: 'low-disk-space' });
+    expect(s.view()).toMatchObject({ pending: null, paused: false });
+    expect(posted.filter(p => p.kind === 'outcome')).toEqual([expect.objectContaining({ outcome: 'superseded', reason: 'low-disk-space' })]);
+    nowMs += 60_000;
+    leadBlock = block();
+    expect(await s.tick()).toMatchObject({ waiting: 'attempt-spacing' });
+  });
+
   it('a custody hold waits before pausing the line or taking a reservation, across spacing windows', async () => {
     const s = build({ custodyHold: () => true });
     await stabilise(s);
