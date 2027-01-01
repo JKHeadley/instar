@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-a-kept-section-and-a-true-guide",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T18:16:52.463Z",
+  "artifactPath": "upgrades/side-effects/group-a-kept-section-and-a-true-guide.md",
+  "artifactSha256": "3ebe52bae500fa9e49fe72d10f998e0a7e46dd4d1e43b985b50ba913f2507d1c",
+  "coveredFiles": [
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/monitoring/GeminiCapacityEscalationMonitor.ts",
+    "src/scaffold/claudeMdLayout.ts",
+    "src/scheduler/jobTranscriptEvidence.ts",
+    "src/server/CapabilityIndex.ts",
+    "tests/unit/CapabilityIndex.test.ts",
+    "tests/unit/JobScheduler-email.test.ts",
+    "tests/unit/claude-md-reference-layout.test.ts",
+    "tests/unit/jobTranscriptEvidence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of texts. The first lets an update keep a local wording of a startup section and puts the full text into a reference file. Whoever can place such a text can already write into the same document. The second corrects a description and removes a reader without users. Neither reads a sign-in nor opens a secret store, no right is given, and no message to a person is added.",
+  "eli16Path": "upgrades/side-effects/a-kept-section-and-a-true-guide.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-kept-section-and-a-true-guide.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7184d2936de2ad015e36ceea34c8de10112dd95e6f93947a937cd4273d5f6b21",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T18:16:53.381Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The first runs only when an update writes the document, and the second changes no rhythm."
+  }
+}

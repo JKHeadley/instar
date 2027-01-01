@@ -1447,7 +1447,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'geminiCapacity',
     prefixes: ['/gemini'],
-    description: 'Gemini capacity — live view of whether Gemini calls are currently deferred by the capacity policy (quota/rate-limit) and for how long. The escalation monitor (observe-only, ships OFF behind monitoring.geminiCapacityEscalation) raises one attention item per long block. Read-only.',
+    description: 'When enabled, the Gemini capacity monitor shows how long calls are paused and reports long pauses to the agent. The monitor is off by default and does not change when calls resume.',
     build: () => ({
       enabled: true,
       endpoints: [

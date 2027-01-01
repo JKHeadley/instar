@@ -193,6 +193,11 @@ import {
   tailExtendsStamp,
   withoutTailStamp,
   type CoreRegionLocation,
+  baseTitle,
+  normaliseTitle,
+  ownSectionTargets,
+  type OwnSection,
+  type OwnSections,
 } from '../scaffold/claudeMdLayout.js';
 import { AWARENESS_REGISTRY_MARKER_PREFIX, defaultRegistry, emptyRegistry, findRegistryBlock, holdRegistryBlock, unreportedRegistryErrorLines, withoutRegistryBlock, type AwarenessRegistry } from '../awareness/registry.js';
 import { getMigrationDefaults, applyDefaults, CODEX_CONTINUATION_MARK, SKILL_LEARNING_DEFAULTS } from '../config/ConfigDefaults.js';
@@ -11561,10 +11566,68 @@ setTimeout(() => process.exit(0), 2000);
     return bare ? full : this.canonicalClaudeMdCache;
   }
 
+  private readOwnSections(full: string, result: MigrationResult): OwnSections | undefined {
+    const dir = path.join(this.config.stateDir, 'context', 'own-sections');
+    const own = new Map<string, OwnSection>();
+    let home: string;
+    let names: string[];
+    try {
+      home = fs.realpathSync(this.config.projectDir) + path.sep;
+      if (!fs.realpathSync(dir).startsWith(home)) {
+        result.skipped.push('own-sections lies outside the agent home');
+        return;
+      }
+      names = fs.readdirSync(dir).filter(n => n.endsWith('.md')).sort();
+    } catch (err) {
+      // @silent-fallback-ok: without a local directory the ordinary layout applies.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') result.skipped.push('Cannot read own-sections');
+      return;
+    }
+    const targets = ownSectionTargets(full);
+    const used = new Set<string>();
+    for (const name of names) {
+      const skip = (reason: string) => result.skipped.push('own-sections/' + name + ': ' + reason);
+      try {
+        const file = fs.realpathSync(path.join(dir, name));
+        if (!file.startsWith(home) || !fs.statSync(file).isFile()) {
+          skip('expected a regular file inside the agent home');
+          continue;
+        }
+        const markdown = fs.readFileSync(file, 'utf8');
+        const first = markdown.split('\n', 1)[0].trimEnd();
+        const key = baseTitle(normaliseTitle(first));
+        const topic = targets.get(key);
+        if (!topic || !/^#{2,6} /.test(first) || !markdown.slice(first.length).trim()) {
+          skip('expected a unique core heading and section text');
+          continue;
+        }
+        if (findCoreRegion(markdown) !== null || readTailStamp(markdown)) {
+          skip('the file includes reserved layout markers');
+          continue;
+        }
+        if (used.has(topic.file)) {
+          skip('an earlier file already supplies this section');
+          continue;
+        }
+        const dest = path.join(this.config.projectDir, REFERENCE_DIR_REL, topic.file);
+        if (fs.existsSync(dest) && fs.readFileSync(dest, 'utf8').split('\n', 1)[0] !== REFERENCE_FILE_HEADER) {
+          skip('the reference file contains personal notes');
+          continue;
+        }
+        used.add(topic.file);
+        own.set(key, { topic, markdown });
+      } catch {
+        // @silent-fallback-ok: an unreadable file leaves its product section in place.
+        skip('cannot read the section or its reference');
+      }
+    }
+    return own.size ? own : undefined;
+  }
+
   /** Write the reference files that differ; remove generated ones no longer produced. */
-  private writeClaudeMdReferenceFiles(full: string, result: MigrationResult): void {
+  private writeClaudeMdReferenceFiles(full: string, result: MigrationResult, own?: OwnSections): void {
     const dir = path.join(this.config.projectDir, REFERENCE_DIR_REL);
-    const files = renderReferenceFiles(full);
+    const files = renderReferenceFiles(full, own);
     let written = 0;
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -11604,7 +11667,8 @@ setTimeout(() => process.exit(0), 2000);
       return;
     }
     const layout = this.readClaudeMdLayout();
-    const bareRegion = renderCoreRegion(full, layout);
+    const own = layout === 'reference' ? this.readOwnSections(full, result) : undefined;
+    const bareRegion = renderCoreRegion(full, layout, own);
     // Text below the end marker is the operator's. An older instar (a rollback,
     // or another machine of a git-synced agent still on an older version) runs
     // its append chain on this file and APPENDS instar sections at the end. The
@@ -11649,7 +11713,8 @@ setTimeout(() => process.exit(0), 2000);
     const newRegion = stampTail(bareRegion, after);
     const next = original.slice(0, region.start) + newRegion + after;
     // Reference files first: CLAUDE.md never points at a file not yet written.
-    this.writeClaudeMdReferenceFiles(full, result);
+    this.writeClaudeMdReferenceFiles(full, result, own);
+    if (own && result.errors.some(e => e.startsWith(`${REFERENCE_DIR_REL}:`))) return;
     if (next !== original) {
       try {
         if (cleanup) {
@@ -11716,9 +11781,10 @@ setTimeout(() => process.exit(0), 2000);
     }
     const backupPath = path.join(this.config.projectDir, CLAUDE_MD_LEGACY_BACKUP_REL);
     const differing = extraction.movedDiffering;
-    const next = renderLayoutClaudeMd(full, withAnswerPeople(extraction.kept), 'reference', differing.length > 0 ? differingLinesPointer(differing.length) : '');
+    const own = this.readOwnSections(full, result);
+    const next = renderLayoutClaudeMd(full, withAnswerPeople(extraction.kept), 'reference', differing.length > 0 ? differingLinesPointer(differing.length) : '', own);
     // Reference files first: CLAUDE.md never points at a file not yet written.
-    this.writeClaudeMdReferenceFiles(full, result);
+    this.writeClaudeMdReferenceFiles(full, result, own);
     if (result.errors.some(e => e.startsWith(`${REFERENCE_DIR_REL}:`))) {
       result.errors.push('CLAUDE.md reference layout: reference files could not be written — CLAUDE.md left unchanged');
       return;
