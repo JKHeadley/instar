@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-saved-chat-photos",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T13:11:01.444Z",
+  "artifactPath": "upgrades/side-effects/group-saved-chat-photos.md",
+  "artifactSha256": "8864e9d4546c99eb774d68af70adcee064a1c8578b42e3fbdba863b8f5ae4415",
+  "coveredFiles": [
+    "dashboard/console/chat-outbox.js",
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/saved-chats.js",
+    "tests/integration/console-chat-outbox-browser.test.ts",
+    "tests/unit/console-chats-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One page saves more of a chat it already saves. Tests cover the limit, sign-out, refusals, passing failures, a message that is gone, an older tab and a full browser.",
+  "eli16Path": "upgrades/side-effects/saved-chat-photos.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-saved-chat-photos.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b9b8b97096057f717fc8d5a2fabf1ce458fb9c059a5a9bb5412e3cc12314aae5",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2027-01-01T13:11:02.075Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

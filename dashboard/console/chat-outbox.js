@@ -549,6 +549,46 @@ export function createChatOutbox(options = {}) {
         cx.set({ chat, version });
       });
     }
+    // Opaque slots travel with the encrypted history row. A refresh may keep a
+    // packet only for the same message and attachment, even for identical files.
+    const pictureKey = (chat, hash) => tag('picture', [chat, hash]);
+    async function slots(chat, value) {
+      const images = (value?.rows || []).flatMap(row => (row.attachments || [])
+        .filter(a => a.display === 'image' && a.sha256).map(a => ({ id: row.id, a })));
+      return Promise.all(images.map(async ({ id, a }) => ({
+        a, hash: await pictureKey(chat, a.sha256), slot: await tag('slot', [chat, id, a.sha256]),
+      })));
+    }
+    const limit = 20_000_000;
+    // Enforce the browser-wide budget inside the write transaction. Only
+    // packets are disposable. No second database or version change is needed.
+    function trim(cx, target, budget) {
+      const rows = [];
+      const request = cx.store('epochs').openCursor(historyRange());
+      request.onsuccess = cx.safe(() => {
+        const cursor = request.result;
+        if (cursor) {
+          const row = cursor.value;
+          if (row.id !== target?.id && row.pictures?.length) rows.push(row);
+          cursor.continue();
+          return;
+        }
+        if (target) rows.push(target);
+        for (const row of rows.sort((a, b) => b.version - a.version)) {
+          const before = row.pictures.length;
+          row.pictures = row.pictures.filter(p => {
+            // GCM ciphertext includes the tag. Allow for the IV, two hex
+            // identifiers, version and field names as well as the payload.
+            const size = p.ciphertext.byteLength + p.iv.byteLength + 384;
+            if (size > budget) { budget = 0; return false; }
+            budget -= size;
+            return true;
+          });
+          if (row === target || before !== row.pictures.length) cx.put('epochs', row);
+        }
+      });
+    }
+
     async function commit(ticket, value) {
       const { chat, version } = ticket;
       const seal = (kind, data) => sealOutboxBytes(crypt(), key, aad(chat, version, kind),
@@ -556,11 +596,55 @@ export function createChatOutbox(options = {}) {
       const [sealed, label] = value === null ? [null, null] : await Promise.all([
         seal('messages', value), seal('label', { ref: value.ref, title: value.title, at: value.at }),
       ]);
-      return access('readwrite', (cx) => cx.get('epochs', historyId(scope, chat), (old) => {
+      const allowed = await slots(chat, value);
+      const eligible = allowed.map(a => a.slot);
+      const write = () => access('readwrite', (cx) => cx.get('epochs', historyId(scope, chat), (old) => {
         if (old && old.version >= version) { cx.set(false); return; }
-        // An empty page leaves only its ordering barrier until logout.
-        cx.put('epochs', { id: historyId(scope, chat), scope, chat, version, epoch: session.epoch, scopeEpoch, signIn, generation, sealed, label });
+        const row = { id: historyId(scope, chat), scope, chat, version, epoch: session.epoch, scopeEpoch, signIn, generation, sealed, label };
+        if (eligible.length) row.slots = eligible;
+        if (eligible.length && valid(old)) {
+          row.pictures = (old.pictures || []).filter(p => eligible.includes(p.slot));
+          row.denied = (old.denied || []).filter(p => allowed.some(a => a.hash === p.hash));
+        }
+        cx.put('epochs', row);
         cx.set(true);
+      }));
+      try { return await write(); }
+      catch (err) {
+        // @silent-fallback-ok: free optional pictures and retry the text transaction once.
+        if (err.name !== 'QuotaExceededError') throw err;
+        await access('readwrite', cx => trim(cx, null, 0));
+        return write();
+      }
+    }
+
+    // Reserve the media ticket before the signed request. A refusal also
+    // fences off slower responses from other tabs for this conversation.
+    async function picture(ticket, digest, bytes, snapshot, messageId) {
+      const { chat, version } = ticket;
+      const hash = await pictureKey(chat, digest);
+      const id = historyId(scope, chat);
+      if (!bytes) {
+        return access('readwrite', cx => cx.get('epochs', id, row => {
+          if (!valid(row) || !row.sealed) return;
+          const prior = (row.denied || []).find(p => p.hash === hash);
+          if (prior && prior.version >= version) return;
+          row.denied = [...(row.denied || []).filter(p => p.hash !== hash), { hash, version }];
+          row.pictures = (row.pictures || []).filter(p => p.hash !== hash || p.version > version);
+          cx.put('epochs', row);
+        }));
+      }
+      if ((snapshot && snapshot.chat !== chat) || !bytes.byteLength || bytes.byteLength > limit) return;
+      const slot = await tag('slot', [chat, messageId, digest]);
+      const packet = await sealOutboxBytes(crypt(), key, aad(chat, version, 'picture:' + slot), bytes);
+      return access('readwrite', cx => cx.get('epochs', id, latest => {
+        // The chat can refresh during the fetch. Check membership and duplicates
+        // in the same transaction that attaches the packet, including across tabs.
+        if (!valid(latest) || !latest.sealed || !latest.slots?.includes(slot)
+          || latest.denied?.some(p => p.hash === hash && p.version >= version)
+          || latest.pictures?.some(p => p.slot === slot)) return;
+        latest.pictures = [{ hash, slot, version, ...packet }, ...(latest.pictures || [])];
+        trim(cx, latest, limit);
       }));
     }
     async function read(ref) {
@@ -568,8 +652,24 @@ export function createChatOutbox(options = {}) {
       const row = await access('readonly', (cx) => cx.get('epochs', historyId(scope, chat), (r) => cx.set(r)));
       if (!valid(row) || !row.sealed) return null;
       const value = JSON.parse(dec.decode(await openOutboxBytes(crypt(), key, aad(chat, row.version), row.sealed)));
-      return access('readonly', (cx) => cx.get('epochs', historyId(scope, chat), (latest) =>
-        cx.set(valid(latest) && latest.version === row.version ? value : null)));
+      const opened = [];
+      if (row.pictures?.length) {
+        for (const { a, slot } of await slots(chat, value)) {
+          const packet = row.pictures.find(p => p.slot === slot);
+          if (!packet) continue;
+          try {
+            const bytes = await openOutboxBytes(crypt(), key, aad(chat, packet.version, 'picture:' + slot), packet);
+            opened.push({ a, packet, bytes });
+          } catch { /* @silent-fallback-ok: unreadable pictures leave their file labels and text intact. */ }
+        }
+      }
+      return access('readonly', (cx) => cx.get('epochs', historyId(scope, chat), latest => {
+        if (!valid(latest) || latest.version !== row.version) { cx.set(null); return; }
+        for (const { a, packet, bytes } of opened) {
+          if (latest.pictures?.some(p => p.slot === packet.slot && p.version === packet.version)) a.preview = bytes;
+        }
+        cx.set(value);
+      }));
     }
     async function list() {
       const rows = await access('readonly', (cx) => {
@@ -596,7 +696,7 @@ export function createChatOutbox(options = {}) {
         }));
       });
     }
-    return { begin, commit, read, list };
+    return { begin, commit, picture, read, list };
   }
 
   return { history, clearHistory, recoverSavedRows, bindSession, isLive, legacyAllowed, identityScope: scopeOf, admit, list, get, update, part, remove, allowFinal, claimAttempt, finishAttempt, resetAttempts, assertLive, verifyClaim, clearAll, clearScope, metrics, recordFailure };

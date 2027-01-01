@@ -400,7 +400,7 @@ class ChatsPage {
       if (!valid() || (!titles.length && !snapshot)) return;
       const retry = () => this.start();
       this.savedPageVisible = true;
-      savedPage(this.main, titles, ref, snapshot, this.startOutcome === 'network', retry);
+      savedPage(this.main, titles, ref, snapshot, this.startOutcome === 'network', retry, saved);
     } catch { /* The ordinary status and retry path stays available. */ }
   }
 
@@ -418,7 +418,7 @@ class ChatsPage {
     const saved = this.saved;
     const value = await saved.read(this.device.record, refString(v.ref)).catch(() => null);
     if (!value || !this.live || !v.live || this.view !== v || !saved.current() || v.historyMissing || v.historyReady || v.list.length) return;
-    const nodes = savedThread(value, !!v.historyError, () => this.loadFirst(v));
+    const nodes = savedThread(value, !!v.historyError, () => this.loadFirst(v), saved);
     v.snapshot = { ...nodes, at: value.at, title: value.title };
     v.msgs.before(nodes.line, nodes.button);
     v.msgs.append(...nodes.messages);
@@ -435,6 +435,7 @@ class ChatsPage {
       return anchor;
     }
     const anchor = savedPosition(v.msgs);
+    this.saved?.releasePictures();
     snapshot.line.remove();
     snapshot.button.remove();
     for (const node of snapshot.messages) node.remove();
@@ -666,6 +667,7 @@ class ChatsPage {
   // ── the app: list + conversation ──
   openApp() {
     if (!this.live) return;
+    this.saved?.releasePictures();
     this.savedAnchor = savedPosition(this.main.querySelector('.saved-chats .chat-messages'));
     this.savedPageVisible = false;
     if (!this.saved || this.saved.disposed()) {
@@ -1594,7 +1596,7 @@ class ChatsPage {
     if (this.promiseQuestion && this.promiseDestination !== location.hash) this.promiseQuestion = null;
     if (!this.pageEl) {
       if (this.saved && this.startOutcome !== 'definite') {
-        if (this.savedPageVisible) this.paintLoading();
+        if (this.savedPageVisible) { this.saved.releasePictures(); this.paintLoading(); }
         void this.showSavedPage(query);
       }
       return;
@@ -1632,6 +1634,7 @@ class ChatsPage {
     this.view = null;
     if (!v) return;
     v.live = false;
+    this.saved?.releasePictures();
     v.reader?.dispose();
     if (v.attachmentSheet) closeSheet();
     if (v.historyWaitTimer) { clearTimeout(v.historyWaitTimer); this.timers.delete(v.historyWaitTimer); }
@@ -2065,7 +2068,12 @@ class ChatsPage {
 
   saveSnapshot(v, ticket, rows) {
     const title = this.rows.find(r => r.key === refString(v.ref))?.title || v.snapshot?.title || 'Conversation';
-    void ticket.save(title, rows).catch(() => { /* Never turn a storage failure into a failed network read. */ });
+    v.savedWrite = ticket.save(title, rows).catch(() => {
+      // @silent-fallback-ok: the signed history read succeeds independently of storage.
+      return null;
+    });
+    for (const save of v.earlyPictures?.values() || []) save();
+    v.earlyPictures = null;
   }
 
   paintHistoryState(v) {
@@ -2344,7 +2352,7 @@ class ChatsPage {
       b.text ? messageTextNode(b.text) : null,
       b.attachments.length ? el('div', {
         class: b.attachments.filter(a => a.display === 'image').length > 1 ? 'chat-files chat-picture-grid' : 'chat-files',
-      }, b.attachments.map((a) => this.attachmentNode(v, a))) : null,
+      }, b.attachments.map((a) => this.attachmentNode(v, { ...a, savedId: b.id }))) : null,
       b.originLine ? el('div', { class: 'chat-origin-line', text: b.originLine }) : null,
       el('div', { class: 'chat-meta' }, meta));
   }
@@ -3520,7 +3528,28 @@ class ChatsPage {
     const ref = mediaRefFor(v.ref, v.slackKey);
     if (!ref) { btn.textContent = 'Not available here'; return; }
     let r;
+    const save = a.display === 'image' && this.saved?.media(this.device.record, refString(v.ref), a.sha256, a.savedId);
     try { r = await this.device.signedFetch('GET', `/mobile/media/${encodeURIComponent(a.sha256)}?ref=${encodeURIComponent(ref)}${ask}`, { signal: v.abort.signal }); } catch { box.__loading = false; btn.textContent = 'Retry'; return; }
+    const remember = bytes => {
+      const saved = v.savedWrite;
+      // Serialize background saves to avoid buffering several encrypted histories at once.
+      v.pictureWrite = Promise.resolve(v.pictureWrite).then(() => save(bytes, saved)).catch(() => {
+        // @silent-fallback-ok: a missing optional copy never changes live media.
+      });
+    };
+    if (save && (r.status === 403 || r.status === 410)) {
+      v.earlyPictures?.delete(a.sha256);
+      remember(null);
+    } else if (save && r.status === 404) {
+      // A temporarily unreachable holder also returns 404. Leave the live
+      // retry button independent of reading the reason for the failure.
+      v.pictureWrite = Promise.resolve(v.pictureWrite).then(async () => {
+        if ((await r.json())?.error !== 'not-found') return;
+        await save(null);
+      }).catch(() => {
+        // @silent-fallback-ok: an unreadable answer does not establish removal.
+      });
+    }
     if (!v.live) return;
     if (r.status === 202) {
       const d = await r.json().catch(() => ({}));
@@ -3533,11 +3562,18 @@ class ChatsPage {
     if (r.status === 401) { box.__loading = false; await this.handle401(); return; }
     if (!r.ok) { box.__loading = false; btn.textContent = 'Not available — Retry'; return; }
     // Only the allowlisted types become viewable; the blob's type comes from that list, never the response.
-    const small = ask !== '' && r.headers.get('X-Instar-Media-Variant') === 'preview';
-    const blob = new Blob([await r.arrayBuffer()], { type: small ? 'image/jpeg' : blobTypeFor(a.blobType) });
+    const variant = ask ? r.headers.get('X-Instar-Media-Variant') : null;
+    const small = variant === 'preview';
+    const bytes = await r.arrayBuffer();
+    const blob = new Blob([bytes], { type: small ? 'image/jpeg' : blobTypeFor(a.blobType) });
     if (!v.live) return;
     const url = URL.createObjectURL(blob);
     this.blobUrls.add(url);
+    if (save && ask && (small || (variant == null && bytes.byteLength <= 200_000))) {
+      // A quick local read can paint before the first complete history arrives.
+      if (v.savedWrite) remember(bytes);
+      else (v.earlyPictures ||= new Map()).set(a.sha256, () => remember(blob));
+    }
     v.media.set(small ? `small:${a.sha256}` : a.sha256, url);
     this.showMedia(a, box, btn, url, { open: whole ? null : open });
   }

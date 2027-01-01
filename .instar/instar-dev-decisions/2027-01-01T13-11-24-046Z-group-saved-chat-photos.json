@@ -1,0 +1,133 @@
+{
+  "ts": "2027-01-01T13:11:24.046Z",
+  "slug": "group-saved-chat-photos",
+  "headCommit": "f2751fe81495711b8870aa490a9ce54b81928f48",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 231,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chat-outbox.js",
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/saved-chats.js"
+    ],
+    "addedLines": 210,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b9b8b97096057f717fc8d5a2fabf1ce458fb9c059a5a9bb5412e3cc12314aae5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One page saves more of a chat it already saves. Tests cover the limit, sign-out, refusals, passing failures, a message that is gone, an older tab and a full browser.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T13-11-01-444Z-group-saved-chat-photos-bc2adbb1.json",
+      "hash": "163280a4a268dbd6dacd9e52c971544f3369e5e7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-saved-chat-photos.md",
+      "hash": "41ca820cf1467e7e5f1fb8491dff3db29c3dfaa4",
+      "stagedHash": "41ca820cf1467e7e5f1fb8491dff3db29c3dfaa4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 25
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 155
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 105
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 61
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 271
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 141
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 282
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 142
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 147
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1570
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2021
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chat-outbox.js",
+        "added": 106,
+        "deleted": 6,
+        "baseBlob": "64dfefbd993b45ab7bab62d01cf759534a4d9b8d",
+        "stagedBlob": "8a7b8d184bb78f9c299e2aeb74994af7a83a5236"
+      },
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "92eba77c8e64034edb5d2580dbcb6ebc004ccffd",
+        "stagedBlob": "2b43c03f79b1ed938256e5527e9ccc3314425fa4"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 43,
+        "deleted": 7,
+        "baseBlob": "1f17dabc6f5aa1dc49a0cb2cbe1ffcacf79daf38",
+        "stagedBlob": "5344d560f165c542c36181c358fd53aab53ff773"
+      },
+      {
+        "path": "dashboard/console/saved-chats.js",
+        "added": 58,
+        "deleted": 8,
+        "baseBlob": "b2019e1eabac86107095e7bc96b8ac1bc51441b3",
+        "stagedBlob": "4a2a6c75b73133cc1c3c19297736d614b91e7111"
+      }
+    ]
+  }
+}
