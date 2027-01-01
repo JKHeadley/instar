@@ -53661,6 +53661,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const resolvedPurpose = typeof purpose === 'string' && purpose.trim().length > 0
       ? purpose.trim().slice(0, 1024)
       : undefined;
+    const senderKey = forwardedFromMachine ? 'forwarded' : resolvedOriginTopicId ? 'topic:' + resolvedOriginTopicId
+      : typeof originSessionName === 'string' && originSessionName.trim() ? 'session:' + originSessionName.trim() : undefined;
+    const askedForReply = req.body.report !== true && (req.body.type === 'request' || req.body.type === 'query'
+      || waitForReply === true || !!resolvedOriginTopicId || !!resolvedPurpose);
 
     /**
      * Outbound origin capture (spec §5.2). Idempotent: handler returns the
@@ -54323,6 +54327,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                   // peer's handoff receipt finds it.
                   try {
                     ctx.a2aDeliveryTracker?.recordSent({
+                      askedForReply, senderKey,
                       messageId: msgId,
                       peerFp: resolvePeerFingerprint(localTarget) || localTarget.name,
                       peerName: localTarget.name,
@@ -54772,6 +54777,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       //   finish handler releases the claim (retry allowed).
       try {
         ctx.a2aDeliveryTracker?.recordSent({
+          askedForReply, senderKey,
           messageId: relayMsgId,
           peerFp: resolvedId,
           peerName: targetAgent,

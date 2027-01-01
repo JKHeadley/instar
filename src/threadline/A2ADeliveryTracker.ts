@@ -266,6 +266,9 @@ export const SWEEP_MAX_ROWS_PER_TICK = 500;
  * existing database upgrades in place and the migration is idempotent.
  */
 const ADDITIVE_COLUMNS: Array<[string, string]> = [
+  ['asked_for_reply', 'INTEGER NOT NULL DEFAULT 0'],
+  ['sender_key', 'TEXT'],
+  ['sender_notice_at', 'INTEGER'],
   ['relay_status', 'TEXT'],
   ['relay_status_at', 'TEXT'],
   ['relay_reason_code', 'TEXT'],
@@ -387,6 +390,8 @@ export class A2ADeliveryTracker {
    * double-inserts — and never resurrects a row already acked/failed.
    */
   recordSent(opts: {
+    askedForReply?: boolean;
+    senderKey?: string;
     messageId: string;
     peerFp: string;
     peerName?: string | null;
@@ -400,8 +405,8 @@ export class A2ADeliveryTracker {
     const info = this.db
       .prepare(
         `INSERT OR IGNORE INTO a2a_delivery
-           (message_id, peer_fp, peer_name, thread_id, subject, transport, state, sent_at, attempts, last_attempt_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'awaiting-ack', ?, 1, ?)`,
+           (message_id, peer_fp, peer_name, thread_id, subject, transport, state, sent_at, attempts, last_attempt_at, asked_for_reply, sender_key)
+         VALUES (?, ?, ?, ?, ?, ?, 'awaiting-ack', ?, 1, ?, ?, ?)`,
       )
       .run(
         opts.messageId,
@@ -412,6 +417,8 @@ export class A2ADeliveryTracker {
         opts.transport ?? null,
         now,
         now,
+        opts.askedForReply ? 1 : 0,
+        opts.senderKey ?? null,
       );
     // Collision visibility: INSERT OR IGNORE makes recordSent idempotent on a
     // RE-SEND of the same messageId, but message ids on the plaintext/local
@@ -502,6 +509,41 @@ export class A2ADeliveryTracker {
       UNION ALL SELECT last_accepted_at AS at FROM a2a_peer_inbound WHERE peer_fp=?)`)
       .get(peer, peer) as { at: string | null };
     return row.at ?? '';
+  }
+
+  // The delivery itself is the pending notice. Never put a sleeping session in a wake queue.
+  senderCandidates(since: string, through: string) {
+    const rows = this.db.prepare(`SELECT * FROM a2a_delivery
+      WHERE sender_notice_at IS NULL AND state != 'acked' AND sent_at BETWEEN ? AND ?
+        AND ((asked_for_reply = 1 AND (handed_off_at IS NOT NULL OR read_at IS NOT NULL OR held_at IS NOT NULL))
+          OR ${UNANSWERED_DELIVERY_ROWS})
+      ORDER BY sent_at, message_id`).all(since, through) as any[];
+    return rows.map(r => ({ entry: rowToEntry(r), asked: r.asked_for_reply === 1, senderKey: r.sender_key as string | null }));
+  }
+
+  pinSender(id: string, key: string): boolean {
+    return this.db.prepare('UPDATE a2a_delivery SET sender_key=? WHERE message_id=? AND sender_key IS NULL').run(key, id).changes === 1;
+  }
+
+  /** Reserve before handing off. A crash must never repeat a submitted letter. */
+  claimSenderNotice(peer: string, ids: string[], now: number, cooldown: number): boolean {
+    return this.db.transaction(() => {
+      const key = 'sender-notice:' + peer;
+      const last = this.db.prepare('SELECT value FROM a2a_meta WHERE key=?').get(key) as { value: string } | undefined;
+      if (last && now - Number(last.value) < cooldown) return false;
+      const mark = this.db.prepare(`UPDATE a2a_delivery SET sender_notice_at=?
+        WHERE message_id=? AND peer_fp=? AND state!='acked' AND sender_notice_at IS NULL`);
+      for (const id of ids) if (!mark.run(now, id, peer).changes) throw new Error('Delivery changed');
+      this.db.prepare('INSERT OR REPLACE INTO a2a_meta(key,value) VALUES (?,?)').run(key, String(now));
+      return true;
+    }).immediate();
+  }
+
+  releaseSenderNotice(peer: string, now: number): void {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM a2a_meta WHERE key=? AND value=?').run('sender-notice:' + peer, String(now));
+      this.db.prepare('UPDATE a2a_delivery SET sender_notice_at=NULL WHERE peer_fp=? AND sender_notice_at=?').run(peer, now);
+    }).immediate();
   }
 
   /** Only rows counted by the current dark-channel warning, never all old questions. */
@@ -986,7 +1028,7 @@ export class A2ADeliveryTracker {
     let darkSince: string | null = null;
     if (unanswered.n > 0 && unanswered.oldest) {
       const oldestMs = Date.parse(unanswered.oldest);
-      if (!Number.isNaN(oldestMs) && nowMs - oldestMs > queuedDarkAfterMs) {
+      if (!Number.isNaN(oldestMs) && nowMs - oldestMs >= queuedDarkAfterMs) {
         dark = true;
         darkSince = unanswered.oldest;
       }
