@@ -52,6 +52,23 @@ describe('HookEventReceiver', () => {
 
   // ── Event Reception ──────────────────────────────────────────
 
+  it('keeps main turn boundaries apart across helper stops and terminal reuse', () => {
+    const send = (event: string, agent_id?: string) => receiver.receive(makePayload({ event, agent_id, instar_session_id: 'first' }));
+    send('UserPromptSubmit');
+    send('Stop', 'child');
+    const read = (id: string) => (receiver as HookEventReceiver & {
+      latestTurn?: (id: string) => { active: boolean } | undefined;
+    }).latestTurn?.(id)?.active;
+    expect(read('first')).toBe(true);
+    expect(read('replacement')).toBeUndefined();
+    send('Stop');
+    send('PostToolUse');
+    expect(read('first')).toBe(false);
+    send('UserPromptSubmit');
+    send('SessionEnd');
+    expect(read('first')).toBe(false);
+  });
+
   describe('receive()', () => {
     it('stores an event and returns true', () => {
       const result = receiver.receive(makePayload());
