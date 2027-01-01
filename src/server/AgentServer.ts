@@ -1118,6 +1118,7 @@ export class AgentServer {
     senderBotId: string;
   }) => Promise<{ ok: boolean; agentMessage?: boolean; reason?: string }>;
   private routeContext: {
+    commitmentReplicaStore?: import('./routes.js').RouteContext['commitmentReplicaStore'];
     orderRuntime?: { ticker: { close(): Promise<void> } } | null;
     jobCoverageStop?: (() => void) | null;
     telegramOrigin?: import('../messaging/telegram-origin/TelegramOriginRuntime.js').TelegramOriginRuntime | null;
@@ -11658,6 +11659,7 @@ export class AgentServer {
   }
 
   async stop(): Promise<void> {
+    this.routeContext?.commitmentReplicaStore?.stop();
     try { this.authCallerRecord?.stop(); } catch { /* @silent-fallback-ok: a last flush never blocks shutdown */ }
     clearInterval(this.performanceExpiry);
     this.routeStartRecord?.close();
