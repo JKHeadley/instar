@@ -251,6 +251,20 @@ export async function signedPoolRouteGet(machineId: string, path: string, signal
   return answer;
 }
 
+/** Only an absent mesh permits the lazy credentialed callback. A null result here
+ * means the direct address was rejected. Never interpret a missing rule as no mesh. */
+export async function readPoolDisplay(peer: PoolPeerTarget, path: string, signal: AbortSignal,
+  direct: () => Promise<Response>, allow?: readonly string[]): Promise<Response | null> {
+  if (classifyPoolRouteGet(path) !== 'allowed') throw new Error('signed pool read refused: query shape not allowed');
+  if (poolRouteSignedRead) {
+    const answer = await signedPoolRouteGet(peer.machineId, path, signal);
+    if (!answer) throw new Error('signed pool read refused: no answer');
+    return answer;
+  }
+  if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: (peer.kind ?? 'last-known-url') as PeerEndpointSelection['kind'] }, allow).ok) return null;
+  return direct();
+}
+
 /** Whether a read of `path` goes over the signed mesh here, so no token is sent and the address check for tokens does not apply. */
 export function poolRouteGoesSigned(path: string): boolean {
   return poolRouteSignedRead !== null && classifyPoolRouteGet(path) !== 'unmanaged';

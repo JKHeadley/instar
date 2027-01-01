@@ -4,6 +4,10 @@ import express from 'express';
 import request from 'supertest';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { projectMaturationOutcome } from '../../src/monitoring/MaturationOutcome.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { mountJobCostRoutes } from '../../src/server/jobCostRoutes.js';
+import { createJobTriagePoolFetcher, mountJobTriageRoutes } from '../../src/server/jobTriageRoutes.js';
+import { JobTriageStateStore } from '../../src/scheduler/JobTriageStateStore.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 
 const projects: TempProject[] = [];
@@ -174,6 +178,107 @@ describe('blocker throughput pool schema honesty', () => {
       maturation: { eligible: 1, evaluated: 0, missedDue: 1, byStatus: { ready: 0, hold: 0, 'stale-evidence': 0, 'insufficient-evidence': 0, 'missing-contract': 0, 'invalid-contract': 0, 'missed-cadence': 0 }, features: [],
         outcomeContracts: { scope: 'current-d7-subjects', subjects: 1, declared: 1, missing: 0, invalid: 0 }, outcomeDetail: { featureId: 'one', subjectKnown: true, evidence } } }] };
   };
+
+  it('asks all seven display routes signed and never retries a refused peer with credentials', async () => {
+    const project = createTempProject();
+    projects.push(project);
+    const server = express();
+    const resolvePeerUrls = () => [
+      { machineId: 'peer-a', url: 'http://outside.invalid', kind: 'lan' },
+      { machineId: 'refused', url: 'http://127.0.0.1', kind: 'lan' },
+    ];
+    const direct = vi.fn(async (_url: unknown, _init?: unknown) => new Response('{}', { status: 403 }));
+    vi.stubGlobal('fetch', direct);
+    const store = new JobTriageStateStore({ file: project.stateDir + '/state/triage.json' });
+    const tokenRead = vi.fn(() => '');
+    const jobs = { resolvePeerUrls, get authToken() { return tokenRead(); } };
+    const cost = { schemaVersion: 1, slugs: [] };
+    mountJobCostRoutes(server, Object.assign(jobs, { report: { compute: async () => cost } }) as never);
+    mountJobTriageRoutes(server, { enabled: () => true, state: () => store, auditPath: project.stateDir + '/audit.jsonl',
+      machineId: 'local', fetchPool: createJobTriagePoolFetcher(jobs) });
+    const posture = { emergencyDisable: false, initialized: true, classes: [{ resource: 'pool-shared' }, { resource: 'local' }] };
+    const summary = outcomePeer();
+    const trend = { schemaVersion: 2, origins: [{ factors: [emptyTrend('request-to-persist'),
+      emptyTrend('clear-latency'), countTrend], maturation: { features: [] } }] };
+    let protection = false;
+    const analyzer = { settings: () => ({}), status: () => ({}), summary: () => ({}), mirrorStatus: () => ({}), readLocalFindingViews: () => [] };
+    server.use(createRoutes({
+      config: { projectName: 'test', projectDir: project.dir, stateDir: project.stateDir, port: 0,
+        authToken: AUTH, benchmarkDivergence: { enabled: true }, sessions: {}, scheduler: {} },
+      meshSelfId: 'local', resolvePeerUrls: () => protection ? [...resolvePeerUrls(), { machineId: 'asleep', url: 'http://asleep.invalid', kind: 'lan' }] : resolvePeerUrls(), startTime: new Date(),
+      listPoolMachines: () => [...resolvePeerUrls(), { machineId: 'absent' }, { machineId: 'asleep' }],
+      machinePoolRegistry: { getCapacity: (id: string) => id === 'asleep' ? { online: false } : null },
+      selfActionGovernor: { getPosture: () => posture }, benchmarkDivergenceAnalyzer: analyzer,
+      blockerLifecycleService: { available: () => true, localSummary: () => ({}), localTrend: () => ({}) },
+      sessionManager: { listRunningSessions: () => [] }, state: { getJobState: () => null, getSession: () => null },
+    } as never));
+    const views: Array<[string, string, unknown]> = [
+      ['/guards', '/guards', { machineId: 'claimed', guards: [] }],
+      ['/self-action-governor', '/self-action-governor', posture],
+      ['/jobs/cost?sinceDays=9', '/jobs/cost?sinceDays=9&scope=local', cost],
+      ['/jobs/triage?sinceHours=2.5&limit=3.5', '/jobs/triage?sinceHours=2.5&limit=3.5', { sessions: [], cooldowns: {} }],
+      ['/benchmark-divergence', '/benchmark-divergence', { findings: [] }],
+      ['/blocker-lifecycle/summary?feature=one', '/blocker-lifecycle/summary?sinceHours=24&feature=one&scope=local', summary],
+      ['/blocker-lifecycle/trend', '/blocker-lifecycle/trend?windowDays=7&scope=local', trend],
+    ];
+    const calls: string[] = [];
+    let mode = 'normal';
+    installPoolRouteGet(async (id, target) => {
+      calls.push(id + target);
+      if (id === 'refused' || mode === 'deny') return { ok: false, status: 403, reason: 'claim-unauthorized' };
+      if (mode === 'silent') throw new DOMException('late', 'TimeoutError');
+      const reply = views.find(v => v[1] === target);
+      return { ok: true, status: 200, result: { ok: true, status: 200, body: JSON.stringify(reply?.[2]) } };
+    });
+    const read = async (route: string) => {
+      protection = route.startsWith('/guards') || route.startsWith('/self-action-governor');
+      return (await request(server).get(route + (route.includes('?') ? '&' : '?') + 'scope=pool')
+      .set('Authorization', 'Bearer ' + AUTH)).body;
+    };
+    try {
+      for (const [route, target] of views) {
+        const result = await read(route);
+        expect(calls.splice(0).sort(), route).toEqual(['peer-a' + target, 'refused' + target]);
+        expect(direct).not.toHaveBeenCalled();
+        if (route.startsWith('/blocker-lifecycle')) {
+          expect(result.origins[1]).toMatchObject({ machineId: 'peer-a' });
+          expect(result.failures).toEqual([{ machineId: 'refused', reason: 'unreachable' }]);
+        } else if (route === '/guards' || route === '/self-action-governor') {
+          expect(result.pool.peersQueried).toBe(2);
+          expect(result.pool.failed).toEqual(expect.arrayContaining([
+            { machineId: 'absent', reason: 'no-known-url' }, { machineId: 'asleep', reason: 'offline' },
+            { machineId: 'refused', reason: 'unauthorized' },
+          ]));
+          expect(result.pool.machines).toMatchObject([route === '/guards'
+            ? { machineId: 'peer-a', identityMismatch: true, claimedMachineId: 'claimed' }
+            : { machineId: 'peer-a', classes: [{ resource: 'pool-shared' }] }]);
+        } else {
+          expect(result.pool.peersOk).toBe(1);
+          expect(result.pool.failed).toMatchObject([{ machineId: 'refused' }]);
+        }
+      }
+      summary.origins[0].maturation.outcomeDetail.featureId = 'two';
+      expect((await read(views[5][0])).failures).toContainEqual({ machineId: 'peer-a', reason: 'invalid-outcome-subject' });
+      mode = 'deny';
+      expect((await read('/guards')).pool.machines).toEqual([]);
+      mode = 'silent';
+      expect((await read('/guards?waiting=1')).pool.machines).toEqual([]);
+      mode = 'normal';
+      expect((await read('/guards')).pool.machines).toHaveLength(1);
+      mode = 'silent';
+      expect((await read('/guards?waiting=1')).pool.machines).toMatchObject([{ machineId: 'peer-a' }]);
+      expect(direct).not.toHaveBeenCalled();
+      expect(tokenRead).not.toHaveBeenCalled();
+    } finally { installPoolRouteGet(null); }
+    for (const route of ['/guards', '/self-action-governor']) {
+      const result = await read(route);
+      expect(result.pool.failed).toContainEqual({ machineId: 'peer-a', reason: 'url-rejected' });
+      expect(direct).toHaveBeenCalledWith('http://127.0.0.1' + route, expect.objectContaining({
+        headers: { Authorization: 'Bearer ' + AUTH },
+      }));
+    }
+    expect(direct).toHaveBeenCalledTimes(2);
+  });
 
   it('preserves scoped baseline evidence and declared-contract counts through the existing pool read', async () => {
     const res = await request(app(outcomePeer())).get('/blocker-lifecycle/summary?scope=pool&feature=one').set('Authorization', `Bearer ${AUTH}`);
