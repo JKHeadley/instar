@@ -509,4 +509,27 @@ describeMaybe('E2E: Job Run History lifecycle', () => {
       expect(stats.successRate).toBeNull();
     }
   });
+
+  it('keeps a started Gemini failure and a subsequent fallback as two distinct attempts', async () => {
+    const ledger = scheduler.getRunHistory();
+    const common = { slug: 'fixture-retry', requestedFramework: 'antigravity-cli', requestedModel: 'fixture-pin',
+      bodyHash: 'sha256:' + 'b'.repeat(64) };
+    const first = ledger.recordStart({ ...common, trigger: 'scheduled', sessionId: 'first-pane',
+      framework: 'antigravity-cli', routeBasis: 'manual' });
+    ledger.recordCompletion({ runId: first, result: 'failure' });
+    const second = ledger.recordStart({ ...common, trigger: 'retry:error', sessionId: 'second-pane',
+      framework: 'claude-code', model: 'haiku', routeBasis: 'fallback', reason: 'framework-disabled' });
+    ledger.recordCompletion({ runId: second, result: 'success' });
+    const get = (suffix: string) => request(app).get('/jobs/history?slug=fixture-retry' + suffix)
+      .set('Authorization', `Bearer ${AUTH_TOKEN}`).set('Connection', 'close');
+    const both = await get('');
+    expect(both.body.runs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...common, runId: first, result: 'failure', model: 'unknown', grade: 'ungraded' }),
+      expect.objectContaining({ ...common, runId: second, result: 'success', model: 'haiku', routeBasis: 'fallback' }),
+    ]));
+    expect(both.body.total).toBe(2);
+    const fallback = await get('&framework=claude-code');
+    expect(fallback.body.runs).toMatchObject([{ runId: second }]);
+    expect(fallback.body.stats).toMatchObject({ totalRuns: 1, failures: 0 });
+  });
 });

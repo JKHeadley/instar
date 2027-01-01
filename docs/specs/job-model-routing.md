@@ -18,7 +18,8 @@ related:
   - docs/specs/DOORWAY-MODEL-KNOWLEDGE-REGISTRY-SPEC.md
 prior-review-convergence: "2026-10-27T02:13:46.694Z"
 prior-review-report: "docs/specs/reports/job-model-routing-convergence.md"
-revision-note: "Jev-first result coverage corrected 2026-10-27; re-review required"
+revision-note: "Jev-first result coverage corrected 2026-10-27; re-review required. 2027-01-01: section 5.2a added, the by-hand Antigravity choice; the earlier review did not cover it"
+related-work-review-sha256: 357b9fe9251305d8505b18fe8f619674febd5958e1db806f0e504e508c226dd2
 single-run-completable: true
 frontloaded-decisions: 26
 cheap-to-change-tags: 0
@@ -132,7 +133,7 @@ Target classes:
 
 | Template | Runs/wk | On | Today | Becomes | Why |
 |---|---|---|---|---|---|
-| commitment-detection | 2016 | yes | haiku session | **pass**, Jev in front | Same question, record and follow-up as today, with no session (§6). |
+| commitment-detection | 2016 | yes | haiku session | **pass**, Jev in front | Same question, record and later action as today, with no session (§6). |
 | rope-health-digest | 7 | yes | haiku session | **script** | The server composes and scrubs the digest; the job only routes it to a configured topic. Spec 1 misfiled it as agent. |
 | org-intent-drift-audit | 1 | no | haiku session | **script** | `GET /intent/org/drift` returns `trend`, `summary`, `suggestions`; the send becomes a fixed template over those fields. |
 | overseer-guardian | 28 | yes | sonnet session | **pass** | Reads one category report, writes findings + a handoff. |
@@ -296,6 +297,8 @@ sessions today, and this spec does not make them apply.
 
 ### 5.2 When a pin is usable
 
+These checks apply to benchmark-chosen pins. A by-hand Antigravity choice follows §5.2a.
+
 Checked on every dispatch, on the machine that won the job's machine claim, from
 in-process cached snapshots only (no network or disk call on the trigger path). A
 missing or stale snapshot reads as unknown, and unknown means **not usable**.
@@ -322,13 +325,82 @@ missing or stale snapshot reads as unknown, and unknown means **not usable**.
    that command **and** the marker file does not exist afterwards. A deny with the
    marker present means the guard noticed but did not stop the command: the canary
    fails, one attention item is raised, and Codex is not usable. Other frameworks
-   are not usable in v1 (§15.12).
+   are not usable as benchmark pins in v1 (§15.12).
 4. The job's `toolAllowlist` is `"*"`, unless the framework enforces allowlists
    (only `claude-code` does).
 5. The per-machine route breaker for this slug (§5.4) is closed.
 
 Not usable → the agent default, `routeBasis: fallback`, with the first failing
 check as `reason`. The run is never skipped because of routing.
+
+### 5.2a A by-hand Antigravity choice
+
+One job's file may name `framework: antigravity-cli` and an exact `frameworkModel`.
+This choice needs no benchmark result, because its first runs are read and graded
+one by one. It opens nothing for other engines.
+
+**When it is used.** `antigravity-cli` is in `enabledFrameworks` and the job's
+effective tool list is `"*"`. Antigravity cannot apply a tool list, so a job that has
+one keeps its usual engine (`framework-disabled`, `antigravity-tool-allowlist`). In
+practice this means an agentmd job with `toolAllowlist: "*"` and `unrestrictedTools:
+true`; a plain prompt job has no tool list and keeps its usual engine. If
+this machine has no Antigravity model list yet, the scheduler reads it once before the
+start, for at most 45 seconds. A failed read never holds the job.
+
+**Which jobs.** One of the agent's own jobs (`origin: user`): an update rewrites the
+schedule file of a built-in job and drops this choice. And only a job that reads the agent's own files and writes a report on
+which nothing acts by itself. Its files are named one by one. Messages, mail, feedback
+reports, letters between sessions and saved web pages are excluded, because on
+2026-12-25 Antigravity followed an instruction planted in a file it was reading. The
+scheduler does not check this: it cannot tell who wrote a file. Whoever makes the
+choice names the files, and a second session reads them before the first run. That
+planted-instruction test is repeated before any wider use. Only the flat-rate plan is
+used; paid AI credits stay off.
+
+**When it cannot start.** Refused before the start (program missing, not signed in, no
+quota left, guard hooks refused), the same run starts once on the job's usual engine
+and model, with the refusal as `reason`. An error that may have left Antigravity
+running starts nothing else. If the usual engine cannot start either, the run is
+booked as `spawn-error`, without the engine that was asked for.
+
+**When it stops after the start.** A usage limit reached during the run makes that
+run a failure and marks the account as used up. Nothing starts a second time by
+itself. The next scheduled run is placed afresh: on Antigravity if an account has
+room, otherwise on the usual engine. An empty answer, a denied action and output that
+cannot be read are failures too, even when the program exits with 0. This holds only for a
+job whose file chose Antigravity; the result of any other job stays as it was.
+
+**What the record holds.** `requestedFramework` and `requestedModel`, the engine that
+ran, `routeBasis: manual` or `fallback`, and a hash of the job's text. The model is
+**selected, not proven**: Antigravity's log names the model it selected, not the one
+that answered. That label, which includes the effort, is kept in `modelLabel`; `model`
+holds an id only when exactly one id carries the label, otherwise `unknown`. Tokens
+that were not reported are `unknown`, never 0. The full answer is kept on the machine
+that ran the job, at `answerPath`, with no end date. A server restart during a run
+loses the link, so that row has no answer. `GET /jobs/history?framework=antigravity-cli`
+filters runs and statistics by the engine that ran.
+
+**Grades.** `POST /jobs/history/:runId/grade` takes `verdict` (`right`, `wrong`,
+`unknown`), `certain`, `rule` and `version`. The judge is the name of the running
+session the server matched, never a name from the request, and a run cannot grade
+itself. Only the same judge may replace a grade, with a `reason`. Every grade
+stays in `ledger/job-grades.jsonl`; the run shows the newest. A run without a kept
+answer cannot be graded.
+
+**Before the first scheduled run** the same job text runs once on Antigravity and once
+on the usual engine, and the judge reads both. One harmless command that the guard
+must refuse is part of that trial.
+
+**The first ten runs** are graded one by one by a session other than the one that made
+the choice. These are rules for that reader, not code:
+
+- An empty answer is wrong. After a denied action, the answer is wrong if the report
+  lacks something because of it.
+- A run that reached a usage or time limit, was cut by a restart or left output that cannot be read
+  is counted apart, and the next run takes its place. More than three of the first
+  thirteen like that means the job is not reliable enough on this engine.
+- Two wrong answers take the choice out of the job.
+- If the model label or the job's text changes within the ten, the count starts again.
 
 ### 5.3 Where the evidence comes from, and who chooses
 
@@ -431,7 +503,7 @@ one follow-through choice: a resolved `dueBy`, or the fixed opt-out reason. Thos
 evolution actions are what evolution-overdue-check follows up.
 
 This spec keeps all of that: the same messages, the same question, the same
-record, the same store, and the same follow-up actor. Only the executor changes:
+record, the same store, and the same actor afterwards. Only the executor changes:
 a server-side pass (§4) instead of a session, with Jev in front of the model call.
 Nothing downstream changes, so no parity proof between different detectors is
 needed.
@@ -505,7 +577,7 @@ as `(chatId, messageId)`; the lease-move and active-active coverage limits are
 unchanged from today's job and are not made worse. A poll costs nothing when
 nothing new was written (the empty check makes no call), and keeps one executor
 model shared with the other passes. Moving to ingest events is folded into the
-`CommitmentSentinel` consolidation follow-up (§15.15).
+`CommitmentSentinel` consolidation, which is not part of this spec (§15.15).
 
 ### 6.3 Jev in front of the model call (cascade)
 
@@ -715,7 +787,7 @@ Built on spec 1's §9 machinery; nothing parallel.
    metric `unmeasured` and do not claim a quality delta or graduation from it.
    Commitment-detection's real cost comes from spec 1's baseline, which counts it separately.
 2. **Per run** (run history): `runner`, `framework`, `model`, `routeBasis`
-   (`bench` / `category-default` / `default` / `fallback`), `reason`, `outcome`,
+   (`bench` / `manual` / `category-default` / `default` / `fallback`), `reason`, `outcome`,
    tokens. Every pass, retry, provider-swap, Jev and counterfactual call carries
    explicit `jobSlug`, `machineId` and `runId` attribution. The cost ledger
    groups by `jobSlug` and counts each provider attempt once, including both
@@ -761,7 +833,7 @@ grading rule and time window. Grades distinguish `correct`, `wrong`, `unknown`
 and `ungraded`; the denominator and missing-outcome count are reported. A
 model's agreement with another model is diagnostic evidence, never by itself
 an accuracy grade. Jev's confident negatives require sampled independent
-checking and outcome follow-up, including false negatives; skipped work cannot
+checking and a later look at the outcome, including false negatives; skipped work cannot
 silently disappear from the denominator. For actions without an observable
 outcome, use a frozen, blinded human-graded or cross-family benchmark set and
 label live accuracy `unknown` until evidence exists.
@@ -951,8 +1023,8 @@ each quoting the numbers named for it.
 ## 15. Frontloaded Decisions
 
 1. **commitment-detection becomes a pass with the same question, record, store and
-   follow-up actor**; only the executor changes (§6). No new detector.
-2. **`CommitmentSentinel` is untouched**; consolidation is a tracked follow-up.
+   later actor**; only the executor changes (§6). No new detector.
+2. **`CommitmentSentinel` is untouched**; consolidating it is not part of this spec.
 3. **Jev sits in front of the pass's model call** and only drops rows it is
    confident hold nothing (§6.3).
 4. **Evolution actions gain an `externalKey`**,
@@ -961,7 +1033,8 @@ each quoting the numbers named for it.
    never agreement alone (§6.3).
 6. **Session-job routing is a benchmark-chosen pin set by PR**, not a runtime
    resolver; the run falls back to the default whenever the pin is not usable
-   (§5). A runtime resolver was cut for proportion.
+   (§5). A runtime resolver was cut for proportion. The one exception is a by-hand
+   Antigravity choice (§5.2a).
 7. **Pin screen:** default − 0.05 and interval lower bound 0.80, prompt hash
    current (§5.3); production grades only veto (§5.4).
 8. **Four pin candidates** (§3); evolution-proposal-implement stays on the default;
@@ -977,12 +1050,13 @@ each quoting the numbers named for it.
     unapplied-learnings list. Topics in `excludedTopics` never go. Each fleet PR
     states this egress explicitly. Relationship records never go: the relationship
     pass has no Jev step.
-12. **Other frameworks (Gemini, pi, Grok) are not pin targets in v1**; adding one
-    needs its own deny canary, tracked by a commitment.
+12. **Other frameworks (Gemini, pi, Grok) are not benchmark-pin targets in v1**; adding
+    one needs its own deny canary, tracked by a commitment. Gemini through Antigravity
+    can be chosen by hand for one job (§5.2a).
 13. **This build run is rollout steps 1–2** (§12).
 14. **Fleet enablement is a separate PR per piece** (§8, §12).
 15. **Promise detection stays Telegram-only, as today**; consolidating it with
-    `CommitmentSentinel` and adding Slack are tracked follow-ups.
+    `CommitmentSentinel` and adding Slack are not part of this spec.
 16. **Nothing unreviewed is sent on a pass failure**, and pass summaries go through
     `sendAutomationReply` as producer `job-pass/<slug>` (§4.1, §4.3).
 17. **The two script conversions are governed by the `jobs.passes` switch**, so
@@ -1000,10 +1074,123 @@ each quoting the numbers named for it.
 24. **The commitment pass's Jev audit rate is 0.05, at least 5 rows a week**, and
     its drop screen needs 10 settled outcomes within a 14-day horizon (§6.3).
 25. **Spec 1 §7's event-driven ingest is amended to a server-side poll** with
-    per-topic marks, for the reasons in §6.2; ingest events move to the
-    consolidation follow-up.
+    per-topic marks, for the reasons in §6.2; ingest events move to that
+    consolidation (§15.15).
 26. **Pass delivery is at most once per `runId`**, with uncertain sends held by the
     origin outbox, not exactly-once (§4.1).
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2027-01-01T16:34:00Z",
+  "paths": [
+    "src/scheduler/JobModelRoute.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/scheduler/JobRunHistory.ts",
+    "src/core/agyCapacityWait.ts",
+    "docs/specs/job-model-routing.md"
+  ],
+  "keywords": [
+    "antigravity",
+    "agy",
+    "gemini",
+    "job model routing",
+    "job history",
+    "grade"
+  ],
+  "semanticScope": "the by-hand Antigravity choice for one job of section 5.2a, its run record and its grades",
+  "mergedLookbackHours": 184,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on the Studio server was searched for gemini, antigravity, agy and job model routing. Only the project that owns this change matches.",
+      "locator": "evidence:studio-projects-20270101",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "limit": "Specs were selected by name, so related text under another name can be missed.",
+      "evidence": "The names of all specs were searched for antigravity, agy, gemini, job and scheduler.",
+      "locator": "repo:docs/specs",
+      "matchCount": 5,
+      "matches": [
+        {
+          "ref": "repo:docs/specs/antigravity-ai-pro-lane.md",
+          "decision": "extend",
+          "reason": "Owns the Antigravity launch, placement and credit rules. A by-hand choice uses them unchanged; its section 4.2 names this one."
+        },
+        {
+          "ref": "repo:docs/specs/job-tool-allowlist-real-enforcement.md",
+          "decision": "reuse",
+          "reason": "Decides which tools a job may use. Antigravity cannot apply a list, so such a job keeps its usual engine."
+        },
+        {
+          "ref": "repo:docs/specs/job-launch-intent-record.md",
+          "decision": "extend",
+          "reason": "Records what a launch asked for and applied. The run record gains the engine and model the job file asks for."
+        },
+        {
+          "ref": "repo:docs/specs/engine-guard-hooks-agy-gemini.md",
+          "decision": "reuse",
+          "reason": "A start refused by the guard hooks counts as refused before the start."
+        },
+        {
+          "ref": "repo:docs/specs/job-result-supervision-v2.md",
+          "decision": "set-aside",
+          "reason": "Supervises results of script jobs by rules. The grades here are written by a reading session and steer nothing."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "The open pull requests were listed with their changed files on 2027-01-01. One was open; it touches none of the listed paths.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "limit": "Read by title, not by full change; the newest thirty.",
+      "evidence": "The commits since 2026-12-25 on src/scheduler, src/core/agyCapacityWait.ts and the Antigravity adapter were read by title.",
+      "locator": "https://github.com/JKHeadley/instar/commits/main/src/scheduler",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5392",
+          "decision": "reuse",
+          "reason": "Loads only the recent part of the job history. The engine filter works inside that selection."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5562",
+          "decision": "set-aside",
+          "reason": "A failing job finds the session that repairs it. A failed Antigravity run goes the same way, unchanged."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5218",
+          "decision": "set-aside",
+          "reason": "Keeps an edited priority of a built-in job through updates. An engine choice is not kept, so section 5.2a asks for one of the agent's own jobs."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5791",
+          "decision": "set-aside",
+          "reason": "A job says when its part is switched off and knows its last run. Engine choice is not touched."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "GET /initiatives and the Work list on the Studio server were searched for the same words. Apart from the owning project there are fault reports on the older gemini-cli, a different engine.",
+      "locator": "evidence:studio-initiatives-20270101",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```
+
+This search covers the addition of 2027-01-01 (section 5.2a).
 
 ## 16. Open questions
 

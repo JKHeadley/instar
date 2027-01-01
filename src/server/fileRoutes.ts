@@ -103,6 +103,10 @@ function isBinaryFile(filePath: string, buffer?: Buffer): boolean {
 export const NEVER_SERVED_PREFIXES = [
   'logs/startup-answers',
   '.instar/logs/startup-answers',
+  'ledger/job-answers/',
+  '.instar/ledger/job-answers/',
+  'ledger/job-grades.jsonl',
+  '.instar/ledger/job-grades.jsonl',
   'logs/studio-serving-trace',
   '.instar/logs/studio-serving-trace',
   // machine-self-assertion FD9: this manifest is the single mechanical list of

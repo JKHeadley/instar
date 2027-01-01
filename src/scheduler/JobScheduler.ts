@@ -56,10 +56,12 @@ import { JobRunHistory, isSideRun, type JobRun } from './JobRunHistory.js';
 import { JobSupervisionStore } from './JobSupervisionStore.js';
 import { projectSupervisionEvidence, SUPERVISION_EVIDENCE_POLICY } from './JobSupervisionEvidence.js';
 import { jobSupervisionRolloutState } from './JobSupervisionRollout.js';
-import { decideJobModelRoute, type JobRouteDecision, type JobRouteEvidence } from './JobModelRoute.js';
+import { decideJobModelRoute, decideManualJobRoute, type JobRouteDecision, type JobRouteEvidence } from './JobModelRoute.js';
+import { agyRefusalBeforeStart } from '../core/agyCapacityWait.js';
+import { agyModelSnapshot, refreshAgyModelSnapshot } from '../providers/adapters/antigravity-cli/models.js';
 import { SkipLedger } from './SkipLedger.js';
 import { classifySessionDeath } from '../monitoring/QuotaExhaustionDetector.js';
-import type { SessionManager } from '../core/SessionManager.js';
+import type { AgyJobEvidence, SessionManager } from '../core/SessionManager.js';
 import type { StateManager } from '../core/StateManager.js';
 import type { QuotaTracker } from '../monitoring/QuotaTracker.js';
 import type { CanRunJobResult, IntelligenceProvider, MessagingAdapter, SkipReason } from '../core/types.js';
@@ -3379,21 +3381,26 @@ export class JobScheduler {
     const allowlistResolution = JobScheduler.resolveAllowlist(job);
     let route: JobRouteDecision = { routeBasis: 'default', reason: 'no-pin' };
     if (job.framework !== undefined || job.frameworkModel !== undefined) {
-      let evidence: JobRouteEvidence = { enabled: false, auditReady: false, enabledFrameworks: new Set() };
-      try {
-        evidence = this.jobRouteEvidence?.(job) ?? evidence;
-      } catch {
-        // A broken cache read cannot prevent the job from running normally.
+      const pin = { slug: job.slug, framework: job.framework, frameworkModel: job.frameworkModel,
+        toolAllowlist: allowlistResolution.allowlist };
+      const enabled = this.readAgentConfig()?.enabledFrameworks;
+      const manual = decideManualJobRoute(pin, new Set(Array.isArray(enabled) ? enabled as string[] : []));
+      if (manual) {
+        route = manual;
+      } else {
+        let evidence: JobRouteEvidence = { enabled: false, auditReady: false, enabledFrameworks: new Set() };
+        try {
+          evidence = this.jobRouteEvidence?.(job) ?? evidence;
+        } catch {
+          // @silent-fallback-ok: a broken cache read cannot prevent the job from running normally.
+        }
+        evidence = { ...evidence, auditReady: JOB_MODEL_ROUTING_AUDIT_READY && evidence.auditReady };
+        route = decideJobModelRoute(pin, evidence);
       }
-      evidence = { ...evidence, auditReady: JOB_MODEL_ROUTING_AUDIT_READY && evidence.auditReady };
-      route = decideJobModelRoute(
-        { slug: job.slug, framework: job.framework, frameworkModel: job.frameworkModel,
-          toolAllowlist: allowlistResolution.allowlist },
-        evidence,
-      );
     }
-    const requestedModel = route.routeBasis === 'bench' ? route.model : model;
-    const requestedFramework = route.routeBasis === 'bench' ? route.framework : undefined;
+    const pinned = route.routeBasis === 'bench' || route.routeBasis === 'manual' ? route : null;
+    const requestedModel = pinned ? pinned.model : model;
+    const requestedFramework = pinned?.framework;
     // EVO-008: decide whether the tool list is APPLIED. The clamp/not-enforced wording is
     // emitted only AFTER the launch, from what the launch actually did (spec §7).
     const toolDecision = JobScheduler.resolveToolEnforcement(job, allowlistResolution, this.toolAllowlistEnforcementGate());
@@ -3457,11 +3464,21 @@ export class JobScheduler {
       : undefined;
     let gateSpawnAccepted = false;
     this.activeSessionSpawns.add(job.slug);
-    const spawn = (jobMode?: { text: string; markerVersion: string }) => this.sessionManager.spawnSession({
+    let manualRefusal: string | undefined;
+    // Keep the binding per spawn, even when another attempt starts for the same job.
+    let attemptId: string | undefined;
+    let earlyEvidence: AgyJobEvidence | undefined;
+    const onAgyJobEvidence = (evidence: AgyJobEvidence) => {
+      if (attemptId) this.runHistory.recordAgyEvidence(attemptId, evidence);
+      else earlyEvidence = evidence;
+    };
+    const spawnOn = (jobMode: { text: string; markerVersion: string } | undefined, usualEngine: boolean) => this.sessionManager.spawnSession({
       name: sessionName,
       prompt,
-      model: requestedModel,
-      framework: requestedFramework,
+      model: usualEngine ? model : requestedModel,
+      framework: usualEngine ? undefined : requestedFramework,
+      onAgyJobEvidence,
+      ...(route.routeBasis === 'manual' && !usualEngine ? { noEngineFallback: true } : {}),
       jobSlug: job.slug,
       triggeredBy: `scheduler:${reason}`,
       maxDurationMinutes: job.expectedDurationMinutes,
@@ -3482,6 +3499,19 @@ export class JobScheduler {
       ...(job.codeMode !== undefined ? { codeMode: job.codeMode } : {}),
       ...(jobMode ? { jobMode } : {}),
     });
+    // A by-hand engine that refuses before its start (missing, signed out, no quota left) never
+    // costs the run: the same run starts once on the job's usual engine and model.
+    const spawn = (jobMode?: { text: string; markerVersion: string }) => route.routeBasis !== 'manual'
+      ? spawnOn(jobMode, false)
+      : (agyModelSnapshot() ? spawnOn(jobMode, false)
+        // The shared probe resolves to null on failure. An unavailable list only costs us the model ID.
+        : refreshAgyModelSnapshot().then(() => spawnOn(jobMode, false))).catch((err: unknown) => {
+        const refusal = agyRefusalBeforeStart(err);
+        if (!refusal) throw err;
+        manualRefusal = refusal;
+        console.warn(`[scheduler] job "${job.slug}" runs on its usual engine: ${refusal}`);
+        return spawnOn(jobMode, true);
+      });
     // Ordinary launches must register their run before an immediate completion can observe it.
     const preparation = toolDecision.refuse ? undefined : this.prepareJobMode(job, sessionName);
     const spawnPromise = toolDecision.refuse
@@ -3512,13 +3542,14 @@ export class JobScheduler {
         slug: job.slug,
         sessionId: sessionName,
         trigger: reason,
-        model: session?.model ?? requestedModel ?? job.model,
+        model: session?.model ?? (manualRefusal ? model : route.routeBasis === 'manual' ? 'unknown' : requestedModel) ?? job.model,
         framework: session?.framework,
-        routeBasis: route.routeBasis === 'bench' &&
-          (session?.framework !== route.framework || session?.model !== route.model) ? 'fallback' : route.routeBasis,
-        reason: route.routeBasis === 'fallback' ? route.reason :
-          route.routeBasis === 'bench' && session?.framework !== route.framework ? 'spawn-framework-fallback' :
-          route.routeBasis === 'bench' && session?.model !== route.model ? 'spawn-model-fallback' : undefined,
+        ...(job.framework !== undefined ? { requestedFramework: job.framework, requestedModel: job.frameworkModel } : {}),
+        routeBasis: manualRefusal ? 'fallback' : pinned &&
+          (session?.framework !== pinned.framework || (pinned.routeBasis === 'bench' && session?.model !== pinned.model)) ? 'fallback' : route.routeBasis,
+        reason: manualRefusal ?? (route.routeBasis === 'fallback' ? route.reason :
+          pinned && session?.framework !== pinned.framework ? 'spawn-framework-fallback' :
+          route.routeBasis === 'bench' && session?.model !== route.model ? 'spawn-model-fallback' : undefined),
         origin: observability.origin,
         resolvedPath: observability.resolvedPath,
         bodyHash: observability.bodyHash,
@@ -3535,6 +3566,8 @@ export class JobScheduler {
           developmentReviewObservation: { wouldSkip: wouldSkipDevelopmentReview, nativeSessionId: session.id },
         } : {}),
       });
+      attemptId = runId;
+      if (earlyEvidence) this.runHistory.recordAgyEvidence(runId, earlyEvidence);
       this.activeRunIds.set(sessionName, runId);
       this.recordLaunchIntentEvidence(job.slug, runId, session);
 
@@ -3597,7 +3630,7 @@ export class JobScheduler {
         slug: job.slug,
         trigger: reason,
         error: errorMsg,
-        model: requestedModel ?? job.model,
+        model: (manualRefusal ? model : requestedModel) ?? job.model,
         toolEnforcement: toolDecision.confinedTools || toolDecision.refuse
           ? (/confined-tools-unavailable/.test(errorMsg) ? 'confine-refused' : 'confine-failed')
           : toolDecision.reason,
@@ -5661,8 +5694,11 @@ export class JobScheduler {
       origin = 'user';
     }
 
-    const bodyHash = isAgentMd && typeof job.body === 'string'
-      ? `sha256:${crypto.createHash('sha256').update(job.body).digest('hex')}`
+    // Hash the stable job text before the per-run headers and handoff are attached.
+    const source = isAgentMd ? job.body : job.execute.type === 'prompt' ? job.execute.value
+      : `${job.execute.type === 'skill' ? '/' : ''}${job.execute.value}${job.execute.args ? ' ' + job.execute.args : ''}`;
+    const bodyHash = typeof source === 'string'
+      ? `sha256:${crypto.createHash('sha256').update(source).digest('hex')}`
       : null;
 
     const frontmatterHash = isAgentMd
