@@ -391,31 +391,26 @@ describe('the page', () => {
     }
   });
 
-  it('shows the open question once before the approval button on the tile', async () => {
-    for (const c of [printCard(), printCard(question)]) {
-      const { main } = await render(c);
+  it('a card that waits for approval names its question as the next step and offers no answer yet', async () => {
+    for (const status of ['needs-approval', 'not-started']) for (const c of [printCard(), printCard(question), printCard('Approve the garden brochure.', [])]) {
+      const { main } = await render({ ...c, status });
       const tile = main.querySelector('.work-card');
-      expect(tile.textContent.split(question)).toHaveLength(2);
-      if (c.brief.ask === question) {
-        expect(tile.querySelector('.wc-ask')?.textContent).toBe(question);
-        expect(tile.querySelector('.wc-tile-ask')).toBeNull();
-      }
-      expect(tile.querySelector('.wc-tile-foot button').textContent).toBe('Approve');
-      expect(tile.textContent.indexOf(question)).toBeLessThan(tile.textContent.lastIndexOf('Approve'));
-    }
-  });
-
-  it('shows the open question once above the answer choices on the opened approval card', async () => {
-    for (const c of [printCard(), printCard(question), printCard('Approve the garden brochure.', [])]) {
-      const { main } = await render(c);
-      main.querySelector('.work-open').click();
+      tile.querySelector('.work-open').click();
       const sheet = document.querySelector('.sheet');
       const words = sheet.querySelector('.wc-hero').textContent + sheet.querySelector('.wc-decide').textContent;
       expect(words.split(question)).toHaveLength(2);
-      const answer = sheet.querySelector('.work-answer button').textContent;
-      expect(answer).toBe(c.question.options[0] || 'Send answer');
-      expect(words.indexOf(question)).toBeLessThan(words.indexOf(answer));
+      const line = c.brief.ask === question ? 'You can answer this after you approve.' : `After you approve, this question follows: ${question}`;
+      expect(tile.textContent.split(question)).toHaveLength(2);
+      expect(tile.querySelector('.wc-tile-foot button').textContent).toBe('Approve');
+      expect(tile.querySelector('.wc-tile-foot').nextElementSibling.textContent).toBe(line);
+      expect(sheet.querySelector('.wc-decide .work-actions').nextElementSibling.textContent).toBe(line);
+      expect(sheet.querySelector('.work-answer')).toBeNull();
+      const buttons = [...sheet.querySelectorAll('.wc-decide button')].map(b => b.textContent);
+      expect(buttons[0]).toBe('Approve');
+      for (const answer of ['Linen', 'Gloss', 'Send answer']) expect(buttons).not.toContain(answer);
     }
+    const { main } = await render({ ...printCard(), phoneOnly: true }); // only the phone approves it: no Approve here to follow
+    expect(main.querySelector('.work-card').textContent).not.toContain('After you approve');
   });
 
   it('keeps an old question off a finished tile but shows it once before the answer on opening', async () => {
@@ -432,23 +427,6 @@ describe('the page', () => {
     expect(decide.textContent.split(question)).toHaveLength(2);
     expect(decide.querySelector('.work-answer button').textContent).toBe('Linen');
     expect(decide.textContent.indexOf(question)).toBeLessThan(decide.textContent.indexOf('Linen'));
-  });
-
-  it('opens the answer from the tile and separates approval, answers and dismissal', async () => {
-    for (const options of [['Linen', 'Gloss'], []]) {
-      const { main } = await render(printCard('Approve the garden brochure.', options));
-      const link = main.querySelector('.work-card .work-open-answer');
-      expect(link?.textContent).toBe('Open card to answer');
-      link.click();
-      const decide = document.querySelector('.sheet .wc-decide');
-      const answers = decide.querySelector('.work-answer').closest('.work-actions');
-      expect(answers.previousElementSibling.textContent).toBe(question);
-      expect(answers.previousElementSibling.previousElementSibling.textContent).toContain('Approve');
-      expect(answers.textContent).toBe(options.length ? 'LinenGloss' : 'Send answer');
-      expect(answers.nextElementSibling.textContent).toContain('Decline');
-    }
-    const { main } = await render({ ...printCard(), question: null });
-    expect(main.querySelector('.work-open-answer')).toBeNull();
   });
 
   it('a tile: status chip, title, the ask, since when, and exactly one main button', async () => {
