@@ -80,7 +80,7 @@ async function legacyRequest(summary: string[], adapter: 'device' | 'telegram' =
   const store = new TrustJourneyStore(new LocalFileTrustSink(path.join(dir, 'trust-journey.jsonl')), () => now);
   const device: DeviceSnapshot = { deviceId: 'mac', name: 'Approving Mac', active: true, keyFingerprint: 'ABCD-0000-0000-0000', presenceKeyHash: 'a'.repeat(64), deviceKind: 'computer', localInstall: true };
   const apply = vi.fn(async () => ({ ok: true }));
-  const service = new AccountPathService({ store, adapters: {}, ownerPlatformId: () => null, installationId: 'test', raisesOf: () => ['raise'], summarize: () => freshSummary,
+  const service = new AccountPathService({ store, adapters: {}, ownerPlatformId: () => null, installationId: 'test', words: () => ({ act: 'change one thing' }), raisesOf: () => ['raise'], summarize: () => freshSummary,
     apply, cardTtlDays: () => 7, now: () => now, devices: { get: id => id === device.deviceId ? device : null, list: () => [device] } });
   expect((await service.recordDeviceAcceptance({ deviceId: 'mac', keyFingerprint: device.keyFingerprint!, presenceKeyHash: device.presenceKeyHash!, keyPolicy: 'biometryCurrentSet', disclosureHash: 'd'.repeat(64) })).status).toBe('recorded');
   await store.write('request', { requestId: 'tr-legacy', code: 'ABCDEF', proposalHash: hash, principal: 'owner', adapter, approverPlatformId: '', expiresAt: '2026-11-29T23:00:00Z', status: 'open', change, summary, cardMessageId: '', cardChatId: '' }, 'legacy-request');

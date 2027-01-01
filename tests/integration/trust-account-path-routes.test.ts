@@ -163,7 +163,7 @@ describe('trust account path over HTTP', () => {
     expect(r.status).toBe(202);
     const a = await forward(statement);
     expect(a.body.trustAccountPath).toBe('acceptance-recorded');
-    const card = sent.find((m) => m.text.includes('reply to this message with: approve') && m.text.includes('input guard'))!;
+    const card = sent.find((m) => m.text.includes('reply to this message with: approve') && m.text.includes('switch off the check for messages that pretend to come from you'))!;
     expect(card).toBeTruthy();
     const code = /approve ([0-9A-Z]{6})/.exec(card.text)![1];
     const ok = await forward(`approve ${code}`, { replyTo: card.messageId });
@@ -261,7 +261,7 @@ describe('app-first trust request publication over HTTP', () => {
     const snap = { deviceId: 'owner-mac', name: 'Owner Mac', active: true, keyFingerprint: 'ABCD-0000-0000-0000', presenceKeyHash: 'a'.repeat(64), deviceKind: 'computer' as const, localInstall: true };
     runtime.bindDevices({ get: (id) => id === snap.deviceId ? snap : null, list: () => [snap], enabled: () => true });
     expect((await runtime.service.recordDeviceAcceptance({ deviceId: snap.deviceId, keyFingerprint: snap.keyFingerprint, presenceKeyHash: snap.presenceKeyHash, keyPolicy: 'biometryCurrentSet', disclosureHash: 'b'.repeat(64) })).status).toBe('recorded');
-    const r = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change });
+    const r = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change, reason: 'The invented test needs it today.' });
     expect(r.status, JSON.stringify(r.body)).toBe(202);
     expect(r.body).toMatchObject({ status: 'sent', via: 'device' });
     expect(r.body.code).toBeUndefined();

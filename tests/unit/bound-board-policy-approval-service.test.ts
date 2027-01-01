@@ -54,7 +54,7 @@ function mk() {
   const store = new TrustJourneyStore(new LocalFileTrustSink(path.join(dir, 'trust-journey.jsonl')), () => now);
   const svc = new AccountPathService({
     store, adapters: { telegram: new FakeChat() }, ownerPlatformId: (a) => (a === 'telegram' ? '777' : null), installationId: 'inst-1',
-    raisesOf: (c) => (c.kind === 'board-policy-bound' ? ['wider'] : []),
+    words: () => ({ act: 'change one thing' }), raisesOf: (c) => (c.kind === 'board-policy-bound' ? ['wider'] : []),
     summarize: () => ['This starts 1 waiting card.'],
     apply: async (c) => { applied.push(c); return applyResult; },
     cardTtlDays: () => 7, holdsLease: () => true, devices, now: () => now,

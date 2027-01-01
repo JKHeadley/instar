@@ -52,7 +52,7 @@ function setup() {
   const applied: OperatorProof[] = [];
   const store = new TrustJourneyStore(new LocalFileTrustSink(path.join(dir, 'tj.jsonl')));
   const service = new AccountPathService({
-    store, adapters: {}, ownerPlatformId: () => null, installationId: 'inst', raisesOf: () => ['wider'], summarize: () => ['Change: gmail write'],
+    store, adapters: {}, ownerPlatformId: () => null, installationId: 'inst', raisesOf: () => ['wider'], summarize: () => ['Change: gmail write'], words: () => ({ act: 'add things in mail' }),
     apply: async (_c, p) => { applied.push(p); return { ok: true }; }, cardTtlDays: () => 7, holdsLease: () => state.holder,
   });
   const runtime = { service, holdsLease: () => state.holder } as unknown as TrustAccountPathRuntime;
@@ -122,7 +122,7 @@ async function acceptSelf(c: ReturnType<typeof setup>, phone: Phone, keyPolicy =
 
 describe('mobile trust approval routes', () => {
   it('the routes are on the owner-device allowlist (and not open to browsers)', () => {
-    for (const [m, p] of [['GET', '/mobile/trust/requests'], ['POST', '/mobile/trust/requests/tr-0123456789ab-abc123/approve'], ['POST', '/mobile/trust/device-acceptance'], ['POST', '/mobile/trust/device-acceptance/withdraw']] as const) {
+    for (const [m, p] of [['GET', '/mobile/trust/requests'], ['POST', '/mobile/trust/requests/tr-0123456789ab-abc123/approve'], ['POST', '/mobile/trust/requests/tr-0123456789ab-abc123/decline'], ['POST', '/mobile/trust/device-acceptance'], ['POST', '/mobile/trust/device-acceptance/withdraw']] as const) {
       const rule = DEVICE_ALLOWLIST.find((r) => r.method === m && r.re.test(p));
       expect(rule, `${m} ${p}`).toBeTruthy();
       expect(rule!.ownerOnly).toBe(true);
@@ -327,6 +327,28 @@ describe('mobile trust approval routes', () => {
     expect((await acceptSelf(c, mac)).res.status).toBe(200);
     const phone = c.pair();
     expect(notes).toEqual([mac.id, phone.id]);
+  });
+
+  it('"Not now" on the phone ends exactly the request it shows, without Face ID; nobody else can say it', async () => {
+    const c = setup();
+    const phone = c.pair(), other = c.pair();
+    const proposed = await c.service.propose(change);
+    const id = (proposed as { requestId: string }).requestId;
+    const url = `/mobile/trust/requests/${id}/decline`;
+    expect((await request(c.app).post(url).set('Authorization', 'Bearer tok-1').send({ proposalHash: HASH })).status).toBe(403);
+    expect((await send(c.app, phone, 'POST', url, {})).status).toBe(400);
+    const changed = await send(c.app, phone, 'POST', url, { proposalHash: 'b'.repeat(64) });
+    expect([changed.status, changed.body.error]).toEqual([409, 'proposal-changed']);
+    c.state.holder = false;
+    expect((await send(c.app, phone, 'POST', url, { proposalHash: HASH })).body.error).toBe('not-holder');
+    c.state.holder = true;
+    expect(c.store.request(id)?.status).toBe('open');
+    expect((await send(c.app, phone, 'GET', '/mobile/trust/requests')).body.supportsDecline).toBe(true);
+    expect((await send(c.app, phone, 'POST', url, { proposalHash: HASH })).body).toEqual({ status: 'declined' });
+    expect((await send(c.app, other, 'POST', url, { proposalHash: HASH })).body).toEqual({ status: 'declined' }); // a repeat stays the same no
+    expect(c.store.request(id)?.status).toBe('declined');
+    expect(c.applied).toHaveLength(0);
+    expect(await c.service.propose(change)).toMatchObject({ status: 'declined' });
   });
 
   it('withdrawing from the device turns its approvals off', async () => {

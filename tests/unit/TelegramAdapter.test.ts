@@ -246,7 +246,7 @@ describe('TelegramAdapter', () => {
       expect(await agent.sendOfferList(2, 'Let Robin in?', [{ text: 'Yes', data: 'y' }])).toBe(1);
       expect(arrived).toEqual([{ topic: 50, text: 'Let Robin in?' }]);
       // A tap counts only from the topic the card stands in, so the card names the living one.
-      expect(await agent.sendTopicCard(2, 'Approve?', { button: { text: 'Approve', data: 'a' } })).toMatchObject({ topicId: 50 });
+      expect(await agent.sendTrustCard(2, 'Approve?', [[{ text: 'Approve', data: 'a' }]])).toMatchObject({ topicId: 50 });
     });
 
     it('three at the same moment make one new topic, also after a restart', async () => {

@@ -581,6 +581,9 @@ const KNOWN = new Set([
   // request
   'requestId', 'code', 'proposalHash', 'principal', 'adapter', 'approverPlatformId', 'cardMessageId', 'cardChatId', 'cardTopicId',
   'expiresAt', 'status', 'change', 'summary',
+  // a card with buttons (requestCard.ts). A reader that does not know these fields closes the request, so it never
+  // answers a card it cannot read; `declinedBy` on a request-status reads there as closed too.
+  'cardButtons', 'noticeTopicId', 'noticeMessageId', 'cardConversation', 'cardReason', 'cardTitle', 'cardAct', 'cardHash', 'declinedBy', 'againOf',
   // request-origin and request-conversation
   'raisedBy',
   // receipt
@@ -726,9 +729,10 @@ export class TrustJourneyStore {
   private consumedRequestIds = new Set<string>();
   /** Terminal request states from request-status records, also order-independent. */
   private closedRequests = new Map<string, RequestRecord['status']>();
+  private declinedAt = new Map<string, string>();
   private withdrawnAcceptanceIds = new Set<string>();
   private acceptances = new Map<string, AcceptanceRecord>();
-  private acceptanceSent = new Map<string, { statementMessageId: string; at: string; accountId?: string }>();
+  private acceptanceSent = new Map<string, { statementMessageId: string; at: string; accountId?: string; declined?: boolean }>();
   private consumptions = new Map<string, ConsumptionRecord>();
   private changes: ChangeLogRecord[] = [];
   /** Legacy grants by kind key: the machines whose gate config defines today's behaviour. */
@@ -853,7 +857,9 @@ export class TrustJourneyStore {
           if (r.proposalHash !== prev.proposalHash) break;
           // A private typed card replaces a topic card (the owner asked for it), never the reverse, in any load order.
           if (prev.cardMessageId && !prev.cardTopicId && r.cardTopicId) break;
-          this.requests.set(r.requestId as string, { ...prev, cardMessageId: (r.cardMessageId as string) ?? prev.cardMessageId, cardChatId: (r.cardChatId as string) ?? prev.cardChatId, cardTopicId: r.cardTopicId as string | undefined });
+          this.requests.set(r.requestId as string, { ...prev, cardMessageId: (r.cardMessageId as string) ?? prev.cardMessageId, cardChatId: (r.cardChatId as string) ?? prev.cardChatId, cardTopicId: r.cardTopicId as string | undefined,
+            ...(r.cardButtons === true ? { cardButtons: true } : {}),
+            ...(typeof r.noticeMessageId === 'string' && typeof r.noticeTopicId === 'string' ? { noticeMessageId: r.noticeMessageId, noticeTopicId: r.noticeTopicId } : {}) });
           break;
         }
         this.requests.set(r.requestId as string, { ...(r as unknown as RequestRecord), change: r.change as TrustChange, summary: (r.summary as string[]) ?? [] });
@@ -879,11 +885,14 @@ export class TrustJourneyStore {
         break;
       }
       case 'request-status': {
-        if (r.status !== 'open') this.closedRequests.set(r.requestId as string, r.status as RequestRecord['status']);
+        if (r.status !== 'open') {
+          this.closedRequests.set(r.requestId as string, r.declinedBy === 'owner' ? 'declined' : r.status as RequestRecord['status']);
+          if (r.declinedBy === 'owner') this.declinedAt.set(r.requestId as string, r.at);
+        }
         break;
       }
       case 'receipt': this.receiptsByKey.set(r.uniqueKey as string, r as unknown as Receipt); break;
-      case 'acceptance-sent': this.acceptanceSent.set(`${r.principal}|${r.adapter}`, { statementMessageId: r.statementMessageId as string, at: r.at, ...(typeof r.accountId === 'string' ? { accountId: r.accountId } : {}) }); break;
+      case 'acceptance-sent': this.acceptanceSent.set(`${r.principal}|${r.adapter}`, { statementMessageId: r.statementMessageId as string, at: r.at, ...(typeof r.accountId === 'string' ? { accountId: r.accountId } : {}), ...(r.declinedBy === 'owner' ? { declined: true } : {}) }); break;
       case 'acceptance': this.acceptances.set(`${r.principal}|${r.adapter}`, r as unknown as AcceptanceRecord); break;
       case 'acceptance-withdrawn': this.withdrawnAcceptanceIds.add(r.acceptanceId as string); break;
       case 'consumption': {
@@ -1128,7 +1137,8 @@ export class TrustJourneyStore {
   // ── reads ──
   private withStatus<T extends RequestRecord>(r: T): T {
     const status = this.consumedRequestIds.has(r.requestId) ? 'consumed' : (this.closedRequests.get(r.requestId) ?? r.status);
-    return status === r.status ? r : { ...r, status };
+    const declinedAt = status === 'declined' ? this.declinedAt.get(r.requestId) : undefined;
+    return status === r.status ? r : { ...r, status, ...(declinedAt ? { declinedAt } : {}) };
   }
   /** Delivery metadata cannot replace request contents or supersede confirmed chat evidence. */
   private withCarrier<T extends RequestRecord>(r: T): T {
@@ -1144,7 +1154,11 @@ export class TrustJourneyStore {
   allRequests() { return [...this.requests.values()].map((r) => this.withStatus(this.withCarrier(r))); }
   requestByCode(code: string) { return this.openRequests().find((r) => r.code === code) ?? null; }
   /** Message ids repeat across chats (a private card and a topic card), so a caller that knows the chat passes it. */
-  requestByCard(adapter: AdapterKind, cardMessageId: string, chatId?: string) { const r = [...this.requests.values()].find((x) => x.adapter === adapter && x.cardMessageId === cardMessageId && (chatId === undefined || x.cardChatId === chatId)); return r ? this.withStatus(r) : null; }
+  requestByCard(adapter: AdapterKind, cardMessageId: string, chatId?: string) {
+    const on = [...this.requests.values()].filter((x) => x.adapter === adapter && x.cardMessageId === cardMessageId && (chatId === undefined || x.cardChatId === chatId));
+    const r = on.find((x) => !on.some((y) => y.againOf === x.requestId)); // a request asked again stands on the same card as the declined one
+    return r ? this.withStatus(r) : null;
+  }
   codeTaken(code: string) { return [...this.requests.values()].some((r) => r.code === code); }
   receipt(uniqueKey: string) { return this.receiptsByKey.get(uniqueKey) ?? null; }
   receiptConsumed(uniqueKey: string) {

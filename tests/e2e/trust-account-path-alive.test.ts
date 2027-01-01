@@ -284,36 +284,53 @@ describe('Trust account path E2E (feature is alive)', () => {
   it('the Approve button is alive on a started server: the card carries it, the tap approves through the journal, and it survives a restart', async () => {
     const { config, stateDir } = mkConfig();
     const rig = journalRig(stateDir);
-    const cards: Array<{ data: string; messageId: number }> = [];
+    const cards: Array<{ data: string; no: string; messageId: number }> = [];
+    const edits: string[] = [];
+    const session = { id: 'asker', name: 'worker', tmuxSession: 'worker', status: 'running' };
     let id = 100;
     const mk = () => createTrustJourneyRuntime({
       stateDir, configPath: path.join(stateDir, 'config.json'), runtimeConfig: config as never, installationId: 'e2e', sink: rig.sink,
       adaptiveTrust: new AdaptiveTrust({ stateDir }), autonomyManager: null, trustRecovery: null, slack: null, slackOwnerUserId: () => null, holdsLease: () => true,
       telegram: {
         getOwnerUserId: () => OWNER, sendOwnerDirect: async () => ({ messageId: id++ }),
-        sendTopicCard: async (topicId, _text, o) => { const messageId = id++; if (o.button) cards.push({ data: o.button.data, messageId }); return { chatId: '-100555', messageId, topicId: topicId ?? 1 }; },
+        topicForCaller: (by) => (by === 'sid:asker' ? 42 : null),
+        cards: {
+          send: async (topicId, _text, rows) => { const messageId = id++; cards.push({ data: rows.at(-1)![0]!.data!, no: rows.at(-1)![1]!.data!, messageId }); return { chatId: '-100555', messageId, topicId: topicId ?? 1 }; },
+          edit: async (_chat, _id, text) => { edits.push(text); return true; }, ownerAlone: async () => true, groupChatOf: () => '-100555', privateLink: async () => null,
+        },
       },
     });
     const runtime = mk();
-    const server = new AgentServer({ config, sessionManager: { listRunningSessions: () => [], getSession: () => null } as never, state: new StateManager(stateDir), adaptiveTrust: new AdaptiveTrust({ stateDir }), trustAccountPath: runtime,
+    const server = new AgentServer({ config, sessionManager: { listRunningSessions: () => [session], getSession: () => null, liveSessionHasId: async (_t: string, live: string) => live === session.id } as never, state: new StateManager(stateDir), adaptiveTrust: new AdaptiveTrust({ stateDir }), trustAccountPath: runtime,
       operationGate: new ExternalOperationGate({ stateDir, autonomyDefaults: AUTONOMY_PROFILES.collaborative }) });
     await server.start();
     try {
-      const evaluate = () => request(server.getApp()).post('/operations/evaluate').set('Authorization', `Bearer ${AUTH}`).send({ service: 'codex_apps', mutability: 'modify',
-        reversibility: 'reversible', description: 'tap lifecycle fixture', tool_name: 'mcp__codex_apps__github__merge_pull_request', tool_input: { repository_full_name: 'JKHeadley/instar', pr_number: 12 } });
+      const post = (url: string, body: object) => request(server.getApp()).post(url).set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Session-Id', 'asker').set('X-Session-Name', 'worker').send(body);
+      const evaluate = (n = 12) => post('/operations/evaluate', { service: 'codex_apps', mutability: 'modify',
+        reversibility: 'reversible', description: 'tap lifecycle fixture', tool_name: 'mcp__codex_apps__github__merge_pull_request', tool_input: { repository_full_name: 'JKHeadley/instar', pr_number: n }, sessionId: 'asker', sessionName: 'worker' });
+      // The call is refused with an ask for the reason; the reason brings the card.
+      const asked = async (n?: number) => post('/trust/requests/reason', { ask: /"ask":\s*"([^"]+)"/.exec((await evaluate(n)).body.reason)![1], reason: 'It is tested and two people waited.' });
       const base = { adapter: 'telegram' as const, senderId: String(OWNER), senderIsBot: false, forwarded: false, receivedAt: new Date().toISOString(), receivedBy: 'self' };
       expect(await runtime.ingest({ ...base, receiptId: 'tg-1', uniqueKey: 'tg-update:1', chatId: String(OWNER), chatType: 'private', messageId: '9001',
         text: acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'e2e' }) })).toBe('acceptance-recorded');
-      expect((await evaluate()).body.action).toBe('ask');
+      expect((await asked()).status).toBe(202);
       expect(cards).toHaveLength(1);
-      const tap = { ...base, kind: 'tap' as const, receiptId: 'tg-callback:q1', uniqueKey: 'tg-callback:q1', chatId: '-100555', chatType: 'supergroup', topicId: '1', messageId: String(cards[0].messageId), text: cards[0].data };
+      const tap = { ...base, kind: 'tap' as const, receiptId: 'tg-callback:q1', uniqueKey: 'tg-callback:q1', chatId: '-100555', chatType: 'supergroup', topicId: '42', messageId: String(cards[0].messageId), text: cards[0].data };
       expect(await runtime.tap(tap, true)).toBe('Approved.');
       rig.journal.flush();
       const restarted = mk();
       expect(restarted.store.openRequests()).toHaveLength(0);
-      expect(restarted.store.receipt('tg-callback:q1')).toMatchObject({ kind: 'tap', topicId: '1', messageId: String(cards[0].messageId) });
+      expect(restarted.store.receipt('tg-callback:q1')).toMatchObject({ kind: 'tap', topicId: '42', messageId: String(cards[0].messageId) });
       expect(await restarted.tap({ ...tap, uniqueKey: 'tg-callback:q2', receiptId: 'tg-callback:q2' }, true)).toContain('already approved');
       expect((await evaluate()).body.action).toBe('proceed');
+      // The other button is as alive, and its no outlives a restart.
+      await asked(13);
+      expect(await runtime.tap({ ...tap, uniqueKey: 'tg-callback:q3', receiptId: 'tg-callback:q3', messageId: String(cards[1].messageId), text: cards[1].no }, true)).toBe('Not approved. Nothing was changed.');
+      expect(edits.at(-1)).toMatch(/^\S.* would like to .+\.\n\nNot approved\. Nothing was changed\.$/);
+      rig.journal.flush();
+      expect(mk().store.allRequests().map((r) => r.status).sort()).toEqual(['consumed', 'declined']);
+      expect((await evaluate(13)).body.action).toBe('block');
+      expect(cards).toHaveLength(2);
     } finally { await server.stop(); rig.journal.close(); }
   });
 

@@ -59,7 +59,7 @@ function build() {
     adapters: { telegram: chat },
     ownerPlatformId: (a) => (a === 'telegram' ? OWNER : null),
     installationId: 'inst-1',
-    raisesOf: (c) => (c.kind === 'trust-grant' && isTrustLevelRaise(trust.getTrustLevel(c.service, c.operation).level as never, c.level as never) ? ['x'] : []),
+    words: () => ({ act: 'change one thing' }), raisesOf: (c) => (c.kind === 'trust-grant' && isTrustLevelRaise(trust.getTrustLevel(c.service, c.operation).level as never, c.level as never) ? ['x'] : []),
     summarize: (c) => [`change ${JSON.stringify(c)}`],
     apply: async (c, proof) => {
       if (applyFails) return { ok: false, detail: 'store down' };
@@ -282,7 +282,7 @@ describe('SEC-141: chat cards and request records cannot show one change and app
     // A forged second request: its own true hash, a harmless stored summary, a dangerous change, no card yet.
     const w = await store.write('request', {
       ...real, requestId: 'forged-chat', code: 'QQQQQQ', change: dangerous,
-      proposalHash: proposalHashOf(proofSubject(dangerous)), summary: ['nothing important'], cardMessageId: '', cardChatId: '',
+      proposalHash: proposalHashOf(proofSubject(dangerous)), summary: ['nothing important'], cardMessageId: '', cardChatId: '', cardHash: undefined,
     }, 'tj:request:forged-chat');
     expect(w.ok).toBe(true);
     expect(await svc.onReceipt(receipt(statement()))).toBe('acceptance-recorded');

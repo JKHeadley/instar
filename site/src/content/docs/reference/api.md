@@ -1279,9 +1279,10 @@ Verified per-topic operator binding (Know Your Principal). The operator is estab
 - `GET /trust/elevations`
 - `GET /trust/summary`
 - `POST /trust/grant`
-- `POST /trust/requests` — open the person's approval request for a raise (the card goes to their own direct chat or paired device)
+- `POST /trust/requests` — open the person's approval request for a raise, with the reason for it (a card with Approve and Not now in Telegram, or the paired device)
+- `POST /trust/requests/reason` — give the reason a refused call asked for; the server then sends its card
 - `GET /trust/requests` — open and past approval requests
-- `DELETE /trust/requests/:id` — withdraw a request the agent raised that no person has answered; its code approves nothing after that, and the same change cannot be asked again until the card would have expired. A `board-policy` request cannot be withdrawn.
+- `DELETE /trust/requests/:id` — withdraw a request the agent raised that no person has answered; its card approves nothing after that, and the same change cannot be asked again until the card would have expired. A `board-policy` request cannot be withdrawn.
 
 ## /tunnel
 - `GET /tunnel`

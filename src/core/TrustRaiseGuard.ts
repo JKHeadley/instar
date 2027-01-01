@@ -113,7 +113,7 @@ export interface RaiseRefusal {
 }
 
 export const RAISE_NEEDS =
-  "the person's approval from their own direct chat with the agent (they reply `approve <code>` to the request card)";
+  "the person's own approval on the request card";
 
 export function raiseRefusal(raises: string[]): RaiseRefusal {
   return {

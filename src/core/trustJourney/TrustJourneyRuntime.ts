@@ -20,7 +20,7 @@ import {
   APPROVABLE_CONFIG_PATCH_KEYS, boardPolicyRaises, configPatchRaises, isKnownTrustLevel, isTrustLevelRaise, mergedConfigValue, profileRaises,
   proofCovers, proposalHashOf, slackRoleRaises, type OperatorProof,
 } from '../TrustRaiseGuard.js';
-import { AccountPathService, proofSubject, type DeviceDirectory, type DirectChatPort, type ProposeResult, type ReceiptOutcome } from './AccountPathService.js';
+import { AccountPathService, appApprovalSummaryLines, proofSubject, type DeviceDirectory, type CardButton, type DirectChatPort, type ProposeOptions, type ProposeResult, type ReceiptOutcome } from './AccountPathService.js';
 import { baselineClaimKey, LocalFileTrustSink, TrustJourneyStore, TRUST_JOURNEY_STORE_KEY, TRUST_GRANT_RECORD_KIND, recordConversation, type TrustChange, type TrustRecord, type TrustRecordSink } from './TrustJourneyStore.js';
 import { checkTrustProfileAgainstLog, TrustChangeLogWriter, type Narrowed } from './proofCheck.js';
 import { decideAdmission, type AdmissionDecision } from './admission.js';
@@ -29,6 +29,7 @@ import { TrustOutcomeLog } from './TrustOutcomeLog.js';
 import { planLegacyImport, writeLegacyKindsFile } from './legacyImport.js';
 import { actionIdentityOf, deriveEffect, pairedThreadlineApprovalScope, POOLED_THREADLINE_SEND_SERVICE, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
 import { TELEGRAM_APPROVE_TAP_DEFAULT, type AdapterKind, type Receipt } from './accountPath.js';
+import { approvedText, cardLines, cardWords, plainWord, when, type SummaryLookups } from './requestCard.js';
 import type { PrDescriptionApprovalRecord, PrDescriptionReadbackRecord } from './TrustJourneyStore.js';
 import {
   bodyOnlyUpdate, bodySha, descriptionTarget, diffCardHeader, escapedTitle, fitDiffCard, headerForEscapedTitle, readLivePullRequest,
@@ -75,8 +76,15 @@ export interface TrustJourneyRuntimeDeps {
   trustRecovery: TrustRecovery | null;
   telegram: {
     sendOwnerDirect(text: string, replyTo?: number): Promise<{ messageId: number } | null>; getOwnerUserId(): number | undefined;
-    /** Posts into one topic of the agent's own group (no topic: the general one); absent, cards stay typed. */
-    sendTopicCard?(topicId: number | null, text: string, opts: { button?: { text: string; data: string }; replyTo?: number }): Promise<{ chatId: string; messageId: number; topicId: number } | null>;
+    /** Cards with buttons: absent, cards stay typed. `send` posts into one topic of the agent's own group, or (null) into the owner's private chat. */
+    cards?: {
+      send(topicId: number | null, text: string, rows: CardButton[][]): Promise<{ chatId: string; messageId: number; topicId?: number } | null>;
+      edit(chatId: string, messageId: number, text: string, rows?: CardButton[][]): Promise<boolean>;
+      /** True only when it is certain that nobody but the owner reads this topic. */
+      ownerAlone(topicId: number): Promise<boolean>;
+      groupChatOf(topicId: number): string | null;
+      privateLink(start: string): Promise<string | null>;
+    };
     /** The topic of the session bound as `raisedBy` (`sid:<id>`), or null. */
     topicForCaller?(raisedBy: string): number | null;
   } | null;
@@ -126,6 +134,11 @@ export interface TrustJourneyRuntimeDeps {
   peerProfile?: SummaryLookups['peerProfile'];
   /** Read-only paired acknowledgment resolver. It derives the peer from server-owned ack references. */
   ackPeerProfile?: SummaryLookups['ackPeerProfile'];
+  threadOf?: SummaryLookups['thread'];
+  /** One internal message to the session that raised a request, only when it runs on this machine. False: not delivered. */
+  tellCaller?: (raisedBy: string, text: string) => Promise<boolean>;
+  /** One message to the session that works in this topic, or to one new session there. False when neither is possible. */
+  tellTopic?: (topicId: number, text: string) => Promise<boolean>;
   log?: (event: string, detail: Record<string, unknown>) => void;
   /**
    * Rounds 9 and 10: delivers one re-invocation message to the asking session (by its session name, a delivery hint only;
@@ -170,6 +183,12 @@ export interface AdmitOptions {
   raisedBy?: string;
   /** Durable conversation key that owns the request, when the server verified one. */
   originConversation?: string;
+  /**
+   * A call another machine of this agent passed on: the conversation its session belongs to, for the card's place only
+   * (never stored as the request's conversation), and that a session, not a program, made it.
+   */
+  cardPlace?: string;
+  fromSession?: boolean;
   /** The machine the session runs on found its own note: this conversation made the reminder it now pauses. */
   ownReminderPause?: boolean;
   /** Resolve the conversation only when this admission needs to store a request or deferred record. */
@@ -183,7 +202,7 @@ export interface TrustAccountPathRuntime {
   holdsLease(): boolean;
   /** The server binds its paired-device registry here once it exists (app-trust-approval). */
   bindDevices(devices: DeviceDirectory | null): void;
-  propose(change: TrustChange, opts?: { originConversation?: string }): Promise<ProposeResult>;
+  propose(change: TrustChange, opts?: ProposeOptions): Promise<ProposeResult>;
   /** One approved task step (taskStep.ts): decided here on the lease holder, otherwise sent to it once. */
   taskStep(r: TaskStepRequest, conversation: string): Promise<TaskStepAnswer>;
   /** The same from another machine of this agent; `machine` is the proven sender. Never sent on. */
@@ -253,111 +272,18 @@ export const BOUND_TTL_CEILING_MS = 12 * 3_600_000;
 export const BOUND_REFRESH_MAX = 3;
 /** Row 9: how often recovery looks at this machine's unfinished bound consumptions. */
 export const BOUND_RECOVERY_TICK_MS = 60_000;
+const CARD_TICK_MS = 60_000;
+/** How long the title of a pull request may take before the card names its number instead. */
+const TITLE_READ_MS = 3_000;
 
 const q = (v: string) => `"${v.replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 120)}"`;
-
-/** What the summary may look up to name a target in plain words. A label only: it never changes what is approved. */
-export interface SummaryLookups {
-  /**
-   * Decision 5 amendment, Change A: a Threadline peer's display name and fingerprint from the trust profile, looked up by
-   * the name or fingerprint the tool call names. Null when no profile exists.
-   */
-  peerProfile?: (agentNameOrFingerprint: string) => { displayName?: string | null; fingerprint?: string | null } | null;
-  /** Resolves threadline_ack ackRefs through the server-owned paired-ack ledger. */
-  ackPeerProfile?: (input: Record<string, unknown>) => { displayName?: string | null; fingerprint?: string | null } | null;
-}
-
-/** A peer- or tool-supplied word shown on a card: no control or reordering characters, bounded. */
-const plainWord = (v: string, max = 80) => v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-const looksLikeFingerprint = (v: string) => /^[0-9a-f]{16,}$/i.test(v);
-const shortFingerprint = (fp: string) => `the agent with fingerprint ${fp.slice(0, 8).toLowerCase()}`;
-/** The same repository shape the effect table accepts for a GitHub entry (effect-kinds.ts). */
-const repositoryOf = (v: unknown): string | null => (typeof v === 'string' && v === v.trim() && /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(v) && !v.endsWith('/.') && !v.endsWith('/..') ? v : null);
-
-/**
- * Decision 5 amendment, Change A (plain wording): one plain sentence naming the action's effect and its target. The raw
- * input is never shown here; it stays on the request record (`change.input`), and the proposal hash covers it, so an
- * approval still binds the exact action. Similar actions to different targets read differently because the target is named.
- */
-export function oneActionSentence(change: { toolName: string; effectKind: string; input: string }, lookups: SummaryLookups = {}): string {
-  let input: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = JSON.parse(change.input);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) input = parsed as Record<string, unknown>;
-  } catch { /* @silent-fallback-ok: an unreadable input gets the fallback sentence; the record keeps the exact input */ }
-  if (change.toolName === TASK_STEP_TOOL) return taskStepSentence(input, plainWord);
-  const parts = change.toolName.split('__');
-  const service = parts.length >= 3 && parts[0] === 'mcp' ? parts[1] : '';
-  const action = parts.length >= 3 && parts[0] === 'mcp' ? parts.slice(2).join('_') : change.toolName;
-  // For a fingerprint only the profile that carries this fingerprint counts, never an entry that merely has it as its name.
-  const profileOf = (ref: string): ReturnType<NonNullable<SummaryLookups['peerProfile']>> => {
-    try {
-      const p = lookups.peerProfile?.(ref) ?? null;
-      return p && looksLikeFingerprint(ref) && p.fingerprint !== ref ? null : p;
-    } catch { return null; } // @silent-fallback-ok: a failed lookup names the peer by what the call gave
-  };
-  // threadline.modify: threadline_send names its peer by name or fingerprint.
-  if (service === 'threadline' && action === 'threadline_send' && typeof input.agentId === 'string' && plainWord(input.agentId)) {
-    const ref = input.agentId.trim();
-    const profile = profileOf(ref);
-    const name = profile?.displayName ? plainWord(profile.displayName) : '';
-    const fp = profile?.fingerprint ? plainWord(profile.fingerprint, 128) : looksLikeFingerprint(ref) ? ref : '';
-    if (name && !looksLikeFingerprint(name)) return `Send a message to ${name}.`;
-    if (fp) return `Send a message to ${shortFingerprint(fp)}.`;
-    return `Send a message to an agent named ${q(plainWord(ref))}.`;
-  }
-  // The card names the agent the tool acts on: a fingerprint counts before a name, and an odd one names nobody.
-  const target = (): { short: string; full: string } | null => {
-    const fp = input.fingerprint;
-    if (typeof fp !== 'string' || !/^[0-9a-f]{32}$/.test(fp)) return null;
-    const profile = profileOf(fp);
-    const name = profile?.displayName ? plainWord(profile.displayName) : '';
-    const sixteen = fp.slice(0, 16);
-    return name && !looksLikeFingerprint(name) ? { short: name, full: `${name} (fingerprint ${sixteen})` } : { short: shortFingerprint(fp), full: `the agent with fingerprint ${sixteen}` };
-  };
-  if (service === 'threadline' && action === 'threadline_ack') {
-    let peer: { displayName?: string | null; fingerprint?: string | null } | null = null;
-    try { peer = lookups.ackPeerProfile?.(input) ?? null; } catch { peer = null; } // @silent-fallback-ok: a failed lookup leaves the sentence without a name
-    const name = peer?.displayName ? plainWord(peer.displayName) : '';
-    const fp = peer?.fingerprint ? plainWord(peer.fingerprint, 128) : '';
-    return `Tell ${name && !looksLikeFingerprint(name) ? name : fp ? shortFingerprint(fp) : 'another agent'} that its message has arrived.`;
-  }
-  if (service === 'threadline' && action === 'threadline_delete') return 'Delete a conversation with another agent for good.';
-  if (service === 'threadline' && action === 'threadline_trust') {
-    // A name alone acts on the entry with exactly that key, whoever else shows the same name: no lookup, no fingerprint.
-    const named = input.fingerprint === undefined && typeof input.agent === 'string' && plainWord(input.agent) ? `the agent entry named ${q(plainWord(input.agent, 120))}` : null;
-    const t = target();
-    const level = typeof input.level === 'string' ? plainWord(input.level) : '';
-    if (input.action === 'grant' && level && (t || named)) return `Set the trust level of ${t?.full ?? named} to ${q(level)}.`;
-    if (input.action === 'revoke' && (t || named)) return `Take back the trust given to ${t?.short ?? named}.`;
-  }
-  if (service === 'threadline' && action === 'threadline_pair') {
-    const t = target();
-    if (input.action === 'invite' && (t || input.fingerprint === undefined)) return `Make a pairing invite for ${t?.full ?? 'another agent'}.`;
-    if (input.action === 'start' && t) return `Start pairing with ${t.full}.`;
-    if (input.action === 'deny' && t) return `Show how to refuse the pairing with ${t.short}.`; // the tool only answers with the way; a person refuses
-  }
-  if (service === 'threadline' && action === 'threadline_request_secret' && typeof input.label === 'string' && plainWord(input.label)) return `Make a one-time link for receiving a secret, titled ${q(plainWord(input.label))}.`;
-  // GitHub pull-request effects (codex_apps.write / codex_apps.modify): the verb and the repository.
-  const pr = /(?:^|_)(create|open|update|edit|merge|close)_(?:pull_request|pr)$/.exec(action);
-  const repo = repositoryOf(input.repository_full_name);
-  if (pr && /github/.test(action) && repo) {
-    const verb = ({ create: 'Open', open: 'Open', update: 'Update', edit: 'Update', merge: 'Merge', close: 'Close' } as const)[pr[1] as 'create'];
-    const n = [input.pr_number, input.pull_number, input.number].find((x) => typeof x === 'number' && Number.isSafeInteger(x) && x > 0) as number | undefined;
-    return n !== undefined && verb !== 'Open' ? `${verb} pull request #${n} on ${repo}.` : `${verb} a pull request on ${repo}.`;
-  }
-  const svc = plainWord(service || change.effectKind.split('.')[0] || change.toolName, 60);
-  let does = service && action.startsWith(`${service}_`) ? action.slice(service.length + 1) : action;
-  if (service === 'threadline' && (does === 'trust' || does === 'pair') && typeof input.action === 'string') does += ` ${input.action}`;
-  return `Use ${svc} to do ${q(plainWord(does.replace(/_/g, ' ')))} (details in the record).`;
-}
 
 /**
  * The card's lines, written by the server: every widening the change causes (computed from the real
  * settings, not from the request), then the exact change. Nothing is truncated: a change too large to
  * show whole is refused before a card is sent.
  */
-export function summarizeChange(change: TrustChange, raises: string[] = [], chat?: SummaryLookups): string[] {
+export function summarizeChange(change: TrustChange, raises: string[] = []): string[] {
   const widen = raises.map((r) => `This would widen: ${r}`);
   switch (change.kind) {
     case 'trust-grant': {
@@ -384,8 +310,7 @@ export function summarizeChange(change: TrustChange, raises: string[] = [], chat
     // The card's own words (row 2): the server wrote them, and their hash is in the change.
     case 'board-policy-bound': return change.cardText.split('\n').filter((l) => l.trim().length > 0);
     case 'config-patch': return [...widen, `Change: replace these settings exactly (whole sections are replaced): ${JSON.stringify(change.patch)}`];
-    // Decision 5 amendment, Change A: one plain sentence; the exact input stays on the request record and in its hash.
-    case 'one-action': return chat ? [oneActionSentence(change, chat)] : [...(change.toolName === TASK_STEP_TOOL ? [oneActionSentence(change)] : []), `Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
+    case 'one-action': return [...(change.toolName === TASK_STEP_TOOL ? [taskStepSentence(JSON.parse(change.input) as Record<string, unknown>, plainWord)] : []), `Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
     // Description route: rebuilt from the stored entries and escaped title, exactly as first shown. A replacement card carries the fixed notice.
     case 'pr-description-diff': return [headerForEscapedTitle(change.prNumber, change.title, change.repository),
       // Section 3: a split part names its place and the approval of the part before it.
@@ -512,15 +437,26 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         const r = await tg.sendOwnerDirect(text);
         return r ? { chatId: userId, messageId: String(r.messageId) } : null;
       },
-      ...(tg.sendTopicCard ? { async sendWithApproveButton(userId: string, text: string, data: string, raisedBy?: string) {
-        if (String(tg.getOwnerUserId() ?? '') !== userId) return null;
-        const r = await tg.sendTopicCard!(raisedBy ? tg.topicForCaller?.(raisedBy) ?? null : null, text, { button: { text: 'Approve', data } });
-        return r ? { chatId: r.chatId, messageId: String(r.messageId), topicId: String(r.topicId) } : null;
+      ...(tg.cards ? { cards: {
+        async send(topicId: number | null, text: string, rows: CardButton[][]) {
+          const r = await tg.cards!.send(topicId, text, rows);
+          return r ? { chatId: r.chatId, messageId: String(r.messageId), ...(r.topicId !== undefined ? { topicId: String(r.topicId) } : {}) } : null;
+        },
+        edit: async (chatId: string, messageId: string, text: string, rows?: CardButton[][]) => (Number.isSafeInteger(Number(messageId)) ? tg.cards!.edit(chatId, Number(messageId), text, rows) : false),
+        origin(raisedBy?: string, originConversation?: string) {
+          const topic = /^telegram:topic:(\d+)$/.exec(originConversation ?? '');
+          if (topic && Number.isSafeInteger(Number(topic[1]))) return { topicId: Number(topic[1]) };
+          if (originConversation) return 'private' as const; // the app or Slack: Telegram then only has the private chat
+          const own = raisedBy ? tg.topicForCaller?.(raisedBy) ?? null : null;
+          return own === null ? null : { topicId: own };
+        },
+        ownerAlone: (topicId: number) => tg.cards!.ownerAlone(topicId),
+        groupChatOf: (topicId: string) => tg.cards!.groupChatOf(Number(topicId)),
+        privateLink: (start: string) => tg.cards!.privateLink(start),
       } } : {}),
-      async replyTo(_chatId, messageId, text, topicId) {
+      async replyTo(_chatId, messageId, text) {
         const n = Number(messageId);
         if (!Number.isSafeInteger(n)) return false;
-        if (topicId) return !!(await tg.sendTopicCard?.(Number(topicId), text, { replyTo: n }));
         return !!(await tg.sendOwnerDirect(text, n));
       },
     };
@@ -649,14 +585,46 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
   const tapSetting = (d.runtimeConfig.trustJourney as { telegramApproveTap?: unknown } | undefined)?.telegramApproveTap;
   const approveTap = typeof tapSetting === 'boolean' ? tapSetting : TELEGRAM_APPROVE_TAP_DEFAULT;
 
+  const agentName = `${d.installationId.charAt(0).toUpperCase()}${d.installationId.slice(1)}`;
+  const lookups: SummaryLookups = { peerProfile: d.peerProfile, ackPeerProfile: d.ackPeerProfile, thread: d.threadOf, timeZone: (d.runtimeConfig as { timezone?: string } | undefined)?.timezone, incident: (id) => d.trustRecovery?.getIncident(id) ?? null };
   const service = new AccountPathService({
     store,
     adapters: ports,
     ownerPlatformId: (a) => (a === 'telegram' ? (d.telegram?.getOwnerUserId() !== undefined ? String(d.telegram.getOwnerUserId()) : null) : d.slackOwnerUserId()),
     installationId: d.installationId,
     raisesOf,
-    summarize: (c, surface) => summarizeChange(c, raisesOf(c), surface === 'chat' ? { peerProfile: d.peerProfile, ackPeerProfile: d.ackPeerProfile } : undefined),
+    // Wherever there are no card buttons (the phone, the dashboard, Slack) a person reads the words of the card, the request
+    // itself first: the app shows only these lines and no title. There the exact change follows, whole, because Face ID
+    // confirms what is shown; elsewhere it stays in the record and in its hash.
+    summarize: (c, shown) => {
+      if (!shown) return summarizeChange(c, raisesOf(c));
+      const w = cardWords(agentName, c, raisesOf(c), lookups, shown.title, shown.act);
+      if (shown.approved) return [approvedText(agentName, w, shown.approved === 'done')];
+      if (shown.settled && w.unclear) return summarizeChange(c, raisesOf(c));
+      const plain = [...cardLines(agentName, w, shown.reason).filter(Boolean), ...(w.link ? [`${w.link.text}: ${w.link.url}`] : [])];
+      // These two already show every word of the change in the plain part.
+      if (!shown.whole || c.kind === 'pr-description-diff' || c.kind === 'board-policy-bound') return plain;
+      if (c.kind === 'one-action' && c.effectKind.endsWith('.sign-in')) return plain; // what it types is shown nowhere
+      const exact = summarizeChange(c, raisesOf(c));
+      return [...plain, 'The exact request:', ...(appApprovalSummaryLines(exact) ?? exact)];
+    },
     apply,
+    sayWhen: (iso) => when(iso, lookups.timeZone, true) ?? iso,
+    words: (c, title, act) => cardWords(agentName, c, raisesOf(c), lookups, title, act),
+    agentName: () => agentName,
+    titleOf: async (c) => {
+      if (c.kind !== 'one-action' || !/pull_request|_pr$/.test(c.toolName)) return undefined;
+      const input = JSON.parse(c.input) as Record<string, unknown>;
+      const n = input.pr_number ?? input.pull_number ?? input.number;
+      if (typeof input.repository_full_name !== 'string' || typeof n !== 'number') return undefined;
+      const live = await readPr(input.repository_full_name, n, TITLE_READ_MS);
+      return live.ok ? plainWord(live.pr.title, 120) || undefined : undefined;
+    },
+    ...(d.tellCaller ? { tellCaller: d.tellCaller } : {}),
+    tellWork: async (conversation, text) => {
+      const topic = Number(/^telegram:topic:(\d+)$/.exec(conversation)?.[1] ?? NaN);
+      return Number.isSafeInteger(topic) && d.tellTopic ? d.tellTopic(topic, text) : false;
+    },
     cardTtlDays: () => {
       const v = (d.runtimeConfig.trustJourney as { cardTtlDays?: unknown } | undefined)?.cardTtlDays;
       return typeof v === 'number' && v > 0 && v <= 90 ? v : 7;
@@ -755,17 +723,17 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       `tj:pr-description-caller-capability:${ask.requestId}`);
     return w.ok ? { ...ask, callerCapability: capability } : ask;
   };
-  const timedProposeForAdmission = async (change: TrustChange, raisedBy: string | undefined, describes = false, originConversation?: string): Promise<ProposeResult> => {
+  const timedProposeForAdmission = async (change: TrustChange, raisedBy: string | undefined, describes = false, originConversation?: string, from: { cardPlace?: string; fromSession?: boolean } = {}): Promise<ProposeResult> => {
     const t0 = Date.now();
     let ask: ProposeResult;
-    try { ask = await service.proposeForAdmission(change, 'owner', { raisedBy, originConversation }); } finally {
+    try { ask = await service.proposeForAdmission(change, 'owner', { raisedBy, originConversation, ...from, ...(describes ? { finish: mintCallerCapability } : {}) }); } finally {
       const ms = Date.now() - t0;
       const keep = tuned('deliveryReserveSamples');
       deliverySamples.push(ms);
       if (deliverySamples.length > keep) deliverySamples.splice(0, deliverySamples.length - keep);
       if (deliverySamplesLogged < keep) { deliverySamplesLogged++; d.log?.('pr-description-delivery-sample', { ms, n: deliverySamplesLogged }); }
     }
-    return describes ? mintCallerCapability(ask) : ask;
+    return ask;
   };
   let loggedOperatorReserve: number | null = null;
   const currentDeliveryReserveMs = (deadlineMs?: number): number => {
@@ -1303,8 +1271,10 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
           return { decision, effect, ask: await proposeDescriptionDiff(toolName, effect, edit, live.pr, why, opts.raisedBy, undefined, undefined, true, true, await resolveOrigin()) };
         }
         if (uncardable) return { decision, effect, ask: { status: 'too-large', message: 'This call cannot be shown exactly on a card (too large, or not a plain set of fields), so it cannot be approved once; the person can set the kind instead.' } as ProposeResult };
+        // A receipt says only that a message arrived. To a connected agent it goes out by itself (POST /operations/evaluate); a person is never asked about one.
+        if (toolName === 'mcp__threadline__threadline_ack') return { decision, effect, ask: { status: 'no-approver', message: 'This receipt was not sent, and the owner is not asked about receipts. To an agent you are connected with it goes out by itself; for this one the connection or the message could not be confirmed. Continue without it.' } };
         // A small description edit is read back too, so its card's caller gets a closure capability (section 4).
-        const ask = await timedProposeForAdmission({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) }, opts.raisedBy, !!smallEdit, await resolveOrigin());
+        const ask = await timedProposeForAdmission({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) }, opts.raisedBy, !!smallEdit, await resolveOrigin(), { cardPlace: opts.cardPlace, fromSession: opts.fromSession });
         return { decision, effect, ask };
       }
       return { decision, effect };
@@ -1316,7 +1286,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     store, holdsLease: () => d.holdsLease(), now: () => new Date(), encode: escapeForCard,
     lease: () => { const epoch = leaseEpochNow(); const behind = epoch !== null && handoverPending(epoch); return epoch === null ? null : { epoch, behind, stalled: behind && handoverStalled(epoch, Date.now()) }; },
     blocked: () => { const i = TASK_STEP_KIND.lastIndexOf('.'); return store.hasUnreadableHistory(TASK_STEP_KIND) || d.adaptiveTrust?.getTrustLevel(TASK_STEP_KIND.slice(0, i), TASK_STEP_KIND.slice(i + 1) as OperationMutability).level === 'blocked'; },
-    propose: (change, originConversation) => service.proposeForAdmission(change, 'owner', { originConversation }),
+    propose: (change, originConversation) => service.proposeForAdmission(change, 'owner', { originConversation, fromSession: true }), // only a session asks for a step
   });
   const runtime: TrustAccountPathRuntime = {
     taskStepFor,
@@ -1575,6 +1545,8 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       }
     }
   };
+  const cardTick = setInterval(() => { void service.tick().catch((err: unknown) => d.log?.('trust-card-tick-failed', { error: err instanceof Error ? err.message : String(err) })); }, CARD_TICK_MS);
+  cardTick.unref?.();
   if (d.boardPolicyBound) {
     void recoverBound();
     const t = setInterval(() => { void recoverBound(); }, BOUND_RECOVERY_TICK_MS);

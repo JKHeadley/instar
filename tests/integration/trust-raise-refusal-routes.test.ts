@@ -65,7 +65,7 @@ describe('POST /trust/grant', () => {
     const r = await request(app).post('/trust/grant').send({ service: 'gmail', operation: 'write', level: 'autonomous', statement: 'go' });
     expect(r.status).toBe(403);
     expect(r.body.error).toBe('operator-approval-required');
-    expect(r.body.needs).toMatch(/approve <code>/);
+    expect(r.body.needs).toMatch(/own approval/);
     expect(trust.getTrustLevel('gmail', 'write').source).toBe('default');
   });
   it('a narrowing applies', async () => {

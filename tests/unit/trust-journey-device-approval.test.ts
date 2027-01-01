@@ -58,7 +58,7 @@ function mkService(store: TrustJourneyStore, chat?: FakeChat) {
     adapters: chat ? { telegram: chat } : {},
     ownerPlatformId: (a) => (chat && a === 'telegram' ? '777' : null),
     installationId: 'inst-1',
-    raisesOf: (c) => (c.kind === 'trust-grant' ? ['wider'] : []),
+    words: () => ({ act: 'change one thing' }), raisesOf: (c) => (c.kind === 'trust-grant' ? ['wider'] : []),
     summarize: () => ['Change: write actions on "gmail": just do it'],
     apply: (c, p) => applyImpl(c, p),
     cardTtlDays: () => 7,

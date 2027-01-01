@@ -119,6 +119,16 @@
     "ref": "wc_0123456789abcdef",
     "comment": null
    }
+  },
+  {
+   "name": "one approval request",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=trust&r=tr-0123456789ab-ABC123",
+   "parsed": {
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "target": "trust",
+    "ref": "tr-0123456789ab-ABC123",
+    "comment": null
+   }
   }
  ],
  "reject": [
@@ -265,6 +275,22 @@
   {
    "name": "card wx_ prefix",
    "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=card&r=wx_0000000000000000"
+  },
+  {
+   "name": "an approval request without its id",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=trust"
+  },
+  {
+   "name": "an approval request id in lower case",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=trust&r=tr-0123456789ab-abc123"
+  },
+  {
+   "name": "an approval request id with a letter the code never has",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=trust&r=tr-0123456789ab-ABCI23"
+  },
+  {
+   "name": "an approval request with a comment",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=trust&r=tr-0123456789ab-ABC123&c=p1:12345678-1234-1234-1234-123456789abc"
   }
  ]
 }

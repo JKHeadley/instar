@@ -26,7 +26,8 @@ export function buildTrustRequests(res, now = Date.now()) {
     const legacy = deviceAction && !r.exactRequest;
     const summary = legacy ? ['The agent wants to perform one action. Review the exact request before deciding.'] : lines;
     let continuation;
-    if (state === 'accepted') continuation = message || 'Open “Approvals” (called “Changes to approve” in older versions) in the paired Instar app to review this request.';
+    if (r.cardButtons === true) continuation = 'Tap “Approve” or “Not now” on the card in Telegram.';
+    else if (state === 'accepted') continuation = message || 'Open “Approvals” (called “Changes to approve” in older versions) in the paired Instar app to review this request.';
     else if (state === 'setup') continuation = message || 'Set up approvals in the paired Instar app before approving this request.';
     else if (state === 'unknown') continuation = message || 'I could not check which device can approve right now. Refresh this list against the machine deciding approvals.';
     else if (r.delivered === true && (r.adapter === 'telegram' || r.adapter === 'slack')) continuation = 'Open the private approval chat and reply to this exact request card.';

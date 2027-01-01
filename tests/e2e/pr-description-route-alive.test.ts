@@ -118,7 +118,7 @@ describe('PR description route E2E (feature is alive)', () => {
       expect(first.body.action).toBe('ask');
       expect(first.body.result).not.toBe('too-large');
       expect(runtime.store.openRequests().map((r) => r.change.kind)).toEqual(['pr-description-diff']);
-      const card = sent.find((m) => m.text.includes('Change the description of pull request #12'))!;
+      const card = sent.find((m) => m.text.includes('would like to change the text of a proposed change to Instar: "E2E".'))!;
       expect(card.text).toContain('+ Line 31 of a realistic pull request description, long enough to matter. Revised.');
       const code = /approve ([0-9A-Z]{6})/.exec(card.text)![1];
       expect(await runtime.ingest(receipt(`approve ${code}`, 2, String(card.messageId)))).toBe('approved');

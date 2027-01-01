@@ -122,7 +122,8 @@ const records = () => {
 /** The owner's one-time chat acceptance. Without it a tool call is refused to its session and opens no request. */
 const accept = () => forward(acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' }));
 
-async function approveLatest(marker = 'Change the description of pull request #12'): Promise<string> {
+const ASKED = 'Tj would like to change the text of a proposed change to Instar: "Fix the thing".';
+async function approveLatest(marker = ASKED): Promise<string> {
   await forward(acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' }));
   const card = [...sent].reverse().find((m) => m.text.includes(marker))!;
   expect(card).toBeDefined();
@@ -151,9 +152,8 @@ describe('the description diff card over HTTP', () => {
     expect(requestRecord).not.toHaveProperty('originConversation');
     expect(records().find((r) => r.recordType === 'request-conversation')).toMatchObject({ requestId: requestRecord.requestId, originConversation: 'telegram:topic:1' });
     const text = await approveLatest();
-    expect(text).toContain('Change the description of pull request #12, "Fix the thing", in JKHeadley/instar');
+    expect(text).toContain('https://github.com/JKHeadley/instar/pull/12');
     for (let i = 26; i <= 35; i++) expect(text).toContain(`+ Line ${i} of the description, written out at some length to reach a realistic size here. Revised.`);
-    expect(text).toContain('It approves this one change only; the next change asks again.');
     const card = runtime.store.allRequests().find((r) => r.change.kind === 'pr-description-diff')!;
     expect((card as unknown as { minReader?: number }).minReader).toBe(3);
 
@@ -612,7 +612,7 @@ describe('the description diff card over HTTP', () => {
   it('a small edit keeps the one-action card and gets a readback target before its dispatch', async () => {
     const small = { repository_full_name: 'JKHeadley/instar', pr_number: 12, body: 'Short new description.' };
     expect((await evaluate(small)).body.action).toBe('ask');
-    await approveLatest('Update pull request #12 on JKHeadley/instar.');
+    await approveLatest('Tj would like to edit a proposed change to Instar (number 12).');
     expect((await evaluate(small)).body.trust.verdict).toBe('proceed-once');
     expect(budgets).toEqual([]);
     const types = records().map((r) => r.recordType);
@@ -1027,9 +1027,9 @@ describe('full-diff card (I): an indivisible oversized edit gets a summary and a
     expect(change.newBodySha).toBe(bodySha(huge().body as string));
     expect(change.fullDiff).toMatchObject({ viewId: 'view-1', viewSha: createHash('sha256').update(fullDiffViews[0].markdown).digest('hex') });
     expect((req as unknown as { minReader?: number }).minReader).toBe(4);
-    const card = [...sent].reverse().find((m) => m.text.includes('Change the description of pull request #12'))!;
+    const card = [...sent].reverse().find((m) => m.text.includes(ASKED))!;
     expect(card.text).toContain('https://agent.example/view/view-1?sig=x');
-    expect(card.text).toContain(change.newBodySha);
+    expect(card.text).not.toContain(change.newBodySha); // bound above; on the card it would be noise
   });
   it('round 6: with no private viewer but the documents surface, the card links an attached document', async () => {
     fullDiffOn = 'document';
@@ -1038,7 +1038,7 @@ describe('full-diff card (I): an indivisible oversized edit gets a summary and a
     expect(r.body.action).toBe('ask');
     const req = runtime.store.allRequests().find((x) => x.change.kind === 'pr-description-diff')!;
     expect((req.change as { fullDiff?: { viewId: string } }).fullDiff).toMatchObject({ viewId: 'doc:d-1' });
-    const card = [...sent].reverse().find((m) => m.text.includes('Change the description of pull request #12'))!;
+    const card = [...sent].reverse().find((m) => m.text.includes(ASKED))!;
     expect(card.text).toContain('https://agent.example/docs/d-1');
   });
   it('with no private view available, it is still too-large-change and no card is sent', async () => {
@@ -1061,7 +1061,7 @@ describe('server-carried split parts (I)', () => {
     expect(r.body.splitId).toMatch(/^split-/);
     expect(runtime.store.split(r.body.splitId)?.parts).toEqual([part1, part2]);
     expect(runtime.store.requestConversation(r.body.splitId)?.originConversation).toBe('telegram:topic:1');
-    await approveLatest('Part 1 of 2');
+    await approveLatest('part 1 of 2');
     expect((await evaluate(call(part1))).body).toMatchObject({ action: 'proceed', trust: { verdict: 'proceed-once' } });
     return records().find((x) => x.recordType === 'pr-description-resolution').approvalId as string;
   }
@@ -1077,9 +1077,10 @@ describe('server-carried split parts (I)', () => {
     live = at(part1);
     const next = await runtime.onDescriptionMatch(ap1);
     expect(next?.status).toBe('sent');
-    const card = [...sent].reverse().find((m) => m.text.includes('Part 2 of 2'))!;
-    expect(card.text).toContain(ap1);
-    await approveLatest('Part 2 of 2');
+    const card = [...sent].reverse().find((m) => m.text.includes('part 2 of 2'))!;
+    expect((runtime.store.allRequests().at(-1)!.change as { split?: { predecessor?: string } }).split?.predecessor).toBe(ap1);
+    expect(card.text).not.toContain(ap1);
+    await approveLatest('part 2 of 2');
     expect((await evaluate(call(part2))).body).toMatchObject({ action: 'proceed', trust: { verdict: 'proceed-once' } });
   });
   it('part 2 cannot be approved while part 1 has not read back as match', async () => {
@@ -1087,7 +1088,7 @@ describe('server-carried split parts (I)', () => {
     live = at(part1);
     await runtime.onDescriptionMatch(ap1); // proposed early, as if the hook fired without a match
     await forward(acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' }));
-    const card = [...sent].reverse().find((m) => m.text.includes('Part 2 of 2'))!;
+    const card = [...sent].reverse().find((m) => m.text.includes('part 2 of 2'))!;
     const code = /approve ([0-9A-Z]{6})/.exec(card.text)![1];
     expect((await forward(`approve ${code}`, card.messageId)).body.trustAccountPath).not.toBe('approved');
     expect((await evaluate(call(part2))).body.action).not.toBe('proceed');
@@ -1102,7 +1103,7 @@ describe('server-carried split parts (I)', () => {
     live = at('The old short description.');
     const r = await split(['The new short description, part one.', 'The new short description, part one. And a short final note.']);
     expect(r.status).toBe(200);
-    await approveLatest('Part 1 of 2');
+    await approveLatest('part 1 of 2');
     // The small part has an unused diff approval for its exact identity, so admission takes the diff path and dispatches.
     expect((await evaluate(call('The new short description, part one.'))).body).toMatchObject({ action: 'proceed', trust: { verdict: 'proceed-once' } });
     expect(records().find((x) => x.recordType === 'pr-description-resolution')).toMatchObject({ outcome: 'dispatch' });
@@ -1161,7 +1162,7 @@ describe('conversation companion compatibility', () => {
     const id = await savedSplitThenRepeatedByB(undefined);
     expect(runtime.store.requestConversation(id)).toBeNull();
     expect(await runtime.service.withdraw(id, 'telegram:topic:B')).toEqual({ ok: false, reason: 'wrong-conversation' });
-    await approveLatest('Part 1 of 2');
+    await approveLatest('part 1 of 2');
     expect(runtime.store.request(id)?.status).not.toBe('open');
   });
 
