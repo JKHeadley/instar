@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-unanswered-letters-and-requests-that-move-along",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T14:04:54.758Z",
+  "artifactPath": "upgrades/side-effects/group-unanswered-letters-and-requests-that-move-along.md",
+  "artifactSha256": "dfb2861b4b3f54f95f7c089a8873a25ee5df89eadeb67b33891d7f0441f9ac20",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/feature-ladders.json",
+    "src/intentAlignment/IntentIntake.ts",
+    "src/intentAlignment/IntentJudges.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/IntentStore.ts",
+    "src/intentAlignment/runtime.ts",
+    "src/monitoring/A2ARedeliverySentinel.ts",
+    "src/scaffold/templates.ts",
+    "src/server/routes.ts",
+    "src/threadline/A2ADeliveryTracker.ts",
+    "src/threadline/ThreadReplyReconciler.ts",
+    "tests/e2e/a2a-peer-dark-alive.test.ts",
+    "tests/integration/threadline/a2a-peer-dark-route.test.ts",
+    "tests/unit/LadderEvidenceReader.test.ts",
+    "tests/unit/a2a-peer-dark.test.ts",
+    "tests/unit/intent-alignment-judges.test.ts",
+    "tests/unit/intent-alignment-records.test.ts",
+    "tests/unit/intent-alignment-review.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections inside the agent. The first lets an existing watcher report a letter without an answer to the session that wrote it, and it starts in practice mode, in which it only writes into the log. The second changes what the existing review of requests reads and under which project a request stands. No message goes to a person, no right is given, and no secret store is touched.",
+  "eli16Path": "upgrades/side-effects/unanswered-letters-and-requests-that-move-along.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-unanswered-letters-and-requests-that-move-along.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e7963ea8e37a3afec0e1bf691e4873106f256476b7a78f0efbf0fca84315a2d7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T14:04:56.162Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing watcher and the existing review run as often as before."
+  }
+}

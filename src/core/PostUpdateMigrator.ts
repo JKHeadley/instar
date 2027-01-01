@@ -174,7 +174,7 @@ import {
   MEMORY_NOTE_LINE,
   MEMORY_REVIEW,
 } from '../scaffold/templates.js';
-import { generateClaudeMd, INBOX_SUMMARY_LINE, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, RETIRED_MESSAGE_CHECK_WORDING, CROSS_AGENT_GROUNDING_SENTENCE, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
+import { generateClaudeMd, INBOX_SUMMARY_LINE, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, RETIRED_MESSAGE_CHECK_WORDING, CROSS_AGENT_GROUNDING_SENTENCE, PRIVATE_VIEWS_SENTENCE, PEER_DARK_REPORT_GUIDE } from '../scaffold/templates.js';
 import {
   CLAUDE_MD_DIFFERING_LINES_REL,
   CLAUDE_MD_LEGACY_BACKUP_REL,
@@ -3578,6 +3578,9 @@ const OLD_SCREEN_PHRASES = [
   ['Session', ' ended'],
   ['Interrupted', ' by user'],
 ].map((halves) => halves.join(''));
+
+// Upgrade only the stock notice wording, preserving edits around it.
+const OLD_PEER_DARK_REPORT_GUIDE = "The operator hears about it ONCE per peer (item `a2a-peer-dark:<agent>:<peer>`, 12 h cooldown) only after the awake machine reconnected its relay, refreshed the presence map and re-checked; a peer that answered on any of my machines is not dark, and the item resolves naming the messages that expired unacknowledged. Ships dry-run (`threadline.peerDarkNotice`): the fields are live, the worded sentence and the item wait for `dryRun: false`.";
 
 // Replace only the previous generated explanation. Keep custom ledger sections intact.
 function refreshLedgerGuide(text: string): string {
@@ -15464,10 +15467,14 @@ The two routes that carry Telegram input from my lifeline into my server (\`POST
     if (!content.includes('A2A dark peers')) {
       content += '\n\n' + `### A2A dark peers (did my message arrive?)
 
-A peer is \`dark\` when my own delivery ledger shows messages to it queued at the relay, unconfirmed, or expired for hours with nothing back — no acknowledgement and no inbound since. A relay \`delivered\` verdict alone does NOT clear it: it shows only that something holding the peer's address took the message, not that the peer read it. Messages the relay queued and later handed over stay counted until the peer acknowledges or replies (\`handedUnackedCount\`). It is a proxy read from my ledger: it means "nothing from this peer for N h" and cannot by itself tell offline from a wrong address. A send to a dark peer answers with \`peerDark\` (\`since\`, \`queuedCount\`, \`expiresAt\`, \`connectedNow\`, \`connectedNowReason\`, \`connectedAsOf\`) beside \`relayStatus\`; \`connectedNow\` is the presence map's answer (\`true\` / \`false\` / \`null\` = unknown — never a fresh discover on the send path). When it is \`null\`, \`connectedNowReason\` says why: \`no-row\` (the relay gave me no record of this peer), \`relay-down\` (my own relay is not connected — my side, not theirs) or \`stale\` (my record is too old to trust). \`connectedAsOf\` is when that record was written, so "connected" always means "as of N minutes ago", never "right now". \`GET /threadline/peers/health\` and the per-peer route (\`?scope=pool\` across my machines) carry \`dark\`, \`darkSince\`, \`queuedCount\`, \`connectedNow\`, \`connectedNowReason\`, \`connectedAsOf\`. The wait before a peer counts as dark is 2 h by default and can be set for one peer by its fingerprint (\`threadline.peerDarkNotice.perPeer\`, e.g. 30 min for a peer that normally answers in minutes). Before blaming the peer I read my own \`relay.state\` first: a disconnected sender makes every peer look queued. The operator hears about it ONCE per peer (item \`a2a-peer-dark:<agent>:<peer>\`, 12 h cooldown) only after the awake machine reconnected its relay, refreshed the presence map and re-checked; a peer that answered on any of my machines is not dark, and the item resolves naming the messages that expired unacknowledged. Ships dry-run (\`threadline.peerDarkNotice\`): the fields are live, the worded sentence and the item wait for \`dryRun: false\`. **When to use** (PROACTIVE): a user asks "did <peer> get my message?" → read the send's \`relayStatus\` AND \`peerDark\`; "is <peer> there?" → \`GET /threadline/peers/<fingerprint>/health\` → \`dark\`, \`darkSince\`, \`queuedCount\`, \`connectedNow\`. It may be offline, or listening under a different address — I say which evidence I have, never "nothing will arrive".
+A peer is \`dark\` when my own delivery ledger shows messages to it queued at the relay, unconfirmed, or expired for hours with nothing back — no acknowledgement and no inbound since. A relay \`delivered\` verdict alone does NOT clear it: it shows only that something holding the peer's address took the message, not that the peer read it. Messages the relay queued and later handed over stay counted until the peer acknowledges or replies (\`handedUnackedCount\`). It is a proxy read from my ledger: it means "nothing from this peer for N h" and cannot by itself tell offline from a wrong address. A send to a dark peer answers with \`peerDark\` (\`since\`, \`queuedCount\`, \`expiresAt\`, \`connectedNow\`, \`connectedNowReason\`, \`connectedAsOf\`) beside \`relayStatus\`; \`connectedNow\` is the presence map's answer (\`true\` / \`false\` / \`null\` = unknown — never a fresh discover on the send path). When it is \`null\`, \`connectedNowReason\` says why: \`no-row\` (the relay gave me no record of this peer), \`relay-down\` (my own relay is not connected — my side, not theirs) or \`stale\` (my record is too old to trust). \`connectedAsOf\` is when that record was written, so "connected" always means "as of N minutes ago", never "right now". \`GET /threadline/peers/health\` and the per-peer route (\`?scope=pool\` across my machines) carry \`dark\`, \`darkSince\`, \`queuedCount\`, \`connectedNow\`, \`connectedNowReason\`, \`connectedAsOf\`. The wait before a peer counts as dark is 2 h by default and can be set for one peer by its fingerprint (\`threadline.peerDarkNotice.perPeer\`, e.g. 30 min for a peer that normally answers in minutes). Before blaming the peer I read my own \`relay.state\` first: a disconnected sender makes every peer look queued. ${PEER_DARK_REPORT_GUIDE} **When to use** (PROACTIVE): a user asks "did <peer> get my message?" → read the send's \`relayStatus\` AND \`peerDark\`; "is <peer> there?" → \`GET /threadline/peers/<fingerprint>/health\` → \`dark\`, \`darkSince\`, \`queuedCount\`, \`connectedNow\`. It may be offline, or listening under a different address — I say which evidence I have, never "nothing will arrive".
 `;
       patched = true;
       result.upgraded.push('CLAUDE.md: added A2A dark peers section');
+    } else if (content.includes(OLD_PEER_DARK_REPORT_GUIDE)) {
+      content = content.replaceAll(OLD_PEER_DARK_REPORT_GUIDE, PEER_DARK_REPORT_GUIDE);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: updated private delivery reports');
     }
 
     // A2A local-route trust (docs/specs/a2a-local-route-trust.md, Agent awareness).
@@ -20337,6 +20344,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
 
       let appended = refreshLedgerGuide(refreshOriginCanaryCleanupAwareness(refreshOriginCanaryStartupAwareness(shadowContent)));
+      appended = appended.replaceAll(OLD_PEER_DARK_REPORT_GUIDE, PEER_DARK_REPORT_GUIDE);
       let mirrored = appended === shadowContent ? 0 : 1;
       // The copy's own feature-notes block is taken out before the loops (they test
       // `appended.includes(marker)`, and an entry may quote a marker) and rebuilt just before the write.

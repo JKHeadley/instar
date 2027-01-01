@@ -57,7 +57,7 @@ const RETRY_MS = 10 * 60_000;
 
 /** What the adapters write in place of something that was sent along and that the text does not say. */
 const ATTACHMENT_MARK = /\[(?:photo|voice note|video note|video|document|sticker)\]|\[(?:image|document|video|voice|file):[^\]\n]*\]|\[The user sent a [^\]\n]*could not be downloaded\.?\]|\[voice\](?= \(transcription unavailable)/g;
-const withoutMarks = (t: string): string => t.replace(ATTACHMENT_MARK, '').trim();
+export const withoutMarks = (t: string): string => t.replace(ATTACHMENT_MARK, '').trim();
 /** Does the message carry its meaning in something the judge cannot see: a picture, a voice note, a file, or nothing but links? */
 export const hasAttachment = (t: string): boolean => t.search(ATTACHMENT_MARK) >= 0 || /^(?:https?:\/\/\S+\s*)+$/i.test(t.trim());
 

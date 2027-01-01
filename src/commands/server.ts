@@ -26288,6 +26288,17 @@ export async function startServer(options: StartOptions): Promise<void> {
             tracker: a2aDeliveryTracker,
             ...replyChecks,
             agentId: config.projectName,
+            senderNotice: {
+              conversation: thread => conversationStore.get(thread) ?? null,
+              sessionFor: topic => telegram?.getSessionForTopic(topic) ?? null,
+              topicFor: session => telegram?.getTopicForSession(session) ?? null,
+              running: session => sessionManager.isSessionAlive(session),
+              send: (session, summary) => messageRouter.send(
+                { agent: config.projectName, session: 'server', machine: machineId },
+                { agent: config.projectName, session, machine: 'local' },
+                'info', 'low', 'A message is still waiting', summary, { report: true },
+              ),
+            },
             relayLetter: createRelayNoticeLetter({
               session: () => { const v = liveConfig.get<unknown>('threadline.peerDarkNotice.relayLetterSession', null); return typeof v === 'string' && v.trim() ? v.trim() : null; },
               isRunning: (session) => sessionManager.isSessionAlive(session),
