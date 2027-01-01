@@ -157,6 +157,12 @@ describe('a feature with an open condition', () => {
     expect(readyToMove(rows).map((f: { id: string }) => f.id)).toEqual(['a']);
   });
 
+  it('shows the review day without claiming a number was missed', () => {
+    const because = 'A decision is due for the review dated 2026-02-01 (UTC).';
+    const f = row('review', ladder('m1', { state: 'review-due', because, passing: 0, total: 0 }));
+    expect(ladderLine(f)).toBe(because);
+  });
+
   it('says what is open and where the design says so', () => {
     const f = row('c', ladder('m1', ready), ladder('m2', open));
     expect(ladderLine(f)).toBe('On for development agents · Numbers met; a condition is still open · 2 of 2 numbers met');

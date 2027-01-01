@@ -4557,6 +4557,8 @@ export interface InstarConfig {
       reviewTopic?: number;
       /** Features this agent's operator holds, with the reason. Stops a move; never ends the ladder. */
       holds?: Record<string, string>;
+      /** Review dates (UTC YYYY-MM-DD) for governor classes kept in observation. Never changes their mode. */
+      governorReviewDates?: Record<string, string>;
     };
   };
   maturationBoard?: {

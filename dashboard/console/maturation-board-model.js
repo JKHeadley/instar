@@ -307,6 +307,7 @@ export function readyToMove(features) {
 export function ladderLine(f) {
   const l = ladderOf(f);
   if (!l) return '';
+  if (l.state === 'review-due') return l.because || 'A decision is due.';
   const bits = [RUNG_WORDS[l.rung] || l.rung, LADDER_STATE_WORDS[l.state] || l.state];
   if (l.total) bits.push(`${l.passing} of ${l.total} numbers met`);
   if (l.state === 'soaking' && l.soakNeeded) bits.push(`held ${l.soakDays} of ${l.soakNeeded} days`);
