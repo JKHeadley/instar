@@ -28,6 +28,7 @@ import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { PlaywrightProfileRegistry } from '../../src/core/PlaywrightProfileRegistry.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { IdentityStore } from '../../src/core/IdentityStore.js';
 import { buildLineSteward, type LineStewardRuntime } from '../../src/localVerify/lineSteward/wiring.js';
@@ -258,10 +259,28 @@ describe('Line Steward lifecycle (two instances over real HTTP)', () => {
     expect(block!.leaseEpoch).toBe('5');
     expect(block!.beatSeq).toBe('42');
     const view = { boot: {}, liveGet: <T,>(_p: string, f: T) => f, governorClassMode: () => 'observe' as const };
-    const advert = buildCoherenceAdvert(view, { instarVersion: '1.3.2133', beatSeq: 42, verifier: block });
+    const machines = new MachineIdentityManager(lead.stateDir);
+    const profiles = new PlaywrightProfileRegistry({
+      stateDir: lead.stateDir, projectDir: path.dirname(lead.stateDir), listVaultNames: () => null,
+    });
+    fs.writeFileSync(path.join(lead.stateDir, 'state', 'playwright-profiles.json'), JSON.stringify({
+      version: 1, profiles: [{ id: 'fern', accounts: [{ service: 'orchard', identity: 'plum' }] }],
+    }));
+    const advert = buildCoherenceAdvert(view, {
+      instarVersion: '1.3.2133', beatSeq: 42, verifier: block,
+      inventory: {
+        machines: () => machines.getActiveMachines().map(m => m.machineId),
+        profiles: () => profiles.listAccountsLight(),
+      },
+    });
     const clamped = clampCoherenceAdvert(JSON.parse(JSON.stringify(advert)));
     expect(clamped.ok).toBe(true);
     if (clamped.ok) {
+      expect(clamped.advert.inventory).toMatchObject({
+        machines: expect.stringMatching(/^[a-f0-9]{64}$/),
+        browserProfiles: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+      expect(Object.values(clamped.advert.inventory?.labels ?? {})).toEqual([false]);
       expect(clamped.advert.verifier).toEqual(block);
       expect(verifyVerifierAdvert(identityKeyLookup(lead.stateDir), clamped.advert.verifier!)).toBe('ok');
     }
