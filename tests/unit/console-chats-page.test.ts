@@ -2490,6 +2490,41 @@ describe('card source message navigation', () => {
     expect(doc.body.textContent).not.toContain('private-fallback.png');
   });
 
+  it('opens an older search hit in the current conversation', async () => {
+    const ref = 'app:' + UUID;
+    const { doc } = await sourcePage(c => c.url.includes('before=') ? reply(['earlier-hit']) : reply(['source-event'], 'older'),
+      'source-event', c => c.url.startsWith('/mobile/conversations/search?') ? { status: 200, body: {
+        ref, results: [{ ref, platform: 'app', title: 'Workshop', messageId: 'earlier-hit', snippet: 'Later discussion' }],
+      } } : undefined);
+    await vi.waitFor(() => expect(doc.querySelector('[data-id="source-event"]')).toBeTruthy());
+    const panel = doc.querySelector<HTMLDetailsElement>('.chat-open .chat-search-panel');
+    expect(panel).not.toBeNull();
+    panel!.open = true;
+    panel!.querySelector<HTMLInputElement>('.chat-search-input')!.value = 'discussion';
+    panel!.querySelector<HTMLButtonElement>('.chat-search-form button')!.click();
+    await vi.waitFor(() => expect(panel!.querySelector('.chat-search-results a')).toBeTruthy());
+    panel!.querySelector<HTMLAnchorElement>('.chat-search-results a')!.click();
+    expect(panel!.open).toBe(false);
+    await vi.waitFor(() => expect(doc.querySelector('[data-id="earlier-hit"].chat-flash')).toBeTruthy());
+  });
+
+  it('jumps without words to the local evening before the next midnight on an earlier page', async () => {
+    const { doc } = await sourcePage(c => {
+      const older = c.url.includes('before=');
+      const result = older ? reply(['evening']) : reply(['source-event'], 'older');
+      result.body.messages[0].at = new Date(2032, 6, older ? 9 : 10, older ? 23 : 0, older ? 59 : 0).toISOString();
+      return result;
+    });
+    await vi.waitFor(() => expect(doc.querySelector('[data-id="source-event"]')).toBeTruthy());
+    const day = doc.querySelector<HTMLInputElement>('.chat-open input[aria-label="Jump to date"]');
+    expect(day).not.toBeNull();
+    day!.closest('details')!.open = true;
+    day!.value = '2032-07-09';
+    day!.form!.querySelector('button')!.click();
+    await vi.waitFor(() => expect(doc.querySelector('[data-id="evening"].chat-flash')).toBeTruthy());
+    expect(calls.some(c => c.url.startsWith('/mobile/conversations/search?'))).toBe(false);
+  });
+
   it('finds an event id on a later page through signed reads, with explicit continued search', async () => {
     const { doc, publicKey } = await sourcePage(c => {
       const cursor = new URL(c.url, 'http://localhost').searchParams.get('before');
