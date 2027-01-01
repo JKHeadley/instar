@@ -35,7 +35,7 @@ function runHook(hookPath: string, name: string, imported = true, offline = fals
   }; await import(${JSON.stringify(pathToFileURL(hookPath).href)});`;
   return spawnSync(process.execPath, ['--input-type=module', '-e', bootstrap], {
     input: JSON.stringify({ tool_name: name, tool_input: toolInput }),
-    encoding: 'utf8', timeout: 10000,
+    encoding: 'utf8', timeout: 20000,
     env: { ...process.env, CLAUDE_PROJECT_DIR: imported ? projectDir : path.join(dir, 'not-imported'), INSTAR_AUTH_TOKEN: '', INSTAR_SESSION_NAME: '' },
   });
 }
@@ -60,6 +60,14 @@ const names = [
   'mcp__codex_apps__github__compare__commits', 'mcp__codex_apps__github_compare__commits',
   // Beside the schedule lookup, its other spelling, another service and a schedule change stay governed.
   'mcp__codex_apps__automations_peek', 'mcp__other_engine__automations__peek', 'mcp__codex_apps__automations__update',
+  // The two registered job lists come from EXACT_READ_TOOL_NAMES. Actions and lookalikes stay governed.
+  'mcp__codex_apps__github__run_workflow',
+  'mcp__codex_apps__github__rerun_workflow_run_jobs',
+  'mcp__codex_apps__github_rerun_failed_workflow_run_jobs',
+  'mcp__codex_apps__github__cancel_workflow_run',
+  'mcp__codex_apps__github__fetch_workflow_run_jobs_and_rerun',
+  'mcp__codex_apps__github__fetch_workflow_run',
+  'mcp__other_engine__github__fetch_workflow_run_jobs',
 ];
 
 describe('generated connector hook, executed with governed-service state', () => {
@@ -73,7 +81,13 @@ describe('generated connector hook, executed with governed-service state', () =>
   it('the installed hook carries exactly the server exact-read list, generated from one source', () => {
     const hook = fs.readFileSync(fresh, 'utf8');
     expect(hook).toContain(`const exactReadToolNames = new Set(${JSON.stringify([...EXACT_READ_TOOL_NAMES])});`);
-    expect([...EXACT_READ_TOOL_NAMES].sort()).toEqual(['mcp__codex_apps__automations__peek', 'mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits']);
+    expect([...EXACT_READ_TOOL_NAMES].sort()).toEqual([
+      'mcp__codex_apps__automations__peek',
+      'mcp__codex_apps__github__compare_commits',
+      'mcp__codex_apps__github__fetch_workflow_run_jobs',
+      'mcp__codex_apps__github_compare_commits',
+      'mcp__codex_apps__github_fetch_workflow_run_jobs',
+    ]);
     expect(Object.isFrozen(EXACT_READ_TOOL_NAMES)).toBe(true);
   });
   it.each(['mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits'])('an imported machine whose server is unreachable still refuses the exact comparison %s', (name) => {

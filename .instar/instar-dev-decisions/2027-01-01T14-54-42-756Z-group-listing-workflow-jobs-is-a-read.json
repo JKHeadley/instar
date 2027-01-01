@@ -1,0 +1,101 @@
+{
+  "ts": "2027-01-01T14:54:42.756Z",
+  "slug": "group-listing-workflow-jobs-is-a-read",
+  "headCommit": "81f6b99495e60204a8fbb02196aefd6902dec006",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/effect-kinds.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "275900b0d6849488733c92f661a9f3c83463fc5089baf331b867b6827d6bb0cd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two exact names are added to an existing list of reads. No action, route, setting or right is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T14-54-21-384Z-group-listing-workflow-jobs-is-a-read-c3be0c42.json",
+      "hash": "87fa116a8d45002364825140ba4d1955546dba45",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-listing-workflow-jobs-is-a-read.md",
+      "hash": "cdc3cad4f053cd93437165462c3bc05fc407daff",
+      "stagedHash": "cdc3cad4f053cd93437165462c3bc05fc407daff"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 139
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 172
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 158
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 192
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 71
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 127
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 589
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/effect-kinds.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "61ef51abe98e6aa02d12d282832aab6efbc94bd0",
+        "stagedBlob": "79893520dba3efea9bbe2e7e8a4afd0342335d5e"
+      }
+    ]
+  }
+}

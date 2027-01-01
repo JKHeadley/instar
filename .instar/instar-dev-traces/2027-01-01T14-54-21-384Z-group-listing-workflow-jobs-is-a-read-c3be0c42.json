@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-listing-workflow-jobs-is-a-read",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T14:54:21.384Z",
+  "artifactPath": "upgrades/side-effects/group-listing-workflow-jobs-is-a-read.md",
+  "artifactSha256": "04c23665ae73aa9a2f885377b728d4641290d7e99111b8564bb838d9a80bed32",
+  "coveredFiles": [
+    "src/data/effect-kinds.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/connector-read-effects.test.ts",
+    "tests/unit/connector-read-hook-migration.test.ts",
+    "tests/unit/trust-journey-change-a.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two exact names are added to an existing list of reads. No action, route, setting or right is added.",
+  "eli16Path": "upgrades/side-effects/listing-workflow-jobs-is-a-read.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-listing-workflow-jobs-is-a-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "275900b0d6849488733c92f661a9f3c83463fc5089baf331b867b6827d6bb0cd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T14:54:21.673Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

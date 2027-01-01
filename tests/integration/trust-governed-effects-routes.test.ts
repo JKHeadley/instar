@@ -797,11 +797,11 @@ describe('governed effects over HTTP', () => {
     }
   });
 
-  it('SEC-229: before the owner accepted this chat, the three observed calls are refused to the session; nothing is saved or sent', async () => {
+  it('SEC-229: before the owner accepted this chat, three governed calls are refused to the session; nothing is saved or sent', async () => {
     for (const [tool, input] of [
       ['mcp__threadline__threadline_trust', { action: 'status' }],
       ['mcp__codex_apps__github__add_issue_labels', { repository_full_name: 'JKHeadley/instar', issue_number: 1, labels: ['hold'] }],
-      ['mcp__codex_apps__github__fetch_workflow_run_jobs', { repository_full_name: 'JKHeadley/instar', run_id: 1 }],
+      ['mcp__codex_apps__github__create_pull_request', { repository_full_name: 'owner/repo', head: 'feature', base: 'main', title: 'Proposed change' }],
     ] as const) {
       const response = await evaluate(tool, input);
       expect(response.status).toBe(200);
@@ -811,6 +811,18 @@ describe('governed effects over HTTP', () => {
     expect(runtime.store.allRequests()).toHaveLength(0);
     expect(runtime.store.acceptanceStatementSent('owner', 'telegram')).toBeNull();
     expect(sent).toHaveLength(0);
+  });
+
+  it('listing workflow jobs saves no approval request and sends no message', async () => {
+    await accept();
+    const before = sent.length;
+    for (const tool of ['mcp__codex_apps__github__fetch_workflow_run_jobs', 'mcp__codex_apps__github_fetch_workflow_run_jobs']) {
+      const response = await evaluate(tool, { repo_full_name: 'owner/repo', run_id: 1 });
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ action: 'proceed', trust: { verdict: 'not-gated', why: 'read' } });
+    }
+    expect(runtime.store.allRequests()).toHaveLength(0);
+    expect(sent).toHaveLength(before);
   });
 
   it('during app-approval setup, a PR request reaches an accepted owner chat as a typed-reply request instead of no-approver (decision 5 amendment, Change A)', async () => {
