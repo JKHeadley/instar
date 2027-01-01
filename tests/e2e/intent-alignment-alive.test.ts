@@ -92,6 +92,10 @@ describe('User Intent Alignment E2E', () => {
     expect(pass.ok).toBe(true);
     const latest = await request(on.getApp()).get('/intent/review/latest').set({ Authorization: `Bearer ${AUTH}` });
     expect(latest.body.full.ok).toBe(true);
+    const file = path.join(tmpOn, '.instar', 'logs', 'intent-alignment.jsonl');
+    const samples = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(samples).toEqual([{ ts: expect.any(String), event: 'intent-review-pass', kind: 'full', ok: pass.ok }]);
+    expect(Number.isFinite(Date.parse(samples[0].ts))).toBe(true);
     expect(latest.body.full.couldNotCheck).toEqual(['releases']); // this server makes no update check
     expect(latest.body.status.intake.receipted).toBe(1);
   });

@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-little-room-and-review-line",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T09:41:18.097Z",
+  "artifactPath": "upgrades/side-effects/group-little-room-and-review-line.md",
+  "artifactSha256": "67d280376f55e4fc3828292c4550f542293ec4bdeebf05e170bf143c3387930f",
+  "coveredFiles": [
+    "src/core/InstarWorktreeManager.ts",
+    "src/core/WorktreeManager.ts",
+    "src/data/state-coherence-registry.json",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/runtime.ts",
+    "tests/e2e/intent-alignment-alive.test.ts",
+    "tests/integration/instar-worktree-create.test.ts",
+    "tests/integration/intent-alignment-routes.test.ts",
+    "tests/unit/intent-alignment-review.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections. The first shares equal files on a Mac and looks at the free room before a work copy is made. Below the floor it removes finished copies by the rule that exists, one at a time. Work that is unfinished, in use, not merged or younger than a day stays. The second writes one short line after each pass of a review that already runs, without any text of a request. No secret store is touched and no message to a person changes.",
+  "eli16Path": "upgrades/side-effects/little-room-and-review-line.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-little-room-and-review-line.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5d8f8da4123076338d05ce7463b987a42de5b971e67890722803a8d7a11fd7ba",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T09:41:18.558Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The room is looked at only when a work copy is made, and the line is written when a pass ends."
+  }
+}
