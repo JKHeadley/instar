@@ -2794,7 +2794,7 @@ export class LeaseCoordinator {
     const requestedBy = (meta?.requestedBy ?? 'unknown').slice(0, 120);
     if (ms !== null && this.d.continuity) {
       const { previousSlowestMs } = this.d.continuity.appendBootSample(ms, verdict === 'superseded' || verdict === 'lapsed' ? verdict : outcome, basis);
-      if (previousSlowestMs !== null && ms > previousSlowestMs) {
+      if (verdict !== 'superseded' && previousSlowestMs !== null && ms > previousSlowestMs) {
         this.log(`lease-continuity: this boot took ${ms} ms, longer than the slowest measured so far (${previousSlowestMs} ms); the next window will cover it.`);
       }
     }

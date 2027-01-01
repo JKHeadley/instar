@@ -118,7 +118,8 @@ export function resolveWindowMs(i: WindowInputs): WindowVerdict {
   const baseMs = override !== null && override > 0
     ? override
     : measured ? Math.max(...samples) + marginMs : 3 * i.ttlMs + marginMs;
-  const floorMs = Math.max(i.ttlMs + marginMs, i.admissionMinimumMs ?? 0);
+  // A measured base already carries the margin, so the ordinary lease time is floor enough. An override does not.
+  const floorMs = Math.max(measured && override === null ? i.ttlMs : i.ttlMs + marginMs, i.admissionMinimumMs ?? 0);
   const ownN = typeof i.ownNonRenewalMissedObservations === 'number' && i.ownNonRenewalMissedObservations >= 1
     ? Math.floor(i.ownNonRenewalMissedObservations) : ASSUMED_PEER_NON_RENEWAL_OBSERVATIONS;
   const broadcast = i.broadcastDeadlineMs ?? 8_000;
@@ -337,8 +338,12 @@ export class LeaseContinuityStore {
     return ms[Math.min(ms.length - 1, Math.ceil(0.95 * ms.length) - 1)];
   }
 
+  /**
+   * The boots that size the reserve. A boot that ended without the lead measured the whole absence (an
+   * outage, a computer restart), not a start: counted, one outage would hold the lead for minutes after each stop.
+   */
   bootSamplesMs(): number[] {
-    return this.readBudget().map((s) => s.ms);
+    return this.readBudget().filter((s) => s.outcome !== 'discarded' && s.outcome !== 'superseded').map((s) => s.ms);
   }
 }
 
