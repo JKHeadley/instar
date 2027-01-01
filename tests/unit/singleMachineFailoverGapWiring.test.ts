@@ -129,6 +129,15 @@ describe('can another machine take over? (the whole guard)', () => {
     expect(p.detector.status().openGapMode).toBeNull();
   });
 
+  it('repeats a continuing takeover gap after an agent closed its notice', () => {
+    const p = pool();
+    p.peer('Spare', { ...READY, mayLead: false });
+    p.run(16);
+    Object.assign(p.items.get(NO_SECOND_MACHINE_ID)!, { status: 'DONE', closedBy: 'agent' });
+    p.run(16);
+    expect(p.opened).toHaveLength(2);
+  });
+
   it('a line the owner closed stays closed while the same gap lasts', () => {
     const p = pool();
     const beta = p.peer('Beta', { ...READY, mayLead: false });

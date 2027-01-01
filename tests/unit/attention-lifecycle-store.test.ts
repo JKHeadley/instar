@@ -64,6 +64,36 @@ describe('attention store lifecycle', () => {
       if (archived !== undefined) fs.writeFileSync(archive(), archived);
     }
 
+    it('loads an old operator entry unchanged and credits only a direct owner command', async () => {
+      const legacy = { ...closed, updatedAt: new Date().toISOString(), closedBy: 'operator', topicId: 37 };
+      await seed([legacy]);
+      makeAdapter({ chatId: '-37', ownerUserId: 42, authorizedUserIds: [42, 43] }, tmpDir);
+      let sequence = 0;
+      const command = (text: string, id: number, forwarded = false) => {
+        const ingress = adapter as unknown as { processUpdate(update: unknown): Promise<unknown> };
+        return ingress.processUpdate({ update_id: ++sequence, message: {
+          message_id: sequence, message_thread_id: 37, date: Math.floor(Date.now() / 1000),
+          chat: { id: -37, type: 'supergroup' }, from: { id, first_name: 'Reader', is_bot: false }, text,
+          ...(forwarded ? { forward_origin: { type: 'hidden_user' } } : {}),
+        } });
+      };
+      stubApi(adapter);
+      expect(adapter.getAttentionItem(legacy.id)).toEqual(legacy);
+      await command('/reopen', 42);
+      await command('/done', 42);
+      expect(adapter.getAttentionItem(legacy.id)).toMatchObject({ status: 'DONE', closedBy: 'operator', closedVia: 'chat' });
+      await command('/reopen', 42);
+      expect(adapter.getAttentionItem(legacy.id)).not.toHaveProperty('closedVia');
+      await command('/wontdo', 42);
+      expect(adapter.getAttentionItem(legacy.id)).toMatchObject({ status: 'WONT_DO', closedBy: 'operator', closedVia: 'chat' });
+      await command('/done', 42, true);
+      expect(adapter.getAttentionItem(legacy.id)).toMatchObject({ status: 'DONE', closedBy: 'agent' });
+      await command('/wontdo', 42);
+      await command('/done', 43);
+      expect(adapter.getAttentionItem(legacy.id)).toMatchObject({ status: 'DONE', closedBy: 'agent' });
+      expect(adapter.getAttentionItem(legacy.id)).not.toHaveProperty('closedVia');
+    });
+
     it('moves only closed rows older than a week at startup and restores ID and alias lookups', async () => {
       const keep = [
         { ...closed, id: 'open', status: 'OPEN', aliases: [] },
@@ -212,13 +242,14 @@ describe('attention store lifecycle', () => {
     const rec = stubApi(adapter);
     const a = await adapter.createAttentionItem(obs('standdown:latched:49701', { conditionKey: 'standdown:latched:49701' }));
     await adapter.updateAttentionStatus(a.id, 'DONE');
-    expect(adapter.getAttentionItem(a.id)?.closedBy).toBe('operator');
+    expect(adapter.getAttentionItem(a.id)?.closedBy).toBe('agent');
     const b = await adapter.createAttentionItem(obs('standdown:latched:49701', { conditionKey: 'standdown:latched:49701' }));
     expect(b.status).toBe('OPEN');
     expect(b.episode).toBe(2);
     expect(b.closedBy).toBeUndefined();
     expect(rec.hubPosts).toHaveLength(2);
-    await adapter.updateAttentionStatus(a.id, 'WONT_DO');
+    const page = { closedBy: 'operator', closedVia: 'page' } as const;
+    await adapter.updateAttentionStatus(a.id, 'WONT_DO', page);
     const c = await adapter.createAttentionItem(obs('standdown:latched:49701', { conditionKey: 'standdown:latched:49701' }));
     expect(c.status).toBe('WONT_DO');
     expect(rec.hubPosts).toHaveLength(2);
