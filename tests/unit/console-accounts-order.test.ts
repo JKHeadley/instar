@@ -89,14 +89,98 @@ describe('Accounts default reset ordering', () => {
     expect(p.accounts.find(a => a.name === 'Shared')!.cells).toHaveLength(2);
   });
 
-  it('renders provider groups, remembers choices and keeps detail buttons working', async () => {
+  async function showAccounts(rows: ReturnType<typeof account>[]) {
     vi.spyOn(Date, 'now').mockReturnValue(NOW);
     dom = new JSDOM('<main class="main"></main>', { url: 'https://fixture.invalid/dashboard/console/#/capacity/accounts', pretendToBeVisual: true });
     for (const [k, v] of Object.entries({ window: dom.window, document: dom.window.document, location: dom.window.location, localStorage: dom.window.localStorage, requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window) })) vi.stubGlobal(k, v);
-    const rows = [account('Claude Later', { lastQuota: { measuredAt: iso(-1), sevenDay: windowAt(90) } }), account('Codex Soon', { framework: 'codex-cli', lastQuota: { measuredAt: iso(-1), secondary: windowAt(10) } })];
     const get = vi.fn(async (path: string) => ({ ok: true, data: path.startsWith('/subscription-pool?') ? { enabled: true, accounts: rows, pool: { failed: [] } } : path.startsWith('/subscription-relogin?') ? { enabled: true, episodes: [], blockers: [] } : path === '/pool' ? { machines: [] } : path === '/subscription-pool/in-use' ? { activeAccountId: 'acct-Codex Soon' } : {} }));
     const main = document.querySelector('main')!;
     await renderAccounts(main, { get });
+    return { main, get };
+  }
+
+  it('counts only accounts with current readings in the three, four and boundary samples', () => {
+    const weekly = (name: string, pct: number, minutes = 60) =>
+      account(name, { lastQuota: { measuredAt: iso(-5), sevenDay: windowAt(minutes, pct) } });
+    const missing = [account('Willow', { lastQuota: null }), account('Cedar', { status: 'signed-out', lastQuota: null })];
+    const three = [...missing, weekly('Maple', 96, 0)];
+    const oak = account('Oak', { lastQuota: { measuredAt: iso(-5), fiveHour: windowAt(30, 23), sevenDay: windowAt(90, 71) } });
+    const boundary = [...missing, oak, weekly('Maple', 96), weekly('Ash', 100), weekly('Birch', 75), weekly('Elm', 0), weekly('Pine', 100, -1)];
+    expect([three, [...three, oak], boundary].map(rows => page(rows).facts[0].n)).toEqual(['0', '1', '5']);
+  });
+
+  it('keeps the measured window when a newer machine sends an unknown or null percentage', () => {
+    const rows = [
+      account('Spruce', { lastQuota: { measuredAt: iso(-8), secondary: { usedPercent: 73 } } }),
+      account('Spruce', { machineId: 'hill', machineNickname: 'Hill', lastQuota: {
+        measuredAt: iso(-1), primary: { usedPercent: null }, secondary: { usedPercent: 0, unknown: true },
+      } }),
+    ];
+    expect(page(rows).accounts[0].windows.map((w: { pct: number }) => w.pct)).toEqual([73]);
+  });
+
+  it('scopes sign-in counts to responding machines and never reports an empty pool on silence', () => {
+    const pool = { failed: [{ machineId: 'ridge', nickname: 'Ridge', error: 'timeout' }] };
+    const result = buildAccountsPage({ ok: true, data: { accounts: [], pool } }, NOW);
+    expect(result.facts).toEqual([]);
+    expect(result.partial).toContain('Ridge');
+    expect(result.sub).toContain('machines that answered');
+  });
+
+  it('shows the signed-in share and one usage value across machines until repair succeeds', async () => {
+    const codex = { framework: 'codex-cli' };
+    const off = { status: 'signed-out', loginCheck: 'missing', lastQuota: null };
+    const rows = [
+      account('Maple', { ...codex, lastQuota: { measuredAt: iso(-2), sevenDay: windowAt(90, 96) } }),
+      account('Maple', { ...codex, ...off, machineId: 'hill', machineNickname: 'Hill' }),
+      account('Cedar', { ...codex, ...off }),
+    ];
+    const { main, get } = await showAccounts(rows);
+    expect(main.querySelector('.need-title')?.textContent).toBe('Of 2 Codex accounts, 1 is signed in and nearly out.');
+    expect([...main.querySelectorAll('.fact-n')].map(n => n.textContent)).toContain('1 of 2');
+    expect(main.textContent?.match(/96%/g)).toHaveLength(1);
+    expect(main.textContent).not.toContain('legacy Subscriptions');
+    const maple = () => main.querySelector('[data-focus-key="a:acct-Maple"]');
+    expect(maple()?.textContent?.match(/Hill: needs sign-in/g)).toHaveLength(1);
+    expect(main.querySelector('[data-focus-key="a:acct-Cedar"]')?.textContent).toContain('No reading yet.');
+    const group = main.querySelector<HTMLSelectElement>('.acct-layout select')!;
+    group.value = 'machine';
+    group.dispatchEvent(new dom.window.Event('change'));
+    expect(main.textContent?.match(/Hill: needs sign-in/g)).toHaveLength(1);
+    group.value = 'provider';
+    group.dispatchEvent(new dom.window.Event('change'));
+    Object.assign(rows[1], { status: 'active', loginCheck: 'ok' });
+    await renderAccounts(main, { get });
+    expect(main.textContent).not.toContain('Hill: needs sign-in');
+  });
+
+  it('shows a zero with no fill and no tracks for missing or expired readings', async () => {
+    const { main } = await showAccounts([
+      account('Elm', { lastQuota: { measuredAt: iso(-5), sevenDay: windowAt(60, 0) } }),
+      account('Pine', { lastQuota: { measuredAt: iso(-5), sevenDay: windowAt(-1, 100) } }),
+      account('Willow', { lastQuota: null }),
+    ]);
+    expect(main.querySelectorAll('.acct-row .acct-bar')).toHaveLength(1);
+    expect(main.querySelector<HTMLElement>('.acct-bar > span')?.style.width).toBe('0%');
+    expect(main.querySelector('.acct-win-pct')?.textContent).toBe('0% used');
+  });
+
+  it('dates each retained reading when every machine is signed out', async () => {
+    const off = { status: 'signed-out', loginCheck: 'missing' };
+    const { main } = await showAccounts([
+      account('Oak', { ...off, lastQuota: { measuredAt: iso(-8), sevenDay: windowAt(60, 71) } }),
+      account('Oak', { ...off, machineId: 'hill', machineNickname: 'Hill', lastQuota: { measuredAt: iso(-2), fiveHour: windowAt(30, 23) } }),
+    ]);
+    const row = main.querySelector('.acct-row');
+    expect(row?.textContent).toContain('5-hour read 2 min ago · Weekly read 8 min ago');
+    expect(row?.textContent).toContain('71% used');
+    expect(row?.textContent).toContain('23% used');
+    expect(row?.textContent?.match(/Sign-in needs checking/g)).toHaveLength(1);
+  });
+
+  it('renders provider groups, remembers choices and keeps detail buttons working', async () => {
+    const rows = [account('Claude Later', { lastQuota: { measuredAt: iso(-1), sevenDay: windowAt(90) } }), account('Codex Soon', { framework: 'codex-cli', lastQuota: { measuredAt: iso(-1), secondary: windowAt(10) } })];
+    const { main, get } = await showAccounts(rows);
     expect(main.classList.contains('accounts-page')).toBe(true);
     expect([...main.querySelectorAll('.acct-list h3')].map(r => r.textContent)).toEqual(['Claude', 'Codex']);
     const controls = main.querySelectorAll<HTMLSelectElement>('.acct-layout select');

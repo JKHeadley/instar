@@ -137,19 +137,19 @@ export async function renderAccounts(main, ctx) {
   if (list) repaint();
 
   function renderAccountRow(a, machineGroup) {
-    const pct = a.tight ? Math.round(a.tight.pct) : null;
     // One labelled line per limit that applies (5-hour only when the account has one), each with
     // its own bar and its own reset, so a full 5-hour window never reads as the weekly one.
     const winRow = (w, labelText) => {
       // An unknown window gets no bar at all (spec §6.3: never an empty or full bar), only the
       // word "unknown"; an empty slot keeps the row's height and the columns aligned.
-      const bar = w.unknown ? el('span', { class: 'acct-bar-slot', 'aria-hidden': 'true' })
+      const measured = !w.unknown && !w.rolledOver;
+      const bar = !measured ? el('span', { class: 'acct-bar-slot', 'aria-hidden': 'true' })
         : el('span', { class: `acct-bar${w.tone ? ' ' + w.tone : ''}` }, el('span'));
-      if (!w.unknown) bar.firstChild.style.width = w.rolledOver ? '0%' : `${Math.min(100, Math.max(2, Math.round(w.pct)))}%`;
+      if (measured) bar.firstChild.style.width = `${Math.min(100, Math.max(0, Math.round(w.pct)))}%`;
       return el('span', { class: `acct-win${w.rolledOver ? ' rolled' : ''}${w.unknown ? ' unknown' : ''}`, 'data-window': w.key },
         el('span', { class: 'acct-win-label', text: labelText }),
         bar,
-        el('span', { class: `acct-win-pct${w.tone ? ' ' + w.tone : ''}`, text: w.pctText }),
+        el('span', { class: `acct-win-pct${w.tone ? ' ' + w.tone : ''}`, text: measured ? `${w.pctText} used` : w.pctText }),
         el('span', { class: 'acct-win-reset', text: w.reset || '' }));
     };
     // A plan that meters model groups separately (Antigravity): one labelled line per
@@ -157,21 +157,23 @@ export async function renderAccounts(main, ctx) {
     const wins = a.groups && a.groups.length
       ? el('span', { class: 'acct-wins acct-groups-wins' }, a.groups.flatMap((g) => g.windows.map((w) => winRow(w, `${g.short || g.name} · ${w.label}`))))
       : a.windows && a.windows.length ? el('span', { class: 'acct-wins' }, a.windows.map((w) => winRow(w, w.name))) : null;
-    const repairs = a.cells.filter(c => (!machineGroup || c.machineId === machineGroup) &&
+    // Machine groups already contain only the cell for that machine.
+    const repairs = a.cells.filter(c =>
       ['attn', 'working', 'waiting'].includes(c.state));
     const repairNote = repairs.length === 1 ? `${repairs[0].machine}: ${repairs[0].label}`
       : repairs.length > 1 ? `Sign-in needs checking on ${repairs.length} machines` : null;
     const row = el('button', { class: 'acct-row', type: 'button', 'data-focus-key': machineGroup ? `a:${encodeURIComponent(machineGroup)}:${a.id}` : `a:${a.id}` },
       el('span', { class: 'acct-name' }, document.createTextNode(a.name), el('span', { class: 'acct-kind', text: frameworkName(a.framework) }), a.inUse && !machineGroup ? el('span', { class: 'acct-tag', text: 'in use here' }) : null),
-      el('span', { class: `acct-pct${a.tone ? ' ' + a.tone : ''}`, text: pct === null ? '—' : `${pct}%` }),
-      wins ?? el('span', { class: 'acct-bar', 'aria-hidden': 'true' }),
+      wins,
       !wins ? el('span', { class: 'acct-line', text: a.line }) : null,
       !wins && a.lastCheckAge ? el('span', { class: 'acct-line', text: `Last checked ${a.lastCheckAge}` }) : null,
       // Model-group accounts (Antigravity) say where and when the reading was taken (spec §6.3),
       // and add one plain line only when a home or a recent refusal is not fine.
       a.groupsSource ? el('span', { class: 'acct-line acct-source', text: a.groupsSource }) : null,
       a.agy && a.agy.attention ? el('span', { class: 'acct-line acct-attention', text: a.agy.attention }) : null,
-      a.stale && !a.groupsSource ? el('span', { class: 'acct-line', text: `Some usage data is from ${a.readingAge}` }) : null,
+      !a.groupsSource && a.lastReading
+        ? el('span', { class: 'acct-line', text: a.lastReading })
+        : a.stale && !a.groupsSource ? el('span', { class: 'acct-line', text: `Some usage data is from ${a.readingAge}` }) : null,
       repairNote ? el('span', { class: 'acct-line', text: repairNote }) : null);
     row.addEventListener('click', () => openAccount(a, currentVisit(), page.needs));
     return row;
@@ -227,7 +229,7 @@ function repairStatusSection(page, main, currentVisit, target) {
 }
 
 function legacyLink() {
-  return el('p', { class: 'foot-note' }, el('a', { href: legacyHref('subscriptions'), text: 'Letting another machine use an account, and identity repair, are in the legacy Subscriptions tab' }));
+  return el('p', { class: 'foot-note' }, el('a', { href: legacyHref('subscriptions'), text: 'Manage account sharing and identity repair' }));
 }
 
 function openAccount(a, visit, ownerNeeds) {
