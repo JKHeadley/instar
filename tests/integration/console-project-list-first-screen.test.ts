@@ -101,6 +101,65 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
     return { nav, rows, card: card ? card.getBoundingClientRect().bottom : null, sideways: doc.documentElement.scrollWidth > 390, lines: rows[2].height > rows[0].height + 10 };
   })()`);
 
+  it.each([390, 1280])('shows chat search feedback before selecting a result at %i px', async width => {
+    const result = await browser.runInPage<any>(`(async () => {
+      const f = document.createElement('iframe');
+      f.style.cssText = 'border:0;width:${width}px;height:${width === 390 ? 844 : 728}px';
+      const loaded = new Promise(resolve => f.onload = resolve);
+      f.srcdoc = '<!doctype html><link rel="stylesheet" href="/dashboard/console/console.css"><main></main>' +
+        '<script type="module">import { renderChats } from "/dashboard/console/chats.js";' +
+        'window.renderChats = renderChats;</script>';
+      document.body.replaceChildren(f);
+      await loaded;
+      const d = f.contentDocument;
+      const page = f.contentWindow.renderChats(d.querySelector('main'), {});
+      await page.startPromise;
+      try {
+        for (const name of ['startPolling','showSavedList','loadList','paintList','showSnapshot','loadFirst','loadLiveSession','announce']) page[name] = () => {};
+        page.ensureOutbox = async () => null;
+        page.openApp();
+        page.onQuery('c=telegram:77');
+        const panel = d.querySelector('.chat-search-panel');
+        if (!panel) return { panel: false };
+        panel.open = true;
+        const search = page.search;
+        search.filters.open = true;
+        search.input.value = 'beets';
+        const ref = 'telegram:77';
+        const hit = { ref, platform: 'telegram', title: 'Plot', messageId: 'in:3', snippet: 'We planted beets.' };
+        const visible = node => {
+          if (!node) return false;
+          const box = node.getBoundingClientRect(), bounds = panel.getBoundingClientRect();
+          return box.height > 0 && box.top >= panel.firstElementChild.getBoundingClientRect().bottom - 1 &&
+            box.bottom <= Math.min(bounds.bottom, f.contentWindow.innerHeight) + 1;
+        };
+        const feedback = [];
+        for (const answer of [{ ok: true, data: { ref, results: [] } }, { ok: false, status: 500 },
+          { ok: true, data: { ref, results: [hit] } }]) {
+          panel.scrollTop = 0;
+          page.catchupRead = async () => answer;
+          await search.run();
+          await d.fonts.ready;
+          feedback.push(visible(search.status) && !!search.status.textContent);
+        }
+        const snippet = visible(panel.querySelector('.chat-row-preview'));
+        const heading = panel.firstElementChild.getBoundingClientRect().top >= panel.getBoundingClientRect().top - 1;
+        let switched = true;
+        if (${width} === 1280) {
+          const all = d.querySelector('.chat-list .chat-search-all');
+          switched = !!all && all.getBoundingClientRect().height > 0 && all.textContent === 'Search all conversations';
+          if (switched) {
+            all.click();
+            switched = d.activeElement === search.input && !search.input.value && !search.results.childElementCount &&
+              d.querySelector('.chat-list .chat-search-input') === search.input && !search.conversation();
+          }
+        }
+        return { feedback, snippet, heading, switched };
+      } finally { page.dispose(); }
+    })()`);
+    expect(JSON.stringify(result)).toBe(JSON.stringify({ feedback: [true, true, true], snippet: true, heading: true, switched: true }));
+  }, 30_000);
+
   it.each([390, 1280])('reads only local chat prose and stops on a second tap, chat change and disposal at %i px', async width => {
     const message = ['**Visit** [the garden](https://example.invalid/path)', '```js', 'skip()', '```', 'Bring `mint`.'].join('\n');
     const result = await browser.runInPage<any>(`(async () => {

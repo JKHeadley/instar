@@ -696,6 +696,12 @@ class ChatsPage {
     this.sourceSelect = source.querySelector('select');
     this.listFilters = el('div', { class: 'chat-filter-options', hidden: true }, sort, source);
     this.search = new ChatSearch(this, shortTime);
+    this.searchAll = el('button', { class: 'btn-quiet chat-search-all', type: 'button', hidden: true,
+      text: 'Search all conversations', onclick: () => {
+        location.hash = '#/work/chats';
+        this.onQuery('');
+        this.search.input.focus();
+      } });
     this.stopChatLinks?.();
     this.requestHost = document.getElementById('needsStrip');
     const updateLinks = () => { if (this.live) this.paintList(true); };
@@ -720,6 +726,7 @@ class ChatsPage {
         this.needCard(),
         el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Work · Conversations' }), el('h1', { class: 'page-title', text: 'Conversations' })),
         skew ? el('p', { class: 'card-line chat-note', text: `Your computer's clock is ${Math.abs(skew)} minutes off.` }) : null,
+        this.searchAll,
         this.search.el,
         this.viewToggleEl, this.listFilters,
         el('div', { class: 'chat-list-actions' }, newBtn),
@@ -904,8 +911,10 @@ class ChatsPage {
     if (more) this.listDepth += LIST_PAGE_SIZE;
     // For depths beyond the server's limit, keep the older rows and their cursor.
     const firstPageOnly = !more && limit < this.listDepth;
+    const previousRef = this.search?.conversation();
     this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : mergeListPages([], rows);
     const open = this.view;
+    if (open?.live && previousRef !== this.search?.conversation()) this.search?.invalidate();
     if (open?.live && open.sessionRequest?.holder && open.sessionRequest.holder !== this.slackMachine(open.ref)) {
       open.sessionRequest = null;
       open.liveSession.hidden = true;
@@ -1631,6 +1640,7 @@ class ChatsPage {
     const v = this.view;
     this.view = null;
     if (!v) return;
+    this.search?.scope(null);
     v.live = false;
     v.reader?.dispose();
     if (v.attachmentSheet) closeSheet();
@@ -1715,7 +1725,7 @@ class ChatsPage {
     v.liveSession = el('p', { class: 'card-line chat-muted chat-live-session', role: 'status', hidden: true });
     setKids(this.viewEl, el('div', { class: 'chat-open' },
       el('div', { class: 'chat-bar' }, back, el('div', { class: 'chat-titles' }, title, el('p', { class: 'chat-sub', text: row ? row.kindLabel : ({ app: 'App', telegram: 'Telegram', slack: 'Slack' })[ref.kind] }), v.projectOpen), v.mute, v.more, menu),
-      v.cardSlot,
+      this.search?.scope(v), v.cardSlot,
       v.appStrip, v.liveSession, v.pinBar, v.paused, v.sourceNotice, v.since, v.earlier, v.msgs, v.newMessages, this.composer(v), v.statusLine));
     this.pageEl.classList.add('has-open');
     this.paintMute();
@@ -2035,6 +2045,11 @@ class ChatsPage {
     if (v.ref.kind === 'app' && ([401, 403, 404, 410].includes(r.status) || (r.ok && !events && !path.includes('before=')))) {
       void this.updateCardLink(v, r.ok ? r.data : null);
     }
+    // A missing events endpoint can mean an older server. Only a current history miss ends access.
+    const sameHolder = v.ref.kind !== 'slack' ||
+      new URLSearchParams(path.split('?')[1]).get('machine') === this.slackMachine(v.ref);
+    if (sameHolder && ([401, 403, 410].includes(r.status) ||
+        (r.status === 404 && !events && (!ticket || ticket.latest())))) this.search?.invalidate();
     if ([401, 403, 410].includes(r.status)) {
       this.saved.end(true);
       return r;
@@ -2748,8 +2763,9 @@ class ChatsPage {
     if (!v.sourceTarget) return;
     v.sourceGeneration++;
     v.sourceAgain = false;
-    v.sourceText.textContent = 'Original message navigation paused. ';
-    v.sourceMore.textContent = 'Return to original message';
+    const day = v.sourceTarget.day;
+    v.sourceText.textContent = day ? 'Date navigation paused. ' : 'Original message navigation paused. ';
+    v.sourceMore.textContent = day ? 'Return to date' : 'Return to original message';
     v.sourceMore.hidden = false;
   }
 
@@ -2767,34 +2783,38 @@ class ChatsPage {
     v.sourceNotice.hidden = !target;
     v.sourceMore.hidden = true;
     if (!target) return;
-    v.sourceText.textContent = 'Looking for the original message…';
+    const day = target.day;
+    const match = () => day
+      ? v.list.find(b => b.at && !b.id.startsWith('local:') && new Date(b.at).toDateString() === day)
+      : bubbleOf(v.list, target) || v.list.find(b => b.id === target);
+    v.sourceText.textContent = day ? 'Looking for messages on ' + day + '…' : 'Looking for the original message…';
     for (let page = 0; page <= 5 && current(); page++) {
-      const row = bubbleOf(v.list, target) || v.list.find(b => b.id === target);
+      const row = match();
       const node = row ? v.nodes.get(row.id) : null;
       if (node) {
         node.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
         node.classList.add('chat-flash');
         this.later(() => node.classList.remove('chat-flash'), 1600);
-        v.sourceText.textContent = 'Original message';
+        v.sourceText.textContent = day || 'Original message';
         return;
       }
       // It can still come with a computer that is late: look again when that is known.
       if (v.earlier.hidden && v.late) { v.sourceAgain = true; return; }
       if (v.earlier.hidden) {
-        v.sourceText.textContent = 'The original message is not in the available history.';
+        v.sourceText.textContent = day ? 'No messages for ' + day + ' in the available history.' : 'The original message is not in the available history.';
         return;
       }
       if (page === 5) {
-        v.sourceText.textContent = 'The original message has not been found. More history is available. ';
+        v.sourceText.textContent = day ? 'No messages for ' + day + ' yet. More history is available. ' : 'The original message has not been found. More history is available. ';
         v.sourceMore.textContent = 'Keep looking'; v.sourceMore.hidden = false;
         return;
       }
       const result = await this.loadEarlier(v, current);
       if (!current()) return;
       // A response can contain the target even when its continuation cursor is stuck.
-      if (result === 'stalled' && (bubbleOf(v.list, target) || v.list.some(b => b.id === target))) continue;
+      if (result === 'stalled' && match()) continue;
       if (result === 'stale') {
-        v.sourceText.textContent = 'The original message has not been located yet. ';
+        v.sourceText.textContent = day ? 'The date has not been located yet. ' : 'The original message has not been located yet. ';
         v.sourceMore.textContent = 'Keep looking'; v.sourceMore.hidden = false;
         return;
       }
