@@ -4212,6 +4212,23 @@ export class TelegramAdapter implements MessagingAdapter {
     this.saveRegistry();
   }
 
+  /** Unlike a cache miss, an unreadable binding cannot certify absence to a peer. */
+  restartBinding(topicId: number): string | null {
+    const cached = this.getSessionForTopic(topicId);
+    let disk: unknown;
+    try {
+      const data = JSON.parse(fs.readFileSync(this.registryPath, 'utf-8'));
+      if (!data?.topicToSession || typeof data.topicToSession !== 'object') throw new Error('Unreadable topic registry');
+      disk = data.topicToSession[String(topicId)];
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    if (disk != null && (typeof disk !== 'string' || !disk || (cached && cached !== disk))) {
+      throw new Error('Topic binding changed');
+    }
+    return cached ?? (typeof disk === 'string' ? disk : null);
+  }
+
   getSessionForTopic(topicId: number): string | null {
     return this.topicToSession.get(topicId) ?? null;
   }
@@ -7711,6 +7728,13 @@ export class TelegramAdapter implements MessagingAdapter {
     return { mainChatId: this.config.chatId, issuesChatId: this.config.issuesChatId };
   }
 
+  private readonly restartOrigin = new AsyncLocalStorage<{ topic: number; message: number; chat: number; receivedAt: number }>();
+
+  ownerRestartMessage(topic: number) {
+    const origin = this.restartOrigin.getStore();
+    return origin?.topic === topic ? origin : undefined;
+  }
+
   private readonly anonymousReplies = new Map<number, number>();
   private async processUpdate(update: TelegramUpdate, tap = false): Promise<void | AnswerTapOutcome> {
     const msg = update.message;
@@ -7879,8 +7903,15 @@ export class TelegramAdapter implements MessagingAdapter {
 
     // Check for commands first
     if (text.startsWith('/')) {
-      const handled = await this.handleCommand(text, numericTopicId, msg.from.id,
+      const dispatch = () => this.handleCommand(text, numericTopicId, msg.from.id,
         msg.chat.type === 'private' ? { privateChatId: msg.chat.id } : undefined);
+      const directRestart = !tap && text.trim().toLowerCase() === '/restart'
+        && msg.from.id === this.getOwnerUserId() && msg.from.is_bot === false
+        && !('forward_origin' in msg || 'forward_from' in msg || 'forward_date' in msg
+          || 'sender_chat' in msg || 'via_bot' in msg);
+      const handled = await (directRestart
+        ? this.restartOrigin.run({ topic: numericTopicId, message: msg.message_id, chat: msg.chat.id, receivedAt: Date.now() }, dispatch)
+        : dispatch());
       if (handled) return tap ? 'handled' : undefined;
     }
 
