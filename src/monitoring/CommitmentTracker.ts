@@ -407,6 +407,9 @@ export interface Commitment {
   lastHeartbeatAt?: string;
   /** Count of heartbeats emitted so far. */
   heartbeatCount?: number;
+  /** Only the pending end is transient. Keep the last accepted revision across returns. */
+  endHandoff?: { end: string; machine: string; at: number; immediate: boolean; retryAt: number };
+  handedRevision?: string;
   /**
    * Claude Code session UUID at declaration. On mismatch, commitment is
    * violated with reason `"session-lost"` (Round 3 #3).
@@ -1820,6 +1823,18 @@ export class CommitmentTracker extends EventEmitter {
     for (const c of this.store.commitments) {
       this.refreshThreadIdIndex(c);
     }
+  }
+
+  markEndHandoff(rows: Commitment[], mark: Commitment['endHandoff'], revision?: (row: Commitment) => string): void {
+    this.withSaveBatch(() => {
+      for (const row of rows) {
+        const current = this.get(row.id);
+        if (!current || current.endHandoff?.end !== row.endHandoff?.end) continue;
+        this.mutateSync(row.id, c => ({
+          ...c, endHandoff: mark, handedRevision: revision ? revision(row) : c.handedRevision,
+        }));
+      }
+    });
   }
 
   /**
