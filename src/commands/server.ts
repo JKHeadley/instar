@@ -40113,6 +40113,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     }));
     _metricsMomentum = _pm.union ?? null;
     const server = new AgentServer({ config,
+      ownerPlacementRead: placementExcluded.current,
       currentPolling: () => currentPolling(config.stateDir, deferralTelegramTopology, telegram),
       reportTextOutbox,
       dropWaitingMessages: (key) => _inboundQueue?.onOperatorStop(key),
