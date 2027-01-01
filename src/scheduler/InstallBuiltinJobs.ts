@@ -275,6 +275,9 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
     let existingThinkingMode: string | undefined;
     let existingAdvisorModel: string | undefined;
     let existingCodeMode: string | undefined;
+    // Where a built-in job runs and what a missed time becomes are the owner's to set.
+    let existingCatchUpPolicy: import('./AgentMdJobLoader.js').PerSlugManifest['catchUpPolicy'];
+    let existingMachines: string[] | undefined;
     if (fs.existsSync(manifestPath)) {
       try {
         const existing = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
@@ -288,6 +291,9 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
           && (THINKING_MODES as readonly string[]).includes(existing.thinkingMode)) {
           existingThinkingMode = existing.thinkingMode;
         }
+        if (['skip', 'run-once', 'ask'].includes(existing.catchUpPolicy)) existingCatchUpPolicy = existing.catchUpPolicy;
+        if (Array.isArray(existing.machines) && existing.machines.length > 0
+          && existing.machines.every((m: unknown) => typeof m === 'string' && m)) existingMachines = existing.machines;
         // job-advisor-model: an advisor the operator set on a built-in job survives the reinstall.
         if (typeof existing.advisorModel === 'string'
           && (ADVISOR_MODELS as readonly string[]).includes(existing.advisorModel)) {
@@ -423,6 +429,8 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
         : undefined,
       tags: Array.isArray(frontmatter.tags) ? (frontmatter.tags as string[]) : undefined,
       unrestrictedTools: coerceBool(frontmatter.unrestrictedTools),
+      machines: existingMachines,
+      catchUpPolicy: existingCatchUpPolicy,
       gate: frontmatter.gate != null ? String(frontmatter.gate) : undefined,
       telegramNotify:
         typeof frontmatter.telegramNotify === 'boolean'

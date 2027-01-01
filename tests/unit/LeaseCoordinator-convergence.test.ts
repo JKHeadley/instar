@@ -116,6 +116,24 @@ describe('LeaseCoordinator — git-less same-epoch convergence (#680 Problem A v
     expect(lcB.currentEpoch()).toBe(2);
   });
 
+  it('names the machine that led directly before, and nobody while two held the same epoch', async () => {
+    await lcA.advanceEpochForContestedWin(); // A → epoch 2; at epoch 1 either may have run something
+    lcB.relinquish();
+    expect(lcA.previousLead?.(2)).toBeNull();
+    const since = Date.parse(lcA.currentLease()!.acquiredAt);
+    now += FAILOVER * 2; // A stopped renewing long ago
+    expect(await lcB.acquireIfEligible()).toBe(true);
+    expect(lcB.currentEpoch()).toBe(3);
+    expect(lcB.previousLead?.(3)).toEqual({ holder: 'A', since });
+    expect(lcB.previousLead?.(4)).toBeNull();
+  });
+
+  it('knows no machine before when its own lease of a shared epoch ran out', async () => {
+    now += FAILOVER * 2;
+    expect(await lcB.acquireIfEligible()).toBe(true);
+    expect(lcB.previousLead?.(lcB.currentEpoch())).toBeNull();
+  });
+
   it('CONVERGES regardless of order — loser relinquishes BEFORE the winner advances', async () => {
     lcB.relinquish();                        // loser yields first
     await lcA.advanceEpochForContestedWin(); // winner advances after

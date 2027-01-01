@@ -10,13 +10,16 @@
  *
  * Saved evidence never makes a machine `online`, never picks where work goes,
  * and keeps its original receipt time forever (re-reading the file never makes
- * it younger). Besides display it has one use: it bounds how old the addresses
+ * it younger). It bounds how old the addresses
  * of a silent machine may be before they count as evidence (advertSetFresh). Follows the GuardPostureStore pattern.
  *
  * It also keeps the version the peer gave in that contact and the pairing it gave it under, read only by
  * MachinePoolRegistry.lastReportedVersion. A change of either is written at once. When that write fails, the file is
  * removed, so a restart finds no version instead of the previous one. A disk that refuses the removal too keeps the
  * previous row until a later report can be written.
+ *
+ * The Momentum gate alone can use the last direct reader report. Light
+ * contacts may advance the contact time but never the reader receipt.
  *
  * Identity rule: records are keyed on the REGISTRY's machine identity at the
  * heartbeat-ingestion chokepoint; a body-claimed id never reaches this store.
@@ -37,6 +40,7 @@ export interface StoredDirectEvidence {
   version?: string;
   /** The pairing that contact came under (MachineIdentityManager.pairingMark). */
   pairing?: string;
+  readers?: { receivedAtMs: number; version?: string; flags: Record<string, boolean> };
 }
 
 interface StoreFileShape {
@@ -53,7 +57,7 @@ export class MachineEvidenceStore {
   private readonly filePath: string;
   private machines: Record<string, StoredDirectEvidence> = {};
   private readonly lastPersistMs = new Map<string, number>();
-  /** A version or pairing in memory that the file does not hold yet. */
+  /** A version, pairing or reader claim in memory that the file does not hold yet. */
   private claimUnsaved = false;
   private readonly nowFn: () => number;
 
@@ -84,7 +88,9 @@ export class MachineEvidenceStore {
   /** Record a direct success. Persists at most once per interval per machine. */
   record(machineId: string, ev: StoredDirectEvidence): void {
     const prev = this.machines[machineId];
-    const claimChanged = prev?.version !== ev.version || prev?.pairing !== ev.pairing;
+    const claimChanged = prev?.version !== ev.version || prev?.pairing !== ev.pairing
+      || prev?.readers?.version !== ev.readers?.version
+      || JSON.stringify(prev?.readers?.flags) !== JSON.stringify(ev.readers?.flags);
     // Never move backwards; but a time still to come never holds a real contact off, nor does an equal one that brings another version.
     if (prev && prev.receivedAtMs <= this.nowFn() && (prev.receivedAtMs > ev.receivedAtMs || (prev.receivedAtMs === ev.receivedAtMs && !claimChanged))) return;
     this.machines[machineId] = ev;
@@ -96,7 +102,7 @@ export class MachineEvidenceStore {
     else if (this.claimUnsaved) this.dropFile();
   }
 
-  /** The file still holds a version that a newer contact replaced: better no saved row than that one. */
+  /** The file still holds a claim that a newer contact replaced: better no saved row than that one. */
   private dropFile(): void {
     try {
       if (fs.existsSync(this.filePath)) SafeFsExecutor.safeUnlinkSync(this.filePath, { operation: 'MachineEvidenceStore.dropFile' });

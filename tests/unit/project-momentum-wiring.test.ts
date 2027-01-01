@@ -62,7 +62,7 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     // The runtime starts in the helper (main() stays within TS2563); its onReady hands back the facet and the pacing.
     expect(src).toContain('_projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing;');
     // The version gate's inputs: every pool machine's advertised receive flags and this machine's own.
-    expect(src).toContain('s12Pool: { machines: () => (machinePoolRegistry?.getCapacities() ?? []).map(');
+    expect(src).toContain('s12Pool: { machines: () => machinePoolRegistry?.momentumGateMachines() ?? [], selfReceive: selfStateSyncReceive }');
     expect(src).toContain('selfReceive: selfStateSyncReceive },');
     const rt = read('src/server/projectMomentumRuntime.ts');
     expect(rt).toContain('? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })');

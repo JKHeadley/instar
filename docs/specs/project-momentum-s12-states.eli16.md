@@ -31,3 +31,7 @@ Nothing. The pacing change was agreed by the Chief of Staff. The owner-facing ch
 ## Note added with S10 (29 November)
 
 S10 adds one more pacing rule beside this slice's hourly floor. While a session keeps making ordered progress, it can be nudged again at each turn end, up to 24 times a day, outside the floor's weekly budget. The Chief of Staff still makes every pacing decision, and each nudge records which rule allowed it.
+
+## Note added on 1 January
+
+The server can remember a sleeping computer's last full report after a restart. It keeps that report for up to 90 days from the moment the answer arrived, and only while the pairing is the same. A short sign of life does not make the answer younger. A new full answer replaces the old one.
