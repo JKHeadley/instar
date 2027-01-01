@@ -139,6 +139,17 @@ describe('the judge that reads the conversation before the message', () => {
     return { judge: () => judge('cut that out', 7, '5'), decide: judge, jev, evaluate, record };
   }
 
+  it('reads explicit history without a numeric topic and keeps it out of the decision record', async () => {
+    const telegram = vi.fn(() => []);
+    const { decide, jev, record } = reading([0.99, 0.99], 'no', telegram);
+    const earlier: EarlierMessage[] = [{ from: 'agent', text: 'The violet loom is spinning.' }];
+    await decide('Put that aside for now.', undefined, undefined, () => earlier);
+    expect(JSON.parse(JSON.parse(jev.mock.calls[0][1].body).state).earlierMessages).toEqual(earlier);
+    expect(telegram).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledOnce();
+    expect(JSON.stringify(record.mock.calls)).not.toContain('violet loom');
+  });
+
   it('uses the app history instead of an alias collision and records a retry only once', async () => {
     const { decide, jev, record } = reading([0.99, 0.99]);
     const sentinel = new MessageSentinel({ judgeEmergencyStop: decide });

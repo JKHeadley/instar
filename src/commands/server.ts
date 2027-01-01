@@ -13250,9 +13250,24 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Sentinel intercept — classify message for emergency stop/pause. Runs on
           // the machine the message arrived at (these are local-process actions);
           // never forwarded.
-          if (sentinel) {
-            try {
-              const decision = await sentinel.decideInboundDisposition(message.content);
+          // Slack connects before the sentinel (created further below) exists. Asking for it then
+          // throws, so the question stands inside the try: the message is delivered unchecked.
+          try {
+            if (sentinel) {
+              // Keep Slack's pause policy (no numeric topic). A thread has its own
+              // context even when it shares a session with the channel.
+              const key = messageTs ? `slack:${channelId}:${messageTs}` : undefined;
+              const decision = await sentinel.decideInboundDisposition(message.content, undefined, key, true, () => {
+                const root = threadTs !== messageTs ? threadTs : undefined;
+                const bot = slackAdapter!.getBotUserId();
+                const earlier = new Map<string, import('../core/emergencyStopJudge.js').EarlierMessage>();
+                for (const row of slackAdapter!.getChannelMessages(channelId, Infinity)) {
+                  const belongs = root ? row.ts === root || row.thread_ts === root : !row.thread_ts || row.thread_ts === row.ts;
+                  if (!belongs || !(Number(row.ts) < Number(messageTs))) continue;
+                  earlier.set(row.ts, { from: row.user === bot || row.bot_id ? 'agent' : 'person', text: row.text });
+                }
+                return [...earlier].sort(([a], [b]) => Number(a) - Number(b)).slice(-3).map(([, row]) => row);
+              });
               if (decision.disposition === 'interrupt') {
                 // Only suspected by a model: the running step stops, and the message is delivered below.
                 const live = slackAdapter!.getSessionForChannel(routingKey);
@@ -13279,8 +13294,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 }
                 return;
               }
-            } catch { /* fail-open — if Sentinel errors, process message normally */ }
-          }
+            }
+          } catch { /* @silent-fallback-ok: fail-open — if Sentinel errors, process message normally */ }
 
           await slackRouteAndDispatch(message, slackDispatchOrHold);
         });

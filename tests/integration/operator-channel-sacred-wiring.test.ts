@@ -23,7 +23,7 @@ describe('operator-channel-sacred wiring — both consume sites use the disposit
   });
 
   it('Slack onMessage uses the same disposition helper and routes uncertain pauses through', () => {
-    expect(server).toContain('sentinel.decideInboundDisposition(message.content)');
+    expect(server).toContain('sentinel.decideInboundDisposition(message.content, undefined, key, true,');
     expect(server).toContain("decision.disposition === 'pause'");
     expect(server).not.toContain('const classification = await sentinel.classify(message.content);');
   });

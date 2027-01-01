@@ -176,9 +176,10 @@ export function buildEmergencyStopJudge(input: {
   const active = input.earlierMessages ? pointWithConversation : point;
   /** Never throws and never waits: without a readable conversation the message is judged alone. */
   const before = (topicId: number | undefined, messageId: string | undefined, history?: StopHistory): EarlierMessage[] => {
-    if (topicId === undefined) return [];
     try {
-      return (history ? history() : input.earlierMessages!(topicId, messageId)).slice(-EARLIER_MESSAGES).map(({ from, text }) => {
+      // Slack has a local history reader but no Telegram topic number.
+      const rows = history ? history() : topicId === undefined ? [] : input.earlierMessages!(topicId, messageId);
+      return rows.slice(-EARLIER_MESSAGES).map(({ from, text }) => {
         const scrubbed = scrubForStore(text, { maxBytes: 900_000 });
         return { from, text: scrubbed.error ? '' : scrubbed.text.slice(0, MAX_EARLIER_CHARS) };
       });

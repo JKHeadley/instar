@@ -15,6 +15,10 @@ import ts from 'typescript';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { stopAutonomousTopic } from '../../src/core/AutonomousSessions.js';
 import { PERSON_STOPPED_TEXT, SlackRefusedHold, activeSlackRefusedHold, setActiveSlackRefusedHold } from '../../src/core/SlackRefusedHold.js';
+import { MessageSentinel } from '../../src/core/MessageSentinel.js';
+import type { StopHistory } from '../../src/core/emergencyStopJudge.js';
+import { SlackAdapter } from '../../src/messaging/slack/SlackAdapter.js';
+import { emergencyStopDegradationReporter } from '../../src/monitoring/EmergencyStopDegradationReporter.js';
 import type { Message } from '../../src/core/types.js';
 import type { StoppedCommands } from '../../src/core/stoppedCommands.js';
 import { slackSyntheticTopicId } from '../../src/memory/topicRowCarrier.js';
@@ -51,6 +55,8 @@ describe('a stop in Slack ends its own conversation', () => {
   let dir: string, alive: Set<string>, bound: Map<string, string>, escaped: string[], passedOn: string[], endFails: boolean;
   let said: Array<{ channel: string; text: string; thread?: string }>, told: Array<[string, string]>;
   let waiting: string[], threadsAlone: boolean, hold: SlackRefusedHold, stops: OperatorStopTimes, bridge: MobileSlackBridge;
+  const judge = vi.fn(async (text: string, _topic?: number, _id?: string, _history?: StopHistory): Promise<boolean | null> => text === GUESS);
+  const cached = vi.fn((_channel: string): Array<{ ts: string; text: string; user: string; thread_ts?: string }> => []);
   let onMessage: (message: unknown) => Promise<void>;
   let commands: StoppedCommands | null, ended: unknown[];
 
@@ -104,7 +110,10 @@ describe('a stop in Slack ends its own conversation', () => {
       sendKey: (name: string, key: string) => { escaped.push(`${name} ${key}`); },
       commandsAfterStop: async () => commands,
     };
+    judge.mockReset().mockImplementation(async text => text === GUESS);
+    cached.mockReset().mockReturnValue([]);
     const slack = {
+      getChannelMessages: cached, getBotUserId: () => 'agent',
       onMessage: (handler: typeof onMessage) => { onMessage = handler; },
       resolveRoutingKey: (channel: string, thread?: string, own?: string) => (threadsAlone && thread && thread !== own ? `${channel}:${thread}` : channel),
       getSessionForChannel: (key: string) => bound.get(key) ?? null,
@@ -114,7 +123,7 @@ describe('a stop in Slack ends its own conversation', () => {
     const shared = { stopSlackConversation, commandsLeftSentence, holdAllSetups: (setups as Record<string, unknown>).holdAllSetups, activeSlackRefusedHold };
     run(handlerLines, {
       ...shared, slackAdapter: slack, sessionManager, config: { stateDir: dir }, emergencyStopUserMessage, _slackRefusedHold: hold,
-      sentinel: { decideInboundDisposition: async (text: string) => ({ disposition: text === STOP ? 'kill' : text === PAUSE ? 'pause' : text === GUESS ? 'interrupt' : 'deliver' }) },
+      sentinel: new MessageSentinel({ judgeEmergencyStop: judge }),
       recordOperatorStop: (id: number | null) => stops.record(id), slackDispatchOrHold: null, _inboundQueue: { onOperatorStop: dropWaiting },
       slackRouteAndDispatch: async (message: { content: string }) => { passedOn.push(message.content); },
     });
@@ -252,6 +261,98 @@ describe('a stop in Slack ends its own conversation', () => {
     expect(alive.has('demo-channel')).toBe(false);
     expect(phoneStops(OTHER)).toEqual({ stopped: true });
     expect(running()).toEqual(['demo-telegram', 'demo-thread']);
+  });
+
+  it('judges a retried Slack reply once with the last three earlier rows of its thread', async () => {
+    threadsAlone = false;
+    cached.mockReturnValue([
+      { ts: ROOT, user: 'writer', text: 'Old plan' },
+      { ts: '104', thread_ts: ROOT, user: 'agent', text: 'Last spool' },
+      { ts: '102', thread_ts: ROOT, user: 'writer', text: 'First spool' },
+      { ts: '103', thread_ts: ROOT, user: 'agent', text: 'Middle spool' },
+      { ts: '105', user: 'writer', text: 'Outside' },
+      { ts: '106', thread_ts: '105', user: 'writer', text: 'Elsewhere' },
+      { ts: '200.000001', thread_ts: ROOT, user: 'writer', text: GUESS },
+      { ts: '201', thread_ts: ROOT, user: 'writer', text: 'Later' },
+    ]);
+    const request = 'Set that whole job aside now.';
+    judge.mockImplementation(async (_text, _topic, _id, history) => history?.().at(-1)?.text === 'Last spool');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await Promise.all([slackSays(request, CHANNEL, ROOT), slackSays(request, CHANNEL, ROOT)]);
+    expect(judge).toHaveBeenCalledOnce();
+    expect(judge.mock.calls[0][3]?.()).toEqual([
+      { from: 'person', text: 'First spool' }, { from: 'agent', text: 'Middle spool' }, { from: 'agent', text: 'Last spool' },
+    ]);
+    expect(cached.mock.calls[0][0]).toBe(CHANNEL);
+    expect(escaped).toContain('demo-channel Escape');
+    expect(passedOn).toContain(request);
+    expect(ended).toEqual([]);
+    const output = JSON.stringify([log.mock.calls, warn.mock.calls, vi.mocked(console.error).mock.calls]);
+    expect(output).not.toContain(request);
+    expect(output).not.toContain('Last spool');
+  });
+
+  it('separates channels and timestamps and delivers a mention of stop with or without history', async () => {
+    const text = 'Which tram stop has a blue roof?';
+    cached.mockImplementation(channel => channel === CHANNEL ? [
+      { ts: ROOT, user: 'writer', text: 'Map' },
+      { ts: '101', thread_ts: ROOT, user: 'writer', text: 'Private reply' },
+    ] : []);
+    await slackSays(text);
+    await slackSays(text, OTHER);
+    await onMessage({ content: text, channel: { identifier: CHANNEL }, metadata: { ts: '202', threadTs: ROOT } });
+    expect(judge).toHaveBeenCalledTimes(3);
+    expect(judge.mock.calls.map(call => call[3]?.())).toEqual([
+      [{ from: 'person', text: 'Map' }], [],
+      [{ from: 'person', text: 'Map' }, { from: 'person', text: 'Private reply' }],
+    ]);
+    expect([escaped, passedOn]).toEqual([[], [text, text, text]]);
+  });
+
+  it('passes a message on that arrives before the stop check exists', async () => {
+    const arrived: string[] = [];
+    let early: Promise<void> | undefined;
+    run(`${handlerLines}\nconst sentinel = null;`, {
+      slackAdapter: {
+        resolveRoutingKey: (channel: string) => channel,
+        onMessage: (handler: typeof onMessage) => {
+          early = handler({ content: 'Which yarn comes next?', channel: { identifier: CHANNEL }, metadata: { ts: '300' } });
+        },
+      },
+      slackDispatchOrHold: null,
+      slackRouteAndDispatch: async (message: { content: string }) => { arrived.push(message.content); },
+    });
+    await early?.catch(() => undefined);
+    expect(arrived).toEqual(['Which yarn comes next?']);
+  });
+
+  it('delivers after an unavailable Slack judgment and after its deadline', async () => {
+    vi.spyOn(emergencyStopDegradationReporter, 'report').mockImplementation(() => undefined as never);
+    judge.mockResolvedValueOnce(null).mockImplementationOnce(() => new Promise<boolean>(() => {}));
+    await slackSays(GUESS);
+    const pending = slackSays(GUESS);
+    await vi.advanceTimersByTimeAsync(8_000);
+    await pending;
+    expect(judge).toHaveBeenCalledTimes(2);
+    expect([escaped, passedOn, ended]).toEqual([[], [GUESS, GUESS], []]);
+  });
+
+  it('keeps unauthorized Slack stops outside the handler and handles exact commands locally', async () => {
+    const refused = vi.fn(async () => undefined);
+    const adapter = Object.assign(Object.create(SlackAdapter.prototype), {
+      authorizedUsers: new Set(), seenMessageTs: new Set(), isSystemChannel: () => false,
+      postEphemeral: refused, messageHandler: onMessage,
+    });
+    await adapter._handleMessage({ channel: 'Ddemo', ts: '42', user: 'visitor', text: 'stop' });
+    expect(refused).toHaveBeenCalledOnce();
+    expect(ended).toEqual([]);
+    await slackSays(PAUSE);
+    await slackSays('stop');
+    expect(escaped).toEqual(['demo-channel Escape']);
+    expect(alive.has('demo-channel')).toBe(false);
+    expect(judge).not.toHaveBeenCalled();
+    expect(cached).not.toHaveBeenCalled();
   });
 
   it('a stop that a model only suspects interrupts that session, which lives and gets the message', async () => {
