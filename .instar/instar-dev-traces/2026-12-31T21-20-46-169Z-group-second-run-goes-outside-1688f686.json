@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-second-run-goes-outside",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T21:20:46.169Z",
+  "artifactPath": "upgrades/side-effects/group-second-run-goes-outside.md",
+  "artifactSha256": "95f6580e66acb2b082b4636c74fa0cd3c2af22dab30a05aa77984094f10942f5",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/record.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "tests/unit/localVerify/stackedOutside.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One setting, off by default, that joins two existing ways: the stacked start and the run outside. Every doubt gives the change back to the ordinary test.",
+  "eli16Path": "upgrades/side-effects/second-run-goes-outside.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-second-run-goes-outside.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b14b5fd84581293076e2d30a359254425dee6f3d569a26140aefc2248fb33b38",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T21:20:46.611Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/stackedOutside.test.ts",
+      "howCaught": "The cases hold that the second machine is offered nothing but the one change that builds on the change being tested, that nothing is sent during a pause, and that the second run ends when the first one fails; an offer beyond that turns them red."
+    }
+  }
+}
