@@ -1,0 +1,191 @@
+{
+  "ts": "2027-01-01T21:43:34.816Z",
+  "slug": "group-open-chat-working-sign",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 232,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/core/topicHistoryPull.ts",
+      "src/data/awareness/chat-change-feed.md",
+      "src/monitoring/HookEventReceiver.ts",
+      "src/server/AgentServer.ts",
+      "src/server/chatWorking.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/mobileSlackRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 202,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "26bf4c8391d3d39195db5e01ff37c681f44eeb5fb3ea4353f499b5779721169a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "An optional field that is only shown, from evidence the server already has. Nothing is stored, no permission changes, no message is sent, and a revert takes it away.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T21-43-12-111Z-group-open-chat-working-sign-6cf49e8c.json",
+      "hash": "11a666ab3963dca4804ea8d8dd6059d7700cca2d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-open-chat-working-sign.md",
+      "hash": "78168d20af589b68495bbe80549cafca161c1fd3",
+      "stagedHash": "78168d20af589b68495bbe80549cafca161c1fd3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 200
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 265
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 111
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 23
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 254
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 37
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 474
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 98
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 185
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1513
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3136
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 34,
+        "deleted": 2,
+        "baseBlob": "1eed4e8c1b347ba5e61fb03ddb2207534d907015",
+        "stagedBlob": "577a9ce8ef6b0e22637697ebe117936eacc752bb"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f7a3ba3ca86a8629559901dde95fc6cfe13554df",
+        "stagedBlob": "170d87656e1f3502823043c49439282c05a761ac"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "f2c152af318d05796c203f8bfc9b3113dd4322ea",
+        "stagedBlob": "4470b60fdb826c79299aced0028a9e03084c5c42"
+      },
+      {
+        "path": "src/core/topicHistoryPull.ts",
+        "added": 9,
+        "deleted": 5,
+        "baseBlob": "b8df2d11f18b59194ffafd16e4d64a5c69e88fcc",
+        "stagedBlob": "7c23abae3f5c5d14f6e92bacb070d40f3861af8d"
+      },
+      {
+        "path": "src/data/awareness/chat-change-feed.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "dde3eda9f114e2e7ac748050fd78883531969e69",
+        "stagedBlob": "3f3562aa6da23f5addf91e0b6ae5b0d5531e4a28"
+      },
+      {
+        "path": "src/monitoring/HookEventReceiver.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "7a6f8aaee391aef87f043d4938b9d997e55c1956",
+        "stagedBlob": "9fa710bbe96b26923a54f5302c08f1be8decef28"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "8ccc79c11c380d7af50bae5d20a3d0a46028f275",
+        "stagedBlob": "ec4dfb8d2f327259e708143cb48cfa958c50590d"
+      },
+      {
+        "path": "src/server/chatWorking.ts",
+        "added": 52,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4cefe5660785631a3f5f1926f5ad8e172f9f2007"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 29,
+        "deleted": 2,
+        "baseBlob": "3fc2012d863e601af0bec64f4b8ab9672e05208a",
+        "stagedBlob": "3961fada4bff832131b13a968354f8bfa833a285"
+      },
+      {
+        "path": "src/server/mobileSlackRoutes.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "442c14a8dc17384fa304cc66df0c5d7289fcd5ac",
+        "stagedBlob": "ebe4e6892e7986e962e1cfee4d248ebdc5e4046c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 41,
+        "deleted": 18,
+        "baseBlob": "f9f92487531f3147875c9402e8ccdfa4391db7e2",
+        "stagedBlob": "1b5318bb599ef5b03f86b5ad7257535f687258a6"
+      }
+    ]
+  }
+}

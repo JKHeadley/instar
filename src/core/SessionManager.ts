@@ -63,6 +63,7 @@ import { resolveFrameworkTranscriptPath } from './FrameworkSessionStore.js';
 import type { OriginSessionLaunch, OriginSessionLifecycle } from '../messaging/telegram-origin/OriginSessionRegistry.js';
 import { captureOriginHookSettings } from '../messaging/telegram-origin/OriginNativeHookProof.js';
 import { codexComposerIdleReading } from './codexIdleReading.js';
+import { classifyTurnScreen } from '../monitoring/ContextCompactionControl.js';
 import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // ONE definition, imported by both this probe and the stand-down drain predicate
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
@@ -9338,6 +9339,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
   async checkSessionWorkState(
     tmuxSession: string,
     opts?: {
+      /** A chat turn cannot be inferred from children or background tasks. */
+      turnOnly?: boolean;
       /** Count a framework's resident helper (Codex's code-mode host, Claude's git
        *  file watcher) as idle.
        *  Only the swap work gate sets it; see FRAMEWORK_RESIDENT_HELPER_PATTERNS
@@ -9371,6 +9374,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return 'idle';
     } else {
       footer = 'indeterminate';
+    }
+    if (opts?.turnOnly) {
+      if (cap.state !== 'success') return footer;
+      // Ignore an idle helper hint and text typed inside the composer.
+      return cap.stdout.includes('esc to interrupt') && classifyTurnScreen(cap.stdout) === 'busy' ? 'working' : 'idle';
     }
     if (footer === 'working') return 'working';
 
