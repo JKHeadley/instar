@@ -112,6 +112,7 @@ const DEFAULT_MAX_SESSIONS = 50;
 
 /** Running summary of one (Claude session, incarnation) slice of retained events. */
 interface SummaryAcc {
+  turn?: { at: number; active: boolean };
   eventCount: number;
   eventTypes: Record<string, number>;
   firstEvent: string;
@@ -146,6 +147,9 @@ function applyToAcc(acc: SummaryAcc, ev: StoredHookEvent): void {
   acc.eventCount++;
   acc.eventTypes[type] = (acc.eventTypes[type] ?? 0) + 1;
   acc.lastEvent = ev.receivedAt;
+  if (!p.agent_id && ['UserPromptSubmit', 'Stop', 'SessionEnd'].includes(type)) {
+    acc.turn = { at: Date.parse(ev.receivedAt), active: type === 'UserPromptSubmit' };
+  }
   if (typeof p.tool_name === 'string' && p.tool_name) acc.toolsUsed.add(p.tool_name);
   if (type === 'SubagentStart' && typeof p.agent_type === 'string' && p.agent_type) acc.subagentsSpawned.add(p.agent_type);
   if (typeof p.last_assistant_message === 'string' && p.last_assistant_message) {
@@ -418,6 +422,16 @@ export class HookEventReceiver extends EventEmitter {
     }
     this.meta.delete(key);
     this.sessionIndex.delete(key);
+  }
+
+  /** A reused terminal name must never inherit the previous turn. */
+  latestTurn(inc: string): SummaryAcc['turn'] {
+    let last: SummaryAcc['turn'];
+    for (const key of this.incarnationIndex.get(inc) ?? []) {
+      const turn = this.meta.get(key)?.accs.get(inc)?.turn;
+      if (turn && (!last || turn.at > last.at || (turn.at === last.at && !turn.active))) last = turn;
+    }
+    return last;
   }
 
   private accsForTmux(tmuxSession: string): SummaryAcc[] {

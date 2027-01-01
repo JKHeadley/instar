@@ -24,6 +24,7 @@ export class ConversationKnownRows<R> {
   private readonly voided = new Map<string, number>();
   private members: readonly string[] = [];
   private tickets = 0;
+  private lastVoid = 0;
 
   /** `keyOf` names a chat; `isAfter` says whether a row stands strictly after a place in the list (null = its start). */
   constructor(
@@ -36,6 +37,9 @@ export class ConversationKnownRows<R> {
 
   /** Taken before a machine is asked. It orders the answers: a late old one never undoes a newer one, or a refusal. */
   ticket(): number { return ++this.tickets; }
+
+  /** Changes whenever rows of a machine became void. */
+  get voids(): number { return this.lastVoid; }
 
   /** A page as the machine answered it. */
   learn(machineId: string, reader: string, cursor: string | null, page: KnownPage<R>, ticket: number): void {
@@ -89,7 +93,7 @@ export class ConversationKnownRows<R> {
 
   /** The machine refused, or answered that it has nothing: its rows are void, also those still on their way. */
   forget(machineId: string): void {
-    this.voided.set(machineId, this.ticket());
+    this.voided.set(machineId, this.lastVoid = this.ticket());
     for (const [id, l] of this.lists) if (l.machineId === machineId) this.lists.delete(id);
   }
 

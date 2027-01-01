@@ -33,6 +33,7 @@ import { normalizeCreationParentRef, type AppCreationContext } from '../core/App
 //   *Live-User-Channel Proof Before Done*
 
 import { withConversationPeerDeadline } from './conversationPeerDeadline.js';
+import { chatWorking, workingField } from './chatWorking.js';
 import { ConversationPeerPages, sendWithSteadyTag, waitingFields, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
 import { parseMarker } from '../messaging/AgentTelegramComms.js';
 import { signedInPinSource } from './ownerPinSource.js';
@@ -1510,6 +1511,8 @@ export interface RouteContext {
    * SEC-164 §4.5: set by createRoutes. Posts the fixed removed-key notice, with a fresh Secret Drop
    * link, into an app conversation as a server-written agent message. Never throws.
    */
+  /** The chats the owner's paired app is not told of in GET /telegram/topics?scope=pool; null = every one is named. */
+  foldedTopics?: ((req: import('express').Request) => ReadonlySet<number> | null) | null;
   appCredentialNotice?: ((input: { conversationKey: string; messageId: string }) => void) | null;
   /** Native app conversations (docs/specs/mobile-native-conversations.md); absent/null when off. */
   appConversations?: import('../core/AppConversationService.js').AppConversationService | null;
@@ -3451,7 +3454,7 @@ export function setInternalGeminiTierSource(src: typeof internalGeminiTierSource
 }
 
 /** Another machine's rows of one chat, as it sent them. */
-interface TopicPeerRows { messages: unknown; truncated?: unknown; oldest?: unknown; rowTruncated?: unknown }
+interface TopicPeerRows { working?: unknown; messages: unknown; truncated?: unknown; oldest?: unknown; rowTruncated?: unknown }
 
 export function createRoutes(ctx: RouteContext): Router {
   const creationProvenance = new TopicCreationProvenanceStore(ctx.config.stateDir);
@@ -25376,8 +25379,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const unresolved = [...knownIds].filter(id => !named.has(id)).sort((a, b) => a - b);
     unnamedTopicIds = new Set(unresolved);
     poolMainNames = new Map([...named.values()].filter(t => !isIssuesTopicId(t.topicId)).map(t => [t.topicName.toLowerCase().trim(), t.topicId]));
+    const topics = filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId);
+    // The owner's paired app is not told of the chats its list folds (quietAgentChats), because it makes a row from each topic.
+    // One that knows the mark asks with foldMark=1 and gets them all. Null for everybody else, and while it is not known.
+    const folded = ctx.foldedTopics?.(req) ?? null;
     sendWithSteadyTag(res, {
-      topics: filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId),
+      ...(folded && req.query.foldMark === '1'
+        ? { topics: topics.map((t) => (folded.has(t.topicId) ? { ...t, quietAgentChat: true as const } : t)), foldsQuietChats: true }
+        : { topics: folded ? topics.filter((t) => !folded.has(t.topicId)) : topics }),
       pool: { failed, ...(req.query.waiting === '1' ? waitingFields(parts) : {}), unresolved },
     });
   });
@@ -26779,19 +26788,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     };
     // Pinned messages (conversation-pinned-messages): the agent-wide pin list rides on every answer.
     const pinsField = (): Record<string, unknown> => (ctx.appConversations && isConversationPinsEnabled(ctx.config) ? { pins: pinRowsFor(ctx.appConversations.store, `telegram:${topicId}`) } : {});
-    if (req.query.scope !== 'pool') {
-      const joined = joinForDevice(local as unknown as Array<Record<string, unknown>>);
-      // Fingerprint the final JOINED rows: early omission could re-add weaker stored copies.
-      const shaped = withOrigin ? await joinTelegramOrigin(topicId, joined, null) : joined;
-      res.json({ topicId, ...filterKnownRows(isDevice ? stripViewSignatures(shaped) : shaped, knownRows), historyCursorVersion: 2, ...readUpToField(), ...pinsField() });
-      return;
-    }
     // Pool read (mobile-operator-chat §2.4a): every answering machine's rows, tagged with the
     // machine, one row per event (eventId when present, else direction + Telegram message id).
     const self = ctx.meshSelfId ?? null;
     // native-conversation-any-machine-access §3d item 6: the rest of one row that a machine returned
     // cut (`rowTruncated`). The same page request plus `machine`, `row` and `byteFrom`.
-    if (req.query.row !== undefined || req.query.byteFrom !== undefined) {
+    if (req.query.scope === 'pool' && (req.query.row !== undefined || req.query.byteFrom !== undefined)) {
       const machine = typeof req.query.machine === 'string' ? req.query.machine : '';
       const rawRow = typeof req.query.row === 'string' ? req.query.row : '';
       const byteFrom = /^\d{1,12}$/.test(String(req.query.byteFrom ?? '')) ? Number(req.query.byteFrom) : NaN;
@@ -26823,9 +26825,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
       return;
     }
-    const rows: Array<Record<string, unknown>> = local.map(m => ({ ...m, machine: self }));
+    const rows: Array<Record<string, unknown>> = req.query.scope === 'pool' ? local.map(m => ({ ...m, machine: self })) : [];
     const failed: Array<{ machineId: string; error: string }> = [];
-    const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
+    const peers = req.query.scope === 'pool' || (isDevice && beforeMs === null)
+      ? (ctx.resolvePeerUrls?.() ?? []).slice(0, 16) : [];
     // native-conversation-any-machine-access §3d items 3-5: each machine is asked over the signed
     // mesh first (pool shape: whole rows, ids, provenance, origin join). The bearer hop is used only
     // when that machine says definitely that it cannot serve the pool shape; a timeout never is.
@@ -26845,9 +26848,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         rows.push(row);
       }
     };
-    const readPeer = (p: (typeof peers)[number], limitMs?: number) => {
+    const readPeer = (p: (typeof peers)[number], limitMs?: number, pageSize = limit) => {
       const command = {
-        type: 'topic-history-pull' as const, topic: topicId, limit, shape: 'pool' as const,
+        type: 'topic-history-pull' as const, topic: topicId, limit: pageSize, shape: 'pool' as const,
         ...(beforeMs === null ? {} : { before: beforeMs }), ...(beforeMessageId === null ? {} : { beforeMessageId }),
       };
       return withConversationPeerDeadline((signal, remainingMs) => signedThenBearer<TopicPeerRows>({
@@ -26857,13 +26860,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           const b = result as Record<string, unknown> | null;
           if (b && saysItHoldsNone(b)) return { messages: [] };
           if (!b || b.ok !== true) return String(b?.reason ?? 'refused');
-          return { messages: b.messages, truncated: b.truncated, oldest: b.oldest, rowTruncated: b.rowTruncated };
+          return { messages: b.messages, ...workingField(b.working), truncated: b.truncated, oldest: b.oldest, rowTruncated: b.rowTruncated };
         },
         bearer: async () => {
           signal.throwIfAborted();
           const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
           if (!p.url || !isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allowlist).ok) throw new BearerReadRefused('peer URL refused');
-          const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/telegram/topics/${topicId}/messages?limit=${limit}${beforeMs === null ? '' : `&before=${beforeMs}`}${beforeMessageId === null ? '' : `&beforeMessageId=${beforeMessageId}`}${withOrigin ? '&includeOrigin=1' : ''}`, {
+          const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/telegram/topics/${topicId}/messages?limit=${pageSize}${beforeMs === null ? '' : `&before=${beforeMs}`}${beforeMessageId === null ? '' : `&beforeMessageId=${beforeMessageId}`}${withOrigin ? '&includeOrigin=1' : ''}`, {
             headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal, redirect: 'manual',
           });
           if (!r.ok) throw new BearerReadRefused(`HTTP ${r.status}`);
@@ -26871,13 +26874,38 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (Buffer.byteLength(payload) > 512 * 1024) throw new BearerReadRefused('too-large');
           const body = JSON.parse(payload) as { messages?: unknown; historyCursorVersion?: unknown };
           if (beforeMessageId !== null && body.historyCursorVersion !== 2) throw new BearerReadRefused('history-cursor-upgrade-needed');
-          return { messages: body.messages };
+          return { messages: body.messages, ...workingField((body as TopicPeerRows).working) };
         },
       }), limitMs).catch((error: unknown) => ({
         via: null, unreachable: true,
         error: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir),
       }) as const);
     };
+    const holder = () => {
+      try {
+        return ctx.sessionOwnershipRegistry?.ownerOf?.(String(topicId))
+          ?? (ctx.coordinator?.enabled ? ctx.coordinator.getSyncStatus().leaseHolder ?? undefined : self);
+      } catch { return undefined; } // @silent-fallback-ok — unreadable ownership leaves activity unknown.
+    };
+    const fresh = new Map<string, unknown>();
+    const activity = async () => {
+      if (beforeMs !== null) return {};
+      const owner = holder();
+      if (owner === undefined) return {};
+      if (owner !== self) return owner ? workingField(fresh.get(owner)) : {};
+      return chatWorking(ctx, () => holder() === self ? ctx.telegram?.getSessionForTopic?.(topicId) : null);
+    };
+    if (req.query.scope !== 'pool') {
+      const joined = joinForDevice(local as unknown as Array<Record<string, unknown>>);
+      // Fingerprint the final JOINED rows: early omission could re-add weaker stored copies.
+      const shaped = withOrigin ? await joinTelegramOrigin(topicId, joined, null) : joined;
+      const owner = beforeMs === null && isDevice ? holder() : null;
+      const remote = owner && owner !== self && peers.find(p => p.machineId === owner);
+      const reply = remote ? await readPeer(remote, 500, 1) : null;
+      if (remote && reply?.via) fresh.set(remote.machineId, reply.value.working);
+      res.json({ ...await activity(), topicId, ...filterKnownRows(isDevice ? stripViewSignatures(shaped) : shaped, knownRows), historyCursorVersion: 2, ...readUpToField(), ...pinsField() });
+      return;
+    }
     const notFresh = (machineId: string, error: string, unreachable: boolean): void => {
       failed.push({ machineId, error });
       const a = asleepEntry(machineId, error, unreachable).machine;
@@ -26907,7 +26935,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable || /^(?:HTTP 5\d\d|read-failed|refused)$/.test(outcome.error) };
       }, req.query.waiting === '1')));
       // What a machine says now goes before a remembered copy of the same message.
-      for (const p of parts) if ('fresh' in p && p.fresh.kind === 'page') takePage(p.machineId, p.fresh.value.via, p.fresh.value.page);
+      for (const p of parts) if ('fresh' in p && p.fresh.kind === 'page') {
+        fresh.set(p.machineId, p.fresh.value.page.working);
+        takePage(p.machineId, p.fresh.value.via, p.fresh.value.page);
+      }
       for (const p of parts) {
         if ('fresh' in p) continue;
         // Named also when its remembered rows are here: an app replaces its screen by an answer that names nobody.
@@ -26955,7 +26986,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       .slice(-limit);
     // After the merge, own-row-wins dedupe and the device join, never before (same reason as above).
     const joinedPool = joinForDevice(merged, cutoff);
-    sendWithSteadyTag(res, { topicId, ...filterKnownRows(isDevice ? stripViewSignatures(joinedPool) : joinedPool, knownRows), historyCursorVersion: 2, pool: { failed, ...waiting, queried: peers.map(p => p.machineId), via, asleepOrUnreachable, ...(truncatedBy.length ? { truncated: truncatedBy } : {}) }, ...readUpToField(), ...pinsField() });
+    sendWithSteadyTag(res, { ...await activity(), topicId, ...filterKnownRows(isDevice ? stripViewSignatures(joinedPool) : joinedPool, knownRows), historyCursorVersion: 2, pool: { failed, ...waiting, queried: peers.map(p => p.machineId), via, asleepOrUnreachable, ...(truncatedBy.length ? { truncated: truncatedBy } : {}) }, ...readUpToField(), ...pinsField() });
   });
 
   // ── Message Log Search ──────────────────────────────────────────
