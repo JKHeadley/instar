@@ -30,6 +30,7 @@ import { AutonomousRunStore } from '../../src/core/AutonomousRunStore.js';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { buildCommitmentJevFirst } from '../../src/core/JevFirstCommitment.js';
 import { buildPromptJevFirst, promptDetectState } from '../../src/core/JevFirstPrompt.js';
+import { SessionWatchdog } from '../../src/monitoring/SessionWatchdog.js';
 import { InputDetector } from '../../src/monitoring/PromptGate.js';
 import { buildStopCheckJevFirst, observeStopCheckShadow } from '../../src/core/JevFirstStopCheck.js';
 import { CommitmentSentinel } from '../../src/monitoring/CommitmentSentinel.js';
@@ -169,6 +170,39 @@ describe('Decision-Quality E2E lifecycle (feature is alive)', () => {
     expect(res.body.points).toEqual([expect.objectContaining({
       id: 'commitment-detect', decisions: 1, jevSettled: 0, incumbentHandled: 1,
     })]);
+  });
+
+  it('keeps the watchdog first look off the fleet and honors a live switch without restarting', async () => {
+    const { buildTerminalJevGateway } = await import('../../src/core/JevFirstPrompt.js');
+    expect(typeof buildTerminalJevGateway).toBe('function');
+    const provenance = new JudgmentProvenanceLog({ dir: path.join(stateDir, 'watchdog-decisions') });
+    const askJev = vi.fn(async () => ({ model: 'jev-1.16.0', probability: 0, ms: 3, second: 1,
+      choice: { label: 'stuck', probabilities: { legitimate: 0, stuck: 1, cannot_tell: 0 } } }));
+    const gateway = buildTerminalJevGateway({ stateDir, readKey: () => 'fixture', askJev, provenance: () => provenance });
+    const evaluate = vi.fn(async () => 'legitimate');
+    let enabled: boolean | undefined;
+    const build = (developmentAgent: boolean) => {
+      const wd = new SessionWatchdog({ stateDir, monitoring: { watchdog: { enabled: true } }, sessions: {},
+        developmentAgent } as InstarConfig, createMockSessionManager() as any, {} as any, {
+        jevFirst: gateway, readLiveWatchdogConfig: () => ({ jevFirst: enabled }),
+      });
+      wd.intelligence = { evaluate } as any;
+      return () => (wd as any).isCommandStuck('make atlas', 240_000, 'drawing tiles');
+    };
+    const dev = build(true);
+    await build(false)();
+    enabled = false;
+    await dev();
+    expect(askJev).not.toHaveBeenCalled();
+    enabled = undefined;
+    expect(await dev()).toBe(false);
+    expect(askJev).toHaveBeenCalledOnce();
+    expect(evaluate).toHaveBeenCalledTimes(3);
+    const res = await request(app).get('/jev-first/summary').set(auth());
+    expect(res.status).toBe(200);
+    expect(res.body.points).toEqual(expect.arrayContaining([expect.objectContaining({
+      id: 'watchdog-legitimate', decisions: 1, incumbentHandled: 1, jevCalls: 1,
+    })]));
   });
 
   it('production prompt-detect factory shadows PromptGate and is alive on /jev-first/summary', async () => {
