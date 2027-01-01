@@ -406,6 +406,7 @@ describe('run history with skips', () => {
     expect(h.marks[3].day).not.toBe('Today');
     expect(markText(h.marks[1], NOW)).toContain('succeeded · 3 min');
     expect(markText(h.marks[3], NOW)).toContain('failed · 12 s · exit 1 · started by dashboard manual');
+    expect(skipWords('part-off')).toBe('skipped (the part it needs is switched off)');
     expect(skipWords('gate', true)).toBe('skipped (nothing to do, by its pre-flight check)');
     expect(skipWords('definition-changed')).toBe('skipped (its settings changed while it was starting)');
     expect(skipWords('something-new')).toBe('skipped (something new)');
