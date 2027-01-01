@@ -93,10 +93,11 @@ describe('Session Pool activation wiring (§L4)', () => {
     expect(liveInject).toBeGreaterThan(0);
     expect(liveConfirm).toBeGreaterThan(liveInject);
 
-    const coldSpawn = src.indexOf('spawnSessionForTopic(sessionManager, telegram, spawnName, topicId, text');
+    const coldSpawn = src.indexOf('spawnSessionForTopic(sessionManager, telegram, spawnName, topicId, await sessionTextFor()');
+    expect(coldSpawn).toBeGreaterThan(0);
     const coldThen = src.indexOf('.then((newSessionName) => {', coldSpawn);
     const coldConfirm = src.indexOf('confirmLocalSessionPoolClaim();', coldThen);
-    const coldCatch = src.indexOf('}).catch((err) => {', coldThen);
+    const coldCatch = src.indexOf('}).catch(async (err) => {', coldThen);
     expect(coldConfirm).toBeGreaterThan(coldThen);
     expect(coldConfirm).toBeLessThan(coldCatch);
   });
