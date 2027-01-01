@@ -23624,6 +23624,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Start delivery retry manager for automatic retries, watchdog, and TTL expiry
     const retryManager = new DeliveryRetryManager(messageStore, messageDelivery, {
       readByRecipient,
+      stillHeld: (envelope) => sessionManager.holdsTextFor(envelope.delivery.resolvedSession ?? envelope.message.to.session),
       agentName: config.projectName,
       currentSessionGeneration: (name) => sessionManager.listRunningSessions().find((s) => s.tmuxSession === name)?.id ?? null,
       generationEvidence: (kind, reason, messageId) => featureEvidence.record('multiMachine.messageSessionGeneration', { kind, reason, context: { messageId } }),
