@@ -45,6 +45,18 @@
         .then((gone) => { if (gone) undecided = false; else openConsole(); }, openConsole);
     }
   </script>
+  <script>
+    if (window.isSecureContext && (location.pathname === '/dashboard/console/' ||
+        location.pathname === '/dashboard/console/index.html')) {
+      window.addEventListener('load', () => {
+        try {
+          navigator.serviceWorker?.register('/dashboard/console/offline.js', {
+            scope: '/dashboard/console/', updateViaCache: 'none',
+          }).catch(() => {}); // @silent-fallback-ok: offline storage is optional.
+        } catch { /* @silent-fallback-ok: browser policy can deny access to service workers. */ }
+      }, { once: true });
+    }
+  </script>
 </head>
 <body>
   <div id="console-opening" role="status">Opening your dashboard…

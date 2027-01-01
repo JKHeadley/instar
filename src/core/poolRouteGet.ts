@@ -51,7 +51,20 @@ const INSTANT = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z`;
 const LIST_CURSOR = new RegExp(`^(?:${INSTANT})?[|](?:app:${APP_CONVERSATION_KEY_PATTERN}|telegram:[1-9][0-9]{0,15}|slack:-[1-9][0-9]{0,15})$`);
 const MESSAGE_CURSOR = new RegExp(`^${INSTANT},[a-zA-Z0-9_.:-]{1,80}$`);
 
+// Display queries serialize numbers with String(), including finite fractions.
+function displayRange(max: number): ValueRule {
+  return { test: v => Number(v) >= 1 && Number(v) <= max && String(Number(v)) === v };
+}
+
 const ROUTES: readonly RouteRule[] = [
+  { path: /^\/(?:guards|self-action-governor|benchmark-divergence)$/, shapes: NONE },
+  { path: /^\/jobs\/cost$/, shapes: [{ required: { sinceDays: /^(?:[1-9]|[1-8]\d|90)$/, scope: LOCAL } }] },
+  { path: /^\/jobs\/triage$/, shapes: [{ required: { sinceHours: displayRange(336), limit: displayRange(500) } }] },
+  { path: /^\/blocker-lifecycle\/summary$/, shapes: [{
+    required: { sinceHours: displayRange(168), scope: LOCAL },
+    optional: { feature: /^[a-z0-9][a-z0-9-]{0,62}$/ },
+  }] },
+  { path: /^\/blocker-lifecycle\/trend$/, shapes: [{ required: { windowDays: WINDOW_DAYS, scope: LOCAL } }] },
   // A local page only. No recursive scope or acknowledgement travels on the signed read.
   { path: /^\/notifications\/quiet$/, shapes: [{
     required: { limit: /^(?:[1-9]|[1-9]\d|1\d\d|200)$/ },
@@ -263,6 +276,8 @@ export function classifyPoolRouteGet(target: unknown): PoolRouteGetClass {
   // The daily opening counts of the old dashboard: this one question exactly. A bare /pool, the general view, is not
   // covered and stays as it was; /pool with any other query is refused.
   if (pathPart === '/pool' && q !== -1) return target === LEGACY_DAYS_READ ? 'allowed' : 'managed-refused';
+  // The scheduler's cooldown check is a separate, direct read.
+  if (target === '/jobs/triage') return 'unmanaged';
   const rule = ROUTES.find((r) => r.path.test(pathPart));
   // The same route with an id outside its shape (an operator-typed episode id, say) is refused, never bearer.
   if (!rule) return ROUTES.some((r) => r.family?.test(pathPart)) ? 'managed-refused' : 'unmanaged';

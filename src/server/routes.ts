@@ -546,7 +546,7 @@ import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrl
 import { ownerAnsweredLastMessage } from '../core/ForwardedTopicContext.js';
 import { leftBehindOwner, type LeftoverAnswer, type LeftoverReads } from '../core/StandDownRegistry.js';
 import { isBriefAck } from '../monitoring/PresenceProxy.js';
-import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudflareEdgeFailure, poolRouteGoesSigned, signedAnswerResponse, signedPoolRouteGet, signedReadUnauthorized, peerReadAllowed } from './poolPeerFetch.js';
+import { poolPeerFetch, PoolPeerAdmissionError, PoolPeerBootingError, isCloudflareEdgeFailure, poolRouteGoesSigned, signedAnswerResponse, signedPoolRouteGet, signedReadUnauthorized, peerReadAllowed, readPoolDisplay } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile, designLaneTopicLaunch } from './sessionSpawnTopicBinding.js';
 import { WORK_KINDS as DESIGN_WORK_KINDS, resolveDesignRouting, classifyDesignWork, chooseLaneAccount, placementExclusions, designStandardEnabled, type DesignRoutingOutcome } from '../core/designRouting.js';
@@ -14677,8 +14677,7 @@ export function createRoutes(ctx: RouteContext): Router {
           failed.push({ machineId: m.machineId, reason: 'offline' });
           return;
         }
-        const verdict = isPeerUrlAllowedForCredentials(m, extraAllowlist);
-        if (!verdict.ok) {
+        if (!peerReadAllowed(m, '/guards', extraAllowlist)) {
           // The Bearer token was NEVER attached (spec §3(c)) — visible, named.
           read.forget(m.machineId);
           failed.push({ machineId: m.machineId, reason: 'url-rejected' });
@@ -14687,9 +14686,11 @@ export function createRoutes(ctx: RouteContext): Router {
         peersQueried++;
         try {
           const peerBody = await read.read(m.machineId, '/guards', async () => {
-            const r = await requestPeer(m, '/guards', {
-              headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(5000),
-            });
+            const signal = AbortSignal.timeout(5000);
+            const r = await readPoolDisplay(m, '/guards', signal, () => requestPeer(m, '/guards', {
+              headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal,
+            }), extraAllowlist);
+            if (!r) throw new ListFailure('url-rejected');
             if (!r.ok) throw new ListFailure(r.status === 404 ? 'route-missing' : r.status === 401 || r.status === 403 ? 'unauthorized' : 'error', r.status >= 500);
             const body = await r.json() as Record<string, unknown>;
             if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ListFailure('error');
@@ -19498,14 +19499,14 @@ export function createRoutes(ctx: RouteContext): Router {
         if (!m.url) { failed.push({ machineId: m.machineId, reason: 'no-known-url' }); return; }
         if (capacity && capacity.online === false) { failed.push({ machineId: m.machineId, reason: 'offline' }); return; }
         const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-        const verdict = isPeerUrlAllowedForCredentials(m, extraAllowlist);
-        if (!verdict.ok) { failed.push({ machineId: m.machineId, reason: 'url-rejected' }); return; }
+        if (!peerReadAllowed(m, '/self-action-governor', extraAllowlist)) { failed.push({ machineId: m.machineId, reason: 'url-rejected' }); return; }
         peersQueried++;
         try {
-          const r = await requestPeer(m, '/self-action-governor', {
-            headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-            signal: AbortSignal.timeout(5000),
-          });
+          const signal = AbortSignal.timeout(5000);
+          const r = await readPoolDisplay(m, '/self-action-governor', signal, () => requestPeer(m, '/self-action-governor', {
+            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal,
+          }), extraAllowlist);
+          if (!r) { failed.push({ machineId: m.machineId, reason: 'url-rejected' }); return; }
           if (r.status === 404) { failed.push({ machineId: m.machineId, reason: 'route-missing' }); return; }
           if (!r.ok) { failed.push({ machineId: m.machineId, reason: r.status === 401 || r.status === 403 ? 'unauthorized' : 'error' }); return; }
           const peerBody = (await r.json()) as { classes?: Array<Record<string, unknown>> };
@@ -19517,8 +19518,10 @@ export function createRoutes(ctx: RouteContext): Router {
             // observability boundary — hardware-bound stays machine-local).
             classes: (peerBody.classes ?? []).filter((c) => c.resource === 'pool-shared'),
           });
-        } catch {
-          failed.push({ machineId: m.machineId, reason: 'unreachable' });
+        } catch (err) {
+          // @silent-fallback-ok: expose only the normalized failure for this machine.
+          const denied = signedReadUnauthorized(err) || (err instanceof Error && /^signed pool read refused: HTTP (401|403)$/.test(err.message));
+          failed.push({ machineId: m.machineId, reason: denied ? 'unauthorized' : 'unreachable' });
         }
       }));
       res.json({ ...body, scope: 'pool', pool: { selfMachineId, peersQueried, peersOk: machines.length, machines, failed } });
@@ -31103,15 +31106,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       let peersOk = 0;
       await Promise.all(
         peers.map(async (p) => {
-          if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, bdExtraAllowlist).ok) {
+          if (!peerReadAllowed(p, '/benchmark-divergence', bdExtraAllowlist)) {
             failed.push({ machineId: p.machineId, reason: 'url-rejected' });
             return;
           }
           const fetchPeerFindings = async (): Promise<{ findings?: unknown[] }> => {
-            const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/benchmark-divergence`, {
-              headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-              signal: AbortSignal.timeout(5000),
-            });
+            const signal = AbortSignal.timeout(5000);
+            const r = await readPoolDisplay(p, '/benchmark-divergence', signal, () =>
+              poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/benchmark-divergence', {
+                headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal,
+              }), bdExtraAllowlist);
+            if (!r) throw new PoolPeerAdmissionError('url-rejected');
             if (!r.ok) throw new Error(`http-${r.status}`);
             return (await r.json()) as { findings?: unknown[] };
           };
@@ -45271,13 +45276,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     for (let i = 0; i < peers.length; i += 4) {
       await Promise.all(peers.slice(i, i + 4).map(async p => {
         if (Date.now() - started > 2_500) { failures.push({ machineId: p.machineId, reason: 'deadline' }); return; }
-        if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, extraAllowlist).ok) {
-          failures.push({ machineId: p.machineId, reason: 'omitted-cap' }); return;
-        }
         try {
-          const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/blocker-lifecycle/${kind}?${query}&scope=local`, {
-            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(750),
-          });
+          const target = `/blocker-lifecycle/${kind}?${query}&scope=local`;
+          const signal = AbortSignal.timeout(750);
+          const response = await readPoolDisplay(p, target, signal, () =>
+            poolPeerFetch(ctx.recordRopeResult ?? undefined, p, target, {
+              headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal,
+            }), extraAllowlist);
+          if (!response) { failures.push({ machineId: p.machineId, reason: 'omitted-cap' }); return; }
           if (response.status === 404) { failures.push({ machineId: p.machineId, reason: 'unsupported' }); return; }
           if (!response.ok) { failures.push({ machineId: p.machineId, reason: 'http-error' }); return; }
           const text = await response.text();

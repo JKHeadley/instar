@@ -71,6 +71,15 @@ describe('Dashboard front door + pairing code page E2E (feature is alive)', () =
     expect(console.text).toContain('Opening your dashboard…');
   });
 
+  it('serves the console worker with a release manifest and no shared HTTP cache', async () => {
+    const worker = await request(server.getApp()).get('/dashboard/console/offline.js');
+    expect(worker.status).toBe(200);
+    expect(worker.headers['content-type']).toContain('javascript');
+    expect(worker.headers['cache-control']).toBe('no-store');
+    expect(worker.text).toContain('/dashboard/console/saved-chats.js');
+    expect(worker.text).toContain('sha256-');
+  });
+
   it('/dashboard/legacy serves the legacy page', async () => {
     const r = await request(server.getApp()).get('/dashboard/legacy?tab=phones');
     expect(r.status).toBe(200);

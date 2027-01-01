@@ -194,7 +194,7 @@ describe('pool rope-health feedback — wired, and structurally hard to forget',
 
   it('every converted site passes the peer object, so the rope kind travels with the dial', () => {
     const src = read('src/server/routes.ts');
-    const calls = [...src.matchAll(/poolPeerFetch\(ctx\.recordRopeResult \?\? undefined, (p|peer), `/g)];
+    const calls = [...src.matchAll(/poolPeerFetch\(ctx\.recordRopeResult \?\? undefined, (p|peer), (?:[`']|target\b)/g)];
     // 15 sites at the time of writing; the floor guards against a silent revert
     // of the conversion, while new sites only push it up.
     expect(calls.length).toBeGreaterThanOrEqual(15);

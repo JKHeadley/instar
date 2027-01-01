@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-every-computer-and-a-page-offline",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T12:58:19.193Z",
+  "artifactPath": "upgrades/side-effects/group-every-computer-and-a-page-offline.md",
+  "artifactSha256": "c3708d9fadd16eaf689c03154c44240d8293423608ef0f9c199ade6bfce58f89",
+  "coveredFiles": [
+    "dashboard/console/console.js",
+    "dashboard/console/index.html",
+    "dashboard/console/offline.js",
+    "docs/design/screens.json",
+    "src/core/poolRouteGet.ts",
+    "src/server/dashboardEntry.ts",
+    "src/server/jobCostRoutes.ts",
+    "src/server/jobTriageRoutes.ts",
+    "src/server/poolPeerFetch.ts",
+    "src/server/routes.ts",
+    "tests/e2e/dashboard-console-default-lifecycle.test.ts",
+    "tests/e2e/guards-endpoint-lifecycle.test.ts",
+    "tests/e2e/windows-desktop-local-transport-smoke.mjs",
+    "tests/integration/blocker-throughput-pool-routes.test.ts",
+    "tests/integration/console-static-serving.test.ts",
+    "tests/unit/dashboard-assets-resolve.test.ts",
+    "tests/unit/job-result-triage.test.ts",
+    "tests/unit/pool-rope-health-feedback.test.ts",
+    "tests/unit/pool-route-get.test.ts",
+    "tests/unit/windows-desktop-smoke-probe.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of what a page can show, and one repair of a test. The first lets seven display reads between paired computers go out signed, never with a token on that way, and gives no right to change anything. The second keeps the files of the page in the browser, and no answer of the server and no sign-in is kept with them. The third changes only a check of ours. No message goes to a person. No secret store is touched.",
+  "eli16Path": "upgrades/side-effects/every-computer-and-a-page-offline.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-every-computer-and-a-page-offline.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e87f32e9f07ba06bd9d669d9582f1709f0dd8aa3a7726f769509550afb39ec97",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2027-01-01T12:58:20.162Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The five seconds are a limit for one opening of the page, not a timer that repeats."
+  }
+}

@@ -21,6 +21,8 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
 import { GuardRegistry } from '../../src/monitoring/GuardRegistry.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -64,7 +66,7 @@ describe('GET /guards — E2E lifecycle (production shape over real disk state)'
     });
   });
 
-  async function bootServer(): Promise<TestServer> {
+  async function bootServer(paired = false): Promise<TestServer> {
     // Mirror the production init path's shape: a GuardRegistry with the same
     // registrations server.ts performs at component construction (the wired
     // source guards below pin that those callsites exist in server.ts).
@@ -86,6 +88,10 @@ describe('GET /guards — E2E lifecycle (production shape over real disk state)'
       startTime: new Date(),
       guardRegistry: registry,
       meshSelfId: 'm-e2e',
+      ...(paired ? {
+        resolvePeerUrls: () => [{ machineId: 'outer', url: 'http://outer.invalid' }],
+        selfActionGovernor: { getPosture: () => ({ emergencyDisable: false, initialized: true, classes: [] }) },
+      } : {}),
     } as unknown as RouteContext;
     const app = express();
     app.use(express.json());
@@ -100,6 +106,24 @@ describe('GET /guards — E2E lifecycle (production shape over real disk state)'
     });
     return { status: res.status, body: await res.json().catch(() => ({})) as Record<string, never> };
   }
+
+  it('reads both protection views through the paired local handler without recursing', async () => {
+    server = await bootServer(true);
+    const paths: string[] = [];
+    const handle = createPoolRouteGetHandler({ baseUrl: server.url, token: AUTH, clean: s => s.replaceAll('m-e2e', 'clean') });
+    installPoolRouteGet(async (_, target) => {
+      paths.push(target);
+      if (paths.length > 2 || target.includes('?')) return { ok: false, status: 403 };
+      return { ok: true, status: 200, result: await handle(target) };
+    });
+    try {
+      const guards = await getGuards('?scope=pool');
+      const governor = await fetch(server.url + '/self-action-governor?scope=pool', { headers: { Authorization: 'Bearer ' + AUTH } });
+      expect(paths).toEqual(['/guards', '/self-action-governor']);
+      expect(guards.body.pool).toMatchObject({ machines: [{ machineId: 'outer', identityMismatch: true, claimedMachineId: 'clean' }] });
+      expect(await governor.json()).toMatchObject({ pool: { peersOk: 1, failed: [] } });
+    } finally { installPoolRouteGet(null); }
+  });
 
   it('FEATURE IS ALIVE: 200 (not 404/503), non-empty inventory, AND the runtime-enrichment floor', async () => {
     server = await bootServer();

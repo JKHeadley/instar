@@ -14,6 +14,32 @@ import { installPoolRouteGet, KEPT_TOTAL_BYTES, keptPoolAnswers, signedPoolRoute
 import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js';
 
 // Built the way each caller builds it (Stewardship's list on cdc9d4bd, plus both /jobs readers).
+const DISPLAY_PATHS = [
+  '/guards', '/self-action-governor', '/benchmark-divergence',
+  '/jobs/cost?sinceDays=90&scope=local', '/jobs/triage?sinceHours=1.25&limit=500',
+  '/blocker-lifecycle/summary?sinceHours=168&feature=sample-view&scope=local',
+  '/blocker-lifecycle/trend?windowDays=7&scope=local',
+];
+
+it('admits only bounded local display queries and leaves scheduler triage unmanaged', () => {
+  expect(DISPLAY_PATHS.filter(p => !poolRouteGetAllowed(p))).toEqual([]);
+  for (const target of [
+    ...DISPLAY_PATHS.flatMap(p => ['scope=pool', 'waiting=1', 'extra=1'].map(q => p + (p.includes('?') ? '&' : '?') + q)),
+    '/guards?', '/self-action-governor?scope=local', '/jobs/triage?', '/jobs/triage?limit=1',
+    '/jobs/triage?sinceHours=336&limit=501', '/jobs/triage?sinceHours=337&limit=1',
+    '/jobs/triage?sinceHours=1&limit=1.0', '/jobs/triage?sinceHours=1&limit=1&limit=2',
+    '/jobs/cost?sinceDays=0&scope=local', '/jobs/cost?sinceDays=91&scope=local',
+    '/jobs/cost?sinceDays=2.5&scope=local', '/jobs/cost?sinceDays=2', '/jobs/cost?sinceDays=2&scope=pool',
+    '/blocker-lifecycle/summary?sinceHours=169&scope=local', '/blocker-lifecycle/summary?sinceHours=01&scope=local',
+    '/blocker-lifecycle/summary?sinceHours=2&feature=-bad&scope=local',
+    '/blocker-lifecycle/summary?sinceHours=2&feature=' + 'a'.repeat(64) + '&scope=local',
+    '/blocker-lifecycle/trend?windowDays=6&scope=local', '/blocker-lifecycle/trend?windowDays=91&scope=local',
+    '/blocker-lifecycle/trend?windowDays=7.5&scope=local',
+  ]) expect(classifyPoolRouteGet(target), target).toBe('managed-refused');
+  expect(classifyPoolRouteGet('/jobs/triage')).toBe('unmanaged');
+  expect(classifyPoolRouteGet('/api/identity/projections?nonce=' + 'a'.repeat(64))).toBe('unmanaged');
+});
+
 const CALLER_PATHS = [
   '/notifications/quiet?limit=1',
   '/notifications/quiet?limit=200&unread=false&category=job-report&topicId=-22&before=2026-01-02T12%3A00%3A00.000Z%7C01234567-1234-4321-8123-123456789abc',
@@ -237,7 +263,7 @@ const MANAGED_REFUSED: Array<[string, string]> = [
 const UNMANAGED: unknown[] = [
   // The machine view: read with the token as before, and never answered on the signed way.
   '/pool',
-  // Nothing beside the snapshot under /jobs: no job file, approval, start or switch by a signed read.
+  // No job file, approval, start or switch by a signed read.
   '/jobs/portable-bundle', '/jobs/portable/export/a', '/jobs/portable/import/m_a/a', '/jobs/portable/import/m_a/a/approve', '/jobs/portable/rearm',
   '/jobs/a/trigger', '/jobs/a/run', '/jobs/a/enable', '/jobs/a/history', '/jobs/coverage-snapshot/a',
   '/sessions/reaper/run', '/team/people', '/machine-maintenance/skip', '/passkeys', '/passkeys/pool-state/tick', '/orders/ord_1', '/follow-through/digest', '/subscription-pool/a1', '/mobile/secrets?scope=local', '/mobile/conversations/read', '/mobile/media/abc', '/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
@@ -263,9 +289,7 @@ const LEFT_OUT: ReadonlyArray<[path: string, why: string]> = [
   ['/sessions', 'its rows are acted on over the bearer route'],
   ['/topic-profile/options', 'its choice is then written over the bearer route'],
   ['/routing-spend/caps', 'not seen refused'],
-  ['/benchmark-divergence', 'not seen refused'],
   ['/updates/running-version', 'belongs to an update sent over the bearer route'],
-  ['/blocker-lifecycle/', 'not seen refused'],
   ['/attention/', 'one item, then acted on over the bearer route'],
 ];
 
@@ -273,11 +297,25 @@ describe('every read of another machine is signed or named', () => {
   it('finds no other path at the calls in src', () => {
     const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
       e.isDirectory() ? files(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []);
-    const signed = CALLER_PATHS.map((p) => p.split('?')[0]);
+    const signed = [...CALLER_PATHS, ...DISPLAY_PATHS].map((p) => p.split('?')[0]);
     const unnamed: string[] = [];
+    const displaySites: string[] = [];
     let seen = 0;
     for (const file of files(path.join(process.cwd(), 'src'))) {
       const text = fs.readFileSync(file, 'utf8');
+      // Dynamic paths and injected dials do not appear as literal poolPeerFetch arguments.
+      // Record each call separately so a second caller of a reviewed route also needs review.
+      const name = path.basename(file);
+      if (name !== 'poolPeerFetch.ts') {
+        for (const call of text.matchAll(/\breadPoolDisplay\s*\(\s*[^,]+,\s*([^,]+)/g)) {
+          displaySites.push(name + ' ' + call[1].trim());
+        }
+      }
+      if (['routes.ts', 'jobCostRoutes.ts', 'jobTriageRoutes.ts'].includes(name) && path.dirname(file) === path.join(process.cwd(), 'src', 'server')) {
+        for (const call of text.matchAll(/\b(requestPeer|dial|fetchPool|isPeerUrlAllowedForCredentials)\s*\(/g)) {
+          displaySites.push(name + ' ' + call[1]);
+        }
+      }
       for (const call of text.matchAll(/\bpoolPeerFetch\(/g)) {
         const from = call.index + call[0].length;
         const args = /^[^`';{]*[`'](\/[^`']*)[`']([\s\S]{0,160})/.exec(text.slice(from, from + 700));
@@ -291,6 +329,16 @@ describe('every read of another machine is signed or named', () => {
     }
     expect(seen).toBeGreaterThan(20);
     expect(unnamed).toEqual([]);
+    expect(displaySites.sort()).toEqual([
+      "routes.ts '/guards'", "routes.ts '/self-action-governor'", "routes.ts '/benchmark-divergence'",
+      'routes.ts target', // both blocker views share one loader
+      'jobCostRoutes.ts target', 'jobTriageRoutes.ts pathWithQuery',
+      'jobCostRoutes.ts dial', 'jobTriageRoutes.ts dial',
+      'jobTriageRoutes.ts fetchPool', 'jobTriageRoutes.ts fetchPool', // cooldown and display
+      'jobTriageRoutes.ts isPeerUrlAllowedForCredentials', // scheduler only
+      ...Array(10).fill('routes.ts isPeerUrlAllowedForCredentials'), // surface a new token preflight
+      ...Array(7).fill('routes.ts requestPeer'), // three writes, two protections, passkeys and corrections
+    ].sort());
   });
 });
 
