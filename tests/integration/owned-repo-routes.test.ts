@@ -69,7 +69,7 @@ describe('owned-repository routes', () => {
     });
     await registry.tick();
     const fetchImpl = (async (url: string) => {
-      if (url.startsWith('http://mini')) return new Response(JSON.stringify({ machineName: 'Mac Mini', repos: [{ displayPath: '~/x', state: 'ok' }], defects: [{ key: 'repos:unpushed:m_mini', kind: 'unpushed', machineId: 'm_mini', machineName: 'Mac Mini', title: '3 branches on Mac Mini have no copy anywhere else', detail: 'd', count: 3, repos: ['~/x'] }, { key: 'repos:unpushed:m_forged', kind: 'unpushed', machineId: 'm_forged', title: 'forged', detail: '', repos: [] }] }), { status: 200 });
+      if (url.startsWith('http://mini')) return new Response(JSON.stringify({ needsPrivateAccess: true, machineName: 'Garden', repos: [{ displayPath: '~/x', state: 'ok' }], defects: [{ key: 'repos:unpushed:m_mini', kind: 'unpushed', machineId: 'm_mini', machineName: 'Mac Mini', title: '3 branches on Mac Mini have no copy anywhere else', detail: 'd', count: 3, repos: ['~/x'] }, { key: 'repos:unpushed:m_forged', kind: 'unpushed', machineId: 'm_forged', title: 'forged', detail: '', repos: [] }] }), { status: 200 });
       throw new Error('connect ECONNREFUSED');
     }) as unknown as typeof fetch;
     const deps: OwnedRepoRouteDeps = {
@@ -134,6 +134,12 @@ describe('owned-repository routes', () => {
     expect(rows.map((r: { key: string }) => r.key).sort()).toEqual(keys);
     expect(rows.map((r: { kind: string }) => r.kind)).toEqual(['no-remote', 'no-remote', 'unpushed']);
     expect(rows[0].href).toMatch(/^#\/capacity\/repos\?s=/);
+  });
+
+  it('carries private access requests only from live repository answers', async () => {
+    const res = await request(on.getApp()).get('/repos?scope=pool').set({ Authorization: `Bearer ${AUTH}` }).expect(200);
+    const requests = res.body.machines.filter((m: { needsPrivateAccess?: boolean }) => m.needsPrivateAccess);
+    expect(requests).toEqual([expect.objectContaining({ source: 'live' })]);
   });
 
   it('a 200 of the wrong shape is unreadable, never "nothing waiting"', () => {

@@ -5,7 +5,7 @@
  * no remote. Wiring integrity: the development-agent gate decides on/off, the registry is real, and the
  * birth observer it installs on SafeGitExecutor really registers a repository created through the funnel.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { vi, describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,7 +38,8 @@ describe('owned-repository registry E2E', () => {
     SafeGitExecutor.run(['init', '-q', '-b', 'main'], { cwd: home, env, operation: 'tests/e2e/owned-repos-alive.test.ts' });
     fs.writeFileSync(path.join(home, '.gitignore'), '.instar/\n');
     SafeGitExecutor.run(['add', '.gitignore'], { cwd: home, env, operation: 'tests/e2e/owned-repos-alive.test.ts' });
-    SafeGitExecutor.run(['commit', '-q', '-m', 'home'], { cwd: home, env, operation: 'tests/e2e/owned-repos-alive.test.ts' });
+    const old = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    SafeGitExecutor.run(['commit', '-q', '-m', 'home'], { cwd: home, env: { ...env, GIT_AUTHOR_DATE: old, GIT_COMMITTER_DATE: old }, operation: 'tests/e2e/owned-repos-alive.test.ts' });
 
     const cfg = { developmentAgent: true };
     expect(ownedReposEnabled(cfg)).toBe(true);
@@ -74,6 +75,27 @@ describe('owned-repository registry E2E', () => {
     expect(typeof deps.replicas).toBe('function');
     expect(deps.replicas().size).toBe(0);
   });
+
+  it('reports missing access only until the agent has a GitHub login', async () => {
+    await handle.registry.tick();
+    const read = () => request(server.getApp()).get('/repos?scope=pool').set({ Authorization: `Bearer ${AUTH}` }).expect(200);
+    try {
+      vi.stubEnv('GITHUB_TOKEN', '');
+      vi.stubEnv('GH_TOKEN', '');
+      const gh = path.join(home, '.instar', 'gh-login');
+      vi.stubEnv('GH_CONFIG_DIR', gh);
+      expect((await read()).body.machines[0].needsPrivateAccess).toBe(true);
+      fs.mkdirSync(gh, { recursive: true });
+      fs.writeFileSync(path.join(gh, 'hosts.yml'), 'example.test:\n');
+      expect((await read()).body.machines[0].needsPrivateAccess).toBe(false);
+      fs.writeFileSync(path.join(gh, 'hosts.yml'), '');
+      expect((await read()).body.machines[0].needsPrivateAccess).toBe(true);
+      vi.stubEnv('GITHUB_TOKEN', 'fixture-only');
+      expect((await read()).body.machines[0].needsPrivateAccess).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 60_000);
 
   it('a repository created through SafeGitExecutor is registered at birth, then GET /repos returns 200 listing it with no remote', async () => {
     const app = path.join(home, 'apps', 'new-app');

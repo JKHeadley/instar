@@ -35,6 +35,43 @@ function leadStillSettling(w, now) {
   return age >= 0 && age < LEAD_SETTLES_MS; // no readable time, or one ahead of this clock: the row shows
 }
 // warning-path: inline
+// Pool records use the same repository id across machines. An old replica cannot
+// start a request. A known remote or a live copy the agent can handle wins.
+function repositoryRows(res) {
+  const defects = repoNeedRows(res);
+  if (defects === null) return UNREADABLE;
+  if (!res.ok) return [];
+  const asks = new Map();
+  const skip = new Set();
+  for (const m of Array.isArray(res?.data?.machines) ? res.data.machines : []) {
+    if (!Array.isArray(m?.repos)) continue;
+    for (const r of m.repos) {
+      const id = r?.repoId;
+      if (typeof m.machineId !== 'string' || typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || r.machineId !== m.machineId) continue;
+      if (r.hasOffMachineRemote === true || (Array.isArray(r.remotes) && r.remotes.some(remote => remote?.offMachine === true))) skip.add(id);
+      if (m.error || (m.source !== 'self' && m.source !== 'live') || r.class !== 'owned') continue;
+      if (m.needsPrivateAccess !== true || r.state !== 'ok') skip.add(id);
+      if (r.pastGrace !== true || r.hasOffMachineRemote !== false || !Array.isArray(r.remotes)) continue;
+      const name = typeof r.displayPath === 'string' && r.displayPath.split(/[\\/]/).pop()?.trim();
+      if (name && !/[\u0000-\u001f\u007f]/.test(name)) asks.set(id, name);
+    }
+  }
+  const rows = defects.map(r => ({ ...row(r.key, r.main, r.sub, r.href, r.refs), ownerAction: false, tone: r.kind === 'unknown' ? 'unknown' : 'bad' }));
+  // One missing login is one request, however many repositories wait for it.
+  const names = [...asks].filter(([id]) => !skip.has(id)).map(([, name]) => name).sort();
+  if (names.length) {
+    const more = count => count > 0 ? ` and ${count} more` : '';
+    const listed = names.slice(0, 5).map(name => `“${name}”`).join(', ') + more(names.length - 5);
+    const one = names.length === 1;
+    const ask = `Help me connect GitHub for a private backup of ${one ? 'the repository' : 'the repositories'} ${listed}. Use Secret Drop if you need a key.`;
+    rows.push({ ...row('repos:access', `Connect GitHub to back up “${names[0]}”${more(names.length - 1)}`,
+      `${one ? 'This repository has' : 'These repositories have'} no online destination. I need access to make ${one ? 'a private copy' : 'private copies'}.`,
+      `#/work/sessions?ask=${encodeURIComponent(ask)}`), ownerAction: true, tone: 'bad' });
+  }
+  return rows;
+}
+
+// warning-path: inline
 const row = (key, main, sub, href, refs = []) => ({ key: `need:${key}`, main, sub: sub || '', tone: 'attn', refs, action: { kind: 'href', href } });
 
 /** Needs-you rows for documents that ask the owner to decide (document-decisions.md §3.7). */
@@ -180,7 +217,7 @@ export const NEED_SOURCES = [
   // unpushed work past the grace window. One row per machine per kind. 503 = the registry is off here = nothing waiting.
   { id: 'repos', page: 'capacity/repos', reads: { repos: REPOS_READ },
     // warning-path: inline
-    rows: ({ repos }) => { const rows = repoNeedRows(repos); return rows === null ? UNREADABLE : rows.map((r) => ({ ...row(r.key, r.main, r.sub, r.href, r.refs), ownerAction: false, tone: r.kind === 'unknown' ? 'unknown' : 'bad' })); } },
+    rows: ({ repos }) => repositoryRows(repos) },
   // Automatic test-line repair stopped for a machine until a person acknowledges it (a repair that failed the same way twice,
   // or a breaker set by an older build; flapping and lead-unstable trips now repair on and tell after) (test-machine-version-self-heal.md B5). One row per machine; the Machines page carries the
   // Acknowledge button. 503 = the line steward is off here.
@@ -394,6 +431,8 @@ export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw =
   // named `<source>#<index in that source's rows>` so two rows sharing a key are told apart, dropped before rows are
   // linked or combined so a merged row never keeps a hidden row's words or link.
   const add = (source, rows) => {
+    // A failed registry read cannot confirm that a login is still needed.
+    if (source === 'repos' && out.failed.includes(source)) rows = rows.filter(r => r.ownerAction !== true);
     const kept = exclude && exclude.size ? rows.filter((_r, i) => !exclude.has(`${source}#${i}`)) : rows;
     out.rows.push(...(raw ? kept.map(row => ({ ...row, source })) : kept));
   };
