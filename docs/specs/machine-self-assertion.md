@@ -16,6 +16,7 @@ single-run-completable: true
 frontloaded-decisions: 12
 cheap-to-change-tags: 0
 contested-then-cleared: 3
+implementation-note: "2026-12-29 draft. This revision removes automatic endpoint observation. The agent sets a fixed mesh address when needed. Key recovery and signed reannouncement remain in use."
 ---
 
 # Machine self-assertion

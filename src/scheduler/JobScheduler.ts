@@ -73,8 +73,6 @@ import { RerouteRefusedError } from '../core/rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from '../core/sessionCapacityRefusedError.js';
 import { jobCapacityNotice, jobFailureNotice } from '../messaging/userNotices.js';
 import type { JobClaimManager } from './JobClaimManager.js';
-import type { JobLeaseClaimStore } from './JobLeaseClaimStore.js';
-import { decideClaimPath, type CutoverGateInput, type CutoverDecision } from './JobLeaseCutoverGate.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { TopicMemory } from '../memory/TopicMemory.js';
 
@@ -390,28 +388,6 @@ export class JobScheduler {
   /** Optional job claim manager for multi-machine deduplication (Phase 4C) */
   private claimManager: JobClaimManager | null = null;
 
-  /**
-   * MULTI-MACHINE-SEAMLESSNESS-SPEC §WS4.3 journal-lease cutover. The durable,
-   * epoch-fenced lease store — the journal-backed UPGRADE of the best-effort
-   * AgentBus broadcast in `claimManager`. It is consulted for a job ONLY when
-   * `journalLeaseGate` selects the 'journal' path (flag on + pool coherent). The
-   * gate guarantees the two mechanisms are never both live for a job set (the
-   * named migration hazard). When unset, the scheduler stays on the legacy bus
-   * path (byte-for-byte today's behavior).
-   */
-  private leaseClaimStore: JobLeaseClaimStore | null = null;
-  /** The mechanism that actually acquired each live job, fixed for its fire. */
-  private acquiredClaimPath = new Map<string, 'journal' | 'bus'>();
-  /**
-   * Live provider for the cutover-gate input (flag + dry-run + the pool peers'
-   * advertised ws43JournalLease capability + this machine's lease epoch). Read
-   * LIVE at each claim boundary so a flag flip / a peer going dark cuts the pool
-   * back to the bus immediately. When unset, the gate is never consulted and the
-   * legacy bus path runs (strict no-op).
-   */
-  private journalLeaseGate: (() => CutoverGateInput & { epoch: number }) | null = null;
-  /** Optional sink for the most-recent cutover decision (status/audit surface). */
-  private onCutoverDecision: ((slug: string, decision: CutoverDecision) => void) | null = null;
   /**
    * UNIFIED-SESSION-LIFECYCLE §P0 #9 (SE-8): function returning cumulative
    * wall-time-asleep in milliseconds during a half-open window [startMs, endMs).
@@ -847,80 +823,10 @@ export class JobScheduler {
     this.claimManager = manager;
   }
 
-  /**
-   * MULTI-MACHINE-SEAMLESSNESS-SPEC §WS4.3 — inject the journal-lease cutover.
-   *
-   * `store` is the durable epoch-fenced lease store; `gateInput` returns the
-   * LIVE cutover-gate input (flag, dry-run, pool peers' advertised capability,
-   * and this machine's current lease epoch) — read fresh at each claim boundary,
-   * never cached. `onDecision` (optional) receives the resolved decision per job
-   * for the status/audit surface.
-   *
-   * When omitted, the scheduler never consults the journal path — the legacy
-   * AgentBus `claimManager` runs unchanged (single-machine / flag-off no-op).
-   */
-  setJournalLeaseCutover(
-    store: JobLeaseClaimStore,
-    gateInput: () => CutoverGateInput & { epoch: number },
-    onDecision?: (slug: string, decision: CutoverDecision) => void,
-  ): void {
-    this.leaseClaimStore = store;
-    this.journalLeaseGate = gateInput;
-    this.onCutoverDecision = onDecision ?? null;
-  }
-
-  /**
-   * Resolve which claim mechanism a job uses RIGHT NOW. Pure read of the live
-   * gate input. Returns null when the cutover is not wired (legacy bus only).
-   * Exposed for the scheduler's claim seams (check + claim + complete) so a
-   * single evaluation drives all three — never two mechanisms for one job.
-   */
-  private resolveClaimPath(slug: string): { path: 'journal' | 'bus'; epoch: number; journalDryRun: boolean } | null {
-    if (!this.journalLeaseGate || !this.leaseClaimStore) return null;
-    let input: CutoverGateInput & { epoch: number };
-    try {
-      input = this.journalLeaseGate();
-    } catch {
-      // @silent-fallback-ok — fail toward the legacy bus path (the conservative
-      // side) if the live gate read throws; never strand a job on a broken gate.
-      featureEvidence.recordAtMostEvery('multiMachine.seamlessness.ws43JournalLease', 'gate-threw', 60 * 60_000, { kind: 'error', reason: 'cutover gate read failed: fell back to the bus path', context: { slug } });
-      return null;
-    }
-    const decision = decideClaimPath(input);
-    this.onCutoverDecision?.(slug, decision);
-    if (decision.reason !== 'flag-off' && decision.reason !== 'single-machine') {
-      // Runs for every job firing: one row per decision reason per hour.
-      featureEvidence.recordAtMostEvery('multiMachine.seamlessness.ws43JournalLease', decision.reason, 60 * 60_000, {
-        kind: decision.reason === 'peers-incoherent' ? 'held' : 'fired',
-        reason: `claim path: ${decision.path} (${decision.reason})`,
-        context: { path: decision.path, code: decision.reason, dryRun: decision.journalDryRun, incoherentPeers: decision.incoherentPeers.length, peers: input.peers.length, epoch: input.epoch },
-      });
-    }
-    return { path: decision.path, epoch: input.epoch, journalDryRun: decision.journalDryRun };
-  }
-
-  /**
-   * Release a claim for a completed job across BOTH mechanisms. The path that
-   * actually took the claim may differ from the live gate at completion time.
-   * Release only that acquired path: an old local journal file may still hold
-   * a same-slug claim from a previous version and must not be mutated by a bus
-   * job. After a process restart, unknown ownership defaults to the legacy bus
-   * path; a journal lease then expires rather than being completed by guess.
-   */
   private releaseClaim(slug: string, result: 'success' | 'failure' | 'waited'): void {
-    const acquiredPath = this.acquiredClaimPath.get(slug);
-    this.acquiredClaimPath.delete(slug);
-    if (acquiredPath === 'journal') {
-      try {
-        this.leaseClaimStore?.completeClaim(slug, result);
-      } catch {
-        /* @silent-fallback-ok — best-effort; lease expires on its own otherwise */
-      }
-    } else {
-      this.claimManager?.completeClaim(slug, result).catch(err => {
-        console.error(`[scheduler] Failed to broadcast claim completion for "${slug}": ${err}`);
-      });
-    }
+    this.claimManager?.completeClaim(slug, result).catch(err => {
+      console.error(`[scheduler] Failed to broadcast claim completion for "${slug}": ${err}`);
+    });
   }
 
   /**
@@ -1331,34 +1237,19 @@ export class JobScheduler {
       }
     }
 
-    // Multi-machine claim check (Phase 4C — Gap 5; WS4.3 journal-lease cutover).
-    // The cutover gate resolves WHICH mechanism owns dedup for this job RIGHT
-    // NOW — the durable epoch-fenced journal lease (flag on + pool coherent) or
-    // the legacy AgentBus broadcast. Exactly one is consulted per job, so the
-    // two never run simultaneously for the same job set (the named migration
-    // hazard). The decision is recomputed live at each seam; in the steady
-    // coherent state it is stable across the same tick.
     // DOORWAY-MODEL-KNOWLEDGE-REGISTRY-SPEC §2.8 / D11 — a `perMachineIndependent`
     // job (like the doorway scan, whose result is a physical fact of THIS
     // machine's own disk) skips the global jobSlug claim/lease entirely, the same
     // way `script`-type jobs bypass quota gating. It NEVER consults the claim path
     // and so never yields to a peer's claim — every machine runs its own scan.
-    const claimPath = job.perMachineIndependent ? null : this.resolveClaimPath(slug);
-    const remoteHeld = job.perMachineIndependent
-      ? false
-      : (claimPath?.path === 'journal'
-          ? this.leaseClaimStore!.hasRemoteClaim(slug)
-          : (this.claimManager?.hasRemoteClaim(slug) ?? false));
-    if (remoteHeld) {
-      const claimedBy = claimPath?.path === 'journal'
-        ? this.leaseClaimStore!.getClaim(slug)?.machineId
-        : this.claimManager?.getClaim(slug)?.machineId;
+    if (!job.perMachineIndependent && this.claimManager?.hasRemoteClaim(slug)) {
+      const claimedBy = this.claimManager.getClaim(slug)?.machineId;
       this.skipLedger.recordSkip(slug, 'claimed');
       this.state.appendEvent({
         type: 'job_skipped',
         summary: `Job "${slug}" skipped — claimed by another machine`,
         timestamp: new Date().toISOString(),
-        metadata: { slug, reason, claimedBy, claimPath: claimPath?.path ?? 'bus' },
+        metadata: { slug, reason, claimedBy, claimPath: 'bus' },
       });
       if (reason.startsWith('queued:')) this.markCapacityJobStarted(slug);
       return 'skipped';
@@ -1532,7 +1423,7 @@ export class JobScheduler {
         return 'skipped';
       }
       const scriptBoundMs = (job.scriptTimeoutMinutes ?? JobScheduler.DEFAULT_SCRIPT_TIMEOUT_MINUTES) * 2 * 60_000;
-      if (!this.takeClaim(job, reason, claimPath, scriptBoundMs + JobScheduler.MAX_SCRIPT_START_OFFSET_MS)) return 'skipped';
+      this.takeClaim(job, scriptBoundMs + JobScheduler.MAX_SCRIPT_START_OFFSET_MS);
       if (!reason.startsWith('retry:')) this.clearRetryState(slug);
       this.scriptInFlight.add(slug);
       this.runScriptRunnerJob(job, reason);
@@ -1565,10 +1456,7 @@ export class JobScheduler {
     }
 
     const timeoutMs = (job.expectedDurationMinutes ?? 30) * 2 * 60_000;
-    if (!this.takeClaim(job, reason, claimPath, timeoutMs)) {
-      if (reason.startsWith('queued:')) this.markCapacityJobStarted(slug);
-      return 'skipped';
-    }
+    this.takeClaim(job, timeoutMs);
 
     // Clear retry state on successful trigger
     this.clearRetryState(slug);
@@ -1579,58 +1467,11 @@ export class JobScheduler {
     } finally { if (serializesGate) this.gatedStarts.delete(slug); }
   }
 
-  /**
-   * Take the multi-machine claim before running a job (session spawn or, since
-   * job-cost-reduction §5.1, a script-runner run). Returns false when a peer
-   * leased the slug between the check seam and here (the caller skips).
-   */
-  private takeClaim(
-    job: JobDefinition,
-    reason: string,
-    claimPath: { path: 'journal' | 'bus'; epoch: number; journalDryRun: boolean } | null,
-    timeoutMs: number,
-  ): boolean {
-    const slug = job.slug;
-    // Take the claim before spawning. The cutover gate (resolved at the check
-    // seam above) decides the mechanism: a durable epoch-fenced journal lease
-    // when the pool is coherent, else the legacy best-effort AgentBus broadcast.
-    // DRY-RUN: when the gate is coherent-but-dry-run, the intended journal claim
-    // is LOGGED (the WS-wide "log intended claims" posture) but the bus path
-    // still runs — so a dry-run pool never half-migrates.
-    // Spec §2.8/D11 — a perMachineIndependent job takes NO claim (neither the
-    // journal lease nor the legacy bus broadcast); each machine runs it locally.
-    if (job.perMachineIndependent) {
-      // no-op: claim/lease deliberately skipped
-      this.acquiredClaimPath.delete(slug);
-    } else if (claimPath?.path === 'journal') {
-      // Synchronous, durable: the lease is persisted before the spawn, so a
-      // crash between claim and spawn leaves the lease (fenced, expiring) rather
-      // than a silent double-run window.
-      const attempt = this.leaseClaimStore!.tryClaim(slug, claimPath.epoch, timeoutMs);
-      if (!attempt.ok && attempt.reason === 'held-by-peer') {
-        // A peer leased it between the check and here — yield (rare race).
-        this.skipLedger.recordSkip(slug, 'claimed');
-        this.state.appendEvent({
-          type: 'job_skipped',
-          summary: `Job "${slug}" skipped — leased by another machine`,
-          timestamp: new Date().toISOString(),
-          metadata: { slug, reason, claimedBy: attempt.heldBy, claimPath: 'journal' },
-        });
-        return false;
-      }
-      this.acquiredClaimPath.set(slug, 'journal');
-    } else {
-      if (claimPath?.journalDryRun) {
-        console.log(`[scheduler] WS4.3 journal-lease DRY-RUN — would lease "${slug}" via journal (epoch ${claimPath.epoch}); running legacy bus path.`);
-      }
-      if (this.claimManager) {
-        this.claimManager.tryClaim(slug, timeoutMs).catch(err => {
-          console.error(`[scheduler] Failed to broadcast claim for "${slug}": ${err}`);
-        });
-      }
-      this.acquiredClaimPath.set(slug, 'bus');
-    }
-    return true;
+  private takeClaim(job: JobDefinition, timeoutMs: number): void {
+    if (job.perMachineIndependent) return;
+    this.claimManager?.tryClaim(job.slug, timeoutMs).catch(err => {
+      console.error(`[scheduler] Failed to broadcast claim for "${job.slug}": ${err}`);
+    });
   }
 
   /**
@@ -1985,8 +1826,6 @@ export class JobScheduler {
       try {
         // Note: claim is finalized as 'failure' (slug is unblocked for the next tick)
         // while run history records 'timeout' (preserves the cause for diagnostics).
-        // The asymmetry is intentional — don't "fix" it. Releases both the journal
-        // lease and the legacy bus claim (whichever took it).
         this.releaseClaim(run.slug, 'failure');
       } catch {
         // Best-effort — claim may have already cleared.
@@ -2966,9 +2805,7 @@ export class JobScheduler {
       triageFields: [...(job.triageFields ?? [])].sort(),
     })).digest('hex');
     try {
-      const fireId = (this.acquiredClaimPath.get(slug) === 'journal'
-        ? this.leaseClaimStore?.getClaim(slug)?.claimId
-        : this.claimManager?.getClaim(slug)?.claimId) ?? `local:${runId}`;
+      const fireId = this.claimManager?.getClaim(slug)?.claimId ?? `local:${runId}`;
       supervisionId = this.getJobSupervisionStore().register({
         runId, fireId, slug, machineId: this.machineId,
         templateDigest: job.scriptHashExpected ?? null,
@@ -3959,8 +3796,6 @@ export class JobScheduler {
       this.activeRunIds.delete(session.name);
     }
 
-    // Signal claim completion (Phase 4C — Gap 5; WS4.3 journal-lease cutover).
-    // Releases whichever mechanism took the claim (journal lease or legacy bus).
     this.releaseClaim(job.slug, failed ? 'failure' : 'success');
 
     // Clear active-job.json now that the job is done
