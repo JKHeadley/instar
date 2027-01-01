@@ -53,6 +53,19 @@ describe('GET /preferences is alive on the production boot path', () => {
     expect(res.body.entries[0]).toMatchObject({ learning: 'Answer first.', recordedAt: '2026-10-25T12:00:00.000Z', dedupeCount: 1 });
   });
 
+  it('the key served on the running server removes that note from the next session', async () => {
+    const pm = new PreferencesManager(on.stateDir);
+    pm.recordPreference({ dedupeKey: 'shell:order', learning: 'Sort shells by shade.' });
+    const rows = (await request(on.app).get('/preferences').set(auth())).body.entries;
+    const row = rows.find((r: { learning: string }) => r.learning === 'Sort shells by shade.');
+    expect(row.dedupeKey).toBe('shell:order');
+    const response = await request(on.app).delete('/preferences/' + encodeURIComponent(row.dedupeKey)).set(auth());
+    expect(response.status).toBe(200);
+    const next = await request(on.app).get('/preferences/session-context').set(auth());
+    expect(next.status).toBe(200);
+    expect(next.body.block).not.toContain('Sort shells by shade.');
+  });
+
   it('answers 503 on the same boot path when disabled', async () => {
     const res = await request(off.app).get('/preferences').set(auth());
     expect(res.status).toBe(503);
