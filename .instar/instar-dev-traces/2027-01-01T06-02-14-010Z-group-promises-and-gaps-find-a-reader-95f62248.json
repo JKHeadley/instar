@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-promises-and-gaps-find-a-reader",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T06:02:14.010Z",
+  "artifactPath": "upgrades/side-effects/group-promises-and-gaps-find-a-reader.md",
+  "artifactSha256": "dc723fa2aeb090be31390f6385dbd097efedd975e96b00fa2f8b18c5d35d2e98",
+  "coveredFiles": [
+    "site/src/content/docs/reference/machine-operations.md",
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/core/types.ts",
+    "src/data/awareness/failover-gap-reader.md",
+    "src/data/awareness/overdue-promise-follow-through.md",
+    "src/messaging/MessageRouter.ts",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/monitoring/SingleMachineFailoverGapDetector.ts",
+    "src/monitoring/promiseHandoff.ts",
+    "src/monitoring/singleMachineFailoverGapWiring.ts",
+    "src/server/routes.ts",
+    "src/threadline/peerDark.ts",
+    "tests/e2e/overdue-promise-follow-through-alive.test.ts",
+    "tests/e2e/single-machine-failover-gap-alive.test.ts",
+    "tests/integration/overdue-promise-follow-through-routes.test.ts",
+    "tests/unit/SingleMachineFailoverGapDetector.test.ts",
+    "tests/unit/message-router.test.ts",
+    "tests/unit/session-manager-terminate.test.ts",
+    "tests/unit/singleMachineFailoverGapWiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections inside the agent. The first writes one internal letter when a conversation with open promises has ended and never starts a session or writes to a person. The second adds one optional reader to a guard that stays in practice mode, so nothing is sent until somebody switches it on and names a session. No secret store is touched.",
+  "eli16Path": "upgrades/side-effects/promises-and-gaps-find-a-reader.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-promises-and-gaps-find-a-reader.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e4685cbf2095959d6ed98dd9e821aff9ad2dc2715fe54f2fb7c06ccf797f96c4",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2027-01-01T06:02:15.630Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both use looks that exist: the regular check of promises, and the look of the guard every half minute."
+  }
+}
