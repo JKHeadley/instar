@@ -18,19 +18,24 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const message = (p: string): string => /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p)?.[1] ?? '';
 
-let dir: string; let rt: IntentAlignmentRuntime; let enabled = true;
+let dir: string; let rt: IntentAlignmentRuntime; let enabled = true; let dailyBudgetCents: number | undefined;
+const readings: Array<{ model?: string; timeoutMs?: number }> = [];
 const app = express();
 app.use(express.json());
 
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-routes-'));
+  const now = Date.now();
   rt = startUserIntentAlignment({
+    now: () => now,
     config: { stateDir: dir, port: 1, authToken: 't', userIntentAlignment: {} },
-    liveConfig: { get: <T,>(k: string, d: T) => (k === 'userIntentAlignment' ? ({ enabled } as unknown as T) : d) },
+    liveConfig: { get: <T,>(k: string, d: T) => (k === 'userIntentAlignment' ? ({ enabled, dailyBudgetCents } as unknown as T) : d) },
     machineId: 'm1',
     identity: { machineId: 'm1', ownerPersonKey: () => 'owner-p', deviceRecord: () => null, telegramOwnerId: () => 111, teamPersonForTelegramId: (id) => (id === 222 ? 'member-p' : null), slackOwnerId: () => null, teamPersonForSlackId: () => null },
     isConfined: (ck) => ck === 'telegram:99',
-    intelligence: { evaluate: async (p: string) => { const t = message(p); return /thanks/i.test(t) ? '{"asks":[{"kind":"conversation","quotes":[]}]}' : JSON.stringify({ asks: [{ kind: 'new-request', quotes: [t.split('.')[0]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }); } } as never,
+    intelligence: { evaluate: async (p: string, options: { model?: string; timeoutMs?: number }) => {
+      readings.push(options);
+      const t = message(p); return /thanks/i.test(t) ? '{"asks":[{"kind":"conversation","quotes":[]}]}' : JSON.stringify({ asks: [{ kind: 'new-request', quotes: [t.split('.')[0]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }); } } as never,
     sessions: () => [], timers: false,
   });
   const tg = (id: number, topic: number, user: number, text: string) => fromTelegram({ messageId: id, topicId: topic, text, fromUser: true, timestamp: new Date(Date.now() - 60_000 + id).toISOString(), telegramUserId: user, forwarded: false } as never)!;
@@ -55,6 +60,10 @@ afterAll(() => { rt.stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, fo
 const ids = (body: { requests: Array<{ id: string; conversationKey: string }> }) => body.requests.map((r) => r.conversationKey).sort();
 
 describe('/intent routes', () => {
+  it('gives the first reading a full minute on the capable tier for owners and members', () => {
+    expect(readings.slice(0, 4)).toEqual(Array(4).fill(expect.objectContaining({ model: 'capable', timeoutMs: 60_000 })));
+  });
+
   it('the owner (agent-wide) sees both people\'s requests but never the confined room', async () => {
     const r = await request(app).get('/intent/requests');
     expect(r.status).toBe(200);
@@ -178,6 +187,30 @@ describe('/intent routes', () => {
     expect((await request(app).get('/intent/requests?conversation=telegram:42')).body.requests.map((r: { id: string }) => r.id)).toEqual(before);
     const one = await request(app).get(`/intent/requests/${before[0]}`);
     expect(one.body.request.sources[0].judgedBefore).toMatchObject([{ kinds: ['new-request'] }]);
+  });
+
+  it('reserves room for first readings without raising the daily limit', async () => {
+    const ask = rt.review['s'].ask;
+    const review = () => ask('Check the exhibit', 'frontier', 'intent-state');
+    const first = () => ask('Read the request', 'frontier', 'intent-intake');
+    const real = rt.store.fold();
+    const spend = { ...real.spend[0]!, cents: 1851 };
+    const fold = vi.spyOn(rt.store, 'fold').mockReturnValue({ ...real, spend: [spend] });
+    try {
+      dailyBudgetCents = 2000;
+      expect(await Promise.allSettled([review()])).toMatchObject([{ status: 'rejected', reason: new Error('intent-budget-deferred') }]);
+      await expect(first()).resolves.toEqual(expect.any(String));
+      spend.cents = 2000;
+      await expect(review()).rejects.toThrow('intent-budget-deferred');
+      await expect(first()).rejects.toThrow('intent-budget-deferred');
+      spend.cents = 1847;
+      await expect(review()).resolves.toEqual(expect.any(String));
+      dailyBudgetCents = 100;
+      spend.cents = 87;
+      await expect(review()).resolves.toEqual(expect.any(String));
+      spend.cents++;
+      await expect(review()).rejects.toThrow('intent-budget-deferred');
+    } finally { fold.mockRestore(); dailyBudgetCents = undefined; }
   });
 
   it('nothing is writable', async () => {

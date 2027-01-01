@@ -199,7 +199,9 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     if (!d.intelligence) throw new Error('no-intelligence-provider');
     const est = EST_CENTS[tier];
     // A refusal defers, never drops: callers keep the work pending.
-    if (spentTodayCents() + est > budgetCents()) throw new Error('intent-budget-deferred');
+    const budget = budgetCents();
+    const reserve = component === 'intent-intake' ? 0 : Math.min(150, budget / 10);
+    if (spentTodayCents() + est > budget - reserve) throw new Error('intent-budget-deferred');
     const provider = d.intelligence;
     const capture = component === 'intent-capture';
     let pinnedFramework = provider.defaultFramework;
@@ -225,6 +227,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
             onModel: (info: { framework?: string; fastPaused?: true }) => {
               if (info.fastPaused || (pinnedFramework && info.framework && info.framework !== pinnedFramework)) substituted = true;
             } } : {}),
+          ...(component === 'intent-intake' ? { timeoutMs: 60_000 } : {}),
           ...(remaining === undefined ? {} : { timeoutMs: remaining }),
           model: tier === 'frontier' ? 'capable' : 'fast', temperature: 0, maxTokens: 800,
           signal: deadline === undefined ? signal : AbortSignal.any([signal, controller.signal]),
