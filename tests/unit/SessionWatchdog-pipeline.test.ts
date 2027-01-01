@@ -11,6 +11,7 @@
  * Fix: detect stdin-consumers in an active pipeline by matching pipe endpoints.
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { createJevAsk, JevFirstDecision } from '../../src/core/JevFirstDecision.js';
 import { SessionWatchdog } from '../../src/monitoring/SessionWatchdog.js';
 
 function createMockSessionManager() {
@@ -74,6 +75,103 @@ describe('SessionWatchdog pipeline guard', () => {
       };
       return { child, children, evaluate, poll, signal: wd.signalIfIdentityMatches };
     }
+
+    function firstLook(random = 0.5) {
+      const wd = watchdog as any;
+      wd.config.developmentAgent = true;
+      const transport = vi.fn();
+      const recordDecision = vi.fn().mockReturnValue('saved');
+      wd.jevFirst = new JevFirstDecision({
+        readKey: () => 'fixture', askJev: createJevAsk(transport), recordDecision, random: () => random,
+      });
+      const reply = (p: number, input: unknown, label = 'legitimate', model = 'jev-1.16.0') => {
+        transport.mockResolvedValueOnce(new Response(JSON.stringify({
+          model, answers: {
+            v: { choice: label, probabilities: { legitimate: p, stuck: label === 'cannot_tell' ? 0 : 1 - p, cannot_tell: label === 'cannot_tell' ? 1 - p : 0 } },
+            blocked: { noul: 0.98 }, input: { noul: input },
+          },
+        })));
+      };
+      const judge = () => wd.isCommandStuck('make report', 240_000, 'rendering tiles');
+      return { ...trial(), transport, recordDecision, reply, judge };
+    }
+
+    it('asks all three questions once and settles exactly at both inclusive limits', async () => {
+      const { reply, judge, transport, evaluate } = firstLook(0.05);
+      reply(0.9, 0.35);
+      expect(await judge()).toBe(false);
+      expect(evaluate).not.toHaveBeenCalled();
+      expect(transport).toHaveBeenCalledTimes(1);
+      const sent = JSON.parse(transport.mock.calls[0][1].body);
+      expect(sent.model).toBe('jev-1.16.0');
+      expect(sent.state).toBe('COMMAND: make report\nRUNNING FOR: 4 minutes\nTERMINAL SCREEN (last part):\nrendering tiles');
+      expect(Object.keys(sent.questions)).toEqual(['v', 'blocked', 'input']);
+      expect(Object.keys(sent.questions.v.criteria)).toEqual(['legitimate', 'stuck', 'cannot_tell']);
+      reply(0.89, 0.35);
+      expect(await judge()).toBe(true);
+      reply(0.9, 0.36);
+      expect(await judge()).toBe(true);
+      expect(evaluate).toHaveBeenCalledTimes(2);
+    });
+
+    it('hands missing, nonnumeric and out-of-range input scores to the usual judge', async () => {
+      const { reply, judge, transport, evaluate } = firstLook();
+      for (const score of [undefined, null, '0.1', -0.01, 1.01]) {
+        reply(1, score);
+        expect(await judge()).toBe(true);
+      }
+      expect(transport).toHaveBeenCalledTimes(5);
+      expect(evaluate).toHaveBeenCalledTimes(5);
+    });
+
+    it('uses the usual verdict for negative, inconsistent, failed, timed out or unpinned replies', async () => {
+      const { reply, judge, transport, evaluate } = firstLook();
+      evaluate.mockResolvedValue('legitimate');
+      reply(0, 0, 'stuck');
+      reply(1, 0, 'stuck');
+      reply(0, 0, 'cannot_tell');
+      transport.mockRejectedValueOnce(new Error('offline'));
+      transport.mockRejectedValueOnce(Object.assign(new Error(), { name: 'AbortError' }));
+      reply(1, 0, 'legitimate', 'other');
+      for (let i = 0; i < 6; i++) expect(await judge()).toBe(false);
+      expect(transport).toHaveBeenCalledTimes(6);
+      expect(evaluate).toHaveBeenCalledTimes(6);
+    });
+
+    it('ends a first-look exemption at the ceiling and requires two usual verdicts before signalling', async () => {
+      const { reply, poll, signal, evaluate, transport } = firstLook();
+      reply(1, 0);
+      await poll();
+      await poll(26 * 60_000);
+      expect(evaluate).not.toHaveBeenCalled();
+      await poll(1);
+      expect(evaluate).toHaveBeenCalledTimes(1);
+      expect(signal).not.toHaveBeenCalled();
+      await poll(600_000);
+      expect(evaluate).toHaveBeenCalledTimes(2);
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(signal).toHaveBeenCalledTimes(1);
+    });
+
+    it('records both audit answers and reserves the second look for the usual judge', async () => {
+      const { reply, poll, signal, evaluate, transport, recordDecision } = firstLook(0.049);
+      reply(0.95, 0.15);
+      sessionManager.captureOutput.mockReturnValue('rendering tiles');
+      await poll();
+      expect(recordDecision).toHaveBeenCalledWith(expect.objectContaining({
+        reason: 'audit', decision: 'no', fallbackRung: 'incumbent',
+        context: expect.objectContaining({
+          jevProbability: 0.95, jevSecond: 0.15, auditDisagree: true,
+          _contentFull: expect.objectContaining({ state: expect.stringContaining('rendering tiles') }),
+        }),
+      }));
+      expect(signal).not.toHaveBeenCalled();
+      evaluate.mockResolvedValue('legitimate');
+      await poll(600_000);
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(evaluate).toHaveBeenCalledTimes(2);
+      expect(signal).not.toHaveBeenCalled();
+    });
 
     it('waits ten minutes and asks again with fresh output before the first signal', async () => {
       const { evaluate, poll, signal } = trial();
