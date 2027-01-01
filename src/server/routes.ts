@@ -39281,6 +39281,44 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  router.delete('/preferences/:key', async (req, res) => {
+    if (ctx.config.monitoring?.correctionLearning?.enabled !== true) {
+      res.status(503).json({ error: 'correction-learning disabled' });
+      return;
+    }
+    if (refuseInadmissibleWrite(req, res)) return;
+    try {
+      const { PreferencesManager } = await import('../core/PreferencesManager.js');
+      const { preferenceWithdrawal } = await import('../core/PeerMemoryReads.js');
+      const { PREF_STORE_KEY } = await import('../core/PreferencesReplicatedStore.js');
+      const key = req.params.key;
+      const manager = new PreferencesManager(ctx.config.stateDir);
+      const sync = ctx.config.multiMachine?.stateSync?.[PREF_STORE_KEY];
+      const shared = resolveDevAgentGate(typeof sync === 'object' ? sync?.enabled : undefined, ctx.config);
+      const visible = shared && ctx.preferencesUnionReader?.read(PREF_STORE_KEY, key).value?.envelope.op === 'put';
+      const at = new Date().toISOString();
+      if (!manager.removePreference(key, at, visible)) {
+        res.status(404).json({ error: 'Preference not found' });
+        return;
+      }
+      if (shared) ctx.replicatedRecordEmitter?.emit(PREF_STORE_KEY, key, preferenceWithdrawal(key, at));
+      const actions = ctx.evolution;
+      if (actions) {
+        for (const action of actions.listActions({})) {
+          if (action.status !== 'pending' && action.status !== 'in_progress') continue;
+          if (!action.tags?.includes('correction-learning') || !action.tags.includes('preference') ||
+              !action.description.startsWith(`The correction loop recorded this as a preference (${key}). `)) continue;
+          if (!actions.updateAction(action.id, { status: 'cancelled', resolution: 'The learned preference was removed.' })) {
+            throw new Error('Could not close the memory suggestion');
+          }
+        }
+      }
+      res.json({ removed: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? operatorError(err, ctx.config.stateDir) : 'Failed to remove preference' });
+    }
+  });
+
   // ── Session Boot Self-Knowledge (spec: session-boot-self-knowledge.md) ──
   //
   // The "what I already have" block the session-start hook injects at boot:
@@ -41449,8 +41487,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const prefs = new PreferencesManager(ctx.config.stateDir);
       // WS2.1 SEND-SIDE: this per-request PreferencesManager is the SOLE recordPreference
       // writer (the correction loop routes every write through it below). Attach the
-      // journal-backed emitter so a learned preference replicates. PUT-ONLY (recordPreference
-      // upserts on dedupeKey; no delete path). Dark by default ⇒ emitter absent ⇒ no-op.
+      // journal-backed emitter so a learned preference replicates. Removals use the same journal.
       if (ctx.replicatedRecordEmitter) {
         const _prefEmitter = ctx.replicatedRecordEmitter;
         const { PREF_STORE_KEY, buildPrefRecordData } = await import('../core/PreferencesReplicatedStore.js');
@@ -41515,6 +41552,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           return { id: i.id };
         },
         feedbackLoopbackPost,
+        messageTime: (topicId, messageId) => ownerMessage(topicId, messageId)?.timestamp,
         recordPreference: (p) => { prefs.recordPreference(p); },
         lastingWords: async (records) => {
           const intelligence = ctx.intelligence, ledger = ctx.correctionLedger;

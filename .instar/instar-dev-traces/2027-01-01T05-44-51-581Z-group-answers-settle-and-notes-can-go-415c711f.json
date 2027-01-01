@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "slug": "group-answers-settle-and-notes-can-go",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T05:44:51.581Z",
+  "artifactPath": "upgrades/side-effects/group-answers-settle-and-notes-can-go.md",
+  "artifactSha256": "d51bd3db75ba6ca121e3c4b382171ef596eb21d5efa406f14a7526766aad0ce1",
+  "coveredFiles": [
+    "dashboard/console/learned-model.js",
+    "dashboard/console/learned.js",
+    "site/src/content/docs/reference/api.md",
+    "src/commands/server.ts",
+    "src/core/PeerMemoryReads.ts",
+    "src/core/PreferencesManager.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/data/awareness/remove-learned-preference.md",
+    "src/intentAlignment/IntentJudges.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/monitoring/CorrectionLoopDriver.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "tests/e2e/peer-memory-two-homes.test.ts",
+    "tests/e2e/preferences-list-alive.test.ts",
+    "tests/integration/preferences-list-route.test.ts",
+    "tests/unit/CorrectionLoopDriver.test.ts",
+    "tests/unit/PreferencesManager.test.ts",
+    "tests/unit/console-learned.test.ts",
+    "tests/unit/intent-alignment-review.test.ts",
+    "tests/unit/memory-session-guard.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One correction and one small ability. The first rewords a judgment and looks for an open promise before a request may be closed, so it can only keep a request open longer or close an answered question. The second lets the owner remove one own note by a tap and a confirmation; the correction behind it stays in the history. No secret store is touched, and nothing acts by itself.",
+  "eli16Path": "upgrades/side-effects/answers-settle-and-notes-can-go.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-answers-settle-and-notes-can-go.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "602b0cdfe2efc68911eb8d3474c19d136cb4ee3ea51989692b5904d07848876b",
+    "excludedPaths": [],
+    "withheldPathCount": 18,
+    "checkedAt": "2027-01-01T05:44:53.116Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The review runs as often as before, and a note is removed only by a tap or a request of the owner."
+  }
+}

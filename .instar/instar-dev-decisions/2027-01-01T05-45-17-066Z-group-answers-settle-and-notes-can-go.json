@@ -1,0 +1,176 @@
+{
+  "ts": "2027-01-01T05:45:17.066Z",
+  "slug": "group-answers-settle-and-notes-can-go",
+  "headCommit": "7f816cf3aaebcdd05ab3df7faa213771f32c4d28",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 205,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/learned-model.js",
+      "dashboard/console/learned.js",
+      "src/commands/server.ts",
+      "src/core/PeerMemoryReads.ts",
+      "src/core/PreferencesManager.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/data/awareness/remove-learned-preference.md",
+      "src/intentAlignment/IntentJudges.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/monitoring/CorrectionLoopDriver.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 174,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "602b0cdfe2efc68911eb8d3474c19d136cb4ee3ea51989692b5904d07848876b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The review runs as often as before, and a note is removed only by a tap or a request of the owner."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One correction and one small ability. The first rewords a judgment and looks for an open promise before a request may be closed, so it can only keep a request open longer or close an answered question. The second lets the owner remove one own note by a tap and a confirmation; the correction behind it stays in the history. No secret store is touched, and nothing acts by itself.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T05-44-51-581Z-group-answers-settle-and-notes-can-go-415c711f.json",
+      "hash": "687c893a2bdb67a3104d2a5930df712131ede9e3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-answers-settle-and-notes-can-go.md",
+      "hash": "bdaf60c8c14c8a0bff3b2c6c01199bfc7509cbf6",
+      "stagedHash": "bdaf60c8c14c8a0bff3b2c6c01199bfc7509cbf6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 118
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1667
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1803
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/learned-model.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "0bac7250117ce754303809ecd92af7a34644e844",
+        "stagedBlob": "ffa56bf8c5ec538d5796a770c6a83490daac5163"
+      },
+      {
+        "path": "dashboard/console/learned.js",
+        "added": 24,
+        "deleted": 6,
+        "baseBlob": "34188060c51629de953709b450bc6ad4e39cae02",
+        "stagedBlob": "3b0bb68a9935417c6bab11d696c58c5ae7012fd9"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "8231cb44b1aefc0b8e5459812b729c7c6a9fbb57",
+        "stagedBlob": "2a48b8c49d10bd5b8b63a53a94c178dc1fd4334a"
+      },
+      {
+        "path": "src/core/PeerMemoryReads.ts",
+        "added": 22,
+        "deleted": 9,
+        "baseBlob": "72803effc799f78d5ba77032fad9c4bd86e4cfee",
+        "stagedBlob": "4f5696fd435090997880618b218511d96d2ff37c"
+      },
+      {
+        "path": "src/core/PreferencesManager.ts",
+        "added": 36,
+        "deleted": 9,
+        "baseBlob": "ba9554190de91d622ca8e705e04bec7656a35ec2",
+        "stagedBlob": "8fdda02a81629a23f1301a1a0da8eac6fb037c09"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "7d5ae47a2aae42579e559fc5c6088cebe7003af0",
+        "stagedBlob": "e7ce83317c6f0730eb50dab33617a7334ad35701"
+      },
+      {
+        "path": "src/data/awareness/remove-learned-preference.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c79bbb6b6a70c2a29e9942d6ccf855cdaadbb64b"
+      },
+      {
+        "path": "src/intentAlignment/IntentJudges.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9359c9fd3c09a98685f0255ddda0d5c0c18c4866",
+        "stagedBlob": "29f5cab8781074cfe67810ff48c456d5c7216e17"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 22,
+        "deleted": 3,
+        "baseBlob": "2c8bb9a5eb284cd02a55dd7df113bc1322607b71",
+        "stagedBlob": "c3506f2ed8182390a896fa9b661ecb2ed825eee6"
+      },
+      {
+        "path": "src/monitoring/CorrectionLoopDriver.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "a6b009a528b77e505110575ba8683d73cda225fe",
+        "stagedBlob": "36088e84b88900680091dc54775f530e5bcb81af"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "516d6827d757fc88cc3c78a27de979a3a96292fc",
+        "stagedBlob": "bd2155c17cf54b05ed884b3ecc70278948e06085"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 40,
+        "deleted": 2,
+        "baseBlob": "bbf859427abcc486b9944595735a8d3aab7fd4fe",
+        "stagedBlob": "e8a1138b86b154ccf1b9b81a5ff5434853a6e7b4"
+      }
+    ]
+  }
+}

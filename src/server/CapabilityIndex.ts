@@ -1697,6 +1697,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       endpoints: [
         'GET /preferences/session-context — structured block of active learned preferences (503 when disabled; { present:false } when none)',
         'GET /preferences — every learned preference as dated entries ({ entries:[{ dedupeKey, learning, recordedAt, confidence, dedupeCount, origin? }], total, truncated, scope }; credential-scrubbed; 503 when disabled)',
+        'DELETE /preferences/:key — remove one learned preference by its dedupeKey; an older correction does not bring it back (404 when unknown; 503 when disabled)',
         'GET /corrections — list distilled, scrubbed correction/preference records (toApiView strips raw text; pagination: ?limit, ?before=<ISO> keyset cursor, ?since=<ISO> lower-bound, ?kind, ?status)',
         'GET /corrections/:id — one record (scrubbed_summary + metadata). With the unlocked owner page, or for one of my own sessions that sends its INSTAR_BIND_TOKEN as X-Instar-Bind-Token, also `said`: the message numbers and the owner\'s own words, read from the message store',
         'POST /corrections — agent-diagnosed one-tap (requires X-Instar-Request: 1)',

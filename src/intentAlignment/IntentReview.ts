@@ -389,15 +389,29 @@ export class IntentReview {
     // The file itself can't be read: what it settled stays, as long as nothing more was said.
     if (prev && !confirmed && !req.withdrawnAt && [CHECKED, said].every((id) => prev.evidence.some((e) => e.readId === id)) && !this.s.reads.checked()) { this.stats.carried++; return; }
 
+    const promiseRead: ReadResult = { readId: 'open-promise', kind: 'movement', measured: true, summary: 'A promise for this request is still open.' };
+    const openPromise = !confirmed && !checked && !req.withdrawnAt && (
+      commits.some((c) => c.status === 'pending') ||
+      (!link.fresh && !commits.length && !moved && !!req.link.commitment && prev?.evidence.some(e => e.readId === promiseRead.readId)) ||
+      req.promises.some((p) => !p.claim && !!p.dueAt && Date.parse(p.dueAt) > now)
+    );
     // A read that answered before and fails now leaves the state as it is, unless the person has spoken since.
     const lost = prev?.evidence.some((e) => e.measured && /^(release-)?pr\d+$/.test(e.readId) && !reads.some((r) => r.readId === e.readId && r.measured));
-    if (prev && lost && this.s.reads.releasesUnread && !confirmed && !checked && !req.withdrawnAt && !(req.challengedAt && req.challengedAt > prev.checkedAt)) { this.stats.carried++; return; }
+    if (prev && lost && this.s.reads.releasesUnread && !confirmed && !checked && !req.withdrawnAt && !(req.challengedAt && req.challengedAt > prev.checkedAt)) {
+      // Reopen without treating an unreadable release as new evidence of delivery.
+      if (openPromise && prev.state === 'done') {
+        this.s.store.put({ ...prev, state: 'open', checkedAt: new Date(now).toISOString(), inputHash: h([prev.inputHash, 'reopened']),
+          link: { ...prev.link, commitment: commits.length ? `${commits[0].originMachineId}/${commits[0].id}`.slice(0, 300) : req.link.commitment },
+          evidence: [promiseRead, ...prev.evidence].slice(0, 40), rankReason: promiseRead.summary });
+      } else this.stats.carried++;
+      return;
+    }
 
     // Hashes: input (this request's own items) and outcome (outcome reads only, never ages, so movement never resets it).
     // A message is no change of anything asked for: it may answer a question, it never keeps a request from stalling.
     const outcomeReads = reads.filter((r) => r.kind === 'outcome' && r.measured && r.readId !== 'reply');
     const outcomeHash = outcomeReads.length ? h(outcomeReads.map((r) => [r.readId, r.outcomeKey ?? r.detail ?? r.summary]).sort()) : null;
-    const inputHash = h({ s: req.sources.map((s) => s.sourceKey), p: req.promises.map((p) => [p.replySourceKey, p.dueAt, p.claim]), c: commits.map((c) => [c.id, c.status]), r: reads.map((r) => [r.readId, r.detail ?? r.summary]) });
+    const inputHash = h({ ...(openPromise ? { openPromise } : {}), s: req.sources.map((s) => s.sourceKey), p: req.promises.map((p) => [p.replySourceKey, p.dueAt, p.claim]), c: commits.map((c) => [c.id, c.status]), r: reads.map((r) => [r.readId, r.detail ?? r.summary]) });
     const expectedPassed = !!(prev?.expectedAt && Date.parse(prev.expectedAt) <= now);
     const duePassed = !!(req.dueAt && Date.parse(req.dueAt) <= now);
     const project = this.projectOf(req) ?? (prev?.link.project ? undefined : this.projectByRecord(req));
@@ -425,7 +439,7 @@ export class IntentReview {
       if (!anyMeasuredOutcome) allowed.push('unknown');
       // An item he named still visible on the surface he named means not done: the judge decides from the detail;
       // a surface source that could not be checked never lets "gone" count.
-      if (surfaceIncomplete || notUsed) allowed = allowed.filter((s) => s !== 'done');
+      if (surfaceIncomplete || notUsed || openPromise) allowed = allowed.filter((s) => s !== 'done');
     }
     // A challenge holds the request stalled until a read of what he challenged changes after it (or his later confirmation).
     const challengeOpen = !!req.challengedAt && !confirmed && !checked;
@@ -475,6 +489,11 @@ export class IntentReview {
     if (state !== 'done' && state !== 'withdrawn' && state !== 'standing-rule' && state !== 'over') {
       if (holdStands) state = 'stalled';
       else if ((Date.parse(expectedAt) <= now && noChangeSinceAnchor && state !== 'landed-not-live') || brokenPromise) state = state === 'landed-not-live' && !brokenPromise ? state : 'stalled';
+    }
+    // Ranking replaces rankReason, so keep the reason with the evidence as well.
+    if (openPromise) {
+      if (prev?.state === 'done') reason = promiseRead.summary;
+      reads.unshift(promiseRead);
     }
     const evidence: EvidenceItem[] = reads.slice(0, 40).map((r) => ({ readId: r.readId.slice(0, 100), kind: r.kind, summary: `${cite.includes(r.readId) ? '[cited] ' : ''}${r.summary}`.slice(0, 400), measured: r.measured }));
     const ownerSession = this.ownerSessionFor(req, cardId);
