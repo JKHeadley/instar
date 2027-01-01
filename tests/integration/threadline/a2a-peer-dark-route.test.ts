@@ -15,7 +15,7 @@
  *  - The MCP HTTP client passes `peerDark` through additively.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -259,5 +259,16 @@ describe('§3 dark peer — /threadline/relay-send + peers/health (real relay)',
     const after = await get(`/threadline/peers/${recipientFp}/health`);
     expect(after.body).toMatchObject({ dark: false, darkSince: null, queuedCount: 0 });
     expect((await get('/threadline/peers/health')).body.darkCount).toBe(0);
+  });
+
+  it('records a structured request on the outbound delivery without interpreting prose', async () => {
+    const sent = vi.spyOn(tracker, 'recordSent');
+    try {
+      const result = await post({ targetAgent: recipientFp, message: 'Parcel status.', purpose: 'inventory' });
+      expect(result.status).toBe(200);
+      expect(sent).toHaveBeenCalledWith(expect.objectContaining({ messageId: result.body.messageId, askedForReply: true }));
+    } finally {
+      sent.mockRestore();
+    }
   });
 });

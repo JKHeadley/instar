@@ -265,6 +265,17 @@ export const DEFAULT_A2A_REDELIVERY_CONFIG: A2ARedeliveryConfig = {
 export interface A2ARedeliveryDeps {
   tracker: A2ADeliveryTracker;
   /** Missing or inconclusive history is unknown: no automatic retry or silence claim. */
+  noticeReading?: (entry: A2ADeliveryEntry) => ThreadReplyReading;
+  senderNotice?: {
+    conversation: (thread: string) => {
+      peerFingerprint?: string; remoteAgent?: string; originSessionName?: string; boundTopicId?: number;
+      machineOrigin?: string; ownerless?: boolean;
+    } | null;
+    sessionFor: (topic: number) => string | null;
+    topicFor: (session: string) => number | null;
+    running: (session: string) => boolean;
+    send: (session: string, summary: string) => Promise<{ phase: string }>;
+  };
   beginReplySweep?: () => void;
   endReplySweep?: () => void;
   reconcileReply?: (entry: A2ADeliveryEntry) => ThreadReplyReading;
@@ -417,6 +428,13 @@ export class A2ARedeliverySentinel {
       const nowMs = this.now();
       const legacy = this.cfg.enabled ? await this.redeliveryPass(nowMs) : null;
       const dark = this.peerDark.enabled ? await this.darkPass(nowMs) : null;
+      if (dark && this.deps.senderNotice && !dark.healSkipped && !dark.aggregateRaised && this.isAwake()) {
+        try { await this.notifySenders(dark.darkPeers); }
+        catch {
+          // @silent-fallback-ok: a failed read must not affect redelivery or disclose a conversation.
+          this.audit({ kind: 'error', reason: 'sender-notice-unavailable' });
+        }
+      }
       return {
         disabled: false,
         overdue: legacy?.overdue ?? 0,
@@ -673,6 +691,99 @@ export class A2ARedeliverySentinel {
     }
   }
 
+  private async notifySenders(darkPeers: string[]): Promise<void> {
+    const { tracker, senderNotice: target, noticeReading } = this.deps;
+    if (!target || !noticeReading) return;
+    const day = 86_400_000;
+    const startedAt = performance.now();
+    const now = this.now();
+    const cooldown = Math.max(DEFAULT_PEER_DARK_COOLDOWN_MS, this.peerDark.cooldownMs);
+    const pending = new Map<string, ReturnType<A2ADeliveryTracker['senderCandidates']>>();
+    const dark = new Set(darkPeers);
+    const longest = Math.max(day, this.peerDark.queuedDarkAfterMs,
+      ...Object.values(this.peerDark.perPeer ?? {}).map(v => v.queuedDarkAfterMs));
+    const since = new Date(now - 7 * day - Math.min(longest, 30 * day)).toISOString();
+    const candidates = tracker.senderCandidates(since, new Date(now).toISOString());
+    for (const row of candidates) {
+      const { entry: e, asked } = row;
+      const receipt = e.readAt || e.handedOffAt || e.heldAt;
+      const due = Date.parse(e.sentAt) + (receipt ? day : queuedDarkAfterMsFor(this.peerDark, e.peerFp));
+      if (!(due <= now && now < due + 7 * day)) continue;
+      if (receipt ? !asked : !dark.has(e.peerFp)) continue;
+      const group = pending.get(e.peerFp) ?? [];
+      group.push(row);
+      pending.set(e.peerFp, group);
+    }
+    for (const [peer, group] of pending) {
+      if (this.now() - (this.lastRaiseAt.get(peer) ?? -Infinity) < cooldown) continue;
+      const queued = dark.has(peer) ? new Set(tracker.unansweredForPeer(peer).entries.map(e => e.messageId)) : new Set<string>();
+      let recipient: string | undefined;
+      let thread: string | undefined;
+      let receipts = 0;
+      const ids: string[] = [];
+      for (const { entry, senderKey, asked } of group) {
+        if (!entry.threadId || (thread && thread !== entry.threadId)) continue;
+        const place = target.conversation(entry.threadId);
+        if (!place || place.ownerless || place.machineOrigin || (place.peerFingerprint ?? place.remoteAgent) !== peer) continue;
+        const topic = place.boundTopicId;
+        const origin = place.originSessionName;
+        const key = topic ? 'topic:' + topic : origin ? 'session:' + origin : null;
+        if (!key || (senderKey && senderKey !== key)) continue;
+        if (!senderKey && !this.peerDark.dryRun && !tracker.pinSender(entry.messageId, key)) continue;
+        const session = topic ? target.sessionFor(topic) : origin;
+        if (!session || (target.topicFor(session) ?? null) !== (topic ?? null) || !target.running(session)) continue;
+        const current = tracker.get(entry.messageId);
+        if (!current || current.state === 'acked' || current.threadId !== entry.threadId || current.peerFp !== peer) continue;
+        const reading = noticeReading(current);
+        const received = reading.kind === 'received';
+        if (reading.kind === 'unknown' || reading.kind === 'answered') continue;
+        if (received ? !asked : !queued.has(current.messageId)) continue;
+        const due = Date.parse(current.sentAt) + (received ? day : queuedDarkAfterMsFor(this.peerDark, peer));
+        if (!(due <= this.now() && this.now() < due + 7 * day)) continue;
+        thread = entry.threadId;
+        recipient = session;
+        ids.push(current.messageId);
+        if (received) receipts++;
+      }
+      if (!recipient) {
+        this.audit({ kind: 'skipped', reason: 'no-confirmed-sender-notice' });
+        continue;
+      }
+      // What the pass has read and how long it took so far, to judge its cost before it goes live.
+      const queuedCount = ids.length - receipts;
+      const counts = { channel: 'sender', queuedCount, outstandingReplies: receipts,
+        ...(queuedCount > 0 ? { hasQueued: true, connectedNow: this.presenceOf(peer).connectedNow } : {}),
+        rowsRead: candidates.length, passMs: Math.round(performance.now() - startedAt) };
+      const at = this.now();
+      if (this.peerDark.dryRun) {
+        this.audit({ kind: 'would-raise', ...counts });
+        this.lastRaiseAt.set(peer, at);
+        continue;
+      }
+      if (!tracker.claimSenderNotice(peer, ids, at, cooldown)) continue;
+      const summary = [
+        thread && /^[a-zA-Z0-9_-]{1,128}$/.test(thread) ? 'Thread ' + thread + '.' : '',
+        counts.queuedCount ? `Messages still without confirmed delivery: ${counts.queuedCount}.` : '',
+        receipts ? `Requests sent at least a day ago with a receipt but no recorded answer: ${receipts}.` : '',
+        'This is a private delivery report. No message was resent. Decide in that thread whether to ask again.',
+      ].filter(Boolean).join(' ');
+      let result: { phase: string };
+      try { result = await target.send(recipient, summary); }
+      catch {
+        // @silent-fallback-ok: uncertain admission retains the reservation.
+        this.audit({ kind: 'error', reason: 'sender-notice-uncertain' });
+        continue;
+      }
+      if (['failed', 'expired', 'dead-lettered'].includes(result.phase)) {
+        tracker.releaseSenderNotice(peer, at);
+        this.audit({ kind: 'error', reason: 'sender-notice-failed' });
+        continue;
+      }
+      this.lastRaiseAt.set(peer, at);
+      this.audit({ kind: 'raised', ...counts });
+    }
+  }
+
   private async darkPass(nowMs: number): Promise<Pick<A2ARedeliveryTickResult, 'darkPeers' | 'darkRaised' | 'darkResolved' | 'aggregateRaised' | 'healSkipped'>> {
     const out = { darkPeers: [] as string[], darkRaised: [] as string[], darkResolved: [] as string[], aggregateRaised: false, healSkipped: undefined as string | undefined };
     let health: PeerHealth[];
@@ -783,6 +894,7 @@ export class A2ARedeliverySentinel {
         continue;
       }
       out.darkPeers.push(h.peerFp);
+      if (this.deps.senderNotice) continue; // One private pass also covers requested replies with receipts.
       if (this.episodes.has(h.peerFp)) continue; // already raised, still open
       if (this.inCooldown(h.peerFp, nowMs)) {
         this.audit({ kind: 'cooldown', peerFp: h.peerFp, queuedCount: h.queuedCount, darkSince: h.darkSince });

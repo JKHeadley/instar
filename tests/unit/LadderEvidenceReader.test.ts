@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readJsonlQueries, SEGMENT_NUMBERED_FILES, type JsonlQuery } from '../../src/monitoring/LadderEvidenceReader.js';
+import { computeLadderState, parseLadderRegistry } from '../../src/monitoring/MaturationLadder.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const DAY = 86_400_000;
@@ -25,6 +26,36 @@ const q = (over: Partial<JsonlQuery> & { ref: JsonlQuery['ref'] }): JsonlQuery =
 const one = async (root: string, query: JsonlQuery) => (await readJsonlQueries(root, [query], now)).get('k')!;
 
 describe('readJsonlQueries', () => {
+  it('ignores 25 old notices when judging private sender reports on both rungs', async () => {
+    const parsed = parseLadderRegistry(fs.readFileSync(new URL('../../src/data/feature-ladders.json', import.meta.url), 'utf8'));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const entry = parsed.registry.entries.find(e => e.id === 'threadline.peerDarkNotice')!;
+    for (const target of ['dev-agent-live', 'fleet'] as const) {
+      const dryRun = target === 'dev-agent-live';
+      const kind = dryRun ? 'would-raise' : 'raised';
+      const metrics = entry.rungs[target]!.metrics;
+      const queries = metrics.map(m => q({ key: m.id, direction: m.direction, ref: m.ref as JsonlQuery['ref'] }));
+      const file = '.instar/logs/a2a-peer-dark.jsonl';
+      const old = Array.from({ length: 25 }, (_, i) => ({ ts: at(1), kind, dryRun, connectedNow: i === 0 }));
+      const readingsFor = async (rows: unknown[]) => {
+        const values = await readJsonlQueries(home({ [file]: rows }), queries, now);
+        return metrics.map(metric => ({ metric, ...values.get(metric.id)! }));
+      };
+      const readings = await readingsFor(old);
+      const evaluations = Array.from({ length: 33 }, (_, i) => ({ status: 'ready', dueSlotMs: now - i * DAY / 4, contractHash: 'h' }));
+      expect(computeLadderState({ entry, rung: dryRun ? 'dry-run' : 'dev-agent-live', target, readings,
+        afterMove: [], evaluations, contractHash: 'h', now, lastMoveAt: null, heldReason: null }).state).toBe('no-opportunity');
+      expect(readings.find(r => r.metric.role === 'ran')).toMatchObject({ value: 0, samples: 0 });
+      expect(readings.find(r => r.metric.role === 'quality')).toMatchObject({ value: null, samples: 0 });
+
+      const sender = { ts: at(1), kind, dryRun, channel: 'sender' };
+      const mixed = await readingsFor([...old, { ...sender, queuedCount: 0, outstandingReplies: 1 },
+        ...[true, false, null].map(connectedNow => ({ ...sender, hasQueued: true, queuedCount: 1, connectedNow }))]);
+      expect(mixed.find(r => r.metric.role === 'ran')).toMatchObject({ value: 4, samples: 4 });
+      expect(mixed.find(r => r.metric.role === 'quality')).toMatchObject({ value: 1 / 3, samples: 3 });
+    }
+  });
+
   it('counts matches in the window, with exposure as samples', async () => {
     const root = home({ 'logs/a.jsonl': [
       { at: at(1), kind: 'fired' }, { at: at(2), kind: 'held' }, { at: at(30), kind: 'fired' }, { at: at(3), kind: 'error' },
