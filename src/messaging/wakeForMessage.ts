@@ -102,9 +102,13 @@ export class OperatorStopTimes {
   }
 
   /** The newest stop that covers this conversation, 0 when there is none. Throws when unreadable. */
-  lastStop(topicId: number): number {
+  lastStop(topicId: number, strict = false): number {
     if (this.lost || fs.existsSync(this.aside)) { this.write('all'); this.lost = false; }
     const stops = readJson<Record<string, number>>(this.file, {});
+    if (strict && (!fs.existsSync(this.file) || !stops || typeof stops !== 'object' || Array.isArray(stops)
+      || [stops[String(topicId)], stops.all].some(t => t !== undefined && (!Number.isFinite(t) || t < 0)))) {
+      throw new Error('Unreadable operator stop record');
+    }
     return Math.max(stops[String(topicId)] ?? 0, stops.all ?? 0);
   }
 
