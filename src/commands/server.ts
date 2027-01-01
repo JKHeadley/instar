@@ -2452,6 +2452,15 @@ export async function spawnSessionForTopic(
   return newSessionName;
 }
 
+/*
+ * RULE 3.1 RATIONALE (tmux capture-pane of sign-in panes, tmux send-keys and JSON.parse of a command's stdout in this file):
+ * - Criticality: Minor: a wrong read stops or repeats a sign-in or start step; it grants no right and answers no request.
+ * - Frequency: on a person's request, at a sign-in or at a session start, never on every message.
+ * - Stability: Unstable: the sign-in screens of the AI programs are private surfaces.
+ * - Fallback: an unreadable pane or output counts as no result, so the step fails or is asked for again.
+ * - Verdict: deterministic reads, listed in the state-detection registry.
+ */
+
 /**
  * Respawn a session for a topic, including thread history in the bootstrap.
  * This prevents "thread drift" where respawned sessions lose context.
