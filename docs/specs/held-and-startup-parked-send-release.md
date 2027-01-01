@@ -67,6 +67,12 @@ the 6-hour deadline or editing the database by hand.
   from it; `bootReadiness` a plain object with
   `state === 'starting'`; total ≤ 16 384 bytes. Any extra key (for example a relayed marker), other
   value, or other status code stays uncertain.
+- The same proof holds for one refusal of the reply route: **the sender was unregistered before this
+  reply began anything** (a server shutting down). The route then answers `503` with exactly
+  `{"error":"unregistered-credential-owner","retryable":true,"message":"The sender is unavailable. Nothing was sent. The reply can be retried."}`,
+  but only when the hold names no operation, no custody and no delivery, its outcome is `held`, and the
+  runtime lists no operation for this reply. `isPreDispatchRefusal` accepts exactly this body. In every
+  other case, and when no runtime is there to ask, the route keeps its `409`.
 - A **contract test** feeds `bootBeaconResponseBody(bootReadiness().snapshot({ includePreviousRestart: true }), n)`
   (real tracker, every subsystem, a previous-restart record) through `isBootBeaconBody`; a future field
   added to the beacon fails CI instead of silently re-breaking the proof.
