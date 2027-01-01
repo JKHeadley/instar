@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-terms-need-their-own-yes",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T04:42:59.498Z",
+  "artifactPath": "upgrades/side-effects/group-terms-need-their-own-yes.md",
+  "artifactSha256": "2519d98d87c7f61b822f2a4509a3da4d5316bd41e318f43c233336e2e5855176",
+  "coveredFiles": [
+    "src/recommended/recipes.ts",
+    "tests/unit/email-recipe.test.ts",
+    "tests/unit/recommended-services-agreement-rule.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of texts that the agent follows while it sets up a service. The first takes away a consent nobody had given. The second lets the own written instruction of the person count within what it says, never for a charge, a separate contract or new permissions, and asks for a report. No secret store is touched, nothing is deleted, and no program gets a new authority.",
+  "eli16Path": "upgrades/side-effects/terms-need-their-own-yes.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-terms-need-their-own-yes.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2260c38d30b2b0e892b60e27993c2b7b0458db84ad56a19353b4a36ae6ecbdca",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T04:42:59.911Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Two places in the setup texts are worded anew."
+  }
+}

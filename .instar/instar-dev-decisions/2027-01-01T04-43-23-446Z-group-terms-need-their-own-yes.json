@@ -1,0 +1,85 @@
+{
+  "ts": "2027-01-01T04:43:23.446Z",
+  "slug": "group-terms-need-their-own-yes",
+  "headCommit": "7f816cf3aaebcdd05ab3df7faa213771f32c4d28",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/recommended/recipes.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2260c38d30b2b0e892b60e27993c2b7b0458db84ad56a19353b4a36ae6ecbdca",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Two places in the setup texts are worded anew."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections of texts that the agent follows while it sets up a service. The first takes away a consent nobody had given. The second lets the own written instruction of the person count within what it says, never for a charge, a separate contract or new permissions, and asks for a report. No secret store is touched, nothing is deleted, and no program gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T04-42-59-498Z-group-terms-need-their-own-yes-dd961c05.json",
+      "hash": "245d09450025cb51783787e000df52a6c8c73ddc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-terms-need-their-own-yes.md",
+      "hash": "0d7d2509c35f5837fed7a6217dcc45efcc0bc2fd",
+      "stagedHash": "0d7d2509c35f5837fed7a6217dcc45efcc0bc2fd"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 67
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/recommended/recipes.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "1d2260802c68a8dc5a2cd1ec15024a176c321082",
+        "stagedBlob": "7ac85a5c14c61f4dd54e5fa91fd7e739743d3863"
+      }
+    ]
+  }
+}
