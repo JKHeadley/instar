@@ -59,6 +59,7 @@ export const EFFECT_ENTRIES: readonly EffectEntry[] = [
  * base and head and returns comparison metadata and per-file stats (Identity and Security ruling, 2026-12-04).
  * The schedule lookup only shows existing schedules; its other spelling and every other schedule call keep their rules.
  * Both registered spellings list workflow jobs. Starting, repeating or cancelling a run still requires the usual checks.
+ * The page guide returns fixed writing instructions and takes no content; every other tool of its server keeps its rules.
  * Matched before namespace flattening: other spellings, lookalikes and generic compare/diff verbs keep the
  * unknown-action path. The external-operation hook template mirrors this list.
  */
@@ -68,6 +69,7 @@ export const EXACT_READ_TOOL_NAMES: readonly string[] = Object.freeze([
   'mcp__codex_apps__automations__peek',
   'mcp__codex_apps__github__fetch_workflow_run_jobs',
   'mcp__codex_apps__github_fetch_workflow_run_jobs',
+  'mcp__claude-artifacts__guide',
 ]);
 
 export function isPairedThreadlineSendEnabled(): boolean {
