@@ -3782,7 +3782,7 @@ export function createRoutes(ctx: RouteContext): Router {
     // Project apps part 2 (project-apps-sandbox §3.4): a custom app's version cards are server-owned and phone-only.
     // Fails closed: an unreadable fold keeps the card phone-only (isPhoneOnlyCard).
     // A reader report survives sleep, and a paired version can confirm support after a restart when no report remains.
-    agentArchivePeers: () => agentArchivePeersFrom(ctx.machinePoolRegistry, ctx.meshSelfId ?? null, Date.now()),
+    agentArchivePeers: destination => agentArchivePeersFrom(ctx.machinePoolRegistry, ctx.meshSelfId ?? null, Date.now(), destination),
     phoneOnlyCard: (cardId) => { let src: ReturnType<NonNullable<typeof ctx.projectAppCustom>> | null = null; try { src = ctx.projectAppCustom?.() ?? null; } catch { return true; } return isPhoneOnlyCard(src, cardId); }, // @silent-fallback-ok — fail closed: an unreadable source keeps the card phone-only
     // A card's project name (work-front-doors §4.3), read at most every 30 s: the Chief of Staff's title, else the
     // registry's, joined by conversation as on the Work page.

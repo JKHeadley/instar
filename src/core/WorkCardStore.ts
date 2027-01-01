@@ -544,7 +544,11 @@ function vAgentTap(r: Record<string, unknown>, base: Record<string, unknown>): R
   if (r.closeAs !== undefined || r.note !== undefined) return null; // a person's close is never the agent's
   if (r.action === 'archive') {
     if (!isStr(r.reason, SCHEMA_MAX.reason) || !(r.reason as string).trim()) return null;
-    return { ...base, action: 'archive', reason: r.reason, ...label };
+    // Invalid context must neither hide a card nor turn a valid person decision into an unreadable record.
+    const destination = r.destination === undefined ? {} : {
+      destination: isStr(r.destination, 500) && r.destination.trim() !== r.cardId ? r.destination.trim() : '',
+    };
+    return { ...base, action: 'archive', reason: r.reason, ...destination, ...label };
   }
   if (r.action === 'unarchive') {
     if (!isRecordId(r.names)) return null;
@@ -561,13 +565,13 @@ export type AgentArchiveBar = 'not-agent-opened' | 'person-acted' | 'not-withdra
  * `personActed`: any valid person-written record on the card (a tap of any kind, an edit, a question, evidence). The
  * cos: test is `isServerOwnedCard`'s (WorkBoardService), inlined to keep this module free of the service.
  */
-export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'requester' | 'outward' | 'carrier' | 'covers' | 'redacted' | 'evidence' | 'claims'>, personActed: boolean, phoneOnly: boolean): AgentArchiveBar | null {
+export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'requester' | 'outward' | 'carrier' | 'covers' | 'redacted' | 'evidence' | 'claims'>, personActed: boolean, phoneOnly: boolean, destination?: string): AgentArchiveBar | null {
   if (!f.created || f.createdBy?.kind !== 'agent' || f.requester) return 'not-agent-opened';
   if (personActed) return 'person-acted';
-  // The agent's own inward work can be taken back only while nothing was done on it: a work record keeps the card.
-  // The writer is stricter still: it asks for a card that never started (WorkBoardService.agentWithdraw).
+  if (destination !== undefined && (!destination.trim() || f.outward || f.carrier !== 'agent')) return 'not-withdrawable';
+  // An ordinary withdrawal can never put away evidence or claims on inward work.
   const workedInward = !f.outward && f.carrier === 'agent' && (f.evidence.length > 0 || f.claims.length > 0);
-  if (workedInward || phoneOnly || f.redacted || f.covers.some((k) => k.startsWith('cos:'))) return 'not-withdrawable';
+  if ((workedInward && !destination) || phoneOnly || f.redacted || f.covers.some((k) => k.startsWith('cos:'))) return 'not-withdrawable';
   return null;
 }
 
@@ -583,7 +587,7 @@ const KNOWN_FIELDS = [
   'for', 'attempt', 'machineId', 'outcome', 'recovery', 'causeKind',
   'day', 'decision', 'metrics',
   // agent-work-cards-default: request-to-card fields, notes, holds, re-pickups and the gate's first run.
-  'refs', 'requester', 'requestTextHash', 'recordedAsHash', 'pickupHold', 'eventId', 'eventIds', 'writerBinding', 'teamKey', 'newestAgentRecordId', 'hold',
+  'refs', 'requester', 'requestTextHash', 'recordedAsHash', 'pickupHold', 'eventId', 'eventIds', 'writerBinding', 'destination', 'teamKey', 'newestAgentRecordId', 'hold',
   // needs-you-owner-source-adapters §6: the stamped question writer and the wait episode it is bound to.
   'writer', 'waitRef', 'leaseEpoch',
   // bound-board-policy-approval: the owner's Face-ID-bound approval of an exact cohort (rows 4-5, 9).
@@ -888,7 +892,7 @@ export interface StopAskingState { about: string; by: By; at: string; tapId: str
  * `restored`: the agent's own unarchive put it back. `overridden`: a person wrote on the card (before or after), or
  * the card stopped qualifying; the person's decision is what the card follows. `rejected`: it never qualified.
  */
-export interface AgentWithdrawalState { id: string; at: string; reason: string; writerBinding?: string; state: 'standing' | 'restored' | 'overridden' | 'rejected'; rejectedBecause?: AgentArchiveBar; restoredBy?: string; restoredAt?: string }
+export interface AgentWithdrawalState { destination?: string; id: string; at: string; reason: string; writerBinding?: string; state: 'standing' | 'restored' | 'overridden' | 'rejected'; rejectedBecause?: AgentArchiveBar; restoredBy?: string; restoredAt?: string }
 
 export interface CloseoutState { as: CloseAs; note: string; by: By; at: string; tapId: string; title: string; titleUnconfirmed?: true }
 
@@ -1216,8 +1220,9 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
         if (by.kind === 'agent') {
           // agent-withdraw-own-card: kept apart from person taps; it never enters `taps`, so nothing reads it as a person's.
           if (v.action === 'archive') {
-            const bar = agentArchiveBar(f, personActedBefore, opts?.phoneOnly === true);
-            f.agentWithdrawals.push({ id: rec.id, at, reason: v.reason as string, ...(typeof v.writerBinding === 'string' ? { writerBinding: v.writerBinding } : {}), state: bar ? 'rejected' : 'standing', ...(bar ? { rejectedBecause: bar } : {}) });
+            const destination = typeof v.destination === 'string' ? v.destination : undefined;
+            const bar = agentArchiveBar(f, personActedBefore, opts?.phoneOnly === true, destination);
+            f.agentWithdrawals.push({ id: rec.id, at, ...(destination ? { destination } : {}), reason: v.reason as string, ...(typeof v.writerBinding === 'string' ? { writerBinding: v.writerBinding } : {}), state: bar ? 'rejected' : 'standing', ...(bar ? { rejectedBecause: bar } : {}) });
           } else if (v.action === 'unarchive') {
             // Only an agent archive can be put back this way; an unarchive naming anything else (a person's archive) does nothing.
             const w = f.agentWithdrawals.find((x) => x.id === v.names && x.state === 'standing');
@@ -1298,10 +1303,6 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
   // agent-withdraw-own-card: a person's write anywhere on the card (before: rejected above; after: here) wins, and so does
   // the card no longer qualifying as it stands now. Only then does the agent's withdrawal take the card off the lists.
   f.personActed = personActed;
-  const finalBar = agentArchiveBar(f, personActed, opts?.phoneOnly === true);
-  for (const w of f.agentWithdrawals) if (w.state === 'standing' && finalBar) w.state = 'overridden';
-  f.agentWithdrawal = [...f.agentWithdrawals].reverse().find((w) => w.state === 'standing') ?? null;
-  if (f.agentWithdrawal) f.archives = [...f.archives, f.agentWithdrawal.id];
   f.materialHash = f.created ? materialHashOf(f) : '';
   // The caller passes the policy records that apply (all of them for a read; the prefix seen so far when deriving causes).
   f.policy = opts?.policyOverride ?? policyAt(policies);
@@ -1370,6 +1371,14 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
   }
   f.openQuestion = f.questions.find((q) => q.state === 'open') ?? null;
   if (f.done) f.waitingOn = 'none';
+  // Only now are holds, questions and approvals from the whole journal known.
+  for (const w of f.agentWithdrawals) {
+    if (w.state !== 'standing') continue;
+    if (agentArchiveBar(f, personActed, opts?.phoneOnly === true, w.destination) ||
+        (w.destination && !mayPutAwayWork(f))) w.state = 'overridden';
+  }
+  f.agentWithdrawal = [...f.agentWithdrawals].reverse().find(w => w.state === 'standing') ?? null;
+  if (f.agentWithdrawal) f.archives.push(f.agentWithdrawal.id);
   // A held card (§3 "Pickup hold") is not handed to a card session: the recording conversation owns the work.
   // Its `hold-lifted` record is the transition into workable, and so the pickup's cause.
   f.workable = f.carrier === 'agent' && f.unknown.length === 0 && !f.redacted && !held && f.archives.length === 0 && !f.done && approvalOk && !f.pickupHeld;
@@ -1406,6 +1415,11 @@ export type Lane = 'waiting-on-you' | 'with-agent' | 'waiting-on-others' | 'done
 
 /** `not-started` is deliberately NOT here (§1): it is never a per-card Needs-you row; its lane is `with-agent`. */
 export const WAITING_STATUSES: ReadonlySet<CardStatus> = new Set<CardStatus>(['unknown', 'held', 'needs-approval', 'claims-done', 'parked', 'waiting-on-person', 'with-person', 'quiet']);
+
+export function mayPutAwayWork(f: CardFold): boolean {
+  return isAgentInternalCard(f) && !f.approvedBy && !f.approvalValid && !f.pickupHeld &&
+    !f.holds.length && !f.done && !f.unknown.length;
+}
 
 /** Internal origin is not the same as agent-carried work: verified requests and actual person decisions stay public. */
 export function isAgentInternalCard(f: CardFold): boolean {

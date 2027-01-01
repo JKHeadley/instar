@@ -279,7 +279,8 @@ describe('Agent work cards E2E (feature is alive)', () => {
     try {
       rig.runtime.start();
       // The last reader report came before this computer went to sleep.
-      const pool = { getCapacities: () => [{ machineId: 'sleeping', seamlessnessFlags: { agentArchiveReader: true },
+      const flags = { agentArchiveReader: true, agentDestinationReader: false };
+      const pool = { getCapacities: () => [{ machineId: 'sleeping', seamlessnessFlags: flags,
         seamlessnessFlagsReceivedAt: new Date(Date.now() - 3_600_000).toISOString() }] };
       const server = new AgentServer({ machinePoolRegistry: pool as never, config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null }, commitmentTracker: rig.tracker });
       await server.start();
@@ -299,6 +300,25 @@ describe('Agent work cards E2E (feature is alive)', () => {
         const after = await request(app).get(`/work-board/cards/${made.cardId}`).set(auth());
         expect(after.status).toBe(200);
         expect(after.body.card).toMatchObject({ status: 'archived', agentWithdrawal: { reason: 'The promise behind this card was delivered, and the card itself never started.' } });
+        const started = rig.runtime.svc.createCard({ kind: 'agent' }, { title: 'Map the beds', need: 'Record the layout', recommendation: 'Use the survey', whyYou: 'Choose the scale',
+          doneWhen: [{ id: 'plot', text: 'Mapped', certify: 'agent-may-certify' }], carrier: 'agent', outward: false });
+        if (!started.ok) throw new Error(started.error);
+        const url = `/work-board/cards/${started.cardId}`;
+        const record = (body: Record<string, unknown>) => request(app).post(url + '/records').set(auth()).send(body);
+        await record({ kind: 'evidence', itemId: 'plot', text: 'First bed mapped' }).expect(200);
+        const archive = { kind: 'archive', reason: 'The map now covers both beds', destination: 'Garden map' };
+        const count = rig.runtime.svc.recordsOf(started.cardId).length;
+        expect((await record(archive)).body.error).toBe('mixed-versions');
+        expect(rig.runtime.svc.recordsOf(started.cardId)).toHaveLength(count);
+        flags.agentDestinationReader = true;
+        await record(archive).expect(200);
+        rig.runtime.svc.rebuild();
+        rig.runtime.holderPass();
+        const kept = await request(app).get(url).set(auth()).expect(200);
+        expect(kept.body.card).toMatchObject({ status: 'archived', done: false, approved: false,
+          agentWithdrawal: { destination: 'Garden map' }, evidence: [{ text: 'First bed mapped' }] });
+        await record({ kind: 'unarchive' }).expect(200);
+        expect(rig.runtime.svc.view(started.cardId)!.status).toBe('needs-approval');
       } finally { await server.stop(); }
     } finally { try { rig.runtime.stop(); } finally { rig.journal.close(); } }
   }, 60_000);

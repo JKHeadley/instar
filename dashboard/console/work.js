@@ -14,7 +14,7 @@ import { cardAppLinkControl, cardCopyLinkControl } from './work-app-link.js';
 import { hashFor, listMeta, listRows, refFromQuery, refString } from './chats-model.js';
 import { prepareQuestion } from './promises.js';
 import { projectsSection } from './projects.js';
-import { conversationHref } from './projects-model.js';
+import { cardHref, conversationHref } from './projects-model.js';
 import { workDiscoveryPanel } from './work-discovery.js';
 import {
   LANES, actionLabel, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, nativeCardRequest, phoneOutcome, PHONE_WORDS, tapBody, tapCovers, pinExplain,
@@ -706,7 +706,12 @@ function openCard(card, refresh) {
 
   // A person's close in force: who closed it, when, and the note (work-front-doors §6).
   const closed = closeoutLine(card);
-  const closedNode = closed ? el('section', { class: 'wc-section' }, el('h3', { class: 'wc-label', text: 'Closed' }), el('p', { class: 'wc-body work-pre', text: closed })) : null;
+  const place = card.agentWithdrawal?.destination;
+  const closedNode = place ? el('section', { class: 'wc-section' },
+    el('h3', { class: 'wc-label', text: 'The agent put this card away' }),
+    el('p', { class: 'wc-body work-pre', text: card.agentWithdrawal.reason }),
+    /^wc_[a-f0-9]{16}$/.test(place) ? el('a', { class: 'wc-chat-open', href: cardHref(place), text: 'Open the card that records the work', onclick: () => closeSheet() })
+      : el('p', { class: 'wc-body work-pre', text: `The work is recorded at ${place}.` })) : closed ? el('section', { class: 'wc-section' }, el('h3', { class: 'wc-label', text: 'Closed' }), el('p', { class: 'wc-body work-pre', text: closed })) : null;
 
   // ── the checklist: the project's own items, then the card's done items with their evidence ──
   const checks = brief.checks.length ? el('section', { class: 'wc-section' },
