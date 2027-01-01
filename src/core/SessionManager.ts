@@ -243,7 +243,7 @@ import { observeCodexComposerFrame, type CodexComposerFrame } from './CodexCompo
 import { createPhysicalEffectLock } from './PhysicalEffectLock.js';
 import { TrackedPhysicalEffectDispatcher } from './TrackedPhysicalEffectDispatcher.js';
 import { InjectionSequencer, injectionDelay } from './InjectionSequencer.js';
-import { hasEarlierDrainablePrepared, codexInputLine, isPersonsMessage, ownTextInLine, PLACES_KEPT_FOR_PEOPLE, SETTLED_AFTER_MS, type PreparedRowShape } from './preparedDeliveryOrder.js';
+import { hasEarlierDrainablePrepared, codexInputLine, isPersonsMessage, ownTextInLine, PLACES_KEPT_FOR_PEOPLE, SETTLED_AFTER_MS, TIME_TO_BE_SEEN_MS, type PreparedRowShape } from './preparedDeliveryOrder.js';
 import { agentMessageIdIn, closeQueuedAtSwitchOff, EARLIER_SESSION_ROW_GRACE_MS, typeQueuedAtSwitchOff, type WaitingAtSwitchOff } from '../messaging/earlierSessionCloseout.js';
 import { CODEX_NEVER_STARTED_GRACE_MS, CODEX_NEVER_STARTED_REFLAG_MS, codexNeverStartedDecision } from './codexNeverStartedPolicy.js';
 import { AgeKillBackoff } from './AgeKillBackoff.js';
@@ -2030,17 +2030,7 @@ export class SessionManager extends EventEmitter {
             incarnation: successor.tmuxSession, rolloutPath, rolloutId: successor.claudeSessionId, baselineOffset,
           });
         },
-        bindLocalBootstrap: (delivery) => {
-          if (delivery.ownerMachineId !== this.localMachineId() || delivery.baselineOffset !== -1) return false;
-          const session = this.state.listSessions({ status: 'running' })
-            .find((candidate) => candidate.tmuxSession === delivery.incarnation);
-          if (!session?.claudeSessionId) return false;
-          const rolloutPath = this.codexRolloutPathForSession(session);
-          if (!rolloutPath) return false;
-          return this.inboundDeliveries!.bindBootstrapRollout(
-            delivery.conversationId, delivery.deliveryId, rolloutPath, session.claudeSessionId,
-          );
-        },
+        bindLocalBootstrap: (delivery) => this.bindLocalBootstrap(delivery),
         onSustainedFailure: (episode) => this.emit('codexObserverSustainedFailure', episode),
         onRolloutProblem: (problem) => DegradationReporter.getInstance().report({
           feature: 'CodexDeliveryObserver',
@@ -12662,8 +12652,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         const rolloutPath = this.codexRolloutPathForSession(session);
         let baseline = -1;
         try { if (rolloutPath) baseline = fs.statSync(rolloutPath).size; } catch { baseline = -1; }
-        if (!rolloutPath || baseline < 0 || !this.inboundDeliveries.bindRolloutBaseline(
-          delivery.conversationId, delivery.deliveryId, rolloutPath, session.claudeSessionId, baseline,
+        if (!rolloutPath || baseline < 0 || !this.bindAfterFirstMessage(
+          delivery.incarnation, delivery.conversationId, delivery.deliveryId, rolloutPath, session.claudeSessionId, baseline,
         )) continue;
         delivery = this.inboundDeliveries.get(delivery.conversationId, delivery.deliveryId) ?? delivery;
       }
@@ -12861,6 +12851,32 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return hasEarlierDrainablePrepared(me, this.waitingRows(me.conversationId));
   }
 
+  /** The first message of a new Codex session made its transcript: it is read there from the beginning. */
+  private bindLocalBootstrap(delivery: DeliveryEvidence): boolean {
+    if (delivery.ownerMachineId !== this.localMachineId() || delivery.baselineOffset !== -1) return false;
+    const session = this.state.listSessions({ status: 'running' })
+      .find((candidate) => candidate.tmuxSession === delivery.incarnation);
+    if (!session?.claudeSessionId) return false;
+    const rolloutPath = this.codexRolloutPathForSession(session);
+    if (!rolloutPath) return false;
+    return this.inboundDeliveries!.bindBootstrapRollout(
+      delivery.conversationId, delivery.deliveryId, rolloutPath, session.claudeSessionId,
+    );
+  }
+
+  /**
+   * A transcript is read once, from where its first bound message begins. A message that comes before
+   * the observer's next look would begin at the end of the file, and the session's first message, which
+   * stands before that, would stay unread and hold what follows. So that one is bound first.
+   */
+  private bindAfterFirstMessage(tmuxSession: string, ...bound: Parameters<InboundDeliveryStore['bindRolloutBaseline']>): boolean {
+    const store = this.inboundDeliveries!;
+    for (const row of store.observableDeliveries(100)) {
+      if (row.incarnation === tmuxSession && row.rolloutPath === null && row.transferState === 'local') this.bindLocalBootstrap(row);
+    }
+    return store.bindRolloutBaseline(...bound);
+  }
+
   /** The unfinished rows of one conversation, oldest first. */
   private unfinishedRows(conversationId: string): DeliveryEvidence[] {
     const store = this.inboundDeliveries!;
@@ -12895,10 +12911,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (store.hasUnreconciledEffects(conversationId)
       || codexInputLine(this.captureCodexComposerFrame(tmuxSession)?.ansiViewport ?? '')?.empty !== true) return 'nobody';
     const unread = store.observableDeliveries(100)
-      .some((row) => row.conversationId === conversationId && row.transcriptState === 'unseen');
-    if (!unread) return 'all';
-    const typedAt = this.strandedDraftMarkers?.get(tmuxSession)?.injectedAt;
-    return typedAt !== undefined && Date.now() - typedAt >= SETTLED_AFTER_MS ? 'persons' : 'nobody';
+      .filter((row) => row.conversationId === conversationId && row.transcriptState === 'unseen');
+    if (unread.length === 0) return 'all';
+    // After a server restart only the rows know when the last text was typed.
+    const typedAt = this.strandedDraftMarkers?.get(tmuxSession)?.injectedAt
+      ?? Math.max(...unread.map((row) => row.observationDeadline)) - TIME_TO_BE_SEEN_MS;
+    return Date.now() - typedAt >= SETTLED_AFTER_MS ? 'persons' : 'nobody';
   }
 
   /** A typed text that was given up on still stands in the input line; nothing is typed on top of it. */
@@ -14274,8 +14292,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         } finally {
           studioTraceEnd(admission, outcome);
         }
-        if (!preRolloutBootstrap && !this.inboundDeliveries.bindRolloutBaseline(
-          conversationId, delivery.deliveryId, transcriptPath!, rolloutId!, baseline,
+        if (!preRolloutBootstrap && !this.bindAfterFirstMessage(
+          tmuxSession, conversationId, delivery.deliveryId, transcriptPath!, rolloutId!, baseline,
         )) {
           // The row is durable: a certain refusal only when it is confirmed closed, so the drain
           // cannot still deliver it (CMT-2792).
