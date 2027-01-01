@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { makeOrphanedWorkSentinelDeps } from '../../src/monitoring/orphanedWorkGit.js';
+import { appendLocalFinding, makeOrphanedWorkSentinelDeps } from '../../src/monitoring/orphanedWorkGit.js';
 import { runAgentWorktreeEvaluation } from '../../src/monitoring/agentWorktreeEvaluationJob.js';
 import { OrphanedWorkSentinel } from '../../src/monitoring/OrphanedWorkSentinel.js';
 
@@ -153,6 +153,9 @@ describe('makeOrphanedWorkSentinelDeps — real git', () => {
       const result = await runAgentWorktreeEvaluation({ instarRepo: repo, worktreesDir, githubMergeCheck: false, orphanedWork: { stateDir: path.join(root, 'old-state'), settleMs: 0 } });
       expect(result.orphanedEvents?.some((event) => event.path === wt)).toBe(false);
       expect(result.orphanedOldCount).toBe(1);
+      const local = { stateDir: path.join(root, 'old-local'), settleMs: 0, fileOnly: true };
+      const saved = await runAgentWorktreeEvaluation({ instarRepo: repo, worktreesDir, githubMergeCheck: false, orphanedWork: local });
+      expect(saved.orphanedEvents?.some(e => e.path === wt)).toBe(true);
       expect(fs.readFileSync(path.join(wt, 'a.txt'))).toEqual(before);
     } finally {
       const now = new Date();
@@ -207,5 +210,85 @@ describe('makeOrphanedWorkSentinelDeps — real git', () => {
     expect(fs.existsSync(path.join(state, 'orphaned-work.jsonl'))).toBe(false);
     const reader = new OrphanedWorkSentinel(makeOrphanedWorkSentinelDeps({ instarRepo: repo, worktreesDir, stateDir: state, inboundLinks: async () => new Set(), readerName: () => 'disk-steward', notifyReader: async () => true }), { settleMs: 0 });
     expect((await reader.scan()).flagged).toHaveLength(1);
+  });
+  it('keeps unreadable counts unknown', () => {
+    const d = makeOrphanedWorkSentinelDeps({ instarRepo: repo, worktreesDir, stateDir, readGit: () => { throw new Error('unavailable'); } });
+    expect(d.hasUncommittedWork(wt)).toBe(true);
+    expect(d.workDetails!(wt)).toMatchObject({ statusUnknown: true });
+    expect(d.workDetails!(wt).changedFiles).toBeUndefined();
+  });
+
+  it('skips a checkout removed after listing', () => {
+    const d = makeOrphanedWorkSentinelDeps({ instarRepo: repo, worktreesDir, stateDir, readGit: () => { throw new Error('gone'); } });
+    expect(d.hasUncommittedWork(path.join(worktreesDir, 'gone'))).toBe(false);
+  });
+
+  it('records local findings across worker restarts without taking the named reader’s turn', async () => {
+    const dir = path.join(root, 'local-ledger');
+    const input = { instarRepo: repo, worktreesDir, githubMergeCheck: false, orphanedWork: { stateDir: dir, settleMs: 0, fileOnly: true } };
+    const first = await runAgentWorktreeEvaluation(input);
+    const rows = first.orphanedEvents ?? [];
+    expect(rows.some(e => e.path === wt)).toBe(true);
+    let sent = 0;
+    const options = { instarRepo: repo, worktreesDir, stateDir: dir, fileOnly: true, passesInWorker: true,
+      notifyReader: async () => { sent++; return true; } };
+    const watch = new OrphanedWorkSentinel(makeOrphanedWorkSentinelDeps(options));
+    expect(await watch.acceptWorkerEvents(rows)).toBe(true);
+    expect(sent).toBe(0);
+    const saved = fs.readFileSync(path.join(dir, 'orphaned-work.jsonl'), 'utf8');
+    expect(saved).toContain('"recordedLocally":true');
+    expect(saved).not.toContain('deliveredTo');
+    expect((await runAgentWorktreeEvaluation(input)).orphanedEvents?.some(e => e.path === wt)).toBe(false);
+    input.orphanedWork.fileOnly = false;
+    expect((await runAgentWorktreeEvaluation(input)).orphanedEvents?.some(e => e.path === wt)).toBe(true);
+  });
+
+  it('retries a failed local append without repeating the saved part of a batch', async () => {
+    const saved: string[] = [];
+    let fail = true;
+    const options = { instarRepo: repo, worktreesDir, stateDir: path.join(root, 'partial'), passesInWorker: true, fileOnly: true,
+      record: (e: { path: string }) => {
+        if (e.path === 'b' && fail) throw new Error('disk full');
+        saved.push(e.path);
+      } };
+    const watch = new OrphanedWorkSentinel(makeOrphanedWorkSentinelDeps(options));
+    const events = ['a', 'b'].map(path => ({ path, workSig: 'v1', ts: 1, preserved: false, branch: null }));
+    expect(await watch.acceptWorkerEvents(events)).toBe(false);
+    expect(watch.snapshot().enumerationOk).toBe(false);
+    fail = false;
+    expect(await watch.acceptWorkerEvents(events)).toBe(true);
+    expect(saved).toEqual(['a', 'b']);
+    expect(watch.snapshot().enumerationOk).toBe(true);
+  });
+  it('repairs an interrupted last line and keeps completed records across restarts', async () => {
+    const dir = path.join(root, 'incomplete');
+    fs.mkdirSync(dir);
+    const ledger = path.join(dir, 'orphaned-work.jsonl');
+    const first = '{"path":"résumé","workSig":"prior","deliveredTo":"owner"}\n';
+    fs.writeFileSync(ledger, first + '{"path":');
+    const options = { instarRepo: repo, worktreesDir, stateDir: dir, fileOnly: true, passesInWorker: true };
+    const watch = new OrphanedWorkSentinel(makeOrphanedWorkSentinelDeps(options), { maxFlagsPerPass: 1 });
+    const rows = ['a','b'].map(path => ({ path, workSig: 'v1', ts: 1, preserved: false, branch: null }));
+    expect(await watch.acceptWorkerEvents(rows)).toBe(true);
+    expect(await watch.acceptWorkerEvents(rows)).toBe(true);
+    const restarted = new OrphanedWorkSentinel(makeOrphanedWorkSentinelDeps(options));
+    expect(await restarted.acceptWorkerEvents(rows)).toBe(true);
+    const bytes = fs.readFileSync(ledger, 'utf8');
+    expect(bytes.startsWith(first)).toBe(true);
+    expect(bytes.trim().split('\n').map(x => JSON.parse(x).path)).toEqual(['résumé', 'a', 'b']);
+  });
+
+  it('rolls back a partial append and keeps a valid last object missing only its newline', () => {
+    const ledger = path.join(root, 'partial.jsonl');
+    const first = '{"path":"before","workSig":"old"}';
+    fs.writeFileSync(ledger, first);
+    const event = { path: 'after', branch: null, workSig: 'kept', preserved: false, ts: 1 };
+    expect(() => appendLocalFinding(ledger, event, (fd, line) => {
+      fs.writeSync(fd, line.slice(0, 7));
+      throw new Error('disk full');
+    })).toThrow('disk full');
+    expect(fs.readFileSync(ledger, 'utf8')).toBe(first + '\n');
+    appendLocalFinding(ledger, event);
+    expect(fs.readFileSync(ledger, 'utf8')).toBe(first + '\n' + JSON.stringify(event) + '\n');
   });
 });

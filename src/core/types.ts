@@ -7992,7 +7992,7 @@ export interface MonitoringConfig {
     settleMs?: number;
     preserveWork?: boolean;
     maxFlagsPerPass?: number;
-    /** Session that receives the grouped handoff when abandoned edits are found. */
+    /** Session that receives abandoned edits, or 'file-only' when a local sweep reads the ledger. */
     reader?: string;
   };
   /**

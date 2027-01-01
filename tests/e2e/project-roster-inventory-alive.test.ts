@@ -142,6 +142,41 @@ describe('project roster inventory — production wiring', () => {
     for (const other of ['place', 'person', 'none']) expect(await read(other, 'tool')).not.toHaveProperty('lastWork');
   });
 
+  it('looking at the list again reads no summary again until the conversation has a new one; who may see it is asked each time', async () => {
+    const topic = CK.slice('telegram:'.length); const meta = () => ({ author: { kind: 'derived' as const, machine: 'm_e2e' }, asOf: { at: Date.now(), lastMessageId: null }, status: 'closed', spanIds: [] });
+    let layers!: ReturnType<typeof buildContextLayers>; let audience = 'open';
+    const write = (key: string, attempted: string) => expect(layers.store.writeDerived(topic, 'chunk', key, { attempted, entryRange: { lastTs: new Date().toISOString() } }, meta()).written).toBe(true);
+    const app = await boot(loopWithOneProject(), undefined, undefined, (stateDir, sessionManager) => {
+      sessionManager.memoryAudienceKind = () => audience;
+      layers = buildContextLayers({ stateDir, authToken: 'e2e-token', forceFileKey: true });
+      return { contextLayers: layers };
+    });
+    write('sa1-e2e', 'Mended the kite.');
+    const folder = path.join(layers.store.root(), topic, 'chunk'); const before = new Date(Date.now() - 60_000);
+    fs.utimesSync(folder, before, before);
+    const realNow = Date.now.bind(Date); let ahead = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + ahead);
+    const listing = vi.spyOn(fs, 'readdirSync'); const opening = vi.spyOn(fs, 'readFileSync');
+    // The route keeps its answer for some seconds: each read here happens after that time.
+    const look = async () => {
+      ahead += PROJECTS_CACHE_MS + 1_000; listing.mockClear(); opening.mockClear();
+      const r = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'roster-inv-e2e');
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const row = (r.body.projects as Array<Record<string, any>>).find((p) => p.key === CK)!;
+      const inside = (calls: unknown[][]) => calls.filter(([p]) => path.resolve(String(p)).startsWith(path.resolve(folder))).length;
+      return { said: row.lastWork?.text, listed: inside(listing.mock.calls), opened: inside(opening.mock.calls) };
+    };
+    try {
+      expect(await look()).toEqual({ said: 'Mended the kite.', listed: 1, opened: 1 });
+      expect(await look()).toEqual({ said: 'Mended the kite.', listed: 0, opened: 0 });
+      audience = 'person';
+      expect((await look()).said).toBeUndefined();
+      audience = 'open';
+      write('sa2-e2e', 'Painted the kite.');
+      expect((await look()).said).toBe('Painted the kite.');
+    } finally { listing.mockRestore(); opening.mockRestore(); clock.mockRestore(); }
+  });
+
   it('a project the owner closes leaves the Work list although its registry record is still active, and comes back once when reopened', async () => {
     const loop = loopWithOneProject();
     let tracker!: InitiativeTracker;

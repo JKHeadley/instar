@@ -28702,6 +28702,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const { OrphanedWorkSentinel } = await import('../monitoring/OrphanedWorkSentinel.js');
       const { makeOrphanedWorkSentinelDeps } = await import('../monitoring/orphanedWorkGit.js');
       const orphanedReader = config.monitoring?.orphanedWorkSentinel?.reader;
+      const orphanedFileOnly = orphanedReader === 'file-only';
       orphanedWorkSentinel = new OrphanedWorkSentinel(
         {
           ...makeOrphanedWorkSentinelDeps({
@@ -28710,8 +28711,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             stateDir: path.join(config.stateDir, 'state'),
             inboundLinks: async () => new Set(),
             passesInWorker: true,
-            ...(orphanedReader ? { notifyReader: async (events, olderThan72Hours = 0) => {
-              const names = events.map((event) => `${event.path} (${event.branch ?? 'detached'}, head ${event.headSha ?? 'unknown'}, ${event.changedFiles ?? 0} changed, ${event.newFiles ?? 0} new, last change ${event.lastChangeAt ? new Date(event.lastChangeAt).toISOString() : 'unknown'})`).join('\n');
+            fileOnly: orphanedFileOnly,
+            ...(orphanedReader && !orphanedFileOnly ? { notifyReader: async (events, olderThan72Hours = 0) => {
+              const names = events.map((event) => `${event.path} (${event.branch ?? 'detached'}, head ${event.headSha ?? 'unknown'}, ${event.changedFiles ?? 'unknown'} changed, ${event.newFiles ?? 'unknown'} new, last change ${event.lastChangeAt ? new Date(event.lastChangeAt).toISOString() : 'unknown'})`).join('\n');
               const result = await messageRouter.send(
                 { agent: config.projectName, session: 'instar-server', machine: machineId },
                 { agent: config.projectName, session: orphanedReader, machine: 'local' },
@@ -28720,7 +28722,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               );
               return result.phase === 'delivered' || result.phase === 'queued' || result.phase === 'received';
             } } : {}),
-            ...(orphanedReader ? { readerName: () => orphanedReader } : {}),
+            ...(orphanedReader && !orphanedFileOnly ? { readerName: () => orphanedReader } : {}),
             now: () => Date.now(),
           }),
           failureHistory: _worktreeEnumerationFailureStore.forGuard('orphaned-work-sentinel'),
@@ -28736,7 +28738,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             instarRepo: config.projectDir,
             worktreesDir: _agentWorktreesDir,
             githubMergeCheck: false,
-            orphanedWork: { stateDir: path.join(config.stateDir, 'state'), settleMs: Math.max(12 * 60 * 60 * 1000, config.monitoring?.orphanedWorkSentinel?.settleMs ?? 480_000), maxFlagsPerPass: config.monitoring?.orphanedWorkSentinel?.maxFlagsPerPass },
+            orphanedWork: { fileOnly: orphanedFileOnly, stateDir: path.join(config.stateDir, 'state'), settleMs: Math.max(12 * 60 * 60 * 1000, config.monitoring?.orphanedWorkSentinel?.settleMs ?? 480_000), maxFlagsPerPass: config.monitoring?.orphanedWorkSentinel?.maxFlagsPerPass },
           }).then(async (result) => {
             if (!orphanedWorkSentinel) return;
             if (result.ok) await orphanedWorkSentinel.acceptWorkerEvents(result.orphanedEvents ?? [], result.orphanedOldCount ?? 0, result.orphanedEvaluations);
