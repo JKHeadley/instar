@@ -15,6 +15,38 @@ describe('SingleMachineFailoverGapDetector at its edges', () => {
     expect(detector.tick()).toEqual({ ran: false, mode: null, raised: false });
   });
 
+  it('a late router acceptance cannot suppress a warning for a new gap', async () => {
+    let now = 0;
+    let ready = false;
+    let accept!: (ok: boolean) => void;
+    const pending = new Promise<boolean>(resolve => { accept = resolve; });
+    let attempts = 0;
+    const detector = new SingleMachineFailoverGapDetector({
+      ...deps, enabled: () => true, leads: () => true,
+      itemState: () => 'none', unsent: () => false, raiseAttention: () => undefined,
+      readOthers: () => [{ machineId: 'peer', name: 'Beta', ready: ready ? 'yes' : 'no', reasons: [] }],
+      ...{
+        reader: () => ({ session: 'fixture-reader', machine: 'fixture-peer' }),
+        sendLetter: () => { attempts++; return pending; },
+      },
+    }, () => now);
+    detector.tick();
+    now += 15 * 60_000;
+    detector.tick();
+    ready = true;
+    detector.tick();
+    accept(true);
+    await pending;
+    expect(detector.status()).toMatchObject({ letterAt: null });
+    ready = false;
+    detector.tick();
+    now += 15 * 60_000;
+    detector.tick();
+    await pending;
+    expect(attempts).toBe(2);
+    expect(detector.status()).toMatchObject({ letterAt: new Date(now).toISOString() });
+  });
+
   it('a failing read sends nothing and is counted', () => {
     const detector = new SingleMachineFailoverGapDetector({ ...deps, enabled: () => true, leads: () => true, readOthers: () => { throw new Error('registry read failed'); } });
     expect(detector.tick()).toEqual({ ran: true, mode: null, raised: false });
