@@ -12,9 +12,10 @@
  * way; the writer is told what replication did.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { resolveDevAgentGate } from '../../core/devAgentGate.js';
 import { buildContextLayerPut, CONTEXT_LAYER_STORE_KEY } from '../contextLayerKind.js';
-import { LayerStore, contextLayersRoot, dirBytes, type ReplicateLayer, type ReplicationOutcome } from './LayerStore.js';
+import { LayerStore, contextLayersRoot, type ReplicateLayer, type ReplicationOutcome } from './LayerStore.js';
 import { TranscriptArchive, contextArchiveRoot } from './TranscriptArchive.js';
 import { cachedLiveSecrets } from './liveSecrets.js';
 import { featureEvidence } from '../FeatureEvidenceLog.js';
@@ -61,6 +62,8 @@ export interface ContextLayers {
   liveSecrets(): readonly string[];
   /** The current-work layer's freshness against TopicMemory; `unknown` when no H1 record exists yet. */
   h1Freshness(topicId: number, topicMemory: { countMessagesAfter(topicId: number, messageId: number): { total: number; fromUser: number } | null }): { line: string; stale: boolean | 'unknown'; userTurnsBehind?: number | null } | null;
+  measureBytes(): Promise<void>;
+  startByteMeasurements(): () => void;
   status(): ContextLayersStatus;
 }
 
@@ -69,8 +72,9 @@ export interface ContextLayersStatus {
   layersRoot: { path: string; mode: string | null };
   archiveRoot: { path: string; mode: string | null };
   topics: number;
-  layerBytes: number;
-  archiveBytes: number;
+  layerBytes: number | null;
+  archiveBytes: number | null;
+  bytesMeasuredAt: number | null;
   replication: Record<ReplicationOutcome, number>;
   budget: LayerBudgetStatus;
   ticker: LayerTickerStatus | null;
@@ -105,6 +109,32 @@ export function replicateVia(emitter: LayerEmitter | null | undefined): Replicat
     if (r.outcome === 'disabled') return 'disabled';
     return 'dropped';
   };
+}
+
+// Same depth and regular files as dirBytes. One outstanding operation at a
+// time across both roots. Only a missing path counts as an empty subtree.
+async function measureDirectory(dir: string, depth = 0): Promise<number> {
+  if (depth > 6) return 0;
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+    throw err;
+  }
+  let bytes = 0;
+  for (const entry of entries) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) bytes += await measureDirectory(file, depth + 1);
+    else if (entry.isFile()) {
+      try {
+        bytes += (await fs.promises.stat(file)).size;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
+    }
+  }
+  return bytes;
 }
 
 export function buildContextLayers(deps: {
@@ -148,11 +178,40 @@ export function buildContextLayers(deps: {
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
     fs.chmodSync(root, 0o700);
   }
+  let sizes: Pick<ContextLayersStatus, 'layerBytes' | 'archiveBytes' | 'bytesMeasuredAt'> = {
+    layerBytes: null, archiveBytes: null, bytesMeasuredAt: null,
+  };
+  let measuring: Promise<void> | undefined;
+  async function refreshBytes(): Promise<void> {
+    try {
+      const layerBytes = await measureDirectory(contextLayersRoot(deps.stateDir));
+      const archiveBytes = await measureDirectory(contextArchiveRoot(deps.stateDir));
+      sizes = { layerBytes, archiveBytes, bytesMeasuredAt: Date.now() };
+    } catch {
+      // @silent-fallback-ok — retain the last complete pair and its original time until the next pass.
+    }
+  }
+  function measureBytes(): Promise<void> {
+    measuring ??= refreshBytes().finally(() => { measuring = undefined; });
+    return measuring;
+  }
   return {
     store,
     archive,
     budget,
     spend,
+    measureBytes,
+    startByteMeasurements() {
+      let timer: NodeJS.Timeout;
+      const run = () => {
+        void measureBytes();
+        timer = setTimeout(run, 60 * 60_000);
+        timer.unref();
+      };
+      timer = setTimeout(run, 3 * 60_000);
+      timer.unref();
+      return () => clearTimeout(timer);
+    },
     attachTicker(t) { ticker = t; },
     attachUserCorpus(u) { userCorpus = u; },
     refreshUserCorpus(topicId) { return userCorpus?.readIn(topicId) ?? 0; },
@@ -182,8 +241,7 @@ export function buildContextLayers(deps: {
         layersRoot: { path: lr, mode: modeOf(lr) },
         archiveRoot: { path: ar, mode: modeOf(ar) },
         topics,
-        layerBytes: dirBytes(lr),
-        archiveBytes: dirBytes(ar),
+        ...sizes,
         replication: { ...counts },
         budget: budget.status(),
         ticker: ticker ? ticker.status() : null,

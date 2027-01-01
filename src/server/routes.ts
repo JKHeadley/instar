@@ -55,7 +55,7 @@ import { userCorpusView } from '../monitoring/contextLayers/userCorpus.js';
 import { anchorLedgerView } from '../monitoring/contextLayers/anchorLedger.js';
 import { standingPacketView } from '../monitoring/contextLayers/standingPacket.js';
 import { CodexSeedService, withOpenOrders } from '../monitoring/contextLayers/codexSeed.js';
-import { computeContextBudgetMetrics, parseMetricsQuery } from '../monitoring/contextBudgetMetrics.js';
+import { computeContextBudgetMetricsAsync, parseMetricsQuery, type ContextBudgetMetrics } from '../monitoring/contextBudgetMetrics.js';
 import { h3SummarizeView } from '../monitoring/contextLayers/h3Builder.js';
 import { TopicSummaryTable, H3_OWNS_REASON } from '../memory/TopicSummaryTable.js';
 import { runTopicHistoryImport, ImportTooLargeError } from '../memory/topicHistoryImport.js';
@@ -11773,30 +11773,51 @@ export function createRoutes(ctx: RouteContext): Router {
   // while the ledger poller lags), extractor spend per day by trigger, LayerUpdate
   // spend against its reserve, U size, archive/layer bytes, G/C growth for the
   // live-set budget. Read-only, bounded; 503 when the layers are off.
-  const contextBudgetMetricsMemo = new Map<string, { at: number; layers: unknown; body: ReturnType<typeof computeContextBudgetMetrics> }>();
-  router.get('/context-budget/metrics', (req, res) => {
-    if (!ctx.contextLayers) {
+  const contextBudgetMetricsMemo = new Map<string, { at: number; layers: unknown; body: ContextBudgetMetrics }>();
+  // Join equal requests only within the same layer instance. All instances
+  // share one queue so even a layer replacement cannot start a parallel scan.
+  const metricsPending = new WeakMap<object, Map<string, Promise<ContextBudgetMetrics>>>();
+  let metricsTail = Promise.resolve();
+  router.get('/context-budget/metrics', async (req, res) => {
+    const layers = ctx.contextLayers;
+    if (!layers) {
       res.status(503).json({ error: 'context-budget layers not enabled on this agent', enableWith: 'contextBudget.enabled' });
       return;
     }
     const parsed = parseMetricsQuery({ topic: req.query.topic, sinceHours: req.query.sinceHours });
     if (!parsed.ok) { res.status(400).json({ error: parsed.error }); return; }
     try {
-      // The computation is synchronous (SQLite reads, directory stats): one result
-      // per query shape is reused for 30 s so a polling card cannot stack it.
       const memoKey = `${parsed.query.topicId ?? '*'}:${parsed.query.sinceHours ?? ''}`;
       const hit = contextBudgetMetricsMemo.get(memoKey);
-      if (hit && Date.now() - hit.at < 30_000 && hit.layers === ctx.contextLayers) { res.json({ ...hit.body, cachedForMs: Date.now() - hit.at }); return; }
-      const body = computeContextBudgetMetrics({
-        layers: ctx.contextLayers,
-        stateDir: ctx.config.stateDir,
-        ledger: ctx.tokenLedger ?? null,
-        topicIntentStore: ctx.topicIntentStore ?? null,
-        topicMemory: ctx.topicMemory ?? null,
-      }, parsed.query);
-      if (contextBudgetMetricsMemo.size > 200) contextBudgetMetricsMemo.clear();
-      contextBudgetMetricsMemo.set(memoKey, { at: Date.now(), layers: ctx.contextLayers, body });
-      res.json(body);
+      if (hit && Date.now() - hit.at < 30_000 && hit.layers === layers) { res.json({ ...hit.body, cachedForMs: Date.now() - hit.at }); return; }
+
+      const pending = metricsPending.get(layers) ?? new Map<string, Promise<ContextBudgetMetrics>>();
+      let result = pending.get(memoKey);
+      if (!result) {
+        metricsPending.set(layers, pending);
+        result = metricsTail.then(async () => {
+          try {
+            const body = await computeContextBudgetMetricsAsync({
+              layers,
+              stateDir: ctx.config.stateDir,
+              ledger: ctx.tokenLedger ?? null,
+              topicIntentStore: ctx.topicIntentStore ?? null,
+              topicMemory: ctx.topicMemory ?? null,
+            }, parsed.query);
+            if (ctx.contextLayers === layers) {
+              if (contextBudgetMetricsMemo.size > 200) contextBudgetMetricsMemo.clear();
+              contextBudgetMetricsMemo.set(memoKey, { at: Date.now(), layers, body });
+            }
+            return body;
+          } finally {
+            pending.delete(memoKey);
+          }
+        });
+        pending.set(memoKey, result);
+        // Waiters receive the rejection below. Only the queue recovers.
+        metricsTail = result.then(() => undefined, () => undefined);
+      }
+      res.json(await result);
     } catch (err) {
       res.status(500).json({ error: `context-budget metrics failed: ${(err as Error).message}` });
     }

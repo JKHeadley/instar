@@ -9,7 +9,7 @@
  * the layers on carries the store but never the archive. Plus WIRED source
  * checks that server.ts constructs it this way and serves it.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -63,6 +63,40 @@ describe('context layer store — alive on the production init path', () => {
     const r = await request(app(sd, layers)).get('/context-budget/layers');
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ enabled: true, topics: 1, layersRoot: { mode: '0700' } });
+  });
+
+  it('serves unknown sizes until the scheduled pass and stops refreshing at shutdown', async () => {
+    const { sd } = home();
+    const layers = boot({ developmentAgent: true }, sd)!;
+    const api = app(sd, layers);
+    const first = await request(api).get('/context-budget/layers').expect(200);
+    expect(first.body).toMatchObject({ layerBytes: null, archiveBytes: null, bytesMeasuredAt: null });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const stop = layers.startByteMeasurements();
+      const reads = vi.spyOn(fs.promises, 'readdir');
+      vi.advanceTimersByTime(3 * 60_000);
+      expect(reads).toHaveBeenCalledTimes(1);
+      const measured = Date.now();
+      expect(layers.status().bytesMeasuredAt).toBeNull();
+      await layers.measureBytes();
+      expect(layers.status().bytesMeasuredAt).toBe(measured);
+      expect(reads).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(60 * 60_000);
+      expect(reads).toHaveBeenCalledTimes(3);
+      await layers.measureBytes();
+      const second = Date.now();
+      expect(layers.status().bytesMeasuredAt).toBe(second);
+      stop();
+      vi.advanceTimersByTime(60 * 60_000);
+      expect(layers.status().bytesMeasuredAt).toBe(second);
+      expect(reads).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+    const last = await request(api).get('/context-budget/layers').expect(200);
+    expect(last.body).toMatchObject({ layerBytes: 0, archiveBytes: 0, bytesMeasuredAt: expect.any(Number) });
   });
 
   it('a fleet agent (switch omitted, not a development agent) creates nothing and answers 503', async () => {

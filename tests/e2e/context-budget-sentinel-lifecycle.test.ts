@@ -160,8 +160,10 @@ describe('ContextBudgetSentinel across a real crash', () => {
       });
       offset += QUARANTINE_RECONCILE_BOUND_MS; await sentinel.tick();
       expect(await definiteTmuxAnswer(name)).toBe(false); // really ended
-      offset += CONTEXT_BUDGET_SENTINEL_TICK_MS; await sentinel.tick();
-      expect(new FoldRecordStore(stateDir).get(TOPIC, rec.foldId)).toMatchObject({ state: 'rolled-back' });
+      // The sentinel asks tmux itself. While tmux is too slow to answer, the fold stays quarantined and a later tick asks again.
+      const store = new FoldRecordStore(stateDir);
+      for (let i = 0; i < 12 && store.get(TOPIC, rec.foldId)?.state !== 'rolled-back'; i++) { offset += CONTEXT_BUDGET_SENTINEL_TICK_MS; await sentinel.tick(); }
+      expect(store.get(TOPIC, rec.foldId)).toMatchObject({ state: 'rolled-back' });
     } finally { spawnSync('tmux', ['kill-session', '-t', `=${name}`]); }
   }, 120_000);
 

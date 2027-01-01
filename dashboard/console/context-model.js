@@ -39,7 +39,7 @@ export function agoWords(ms, now) {
   return `${Math.floor(h / 24)} days ago`;
 }
 
-const ENGINE_WORDS = { 'claude-code': 'Claude Code', codex: 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'antigravity-cli': 'Antigravity' };
+const ENGINE_WORDS = { 'claude-code': 'Claude Code', codex: 'Codex', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'antigravity-cli': 'Antigravity' };
 export const engineWord = (e) => ENGINE_WORDS[e] || 'Another AI app';
 
 /** A topic's display name, never its routing id. */
@@ -66,15 +66,36 @@ export function appWord(g) {
   return `${engineWord(g.engine)}${g.version && g.version !== 'unknown' ? ` ${g.version}` : ''}`;
 }
 
+function recoveryCounts(g) {
+  if (!Number.isFinite(g.incomplete) || !Number.isFinite(g.unrecorded)) return null;
+  const received = g.complete + g.unrecorded;
+  return { received, total: received + g.incomplete, at: g.lastIncomplete?.at };
+}
+
+function lastTime(at, now) {
+  return Number.isFinite(at) ? ` Last time: ${agoWords(at, now)}.` : '';
+}
+
 /** One compression-recovery check group, in words. */
-export function canaryLine(g) {
+export function canaryLine(g, now = Date.now()) {
   const who = appWord(g);
   const failed = Math.max(0, (Number(g.detected) || 0) - (Number(g.complete) || 0) - (Number(g.pending) || 0));
   switch (g.state) {
     case 'healthy': return { tone: 'ok', text: `${who}: recovery works. Checked on ${plural(g.complete, 'compression')}.` };
     case 'accruing': return { tone: 'unknown', text: `${who}: looks right so far (${g.complete} checked); not enough compressions yet to call it proven.` };
     // warning-path: pageHead
-    case 'diverged': return { tone: 'attn', text: `${who}: ${plural(failed || 1, 'compression')} came back without the context I put back. Recovery is not working here.` };
+    case 'diverged': {
+      const counts = recoveryCounts(g);
+      if (counts && counts.received > 0) {
+        if (!g.incomplete) {
+          return { tone: 'ok', text: `${who}: the notes came back in all ${counts.total} cases. For ${g.unrecorded} of them, my own record is incomplete.` };
+        }
+        // warning-path: pageHead
+        return { tone: 'attn', text: `${who}: ${g.incomplete} of ${counts.total} came back without all their notes.${lastTime(counts.at, now)}` };
+      }
+      // warning-path: pageHead
+      return { tone: 'attn', text: `${who}: ${plural(counts ? g.incomplete : failed || 1, 'compression')} came back without the context I put back. Recovery is not working here.` };
+    }
     case 'uninitialized': return { tone: 'unknown', text: `${who}: no compression seen yet, so recovery is not checked yet.` };
     case 'n/a': return { tone: 'muted', text: `${who}: putting context back after a compression is switched off here.` };
     default: return { tone: 'unknown', text: `${who}: can’t tell.` };
@@ -131,16 +152,38 @@ export function listNeeds(d, names = {}, now = Date.now()) {
   const byMachine = new Map();
   for (const g of groups) {
     if (!g || g.state !== 'diverged') continue;
+    const counts = recoveryCounts(g);
+    if (counts && !g.incomplete) continue;
+    if (counts && counts.received > 0 && (!Number.isFinite(counts.at) || now - counts.at > 3 * 86400000)) continue;
     const k = String(g.machine || 'this-machine');
-    byMachine.set(k, [...(byMachine.get(k) || []), appWord(g)]);
+    if (!byMachine.has(k)) byMachine.set(k, []);
+    byMachine.get(k).push({ g, counts });
   }
-  for (const [machine, apps] of byMachine) {
+  for (const [machine, affected] of byMachine) {
+    const allMissing = affected.filter(({ counts }) => counts?.received === 0);
+    let summary;
+    let prefix = '';
+    if (allMissing.length) {
+      summary = 'Shortened conversations are coming back without their notes.';
+      prefix = allMissing.map(({ g, counts }) => {
+        const n = counts.total;
+        const frequency = n === 1 ? 'the one time so far' : n === 2 ? 'both times' : 'every time';
+        const cases = n > 2 ? `, ${n} of ${n} cases` : '';
+        return `This happened ${frequency} with ${appWord(g)}${cases}.${lastTime(counts.at, now)} `;
+      }).join('');
+    } else if (affected.every(({ counts }) => counts)) {
+      const missed = affected.reduce((sum, { g }) => sum + g.incomplete, 0);
+      const total = affected.reduce((sum, { counts }) => sum + counts.total, 0);
+      const latest = Math.max(...affected.map(({ counts }) => counts.at));
+      summary = `In ${missed} of ${total} cases, a shortened conversation came back without all its notes.`;
+      prefix = `${lastTime(latest, now).trim()} `;
+    }
     out.push({
       key: `canary:${machine}`,
       requiresUserAction: false,
-      title: 'Recovery after a long conversation is compressed is not working on this machine',
-      detail: `Affected: ${[...new Set(apps)].join(', ')}. A conversation that gets compressed may lose what we were working on. I will not shorten any context on this machine until it works again.`,
-      ask: 'Recovery after a conversation is compressed is not working',
+      title: summary || 'Recovery after a long conversation is compressed is not working on this machine',
+      detail: `${prefix}When a conversation gets too long, it's shortened, and the agent gets notes on what you were working on. Without them it may lose the thread. You don't need to do anything.`,
+      ask: summary || 'Recovery after a conversation is compressed is not working',
     });
   }
   return out;
@@ -319,7 +362,7 @@ export function buildContextPage(reads, now = Date.now(), names = {}) {
   let recovery;
   if (sentinel) {
     const groups = sentinel.canary && Array.isArray(sentinel.canary.groups) ? sentinel.canary.groups : null;
-    recovery = { state: 'ok', lines: groups ? groups.map(canaryLine) : [{ tone: 'unknown', text: 'The recovery check is not running on this machine.' }] };
+    recovery = { state: 'ok', lines: groups ? groups.map((g) => canaryLine(g, now)) : [{ tone: 'unknown', text: 'The recovery check is not running on this machine.' }] };
     const notes = [];
     if (sentinel.canary && sentinel.canary.ledgerResetAt) notes.push('The check’s earlier history could not be read and was started again, so older results are gone.');
     if (sentinel.canary && sentinel.canary.unreadableTranscripts) notes.push(`${plural(sentinel.canary.unreadableTranscripts, 'session record')} could not be read on the last check.`);

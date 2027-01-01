@@ -216,6 +216,9 @@ interface CanaryLedger {
 }
 
 export interface CanaryGroup {
+  incomplete?: number;
+  unrecorded?: number;
+  lastIncomplete?: { at: number; missing: 'recovery-block' | 'both' | 'truncated' } | null;
   machine: string; engine: string; version: string; state: CanaryState; detected: number; complete: number; pending: number; synthetic: number;
   /** `synthesized` when any of the engine's compaction capabilities is derived by Instar rather than provided by the engine. */
   marking: 'native' | 'synthesized';
@@ -564,7 +567,7 @@ export class CompactionCanary {
       const marking: CanaryGroup['marking'] = profile.detection === 'synthesized' || profile.postCompactEvent === 'synthesized' || profile.preCompactSignal === 'synthesized' ? 'synthesized' : 'native';
       if (!profile.recoveryVerifiable) {
         // Counted, never judged: no artifact this engine leaves can be verified yet.
-        out.push({ machine, engine, version, state: !switchOn ? 'n/a' : ds.length === 0 ? 'uninitialized' : 'counted', detected: ds.length, complete: 0, pending: 0, synthetic: 0, marking, profile, synthesizedSignals: signals.get(k) ?? 0 });
+        out.push({ machine, engine, version, state: !switchOn ? 'n/a' : ds.length === 0 ? 'uninitialized' : 'counted', detected: ds.length, complete: 0, incomplete: 0, unrecorded: 0, lastIncomplete: null, pending: 0, synthetic: 0, marking, profile, synthesizedSignals: signals.get(k) ?? 0 });
         continue;
       }
       const seedCarried = profile.recoveryArtifacts === 'next-prompt-seed';
@@ -577,19 +580,35 @@ export class CompactionCanary {
       const settled = judged.filter((d) => isComplete(d) || d.recoveryTruncated === true
         || (seedCarried ? d.promptAfterAt !== undefined && now - d.promptAfterAt > CODEX_SEED_GRACE_MS : now - d.at > CANARY_ARTIFACT_GRACE_MS));
       const pending = judged.length - settled.length;
+      let incomplete = 0;
+      let unrecorded = 0;
+      let lastIncomplete: CanaryGroup['lastIncomplete'] = null;
+      for (const d of settled) {
+        if (isComplete(d)) continue;
+        if (d.recoveryBlock && !d.recoveryTruncated) {
+          unrecorded++;
+          continue;
+        }
+        incomplete++;
+        if (lastIncomplete && lastIncomplete.at > d.at) continue;
+        const missing = d.recoveryTruncated ? 'truncated'
+          : seedCarried || d.postCompact ? 'recovery-block'
+          : 'both';
+        lastIncomplete = { at: d.at, missing };
+      }
       const synthetic = complete.filter((d) => d.synthetic).length;
       let state: CanaryState;
       if (!switchOn) state = 'n/a';
       else if (settled.length === 0) state = 'uninitialized';
-      else if (settled.some((d) => !isComplete(d))) state = 'diverged';
+      else if (incomplete > 0 || unrecorded > 0) state = 'diverged';
       // "all with both artifacts": a compaction still pending its artifacts holds healthy back.
       // An engine with no positive-control path (Codex) stops at accruing: §9.1 healthy needs one.
       else if (profile.positiveControl && complete.length >= healthyMin && synthetic >= 1 && pending === 0) state = 'healthy';
       else state = 'accruing'; // every settled detection is complete, but not yet N of them or no synthetic positive
-      out.push({ machine, engine, version, state, detected: ds.length, complete: complete.length, pending, synthetic, marking, profile, synthesizedSignals: signals.get(k) ?? 0, ...(seedCarried ? { superseded: ds.length - judged.length } : {}), truncated: ds.filter((d) => d.recoveryTruncated === true).length });
+      out.push({ machine, engine, version, state, detected: ds.length, complete: complete.length, incomplete, unrecorded, lastIncomplete, pending, synthetic, marking, profile, synthesizedSignals: signals.get(k) ?? 0, ...(seedCarried ? { superseded: ds.length - judged.length } : {}), truncated: ds.filter((d) => d.recoveryTruncated === true).length });
     }
     // Claude Code always has a row (a Codex-only epoch must not hide it).
-    if (!out.some((g) => g.engine === 'claude-code')) out.push({ machine: this.o.machineId, engine: 'claude-code', version: 'unknown', state: switchOn ? 'uninitialized' : 'n/a', detected: 0, complete: 0, pending: 0, synthetic: 0, marking: 'native', profile: profileOf('claude-code'), synthesizedSignals: 0 });
+    if (!out.some((g) => g.engine === 'claude-code')) out.push({ machine: this.o.machineId, engine: 'claude-code', version: 'unknown', state: switchOn ? 'uninitialized' : 'n/a', detected: 0, complete: 0, incomplete: 0, unrecorded: 0, lastIncomplete: null, pending: 0, synthetic: 0, marking: 'native', profile: profileOf('claude-code'), synthesizedSignals: 0 });
     return { epochStartedAt: l.epochStartedAt, switchOn, groups: out, recent: l.detections.slice(-20), ledgerResetAt: l.ledgerResetAt ?? null, unreadableTranscripts: this.lastSkipped };
   }
 }

@@ -9,7 +9,7 @@
  * the per-trigger rollup and the LayerUpdate feature rows are real. 401
  * without the bearer, 503 when the layers are off, 400 on a bad query.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -116,6 +116,57 @@ describe('GET /context-budget/metrics — integration', () => {
     expect((await captureTick({ ...wiring.captureDeps, extractor, store, topicMemory: memory }, TOPIC, '[transcript-growth tick: 1 of 1]')).status).toBe('captured');
     return { sd, ledger, layers, memory, store, fm };
   }
+
+  // Release the first batch in one turn, independently of socket arrival order.
+  function simultaneous(layers: ContextLayers, stateDir: string, count: number) {
+    const server = express();
+    const waiting: Array<() => void> = [];
+    server.use((_req, _res, next) => {
+      if (waiting.length === count) return next();
+      waiting.push(next);
+      if (waiting.length === count) for (const resume of waiting) resume();
+    });
+    server.use(app({ stateDir, contextLayers: layers }));
+    return (topic: number) => request(server).get(`/context-budget/metrics?topic=${topic}`)
+      .set('Authorization', `Bearer ${TOKEN}`);
+  }
+
+  it('shares simultaneous equal queries and serializes different queries', async () => {
+    const sd = fs.mkdtempSync(path.join(os.tmpdir(), 'cbm-queue-')); dirs.push(sd);
+    const layers = buildContextLayers({ stateDir: sd });
+    const starts = vi.spyOn(layers.budget, 'status');
+    const ends = vi.spyOn(layers.spend, 'byDay');
+    const get = simultaneous(layers, sd, 3);
+    const [first, second, other] = await Promise.all([get(11), get(11), get(22)]);
+    expect([first.status, second.status, other.status]).toEqual([200, 200, 200]);
+    expect(first.body.topics[0].topicId).toBe(11);
+    expect(other.body.topics[0].topicId).toBe(22);
+    expect(starts).toHaveBeenCalledTimes(2);
+    expect(ends).toHaveBeenCalledTimes(2);
+    expect(ends.mock.invocationCallOrder[0]).toBeLessThan(starts.mock.invocationCallOrder[1]);
+    // A later cache hit has cachedForMs. Both live waiters get the original.
+    expect(first.body).toEqual(second.body);
+    expect(first.body).not.toHaveProperty('cachedForMs');
+    expect((await get(11)).body).toHaveProperty('cachedForMs');
+    expect(starts).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares a failed scan with both callers and retries on the next request', async () => {
+    const sd = fs.mkdtempSync(path.join(os.tmpdir(), 'cbm-retry-')); dirs.push(sd);
+    const layers = buildContextLayers({ stateDir: sd });
+    const scans = vi.spyOn(layers.spend, 'byDay').mockImplementationOnce(() => {
+      throw new Error('fixture spend read failed');
+    });
+    const get = simultaneous(layers, sd, 2);
+    const pair = await Promise.all([get(11), get(11)]);
+    const retry = await get(11);
+    expect(pair.map((r) => r.status)).toEqual([500, 500]);
+    expect(pair[0].body).toEqual({ error: 'context-budget metrics failed: fixture spend read failed' });
+    expect(pair[1].body).toEqual(pair[0].body);
+    expect(retry.status).toBe(200);
+    expect(retry.body).not.toHaveProperty('cachedForMs');
+    expect(scans).toHaveBeenCalledTimes(2);
+  });
 
   it('401 without the bearer; 503 when the layers are off', async () => {
     const sd = fs.mkdtempSync(path.join(os.tmpdir(), 'cbm-it-off-')); dirs.push(sd);
