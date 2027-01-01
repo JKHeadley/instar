@@ -84,7 +84,7 @@ type ReplayPlacement = ReplayRow['v1'];
 describe('the replay predicts the live list (§9 fidelity)', () => {
   it('keeps a direct project link through both owner contracts when the project has no chat', async () => {
     const app = mount({ ownerCardCandidate: provider(), read: async (path) => path === '/chief-of-staff'
-      ? { status: 200, body: { lease: { live: true }, projects: [{ conversationKey: 'launch', parked: true, title: 'Launch' }] } }
+      ? { status: 200, body: { lease: { live: true }, projects: [{ conversationKey: 'launch', lastVerdict: 'waiting-on-user', title: 'Launch' }] } }
       : live()[path] ?? { status: 503, body: { error: 'off' } } });
     for (const contract of [undefined, 'in-place-v2']) {
       const { body } = await liveIds(app, contract);

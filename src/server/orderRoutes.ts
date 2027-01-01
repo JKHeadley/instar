@@ -27,6 +27,8 @@ export interface OrderRouteDeps {
   selfMachineId: () => string;
   /** This machine's sent ledger, for the other machines' fan-out read. */
   sentRows?: () => unknown[] | null;
+  /** The conversation that owed an order delivered it itself. */
+  onKept?: (conversationKey: string) => Promise<void>;
   /** The conversation an instar session id serves, for the session-start fetch. */
   conversationOfSessionId?: (instarSessionId: string) => string | null;
   /** Open promises a person of this conversation waits for, the oldest first. */
@@ -123,7 +125,9 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
     const action = String(req.params.action) as Action;
     if (!ACTIONS.includes(action)) { res.status(404).json({ error: 'unknown-order-action', actions: ACTIONS }); return; }
     try {
-      const out = await svc.act(String(req.params.id), action, (req.body ?? {}) as Record<string, unknown>, deps.caller(req));
+      const caller = deps.caller(req);
+      const out = await svc.act(String(req.params.id), action, (req.body ?? {}) as Record<string, unknown>, caller);
+      if (action === 'deliver' && caller.conversationKey && caller.conversationKey === out.view.assigneeKey) await deps.onKept?.(caller.conversationKey);
       res.json(publicView(out.block));
     } catch (err) { fail(res, err); }
   });

@@ -283,7 +283,7 @@ describe('the read: new row fields', () => {
   it('checks, stopped and actions', () => {
     const p = composeProjects([row({ lastVerdict: 'stalled', parked: true, restartsWithoutProgress: 3 })], null, ctxNow).projects[0];
     expect(p.state).toBe('stopped-retrying');
-    expect(p.stopped).toMatchObject({ reason: 'no-progress', restarts: 3 });
+    expect((p as { stopped?: unknown }).stopped).toMatchObject({ reason: 'no-progress', restarts: 3, words: 'I restarted it 3 times without progress, so I stopped. I go on as soon as there is new work.' });
     expect(p.checks).toMatchObject({ last: new Date(T0).toISOString(), here: true });
     expect(p.actions.checkNow).toEqual({ allowed: true, why: null, notBefore: new Date(T0 + 14 * MIN).toISOString() });
     expect(p.actions.pause).toBe('pause');

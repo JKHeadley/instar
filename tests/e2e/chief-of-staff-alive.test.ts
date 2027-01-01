@@ -26,7 +26,9 @@ import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { ReplicatedRecordEmitter } from '../../src/core/ReplicatedRecordEmitter.js';
 import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
-import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildCheckEvent, buildIntent, buildOutcome, buildBackgroundLiveEvent, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildRenewal, buildCheckEvent, buildIntent, buildOutcome, buildBackgroundLiveEvent, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { MessageStore } from '../../src/messaging/MessageStore.js';
+import { MessageRouter } from '../../src/messaging/MessageRouter.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS } from '../../src/core/ChiefOfStaffLoop.js';
 
 const AUTH = 'test-e2e-cos';
@@ -201,6 +203,10 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(preview.body.items[0].disposition).toBe('already-tracked');
       expect(loadUnion()).toHaveLength(1);
 
+      // Ending a park: the full key names no session, and the answer is the same whether or not the project exists.
+      for (const key of [CK, 'telegram:999']) await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(key)}/unpark`).set({ ...auth(), 'X-Instar-Request': '1' })
+        .send({ reason: 'New plan.' }).expect(403, { error: 'project-or-chief-session-required' });
+      expect(loadUnion()).toHaveLength(1);
       const d = await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}`).set(auth());
       expect(d.status).toBe(200); expect(d.body.conversationKey).toBe(CK); expect(Array.isArray(d.body.checks)).toBe(true); expect(Array.isArray(d.body.intents)).toBe(true);
       // Owner pause (spec cos-owner-pause-record): the read carries pausedBy and the unknown-event count; the ask route is
@@ -367,7 +373,72 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     } finally { await server.stop(); }
   });
 
-  it('keeps only the genuinely parked project on Needs you during a brief gap in Momentum coverage', async () => {
+  it('retries a failed park envelope on the next tick and never duplicates accepted or pending alerts', async () => {
+    const { stateDir } = mkConfig();
+    const store = new MessageStore(stateDir);
+    await store.initialize();
+    const subjects: string[] = [];
+    const router = new MessageRouter(store, {
+      deliverToSession: async () => ({ success: subjects.length === 2, shouldRetry: subjects.length > 2 }),
+    } as never, { localAgent: 'garden', localMachine: 'm1', serverUrl: 'http://localhost' });
+    const alert = (words: string, key: string, kind?: 'park') =>
+      ChiefOfStaffLoop.sendProjectAlert(store, 'garden', 'm1', () => 'supervisor', (...args) => {
+        subjects.push(args[4]);
+        return router.send(...args);
+      }, words, key, kind);
+
+    let now = Date.now();
+    const at = new Date(now - 60_000).toISOString();
+    const entries: UnionEntry[] = [];
+    const emit: ConstructorParameters<typeof ChiefOfStaffLoop>[0]['journal']['emit'] = (_, build) => {
+      const data = build({ physical: now, logical: entries.length, node: 'm1' }, 'm1');
+      if (!data) return { outcome: 'dropped' };
+      entries.push({ data, origin: 'm1' });
+      return { outcome: 'emitted', seq: entries.length };
+    };
+    const key = 'telegram:7';
+    emit('binding', buildBindingPut({ conversationKey: key, goal: 'Plant flowers', checkCadenceHours: 24,
+      doneDefinition: [{ id: 'pots', kind: 'deterministic', text: 'Fill pots' }], confirmedBy: 'owner',
+      linked: { repos: [], branches: [], domains: [] }, confirmedAt: at } as never));
+    emit('renewal', buildRenewal({ renewedAt: at, renewedVia: 'telegram', principal: 'owner:1', machine: 'm1', machineSignature: 'fixture' }));
+    emit('intent', buildIntent({ conversationKey: key, action: 'restart-run', leaseEpoch: 1, sequence: 1, claimedAt: at, machine: 'm1', holderSignature: 's' }));
+    for (const transition of ['executing', 'started'] as const) emit(transition, buildOutcome({
+      intentKey: key + ':1:1', transition, writer: 'ownership-machine', machine: 'm1', at, runId: 'run',
+    }));
+    emit('check', buildCheckEvent({ conversationKey: key, verdict: 'stalled', evidenceHash: 'a'.repeat(64),
+      evidenceIds: [], progressSeen: false, machine: 'm1', at }));
+    const loop = new ChiefOfStaffLoop({
+      now: () => now, machineId: 'm1', enabled: () => true, holdsLease: () => true,
+      config: () => ({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS, maxRestartsWithoutProgress: 1 }),
+      journal: { emit, loadUnion: () => entries.slice() }, verifyRenewal: () => true,
+      gather: async () => { throw new Error('no check due'); }, judge: async () => null,
+      protocol: { standDown: () => null } as never, mirrorInitiativeStatus: () => {},
+      sendNote: async () => {}, sendImmediate: async () => {}, localHour: () => 7, statusUrl: () => null,
+      sendStallToChief: alert,
+    });
+    for (let tick = 0; tick < 3; tick++) { await loop.tick(); now += 3_600_000; }
+    expect(subjects).toEqual(['Automatic project restarts stopped', 'Automatic project restarts stopped']);
+    const receipt = entries.find(e => e.data.kind === 'stall' && e.data.delivered === true);
+    expect(receipt).toBeDefined();
+    const parkKey = (receipt!.data.itemKeys as string[])[0]!;
+    expect(await alert('Park', parkKey, 'park')).toBe(true);
+    // Pending is not delivered: nothing is sent twice, and the answer turns only with the stored outcome.
+    expect(await alert('Stall', 'older')).toBe(false);
+    expect(await alert('Stall', 'older')).toBe(false);
+    expect(subjects.slice(2)).toEqual(['Project stalled after three wakes']);
+    const settle = async (phase: 'failed' | 'delivered') => {
+      const id = (await store.getThread('cos-stall-older'))!.messageIds.at(-1)!;
+      await store.updateDelivery(id, { ...(await store.get(id))!.delivery, phase, typingStartedAt: undefined, failureReason: undefined });
+    };
+    await settle('failed');
+    expect(await alert('Stall', 'older')).toBe(false);
+    expect(subjects.slice(2)).toHaveLength(2);
+    await settle('delivered');
+    expect(await alert('Stall', 'older')).toBe(true);
+    expect(subjects.slice(2)).toHaveLength(2);
+  });
+
+  it('tells only the genuinely parked project apart during a brief gap in Momentum coverage, and asks the owner about none', async () => {
     const { stateDir } = mkConfig();
     const root = path.join(stateDir, 'state', 'coherence-journal');
     fs.mkdirSync(path.join(root, 'peers'), { recursive: true });
@@ -400,30 +471,24 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       seq: i + 1, kind: 'project-momentum-record', machine: 'm1',
       data: { ...record, conversationKey: key, recordKey: 'entry' + i, hlc: hlc(i), op: 'put', origin: 'm1' },
     }) + '\n').join(''));
-    let restartProjects: string[] | null = null;
     const loop = new ChiefOfStaffLoop({
       now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true,
-      config: () => ({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS, maxRestartsWithoutProgress: 1, restartProjects }),
+      config: () => ({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS, maxRestartsWithoutProgress: 1 }),
       dashboardMomentumPacing: () => ({}), journal: { readDashboard: () => reader.read(true) },
     } as unknown as ConstructorParameters<typeof ChiefOfStaffLoop>[0]);
     const parked = async () => {
       const { projects } = await loop.dashboardSnapshot();
-      return chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects } }, Date.now())
-        .map((row: { key: string }) => row.key).filter((id: string) => id.includes('parked')).sort();
+      expect(chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects } }, Date.now())).toEqual([]);
+      return projects.filter(p => p.parked).map(p => p.conversationKey).sort();
     };
-    const visible = ['need:cos:parked:' + other];
+    const visible = [other];
     expect(await parked()).toEqual(visible);
     fs.appendFileSync(file, 'incomplete\n');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 9 * 60_000);
     try {
       expect(await parked()).toEqual(visible);
       clock.mockReturnValue(now + 11 * 60_000);
-      expect(await parked()).toEqual(['need:cos:parked:' + key, ...visible]);
-      // The owner list drops a project the agent may not start again at the next read; the answer still says parked.
-      restartProjects = [other];
-      clock.mockReturnValue(now + 12 * 60_000);
-      expect(await parked()).toEqual(visible);
-      expect((await loop.dashboardSnapshot()).projects.map((p: { parked: boolean }) => p.parked)).toEqual([true, true]);
+      expect(await parked()).toEqual([key, ...visible]);
     } finally { clock.mockRestore(); }
   });
 
