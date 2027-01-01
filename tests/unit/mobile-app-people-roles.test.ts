@@ -414,7 +414,8 @@ describe('route tiers (team-roles-and-access §3.7)', () => {
     // Every paired person may send timings. Reading them remains owner-only.
     expect(tierFor('POST', '/mobile/performance')).toBe('guest');
     expect(tierFor('GET', '/mobile/performance')).toBe('owner');
-    expect(open).toBe(47);
+    // 48. POST /mobile/work-board/cards/<id>/owner lets members pass cards they own to another reader.
+    expect(open).toBe(48);
   });
 
   it.each([
