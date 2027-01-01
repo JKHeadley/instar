@@ -30,6 +30,8 @@ import { PENDING_DELIVERY_TTL_MS } from './AppMediaReplicator.js';
 import { platformMediaMessageId, type AppEvent } from './AppConversationStore.js';
 import { canonicalConversationKey } from './appConversationText.js';
 import { displayName, type AppAttachment } from './appMediaTypes.js';
+import { quotedMessageLine, type QuotedMessage } from './quotedReply.js';
+import { quotedTelegramMessage, quoteForForward, type AnsweredHistory, type AnsweredNow } from './telegramQuotedReply.js';
 import {
   escapeTypedPathTags, mediaIdOf, STORED_ELSEWHERE_LINE, stripFallbackSentences, takeLeadingLegacyTag,
   type InboundMediaLocal, type InboundMediaRef,
@@ -434,6 +436,16 @@ export function getPlatformMediaForSession(): PlatformMediaForSession | null { r
 /** The id helper the fetch route and the tell line share. */
 export { mediaIdOf };
 
+/** The conversation history the answered message is read from; read live, so a reopened store is used at once. */
+let answeredHistory: (() => AnsweredHistory | null | undefined) | null = null;
+export function setAnsweredHistory(h: typeof answeredHistory): void { answeredHistory = h; }
+
+/** What a forward to another machine adds for a Telegram message that answers another one; nothing for any other message. */
+export function answeredForForward(sessionKey: string, messageId: string): { answered?: QuotedMessage } {
+  const q = /^\d+$/.test(sessionKey) ? quoteForForward(quotedTelegramMessage(answeredHistory?.(), Number(sessionKey), messageId)) : null;
+  return q ? { answered: q } : {};
+}
+
 let fallback: PlatformMediaForSession | null = null;
 const chains = new Map<number, Promise<void>>();
 
@@ -441,7 +453,8 @@ const chains = new Map<number, Promise<void>>();
  * The text a Telegram topic's session is given for one inbound message (§3c): file lines built by
  * server code from `media[]`, then the person's text with every typed path tag inert. Used at every
  * place a message reaches a session: the live inject, a respawn or spawn bootstrap, the owner side
- * of a forward, the inbound queue's drain and the forward route's own fallback.
+ * of a forward, the inbound queue's drain and the forward route's own fallback. A message that answers
+ * another one gets the answered message in front, here and nowhere else.
  *
  * One topic's messages are built in arrival order, so a photo (whose copy is async) and the text after
  * it reach the session in that order: each caller injects synchronously once its build resolves, and
@@ -452,13 +465,14 @@ export function buildTelegramSessionText(
   text: string,
   media: ReadonlyArray<InboundMediaLocal> | null | undefined,
   platformMessageId: number | string | null | undefined,
+  answers?: AnsweredNow,
 ): Promise<string> {
   const p = active ?? (fallback ??= new PlatformMediaForSession({ service: () => null, downloadDirs: () => [], injectToTopic: () => false }));
   const prev = chains.get(topicId) ?? Promise.resolve();
   const run = prev.then(() => p.buildInboundSessionText({
     conversationKey: `telegram:${topicId}`, text, media,
     platformMessageId: platformMessageId == null ? null : String(platformMessageId).replace(/^\D*/, '') || null,
-  }));
+  })).then((sessionText) => withRepliedAgentMessage(sessionText, quotedTelegramMessage(answeredHistory?.(), topicId, platformMessageId, answers)));
   const tail = run.then(() => undefined, () => undefined);
   chains.set(topicId, tail);
   void tail.then(() => { if (chains.get(topicId) === tail) chains.delete(topicId); });
@@ -466,14 +480,14 @@ export function buildTelegramSessionText(
 }
 
 /**
- * CMT-2681: put the agent's own earlier message (already bounded by the Telegram adapter) in front of
- * the session text, so the session answers the message the person replied to. Session text only:
- * the message content used for confirmations, commands and the stop check never carries it.
+ * CMT-2681: put the message a person answers in front of the session text, so the session knows which one
+ * is meant, whoever wrote it. Session text only: the message content used for confirmations, commands and
+ * the stop check never carries it. Slack hands over the agent's own words as plain text and keeps its sentence.
  */
-export function withRepliedAgentMessage(sessionText: string, replyToText: unknown): string {
-  return typeof replyToText === 'string' && replyToText
-    ? `[replying to your earlier message: "${replyToText}"]\n${sessionText}`
-    : sessionText;
+export function withRepliedAgentMessage(sessionText: string, quoted: QuotedMessage | string | null | undefined): string {
+  if (typeof quoted === 'string') return quoted ? `[replying to your earlier message: "${quoted}"]\n${sessionText}` : sessionText;
+  // A path tag inside an old message stays plain text: only the server's own file lines name a path.
+  return quoted ? `${escapeTypedPathTags(quotedMessageLine(quoted))}\n${sessionText}` : sessionText;
 }
 
 const slackChains = new Map<string, Promise<void>>();

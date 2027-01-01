@@ -52,6 +52,18 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Type-only graph membership shapes named by shared config types. Erased at runtime with no imports."
     },
     {
+      "file": "src/core/quotedReply.ts",
+      "reason": "The stored address of an answered message, its check, and the one line a session reads about it. Pure functions with no imports, I/O or state; reached through the excluded AppRecordSignatures, outside the Stage-B canaried delivery path, covered by tests/unit/app-dispatch-engine.test.ts."
+    },
+    {
+      "file": "src/core/MessageSentinel.ts",
+      "reason": "Reached through the excluded AppRecordSignatures, which uses only its exact-stop word check to judge the signed path of a stop. The certified files neither import nor call it; covered by tests/unit/MessageSentinel.test.ts."
+    },
+    {
+      "file": "src/monitoring/EmergencyStopDegradationReporter.ts",
+      "reason": "Hands one failed telemetry write of the emergency stop to the DegradationReporter and swallows its own failure. Reached only through the excluded MessageSentinel; no inbound delivery, composer or session lifecycle behavior."
+    },
+    {
       "file": "src/core/AppRecordSignatures.ts",
       "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
     },

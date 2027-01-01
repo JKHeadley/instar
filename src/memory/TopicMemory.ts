@@ -905,7 +905,7 @@ export class TopicMemory {
              timestamp, session_name AS sessionName,
              sender_name AS senderName, sender_username AS senderUsername, telegram_user_id AS telegramUserId,
              user_id AS userId, privacy_scope AS privacyScope, forwarded,
-             channel_message_id AS channelMessageId, origin
+             channel_message_id AS channelMessageId, origin, reply_to_message_id AS replyToMessageId
       FROM messages
       WHERE topic_id = ? AND message_id = ?
       LIMIT 1
