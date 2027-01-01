@@ -126,7 +126,7 @@ export function shortProjectTitle(goal, max = 60) {
   return cutAtWord(m && m[1].length <= max ? m[1] : g, max);
 }
 
-/** Chief of Staff rows: parked / breaker-tripped projects, projects waiting on the owner, a paused or soon-expiring check-in lease. */
+/** Chief of Staff rows: projects waiting on the owner, a paused or soon-expiring check-in lease. */
 export function chiefOfStaffNeedRows(cos, now) {
   // Off (503) arrives as `{ ok: false, reason: 'switched off…' }` from the console's reader (no status); a real failure is unreadable.
   if (!cos || !cos.ok) return cos && (cos.status === 503 || /switched off/i.test(String(cos.reason || ''))) ? [] : UNREADABLE;
@@ -148,11 +148,8 @@ export function chiefOfStaffNeedRows(cos, now) {
     const ref = parseConversationRef(conversation.includes(':') ? conversation : `app:${conversation}`);
     const target = ref ? hashFor(ref) : key ? projectHref(key) : href;
     const id = conversation || key;
-    // Unparking helps only where the agent may start the work again; elsewhere the stop asks nothing of the owner.
-    const mayUnpark = p.restartAllowed !== false;
-    if (mayUnpark && p.breakerTripped) out.push(row(`cos:breaker:${id}`, `${title(p)} hit its weekly restart limit`, 'Unpark it or close it.', target));
-    else if (mayUnpark && p.parked) out.push(row(`cos:parked:${id}`, `${title(p)} is parked after ${p.restartsWithoutProgress || 0} restarts without progress`, 'Unpark it or close it.', target));
-    else if (p.lastVerdict === 'waiting-on-user' && !(p.waitKind === 'confirm' && p.waitDone === true)) out.push({ ...row(`cos:waiting:${id}`, `${title(p)} is waiting on you`, ref ? 'The project is waiting for your reply in its conversation.' : 'Open the project to review the request.', target),
+    // A park or the weekly restart limit is the agents' own hold: new work or an agent ends it, so it asks nothing here.
+    if (p.lastVerdict === 'waiting-on-user' && !(p.waitKind === 'confirm' && p.waitDone === true)) out.push({ ...row(`cos:waiting:${id}`, `${title(p)} is waiting on you`, ref ? 'The project is waiting for your reply in its conversation.' : 'Open the project to review the request.', target),
       // The current wait's kind from the Chief of Staff's own record (needs-you-owner-source-adapters §6); data, never shown.
       ...(p.waitKind === 'confirm' || p.waitKind === 'answer' ? { waitKind: p.waitKind } : {}),
       ...(typeof p.waitEpisode === 'string' && /^[0-9a-f]{16}$/.test(p.waitEpisode) ? { waitEpisode: p.waitEpisode } : {}) });

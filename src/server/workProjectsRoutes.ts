@@ -280,8 +280,8 @@ function doneItemsOf(r: CosProjectRow, open: boolean): ProjectDoneItem[] {
 }
 
 const STOPPED_WORDS = {
-  'no-progress': (n: number) => `I restarted it ${n} time${n === 1 ? '' : 's'} without progress, so I stopped. Unpark it from the Chief of Staff's note to let me try again.`,
-  breaker: () => "It hit the weekly restart limit, so I stopped. Unpark it from the Chief of Staff's note to let me try again.",
+  'no-progress': (n: number) => `I restarted it ${n} time${n === 1 ? '' : 's'} without progress, so I stopped. I go on as soon as there is new work.`,
+  breaker: () => 'It hit the weekly restart limit, so I stopped. I go on as soon as there is new work.',
 };
 
 /** The §3.1 fields of one row (pure). */

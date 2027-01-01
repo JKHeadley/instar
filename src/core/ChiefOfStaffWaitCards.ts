@@ -190,12 +190,11 @@ export function resolveOwnerNeedsWaitIdentity(
 }
 
 /** The evidence a close rests on, in words, from the clearing record itself (so a retry writes the same text). */
-function clearingText(kind: 'closed' | 'paused' | 'parked' | 'verdict' | 'momentum', rec: SourceRec): string {
+function clearingText(kind: 'closed' | 'paused' | 'verdict' | 'momentum', rec: SourceRec): string {
   const day = rec.at.slice(0, 10) || 'a recorded date';
   if (kind === 'momentum') return 'Project Momentum now tracks this wait and asks you itself, with one direct step, only when you are really needed.';
   if (kind === 'closed') return rec.tapRef ? `Your Yes closed the project on ${day}.` : `The project was closed on ${day}.`;
   if (kind === 'paused') return `You paused this project on ${day}.`;
-  if (kind === 'parked') return 'The Chief of Staff parked this project; its own line in Needs you asks you to unpark it.';
   return `The Chief of Staff's check at ${minuteUtc(rec.at)} no longer marks it waiting on you (it reads ${VERDICT_WORDS[String(rec.verdict)] ?? String(rec.verdict)}).`;
 }
 
@@ -265,7 +264,7 @@ export function projectQuestionKey(cardId: string, conversationKey: string, idem
   return `${projectQuestionKeyPrefix(cardId, conversationKey, idempotencyKey)}:${projectQuestionContent(request)}:e${leaseEpoch}`;
 }
 
-/** The Chief of Staff's own current wait for a project, read fresh: its starting record and kind; null when it does not wait on the owner (closed, paused, parked, breaker tripped, newest check not waiting). */
+/** The Chief of Staff's own current wait for a project, read fresh: its starting record and kind; null when it does not wait on the owner (closed, paused, newest check not waiting). */
 export type CurrentWait = { ref: string; kind: WaitKind } | null;
 
 /** How many question records may wait for the journal's on-disk confirmation at once on this machine. */
@@ -705,11 +704,10 @@ export class ChiefOfStaffWaitCards {
     const st = input.states.get(ck) ?? null;
     // What the newest record says. `unknown`, or a project this read cannot see, changes nothing (absence is not evidence).
     let wait: { kind: WaitKind } | null = null;
-    let clearing: 'closed' | 'paused' | 'parked' | 'verdict' | 'momentum' | null = null;
+    let clearing: 'closed' | 'paused' | 'verdict' | 'momentum' | null = null;
     if (bs.closed) clearing = 'closed';
     else if (bs.pausedBy) clearing = 'paused';
     else if (!project || !st || !st.lastVerdict || st.lastVerdict === 'unknown') return;
-    else if (st.parked || st.breakerTripped) clearing = 'parked';
     else if (st.lastVerdict === 'waiting-on-user') {
       wait = { kind: waitKindOf(project.doneDefinition, st.lastDoneItems, project.measured) };
       // s12 §2b: a project with a Momentum owner wait gets Momentum's own card; the legacy answer card closes once.
@@ -818,7 +816,7 @@ export class ChiefOfStaffWaitCards {
       // wait, or after the wait's own start once the mirror already moved past the close; and after any reopen.
       const startHlc = card.mirror?.cleared ? (sources.find((s) => s.ref === card.mirror!.waitRef)?.hlc ?? card.mirror.hlc) : (card.mirror?.hlc ?? null);
       const after = (h: HlcTimestamp) => (!startHlc || compareHlc(h, startHlc) > 0) && (!lastReopen || compareHlc(h, lastReopen) > 0);
-      const clearRec = clearing === 'parked' || clearing === 'momentum'
+      const clearRec = clearing === 'momentum'
         ? (after(newest.hlc) ? newest : null)
         // A close with the owner's Yes is named itself (its own check stands before it), so a Reopen can be tied to it.
         : (clearing === 'closed' ? sources.filter((s) => s.tapRef && clears(s, bs.bindingHlc) && after(s.hlc)).at(-1) : undefined)
