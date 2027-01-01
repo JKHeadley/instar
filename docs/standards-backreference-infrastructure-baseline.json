@@ -235,7 +235,6 @@
     "src/recovery/RecoveryAuthoritySetup.ts",
     "src/scheduler/IntegrationGate.ts",
     "src/scheduler/JobGateReceipt.ts",
-    "src/scheduler/JobLeaseCutoverGate.ts",
     "src/scheduler/MentorAutonomousGuardian.ts",
     "src/server/DesktopPeerUrlGate.ts",
     "src/server/GraphPeerReplayGuard.ts",

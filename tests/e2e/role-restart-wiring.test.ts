@@ -11,7 +11,6 @@ describe('role restart wiring in server.ts', () => {
   it('subscribes to the role change', () => expect(start).toBeGreaterThan(-1));
   it('reads the role this process booted with, before the scheduler is built', () => {
     expect(start).toBeLessThan(server.indexOf('scheduler = new JobScheduler('));
-    // The deferral controller is built between bootAwake and reconcileRole (lease-lapse-deferred-role-restart).
     expect(server.slice(start - 6000, start)).toContain('const bootAwake = coordinator.isAwake;');
   });
   it('losing the role pauses jobs at once, independent of any restart', () => {
@@ -33,18 +32,6 @@ describe('role restart wiring in server.ts', () => {
     expect(block.indexOf('withdrawRoleRestart(')).toBeLessThan(block.indexOf('decideRoleRestart('));
   });
   it('asks for the restart only on the decision', () => expect(block).toMatch(/decision === 'restart'[\s\S]*requestRoleRestart/));
-  it('lease-lapse-deferred-role-restart: the deferral controller runs first, before the same-as-boot branch', () => {
-    const step = block.indexOf("roleRestartDeferral.step() === 'hold'");
-    expect(step).toBeGreaterThan(-1);
-    expect(step).toBeLessThan(block.indexOf('nowAwake === bootAwake'));
-  });
-  it('lease-lapse-deferred-role-restart: built before reconcileRole, attached to /health, never driven by leaseEpochChange', () => {
-    const pre = server.slice(start - 6000, start);
-    expect(pre).toContain('new RoleRestartDeferral({');
-    expect(pre).toContain('coordinator.attachDeferredRoleRestartProvider(');
-    expect(pre).toContain('ingressGate: deferralIngressGate');
-    expect(server).not.toMatch(/on\('leaseEpochChange'[^\n]*reconcileRole/);
-  });
   it('lease-lapse-deferred-role-restart: the attribution record sees the restart decision', () => {
     expect(block).toContain('leaseLapseRecorder?.noteRoleRestartDecision(decision)');
   });

@@ -1586,7 +1586,6 @@ export interface RouteContext {
   identityRotationAcknowledge?: (machineId: string, keyEpoch: number) => Promise<{ ok: boolean; local: boolean; peers: Record<string, string> }>;
   identityChangesPoolReader?: () => Promise<unknown[]>;
   identityReannounceClaimantStatus?: () => unknown;
-  observedEndpointTracker?: import('../core/ObservedEndpointTracker.js').ObservedEndpointTracker | null;
   /** Live-config READ handle (mtime-staleness re-reader). Routes that must
    *  honor config flips WITHOUT a restart (outbound-advisory rollback
    *  contract — spec outbound-jargon-filepath-gap §5) read through this.
@@ -32763,20 +32762,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     try {
       const r = await ctx.meshRpcDispatcher.dispatch(env as import('../core/MeshRpc.js').MeshEnvelope);
-      // A CGNAT source address is not a Tailscale node identity. Keep recording
-      // it as non-authoritative telemetry only until the listener can bind a
-      // verified tailnet node credential to the asserted machineId.
-      if ((r.ok || r.reason === 'no-handler') && ctx.observedEndpointTracker && ctx.identityStore) {
-        const sender = (env as import('../core/MeshRpc.js').MeshEnvelope).sender;
-        const keyEpoch = ctx.identityStore.getEpoch(sender).keyEpoch;
-        const remoteAddress = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
-        void ctx.observedEndpointTracker.observe({
-          machineId: sender,
-          remoteAddress,
-          keyEpoch,
-          direct: false,
-        }).catch(() => { /* observation is advisory; command result remains authoritative */ });
-      }
       if (r.ok) {
         res.json({ ok: true, result: r.result });
       } else {
