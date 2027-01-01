@@ -245,7 +245,7 @@ import { mountTelegramOriginRoutes, sendOriginHoldResponse } from './telegramOri
 import { PR_LINK_REPLY_ROUTES, createSelfLoginReader, prLinkReviewMiddleware } from '../messaging/prLinkReviewRequest.js';
 import { createAuthenticatedGhExec } from '../core/githubRuntime.js';
 import { mountChiefOfStaffPrSearch } from './chiefOfStaffPrSearchRoutes.js';
-import { TelegramOriginHoldError, OriginForwardSettledLocallyError, OriginConfigUnavailableError } from '../messaging/telegram-origin/types.js';
+import { TelegramOriginHoldError, OriginForwardSettledLocallyError, OriginConfigUnavailableError, sessionAuthored } from '../messaging/telegram-origin/types.js';
 import { deterministicAutomationAuthor } from '../messaging/telegram-origin/OriginAutomationAuthor.js';
 import { cadenceReportProducerPayload, type WindowRunCadenceExecutor, type WindowCadenceReportReceipt } from '../core/WindowRunCadenceExecutor.js';
 import { verify as verifyEd25519 } from '../threadline/ThreadlineCrypto.js';
@@ -4206,6 +4206,9 @@ export function createRoutes(ctx: RouteContext): Router {
     log: (entry) => console.log(`[imported-history] ${JSON.stringify(entry)}`),
   });
   mountOriginDisplayPreferences(router, ctx);
+  if (ctx.telegramOrigin) {
+    ctx.telegramOrigin.onRecoveredReply = heldOperationId => ctx.sessionManager.clearInjectionTracker({ heldOperationId });
+  }
   mountTelegramOriginRoutes(router, { runtime: () => ctx.telegramOrigin,
     verifyOperator: (_proof, req) => pageGate.signedIn(req, 'messages.log'),
     // native-conversation-base §3a item 6 — the reply-text route applies the topic history read's own check.
@@ -25732,6 +25735,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // fallback, the owner-dark ladder) call telegram.sendToTopic directly and never
     // traverse this route — exempt by construction, so genuine system notices and
     // this feature's own episode notice still deliver.
+    // Only the authenticated author can tie a hold to a question. Take the snapshot
+    // before any asynchronous checks, never from the topic's owner at recovery time.
+    const author = ctx.telegramOrigin?.service.hasProducerContext() ? ctx.telegramOrigin.service.currentProducer() : undefined;
+    const authorSession = author?.sessionId && sessionAuthored(author) ? ctx.state.getSession(author.sessionId) : undefined;
+    const rememberHold = authorSession?.tmuxSession && !authorSession.jobSlug
+      ? ctx.sessionManager.captureHeldReply?.(authorSession.tmuxSession, topicId) : undefined;
     const standDownHere = authorizeTelegramSessionSend(topicId);
     const standDownDecision = standDownHere.ok ? await leftoverReplyRefusal(req, res, topicId, text) ?? standDownHere : standDownHere;
     if (!standDownDecision.ok) {
@@ -26247,6 +26256,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
       if (!originOwnsContent) outboundContentDedup.releaseReservation(topicId, text);
       if (err instanceof TelegramOriginHoldError) {
+        if (err.operationId && !isProxy && !isInboundStatus && !isSystemTemplate) rememberHold?.(err.operationId);
         sendOriginHoldResponse(res, err);
         return;
       }

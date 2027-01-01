@@ -13,7 +13,8 @@ import { waitForOriginDisplayReady } from './telegramOriginReady.js';
 
 /** Production Boot + real adapter/reply HTTP route. IPC mode uses the actual
  * socket/client against Boot's owner; it does not claim a second process boot. */
-export async function lateCapacityHttpHarness(workerUrl: URL, useIpc: boolean) {
+export async function lateCapacityHttpHarness(workerUrl: URL, useIpc: boolean,
+  author?: { manager: import('../../src/core/SessionManager.js').SessionManager; tmuxSession: string }) {
   const root = await mkdtemp('/tmp/lcap-'), stateDir = path.join(root, '.instar');
   await mkdir(path.join(stateDir, 'state'), { recursive: true });
   const token = '123:late-capacity-fixture';
@@ -46,9 +47,9 @@ export async function lateCapacityHttpHarness(workerUrl: URL, useIpc: boolean) {
     adapter = new TelegramAdapter({ token, chatId: '-100123' }, stateDir, { suppressLifelineAutoCreate: true });
     app = express(); app.use(express.json());
     app.use((req, res, next) => { if (req.get('Authorization') !== 'Bearer agent-test') { res.sendStatus(401); return; } next(); });
-    app.use(createRoutes({ state: { getSession: () => undefined }, config, telegramOrigin: boot.runtime, telegram: adapter,
+    app.use(createRoutes({ state: { getSession: (id: string) => author && id === `http-capacity-${generation}` ? { id, tmuxSession: author.tmuxSession } : undefined }, config, telegramOrigin: boot.runtime, telegram: adapter,
       messagingToneGate: { review: async () => ({ pass: true, latencyMs: 0 }) },
-      sessionManager: { clearInjectionTracker: () => undefined } } as never));
+      sessionManager: author?.manager ?? { clearInjectionTracker: () => undefined } } as never));
     await waitForOriginDisplayReady(boot.runtime, { chatId: '-100123', topicId: '42' });
     sessionToken = await lifecycle!.issue({ sessionId: `http-capacity-${++generation}`, harnessId: 'codex-cli',
       projectDir: root, configuredModel: 'fixture-model' });
