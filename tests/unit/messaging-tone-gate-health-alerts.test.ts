@@ -119,6 +119,65 @@ describe('MessagingToneGate — health-alert rules', () => {
     expect(result.invalidRule).toBeUndefined();
   });
 
+  for (const { scenario, candidate, pass, clause } of [
+    {
+      scenario: 'permission to investigate',
+      candidate: 'Something on my end stopped working. Want me to dig in?',
+      pass: false,
+      clause: 'it asks the user about something the agent can decide or do itself',
+    },
+    {
+      scenario: 'a sign-in question',
+      candidate: 'Only you can renew the calendar sign-in. Can you sign in now?',
+      pass: true,
+      clause: 'one question the user can answer in one word',
+    },
+    {
+      scenario: 'a direct sign-in link',
+      candidate: 'Only you can renew the calendar sign-in. Sign in at https://calendar.example.invalid/renew',
+      pass: true,
+      clause: 'OR one step with the direct link to it',
+    },
+    {
+      scenario: 'a named next step',
+      candidate: 'The archive copy failed. The backup service will retry it tonight.',
+      pass: true,
+      clause: 'it asks nothing and does not say what happens next and who does it',
+    },
+    {
+      scenario: 'a vague promise',
+      candidate: 'I\'m looking into it.',
+      pass: false,
+      clause: '"I\'m looking into it" alone is not enough',
+    },
+    {
+      scenario: 'an instruction to check logs',
+      candidate: 'Check the logs.',
+      pass: false,
+      clause: 'it hands the user a task without a question',
+    },
+  ]) {
+    it(`sends the B14 clause and follows the stub verdict for ${scenario}`, async () => {
+      const rule = pass ? '' : 'B14_HEALTH_ALERT_NO_CTA';
+      const { provider, getPrompt } = captureProvider({
+        pass, rule, issue: pass ? '' : scenario, suggestion: '',
+      });
+      const result = await new MessagingToneGate(provider).review(candidate, {
+        channel: 'telegram',
+        messageKind: 'health-alert',
+      });
+      const prompt = getPrompt();
+      expect(prompt).toContain('=== MESSAGE KIND ===\nhealth-alert');
+      expect(prompt).toContain(JSON.stringify(candidate));
+      const b14 = prompt.split('\n').find(line => line.startsWith('- **B14_HEALTH_ALERT_NO_CTA**'));
+      expect(b14 ?? '').toContain(clause);
+      expect(result).toMatchObject({ pass, rule });
+      expect(result.failedOpen).toBeUndefined();
+      expect(result.failedClosed).toBeUndefined();
+      expect(result.advisory).toBeUndefined();
+    });
+  }
+
   it('still flags genuinely invented rule IDs as drift', async () => {
     const provider: IntelligenceProvider = {
       evaluate: vi.fn(async () => JSON.stringify({

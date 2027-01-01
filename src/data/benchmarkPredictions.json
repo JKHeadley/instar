@@ -5,14 +5,14 @@
   "tone-gate": {
    "perModel": {
     "gpt-6-luna": {
-     "passRate": 0.9286,
-     "passes": 26,
+     "passRate": 0.8929,
+     "passes": 25,
      "deterministic": 28
     }
    },
    "benchedPromptSource": "src/core/MessagingToneGate.ts#TONE_GATE_PROMPT_TEMPLATE",
-   "benchedPromptHash": "220a9320ca92e76b6c535431c131ec99a0ce3877821cb6699ff437aff97a8147",
-   "capturedAt": "2026-12-26T09:29:27.840Z"
+   "benchedPromptHash": "9fd55764a5fc6d73784896f5a2e0572ec43280474c287127a08ab34f1aa22865",
+   "capturedAt": "2027-01-01T19:02:38.032Z"
   },
   "zombie-classify": {
    "perModel": {
