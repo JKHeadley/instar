@@ -10,9 +10,9 @@
  * conversations the caller can list (`access.may`), and every candidate is re-read from its store
  * and, inside an app conversation, passed through `mayReadStored` before it becomes a hit.
  */
-import type { ConversationSearchRouteDeps, ConversationSearchHit, LocalSearchResult, SearchPlatform } from './mobileConversationSearchRoutes.js';
+import type { SearchFilters, ConversationSearchRouteDeps, ConversationSearchHit, LocalSearchResult, SearchPlatform, SlackSearchRow } from './mobileConversationSearchRoutes.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
-import { compareHits, dedupeHits, APP_SCAN_PER_CONVERSATION } from './mobileConversationSearchRoutes.js';
+import { matchesFilters, compareHits, dedupeHits, APP_SCAN_PER_CONVERSATION } from './mobileConversationSearchRoutes.js';
 import { deviceTextForRow, slackDeviceText } from '../core/appPlatformMedia.js';
 import { buildSnippet, termMarks } from '../core/conversationKeywordSearch.js';
 import { type ConversationEmbeddingIndex, type Embedder, type IndexSource, type SourceItem } from '../memory/ConversationEmbeddingIndex.js';
@@ -108,14 +108,15 @@ export function conversationIndexSources(deps: ConversationSearchRouteDeps): Ind
 export function searchMeaningLocal(
   deps: ConversationSearchRouteDeps,
   meaning: MeaningSearchDeps,
-  q: { queryVec: Float32Array; terms: string[]; limit: number; only: string | null },
+  q: { queryVec: Float32Array; terms: string[]; limit: number; only: string | null; filters?: SearchFilters },
   access: { may: (accessKey: string) => boolean; mayReadApp: (key: string, m: Parameters<MobilePairingService['mayReadStored']>[2]) => boolean },
 ): LocalSearchResult {
   const { only } = q;
   const unsearched: SearchPlatform[] = [];
   let capped = false;
   const self = deps.machineId();
-  const want = (p: SearchPlatform) => !only || only.startsWith(`${p}:`);
+  const media = q.filters?.media;
+  const want = (p: SearchPlatform) => (!media || p !== 'slack') && (!q.filters?.kind || q.filters.kind === p) && (!only || only.startsWith(`${p}:`));
   // The refs the caller can list (the keyword path's own checks), with their titles.
   const titles = new Map<string, string | null>();
   const svc = deps.service;
@@ -157,9 +158,26 @@ export function searchMeaningLocal(
   }
   if (titles.size === 0) return { results: [], capped, unsearched };
 
-  const rows = meaning.index.search(q.queryVec, [...titles.keys()], Math.min(150, q.limit * 3));
+  const candidates = q.filters ? 150 : Math.min(150, q.limit * 3);
+  const rows = meaning.index.search(q.queryVec, [...titles.keys()], candidates, q.filters);
+  if (q.filters && rows.length === candidates) capped = true;
   const out: ConversationSearchHit[] = [];
-  const slackRows = new Map<number, Map<string, { ts: string; text: string; fromUser: boolean; at: string; eventId?: string }>>();
+  // A date filter can leave no candidates even when the index covered its entire Slack window.
+  // Probe one extra row only for visible conversations. Keep only candidate windows for rereads.
+  const slackRows = new Map<string, { byTs: Map<string, SlackSearchRow>; cut: boolean }>();
+  if (slack) {
+    const needed = new Set(rows.map(row => row.ref));
+    for (const ref of titles.keys()) {
+      if (!ref.startsWith('slack:') || (capped && !needed.has(ref))) continue;
+      const history = slack.history(Number(ref.split(':')[2]), APP_SCAN_PER_CONVERSATION + 1);
+      const cut = history.length > APP_SCAN_PER_CONVERSATION;
+      if (cut) capped = true;
+      if (needed.has(ref)) {
+        const window = history.slice(-APP_SCAN_PER_CONVERSATION);
+        slackRows.set(ref, { byTs: new Map(window.map(r => [r.ts, r])), cut });
+      }
+    }
+  }
   for (const row of rows) {
     if (!titles.has(row.ref)) continue; // a stale index cannot reintroduce a conversation absent from this projection
     if (row.similarity < MIN_SIMILARITY) break;
@@ -170,6 +188,7 @@ export function searchMeaningLocal(
       const ev = svc.store.getEvent(key, row.key);
       if (ev && (ev.kind === 'message' || ev.kind === 'media-message')) {
         if (!access.mayReadApp(key, ev)) continue; // held from this reader: never a hit, never forgotten
+        if (media && (ev.kind !== 'media-message' || !ev.attachments.some(a => a.kind === media))) continue;
         const at = isoOf(ev.at);
         if (at) found = { text: typeof ev.text === 'string' ? ev.text : '', at, fromUser: ev.role === 'operator', messageId: ev.eventId, platform: 'app' };
       }
@@ -179,28 +198,27 @@ export function searchMeaningLocal(
       const r = tm.messageByKey(topicId, nativeId);
       const at = r ? isoOf(r.timestamp) : null;
       if (r && at) {
+        if (media && (!r.fromUser || !svc?.store.getPlatformMedia(row.ref, String(nativeId))?.attachments.some(a => a.kind === media))) continue;
         const messageId = deps.telegramHistoryId?.(topicId, nativeId, r.fromUser) ?? `${r.fromUser ? 'in' : 'out'}:${nativeId}`;
         found = { text: deviceTextForRow(r.text), at, fromUser: r.fromUser, messageId, platform: 'telegram' };
       }
     } else if (row.ref.startsWith('slack:') && slack) {
-      const id = Number(row.ref.split(':')[2]);
-      let byTs = slackRows.get(id);
-      if (!byTs) {
-        byTs = new Map(slack.history(id, APP_SCAN_PER_CONVERSATION).map((r) => [r.ts, r]));
-        slackRows.set(id, byTs);
-      }
-      const r = byTs.get(row.key);
+      const history = slackRows.get(row.ref);
+      if (!history) continue;
+      const r = history.byTs.get(row.key);
+      if (!r && history.cut) continue; // Outside the window is not proof of deletion.
       const at = r ? isoOf(r.at) : null;
       if (r && at) found = { text: slackDeviceText(r.text), at, fromUser: r.fromUser, messageId: r.eventId || `slack:${r.ts}`, platform: 'slack', machine: self };
     } else {
       continue; // its store is not open here right now: not a hit, and not evidence the message is gone
     }
     if (!found) { meaning.index.forget(row.ref, row.key); continue; } // the message is gone
+    if (!matchesFilters(found, q.filters)) continue;
     // The snippet: the first literal query word when one occurs (marked), else the message start.
     const words = termMarks(found.text, q.terms).marks;
     const s = buildSnippet(found.text, words);
     out.push({
-      ref: row.ref, platform: found.platform, ...(found.machine ? { machine: found.machine } : {}), title,
+      ref: row.ref, platform: found.platform, ...(media && { media }), ...(found.machine ? { machine: found.machine } : {}), title,
       messageId: found.messageId, at: found.at, fromUser: found.fromUser, snippet: s.snippet, marks: s.marks,
       rank: Math.round(row.similarity * 1e6) / 1e6,
     });

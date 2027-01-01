@@ -289,6 +289,30 @@ describe('Search over all conversations',()=>{
  const found=(results,over={})=>({ok:true,status:200,data:{results,failedMachines:[],capped:false,unsearched:[],partial:false,...over}});
  const isSearch=path=>path.startsWith('/mobile/conversations/search?');
  const ask=async(main,words)=>{const field=main.querySelector('.chat-search-input');expect(field,'the search field is on the page').not.toBeNull();field.value=words;main.querySelector('.chat-search-form button').click();await vi.advanceTimersByTimeAsync(1);};
+  it('keeps filters across modes and never reports a silent computer as an empty search', async () => {
+    const {main}=await boot(path=>!isSearch(path)?ok([row]):path.includes('media=photo')
+      ? found([],{filtered:true,count:0,failedMachines:['m3','unknown-fixture'],partial:true}):found([hit()]));
+    const panel=main.querySelector('.chat-search-filters');
+    expect(panel).not.toBeNull();
+    panel.open=true;
+    const values={media:'photo',sender:'user',from:'2025-03-09',through:'2025-03-09'};
+    for(const [name,value] of Object.entries(values)) panel.querySelector('[name='+name+']').value=value;
+    await ask(main,'gate');
+    const area=main.querySelector('.chat-search');
+    expect(area.textContent).toContain('Could not search Fixture Mac, one other machine.');
+    expect(area.textContent).not.toContain('unknown-fixture');
+    expect(area.textContent).not.toContain('Nothing found');
+    [...area.querySelectorAll('.chat-search-modes button')].find(b=>b.textContent==='By meaning').click();
+    await vi.advanceTimersByTimeAsync(1);
+    const last=()=>new URL(calls.filter(c=>isSearch(c.path)).at(-1).path,'http://localhost').searchParams;
+    expect(Object.fromEntries(last())).toMatchObject({media:'photo',sender:'user',mode:'meaning',
+      startAt:new Date(2025,2,9).toISOString(),before:new Date(2025,2,10).toISOString()});
+    panel.querySelector('button').click();
+    await vi.advanceTimersByTimeAsync(1);
+    for(const name of ['media','sender','startAt','before']) expect(last().has(name)).toBe(false);
+    expect(area.querySelector('.chat-search-results a')).not.toBeNull();
+  });
+
  it('opens a match at its message, keeps message text as text and names the machine that did not answer',async()=>{
   const {main}=await boot(path=>isSearch(path)?found([hit()],{failedMachines:['m3']}):ok([row]));
   await ask(main,'blue & gate');
@@ -300,6 +324,26 @@ describe('Search over all conversations',()=>{
   expect(link.querySelector('mark').textContent).toBe('blue');
   expect(main.querySelector('.chat-search').textContent).toContain('Could not search Fixture Mac.');
  });
+  it('explains that filters need search text without sending a blank request', async () => {
+    const {main}=await boot(()=>ok([row]));
+    const field=main.querySelector('.chat-search-filters [name=sender]');
+    if(field) {
+      field.value='agent';
+      field.dispatchEvent(new window.Event('change',{bubbles:true}));
+    }
+    await ask(main,'   ');
+    expect(main.querySelector('.chat-search [role=status]').textContent).toContain('Enter search text');
+    expect(calls.some(c=>isSearch(c.path))).toBe(false);
+  });
+
+  it('distinguishes a partial count from the number of displayed matches', async () => {
+    const {main}=await boot(path=>isSearch(path)?found([hit()],{filtered:true,count:4,capped:true}):ok([row]));
+    const media=main.querySelector('.chat-search-filters [name=media]');
+    if(media) media.value='photo';
+    await ask(main,'gate');
+    expect(main.querySelector('.chat-search [role=status]').textContent).toBe('At least 4 messages found. Showing the best match.');
+  });
+
  it('keeps the focus on a match when the names of the machines come late',async()=>{
   const pool=deferred();
   const away=hit({ref:'slack:m3:-9',platform:'slack',machine:'m3',messageId:'slack:1.2'});
