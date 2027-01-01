@@ -7,7 +7,7 @@
 import type { WorkBoardService, CardView } from './WorkBoardService.js';
 import { plainParkReason, isServerOwnedCard, NO_REASON } from './WorkBoardService.js';
 import type { Lane } from './WorkCardStore.js';
-import { sha256Hex, isAgentInternalCard } from './WorkCardStore.js';
+import { sha256Hex, isAgentInternalCard, isCardId } from './WorkCardStore.js';
 import { waitEpisodeId } from './ChiefOfStaffWaitCards.js';
 
 export interface Viewer { personKey: string | null; isOwner: boolean; isAgent: boolean; mayReadLink?: (conversation: string) => boolean }
@@ -169,7 +169,7 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     closeout: c.closeout ? { as: c.closeout.as, note: c.closeout.note, by: byJson(c.closeout.by, name), at: c.closeout.at, tapId: c.closeout.tapId, title: c.closeout.title } : null,
     // agent-withdraw-own-card: the agent's own withdrawal, never shown as a person's archive or close.
     agentWithdrawal: c.agentWithdrawal ? { id: c.agentWithdrawal.id, reason: c.agentWithdrawal.reason, at: c.agentWithdrawal.at, words: `Withdrawn by the agent: ${c.agentWithdrawal.reason}` } : null,
-    agentWithdrawals: c.agentWithdrawals.map((w) => ({ id: w.id, state: w.state, reason: w.reason, at: w.at, ...(w.writerBinding ? { claimedBy: w.writerBinding } : {}), ...(w.rejectedBecause ? { rejectedBecause: w.rejectedBecause } : {}), ...(w.restoredAt ? { restoredAt: w.restoredAt } : {}) })),
+    agentWithdrawals: c.agentWithdrawals.map((w) => ({ id: w.id, state: w.state, reason: w.reason, at: w.at, ...(ownerish && w.destination ? { destination: w.destination } : {}), ...(w.writerBinding ? { claimedBy: w.writerBinding } : {}), ...(w.rejectedBecause ? { rejectedBecause: w.rejectedBecause } : {}), ...(w.restoredAt ? { restoredAt: w.restoredAt } : {}) })),
     conversation: conversationRef(c.conversationKey),
     carrierTrail: c.carrierTrail.map((t) => ({ carrier: principalJson(t.carrier, name), by: byJson(t.by, name), at: t.at })),
     requestedApproval: c.requestApprovedAtCreation && c.requester ? {
@@ -209,6 +209,14 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
   }
   // Internal references (§3): the agent and the owner read them; a member's view omits ids of cards they cannot read.
   if (ownerish) {
+    if (c.agentWithdrawal?.destination) {
+      const w = c.agentWithdrawal;
+      out.needLine = `The agent put this card away. ${isCardId(w.destination) ? 'Open the card that records the work.' : `The work is recorded at ${w.destination}.`}`;
+      out.agentWithdrawal = { ...(out.agentWithdrawal as object), destination: w.destination, words: out.needLine };
+    }
+    if (c.agentWithdrawals.some(w => w.destination)) {
+      out.claims = c.claims.map(({ id, evidenceIds, at, counts }) => ({ id, evidenceIds, at, counts }));
+    }
     if (v.joinedInto) {
       out.joinedInto = v.joinedInto;
       out.needLine = 'Joined with the other card of the same request';

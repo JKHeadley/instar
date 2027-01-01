@@ -20,7 +20,7 @@ import type { CoherenceAdvert } from '../../src/core/machineCoherenceAdvert.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardService, resolveWorkBoardSettings, transcriptLineFor, agentArchivePeerReadiness, agentArchivePeersFrom, AGENT_ARCHIVE_ADVERT_MAX_AGE_MS, type WorkPrincipal, type PeerReadiness } from '../../src/core/WorkBoardService.js';
-import { workCardRecordStoreSchema, buildRecord, foldCard, toFoldRecords, agentArchiveBar, type UnionEntry } from '../../src/core/WorkCardStore.js';
+import { workCardRecordStoreSchema, buildRecord, foldCard, toFoldRecords, agentArchiveBar, mayPutAwayWork, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { cardJson } from '../../src/core/workBoardViews.js';
 import { lessonsJson } from '../../src/server/workBoardRoutes.js';
 
@@ -56,7 +56,7 @@ function makeService(hooks: { beforeBuild?: (key: string) => void } = {}) {
     displayName: name,
   });
   /** A record replicated from another machine (m_b), applied through the same index a peer's stream feeds. */
-  const replicate = (recordType: 'tap', cardId: string, fields: Record<string, unknown>) => {
+  const replicate = (recordType: 'tap' | 'claimed-done', cardId: string, fields: Record<string, unknown>) => {
     const hlc: HlcTimestamp = { physical: clock, logical: logical++, node: 'm_b' };
     const data = buildRecord(recordType, cardId, { ...fields, at: new Date(clock).toISOString() })(hlc, 'm_b')!;
     journal.push({ data, origin: 'm_b' });
@@ -302,6 +302,114 @@ describe('writer: withdraw, its refusals, and the person-tap-wins ordering', () 
     const v = t.svc.view(id)!;
     expect(v.card.agentWithdrawal).toBeNull();
     expect(v.status).not.toBe('archived');
+  });
+});
+
+describe('putting away started inward work', () => {
+  const input = { reason: 'The planting record has the remaining checks.', destination: 'Orchard plan, section three' };
+  const options = { phoneOnly: false, peers: READY };
+  function started() {
+    const t = makeService();
+    const made = t.svc.createCard(AGENT, { ...ask, title: 'Check the soil', outward: false });
+    if (!made.ok) throw new Error('create');
+    const id = made.cardId;
+    expect(t.svc.addEvidence(AGENT, id, { itemId: 'd1', text: 'Sample taken' }).ok).toBe(true);
+    return { ...t, id };
+  }
+
+  it('retains evidence through replay and restore without finishing or picking up the card', () => {
+    const { svc, id, replicate } = started();
+    const card = svc.view(id)!.card;
+    replicate('claimed-done', id, { materialHash: card.materialHash, evidenceIds: [card.evidence[0].id], reopens: [], by: { kind: 'agent' } });
+    expect(svc.agentWithdraw(AGENT, id, { reason: input.reason }, options)).toMatchObject({ status: 409 });
+    expect(svc.agentWithdraw(AGENT, id, input, options)).toMatchObject({ ok: true });
+    svc.rebuild();
+    const v = svc.view(id)!;
+    expect(v).toMatchObject({ status: 'archived', card: { workable: false, done: false, approvedBy: null,
+      agentWithdrawal: { destination: input.destination }, evidence: [{ text: 'Sample taken' }] } });
+    expect(v.pickups.filter(p => p.status === 'pending')).toEqual([]);
+    expect(cardJson(svc, v, VIEWER, name)).toMatchObject({ needLine: expect.stringContaining(input.destination), closeout: null, claims: [{ counts: false }] });
+    expect(svc.agentRestore(AGENT, id, {}, { peers: READY }).ok).toBe(true);
+    expect(svc.view(id)!.card).toMatchObject({ archives: [], evidence: [{ text: 'Sample taken' }],
+      agentWithdrawals: [{ state: 'restored', destination: input.destination }] });
+  });
+
+  it('preserves an approval replicated after filing and refuses a second filing', () => {
+    const { svc, id, replicate, advance } = started();
+    expect(svc.agentWithdraw(AGENT, id, input, options).ok).toBe(true);
+    advance(1000);
+    replicate('tap', id, { action: 'approve', materialHash: svc.view(id)!.card.materialHash,
+      by: { kind: 'person', personKey: 'gardener', proof: 'presence', isOwner: true } });
+    expect(svc.view(id)!.card).toMatchObject({ approvalValid: true, agentWithdrawal: null, archives: [],
+      agentWithdrawals: [{ state: 'overridden' }] });
+    expect(svc.agentWithdraw(AGENT, id, input, options)).toMatchObject({ error: 'person-acted' });
+  });
+
+  it('takes a card as the place only while that card still holds the work', () => {
+    const { svc, id } = started();
+    const other = (title: string) => {
+      const made = svc.createCard(AGENT, { ...ask, title, outward: false });
+      if (!made.ok) throw new Error('create');
+      expect(svc.addEvidence(AGENT, made.cardId, { itemId: 'd1', text: 'Sample taken' }).ok).toBe(true);
+      return made.cardId;
+    };
+    const twin = other('Check the soil again');
+    const before = svc.recordsOf(id).length;
+    const refused = { ok: false, status: 409, error: 'destination-not-standing' };
+    expect(svc.agentWithdraw(AGENT, id, { ...input, destination: 'wc_0123456789abcdef' }, options)).toMatchObject(refused);
+    expect(svc.recordsOf(id)).toHaveLength(before);
+    expect(svc.agentWithdraw(AGENT, id, { ...input, destination: twin }, options).ok).toBe(true);
+    expect(cardJson(svc, svc.view(id)!, VIEWER, name)).toMatchObject({ needLine: 'The agent put this card away. Open the card that records the work.' });
+    // Two cards never put each other away.
+    expect(svc.agentWithdraw(AGENT, twin, { ...input, destination: id }, options)).toMatchObject(refused);
+    // A finished card is the proof of the work.
+    const proof = svc.createCard(AGENT, ask);
+    if (!proof.ok) throw new Error('create');
+    expect(svc.tap(OWNER, proof.cardId, { action: 'approve', materialHash: svc.view(proof.cardId)!.card.materialHash }).ok).toBe(true);
+    expect(svc.addEvidence(AGENT, proof.cardId, { itemId: 'd1', text: 'Booked' }).ok).toBe(true);
+    expect(svc.claimDone(AGENT, proof.cardId).ok).toBe(true);
+    expect(svc.view(proof.cardId)!.card.done).toBe(true);
+    expect(svc.agentWithdraw(AGENT, twin, { ...input, destination: proof.cardId }, options).ok).toBe(true);
+  });
+
+  it('does not turn a destination into authority over outward, held, private or person work', () => {
+    const { svc, id } = started();
+    const outward = svc.createCard(AGENT, ask);
+    if (!outward.ok) throw new Error('create');
+    expect(svc.agentWithdraw(AGENT, outward.cardId, input, options)).toMatchObject({ error: 'not-withdrawable' });
+    expect(svc.agentWithdraw(AGENT, id, input, { ...options, phoneOnly: true })).toMatchObject({ error: 'not-withdrawable' });
+    const card = svc.view(id)!.card;
+    expect(agentArchiveBar({ ...card, requester: { personKey: 'gardener' } as never }, false, false, input.destination)).toBe('not-agent-opened');
+    expect(agentArchiveBar({ ...card, redacted: {} as never }, false, false, input.destination)).toBe('not-withdrawable');
+    expect(agentArchiveBar({ ...card, covers: ['cos:waiting:soil'] }, false, false, input.destination)).toBe('not-withdrawable');
+    expect(svc.tap(OWNER, id, { action: 'hold' }).ok).toBe(true);
+    expect(svc.agentWithdraw(AGENT, id, input, options)).toMatchObject({ error: 'person-acted' });
+    expect(svc.view(id)!.card.archives).toEqual([]);
+  });
+
+  it('honours a pickup hold and keeps invalid archive context inert', () => {
+    const { svc, id, replicate } = started();
+    const card = svc.view(id)!.card;
+    expect(typeof mayPutAwayWork).toBe('function');
+    expect(mayPutAwayWork(card)).toBe(true);
+    expect(mayPutAwayWork({ ...card, pickupHeld: true })).toBe(false);
+    expect(mayPutAwayWork({ ...card, approvedBy: { source: 'bound-policy' } as never })).toBe(false);
+    replicate('tap', id, { action: 'archive', reason: input.reason, destination: ' ', by: { kind: 'agent' } });
+    expect(svc.view(id)!.card).toMatchObject({ unknown: [], archives: [], agentWithdrawals: [{ state: 'rejected' }] });
+  });
+
+  it('requires the destination reader report independently of the ordinary archive reader', () => {
+    const now = Date.now();
+    const flags = { agentArchiveReader: true, agentDestinationReader: false };
+    const peer = { machineId: 'oak', seamlessnessFlags: flags, seamlessnessFlagsReceivedAt: new Date(now).toISOString() };
+    const reg = { getCapacities: () => [peer] };
+    expect(agentArchivePeersFrom(reg, 'elm', now)).toEqual({ ok: true });
+    expect(agentArchivePeersFrom(reg, 'elm', now, true)).toMatchObject({ reason: 'peer-without-reader' });
+    flags.agentDestinationReader = true;
+    peer.seamlessnessFlagsReceivedAt = new Date(now - 8 * 86_400_000).toISOString();
+    expect(agentArchivePeersFrom(reg, 'elm', now, true)).toEqual({ ok: true });
+    expect(agentArchivePeersFrom({ getCapacities: () => [{ machineId: 'oak' }], lastReportedVersion: () => '1.3.2216' },
+      'elm', now, true)).toMatchObject({ reason: 'peer-advert-unknown' });
   });
 });
 
