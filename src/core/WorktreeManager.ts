@@ -16,6 +16,7 @@
  * Same-topic concurrency: EXCLUSIVE — one session per topic worktree.
  */
 
+import { assertWorktreeRoom, shareCheckoutBlocks } from './InstarWorktreeManager.js';
 import { traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import crypto from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
@@ -799,6 +800,9 @@ export class WorktreeManager extends EventEmitter {
           : `topic-${args.topicId}-${args.slug}`;
     const worktreePath = path.join(this.worktreesRoot, dirName);
 
+    // Topic bindings have their own lifecycle. Never reap them as CLI worktrees.
+    if (!fs.existsSync(worktreePath)) assertWorktreeRoom(this.worktreesRoot);
+
     // Refuse if exists
     if (fs.existsSync(worktreePath)) {
       // Adopt existing if .git is valid
@@ -1030,6 +1034,7 @@ export class WorktreeManager extends EventEmitter {
   }
 
   private async fastCopyDeps(worktreePath: string): Promise<void> {
+    await shareCheckoutBlocks(this.opts.projectDir, worktreePath, 20_000);
     const mainNodeModules = path.join(this.opts.projectDir, 'node_modules');
     const wtNodeModules = path.join(worktreePath, 'node_modules');
     if (!fs.existsSync(mainNodeModules) || fs.existsSync(wtNodeModules)) return;
