@@ -59,7 +59,7 @@ import { keepInstructionsDir, readKeepInstructionsPointer, removeKeepInstruction
 import { rowRefMatches, type LayerStore, type RowRef, type StoredRecord } from './LayerStore.js';
 import { RECENT_OPERATOR_TURNS, anchorLedgerView, entryView } from './anchorLedger.js';
 import { LASTING_WORDS_MAX_CHARS, entryKeyFor, lastingMarks, lastingWordsOf, stubFor } from './userCorpus.js';
-import { layerFreshness } from './layerProjection.js';
+import { layerFreshness, PHASE_MIN_TURNS } from './layerProjection.js';
 import { H3_KEY, h3Opening, renderH3 } from './h3Builder.js';
 
 // ── Bounds ──────────────────────────────────────────────────────────────────
@@ -174,7 +174,10 @@ export interface ProtectedSpan {
 
 export interface SectionInfo { key: SectionKey; present: boolean; chars: number; note: string | null }
 
+type LayerTimes = { h1: number | null; h2: number | null; h3: number | null };
+
 export interface StandingPacket {
+  layerTimes?: LayerTimes;
   topicKey: string;
   builtAt: number;
   full: string;
@@ -248,7 +251,7 @@ function quotePart(id: string, section: SectionKey, kind: ProtectedSpan['kind'],
 }
 
 /** Build the packet's parts from the layers. Reads only; never throws on a missing layer (it is disclosed). */
-export type BuiltParts = { parts: Part[]; notes: Record<SectionKey, string[]>; missingRows: number[]; protectedPriority: string[]; lastingIds: string[]; lastingMessages: number[]; /** Listed operator messages that stand in no part, each counted once. */ leftOut: number };
+export type BuiltParts = { layerTimes?: LayerTimes; parts: Part[]; notes: Record<SectionKey, string[]>; missingRows: number[]; protectedPriority: string[]; lastingIds: string[]; lastingMessages: number[]; /** Listed operator messages that stand in no part, each counted once. */ leftOut: number };
 export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: string, o: AssembleOptions): BuiltParts {
   const topicId = Number(topicKey);
   const parts: Part[] = [];
@@ -360,9 +363,22 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
     parts.push({ id: 'h1', section: 'h1', kind: 'derived', text: neutralizeDerived(lines.join('\n')), spans: [], omitLabel: 'H1' });
   }
   const h2 = store.read(topicKey, 'h2', 'current');
-  if (!h2) notes.h2.push('absent: the phase layer has not been evaluated yet.');
-  else if (h2.status !== 'live' && h2.status !== 'initial') notes.h2.push(`absent: no current phase yet (as of ${iso(h2.asOf.at)}; too few turns since it began).`);
-  else {
+  const hasPhase = h2?.status === 'live' || h2?.status === 'initial';
+  if (!h2 || !hasPhase) {
+    // An absent record is not rewritten on each turn. Use the current awareness.
+    const a = o.intent?.awareness;
+    const arc = a?.arcs?.find((x) => x.arcId === a.currentArcId);
+    let reason = 'reason not known';
+    if (!h2) {
+      reason = h1?.data.basis === 'work-only' ? 'no message from a person has been processed yet' : 'the phase layer has not been evaluated yet';
+    } else if (h2.status === 'absent' && a && arc?.status === 'active' &&
+      Number.isSafeInteger(a.turnAtUpdate) && Number.isSafeInteger(arc.startedTurn)) {
+      const turns = a.turnAtUpdate - arc.startedTurn;
+      if (turns === 0) reason = 'no message from a person since the phase began';
+      else if (turns > 0 && turns < PHASE_MIN_TURNS) reason = 'too few turns since it began';
+    }
+    notes.h2.push(`absent: no current phase yet (${h2 ? 'as of ' + iso(h2.asOf.at) + '; ' : ''}${reason}).`);
+  } else {
     const d = h2.data;
     parts.push({ id: 'h2', section: 'h2', kind: 'derived', text: [`${stamp(h2)} · ${authorLine(h2)}`, `Phase goal${h2.status === 'initial' ? ' (since the start of this conversation)' : ''}: ${cut(String(d.goal ?? ''), DERIVED_FIELD_MAX_CHARS)}`, ...(d.trend ? [`Trend: ${cut(String(d.trend), DERIVED_FIELD_MAX_CHARS)}`] : [])].join('\n'), spans: [], omitLabel: 'H2' });
     parts[parts.length - 1].text = neutralizeDerived(parts[parts.length - 1].text);
@@ -412,7 +428,8 @@ export function buildParts(store: LayerStore, rows: PacketRowSource, topicKey: s
   // What the selection above left out is counted, never silent: a message quoted or named in any part is not left out.
   const inPacket = new Set<number | undefined>([...missingRows, ...parts.flatMap((p) => [p.quotes, ...p.spans.map((s) => s.messageId)])]);
   const leftOut = new Set(allOps.map((u) => u.rows![0].messageId).filter((m) => !inPacket.has(m))).size;
-  return { parts, notes, missingRows, protectedPriority, leftOut, lastingIds: group(1), lastingMessages: allOps.map((u) => u.rows![0].messageId).filter((m) => lasting.get(m) === true && !over.has(m)).reverse() };
+  const layerTimes = { h1: h1?.asOf.at ?? null, h2: hasPhase ? h2?.asOf.at ?? null : null, h3: h3?.asOf.at ?? null };
+  return { layerTimes, parts, notes, missingRows, protectedPriority, leftOut, lastingIds: group(1), lastingMessages: allOps.map((u) => u.rows![0].messageId).filter((m) => lasting.get(m) === true && !over.has(m)).reverse() };
 }
 
 const SECTION_ORDER: SectionKey[] = ['anchor', 'ledger', 'recent', 'h1', 'h2', 'h3', 'chunks', 'proposals', 'omitted'];
@@ -561,7 +578,7 @@ function missingFrom(all: ProtectedSpan[], shown: ProtectedSpan[]): number[] {
 export function assembleStandingPacket(store: LayerStore, rows: PacketRowSource, topicKey: string, o: AssembleOptions): StandingPacket {
   const builtAt = o.now ?? Date.now();
   const budget = o.deliveredMaxChars ?? STANDING_PACKET_DELIVERED_MAX_CHARS;
-  const { parts, notes, missingRows, protectedPriority, lastingIds, leftOut } = o.built ?? buildParts(store, rows, topicKey, o);
+  const { layerTimes, parts, notes, missingRows, protectedPriority, lastingIds, leftOut } = o.built ?? buildParts(store, rows, topicKey, o);
   let topicName: string | null = null;
   try { topicName = rows.topicName && /^\d+$/.test(topicKey) ? rows.topicName(Number(topicKey)) : null; } catch { topicName = null; /* @silent-fallback-ok — the header omits the name */ }
   const all = new Set(parts.map((p) => p.id));
@@ -597,7 +614,7 @@ export function assembleStandingPacket(store: LayerStore, rows: PacketRowSource,
     delivered = render(inc);
   }
   return {
-    topicKey, builtAt,
+    topicKey, builtAt, layerTimes,
     full: full.text, fullSpans: full.spans,
     delivered: delivered.text, deliveredSpans: delivered.spans,
     reduced: delivered.omitted.length > 0,
@@ -742,6 +759,7 @@ export function verifyStandingPacket(p: StandingPacket, rows: PacketRowSource, o
 // ── Staging ─────────────────────────────────────────────────────────────────
 
 export interface StandingPacketPointer {
+  layerTimes?: LayerTimes;
   schema: 'standing-packet/1';
   topicKey: string;
   /** sha256 of the staged (delivered) text, hex. */
@@ -926,6 +944,7 @@ export function stageStandingPacket(stateDir: string, p: StandingPacket, now: nu
   const pointer: StandingPacketPointer = {
     schema: 'standing-packet/1', topicKey: p.topicKey,
     sha256: crypto.createHash('sha256').update(body).digest('hex'),
+    layerTimes: p.layerTimes,
     chars: p.delivered.length, builtAt: p.builtAt, verified: true, reduced: p.reduced,
     fullPath: p.reduced ? fullPath : null, protectedRows: p.protectedRows, omitted: p.omitted.length,
     lastingSha256: sha(lastingPages[0]), lastingMoreSha256: Array.from({ length: LASTING_TEXT_PAGES - 1 }, (_, i) => sha(lastingPages[i + 1])),

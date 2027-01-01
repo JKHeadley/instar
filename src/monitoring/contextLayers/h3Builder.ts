@@ -28,7 +28,7 @@
  * WHEN — debounced per topic (§6.5, §Defaults "H3 debounce: 10 minutes or per
  * fold"): a request inside the window schedules one rebuild at its end (the
  * newest chunks are never left out for good); a fold request bypasses the
- * window. Builds of one topic are serialized. Each build is ONE model call on
+ * window. Builds of one topic are serialized. Each attempt is one model call on
  * the queued shared intelligence (background lane, the queue's daily cap),
  * admitted by the layers' `LayerUpdate` budget (§6.4 brakes): denied ⇒
  * deferred, counted, the previous H3 stands.
@@ -56,7 +56,7 @@ import crypto from 'node:crypto';
 import type { IntelligenceProvider } from '../../core/types.js';
 import type { LayerStore, StoredRecord } from './LayerStore.js';
 import { estimateTokens, type TopicLayerBudget } from './layerCadence.js';
-import { quotationsIn } from './chunkBuilder.js';
+import { extractJson, quotationsIn } from './chunkBuilder.js';
 import type { TopicSummaryTable } from '../../memory/TopicSummaryTable.js';
 
 export const H3_COMPONENT = 'ContextLayerH3';
@@ -280,11 +280,7 @@ export interface H3Json { purpose: string; summary: string }
 export function validateH3Json(raw: string, source: string, maxSummaryChars = H3_SUMMARY_MAX_CHARS): { ok: true; value: H3Json } | { ok: false; reason: string } {
   let parsed: unknown;
   try {
-    const t = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
-    const a = t.indexOf('{');
-    const b = t.lastIndexOf('}');
-    if (a < 0 || b <= a) throw new Error('no JSON object');
-    parsed = JSON.parse(t.slice(a, b + 1));
+    parsed = extractJson(raw);
   } catch (e) {
     return { ok: false, reason: `unparseable: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
   }
@@ -294,15 +290,24 @@ export function validateH3Json(raw: string, source: string, maxSummaryChars = H3
   if (extra.length) return { ok: false, reason: `unexpected fields: ${extra.join(', ')}`.slice(0, 200) };
   if (typeof o.purpose !== 'string' || !o.purpose.trim()) return { ok: false, reason: 'purpose is empty or not a string' };
   if (typeof o.summary !== 'string' || !o.summary.trim()) return { ok: false, reason: 'summary is empty or not a string' };
-  const purpose = o.purpose.trim();
+  const purpose = o.purpose.trim().replace(/\s+/g, ' ');
   if (purpose.length > H3_PURPOSE_MAX_CHARS || /[\r\n]/.test(purpose)) return { ok: false, reason: `purpose must be one line of at most ${H3_PURPOSE_MAX_CHARS} chars` };
   if (o.summary.length > maxSummaryChars) return { ok: false, reason: `summary over ${maxSummaryChars} chars` };
-  for (const t of [purpose, o.summary]) {
+  for (const t of new Set([o.purpose, purpose, o.summary])) {
     for (const q of quotationsIn(t)) {
       if (q.length >= QUOTE_MIN_CHARS && !source.includes(q)) return { ok: false, reason: `quotation not found verbatim in the input: "${q.slice(0, 60)}"` };
     }
   }
   return { ok: true, value: { purpose, summary: o.summary.trim() } };
+}
+
+// Reasons can include model output. Only fixed instructions may cross the data fence.
+function refusalHint(reason: string): string {
+  if (reason.startsWith('quotation')) return 'A quotation was not word for word in the input. Use no quotations this time.';
+  if (reason.startsWith('unparseable')) return 'The previous answer was not valid JSON. Escape line breaks and close the object.';
+  if (reason.startsWith('summary over')) return 'The summary exceeded the character limit. Shorten it.';
+  if (reason.startsWith('purpose')) return 'The purpose was invalid. Write one short nonempty line.';
+  return 'The fields were invalid. Return only purpose and summary as nonempty strings.';
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────────
@@ -517,23 +522,41 @@ export class H3Builder {
 
   private async attempt(topicKey: string, sel: H3Selection, tight: boolean, retryHint: string | null): Promise<'written' | 'oversize' | 'stopped'> {
     if (!this.d.intelligence) { this.st.deferred++; this.event({ kind: 'deferred', topicKey, detail: 'no model available on this machine' }); return 'stopped'; }
+    const refused = tight ? null : retryHint;
+    const stopRefused = (detail: string) => {
+      this.st.refused++;
+      this.event({ kind: 'refused', topicKey, detail: refused ? refused + ' Retry: ' + detail : detail });
+      return 'stopped' as const;
+    };
+    if (refused && !this.d.intelligence.singleSubscription) return stopRefused('subscription retry unavailable');
     const prompt = this.prompt(sel, tight, retryHint);
     const reserve = estimateTokens(prompt) + RESPONSE_RESERVE_TOKENS;
     const verdict = this.d.budget.admit(topicKey, reserve);
-    if (!verdict.ok) { this.st.deferred++; this.event({ kind: 'deferred', topicKey, detail: `budget deferred: ${verdict.reason}` }); return 'stopped'; }
+    if (!verdict.ok) {
+      if (refused) return stopRefused('budget denied: ' + verdict.reason);
+      this.st.deferred++;
+      this.event({ kind: 'deferred', topicKey, detail: 'budget deferred: ' + verdict.reason });
+      return 'stopped';
+    }
     let raw: string;
     try {
-      raw = await this.d.intelligence.evaluate(prompt, { model: 'fast', temperature: 0, maxTokens: RESPONSE_RESERVE_TOKENS, timeoutMs: 180_000, attribution: { component: 'ContextLayerH3' } });
+      raw = await this.d.intelligence.evaluate(prompt, { ...(refused ? { singleSubscription: true } : {}), model: 'fast', temperature: 0, maxTokens: RESPONSE_RESERVE_TOKENS, timeoutMs: 180_000, attribution: { component: 'ContextLayerH3' } });
     } catch (e) {
       // @llm-fallback-ok — a failed call never degrades to a heuristic summary: the previous H3 (and table row) stands, and the next chunk retries.
       this.d.budget.refund(topicKey, reserve);
+      if (refused) return stopRefused('model call failed');
       this.st.deferred++;
       this.event({ kind: 'deferred', topicKey, detail: `model call failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) });
       return 'stopped';
     }
     const source = sel.blocks.map((b) => b.text).join('\n');
     const v = validateH3Json(raw, source, tight ? H3_SUMMARY_TIGHT_MAX_CHARS : H3_SUMMARY_MAX_CHARS);
-    if (!v.ok) { this.st.refused++; this.event({ kind: 'refused', topicKey, detail: `output refused: ${v.reason}` }); return 'stopped'; }
+    if (!v.ok) {
+      const hint = refusalHint(v.reason);
+      // The tight rebuild is already the single call reserved for replication overflow.
+      if (refused || tight) return stopRefused(hint);
+      return this.attempt(topicKey, sel, false, hint);
+    }
     const data = {
       kind: 'h3', author: 'derived', ...v.value,
       disclosure: sel.disclosure,

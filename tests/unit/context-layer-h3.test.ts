@@ -65,12 +65,12 @@ async function topicMemory(): Promise<TopicMemory> {
   return tm;
 }
 
-function builder(s: LayerStore, o: { tm?: TopicMemory | null; owner?: boolean; reply?: string | (() => Promise<string>); calls?: string[]; events?: H3Event[]; budget?: TopicLayerBudget; inputTokens?: number; hardCeiling?: number; requestRangeClose?: (k: string) => Promise<boolean>; intelligence?: null; now?: () => number; timers?: Array<{ fn: () => void; ms: number }> } = {}) {
+function builder(s: LayerStore, o: { tm?: TopicMemory | null; owner?: boolean; reply?: string | (() => Promise<string>); subscription?: boolean; pins?: boolean[]; calls?: string[]; events?: H3Event[]; budget?: TopicLayerBudget; inputTokens?: number; hardCeiling?: number; requestRangeClose?: (k: string) => Promise<boolean>; intelligence?: null; now?: () => number; timers?: Array<{ fn: () => void; ms: number }> } = {}) {
   const calls = o.calls ?? [];
   const tm = o.tm ?? null;
   return new H3Builder({
     store: s, budget: o.budget ?? new TopicLayerBudget(),
-    intelligence: o.intelligence === null ? null : { evaluate: async (p: string) => { calls.push(p); return typeof o.reply === 'function' ? o.reply() : (o.reply ?? GOOD); } },
+    intelligence: o.intelligence === null ? null : { singleSubscription: o.subscription ?? true, evaluate: async (p, opts) => { o.pins?.push(opts?.singleSubscription === true); calls.push(p); return typeof o.reply === 'function' ? o.reply() : (o.reply ?? GOOD); } },
     table: tm ? new TopicSummaryTable(tm, () => o.owner ?? true) : null,
     readSummary: (id) => tm?.getTopicSummary(id) ?? null,
     countMessagesAfter: (id, m) => tm?.countMessagesAfter(id, m) ?? null,
@@ -201,12 +201,20 @@ describe('h3Opening — the beginning of the long-term view', () => {
 
 describe('validateH3Json — strict output', () => {
   const src = 'chunk text with the exact phrase "ship the gate as warn-only" inside';
+  it('joins purpose whitespace while preserving raw controls and escaped quotes in the summary', () => {
+    const raw = '{"purpose":"Plant\n  mint","summary":"a\\\"b\n\tc\\\\d"}';
+    expect(validateH3Json(raw, src)).toEqual({ ok: true, value: { purpose: 'Plant mint', summary: 'a"b\n\tc\\d' } });
+    expect(validateH3Json(GOOD.slice(0, -1), src).ok).toBe(true);
+    expect(validateH3Json(GOOD.slice(0, -2), src).ok).toBe(false);
+    expect(validateH3Json(JSON.stringify({ purpose: '"the  purple orchard"', summary: 'fruit' }), 'the  purple orchard').ok).toBe(false);
+  });
+
   it('accepts a one-line purpose and a summary', () => {
     expect(validateH3Json(GOOD, src)).toMatchObject({ ok: true });
   });
   it.each([
     ['extra fields', JSON.stringify({ purpose: 'p', summary: 's', extra: 1 })],
-    ['multi-line purpose', JSON.stringify({ purpose: 'a\nb', summary: 's' })],
+    ['oversize purpose after joining lines', JSON.stringify({ purpose: 'a\n' + 'b'.repeat(241), summary: 's' })],
     ['empty summary', JSON.stringify({ purpose: 'p', summary: ' ' })],
     ['not JSON', 'sure, here it is'],
     ['oversize', JSON.stringify({ purpose: 'p', summary: 'x'.repeat(20_001) })],
@@ -319,6 +327,70 @@ describe('H3Builder — build, table, brakes', () => {
     expect(calls).toHaveLength(0);
     expect(s.read(T, 'h3', H3_KEY)).toBeNull();
     expect(events[0]).toMatchObject({ kind: 'deferred', detail: 'budget deferred: topic-ceiling' });
+  });
+
+  const invented = JSON.stringify({ purpose: 'Planting', summary: '“the violet orchard”' });
+
+  it('retries an inexact quote on subscription with a fixed hint and writes the replacement', async () => {
+    const s = store();
+    chunk(s, 1);
+    const calls: string[] = [];
+    const pins: boolean[] = [];
+    const b = builder(s, { calls, pins, reply: async () => calls.length === 1 ? invented : GOOD });
+    await b.build(T);
+    expect(calls).toHaveLength(2);
+    expect(pins[1]).toBe(true);
+    expect(calls[1]).toContain('Use no quotations');
+    expect(calls[1]).not.toContain('violet orchard');
+    expect(s.read(T, 'h3', H3_KEY)?.data.summary).toBe(JSON.parse(GOOD).summary);
+    expect(b.status().refused).toBe(0);
+  });
+
+  it('reports both failed checks once and keeps the previous long view', async () => {
+    const s = store();
+    chunk(s, 1);
+    await builder(s).build(T);
+    const prior = s.read(T, 'h3', H3_KEY);
+    const calls: string[] = [];
+    const events: H3Event[] = [];
+    const b = builder(s, { calls, events, reply: async () => calls.length === 1 ? 'broken' : invented });
+    await b.build(T);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain('not valid JSON');
+    expect(events).toMatchObject([{ kind: 'refused', detail: expect.stringMatching(/JSON.*quotation/) }]);
+    expect(b.status().refused).toBe(1);
+    expect(s.read(T, 'h3', H3_KEY)).toEqual(prior);
+  });
+
+  it('keeps a refusal visible when the retry would exceed the allowance', async () => {
+    const s = store();
+    chunk(s, 1);
+    const calls: string[] = [];
+    const events: H3Event[] = [];
+    const budget = new TopicLayerBudget({ limits: () => ({ perTopicDailyInputTokens: 9_000, componentDailyInputTokens: 20_000 }) });
+    await builder(s, { calls, budget, events, reply: invented }).build(T);
+    expect(calls).toHaveLength(1);
+    expect(events).toMatchObject([{ kind: 'refused', detail: expect.stringContaining('budget denied: topic-ceiling') }]);
+  });
+
+  it('does not retry through a provider without subscription guarantees', async () => {
+    const s = store();
+    chunk(s, 1);
+    const calls: string[] = [];
+    const events: H3Event[] = [];
+    await builder(s, { calls, events, subscription: false, reply: invented }).build(T);
+    expect(calls).toHaveLength(1);
+    expect(events).toMatchObject([{ kind: 'refused', detail: expect.stringContaining('subscription retry unavailable') }]);
+  });
+
+  it('reserves the third call for a tight rebuild after a successful retry', async () => {
+    const s = store((i) => i.recordType === 'h3' ? 'oversize' : 'emitted');
+    chunk(s, 1);
+    const calls: string[] = [];
+    await builder(s, { calls, reply: async () => calls.length === 1 ? invented : GOOD }).build(T);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toContain('too large to replicate');
+    expect(s.read(T, 'h3', H3_KEY)?.data.tight).toBe(true);
   });
 
   it('a failed call refunds the reservation; a refused output writes nothing', async () => {
