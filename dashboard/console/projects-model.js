@@ -274,7 +274,8 @@ export function milestonesView(data) {
   return { locked: false, note, ...(picked ? { picked } : {}), rows: open.map((n) => {
     const text = String(n.forecast || '').trim();
     const checkId = data.complete === true && typeof n.doneItemId === 'string' ? n.doneItemId : null;
-    return { checkId, title: String(n.title || 'Milestone without a name'), target: target(n), forecast: forecastLine(text), text: text || null };
+    const result = typeof n.result === 'string' ? n.result.trim() : '';
+    return { checkId, result, title: String(n.title || 'Milestone without a name'), target: target(n), forecast: forecastLine(text), text: text || null };
   }) };
 }
 

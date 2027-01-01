@@ -107,6 +107,12 @@ export function cellState(row, episode, blocker, now = Date.now()) {
   return { state: 'unknown', label: String(row.status || 'unknown').replace(/-/g, ' ') };
 }
 
+function windowPercent(w) {
+  if (!w || w.unknown === true) return null;
+  const value = w.utilizationPct ?? w.usedPercent;
+  return typeof value === 'string' && value.trim() ? Number(value) : value;
+}
+
 const ACCOUNT_WINDOW_FIELDS = { 'five-hour': 'fiveHour', weekly: 'sevenDay', fable: 'fable' };
 const WINDOW_KEYS = [['fiveHour', '5-hour'], ['sevenDay', 'weekly'], ['fable', 'Fable weekly'], ['primary', '5-hour'], ['secondary', 'weekly']];
 
@@ -123,7 +129,7 @@ export function usageWindows(q, now = Date.now()) {
   for (const [k, label] of WINDOW_KEYS) {
     const w = q[k];
     if (!w || seen.has(label)) continue;
-    const pct = Number(w.utilizationPct ?? w.usedPercent);
+    const pct = windowPercent(w);
     if (!Number.isFinite(pct)) continue;
     seen.add(label);
     const resetsAt = w.resetsAt || w.resetsAtIso || null;
@@ -153,7 +159,7 @@ export function quotaGroups(q, now = Date.now()) {
     if (!g || typeof g !== 'object') continue;
     const windows = GROUP_WINDOWS.map(([field, label, wkey]) => {
       const w = g[field];
-      const pct = w && w.unknown !== true ? Number(w.utilizationPct) : NaN;
+      const pct = windowPercent(w);
       if (!Number.isFinite(pct)) {
         return { key: wkey, label, name: label.charAt(0).toUpperCase() + label.slice(1), unknown: true, pct: null, pctText: 'unknown', reset: null, tone: null, rolledOver: false };
       }
@@ -254,10 +260,13 @@ function windowsOf(q, now = Date.now()) {
 
 const roomTight = (a) => (a.accountTight !== undefined ? a.accountTight : a.tight);
 
+// Account quota is shared. A missing installation is not a failed sign-in.
+const signedIn = (a) => a.cells.some(c => !c.missing && c.state === 'ok');
+
 /** Usage notices describe exhausted capacity. Sign-in gaps have their own machine status section. */
 export function accountNotices(accounts, { partial = false, now = Date.now() } = {}) {
   const scope = partial ? ' (on the machines that answered)' : '';
-  const usable = accounts.filter((a) => a.cells.some((c) => c.state === 'ok'));
+  const usable = accounts.filter(signedIn);
   const kinds = [...new Set(usable.map((a) => frameworkName(a.framework)))].sort();
   const outKinds = [];
   for (const kind of kinds) {
@@ -280,7 +289,10 @@ export function accountNotices(accounts, { partial = false, now = Date.now() } =
     const usedUp = list.every((a) => roomTight(a).pct >= 100);
     const state = usedUp ? 'used up' : 'nearly out';
     const noun = kind ? `${kind} account` : 'account';
-    const title = list.length === 1 ? `The only ${noun} is ${state}${scope}.` : `All ${list.length} ${noun}s are ${state}${scope}.`;
+    const total = kind ? accounts.filter(a => frameworkName(a.framework) === kind).length : accounts.length;
+    const title = total !== list.length
+      ? `Of ${total} ${noun}s${scope}, ${list.length} ${list.length === 1 ? 'is' : 'are'} signed in and ${state}.`
+      : list.length === 1 ? `The only ${noun} is ${state}${scope}.` : `All ${list.length} ${noun}s are ${state}${scope}.`;
     const times = list.map(returnsAt).filter((t) => t !== null);
     // warning-path: inline
     return { key: `room:${kind || '*'}`, tone: usedUp ? 'bad' : 'attn', title, returnsAt: times.length ? new Date(Math.min(...times)).toISOString() : null, action: { kind: 'ask', about: title } };
@@ -467,8 +479,10 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
     ])) : null;
     const readingAt = values.length ? Math.min(...values.map(({ at }) => at)) : (groupsReading ? groupsReading.at : 0);
     const windows = usageWindows(reading, now).map((w) => windowRow(w, now));
+    const lastReading = !signedIn(g) && windows.length
+      ? windows.map(w => `${w.name} read ${ago(readings.get(w.key).at, now)}`).join(' · ') : null;
     const groups = groupsReading ? quotaGroups(groupsReading.q, now) : [];
-    // The row's big number is the tightest known window, the model groups included.
+    // Sort and count by the tightest current window, including model groups.
     const t = tightest(reading, now, groups);
     const accountTight = tightest(reading, now);
     const groupsText = quotaGroupsText(groups);
@@ -477,7 +491,7 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
       : null;
     const stale = readingAt && now - readingAt > READING_STALE_MS;
     return {
-      ...g, reading, readingAt, tight: t, accountTight, stale, windows, weeklyResetAt: nextWeeklyReset(reading, now),
+      ...g, reading, readingAt, lastReading, tight: t, accountTight, stale, windows, weeklyResetAt: nextWeeklyReset(reading, now),
       inUse: Boolean(inUse && inUse.activeAccountId === g.id),
       readingAge: readingAt ? ago(readingAt, now) : null,
       lastCheckAge: g.lastCheckedAt ? ago(g.lastCheckedAt, now) : null,
@@ -566,14 +580,17 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
   });
   const repairs = signInMachines.filter(machine => machine.rows.length);
   const signedInMachines = signInMachines.filter(machine => !machine.rows.length).map(machine => machine.machine);
-  const usageAccounts = accounts.filter(account => account.windows.length > 0 || account.groups.some((g) => g.windows.some((w) => !w.unknown)));
-  const busiest = [...usageAccounts].filter(account => account.tight).sort(compareUsage)[0];
+  const usageAccounts = accounts.filter(account => account.tight);
+  const signedInCount = accounts.filter(signedIn).length;
+  const busiest = [...usageAccounts].sort(compareUsage)[0];
   const notices = accountNotices(accounts, { partial: failed.length > 0, now });
   const headline = 'Account usage';
-  const sub = usageAccounts.length ? 'See how much of each account’s limit has been used and when it resets.' : 'No usage readings are available.';
-  const facts = [
+  const sub = usageAccounts.length ? 'See how much of each account’s limit has been used and when it resets.' : failed.length
+    ? 'No current usage readings came from the machines that answered.' : 'No current usage readings are available.';
+  const facts = failed.length && !accounts.length ? [] : [
     { n: String(usageAccounts.length), label: usageAccounts.length === 1 ? 'account with usage data' : 'accounts with usage data' },
-    busiest ? { n: `${Math.round(busiest.tight.pct)}%`, label: `most used · ${busiest.name}` } : null,
+    busiest ? { n: busiest.name, label: 'most used' } : null,
+    accounts.length ? { n: `${signedInCount} of ${accounts.length}`, label: failed.length ? 'signed in on the machines that answered' : 'signed in' } : null,
     inUse && inUse.activeAccountId ? { n: (byId.get(inUse.activeAccountId) || {}).name || 'Account name unavailable', label: 'in use here' } : null,
   ].filter(Boolean);
   const machineNames = {};

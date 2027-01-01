@@ -253,6 +253,29 @@ describe('the milestones of an opened project', () => {
     }
   });
 
+  it('shows the project result independently of a linked check and clears both on lock', async () => {
+    answers.done = { total: 1, items: [{ id: 'dry', text: 'Hull is dry', state: 'pass' }] };
+    answers.owner = full([
+      node({ result: '  Both oars fit  ' }),
+      node({ result: '<b>Paint covers the hull</b>', doneItemId: 'dry' }),
+      node({ result: '   ' }), node(),
+    ]);
+    const s = await opened();
+    const box = s.querySelector('.project-milestones');
+    expect([...box.querySelectorAll('li')].map(row =>
+      [...row.querySelectorAll('.milestone-result, .milestone-condition')].map(line => line.textContent)
+    )).toEqual([
+      ['Done when · Set by the project · Both oars fit'],
+      ['Done when · Set by the project · <b>Paint covers the hull</b>', 'Check passed · Hull is dry'],
+      [], [],
+    ]);
+    expect(box.querySelector('b')).toBeNull();
+    expect(box.querySelector('.milestone-result button, .milestone-result[aria-expanded]')).toBeNull();
+    ui.forgetOperatorSession();
+    expect(box.innerHTML).toBe('');
+    await vi.waitFor(() => expect(words(s)).toBe(LOCKED));
+  });
+
   it('shows only the linked check as plain text and drops it on lock', async () => {
     answers.done = { total: 2, items: [{ id: 'private-id', text: '<b>Hull is dry</b>', state: 'fail' }, { id: 'other', text: 'Other task', state: 'pass' }] };
     answers.owner = full([node({ doneItemId: 'private-id' }), node({ doneItemId: 'missing' })]);
@@ -304,13 +327,17 @@ describe('the milestones of an opened project', () => {
   });
 
   it('an answer that comes after the lock or after closing is thrown away', async () => {
+    answers.owner = full([node({ result: 'Both oars fit' })]);
+    answers.plain.momentum.nodes[0].result = 'Must stay hidden';
     const real = globalThis.fetch; let let_go; const gate = new Promise((r) => { let_go = r; });
     globalThis.fetch = vi.fn(async (url, o) => { const r = await real(url, o); if (o?.headers?.['X-Instar-Operator-Session']) await gate; return r; });
     const s = await opened();
     ui.forgetOperatorSession();
     await vi.waitFor(() => expect(words(s)).toBe(LOCKED));
+    const locked = s.querySelector('.project-milestones').innerHTML;
     let_go(); await new Promise((r) => setTimeout(r, 0));
     expect(words(s)).toBe(LOCKED);
+    expect(s.querySelector('.project-milestones').innerHTML).toBe(locked);
     fold(s, false); fold(s, true); fold(s, false);
     await new Promise((r) => setTimeout(r, 0));
     expect(words(s)).toBe('');

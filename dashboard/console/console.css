@@ -648,11 +648,16 @@ a.btn-quiet.btn-inline { color: var(--text); }
 .acct-line { grid-column: 1 / -1; font-size: 13px; color: var(--text-muted); }
 /* One label width for every account's rows, so all bars line up (the longest label is
    "Claude & GPT · 5-hour"); the percent column fits the word "unknown". */
-.acct-wins { grid-column: 1 / -1; display: grid; grid-template-columns: 11.5em minmax(60px, 1fr) 4.6em 250px; gap: 6px 10px; align-items: center; font-size: 13px; }
+/* The tile of the most used account holds a name: a long one without spaces wraps and never pushes "most used" off a phone. */
+.main:has(> .acct-list) .fact { min-width: 0; max-width: 100%; border-radius: 18px; }
+.main:has(> .acct-list) .fact-n { min-width: 0; overflow-wrap: anywhere; }
+.main:has(> .acct-list) .fact > span:last-child { flex-shrink: 0; }
+.acct-wins { grid-column: 1 / -1; display: grid; grid-template-columns: 11.5em minmax(60px, 1fr) max-content 250px; gap: 6px 10px; align-items: center; font-size: 13px; }
 .acct-win { display: contents; }
 .acct-win .acct-bar { grid-column: auto; height: 5px; }
 .acct-win-label { color: var(--text-muted); font-weight: 600; }
-.acct-win-pct { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--text-strong); text-align: right; }
+/* The width of "100% used": every track starts and ends at the same place, whatever its number. */
+.acct-win-pct { min-width: 5.7em; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--text-strong); text-align: right; }
 .acct-win-pct.attn { color: var(--attn); } .acct-win-pct.bad { color: var(--bad); }
 .acct-win-reset { color: var(--text-muted); }
 .acct-win.rolled .acct-win-pct, .acct-win.rolled .acct-win-label { color: var(--text-muted); font-weight: 500; }
@@ -663,10 +668,10 @@ a.btn-quiet.btn-inline { color: var(--text); }
 .acct-bar-slot { display: block; height: 5px; }
 .acct-line.acct-attention { color: var(--text); }
 @media (max-width: 560px) {
-  .acct-wins { grid-template-columns: 92px minmax(40px, 1fr) 3.2em; row-gap: 2px; }
+  .acct-wins { grid-template-columns: 92px minmax(40px, 1fr) max-content; row-gap: 2px; }
   .acct-win-reset { grid-column: 2 / -1; font-size: 12px; margin-bottom: 4px; }
   /* Phone: each group's label sits on its own line above its bar. */
-  .acct-groups-wins { grid-template-columns: minmax(40px, 1fr) 4.6em; }
+  .acct-groups-wins { grid-template-columns: minmax(40px, 1fr) max-content; }
   .acct-groups-wins .acct-win-label { grid-column: 1 / -1; margin-top: 6px; }
   .acct-groups-wins .acct-win-reset { grid-column: 1 / -1; }
 }
@@ -1948,6 +1953,9 @@ a.needs-row:hover { background: var(--surface-raised); }
 .projects-section .project-done .done-waiting .done-mark { color: var(--attn); }
 .projects-section .project-dates { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
 .projects-section .project-dates p { margin: 6px 0; white-space: pre-line; }
+.projects-section .milestone-result button { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+.projects-section .milestone-result span { display: block; overflow-wrap: anywhere; }
+.projects-section .milestone-result button[aria-expanded="false"] > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .project-measured { margin: 4px 0 8px; }
 .project-measured p { margin: 6px 0; }
 .project-measured .project-restore { display: inline-flex; margin: 4px 0 8px; text-decoration: none; }
@@ -2177,6 +2185,7 @@ a.needs-row:hover { background: var(--surface-raised); }
 .needs-row .needs-consent { align-self: flex-start; min-height: 44px; margin-top: var(--s-2); }
 .accounts-page .acct-layout { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 12px; }
 .accounts-page .acct-layout-field { display: flex; flex: 0 1 13rem; flex-direction: column; gap: 4px; min-width: min(100%, 10rem); }
+.accounts-page .acct-layout-field:last-child { flex-basis: 22rem; max-width: 100%; }
 .accounts-page .acct-layout-field select { width: 100%; }
 .accounts-page .acct-groups { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 

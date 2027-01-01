@@ -188,9 +188,9 @@ describe('the tightest window includes the model groups', () => {
     const agyOnlyGroups = { source: 'antigravity-usage-page', measuredAt: iso(-5), groups: { 'claude-gpt': { fiveHour: { utilizationPct: 64, resetsAt: iso(170) }, sevenDay: { unknown: true } } } };
     const p = buildAccountsPage(ok({ accounts: [claude, row({ lastQuota: agyOnlyGroups })] }), NOW);
     expect(p.usageAccounts).toHaveLength(2);
-    expect(p.facts[1]).toEqual({ n: '64%', label: 'most used · Antigravity' });
+    expect(p.facts[1]).toEqual({ n: 'Antigravity', label: 'most used' });
     const lower = buildAccountsPage(ok({ accounts: [claude, row({ lastQuota: groupsOnly({ utilizationPct: 30, resetsAt: iso(170) }) })] }), NOW);
-    expect(lower.facts[1]).toEqual({ n: '61%', label: 'most used · Claude Max' });
+    expect(lower.facts[1]).toEqual({ n: 'Claude Max', label: 'most used' });
   });
 
   it('one full model group does not raise an "out of room" notice; a full account-wide window does', () => {
