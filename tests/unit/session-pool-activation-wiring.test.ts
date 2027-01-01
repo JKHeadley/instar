@@ -88,15 +88,16 @@ describe('Session Pool activation wiring (§L4)', () => {
     expect(src).toContain('return confirmLocalPlacementAfterDelivery({');
     expect(src).toContain('local claim confirmation errored for topic ${topicId}; ownership outcome will be re-read');
 
-    const liveInject = src.indexOf('const injected = sessionManager.injectTelegramMessage(\n          targetSession');
+    const liveInject = src.indexOf('let injected = inject();');
     const liveConfirm = src.indexOf('if (injected) confirmLocalSessionPoolClaim();', liveInject);
     expect(liveInject).toBeGreaterThan(0);
     expect(liveConfirm).toBeGreaterThan(liveInject);
 
-    const coldSpawn = src.indexOf('spawnSessionForTopic(sessionManager, telegram, spawnName, topicId, text');
+    const coldSpawn = src.indexOf('spawnSessionForTopic(sessionManager, telegram, spawnName, topicId, await sessionTextFor()');
+    expect(coldSpawn).toBeGreaterThan(0);
     const coldThen = src.indexOf('.then((newSessionName) => {', coldSpawn);
     const coldConfirm = src.indexOf('confirmLocalSessionPoolClaim();', coldThen);
-    const coldCatch = src.indexOf('}).catch((err) => {', coldThen);
+    const coldCatch = src.indexOf('}).catch(async (err) => {', coldThen);
     expect(coldConfirm).toBeGreaterThan(coldThen);
     expect(coldConfirm).toBeLessThan(coldCatch);
   });
@@ -106,7 +107,7 @@ describe('Session Pool activation wiring (§L4)', () => {
       const gate = src.indexOf(`admitLocalSpawn('${callsite}')`);
       const respawn = src.indexOf('respawnSessionForTopic(', gate);
       const thenConfirm = src.indexOf('.then(() => confirmLocalSessionPoolClaim())', respawn);
-      const reject = src.indexOf('.catch(err => {', respawn);
+      const reject = src.indexOf(callsite === 'telegram-respawn-dead' ? '.catch(async (err) => {' : '.catch(err => {', respawn);
       expect(respawn).toBeGreaterThan(gate);
       expect(thenConfirm).toBeGreaterThan(respawn);
       expect(thenConfirm).toBeLessThan(reject);
