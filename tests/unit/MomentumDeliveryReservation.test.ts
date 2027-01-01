@@ -380,6 +380,16 @@ function rel(over: Partial<ReleaseInput> & { r?: Reservation } = {}): ReleaseInp
 }
 
 describe('C21: the cancel precondition (decideRelease)', () => {
+  it('holds a busy turn even when both capture and input reads have failed repeatedly', () => {
+    const r = res({ captureUnavailable: S10_LIMITS.captureUnavailableSpacings,
+      unknownStreak: S10_LIMITS.unknownReadsBeforeUnresolved, reads: [read(T0, 'unknown', false)] });
+    const input = rel({ r, sampledEnd: null, captureCursor: null });
+    const busy = { ...input, sessionBusy: true };
+    expect(decideRelease(busy)).toEqual({ action: 'hold', why: 'capture-unavailable-busy' });
+    busy.sessionBusy = false;
+    expect(decideRelease(busy)).toEqual({ action: 'held-unresolved', subCause: 'capture-unavailable' });
+  });
+
   it('C21: two idle cleared reads with a captured unknown scan since delivering → outcome-unknown, only with the queue clear and the cursor at the sampled end', () => {
     const unknownRow = [lr({ scan: 'unknown' })];
     expect(decideRelease(rel({ capturedSince: unknownRow }))).toEqual({ action: 'outcome-unknown', why: 'scan-unknown' });
