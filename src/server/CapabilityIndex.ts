@@ -1282,7 +1282,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   },
   {
     key: 'orders',
-    prefixes: ['/orders', '/follow-through'],
+    prefixes: ['/orders', '/follow-through', '/projections'],
     description: 'Orders come back — dated tasks one conversation gives another, followed through by the order pass',
     build: () => ({
       enabled: true,
@@ -1292,6 +1292,8 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /orders/:id — one order, merged across machines',
         'POST /orders/:id/{deliver,withdraw,reschedule,reassign,confirm,dismiss} — act on an order (reason or evidence required)',
         'GET /follow-through/digest?conversation= — what that conversation\'s morning list says now, and what it owes',
+        'POST /orders/:id/confirm — assigned session may record {start:true, estimateMinutes?} with X-Instar-Session-Id',
+        'GET /projections/calibration — compare optional worker estimates with elapsed time since recorded start',
         'GET /follow-through/summary — counts for the Chief of Staff (open, overdue, closed, last pass)',
         'POST /follow-through/pass — run the order pass now (single-flight with the timer)',
         'GET /follow-through/status — the order pass timer and its last report',

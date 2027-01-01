@@ -48,7 +48,31 @@ export interface OrderActor {
   server?: string;
 }
 
+export interface OrderRun {
+  framework: string;
+  model: string;
+  runType: 'interactive' | 'job' | 'autonomous' | 'unknown';
+}
+
+// Minutes must be exactly representable.
+export function validEstimate(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+export function orderRun(raw: unknown): OrderRun {
+  const r = raw as Partial<OrderRun> | undefined;
+  const label = (v: unknown) => typeof v === 'string' && /^[a-zA-Z0-9._/:-]{1,64}$/.test(v) ? v.toLowerCase() : 'unknown';
+  const mode = r?.runType;
+  return { framework: label(r?.framework), model: label(r?.model),
+    runType: mode === 'interactive' || mode === 'job' || mode === 'autonomous' ? mode : 'unknown' };
+}
+
 export interface OrderEvent {
+  run?: OrderRun;
+  /** A worker confirmation does not confirm a proposal or alter its terms. */
+  worker?: 'start' | 'late';
+  assignment?: string;
+  estimateMinutes?: number;
   /** Generated on the machine where the write originates; dedupes retries. */
   eventId: string;
   originMachineId: string;
@@ -253,6 +277,8 @@ export function validatePeerEvent(raw: unknown, nowMs: number): OrderEvent | nul
   const kind = e.kind as OrderEventKind;
   const at = isoNotAhead(e.at, nowMs);
   if (!eventId || !originMachineId || !ORDER_EVENT_KINDS.includes(kind) || !at) return null;
+  if (e.worker !== undefined && (kind !== 'confirm' || (e.worker !== 'start' && e.worker !== 'late') ||
+      !optToken(e.assignment) || !eventId.startsWith('worker-confirm:' + e.worker + ':'))) return null;
   const a = (e.actor && typeof e.actor === 'object') ? e.actor as Record<string, unknown> : null;
   if (!a || typeof a.verified !== 'boolean') return null;
   const session = optToken(a.session); const server = optToken(a.server);
@@ -272,6 +298,10 @@ export function validatePeerEvent(raw: unknown, nowMs: number): OrderEvent | nul
   const evidence = e.evidence === undefined ? undefined : cleanOrderText(e.evidence);
   return {
     eventId, originMachineId, kind, at, actor,
+    ...((kind === 'confirm' || kind === 'deliver') && e.run ? { run: orderRun(e.run) } : {}),
+    ...(kind === 'confirm' && (e.worker === 'start' || e.worker === 'late') && optToken(e.assignment)
+      ? { worker: e.worker, assignment: e.assignment as string,
+        ...(validEstimate(e.estimateMinutes) ? { estimateMinutes: e.estimateMinutes } : {}) } : {}),
     ...(reason ? { reason } : {}), ...(evidence ? { evidence } : {}),
     ...(to ? { to } : {}), ...(from ? { from } : {}),
   };
@@ -396,6 +426,55 @@ const CLOSING: Partial<Record<OrderEventKind, OrderState>> = {
   'expire-unconfirmed': 'expired-unconfirmed',
 };
 
+// The reserved id also survives a trip through an older peer that drops optional fields.
+export function workerConfirmation(e: OrderEvent): boolean {
+  return e.kind === 'confirm' && (!!e.worker || /^worker-confirm:(start|late):/.test(e.eventId));
+}
+
+export function workerEventId(kind: 'start' | 'late', assignment: string, id: string): string {
+  const key = crypto.createHash('sha256').update(JSON.stringify([assignment, id])).digest('hex');
+  return 'worker-confirm:' + kind + ':' + key;
+}
+
+export function workerProgress(block: OrderBlock) {
+  let assignedAt = -Infinity;
+  let closedAt = Infinity;
+  let stripped = false;
+  let key = block.assignee.conversationKey;
+  let assignment = block.orderId;
+  let start: OrderEvent | undefined;
+  let late: OrderEvent | undefined;
+  const events = [...block.history].sort(compareEvents);
+  for (const e of events) {
+    if (CLOSING[e.kind]) { closedAt = Date.parse(e.at); break; }
+    if (e.kind === 'reassign' && e.to && e.to !== key) {
+      key = e.to;
+      assignment = e.eventId;
+      assignedAt = Date.parse(e.at);
+    }
+  }
+  // Assignment ids distinguish even a transfer back. A tie in event time must
+  // not hide a start just because the delivery id sorts before it.
+  for (const e of events) {
+    if (!workerConfirmation(e)) continue;
+    if (!e.worker || !e.assignment) {
+      // Older readers can lose both fields. Only count a marker still possible for this assignment.
+      const at = Date.parse(e.at);
+      if ((!e.actor.conversationKey || e.actor.conversationKey === key) &&
+          (!e.assignment || e.assignment === assignment) && at >= assignedAt && at <= closedAt) stripped = true;
+      continue;
+    }
+    if (e.assignment !== assignment || e.actor.conversationKey !== key) continue;
+    if (e.worker === 'start') start ??= e;
+  }
+  if (start && start.estimateMinutes === undefined) {
+    const from = Date.parse(start.at);
+    late = events.find(e => e.kind === 'confirm' && e.worker === 'late' && e.assignment === assignment &&
+      e.actor.conversationKey === key && Date.parse(e.at) >= from && Date.parse(e.at) <= closedAt);
+  }
+  return { assignment, start, late, startUnreadable: !start && stripped };
+}
+
 export function replayOrder(block: OrderBlock): OrderView {
   const events = [...block.history].sort(compareEvents);
   let state: OrderState = 'open';
@@ -412,7 +491,7 @@ export function replayOrder(block: OrderBlock): OrderView {
       continue;
     }
     if (closingEvent) continue;
-    if (ev.kind === 'confirm') unconfirmed = false;
+    if (ev.kind === 'confirm' && !workerConfirmation(ev)) unconfirmed = false;
     else if (ev.kind === 'reschedule' && ev.to) { dueAt = ev.to; moves++; }
     else if (ev.kind === 'reassign' && ev.to) assigneeKey = ev.to;
   }
@@ -447,7 +526,7 @@ export function mergeOrderCopies(copies: OrderBlock[]): OrderBlock {
   let base = first;
   let latest: OrderEvent | null = null;
   for (const c of copies) for (const ev of c.history) {
-    if (ev.kind === 'confirm' && (!latest || compareEvents(ev, latest) > 0)) { latest = ev; base = c; }
+    if (ev.kind === 'confirm' && !workerConfirmation(ev) && (!latest || compareEvents(ev, latest) > 0)) { latest = ev; base = c; }
   }
   const patched = base === first ? {} : { expectedResult: base.expectedResult, kind: base.kind };
   return { ...first, ...patched, history, ...(creationNotice ? { creationNotice } : {}), adoptedBy: undefined };
@@ -639,7 +718,7 @@ export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; d
 }
 
 /** The ways to close an order, the reply that carries the result first. */
-export const closeOrderLine = (orderId: string): string => `Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence} with the header "X-Instar-Session-Id: $INSTAR_SESSION_ID", which says who closed it, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
+export const closeOrderLine = (orderId: string): string => `When you begin, you may POST /orders/${orderId}/confirm with {"start":true}, optionally adding estimateMinutes, and the header X-Instar-Session-Id: $INSTAR_SESSION_ID. Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence} with the header "X-Instar-Session-Id: $INSTAR_SESSION_ID", which says who closed it, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
 
 /** The order message an assignee receives. Fixed template; never person-facing text. */
 export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' | 'pickup', block: OrderBlock, view: OrderView): string {
@@ -662,8 +741,8 @@ export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' 
   return parts.join('\n');
 }
 
-function neverGivenAsOrder(block: OrderBlock): boolean {
-  return block.unconfirmed === true && !block.history.some(e => e.kind === 'confirm');
+export function neverGivenAsOrder(block: OrderBlock): boolean {
+  return block.unconfirmed === true && !block.history.some(e => e.kind === 'confirm' && !workerConfirmation(e));
 }
 
 /** One sample per merged order, grouped by its original deadline. Replay chose the first close. */

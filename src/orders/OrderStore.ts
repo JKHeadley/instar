@@ -9,7 +9,7 @@
  */
 import type { CommitmentTracker, Commitment, CommitmentStatus } from '../monitoring/CommitmentTracker.js';
 import {
-  ORDER_HOLD_REASON, ORDER_OPT_OUT_REASON, ORDER_HISTORY_MAX,
+  workerProgress, workerConfirmation, ORDER_HOLD_REASON, ORDER_OPT_OUT_REASON, ORDER_HISTORY_MAX,
   orderExternalKey, replayOrder, isClosed,
   type OrderBlock, type OrderEvent, type OrderView, type OrderState,
 } from './orderModel.js';
@@ -92,6 +92,18 @@ export class OrderStore {
       if (!c.order) return c;
       const have = new Set(c.order.history.map((e) => e.eventId));
       const fresh = events.filter((e) => !have.has(e.eventId));
+      // Recheck under the same mutation that appends, including a forwarded start.
+      if (fresh.some(workerConfirmation)) {
+        const event = fresh[0];
+        const view = replayOrder(c.order);
+        const { assignment, start, late } = workerProgress(c.order);
+        if (fresh.length !== 1 || patch || view.unconfirmed || isClosed(view) || !event.actor.session ||
+            event.actor.conversationKey !== view.assigneeKey || assignment !== event.assignment) {
+          throw new OrderError('order-worker-changed', 'The order or assignment changed', 409);
+        }
+        if (event.worker === 'start' && start) return c;
+        if (event.worker === 'late' && (!start || start.estimateMinutes !== undefined || late)) return c;
+      }
       // For an order action (opts.patchOnlyWithNewEvents) the patch rides with its event:
       // when the event was already present (a retry, or the loser of two simultaneous
       // calls with one id) the patch is not applied either, so the losing call cannot

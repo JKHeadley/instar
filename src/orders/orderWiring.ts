@@ -178,6 +178,7 @@ export interface OrderRuntimeDeps {
   holdsLease: () => boolean;
   leaseHolder: () => string | null;
   conversationKnown: (key: string) => boolean;
+  observe?: OrderServiceDeps['observe'];
   readPeers?: OrderServiceDeps['readPeers'];
   readPeerLedgers?: () => Promise<unknown[]>;
   forward?: (machineId: string, payload: OrderWritePayload) => Promise<ForwardOutcome>;
@@ -215,6 +216,7 @@ export function buildOrderRuntime(d: OrderRuntimeDeps): OrderRuntime {
     leaseHolder: d.leaseHolder,
     forward: d.forward,
     readPeers: d.readPeers,
+    observe: d.observe,
     conversationKnown: d.conversationKnown,
     triggerPass: () => ticker?.requestSoon(),
     redact: d.redact,

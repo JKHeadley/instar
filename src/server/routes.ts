@@ -45918,6 +45918,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const ordersBridge = ctx.ordersBridge ?? null;
     if (ctx.commitmentTracker) {
       const runtime = buildOrderRuntime({
+        observe: caller => {
+          const session = ctx.sessionManager.listRunningSessions().find(s => s.tmuxSession === caller.session);
+          if (!session || session.status !== 'running' || session.endedAt) return undefined;
+          // The autonomous hooks map the framework session ID, including replacement IDs after restart.
+          const own = session.claudeSessionId ? autonomousRunStore.resolveSession(session.claudeSessionId) : null;
+          const record = own ? autonomousRunStore.getByPair(own.topicId, own.runId) : null;
+          const topic = session.telegramTopicId?.toString();
+          const active = record && autonomousRunStore.isActive(record);
+          const shared = !active && !session.jobSlug && topic ? autonomousRunStore.getRecord(topic) : null;
+          return { framework: session.framework ?? 'unknown', model: session.model ?? 'unknown',
+            runType: active ? 'autonomous' : session.jobSlug ? 'job'
+              : shared && autonomousRunStore.isActive(shared) ? 'unknown' : 'interactive' };
+        },
         tracker: ctx.commitmentTracker,
         stateDir: ctx.config.stateDir,
         selfMachineId: selfId,

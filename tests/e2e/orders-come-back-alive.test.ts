@@ -302,4 +302,27 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       await server.stop();
     }
   });
+
+  it('serves order calibration on the real boot without requiring any estimate', async () => {
+    sessions.push({ id: 'sid-garden', name: 'garden', tmuxSession: 'echo-garden', status: 'running', telegramTopicId: 44, startedAt: new Date().toISOString() });
+    const server = await bootServer();
+    try {
+      const app = server.getApp();
+      const answer = await request(app).get('/projections/calibration').set(auth());
+      expect(answer.status).toBe(200);
+      const created = await request(app).post('/orders').set(auth()).set('X-Instar-Session-Id', 'sid-cos')
+        .send({ assignee: 'telegram:44', softDeadlineAt: new Date(Date.now() + 60_000).toISOString(),
+          expectedResult: 'inventory', kind: 'routine', retryId: 'orchard' }).expect(201);
+      const url = '/orders/' + created.body.orderId;
+      const start = await request(app).post(url + '/confirm').set(auth()).set('X-Instar-Session-Id', 'sid-garden')
+        .send({ start: true }).expect(200);
+      expect(start.body.history.at(-1).run).toMatchObject({ model: 'unknown', runType: 'interactive' });
+      await request(app).post(url + '/deliver').set(auth()).set('X-Instar-Session-Id', 'sid-garden')
+        .send({ evidence: 'invented result' }).expect(200);
+      const after = await request(app).get('/projections/calibration').set(auth()).expect(200);
+      expect(after.body.delivered).toBe(answer.body.delivered + 1);
+      const measured = (body: any) => body.groups.reduce((n: number, g: { measured: number }) => n + g.measured, 0);
+      expect(measured(after.body)).toBe(measured(answer.body) + 1);
+    } finally { await server.stop(); sessions.pop(); }
+  });
 });

@@ -68,6 +68,12 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
     } catch (err) { fail(res, err); } // @silent-fallback-ok — fail() answers 500 (or the validation status) with the error; an empty body is refused by create()'s validation.
   });
 
+  router.get('/projections/calibration', async (_req, res) => {
+    const svc = gate(res); if (!svc) return;
+    try { res.json(await svc.calibration()); }
+    catch (err) { fail(res, err); }
+  });
+
   router.get('/orders', async (req, res) => {
     const svc = gate(res); if (!svc) return;
     try {
