@@ -120,7 +120,7 @@ describe('a message to a conversation that ended at a usage limit', () => {
     expect(startOptions(t.spawnInteractiveSession).avoidAccountId).toBeUndefined();
   });
 
-  it('starts once for two quick messages, and the second is told it was not delivered', async () => {
+  it('starts once for two quick messages, and the second waits for the new session', async () => {
     let release!: (name: string) => void;
     const held = new Promise<string>((resolve) => { release = resolve; });
     const t = setup({ endedOn: 'ended-account', spawn: () => held });
@@ -128,7 +128,8 @@ describe('a message to a conversation that ended at a usage limit', () => {
     await vi.waitFor(() => expect(t.spawnInteractiveSession).toHaveBeenCalledTimes(1));
     await t.adapter.onTopicMessage!(message('tg-2', 'second message'));
     expect(t.spawnInteractiveSession).toHaveBeenCalledTimes(1);
-    expect(t.sent.filter((text) => text === RESPAWN_COLLISION_NOTICE)).toHaveLength(1);
+    expect(t.sent.filter((text) => text.startsWith('Session is still starting up'))).toHaveLength(1);
+    expect(t.sent).not.toContain(RESPAWN_COLLISION_NOTICE);
     release('replacement-session');
     await vi.waitFor(() => expect(t.adapter.registerTopicSession).toHaveBeenCalled());
   });
