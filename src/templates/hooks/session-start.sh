@@ -278,7 +278,7 @@ except Exception:
 fi
 
 # EVOLUTION FAST-TRACK: names slipped action items to the session that can finish them.
-# The 4-hourly evolution-overdue-check job only keeps a count on the dashboard. An
+# The four-hour check puts actions in the agent work list. An
 # overdue item appears for 7 days after its deadline, a critical one until it is closed,
 # one tagged `fast-track` before its deadline too. The text is rendered on the server, so
 # every copy of this script prints the same. Nothing is printed when the list is empty,

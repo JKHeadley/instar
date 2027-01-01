@@ -288,10 +288,10 @@ A card for every decision, answer or sign-off the agent needs from a person. Off
 | GET | `/evolution/actions` | List action items (`?status=`, `?priority=`). `otherMachines` beside the own list: see below |
 | POST | `/evolution/actions` | Create an action item |
 | GET | `/evolution/actions/overdue` | List overdue actions |
-| GET | `/evolution/session-brief` | Fast-track lane for session start — actions overdue for at most 7 days plus `fast-track`-tagged ones still in window, with rendered surfacing lines |
-| GET | `/evolution/actions/undated-resurfacer` | Read the bounded undated-action resurfacer's health and durable cadence state |
-| POST | `/evolution/actions/undated-resurfacer/pass` | Trigger one authenticated pass without bypassing its durable cadence floor |
-| PATCH | `/evolution/actions/:id` | Update action status |
+| GET | `/evolution/session-brief` | Read the fast-track summary and, when no coordinator is configured, a preview of the local work list |
+| GET | `/evolution/actions/work-list` | List all locally tracked actions awaiting an answer, including priority, when the wait began and whether three days have passed |
+| POST | `/evolution/actions/work-list` | Refresh the local list with overdue actions and high or critical priority actions older than 14 days without a usable deadline. Return the count and retire the old overdue reminder. |
+| PATCH | `/evolution/actions/:id` | Update the status or set a future `dueBy` date or timestamp. For a listed action, include proof in `resolution` when completing it or a reason when cancelling it. |
 
 ## Memory & Search
 
@@ -692,6 +692,7 @@ itself is the operator's manual click; there is no fire-cutover route by design.
 - `GET /evolution`
 - `GET /evolution/actions`
 - `GET /evolution/actions/overdue`
+- `GET /evolution/actions/work-list`
 - `GET /evolution/gaps`
 - `GET /evolution/implicit`
 - `GET /evolution/learnings`
@@ -703,6 +704,7 @@ itself is the operator's manual click; there is no fire-cutover route by design.
 - `PATCH /evolution/learnings/:id/apply`
 - `PATCH /evolution/proposals/:id`
 - `POST /evolution/actions`
+- `POST /evolution/actions/work-list`
 - `POST /evolution/gaps`
 - `POST /evolution/learnings`
 - `POST /evolution/proposals`

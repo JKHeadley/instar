@@ -1969,7 +1969,7 @@ You have a built-in evolution system with four subsystems. This is not a metapho
 **Action Queue** — Commitments with follow-through tracking.
 - View: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/evolution/actions\`
 - Create: \`/commit-action\` skill or \`POST /evolution/actions\`
-- The \`commitment-check\` job surfaces overdue items every 4 hours.
+- When the daily list names an action, read GET /evolution/actions/work-list. Answer with PATCH /evolution/actions/ID and a future dueBy, or status completed with proof in resolution, or cancelled with a reason in resolution. Keep the list within agent sessions.
 
 **Dashboard** — Full evolution health at a glance:
 \`\`\`bash

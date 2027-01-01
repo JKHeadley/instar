@@ -202,6 +202,9 @@ interface GapState {
 }
 
 interface ActionState {
+  /** Local handoff times, never user-facing. A second check keeps the first wait. */
+  workSince?: Record<string, number>;
+  lastWorkLetter?: number;
   actions: ActionItem[];
   stats: EvolutionRetentionStats & {
     totalActions: number;
@@ -1401,8 +1404,7 @@ export class EvolutionManager {
     const items: AutoExpiryLedgerItem[] = [];
     for (const action of state.actions) {
       if (action.status !== 'pending') continue;
-      // CMT-1118: high joins critical — undated high actions have their own
-      // resurfacer, and a dated high one is the overdue check's to bring back.
+      // High and critical actions stay available for the daily work list.
       if (action.priority === 'critical' || action.priority === 'high') continue;
       if (action.tags?.some((tag) => tag.toLowerCase() === 'pinned')) continue;
       if (action.autoExpiryHold) continue;
@@ -1617,6 +1619,7 @@ export class EvolutionManager {
   }
 
   updateAction(id: string, updates: {
+    dueBy?: string;
     status?: ActionItem['status'];
     resolution?: string;
     /** CMT-1132: a hold to set, or null to clear one. */
@@ -1625,6 +1628,15 @@ export class EvolutionManager {
     const state = this.loadActions();
     const action = state.actions.find(a => a.id === id);
     if (!action) return false;
+    if (state.workSince?.[id] !== undefined && (updates.status === 'completed' || updates.status === 'cancelled')
+      && !updates.resolution?.trim()) return false;
+    if (updates.dueBy !== undefined) {
+      action.dueBy = updates.dueBy;
+      delete action.followThroughOptOutReason;
+    }
+    if (updates.dueBy || updates.status === 'completed' || updates.status === 'cancelled') {
+      if (state.workSince) delete state.workSince[id];
+    }
     if (updates.autoExpiryHold === null) delete action.autoExpiryHold;
     else if (updates.autoExpiryHold) action.autoExpiryHold = updates.autoExpiryHold;
     if (updates.status) {
@@ -1642,6 +1654,59 @@ export class EvolutionManager {
     if (filter?.status) actions = actions.filter(a => a.status === filter.status);
     if (filter?.priority) actions = actions.filter(a => a.priority === filter.priority);
     return actions;
+  }
+
+  /** The existing four-hour job records a wait, never a change of status. */
+  refreshActionWork(now = Date.now()): number {
+    const state = this.loadActions();
+    const waiting: Record<string, number> = {};
+    for (const a of state.actions) {
+      if (a.status !== 'pending' && a.status !== 'in_progress') continue;
+      const due = Date.parse(a.dueBy ?? "");
+      if (Number.isFinite(due) ? due < now
+        : (a.priority === 'high' || a.priority === 'critical') && now - Date.parse(a.createdAt) > 14 * 86_400_000) {
+        waiting[a.id] = state.workSince?.[a.id] ?? now;
+      }
+    }
+    if (JSON.stringify(waiting) !== JSON.stringify(state.workSince ?? {})) {
+      state.workSince = waiting;
+      this.writeFile('action-queue', state);
+    }
+    return Object.keys(waiting).length;
+  }
+
+  actionWork(now = Date.now()) {
+    const state = this.loadActions();
+    return state.actions.flatMap((a) => {
+      const since = state.workSince?.[a.id];
+      if (typeof since !== 'number' || (a.status !== 'pending' && a.status !== 'in_progress')) return [];
+      return [{ id: a.id, since, late: now - since >= 3 * 86_400_000, priority: a.priority, reason: Number.isFinite(Date.parse(a.dueBy ?? '')) ? 'overdue' : 'undated' }];
+    }).sort((a, b) => a.since - b.since);
+  }
+
+  /** The coordinator reads the details locally. Keep free text out of handoffs. */
+  actionWorkLetter(now = Date.now()): string {
+    const rank = { critical: 0, high: 1, medium: 2, low: 2 };
+    const rows = this.actionWork(now).sort((a, b) => rank[a.priority] - rank[b.priority] || a.since - b.since);
+    if (!rows.length) return '';
+    return [
+      'Actions awaiting an answer (' + rows.length + '). Late: ' + rows.filter(a => a.late).length + '.',
+      'Use PATCH /evolution/actions/<id> with a future dueBy timestamp, completed status with proof in resolution, or cancelled status with a reason in resolution. Keep this within agent sessions.',
+      ...rows.slice(0, 10).map((a) => '- ' + a.id + ', ' + a.reason + (a.late ? ', LATE' : '')),
+      'Read GET /evolution/actions/work-list for every entry and GET /evolution/actions for details.',
+    ].join('\n');
+  }
+
+  /** Only the fallback without a daily intent review needs its own send clock. */
+  workLetterDue(now: number): boolean {
+    const last = this.loadActions().lastWorkLetter;
+    return last === undefined || now - last >= 86_400_000;
+  }
+
+  recordWorkLetter(now: number): void {
+    const state = this.loadActions();
+    state.lastWorkLetter = now;
+    this.writeFile('action-queue', state);
   }
 
   getOverdueActions(): ActionItem[] {
@@ -1761,7 +1826,7 @@ export class EvolutionManager {
    * text. It is empty when the lane is empty — a forcing function that prints
    * "all clear" every session teaches the reader to skip the block.
    */
-  getSessionBrief(): EvolutionSessionBrief {
+  getSessionBrief(hasCoordinator = false): EvolutionSessionBrief {
     const items = this.getFastTrackItems();
     const overdue = items.filter(i => i.state === 'overdue');
     const inWindow = items.filter(i => i.state === 'in-window');
@@ -1770,6 +1835,12 @@ export class EvolutionManager {
     const onTimeRate = this.getDeadlineFollowThrough();
 
     const lines: string[] = [];
+    // The named session gets the list as a letter. What stays unanswered for three days shows here too: the letter may not have left.
+    const work = this.actionWork().filter(a => !hasCoordinator || a.late);
+    if (work.length) {
+      lines.push('Agent work list (' + work.length + '): ' + work.slice(0, 6).map(a => a.id + (a.late ? ' LATE' : '')).join(', ')
+        + '. Read GET /evolution/actions/work-list. Give each a day, proof of completion or a reason to drop it. Keep this within agent sessions.');
+    }
     if (items.length > 0) {
       const head = [
         overdue.length > 0 ? `${overdue.length} OVERDUE` : null,

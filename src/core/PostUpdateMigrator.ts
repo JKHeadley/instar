@@ -9858,7 +9858,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       }
       const slugs = new Set(jobs.map(job => job.slug));
       const port = this.config.port;
-      const defaults = getDefaultJobs(port) as Array<{ slug: string; name: string; description: string; enabled?: boolean; execute: { type: string; value: string } }>;
+      const defaults = getDefaultJobs(port) as Array<{ slug: string; name: string; description: string; enabled?: boolean; gate?: string; execute: { type: string; value: string } }>;
       const missing = defaults.filter(job => !slugs.has(job.slug));
       // An update may add shipped defaults, but must not rewrite an existing
       // legacy body before jobsMigrate can classify and preserve user edits.
@@ -9871,6 +9871,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       // The old text itself stays out of this file: it reads the token the way no script here may.
       const digest = (value: string) => crypto.createHash('sha256').update(value.replaceAll(`:-${port}}`, ':-PORT}')).digest('hex');
       const previous = new Map<string, string | string[]>([
+        ['evolution-overdue-check', 'd91ee7c5ca5b347ecaa7856ea180ceaaa870c95b04417623e066508995ce77fc'],
         ['reflection-trigger', [
           '33d31092537ba93e70fc6c0c550a95d54829673b7fbce832c55013ae5f8e5d45',
           'ed8ab6983895509bc0126425f2e466edb9427011ad2e111d58950109234abd14',
@@ -9894,7 +9895,10 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         if (job.execute.type === 'prompt' && fs.existsSync(path.join(this.config.stateDir, 'jobs', 'user', job.slug + '.md'))) continue;
         const replacement = defaults.find(d => d.slug === job.slug);
         if (!replacement || replacement.execute.type !== job.execute.type) continue;
-        if (job.slug === 'capability-audit') {
+        if (job.slug === 'evolution-overdue-check') {
+          if (typeof job.gate === 'string' && digest(job.gate) === 'ee814b549a52d514a4033c62bb63324a5fd221365ec6fd6a4bd871b1767483d2') job.gate = replacement.gate;
+          if (job.description === 'Monitor overdue evolution actions and stale commitments. Report only — no autonomous completing or cancelling.') job.description = replacement.description;
+        } else if (job.slug === 'capability-audit') {
           if (job.name === 'Capability Audit') job.name = replacement.name;
           if (job.description === 'Refresh the capability map and detect drift. Compute-first: only spawns LLM if changes detected.') job.description = replacement.description;
         } else if (job.slug === 'overseer-maintenance' && job.description === 'Reviews all maintenance jobs: project-map-refresh, coherence-audit, capability-audit, memory-hygiene, memory-export. Ensures housekeeping is effective.') {
@@ -12695,6 +12699,14 @@ setTimeout(() => process.exit(0), 2000);
       content = content.replace(staleExpirySentence, 'turning dry-run off archives eligible items with their full content (restorable) and deletes nothing.');
       patched = true;
       result.upgraded.push('CLAUDE.md: corrected evolution action auto-expiry wording (archive, not delete)');
+    }
+
+    if (!content.includes('GET /evolution/actions/work-list')) {
+      const previous = '- The `commitment-check` job surfaces overdue items every 4 hours.';
+      const guide = '- When the daily list names an action, read GET /evolution/actions/work-list. Answer with PATCH /evolution/actions/ID and a future dueBy, or status completed with proof in resolution, or cancelled with a reason in resolution. Keep the list within agent sessions.';
+      content = content.includes(previous) ? content.replace(previous, guide) : content + '\n' + guide + '\n';
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added the agent action work list');
     }
 
     if (!content.includes('Auto-expiry holds and archive:')) {
@@ -19982,6 +19994,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // ensured exists in CLAUDE.md. Kept in document order so appended
     // sections preserve narrative ordering in the shadow.
     const markers = [
+      '- When the daily list names an action, read GET /evolution/actions/work-list.',
       '/secrets/provision-entry',
       '### Quiet by Default notifications',
       '**Memory privacy**',
@@ -20428,7 +20441,17 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
       const answering = withAnswerPeople(appended);
       if (answering !== appended) { appended = answering; mirrored++; }
+      // Remove exact legacy sections before appending a guide that would extend the last section.
+      const workGuide = sourceLines.find(line => line.startsWith('- When the daily list names an action, read GET /evolution/actions/work-list.'));
+      if (workGuide && !appended.includes('GET /evolution/actions/work-list')) {
+        const oldLine = '- The `commitment-check` job surfaces overdue items every 4 hours.';
+        const eol = appended.includes('\r\n') ? '\r\n' : '\n';
+        appended = appended.includes(oldLine) ? appended.replace(oldLine, workGuide) : appended + eol + workGuide + eol;
+        mirrored++;
+      }
       for (const marker of markers) {
+        // The single-line work guide is already mirrored above, including replacement of the old advice.
+        if (marker === '- When the daily list names an action, read GET /evolution/actions/work-list.') continue;
         if (appended.includes(marker)) continue;
         if (marker === provisionMarker) {
           if (provisionLine) {
@@ -24075,7 +24098,7 @@ if [ -f "$INSTAR_DIR/config.json" ]; then
 fi
 
 # EVOLUTION FAST-TRACK: names slipped action items to the session that can finish them.
-# The 4-hourly evolution-overdue-check job only keeps a count on the dashboard. An
+# The four-hour check puts actions in the agent work list. An
 # overdue item appears for 7 days after its deadline, a critical one until it is closed,
 # one tagged 'fast-track' before its deadline too. The text is rendered on the server, so
 # every copy of this script prints the same. Nothing is printed when the list is empty,
