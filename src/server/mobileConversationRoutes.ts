@@ -2,6 +2,7 @@ import { readdirSync } from 'node:fs';
 import { CONVERSATION_PEER_DEADLINE_MS } from './conversationPeerDeadline.js';
 import { ConversationKnownRows } from './conversationKnownRows.js';
 import { ConversationListShown } from './conversationListShown.js';
+import { workingField, type Working } from './chatWorking.js';
 import { ConversationPeerPages, READ_AGAIN_MS, sendWithSteadyTag, type PeerAnswer, type PeerPart, type WaitingMachine } from './conversationPeerPages.js';
 import {DegradationReporter} from '../monitoring/DegradationReporter.js';
 /**
@@ -425,6 +426,8 @@ interface PeerListPage { rows: ConversationListRow[]; agentRows: ReadonlyMap<str
   olderVersion: boolean }
 
 export interface MobileConversationRouteDeps {
+  working?: (key: string) => Promise<Working>;
+  workingPeer?: (key: string) => string | null;
   historyAcquisition?: import('./historyAcquisitionRoutes.js').HistoryAcquisitionChat;
   config: InstarConfig;
   /** SEC-164 §4.5: posts the fixed removed-key notice into the conversation. Absent ⇒ no notice. */
@@ -1826,6 +1829,27 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   registerMobileAttachmentBrowseRoute(router, deps, attachmentOpenTokens);
   registerMobileAttachmentContentRoute(router, deps, attachmentOpenTokens);
 
+  async function activity(req: Request, key: string, pages?: { machineId: string; working?: unknown }[]): Promise<Working> {
+    try { return await readActivity(req, key, pages); }
+    catch { return {}; } // @silent-fallback-ok — no activity evidence when placement is unreadable.
+  }
+
+  async function readActivity(req: Request, key: string, pages?: { machineId: string; working?: unknown }[]): Promise<Working> {
+    if (req.query.before !== undefined) return {};
+    const holder = deps.workingPeer?.(key);
+    if (!holder) return (await deps.working?.(key)) ?? {};
+    if (devicePersonOf(req)?.role === 'team') return {};
+    if (pages) return workingField(pages.find(p => p.machineId === holder)?.working);
+    // Only a device read may make a hop. A peer's own token read never forwards.
+    if (!deps.pool || principalOf(req).kind !== 'device') return {};
+    const path = `/mobile/chat/app/${encodeURIComponent(key)}/messages?limit=1`;
+    const peer = peersFor(deps.pool, path).asked.find(p => p.machineId === holder);
+    if (!peer) return {};
+    const answer = await askPeer(deps.pool, peer, path, MAX_POOL_BROWSE_BYTES, 500,
+      body => body.conversationKey === key ? workingField(body.working) : {});
+    return answer.kind === 'page' && deps.workingPeer?.(key) === holder ? answer.value : {};
+  }
+
   // ── Browse ──
   router.get('/mobile/chat/app/:key/messages', async (req: Request, res: Response) => {
     if (!readGate(req, res)) return;
@@ -1856,7 +1880,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const readUpTo = unreadReader && unreadOn() ? { readUpTo: unreadOn()!.readUpTo(unreadReader, `app:${key.toLowerCase()}`) } : {};
     // Pinned messages (conversation-pinned-messages) ride on every history answer, so a poll sees new pins.
     const pins = pinsOn() && live ? { pins: pinRowsFor(svc!.store, key, (id) => deps.pairing.mayReadMessageId(reader, key, id)) } : {};
-    if (!pool) { res.json({ conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins, ...attachmentContext(req, key) }); return; }
+    if (!pool) { res.json({ ...await activity(req, key), conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins, ...attachmentContext(req, key) }); return; }
     // Pool read (§4.5/§4.8): each machine's page before the same boundary, merged by eventId
     // (this machine's row wins). A row only a peer holds is not yet replicated here, so this
     // machine cannot check it: `originVerified: "unknown"`, never the peer's verdict. Never
@@ -1867,6 +1891,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const q = `/mobile/chat/app/${encodeURIComponent(key)}/messages?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
     const peers = deps.pool
       ? await fetchPeers(deps.pool, q, MAX_POOL_BROWSE_BYTES, (body, machineId) => ({
+        machineId, working: body.conversationKey === key ? body.working : undefined,
         rows: (Array.isArray(body.messages) ? body.messages.slice(0, limit) : [])
           .map((r) => sanitizePeerMessage(r, machineId, display, originCtx.agentName))
           .filter((r): r is Record<string, unknown> => r !== null && isBefore(String(r.at), String(r.eventId))),
@@ -1889,6 +1914,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const more = desc.length > limit || page.nextBefore !== null || peers.results.some((p) => p.more);
     const oldest = pageRows[pageRows.length - 1];
     res.json({
+      ...await activity(req, key, peers.results),
       conversationKey: key, messages: pageRows.reverse(),
       nextBefore: more && oldest ? `${String(oldest.at)},${String(oldest.eventId)}` : null, pool: { failed: peers.failed }, ...readUpTo, ...pins,
     });
@@ -1915,7 +1941,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   });
 
   // ── Sync ──
-  router.get('/mobile/chat/app/:key/events', (req: Request, res: Response) => {
+  router.get('/mobile/chat/app/:key/events', async (req: Request, res: Response) => {
     if (!readGate(req, res)) return;
     const key = String(req.params.key);
     if (!allowed(req, res, key)) return;
@@ -1923,6 +1949,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 100));
     const page = svc!.store.syncEvents(key, typeof req.query.cursor === 'string' ? req.query.cursor : null, limit);
     res.json({
+      ...(svc!.liveConversation(key) ? await activity(req, key) : {}),
       conversationKey: key,
       events: page.events.filter((e) => {
         // A message, and anything about one, such as its transcript or a pin (conversation-pinned-messages).
