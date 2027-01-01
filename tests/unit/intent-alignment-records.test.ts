@@ -292,3 +292,17 @@ describe('IntentStore', () => {
     expect(again.stats.invalidLines).toBe(1);
   });
 });
+
+it('keeps both verdicts when a legacy replica resends the old reply with a newer clock', () => {
+  const old = { t: 'reply', sourceKey: 'telegram:tray', provider: 'telegram', conversationKey: 'telegram:42',
+    nativeId: '8', at: receipt().at, textHash: 'abc', status: 'judged', attempts: 1,
+    promises: [{ requestId: 'ir-tray', dueAt: null, claim: false }] } as const;
+  const revised = { ...old, firstPromises: old.promises, promises: [] };
+  expect(validateIntentRecord(old)).toEqual(old);
+  expect(validateIntentRecord(revised)).toEqual(revised);
+  const s = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => 1,
+    loadReplicas: (name) => name === INTENT_REQUEST_STORE ? [{ origin: 'm2', hlcPhysical: 2, data: { rec: old } }] : [] });
+  expect(s.put(validateIntentRecord(revised)!)).toBe(true);
+  expect(s.fold().replies).toEqual([revised]);
+  expect(validateIntentRecord({ ...revised, firstPromises: [{}] })).toBeNull();
+});

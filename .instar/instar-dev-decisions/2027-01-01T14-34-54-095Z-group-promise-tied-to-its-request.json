@@ -1,0 +1,141 @@
+{
+  "ts": "2027-01-01T14:34:54.095Z",
+  "slug": "group-promise-tied-to-its-request",
+  "headCommit": "81f6b99495e60204a8fbb02196aefd6902dec006",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 187,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/intentAlignment/IntentIntake.ts",
+      "src/intentAlignment/IntentJudges.ts",
+      "src/intentAlignment/IntentRecords.ts",
+      "src/intentAlignment/IntentStore.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/intentAlignment/types.ts"
+    ],
+    "addedLines": 164,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fd160d75aee7ae80530b165a5c73a49a42ba43ecf8b50ac2736af3a84a1b109d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One background question gets better words, a stronger model and a deadline. No route, setting, permission or message changes, and the first verdict stays on record.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T14-34-26-599Z-group-promise-tied-to-its-request-93316be4.json",
+      "hash": "98232237f8ab8b848baadffd6711569a4899d2c7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-promise-tied-to-its-request.md",
+      "hash": "2bba6c7226ecf679ddf7e59458f59d68f02c59fc",
+      "stagedHash": "2bba6c7226ecf679ddf7e59458f59d68f02c59fc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 184
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 122
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 394
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 282
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 310
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 130
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 296
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 151
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1207
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/intentAlignment/IntentIntake.ts",
+        "added": 97,
+        "deleted": 11,
+        "baseBlob": "fb290a69a830820d75ec5f73583d10d16e4ab18f",
+        "stagedBlob": "dd89f1e916272af59a55fb4f4beee9b27c4dc503"
+      },
+      {
+        "path": "src/intentAlignment/IntentJudges.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "1043a69307aaf32d5545006e58aa61a18245dcba",
+        "stagedBlob": "36aed7b7e835a029bd2d82a874dc43477a81356a"
+      },
+      {
+        "path": "src/intentAlignment/IntentRecords.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e112ee375d9ee711cd3c75a52d10b9d92a45605b",
+        "stagedBlob": "4e29a0f817fa18f6f47a515cc7845899e4a8afeb"
+      },
+      {
+        "path": "src/intentAlignment/IntentStore.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "efc09100c96f08dd8d5f91bebbee53f9fd2599cf",
+        "stagedBlob": "f4e1ca10677b2b8b5dbbc83cb2d61797c70cc283"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 52,
+        "deleted": 8,
+        "baseBlob": "b0ec4a1c60ffa35bb1ad6afe43f8ebb5fd9cce56",
+        "stagedBlob": "97bc1e5a76d6a9b3352ece0a6e4096a5312dc90c"
+      },
+      {
+        "path": "src/intentAlignment/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e84db6691be28ff13ddb97d24df352cadf14d2e6",
+        "stagedBlob": "60e927070abd94d9a902483f83db50c8821f672b"
+      }
+    ]
+  }
+}
