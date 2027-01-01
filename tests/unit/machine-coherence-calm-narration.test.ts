@@ -231,7 +231,7 @@ describe('effects executor pass-through (wiring integrity)', () => {
       createAttentionItem: async (item) => { calls.create.push(item); },
       getAttentionItem: (id) => ({ topicId: 777 }),
       sendToTopic: async (topicId, text, options) => { calls.sends.push({ topicId, text, silent: options?.silent }); },
-      updateAttentionStatus: async (id, status, opts) => { calls.statuses.push({ id, status, silent: opts?.silent }); return true; },
+      updateAttentionStatus: async (id, status, opts) => { calls.statuses.push({ id, status, ...opts }); return true; },
     };
     return { calls, tg };
   }
@@ -260,6 +260,7 @@ describe('effects executor pass-through (wiring integrity)', () => {
     expect(calls.sends).toHaveLength(1);
     expect(calls.sends[0].silent).toBe(true);
     expect(calls.statuses.map((s) => s.id).sort()).toEqual(['x', 'y']);
+    for (const change of calls.statuses) expect(change).toMatchObject({ status: 'DONE', closedBy: 'cause-cleared' });
     expect(calls.statuses.find((s) => s.id === 'y')!.silent).toBe(true);
   });
 

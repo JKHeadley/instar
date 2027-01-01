@@ -71,7 +71,7 @@ export interface AttentionLifecycleItem {
   lastSeenAt?: string;
   conditionKey?: string;
   sticky?: boolean;
-  closedBy?: 'operator' | 'cause-cleared' | 'superseded' | 'expired';
+  closedBy?: 'agent' | 'operator' | 'cause-cleared' | 'superseded' | 'expired';
 }
 
 const OPEN_STATUSES = new Set(['OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS']);

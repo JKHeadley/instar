@@ -26,7 +26,7 @@ export interface EffectsTelegram {
   /** False when the Attention hub filter withholds this item (attentionHubPolicy). */
   attentionHubAdmits?(itemId: string): boolean;
   sendToTopic(topicId: number, text: string, options?: { silent?: boolean }): Promise<unknown>;
-  updateAttentionStatus(itemId: string, status: string, opts?: { silent?: boolean }): Promise<boolean>;
+  updateAttentionStatus(itemId: string, status: string, opts?: { silent?: boolean; closedBy?: 'cause-cleared' }): Promise<boolean>;
 }
 
 export interface EffectsExecutorDeps {
@@ -62,10 +62,10 @@ export function executeMachineCoherenceEffects(effects: EpisodeEffect[], deps: E
         } else if (eff.kind === 'resolve') {
           const item = tg?.getAttentionItem(eff.itemId);
           if (item?.topicId !== undefined && tg?.attentionHubAdmits?.(eff.itemId) !== false) await withNotificationEnvelope(stampNotification(), async () => tg?.sendToTopic(item.topicId!, eff.note, { silent: eff.silent === true }));
-          await tg?.updateAttentionStatus(eff.itemId, 'DONE', { silent: eff.silent === true });
+          await tg?.updateAttentionStatus(eff.itemId, 'DONE', { silent: eff.silent === true, closedBy: 'cause-cleared' });
         } else if (eff.kind === 'resolve-status') {
           // Orphan self-closeout arm: status-only DONE, no message ever.
-          await tg?.updateAttentionStatus(eff.itemId, 'DONE', { silent: true });
+          await tg?.updateAttentionStatus(eff.itemId, 'DONE', { silent: true, closedBy: 'cause-cleared' });
         } else if (eff.kind === 'execute-fix') {
           await deps.onExecuteFix?.(eff);
         }

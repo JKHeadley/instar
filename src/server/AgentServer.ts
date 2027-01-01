@@ -5848,7 +5848,7 @@ export class AgentServer {
             sourceContext: 'agent-identity:split',
           });
         },
-        resolve: (id) => { void this.telegramAdapter?.updateAttentionStatus?.(id, 'DONE', { silent: true }); },
+        resolve: (id) => { void this.telegramAdapter?.updateAttentionStatus?.(id, 'DONE', { silent: true, closedBy: 'cause-cleared' }); },
       });
       const coherence = new IdentityCoherenceDetector({
         agentName,

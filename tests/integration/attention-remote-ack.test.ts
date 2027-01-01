@@ -59,11 +59,11 @@ function buildCtx(tmpDir: string, opts: CtxOpts = {}): RouteContext {
     telegram: {
       getAttentionItem: (id: string) => items.get(id),
       getAttentionItems: () => Array.from(items.values()),
-      updateAttentionStatus: async (id: string, status: string) => {
+      updateAttentionStatus: async (id: string, status: string, attribution?: object) => {
         const it = items.get(id);
         if (!it) return false;
         it.status = status;
-        updates.push({ id, status });
+        updates.push({ id, status, ...attribution });
         return true;
       },
     } as never,
@@ -124,7 +124,7 @@ describe('POST /attention/:id/remote-ack — durable cross-machine ack (WS4.1)',
     const app = mount(tmpDir, { enabled: false, items: [{ id: 'h', priority: 'HIGH', status: 'OPEN' }], updates });
     const res = await request(app).patch('/attention/h').set(auth()).set('X-Instar-Remote-Ack', 'op').send({ status: 'DONE' });
     expect(res.status).toBe(200);
-    expect(updates).toEqual([{ id: 'h', status: 'DONE' }]); // guard did NOT block — off
+    expect(updates).toEqual([{ id: 'h', status: 'DONE', closedBy: 'agent' }]); // guard did NOT block — off
   });
 
   it('flag ON + owner REACHABLE ⇒ ack delivered immediately, no durable row', async () => {
@@ -138,7 +138,7 @@ describe('POST /attention/:id/remote-ack — durable cross-machine ack (WS4.1)',
     const res = await request(app).post('/attention/att-1/remote-ack').set(auth()).send({ machineId: 'm_owner', status: 'DONE', topicId: 5 });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, delivered: true });
-    expect(ownerUpdates).toEqual([{ id: 'att-1', status: 'DONE' }]); // it actually landed on the owner
+    expect(ownerUpdates).toEqual([{ id: 'att-1', status: 'DONE', closedBy: 'agent' }]); // it actually landed on the owner
     // No durable row persisted (immediate success).
     const pending = await request(app).get('/attention/_remote-ack/pending').set(auth());
     expect(pending.body.count).toBe(0);
@@ -165,7 +165,7 @@ describe('POST /attention/:id/remote-ack — durable cross-machine ack (WS4.1)',
     });
     const drain = await request(app2).post('/attention/_remote-ack/drain').set(auth());
     expect(drain.body).toMatchObject({ ok: true, delivered: 1, pending: 0 });
-    expect(ownerUpdates).toEqual([{ id: 'att-9', status: 'DONE' }]);
+    expect(ownerUpdates).toEqual([{ id: 'att-9', status: 'DONE', closedBy: 'agent' }]);
   });
 
   it('receiver precedence guard: a stale resolve against a SINCE-escalated HIGH item is rejected (425) and the intent is dropped', async () => {

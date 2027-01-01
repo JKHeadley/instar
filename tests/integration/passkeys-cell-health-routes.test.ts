@@ -5,7 +5,7 @@
  * real Ed25519 identity per machine, the peer-state fetch seam injected, and a recording attention sink
  * so the digest's upsert / buzz decisions are observable.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import crypto from 'node:crypto';
@@ -125,7 +125,10 @@ describe('passkey cell health routes + digest (integration)', () => {
     const re = await request(m.app).post('/passkeys/health/outcome').set(auth()).send({ pin: PIN, email: 'a@example.com', outcome: 'ready', origin: 'enrollment', reenrolled: true });
     expect(re.body.transition).toMatchObject({ from: 'security', to: 'healthy', cause: 'reenrolled' });
     // Nothing left to report ⇒ the ledger resolves the episode once.
+    const close = vi.fn(async () => true);
+    m.ctx.telegram!.updateAttentionStatus = close;
     expect((await request(m.app).post('/passkeys/health/digest/refresh').set(auth())).body).toMatchObject({ action: 'resolve', delivered: 'resolved' });
+    expect(close).toHaveBeenCalledWith(PASSKEY_HEALTH_DIGEST_KEY, 'DONE', { silent: true, closedBy: 'cause-cleared' });
     expect((await request(m.app).post('/passkeys/health/digest/refresh').set(auth())).body.action).toBe('none');
   });
 

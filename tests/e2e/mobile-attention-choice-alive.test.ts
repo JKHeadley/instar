@@ -21,6 +21,7 @@ import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { presenceEnrollMessage } from '../../src/server/mobileConsoleTicket.js';
 import { permissionPresenceMessage, actionLine, buildAction } from '../../src/server/mobilePermissionsRoutes.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { LocalAttentionItems } from '../../src/core/LocalAttentionItems.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { allowTestIdentities } from '../helpers/allow-test-identities.js';
@@ -41,7 +42,7 @@ function sessionRow(name: string): Session {
   return { id: `${name}-id`, name, tmuxSession: name, status: 'running', startedAt: new Date().toISOString(), jobSlug: undefined } as unknown as Session;
 }
 
-async function boot() {
+async function boot(withTelegram = false) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'attention-choice-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -79,18 +80,19 @@ async function boot() {
     return { terminated: true };
   };
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state, initiativeTracker: new InitiativeTracker(stateDir), tunnel, terminateSessionAuthority } as never);
+  const telegram = withTelegram ? new TelegramAdapter({ token: 'fixture', chatId: '-42', pollIntervalMs: 100 }, stateDir) : undefined;
+  const server = new AgentServer({ telegram, config, sessionManager, state, initiativeTracker: new InitiativeTracker(stateDir), tunnel, terminateSessionAuthority } as never);
   servers.push(server);
   const row = sessionRow('throwaway-session');
   sessionManager._sessions.push(row);
   sessionManager._aliveSet.add(row.tmuxSession);
   state.saveSession(row);
-  return { server, stateDir, config, keys, terminated };
+  return { server, stateDir, config, keys, terminated, telegram };
 }
 
 describe('Needs-you choices — production wiring', () => {
-  it('is alive: the phone ignores a real item and it leaves the open list', async () => {
-    const { server, config } = await boot();
+  async function paired(withTelegram = false) {
+    const { server, config, telegram } = await boot(withTelegram);
     const app = server.getApp();
     const listener = app.listen(0);
     listeners.push(listener);
@@ -120,6 +122,29 @@ describe('Needs-you choices — production wiring', () => {
       return raw ? r.send(raw.toString()) : r;
     };
     expect((await signed('POST', '/mobile/device/confirm', { code })).body.status).toBe('active');
+    return { app, signed, bearer, telegram };
+  }
+
+  it('distinguishes the paired owner from a bearer on the very same phone route', async () => {
+    const { app, signed, bearer, telegram } = await paired(true);
+    try {
+      const id = 'lamp';
+      const url = '/mobile/attention/lamp/choice';
+      await telegram!.createAttentionItem({ id, title: 'Lamp', summary: 'Check the bulb.', category: 'general', priority: 'NORMAL' }, { recordOnly: true });
+      expect((await signed('POST', url, { choice: 'ignore' })).status).toBe(200);
+      expect(telegram!.getAttentionItem(id)).toMatchObject({ status: 'WONT_DO', closedBy: 'operator', closedVia: 'app' });
+      await bearer(request(app).post(url)).send({ choice: 'done' }).expect(200);
+      const row = telegram!.getAttentionItem(id);
+      expect(row).toMatchObject({ status: 'DONE', closedBy: 'agent' });
+      expect(row).not.toHaveProperty('closedVia');
+      expect(row?.resolution).not.toContain('phone');
+    } finally {
+      await telegram!.stop();
+    }
+  }, 20_000);
+
+  it('is alive: the phone ignores a real item and it leaves the open list', async () => {
+    const { app, signed, bearer } = await paired();
 
     const id = 'telegram-ingress:unauthenticated:2026-11-06';
     const before = await signed('GET', '/attention?status=OPEN');
