@@ -10862,7 +10862,7 @@ export class AgentServer {
         },
         documentsIn: (ck, since) => {
           const docs = this.openDocuments(this.config.stateDir); if (!docs) throw new Error('documents-off');
-          return rt.documentsSince(this.config.stateDir, docs.service.listForConversation(ck, ownerCaller() as never), ck, since);
+          return rt.documentsSince(this.config.stateDir, docs.service.listForConversation(ck, ownerCaller() as never, { primaryOnly: true }), ck, since);
         },
         documentTitle: (id) => {
           try { return this.openDocuments(this.config.stateDir)?.service.metadata(id, ownerCaller() as never).title ?? null; }
@@ -12541,6 +12541,15 @@ export class AgentServer {
       store: () => this.openDocuments(stateDir)?.store ?? null,
       teamVector: () => this.mobilePairing?.teamLog()?.vector() ?? {},
       grantsOf: (personKey: string, ref: string) => this.documentPersonGrants(personKey, ref),
+      conversationName: (ref: string) => {
+        if (ref.startsWith('telegram:')) return this.telegramAdapter?.getTopicName(Number(ref.slice(9))) ?? null;
+        if (ref.startsWith('app:')) return this.appConversations?.store.getConversation(ref.slice(4))?.title ?? null;
+        return null;
+      },
+      telegramChats: () => {
+        const cfg = this.config.messaging?.find(m => m.type === 'telegram' && m.enabled !== false)?.config;
+        return { chatId: cfg?.chatId, issuesChatId: cfg?.issuesChatId };
+      },
       conversationRemoved: (ref: string) => this.documentConversationRemoved(ref),
       sessionAccessFor: (ref: string) => {
         const log = this.mobilePairing?.teamLog();
@@ -12870,11 +12879,6 @@ export class AgentServer {
       assetsDir: path.join(this.resolveDashboardDir(), 'docs'),
       personName: (personKey: string) => this.mobilePairing?.teamLog()?.state().people.get(personKey)?.name ?? null,
       agentName: () => options.config.projectName ? options.config.projectName.charAt(0).toUpperCase() + options.config.projectName.slice(1) : 'your agent',
-      conversationName: (ref: string) => {
-        if (ref.startsWith('telegram:')) return this.telegramAdapter?.getTopicName(Number(ref.slice(9))) ?? null;
-        if (ref.startsWith('app:')) return this.appConversations?.store.getConversation(ref.slice(4))?.title ?? null;
-        return null;
-      },
       // Who can see it, in words, from the conversation's real readers (§3.6), with Telegram's own boundary.
       audienceWords: (ref: string, viewerIsOwner: boolean) => {
         const log = this.mobilePairing?.teamLog();
