@@ -85,7 +85,18 @@ export async function runInstallFlow(options: RunInstallFlowOptions): Promise<In
     }
 
     if (state.kind === 'narrative-then-prompt') {
-      const answer = await obtainAnswer(state, progress, io, preset);
+      let answer: string | null;
+      try {
+        answer = await obtainAnswer(state, progress, io, preset);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          const status = stop('needs-answers'); // Saved first: a failed save must not read as saved.
+          io.print('');
+          io.print('  Setup stopped. Your progress is saved. Run the same install command again to continue.');
+          return status;
+        }
+        throw err;
+      }
       if (answer === null) return stop('needs-answers');
       const { state: next, updates } = state.next(answer, progress.answers);
       Object.assign(progress.answers, updates);
