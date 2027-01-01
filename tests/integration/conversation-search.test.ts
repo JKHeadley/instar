@@ -22,6 +22,8 @@ import { MobilePairingService, createMobilePairingRouter, deviceAuthenticator, t
 import { createMobileConversationRouter } from '../../src/server/mobileConversationRoutes.js';
 import { createConversationSearchRouter } from '../../src/server/mobileConversationSearchRoutes.js';
 import { createTeamRouter } from '../../src/server/teamRoutes.js';
+import { attachmentIdFor } from '../../src/core/appMediaTypes.js';
+import { platformMediaMessageId } from '../../src/core/AppConversationStore.js';
 import { AppConversationService } from '../../src/core/AppConversationService.js';
 import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
 import { MobileDeviceKeyLedger } from '../../src/core/MobileDeviceKeyLedger.js';
@@ -38,7 +40,7 @@ import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ConversationEmbeddingFeeder, ConversationEmbeddingIndex } from '../../src/memory/ConversationEmbeddingIndex.js';
 import { conversationIndexSources } from '../../src/server/conversationMeaningSearch.js';
-import type { ConversationSearchRouteDeps } from '../../src/server/mobileConversationSearchRoutes.js';
+import type { ConversationSearchRouteDeps, SlackSearchRow } from '../../src/server/mobileConversationSearchRoutes.js';
 import { FakeEmbedder } from '../helpers/fakeEmbedder.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
 
@@ -61,7 +63,7 @@ afterAll(() => {
 });
 
 type Peer = { machineId: string; url: string; kind: 'lan' };
-async function setup(opts: { machine?: string; token?: string; dispatcher?: MeshRpcDispatcher; peers?: () => Peer[]; searchOff?: boolean; meaning?: boolean; meaningOff?: boolean; restored?: (dir: string) => void } = {}) {
+async function setup(opts: { slackRows?: SlackSearchRow[]; machine?: string; token?: string; dispatcher?: MeshRpcDispatcher; peers?: () => Peer[]; searchOff?: boolean; meaning?: boolean; meaningOff?: boolean; restored?: (dir: string) => void } = {}) {
   const machine = opts.machine ?? 'm1';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conv-search-int-'));
   dirs.push(dir);
@@ -121,7 +123,7 @@ async function setup(opts: { machine?: string; token?: string; dispatcher?: Mesh
     telegramTopics: () => topics().map((t) => ({ topicId: t.topicId, topicName: t.topicName })),
     slack: () => ({
       conversations: () => [{ id: -7, title: '#general' }],
-      history: () => [{ ts: '1700000000.000100', text: 'rocket talk in slack', fromUser: true, at: '2026-11-09T11:00:00.000Z' }],
+      history: (_id, limit) => opts.slackRows?.slice(-limit) ?? [{ ts: '1700000000.000100', text: 'rocket talk in slack', fromUser: true, at: '2026-11-09T11:00:00.000Z' }],
     }),
     pool,
   };
@@ -184,7 +186,33 @@ async function withMember(e: Env) {
   return { owner, mia: phone(e, { userId: 'mia', role: 'team' }) };
 }
 
+function photo(messageId: string) {
+  return { attachmentId: attachmentIdFor(messageId, 0), index: 0, sha256: 'a'.repeat(64), size: 8,
+    declaredKind: 'photo' as const, kind: 'photo' as const, mediaType: 'image/png', declaredType: 'image/png', filename: 'sample.png' };
+}
+
 describe('the owner', () => {
+  it('includes a late evening photo on a short local day and excludes the next midnight', async () => {
+    const e = await setup({ meaning: true });
+    const key = await appConversation(e, phone(e), 'Album', 'rocket launch [photo]');
+    // Spring forward. Local midnight moves from UTC minus eight to UTC minus seven.
+    for (const [id, at] of [['early', '2025-03-09T07:59:59.999Z'], ['first', '2025-03-09T08:00:00.000Z'],
+      ['late', '2025-03-10T06:59:59.999Z'], ['next', '2025-03-10T07:00:00.000Z']] as const) {
+      e.svc.store.append({ kind: 'media-message', eventId: id, messageId: id, conversationKey: key,
+        at, machineId: e.machine, role: 'agent', text: 'rocket launch sample', attachments: [photo(id)] });
+    }
+    await e.feed();
+    for (const mode of ['keyword', 'meaning']) {
+      const url = '/mobile/conversations/search?q=rocket&kind=app&mode=' + mode;
+      const day = '&startAt=2025-03-09T08:00:00.000Z&before=2025-03-10T07:00:00.000Z';
+      const page = await bearer(e, url + day + '&media=photo&limit=1');
+      expect(page.body).toMatchObject({ count: 2, more: true, results: [{ messageId: 'late' }] });
+      const all = await bearer(e, url + '&media=photo');
+      expect(all.body.count).toBe(4);
+      expect((await bearer(e, url + '&media=voice')).body.results).toEqual([]);
+    }
+  });
+
   it('finds hits in app conversations, Telegram topics and Slack, each with the id the history uses', async () => {
     const e = await setup();
     const owner = phone(e);
@@ -213,6 +241,27 @@ describe('the owner', () => {
 });
 
 describe('a team member', () => {
+  it('counts only readable matches before paging in both search modes', async () => {
+    const e = await setup({ meaning: true });
+    const { owner, mia } = await withMember(e);
+    await appConversation(e, owner, 'Hidden', 'rocket launch sample');
+    await appConversation(e, mia, 'Visible', 'rocket launch sample');
+    await e.feed();
+    for (const mode of ['keyword', 'meaning']) {
+      const url = '/mobile/conversations/search?q=rocket%20launch&scope=pool&limit=1&mode=' + mode;
+      const day = '&from=2026-11-09&through=2026-11-09';
+      const both = await send(e, mia, 'GET', url + day);
+      // Meaning also finds the granted topic's paraphrase. All app samples meet MIN_WORDS.
+      expect(both.body).toMatchObject({ scope: 'machine', count: mode === 'meaning' ? 3 : 2, more: true });
+      expect(both.body.results).toHaveLength(1);
+      const app = await send(e, mia, 'GET', url + day + '&kind=app&sender=agent');
+      expect(app.body).toMatchObject({ count: 1, results: [{ messageId: 'Visible-1' }] });
+      for (const filter of ['&kind=app&sender=user', '&kind=slack', '&from=2026-11-10', '&through=2026-11-08']) {
+        expect((await send(e, mia, 'GET', url + filter)).body).toMatchObject({ count: 0, results: [] });
+      }
+    }
+  });
+
   it('gets hits only from what they were given', async () => {
     const e = await setup();
     const { owner, mia } = await withMember(e);
@@ -247,6 +296,17 @@ describe('conversations that came back from a backup', () => {
 });
 
 describe('the answers that refuse', () => {
+  it('rejects ambiguous filters instead of widening the search', async () => {
+    const e = await setup();
+    for (const filter of ['kind=other', 'sender=other', 'from=2025-02-29', 'through=bad', 'media=other',
+      'startAt=2025-03-01', 'before=bad', 'from=2025-03-01&before=2025-03-02T00:00:00.000Z',
+      'startAt=2025-03-01T00:00:00.000Z&before=2025-03-01T00:00:00.000Z',
+      'from=2025-03-01&through=2025-02-28', 'sender=user&sender=agent']) {
+      const r = await bearer(e, '/mobile/conversations/search?q=rocket&' + filter);
+      expect([r.status, r.body.error]).toEqual([400, 'bad-filters']);
+    }
+  });
+
   it('validates the query, the ref, the mode and the scope', async () => {
     const e = await setup();
     const owner = phone(e);
@@ -321,6 +381,48 @@ describe('a pool read while a machine is silent', () => {
 });
 
 describe('meaning search', () => {
+  const oldDay = '/mobile/conversations/search?mode=meaning&q=rocket&from=2026-11-09&through=2026-11-09';
+  const slackDay = oldDay + '&ref=slack:m1:-7';
+  function oldSlackDay(): SlackSearchRow[] {
+    return [{ ts: '1', text: 'rocket launch in orbit', fromUser: true, at: '2026-11-09T11:00:00.000Z' }];
+  }
+
+  function fillWindow(slackRows: SlackSearchRow[]) {
+    for (let i = 0; i < 1000; i++) {
+      slackRows.push({ ts: String(i + 2), text: 'lunch menu', fromUser: true, at: new Date(Date.UTC(2026, 10, 10, 0, 0, i)).toISOString() });
+    }
+  }
+
+  it('reports incomplete Slack history for an older day with no meaning candidates', async () => {
+    const slackRows = oldSlackDay();
+    const e = await setup({ meaning: true, slackRows });
+    const { owner, mia } = await withMember(e);
+    fillWindow(slackRows);
+    await e.feed(); // The old row was already outside the source when indexing began.
+    const result = await send(e, owner, 'GET', slackDay);
+    expect(result.body).toMatchObject({ results: [], capped: true, partial: true });
+    for (const url of [oldDay + '&media=photo', oldDay + '&kind=telegram']) {
+      expect((await send(e, owner, 'GET', url)).body.capped).toBe(false);
+    }
+    expect((await send(e, mia, 'GET', oldDay)).body.capped).toBe(false);
+  });
+
+  it('preserves an indexed Slack match beyond the history window for an older day', async () => {
+    const slackRows = oldSlackDay();
+    const e = await setup({ meaning: true, slackRows });
+    const owner = phone(e);
+    await e.feed();
+    const before = await send(e, owner, 'GET', slackDay);
+    expect(before.body.results).toHaveLength(1);
+    fillWindow(slackRows);
+    const cut = await send(e, owner, 'GET', slackDay);
+    slackRows.pop(); // Exactly 1,000 remain. The old row is readable again without reindexing.
+    const restored = await send(e, owner, 'GET', slackDay);
+    expect(restored.body.results).toEqual(before.body.results);
+    expect(restored.body.capped).toBe(false);
+    expect(cut.body).toMatchObject({ results: [], capped: true, partial: true });
+  });
+
   it('finds a paraphrase keyword search misses, in the same shape, with coverage', async () => {
     const e = await setup({ meaning: true });
     const owner = phone(e);
@@ -432,6 +534,10 @@ describe('signed conversation reads between machines with different tokens', () 
     const owner = phone(peer);
     remote = await appConversation(peer, owner, 'Comet', 'shuttle orbit update');
     deleted = await appConversation(peer, owner, 'Eclipse', 'shuttle liftoff update');
+    const conversationKey = 'telegram:' + GRANTED;
+    const messageId = platformMediaMessageId(conversationKey, '11');
+    peer.svc.store.append({ kind: 'platform-media', conversationKey, eventId: messageId, messageId,
+      machineId: peer.machine, platformMessageId: '11', at: '2026-11-09T10:00:00.000Z', attachments: [photo(messageId)] });
     await peer.feed();
     const endpoint = express();
     endpoint.use((req, res, next) => {
@@ -476,6 +582,27 @@ describe('signed conversation reads between machines with different tokens', () 
     expect(JSON.stringify(res.body)).not.toContain(deleted);
     expect(paths).toHaveLength(1);
     expect(paths[0]).not.toContain('scope=');
+  });
+
+  it('forwards filters over signed reads and recounts without deleted or duplicate hits', async () => {
+    const day = '&from=2026-11-09&through=2026-11-09';
+    const url = '/mobile/conversations/search?scope=pool&mode=';
+    const app = await bearer(asker, url + 'keyword&q=shuttle&kind=app&sender=agent' + day);
+    expect(app.body).toMatchObject({ failedMachines: [], count: 1, results: [{ ref: 'app:' + remote }] });
+    expect(Object.fromEntries(new URL(paths[0], 'http://localhost').searchParams)).toMatchObject({
+      kind: 'app', sender: 'agent', startAt: '2026-11-09T00:00:00.000Z', before: '2026-11-10T00:00:00.000Z',
+    });
+    const telegram = await bearer(asker, url + 'meaning&q=rocket&kind=telegram&sender=user' + day);
+    expect(telegram.body).toMatchObject({ failedMachines: [], count: 1, results: [{ messageId: 'in:11' }] });
+    for (const mode of ['keyword', 'meaning']) {
+      const bounds = '&startAt=2026-11-09T10:00:00.000Z&before=2026-11-09T10:00:00.001Z';
+      const media = await bearer(asker, url + mode + '&q=rocket&media=photo' + bounds);
+      expect(media.body).toMatchObject({ failedMachines: [], count: 1, results: [{ messageId: 'in:11', media: 'photo' }] });
+      expect(paths.at(-1)).toContain('media=photo&startAt=2026-11-09T10%3A00%3A00.000Z&before=2026-11-09T10%3A00%3A00.001Z');
+    }
+    off = true;
+    const incomplete = await bearer(asker, url + 'keyword&q=shuttle&kind=app');
+    expect(incomplete.body).toMatchObject({ partial: true, failedMachines: ['m2'], results: [], count: 0 });
   });
 
   it('lists a peer-only conversation but drops one deleted here before building the page', async () => {
