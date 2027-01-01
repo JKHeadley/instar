@@ -28,6 +28,7 @@ vi.mock('../../src/core/OrgActionCheck.js', async (original) => {
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { TelegramAdapter, type AttentionObservation } from '../../src/messaging/TelegramAdapter.js';
 import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
+import { HELD_ELSEWHERE_AFTER_MS, PeerHeldDebtStore, SaidMachines, heldElsewhere, heldElsewhereKey, tellHeldElsewhere } from '../../src/messaging/telegram-origin/TokenlessHeldDebt.js';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -295,5 +296,50 @@ describe('this server\'s own lines about an outage', () => {
     await post(line(HELD, { summary: 'Made-up words.' }));
     expect(said).toHaveLength(1);
     expect(said[0]).not.toContain('Made-up');
+  });
+
+  it('answers that wait on a silent machine: the line goes out once, and after the limit on notices has passed if that held it', async () => {
+    let now = Date.parse('2026-01-05T12:00:00Z');
+    gate = new NotificationSelectivityGate(tmp, 'm-fixture', () => ({ enabled: true, dryRun: false }), () => now);
+    adapter.selectivity = gate;
+    const name = (id: number) => `topic ${id}`, told = new SaidMachines(tmp).add('m_garden-1');
+    const tell = () => tellHeldElsewhere(adapter, { originMachineId: 'm_garden-1', count: 1, topicIds: ['7'], lastToldAt: 0 } as never, 'Garden Mac', name, told);
+    for (const id of ['takeover:no-second-machine', 'takeover:one-machine-only', 'telegram-origin-held-elsewhere:m_other']) await raise(id);
+    await tell();
+    expect(said).toHaveLength(3);
+    expect(told.size).toBe(0); // raised again at the next look
+    now += 11 * 60_000;
+    told.add('m_garden-1');
+    await tell();
+    expect(told.size).toBe(1);
+    expect(said).toHaveLength(4);
+    expect(said[3]).toContain('Garden Mac does not respond, and answers for you wait there');
+    expect(said[3]).toContain('in topic 7');
+  });
+
+  it.each(['left open', 'closed by the owner'])('answers that wait on a silent machine: a restart does not say the line again (%s), and the next outage is said', async (state) => {
+    quiet();
+    const debt = new PeerHeldDebtStore(tmp), id = heldElsewhereKey('m_garden-1');
+    debt.add('m_garden-1', { rootOperationId: 'op-a', topicId: '7', authoredAt: 0 });
+    let told = new SaidMachines(tmp);
+    const look = async (online: boolean, leads = true) => {
+      const { say, close } = heldElsewhere(debt.overdue(HELD_ELSEWHERE_AFTER_MS), [{ machineId: 'm_garden-1', online }], told, Date.now() + 60 * 60_000, 0, leads);
+      for (const m of close) adapter.clearAttentionCondition({ conditionKey: heldElsewhereKey(m) }, 'fixture');
+      for (const g of say) await tellHeldElsewhere(adapter, g, 'Garden Mac', n => `topic ${n}`, told);
+    };
+    await look(false);
+    expect(said).toHaveLength(1);
+    if (state !== 'left open') await adapter.updateAttentionStatus(id, 'DONE', { silent: true });
+    await adapter.stop();
+    await gate?.close?.();
+    adapter = open();
+    quiet();
+    told = new SaidMachines(tmp);
+    await look(false, false); // this machine does not lead yet
+    await look(false);
+    expect(said).toHaveLength(1);
+    await look(true);
+    await look(false);
+    expect(said).toHaveLength(2);
   });
 });

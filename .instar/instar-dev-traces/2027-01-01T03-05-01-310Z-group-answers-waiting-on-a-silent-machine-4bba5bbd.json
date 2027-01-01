@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-answers-waiting-on-a-silent-machine",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T03:05:01.310Z",
+  "artifactPath": "upgrades/side-effects/group-answers-waiting-on-a-silent-machine.md",
+  "artifactSha256": "84390479da16804ad176a9925709f9dcde24b8a46d8aad99a9ee3aa2f0fe62d1",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+    "src/messaging/telegram-origin/TokenlessHeldDebt.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/integration/fixed-health-alert-route.test.ts",
+    "tests/integration/telegram-origin-held-replies.test.ts",
+    "tests/unit/telegram-origin/tokenless-held-debt.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A new message can reach a person, and what a machine tells the others about waiting answers is widened. No setting and no stored form changes.",
+  "eli16Path": "upgrades/side-effects/answers-waiting-on-a-silent-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-answers-waiting-on-a-silent-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "efb6c2ea635cbd130d1459c4f0c1fa056670daf17974113904a6b71e17f3760a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T03:05:01.777Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
