@@ -22,9 +22,86 @@ if (!process.argv.includes('--enable')) throw new Error('Pass --enable after ope
 if (process.platform !== 'linux' || !/microsoft|wsl/i.test(os.release())) {
   throw new Error('Windows companion installer requires WSL');
 }
+// The server gives this installer 140 seconds. Keep the original update on
+// the first attempt, but never update a live task just because its receipt was lost.
+if (!process.argv.includes('--locked') && !process.argv.includes('--attempt')
+    && !process.argv.includes('--probe')) {
+  const start = performance.now();
+  const deadline = start + 135_000;
+  const child = (args, timeout) => execFileSync(process.execPath,
+    [fileURLToPath(import.meta.url), '--enable', ...args], {
+      timeout, maxBuffer: 16_384, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  let accepted = false;
+  let failure;
+  const pauses = [2_000, 6_000];
+  for (let attempt = 0; attempt <= pauses.length; attempt++) {
+    if (attempt && performance.now() >= start + 45_000) break;
+    let running = false;
+    try {
+      // A retry skips the update handshake. Reserve its entire 90 seconds
+      // even at the end of the 45-second window.
+      const receipt = attempt
+        ? child(['--attempt', '--retry', String(process.hrtime.bigint())], 90_000)
+        : child(['--attempt'], 132_000);
+      accepted = true;
+      running = receipt === 'task-running';
+    } catch (error) {
+      // @silent-fallback-ok: keep an earlier acceptance even if a later attempt fails.
+      failure = error.stderr || 'instar-desktop-installer-phase:install';
+    }
+    const wait = running ? 2_000 : (pauses[attempt] ?? 2_000);
+    const canWait = performance.now() + wait < start + 45_000;
+    if (canWait) {
+      await new Promise(resolve => setTimeout(resolve, wait));
+    }
+    if (answered()) process.exit(0);
+    if (running || !canWait) break;
+  }
+  // The interactive task may first answer at sign-in. A nonzero exit would
+  // disable the server's desktop target for the remainder of this boot.
+  if (accepted) {
+    fs.writeSync(1, 'started-not-answering\n');
+    process.exit(0);
+  }
+  fs.writeSync(2, failure || 'instar-desktop-installer-phase:install');
+  process.exit(1);
+
+  function answered() {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) return false;
+    try {
+      const state = child(['--probe'], Math.min(21_000, remaining));
+      if (state !== 'ready' && state !== 'screen-locked') return false;
+      fs.writeSync(1, state + '\n');
+      return true;
+    } catch {
+      // @silent-fallback-ok: a missed probe never authorizes replacement. Stage checks the task under flock.
+      return false;
+    }
+  }
+}
+
 // A systemd user service has no WSL_INTEROP, so every Windows call would exit 1.
 // Point it at the live interop socket before the first cmd.exe call.
 const interop = ensureWslInteropSocket();
+if (process.argv.includes('--probe')) {
+  // Use exactly the target's signed, read-only probe. End this short-lived
+  // process with its relay so no relay survives into another attempt.
+  const { discoverWindowsDesktopCompanion } = await import('../dist/core/WindowsDesktopCompanionDiscovery.js');
+  const { WindowsDesktopHost } = await import('../dist/core/WindowsDesktopHost.js');
+  const { windowsDesktopLocalSend } = await import('../dist/core/WindowsDesktopLocalTransport.js');
+  const { endpoint, secret, localTransportScript } = discoverWindowsDesktopCompanion();
+  const host = new WindowsDesktopHost(endpoint, secret, windowsDesktopLocalSend(endpoint, localTransportScript), 5_000);
+  try {
+    const probe = await host.probe();
+    fs.writeSync(1, probe.windows?.locked ? 'screen-locked' : 'ready');
+    process.exit(0);
+  } catch {
+    // @silent-fallback-ok: the parent checks the task before retrying and owns the final diagnostic.
+    process.exit(1);
+  }
+}
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'dist/native/windows/InstarDesktopCompanion.cs');
 if (!fs.existsSync(source)) throw new Error('Packaged Windows companion source is missing');
@@ -67,13 +144,15 @@ if (fs.existsSync(addressPath)) {
   }
 }
 const lockPath = path.join(dest, 'install.lock');
+const retryStart = process.argv.includes('--retry') ? process.argv.at(-1) : undefined;
 if (!process.argv.includes('--locked')) {
   // flock owns the file descriptor for the entire child process and the kernel
   // releases it on crash or timeout. The lock file itself may safely persist.
   let receipt;
   try {
     receipt = execFileSync('flock', ['-n', '-F', lockPath, process.execPath,
-      fileURLToPath(import.meta.url), '--enable', '--locked'], {
+      fileURLToPath(import.meta.url), '--enable', '--locked',
+      ...(retryStart ? ['--retry', retryStart] : [])], {
       encoding: 'utf8', timeout: 130_000, maxBuffer: 16_384,
     });
   } catch (error) {
@@ -101,6 +180,14 @@ const runPhase = (phase, operation, updateToken) => {
     '-Source', toWindows(destSource), '-BindAddress', bindAddress, '-Port', '44818', '-Phase', phase,
   ];
   if (operation) args.push('-RequestAddress', oldAddress, '-Operation', operation);
+  // On recovery, leave room for the full PowerShell call and its receipt.
+  // The monotonic clock is shared across the WSL processes under flock.
+  if (retryStart) {
+    const began = BigInt(retryStart);
+    if (process.hrtime.bigint() - began >= 33_000_000_000n) {
+      throw new Error('Windows companion retry has insufficient time for the next phase');
+    }
+  }
   const receipt = execFileSync('powershell.exe', args, {
     encoding: 'utf8', timeout: 55_000, maxBuffer: 16_384,
     // WSL interop only forwards selected Linux variables to Windows processes.
@@ -117,6 +204,11 @@ installPhase = 'stage';
 const staged = runPhase('Stage');
 if (staged.staged !== true || typeof staged.taskRunning !== 'boolean') {
   throw new Error('Windows companion stage did not confirm its task state');
+}
+// A retry is recovery only. The original update handshake is for the first attempt.
+if (staged.taskRunning && retryStart) {
+  fs.writeSync(1, 'task-running\n');
+  process.exit(0);
 }
 let updateToken;
 let cancelUpdate;
