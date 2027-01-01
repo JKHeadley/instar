@@ -1,0 +1,149 @@
+{
+  "ts": "2027-01-01T12:58:42.893Z",
+  "slug": "group-every-computer-and-a-page-offline",
+  "headCommit": "f2751fe81495711b8870aa490a9ce54b81928f48",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 369,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.js",
+      "dashboard/console/index.html",
+      "dashboard/console/offline.js",
+      "src/core/poolRouteGet.ts",
+      "src/server/dashboardEntry.ts",
+      "src/server/jobCostRoutes.ts",
+      "src/server/jobTriageRoutes.ts",
+      "src/server/poolPeerFetch.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 324,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e87f32e9f07ba06bd9d669d9582f1709f0dd8aa3a7726f769509550afb39ec97",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The five seconds are a limit for one opening of the page, not a timer that repeats."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections of what a page can show, and one repair of a test. The first lets seven display reads between paired computers go out signed, never with a token on that way, and gives no right to change anything. The second keeps the files of the page in the browser, and no answer of the server and no sign-in is kept with them. The third changes only a check of ours. No message goes to a person. No secret store is touched.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T12-58-19-193Z-group-every-computer-and-a-page-offline-3d60a8bf.json",
+      "hash": "71fd07414b7875f0e0a8febf89c9bf89ce6e3e29",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-every-computer-and-a-page-offline.md",
+      "hash": "90eb4aec53556a6f68bf3529d0338673ab50dc0a",
+      "stagedHash": "90eb4aec53556a6f68bf3529d0338673ab50dc0a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 163
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 552
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 875
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.js",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "7fd214e41d3011e7b69709a7529d41479c008710",
+        "stagedBlob": "6e0bb847e8170883ac584dbeb687cc63bf914b15"
+      },
+      {
+        "path": "dashboard/console/index.html",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "1aaa8de0f08527e7a8639af283ea76943595a8f6",
+        "stagedBlob": "0bd162a1c66b71341fc9c10843cff0d43cd23ed5"
+      },
+      {
+        "path": "dashboard/console/offline.js",
+        "added": 80,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5ec6aa0425504faf79e9540b781538dddb3814d8"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "edf74a55e8aa908297d81670520950a70e151142",
+        "stagedBlob": "21a5635c8fbf0684ba4134713a6449c440533938"
+      },
+      {
+        "path": "src/server/dashboardEntry.ts",
+        "added": 154,
+        "deleted": 1,
+        "baseBlob": "b1464a3c9aedf8cf6c64c81eb3b27bca36d0235b",
+        "stagedBlob": "66193bd07ce6b33473a30a38e23778886968ca75"
+      },
+      {
+        "path": "src/server/jobCostRoutes.ts",
+        "added": 7,
+        "deleted": 10,
+        "baseBlob": "1a4142666b7893484014fb42d43a7edc5fa91ba2",
+        "stagedBlob": "23da473030a5b162132f1f74d8ca32945a1c5454"
+      },
+      {
+        "path": "src/server/jobTriageRoutes.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "fc1dcc4335eb97392fc7b1f3b42ebef06992034b",
+        "stagedBlob": "949ce0f9cf18e9901a712c42ac2c02bb665b1d69"
+      },
+      {
+        "path": "src/server/poolPeerFetch.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "97f5bd352380e07a0453035925dc35c20b8f7ba7",
+        "stagedBlob": "062143b86ce49a515fd45c08682d755079b10e2f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 31,
+        "deleted": 25,
+        "baseBlob": "b52bd8c8ee9d54c7be1616856a9a5f5312721a66",
+        "stagedBlob": "3f5cc68c53207316f4f91e28d6c71a9958983cbb"
+      }
+    ]
+  }
+}

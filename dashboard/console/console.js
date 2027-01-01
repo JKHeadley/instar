@@ -273,7 +273,7 @@ async function renderUnlock(message) {
   document.getElementById('console-opening')?.remove();
   if (!check.accepted) {
     document.body.append(el('main', { class: 'unlock' }, el('div', { class: 'unlock-card' },
-      el('img', { src: '/dashboard/logo.png', alt: '' }),
+      el('img', { src: new URL('../logo.png', import.meta.url).href, alt: '' }),
       el('h1', { text: 'Instar console' }),
       el('p', { text: check.reason }),
       check.secureUrl
@@ -286,7 +286,7 @@ async function renderUnlock(message) {
   const err = el('div', { class: 'unlock-error', role: 'alert', text: message || '' });
   const btn = el('button', { class: 'btn-primary', type: 'submit', text: 'Unlock' });
   const form = el('form', { class: 'unlock-card' },
-    el('img', { src: '/dashboard/logo.png', alt: '' }),
+    el('img', { src: new URL('../logo.png', import.meta.url).href, alt: '' }),
     el('h1', { text: 'Instar console' }),
     el('p', { text: 'Enter your dashboard PIN to continue.' }),
     input, btn, err,
@@ -372,7 +372,7 @@ function renderShell(active) {
   }
   const legacyChip = el('a', { class: 'chip chip-legacy', href: LEGACY_DASHBOARD, text: 'Legacy' });
   const brand = el('a', { class: 'brand', href: doorHref('conversations', doorProbes) },
-    el('img', { src: '/dashboard/logo.png', alt: '' }),
+    el('img', { src: new URL('../logo.png', import.meta.url).href, alt: '' }),
     el('span', { text: 'instar' }),
     el('span', { class: 'agent', id: 'agentName' }),
   );

@@ -56,3 +56,24 @@ describe('dashboard asset-resolution floor (F8)', () => {
     ).toEqual([]);
   });
 });
+
+it('registers only the secure console and tolerates refused worker access', () => {
+  const html = fs.readFileSync(path.join(DASHBOARD_DIR, 'console/index.html'), 'utf8');
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+  const calls: unknown[] = [];
+  const navigator = { serviceWorker: { register: async (url: string, options: unknown) => {
+    calls.push([url, options]);
+    throw new Error('Storage denied');
+  } } };
+  function open(pathname: string, isSecureContext: boolean, browser: object) {
+    const window = { isSecureContext, addEventListener: (_type: string, run: () => void) => run() };
+    new Function('window', 'location', 'navigator', script)(window, { pathname }, browser);
+  }
+  open('/dashboard/preview/demo/', true, navigator);
+  open('/dashboard/console/', false, navigator);
+  open('/dashboard/console/', true, {});
+  open('/dashboard/console/', true, { get serviceWorker() { throw new Error('Denied'); } });
+  expect(calls).toEqual([]);
+  open('/dashboard/console/', true, navigator);
+  expect(calls).toEqual([['/dashboard/console/offline.js', { scope: '/dashboard/console/', updateViaCache: 'none' }]]);
+});
