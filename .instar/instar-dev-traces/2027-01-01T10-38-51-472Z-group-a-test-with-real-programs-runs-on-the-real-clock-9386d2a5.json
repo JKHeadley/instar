@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-a-test-with-real-programs-runs-on-the-real-clock",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T10:38:51.472Z",
+  "artifactPath": "upgrades/side-effects/group-a-test-with-real-programs-runs-on-the-real-clock.md",
+  "artifactSha256": "1e00b143b73fa2dc890e9f8b4bd9a0e30fe89014c3ca14bb1c9b1fbc6e6c223d",
+  "coveredFiles": [
+    "tests/unit/browser-lane.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and no product code; a revert undoes it completely.",
+  "eli16Path": "upgrades/side-effects/a-test-with-real-programs-runs-on-the-real-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-test-with-real-programs-runs-on-the-real-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "817298b929552a027dcf08b8d537a49c886d3e9750a445f3fb95c5ef63662fb6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T10:38:51.579Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none. No restart, repeat, notice or message is added to the product"
+  }
+}

@@ -291,9 +291,11 @@ describe('warmChrome — pays the cold first Chrome start before any case runs, 
       },
       close: async () => {}, // ends the browser itself, not this one
     });
+    // Real programs and a real folder need real time, which the controlled clock above does not wait for.
+    vi.useRealTimers();
     try {
       // The real look at the process table and the real end.
-      expect(await warm({ ...fast, timeoutMs: 10_000, cleanupMs: 9_800, createBrowser, processesUsing: undefined, endProcesses: undefined })).toBe('failed');
+      expect(await warmChrome({ ...fast, timeoutMs: 25_000, cleanupMs: 15_000, createBrowser, processesUsing: undefined, endProcesses: undefined })).toBe('failed');
       expect(left!.signalCode ?? (await once(left!, 'exit'))[1]).toBe('SIGKILL');
       expect([beside!.exitCode, beside!.signalCode, beside!.kill(0)]).toEqual([null, null, true]);
     } finally { left?.kill('SIGKILL'); beside?.kill('SIGKILL'); }
