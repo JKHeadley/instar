@@ -18,6 +18,8 @@ When an agent session writes a reply to the person on Telegram, the reply goes t
 
 The biggest fix is one line of recognition. The boot beacon's answer changed shape on 16 November, and the outbox still only recognised the old shape. So every reply written during a restart looked like "may have arrived" and was never sent. Now the outbox recognises the current answer exactly (and only exactly), proves the reply never left, and sends it as soon as the server is ready.
 
+The same is true at the other end of a restart. In the seconds while the server shuts down it can no longer send, and a reply refused then, before anything was done with it, is now called what it is: nothing was sent, try again. The queue keeps its text (not its buttons) and sends it once after the restart. If any part of the reply had already begun, the careful answer stays.
+
 Secondary changes:
 
 - **A 30-minute freshness rule.** Before a held or set-aside reply is released automatically, its age is measured from when it was first written. Up to 30 minutes old, it goes out as before (with the existing "late reply" first line past 5 minutes). Older than 30 minutes, it is not sent. It is handed back to the session that wrote it, which knows the conversation and decides whether to send it again. If that session is gone, and no newer answer has reached you in that conversation, one plain note per conversation lands in the attention list (no message text in it). It says that an answer there was not sent, and asks you for nothing.

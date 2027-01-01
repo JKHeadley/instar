@@ -1,0 +1,97 @@
+{
+  "ts": "2027-01-01T22:37:49.430Z",
+  "slug": "group-answer-during-shutdown",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/telegram-origin/OriginLegacy.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "265aeca643a5b6402a69200a9e2e36253cfef845ea1532fde880ee735e444373",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more case for an answer that exists already (nothing was sent, try again), only when no step of this reply has begun; nothing new is stored and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T22-37-14-784Z-group-answer-during-shutdown-24634ac8.json",
+      "hash": "8bb53a01c85330dc7f7efe09d099157517796b17",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-answer-during-shutdown.md",
+      "hash": "0283b1fd764349c7e9fe533aff6b18ca944a9490",
+      "stagedHash": "0283b1fd764349c7e9fe533aff6b18ca944a9490"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 350
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 136
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 207
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 165
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 524
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/telegram-origin/OriginLegacy.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "32b3497095a120181d0bda7fc2607a83d30cfd9a",
+        "stagedBlob": "1ae7a3702a2946ba4e4cc9bfbded1832dd3c498f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "f9f92487531f3147875c9402e8ccdfa4391db7e2",
+        "stagedBlob": "4d7651f6ce9389e308d879334a95022644013fe9"
+      }
+    ]
+  }
+}

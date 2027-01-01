@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-answer-during-shutdown",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T22:37:14.784Z",
+  "artifactPath": "upgrades/side-effects/group-answer-during-shutdown.md",
+  "artifactSha256": "482d91820dd581de1d72266bbd14dc462056acdea463892a712f7c7046b50f3b",
+  "coveredFiles": [
+    "src/messaging/telegram-origin/OriginLegacy.ts",
+    "src/server/routes.ts",
+    "tests/e2e/telegram-origin-runtime-lifecycle.test.ts",
+    "tests/integration/dedup-held-not-delivered.test.ts",
+    "tests/unit/telegram-reply-recoverable-classification.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more case for an answer that exists already (nothing was sent, try again), only when no step of this reply has begun; nothing new is stored and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/answer-during-shutdown.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-answer-during-shutdown.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "265aeca643a5b6402a69200a9e2e36253cfef845ea1532fde880ee735e444373",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T22:37:15.267Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
