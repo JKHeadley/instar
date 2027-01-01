@@ -10,13 +10,14 @@
  * layers off it answers 503. Plus WIRED source checks on AgentServer.ts,
  * server.ts, routes.ts and the CapabilityIndex row.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { computeContextBudgetMetrics } from '../../src/monitoring/contextBudgetMetrics.js';
 import { TokenLedger } from '../../src/monitoring/TokenLedger.js';
 import { claudeTranscriptRoots } from '../../src/monitoring/claudeTranscriptRoots.js';
 import { buildContextLayers, contextLayersEnabled } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
@@ -74,8 +75,53 @@ describe('context budget metrics — alive on the production init path', () => {
     const app = express();
     app.use(express.json());
     app.use('/', createRoutes(ctx));
-    return { home, tokenLedger, app };
+    return { home, tokenLedger, app, contextLayers, sd };
   }
+
+  it('lets other work run for multiple turns during a multi-topic metrics request', async () => {
+    const b = boot({ developmentAgent: true });
+    const layers = b.contextLayers!;
+    for (const key of ['11', '22', '33']) fs.mkdirSync(path.join(layers.store.root(), key));
+    // Count only turns inside the calculation, never socket setup or delivery.
+    let turns = 0;
+    let timer: NodeJS.Immediate | undefined;
+    const tick = () => {
+      turns++;
+      timer = setImmediate(tick);
+    };
+    const read = b.tokenLedger.sessionTopics.bind(b.tokenLedger);
+    vi.spyOn(b.tokenLedger, 'sessionTopics').mockImplementationOnce((opts) => {
+      timer = setImmediate(tick);
+      return read(opts);
+    });
+    const spend = layers.spend.byDay.bind(layers.spend);
+    let duringScan = 0;
+    vi.spyOn(layers.spend, 'byDay').mockImplementationOnce((days) => {
+      duringScan = turns;
+      return spend(days);
+    });
+    try {
+      const r = await request(b.app).get('/context-budget/metrics');
+      expect(r.status).toBe(200);
+      expect(r.body.topics).toHaveLength(3);
+      expect(duringScan).toBeGreaterThan(1);
+    } finally {
+      if (timer) clearImmediate(timer);
+    }
+  });
+
+  it('returns the direct calculation for the same ledger and window', async () => {
+    const b = boot({ developmentAgent: true });
+    await b.tokenLedger.scanAllAsync();
+    const r = await request(b.app).get('/context-budget/metrics');
+    expect(r.status).toBe(200);
+    const direct = computeContextBudgetMetrics({
+      layers: b.contextLayers!, stateDir: b.sd, ledger: b.tokenLedger, now: () => r.body.generatedAt,
+    });
+    const stable = ({ generatedAt, layerUpdate: { processStartedAt, ...update }, ...rest }: typeof direct) =>
+      ({ ...rest, layerUpdate: update });
+    expect(stable(r.body)).toEqual(stable(JSON.parse(JSON.stringify(direct))));
+  });
 
   it('dev agent: the ledger scans the follow-me home and the route answers 200 with non-empty numbers', async () => {
     const b = boot({ developmentAgent: true });
