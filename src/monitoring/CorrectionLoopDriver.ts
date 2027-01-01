@@ -29,6 +29,7 @@
 import type { CorrectionLedger, CorrectionRecord } from './CorrectionLedger.js';
 import type { CorrectionAnalyzer, GateVerdict } from './CorrectionAnalyzer.js';
 import type { LastingWords } from './lastingWords.js';
+import { WithdrawnPreference } from '../core/PreferencesManager.js';
 import crypto from 'node:crypto';
 
 /**
@@ -79,11 +80,14 @@ export interface CorrectionLoopDeps {
     title: string;
     description: string;
   }) => Promise<boolean | FeedbackPostResult>;
+  /** Time the owner spoke, when still available. Detection may have been delayed. */
+  messageTime?: (topicId: number, messageId: number) => string | undefined;
   /** Write an explicit, gate-passed, policy-keyword-clean preference. */
   recordPreference: (payload: {
     learning: string;
     /** The wish in the owner's exact words; who may see them is decided where they are read. */
     ownWords?: string;
+    recordedAt: string;
     dedupeKey: string;
     confidence?: number;
   }) => void;
@@ -274,10 +278,18 @@ export class CorrectionLoopDriver {
             });
             if (ok) result.toAttention++;
           } else {
+            const times = verdict.clusterRecords.flatMap(member => {
+              const messages = this.ledger.messagesOf(member.dedupeKey);
+              return messages.length ? messages.map(m => {
+                const at = this.deps.messageTime?.(m.topicId, m.messageId);
+                return at && Number.isFinite(Date.parse(at)) ? at : m.detectedAt;
+              }) : [member.detectedAt];
+            });
             this.deps.recordPreference({
               learning: preferenceRecord.learning,
               ...(wish ? { ownWords: wish } : {}),
               dedupeKey: rec.dedupeKey,
+              recordedAt: new Date(times.reduce((latest, at) => Math.max(latest, Date.parse(at)), -Infinity)).toISOString(),
               confidence: preferenceRecord.llmConfidence,
             });
             result.toPreferences++;
@@ -348,6 +360,11 @@ export class CorrectionLoopDriver {
           });
         }
       } catch (err) {
+        if (err instanceof WithdrawnPreference) {
+          this.deps.audit?.({ decision: 'preference-withdrawn', dedupeKey: rec.dedupeKey });
+          routedThisTick++;
+          continue;
+        }
         // At-most-once safety wins over an automatic retry: the durable cluster
         // transition remains acted-on, and verification will make a missing
         // preference inconclusive. Retrying after an ambiguous partial effect

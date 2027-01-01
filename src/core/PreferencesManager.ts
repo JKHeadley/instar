@@ -9,7 +9,7 @@
  * correction loop has learned about THIS user.
  *
  * Design constraints (spec §3.6 / §10 Slice 1a):
- *   - `recordPreference()` is the ONLY writer to `.instar/preferences.json`.
+ *   - This manager is the only writer to `.instar/preferences.json`.
  *   - Writes are atomic (temp file + rename) and schema-versioned.
  *   - Upsert keyed on `dedupeKey` — a recurring learning collapses to ONE entry
  *     (its `dedupeCount` increments, `recordedAt` refreshes, `confidence` takes
@@ -80,6 +80,7 @@ export interface PreferenceEntry {
 export interface PreferencesStore {
   schemaVersion: number;
   preferences: PreferenceEntry[];
+  removed?: Array<{ dedupeKey: string; at: string }>;
   /**
    * WS2.1 cross-machine replication (additive). Monotonic per-machine mutation
    * counter — each `recordPreference` upsert bumps it and stamps the entry's
@@ -221,14 +222,15 @@ export function formatPreferencesForSessionStart(
 
 /**
  * WS2.1 preferences-record replication emit seam (injected, dark by default). server.ts
- * constructs the journal/clock AFTER the manager, so this is late-bound. PUT-ONLY by
- * construction — recordPreference is the only writer and it upserts (keyed on dedupeKey);
- * there is no delete path, so there is no emitDelete. Absent ⇒ strict single-machine no-op.
+ * constructs the journal/clock AFTER the manager, so this is late-bound. Withdrawals use the journal's delete
+ * builder at the route, just as they do at startup.
  */
 export interface PreferenceReplicationEmitter {
   /** Emit a `put` for a freshly upserted preference entry (called from recordPreference). */
   emitPut(entry: PreferenceEntry): void;
 }
+
+export class WithdrawnPreference extends Error {}
 
 export class PreferencesManager {
   private preferencesPath: string;
@@ -331,14 +333,36 @@ export class PreferencesManager {
     return {
       schemaVersion: typeof store.schemaVersion === 'number' ? store.schemaVersion : PREFERENCES_SCHEMA_VERSION,
       preferences,
+      ...(Array.isArray(store.removed) ? { removed: store.removed
+        .filter(r => typeof r?.dedupeKey === 'string' && Number.isFinite(Date.parse(r.at)))
+        .map(({ dedupeKey, at }) => ({ dedupeKey, at })) } : {}),
       replicationSeq,
       storeIncarnation,
       ...(typeof store.startedAt === 'string' ? { startedAt: store.startedAt } : {}),
     };
   }
 
+  /** A peer-only wish can be withdrawn here without copying its words into this file. */
+  removePreference(dedupeKey: string, at = new Date().toISOString(), visibleInUnion = false): boolean {
+    const store = this.read();
+    const kept = store.preferences.filter(p => p.dedupeKey !== dedupeKey);
+    if (kept.length === store.preferences.length && !visibleInUnion) return false;
+    if (!dedupeKey.trim() || !Number.isFinite(Date.parse(at))) throw new Error('Invalid preference withdrawal');
+    if (this.exists() && !store.storeIncarnation) throw new Error('Cannot read the preference file');
+    store.preferences = kept;
+    store.removed = (store.removed ?? []).filter(r => r.dedupeKey !== dedupeKey);
+    store.removed.push({ dedupeKey, at });
+    if (!store.storeIncarnation) {
+      store.storeIncarnation = randomUUID();
+      store.startedAt = at;
+    }
+    store.replicationSeq = (store.replicationSeq ?? 1) + 1;
+    this.writeAtomic(store);
+    return true;
+  }
+
   /**
-   * recordPreference — the ONLY writer to `.instar/preferences.json`.
+   * Record a wish unless its source predates a withdrawal.
    *
    * Upserts the payload keyed on `dedupeKey`:
    *   - New key → appended as a fresh entry with `dedupeCount: 1`.
@@ -358,6 +382,11 @@ export class PreferencesManager {
 
     const store = this.read();
     const now = payload.recordedAt ?? new Date().toISOString();
+    const removed = store.removed?.find(r => r.dedupeKey === payload.dedupeKey);
+    if (removed) {
+      if (!(Date.parse(now) > Date.parse(removed.at))) throw new WithdrawnPreference('This preference was removed');
+      store.removed = store.removed?.filter(r => r.dedupeKey !== payload.dedupeKey);
+    }
     const confidence = clampConfidence(payload.confidence);
     const provenance: PreferenceProvenance = payload.provenance ?? 'correction-loop';
 
@@ -371,7 +400,7 @@ export class PreferencesManager {
 
     const existing = store.preferences.find((p) => p.dedupeKey === payload.dedupeKey);
     // An older note stored late never takes the place of a newer entry.
-    if (existing && payload.recordedAt && existing.recordedAt > payload.recordedAt) return existing;
+    if (existing && payload.recordedAt && Date.parse(existing.recordedAt) > Date.parse(payload.recordedAt)) return existing;
     let result: PreferenceEntry;
     if (existing) {
       existing.learning = payload.learning.trim();
@@ -419,9 +448,7 @@ export class PreferencesManager {
 
     // WS2.1 — best-effort preferences-record replication emission (dark by default; the
     // emitter is only injected when multiMachine.stateSync.preferences.enabled is true).
-    // PUT-ONLY: recordPreference is the sole writer and upserts on dedupeKey, so a put on
-    // the upserted entry carries the latest state (a peer SEES the refreshed learning +
-    // bumped confidence). The emitter swallows its own errors, but we wrap defensively so a
+    // The emitter swallows its own errors, but we wrap defensively so a
     // replication fault can NEVER break or roll back a local preference write — the durable
     // on-disk state is already persisted above.
     try {
