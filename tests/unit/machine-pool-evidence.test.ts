@@ -163,6 +163,68 @@ describe('the version of the last direct contact, for the question whether every
     machineId: 'm_pc', selfReportedLastSeen: new Date(now).toISOString(),
     ...(version ? { coherenceAdvert: { instarVersion: version } as CoherenceAdvert } : {}),
   });
+  const flags = (reg: MachinePoolRegistry) => reg.momentumGateMachines?.().find(m => m.machineId === 'm_pc')!.stateSyncReceive ?? null;
+  const full = (reg: MachinePoolRegistry, readers: Record<string, boolean>, version = '4.0.0') =>
+    reg.recordHeartbeat({ machineId: 'm_pc', coherenceAdvert: { instarVersion: version } as CoherenceAdvert,
+      seamlessnessFlags: { stateSyncReceive: readers } });
+
+  it('expires the original reader report even after light and relayed beats across restarts', () => {
+    full(start(), { alpha: true });
+    const reg = start();
+    now += 9 * 86400000;
+    report(reg);
+    reg.recordHeartbeat({ machineId: 'm_pc', coarseHeartbeat: true, seamlessnessFlags: { stateSyncReceive: { beta: true } } });
+    const kept = start();
+    now = T0 - 1;
+    expect(flags(kept)).toBeNull();
+    now = T0 + EVIDENCE_RETENTION_MS;
+    expect(flags(kept)).toEqual({ alpha: true });
+    now += 1;
+    expect(flags(kept)).toBeNull();
+    expect(flags(start())).toBeNull();
+  });
+
+  it('a version change after a light beat invalidates readers until a full report', () => {
+    const reg = start();
+    full(reg, { alpha: true });
+    expect(flags(reg)).toEqual({ alpha: true });
+    now += 1;
+    report(reg);
+    now += 1;
+    report(reg, '3.0.0');
+    expect(flags(reg)).toBeNull();
+    const again = start();
+    expect(flags(again)).toBeNull();
+    report(again, '4.0.0');
+    expect(flags(start())).toBeNull();
+    full(again, { beta: true });
+    expect(flags(start())).toEqual({ beta: true });
+  });
+
+  it('a full pull that omits the entire capability block erases the saved readers', () => {
+    const reg = start();
+    full(reg, { alpha: true });
+    expect(flags(reg)).toEqual({ alpha: true });
+    reg.recordHeartbeat({ machineId: 'm_pc', fullCapacityReport: true, coherenceAdvert: { instarVersion: '4.0.0' } as CoherenceAdvert });
+    expect(flags(reg)).toBeNull();
+    expect(flags(start())).toBeNull();
+  });
+
+  it('a failed withdrawal write discards the positive file and retries on the next contact', () => {
+    const reg = start();
+    full(reg, { alpha: true, beta: true });
+    expect(flags(start())).toEqual({ alpha: true, beta: true });
+    fs.mkdirSync(`${file()}.tmp`);
+    now += 1;
+    full(reg, { beta: false });
+    expect(flags(reg)).toEqual({ beta: false });
+    expect(flags(start())).toBeNull();
+    SafeFsExecutor.safeRmdirSync(`${file()}.tmp`, { operation: 'tests/unit/machine-pool-evidence.test.ts' });
+    now += 1;
+    report(reg, '4.0.0');
+    expect(flags(start())).toEqual({ beta: false });
+  });
+
   beforeEach(() => { now = T0; pairing = 'pairing-1'; });
   afterEach(() => { vi.useRealTimers(); });
 

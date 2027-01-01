@@ -37091,7 +37091,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 .getActiveMachines()
                 .filter((m) => !m.entry.revokedAt)
                 .map((m) => ({ machineId: m.machineId, url: peerUrl(m.machineId) })),
-            recordHeartbeat: (obs) => { machinePoolRegistry?.recordHeartbeat(obs); },
+            recordHeartbeat: (obs) => { machinePoolRegistry?.recordHeartbeat({ ...obs, fullCapacityReport: true }); },
             log: (line) => console.log(pc.dim(`  [peer-presence] ${line}`)),
             onPeerRecorded: (m) => onPeerBack(m), // ws re-arm + queued-commitment re-fire; no-op when dark
             fetchPeerCapacity: async (machineId, url) => {
@@ -40008,7 +40008,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     const _pm = await (await import('../server/projectMomentumRuntime.js')).startProjectMomentumForServer(() => ({
       journal: coherenceJournal, registry: replicatedKindRegistry, selfMachineId: _meshSelfId ?? 'local',
       // The S12 version gate's inputs: every pool machine must advertise it (composed and re-read in the helper).
-      s12Pool: { machines: () => (machinePoolRegistry?.getCapacities() ?? []).map((c) => ({ machineId: c.machineId, stateSyncReceive: c.seamlessnessFlags?.stateSyncReceive ?? null })), selfReceive: selfStateSyncReceive },
+      s12Pool: { machines: () => machinePoolRegistry?.momentumGateMachines() ?? [], selfReceive: selfStateSyncReceive },
       // Project Momentum S12b (docs/specs/project-momentum-s12-states.md §0, §2, §3): dark behind the switch and the gate.
       // The helper builds its runtime deps from these handles and its gate from s12Pool, next to the S12 gate.
       s12bWiring: {
