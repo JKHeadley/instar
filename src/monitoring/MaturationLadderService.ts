@@ -73,7 +73,7 @@ export interface MaturationLadderDeps {
     evaluations(sinceMs: number): Array<{ featureId: string; status: string; dueSlotMs: number; contractHash: string }>;
   } | null;
   /** Feature-metrics rollups for a window. */
-  featureMetrics: ((sinceHours: number) => MetricsSummaryRow[]) | null;
+  featureMetrics: ((sinceHours: number) => MetricsSummaryRow[] | Promise<MetricsSummaryRow[]>) | null;
   /** Each guard's effective posture. */
   guardEffective: (() => Map<string, string>) | null;
   commitments: {
@@ -381,7 +381,7 @@ export class MaturationLadderService {
           const days = m.role === 'ran' ? ranFreshDays(m, entryRare.get(key) === true) : m.windowDays;
           const hours = Math.max(1, Math.ceil(Math.min(now - sinceMs, days * DAY_MS) / 3_600_000));
           if (!metricCache.has(hours)) {
-            try { metricCache.set(hours, this.deps.featureMetrics?.(hours) ?? null); } catch { metricCache.set(hours, null); }
+            try { metricCache.set(hours, await this.deps.featureMetrics?.(hours) ?? null); } catch { metricCache.set(hours, null); }
           }
           const rows = metricCache.get(hours);
           const row = rows?.find(r => r.feature === ref.feature);

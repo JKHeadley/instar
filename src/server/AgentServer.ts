@@ -12936,7 +12936,7 @@ export class AgentServer {
           evaluations: since => d7.maturationEvaluationRows(since),
         } : null,
         featureMetrics: this.featureMetricsLedger
-          ? hours => this.featureMetricsLedger!.summary({ sinceHours: hours }).features as unknown as MetricsSummaryRow[]
+          ? async hours => (await this.featureMetricsLedger!.summaryAsync({ sinceHours: hours })).features as unknown as MetricsSummaryRow[]
           : null,
         guardEffective: () => {
           const snapshot = resolveGuardConfigSnapshot(projectDir);

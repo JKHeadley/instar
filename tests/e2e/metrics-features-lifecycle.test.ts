@@ -14,7 +14,8 @@
  * The rollup is empty here because the funnel tap that feeds the ledger is
  * Phase 1b (on top of #638); Phase 1a proves the store + route are alive.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { FeatureMetricsLedger } from '../../src/monitoring/FeatureMetricsLedger.js';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -84,6 +85,17 @@ describe('Per-feature LLM metrics E2E lifecycle (feature is alive)', () => {
     expect(res.body.totals.unlabeledCallShare).toBe(0);
     expect(typeof res.body.totals.tokensCached).toBe('number');
   });
+
+  it('serves both reports without calling the synchronous summary on the server', async () => {
+    const local = vi.spyOn(FeatureMetricsLedger.prototype, 'summary');
+    try {
+      const reports = await Promise.all(['/metrics/features', '/jev-first/summary'].map(route =>
+        request(app).get(route + '?sinceHours=3').set(auth())));
+      expect(reports.map(r => r.status)).toEqual([200, 200]);
+      expect(reports[1].body.points).toEqual([]);
+      expect(local).not.toHaveBeenCalled();
+    } finally { local.mockRestore(); }
+  }, 20_000);
 
   it('requires Bearer auth', async () => {
     const res = await request(app).get('/metrics/features');
