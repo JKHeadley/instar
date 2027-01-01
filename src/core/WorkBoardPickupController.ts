@@ -200,11 +200,12 @@ export class WorkBoardPickupController {
     const fresh = this.deps.svc.view(cardId)!;
     const parkRec = this.deps.svc.recordsOf(cardId).filter((r) => r.d.recordType === 'dispatched' && r.d.for === p.cause.id && r.d.outcome === 'parked').pop();
     if (parkRec) {
-      const line = transcriptLineFor('dispatched', parkRec.d, { name: this.deps.name, when: this.deps.when });
+      const line = p.cause.repickup && reason === 'decision:agent-churn'
+        ? fresh.quietChatLine
+        : transcriptLineFor('dispatched', parkRec.d, { name: this.deps.name, when: this.deps.when });
       if (line) await this.deps.appendLine(v.card.conversationKey, lineIdFor(parkRec.id), line).catch(() => { /* @silent-fallback-ok: the park is recorded; the line is presentation */ });
     }
     this.deps.degradation('work-board-pickup-parked', { cardId, reason, spec: 'docs/specs/work-board-asks.md' });
-    void fresh;
   }
 
   private agentChurn(cardId: string, p: PickupState): boolean {

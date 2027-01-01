@@ -14,6 +14,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { WorkBoardRuntime, RecordingSessionElsewhere, isRecordingSessionLive, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
 import { workCardRecordStoreSchema, requestCardId, requestTextHashOf, NOTE_EVENT_PREFIX, type UnionEntry } from '../../src/core/WorkCardStore.js';
+import { boardJson, cardJson, needLine } from '../../src/core/workBoardViews.js';
+import { plainParkReason } from '../../src/core/WorkBoardService.js';
 import type { WorkPrincipal } from '../../src/core/WorkBoardService.js';
 
 const OWNER: WorkPrincipal = { kind: 'person', personKey: 'justin', proof: 'pin', isOwner: true };
@@ -21,25 +23,27 @@ const AGENT: WorkPrincipal = { kind: 'agent' };
 const SERVER: WorkPrincipal = { kind: 'agent', server: true };
 const TEXT = 'Please fix the venue list before Friday.';
 
-function machine(opts: { live?: (ck: string) => boolean | null | 'asking'; letter?: () => 'told' | 'waiting' | 'lost'; rateLimit?: () => boolean; settings?: Record<string, unknown>; holder?: string } = {}) {
+function machine(opts: { timezone?: string; machineId?: string; live?: (ck: string) => boolean | null | 'asking'; letter?: () => 'told' | 'waiting' | 'lost'; rateLimit?: () => boolean; settings?: Record<string, unknown>; holder?: string } = {}) {
+  const machineId = opts.machineId ?? 'm1';
   const journal: UnionEntry[] = [];
   const world = { clock: Date.parse('2026-11-20T20:00:00Z'), logical: 0 };
   const events = new Map<string, Array<{ eventId: string; text: string; at: string; writer: string }>>();
   const briefs: Array<{ ck: string; text: string }> = [];
+  const lines: string[] = [];
   const logs: string[] = [];
   const letters: Array<{ to: string; subject: string; text: string }> = [];
   let holder = opts.holder ?? 'm1';
   const seams: WorkBoardRuntimeSeams = {
-    machineId: 'm1', enabled: () => true, rawSettings: () => opts.settings ?? {}, saveSettings: () => true,
+    machineId, enabled: () => true, rawSettings: () => opts.settings ?? {}, saveSettings: () => true,
     emit: (_k, build) => {
-      const hlc: HlcTimestamp = { physical: world.clock, logical: world.logical++, node: 'm1' };
-      const data = build(hlc, 'm1'); if (!data) return { outcome: 'skipped' };
+      const hlc: HlcTimestamp = { physical: world.clock, logical: world.logical++, node: machineId };
+      const data = build(hlc, machineId); if (!data) return { outcome: 'skipped' };
       if (!workCardRecordStoreSchema.validate(data, { countDroppedField: () => {} } as never)) return { outcome: 'dropped:invalid' };
-      journal.push({ data, origin: 'm1' }); return { outcome: 'emitted', seq: journal.length, hlc };
+      journal.push({ data, origin: machineId }); return { outcome: 'emitted', seq: journal.length, hlc };
     },
     awaitDurable: async () => {}, loadUnion: () => journal, journalBytes: () => 0,
     conversation: {
-      create: () => {}, exists: () => true, appendSystemLine: () => {}, remove: () => {}, serves: () => true, aliasFor: () => 7, hasLiveSession: () => false,
+      create: () => {}, exists: () => true, appendSystemLine: (_ck, _id, line) => { lines.push(line); }, remove: () => {}, serves: () => true, aliasFor: () => 7, hasLiveSession: () => false,
       dispatchSystem: async (i) => { briefs.push({ ck: i.conversationKey, text: i.text }); return { outcome: 'spawned' }; },
       injectLive: () => false, attachment: () => null, lastPersonMessageAt: () => null,
       appendNoteEvent: (ck, eventId, text, writer) => {
@@ -57,12 +61,13 @@ function machine(opts: { live?: (ck: string) => boolean | null | 'asking'; lette
     detectCredential: (t) => (/sk-ant-[A-Za-z0-9]{10,}/.test(t) ? 'anthropic-api-key' : null), ledgerNote: () => {}, degradation: () => {},
     leaseHolder: () => holder, now: () => world.clock, log: (e, d) => logs.push(`${e} ${JSON.stringify(d)}`),
   };
+  if (opts.timezone) seams.timezone = () => opts.timezone;
   const rt = new WorkBoardRuntime(seams); rt.start();
   const ownerCard = (id = 'CMT-001', conversationKey = 'telegram:42') => {
     const r = rt.svc.createCard(SERVER, { title: 'Fix the venue list', need: TEXT, doneWhen: [{ id: 'd1', text: 'Tidy', certify: 'agent-may-certify' }], outward: false, source: { conversationKey, messageId: '1001' }, requester: { personKey: 'justin', isOwner: true }, requestTextHash: requestTextHashOf(TEXT), recordedAsHash: requestTextHashOf(TEXT), pickupHold: { kind: 'recording-session', conversationKey }, refs: [{ kind: 'commitment', id: `m1:${id}` }] }, { cardId: requestCardId('m1', id) });
     if (!r.ok) throw new Error(r.error); return r.cardId;
   };
-  return { rt, journal, events, briefs, logs, letters, world, ownerCard, advance: (ms: number) => { world.clock += ms; }, setHolder: (h: string) => { holder = h; } };
+  return { rt, lines, journal, events, briefs, logs, letters, world, ownerCard, advance: (ms: number) => { world.clock += ms; }, setHolder: (h: string) => { holder = h; } };
 }
 
 describe('progress notes', () => {
@@ -395,6 +400,173 @@ describe('the pickup hold', () => {
 });
 
 describe('quiet, with one self-heal first', () => {
+  const hour = 3_600_000;
+  const viewer = { isOwner: true, isAgent: false, personKey: 'owner' };
+  function setup(timezone = 'UTC') {
+    const m = machine({ timezone, settings: { quietAfterHours: 1 } });
+    m.world.clock = Date.parse('2032-04-09T20:00:00Z');
+    const { svc, controller } = m.rt;
+    const rows = ['first', 'second'].map((id, i) => ({
+      id, originMachineId: 'm1', status: 'pending', userRequest: 'Check the orchard map', agentResponse: 'Checking',
+      createdAt: new Date(m.world.clock).toISOString(), nextUpdateDueAt: new Date(m.world.clock + (i ? 4 : 1) * hour).toISOString(),
+    }));
+    let reads = 0;
+    m.rt.attachRequestGate({
+      commitments: { list: () => { reads++; return rows; }, annotate: () => {}, supersedeSentinels: () => [] },
+      operatorConversation: () => ({ ok: false }), teamKey: () => 'team', deviceRecord: () => null,
+      telegramOwnerId: () => null, teamPersonForTelegramId: () => null,
+    });
+    function create(ids: string[]) {
+      const result = svc.createCard(OWNER, { title: 'Orchard', need: 'Map', doneWhen: [{ id: 'd', text: 'Drawn' }],
+        outward: false, refs: ids.map(id => ({ kind: 'commitment', id: 'm1:' + id })) });
+      if (!result.ok) throw new Error(result.error);
+      return result.cardId;
+    }
+    const id = create(['first', 'second']);
+    const view = () => svc.view(id)!;
+    const tick = () => controller.tick();
+    return { m, svc, rows, id, create, view, tick, reads: () => reads };
+  }
+
+  it('reads the promises once across the board and waits for the later open update', async () => {
+    const { m, svc, create, view, tick, reads } = setup();
+    create(['second']);
+    await tick();
+    m.advance(2 * hour);
+    const before = reads();
+    const board = boardJson(svc, viewer, () => true, key => key, { softOpenCards: 10 });
+    expect(reads() - before).toBe(1);
+    expect(board).toMatchObject({ waitingOnYou: 0 });
+    expect(view().status).toBe('with-agent');
+    await tick();
+    expect(m.rt.holderStats.quietRepickups).toBe(0);
+  });
+
+  it('shows the local promised day only after silence and follows a moved update', async () => {
+    const { m, rows, tick, view } = setup('Etc/GMT+4');
+    await tick();
+    expect(needLine(view())).toBe('The agent is working on this');
+    m.advance(2 * hour);
+    // Midnight UTC is still the previous evening on this board.
+    expect(needLine(view())).toBe('Next update promised for April 9.');
+    rows[1].nextUpdateDueAt = '2032-04-12T00:00:00Z';
+    await Promise.resolve();
+    expect(needLine(view())).toBe('Next update promised for April 11.');
+  });
+
+  it('waits through silence then resumes the ordinary quiet cycle at the promised instant', async () => {
+    const { m, tick, view } = setup();
+    await tick();
+    m.advance(4 * hour - 1);
+    await tick();
+    expect(view().card.quietRepickups).toHaveLength(0);
+    m.advance(1);
+    expect(view().status).toBe('quiet');
+    expect(needLine(view())).toBe('No progress has been written here since April 9.');
+    await tick();
+    expect(m.briefs).toHaveLength(2);
+    m.advance(2 * hour);
+    await tick();
+    expect(view().status).toBe('quiet');
+    expect(m.briefs).toHaveLength(2);
+  });
+
+  it('hides an existing quiet park only while the new date belongs to an open promise', async () => {
+    const { m, rows, tick, view } = setup();
+    await tick();
+    m.advance(4 * hour);
+    await tick();
+    m.advance(2 * hour);
+    await tick();
+    expect(view().status).toBe('quiet');
+    rows[1].nextUpdateDueAt = new Date(m.world.clock + hour).toISOString();
+    await Promise.resolve();
+    expect(view().status).toBe('with-agent');
+    expect(view().pickups.some(p => p.status === 'parked')).toBe(false);
+    expect(needLine(view())).toBe('Next update promised for April 10.');
+    await tick();
+    expect(m.briefs).toHaveLength(2);
+    for (const status of ['delivered', 'withdrawn']) {
+      rows[1].status = status;
+      await Promise.resolve();
+      expect(view().status).toBe('quiet');
+    }
+  });
+
+  it('ignores a late older note but a newer note clears the park until silence returns', async () => {
+    const { m, svc, id, tick, view } = setup();
+    await tick();
+    m.advance(4 * hour);
+    await tick();
+    const other = machine({ machineId: 'm2' });
+    other.rt.svc.apply(m.journal);
+    other.world.clock = m.world.clock + hour;
+    expect(other.rt.svc.notePointer(id, ['earlier']).ok).toBe(true);
+    m.advance(2 * hour);
+    await tick();
+    svc.apply(other.journal);
+    expect(view().card.notes).toHaveLength(1);
+    expect(view().status).toBe('quiet');
+    // Same millisecond, later logical clock.
+    expect(svc.notePointer(id, ['later']).ok).toBe(true);
+    expect(view().status).toBe('with-agent');
+    expect(view().pickups.some(p => p.status === 'parked')).toBe(false);
+    expect(svc.graduationMetrics(1).metrics.parks).toMatchObject([{ ended: 'closed' }]);
+    await tick();
+    expect(m.briefs).toHaveLength(2);
+    m.advance(2 * hour);
+    await tick();
+    expect(view().status).toBe('quiet');
+    expect(m.rt.holderStats.quietRepickups).toBe(3);
+    expect(m.briefs).toHaveLength(2);
+  });
+
+  it('dates the last progress in chat and on the card only for a quiet churn park', async () => {
+    const { m, svc, rows, tick, view } = setup();
+    rows[1].status = 'withdrawn';
+    await tick();
+    m.advance(2 * hour);
+    await tick();
+    m.advance(2 * hour);
+    await tick();
+    const line = 'No progress has been written here since April 9.';
+    expect(m.lines).toContain('No progress has been written on "Orchard" since April 9.');
+    expect(needLine(view())).toBe(line);
+    expect(cardJson(svc, view(), viewer, key => key)).toMatchObject({ pickups: [{ parkReason: line }] });
+    expect(plainParkReason('decision:agent-churn')).toBe('the agent keeps changing this card');
+  });
+
+  it('writes no silence into the chat when a promised day arrives just before the park', async () => {
+    const { m, svc, rows, id, tick, view } = setup();
+    rows[1].status = 'withdrawn';
+    await tick();
+    m.advance(2 * hour);
+    await tick();
+    m.advance(2 * hour);
+    expect(svc.quietRepickup(id).ok).toBe(true);
+    rows[1].status = 'pending';
+    rows[1].nextUpdateDueAt = new Date(m.world.clock + 3 * hour).toISOString();
+    await tick();
+    expect(svc.recordsOf(id).some(r => r.d.outcome === 'parked' && r.d.reason === 'decision:agent-churn')).toBe(true);
+    expect(m.lines.filter(line => line.includes('No progress has been written'))).toEqual([]);
+    expect(needLine(view())).toBe('Next update promised for April 10.');
+  });
+
+  it('keeps failure and uncertain delivery parks on quiet pickups after progress', async () => {
+    for (const reason of ['failure: no capacity', 'decision:uncertain delivery']) {
+      const { m, svc, id, tick, view } = setup();
+      await tick();
+      m.advance(4 * hour);
+      const cause = svc.quietRepickup(id);
+      if (!cause.ok) throw new Error(cause.error);
+      expect(svc.writeSystem('dispatched', id, { for: cause.recordId, outcome: 'parked', reason }).ok).toBe(true);
+      m.advance(hour);
+      expect(svc.notePointer(id, ['progress']).ok).toBe(true);
+      expect(view().status).toBe('parked');
+      expect(view().pickups.some(p => p.status === 'parked' && p.closedReason === reason)).toBe(true);
+    }
+  });
+
   it('a workable unheld card with no agent record for quietAfterHours gets one automatic re-pickup with the recovery brief; a second quiet period parks into the quiet row; a Try again restarts', async () => {
     const m = machine({ settings: { quietAfterHours: 1 } });
     const o = m.rt.svc.createCard(OWNER, { title: 'x', need: 'y', doneWhen: [{ id: 'd', text: 'z' }], outward: false }); if (!o.ok) throw new Error(o.error);
