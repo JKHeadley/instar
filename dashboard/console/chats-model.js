@@ -532,6 +532,9 @@ export function attachmentView(a) {
   return {
     sha256: a.sha256, filename: typeof a.filename === 'string' && a.filename ? a.filename : 'file',
     size: Number.isFinite(a.size) ? a.size : null, blobType: type, display,
+    ...(typeof a.kind === 'string' ? { kind: a.kind } : {}),
+    ...(Number.isFinite(a.width) && a.width > 0 ? { width: a.width } : {}),
+    ...(Number.isFinite(a.height) && a.height > 0 ? { height: a.height } : {}),
   };
 }
 /** The declared kind the upload route expects for a picked file. */

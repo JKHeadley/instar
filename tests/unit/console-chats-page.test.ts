@@ -2955,6 +2955,130 @@ describe('interactive chat history explanations', () => {
     return opened;
   }
 
+  it('keeps captionless photos and file labels in a saved thread with fixed picture space', async () => {
+    const { page } = await openHistory(() => ({ status: 200, body: { messages: [] } }));
+    const { savedRows, savedThread } = await import('../../dashboard/console/saved-chats.js');
+    const { bubble } = await import('../../dashboard/console/chats-model.js');
+    const at = new Date().toISOString();
+    const rows = savedRows([
+      bubble('app', { eventId: 'sky', at, attachments: [{ filename: 'sky.png', sha256: 'a'.repeat(64),
+        mediaType: 'image/png', kind: 'photo', width: 400, height: 200, size: 800 }] }),
+      bubble('app', { eventId: 'map', at, attachments: [{ filename: 'map.pdf', sha256: 'b'.repeat(64),
+        mediaType: 'application/pdf', kind: 'file', size: 123 }] }),
+    ]);
+    expect(rows.map((row: any) => row.id)).toEqual(['sky', 'map']);
+    expect(rows[0].attachments[0]).toMatchObject({ kind: 'photo', width: 400, height: 200 });
+    rows[0].attachments[0].preview = new Uint8Array([1]);
+    const { messages } = savedThread({ rows, at }, true, () => {}, page.saved);
+    const img = messages[0].querySelector('img');
+    expect([img.width, img.height]).toEqual([160, 80]);
+    expect([img.closest('button').className, img.closest('.chat-files') !== null]).toEqual(['chat-img-open', true]);
+    expect(messages[1].textContent).toContain('map.pdf · 123 B');
+    for (const node of messages) {
+      node.querySelector('button').click();
+      expect(node.querySelector('[role=status]:not([hidden])')?.textContent).toBe('Needs a connection');
+    }
+  });
+
+  async function pictureHistory() {
+    const at = new Date().toISOString();
+    const { page, idb } = await openHistory(() => ({ status: 200, body: {
+      messages: [{ eventId: 'seed', text: 'Seed', role: 'agent', at }],
+    } }));
+    await vi.waitFor(() => expect(savedCount(idb)).toBe(1));
+    const ref = 'app:' + UUID;
+    const a = { sha256: 'a'.repeat(64), display: 'image', filename: 'hill.png', blobType: 'image/png', size: 44 };
+    const b = { ...a, sha256: 'b'.repeat(64), filename: 'lake.png' };
+    const row = { id: 'hill', side: 'left', text: 'On the path', at, attachments: [a, b] };
+    const v = page.view;
+    const save = async (rows: any[]) => {
+      page.saveSnapshot(v, page.saved.begin(page.device.record, ref), rows);
+      await v.savedWrite;
+    };
+    await save([row]);
+    const read = () => page.saved.read(page.device.record, ref);
+    const fetch = async (attachment: typeof a, status: number, small: boolean,
+      { size = 1, whole = false, error = '' } = {}) => {
+      const signed = vi.spyOn(page.device, 'signedFetch').mockResolvedValue({
+        ok: status === 200, status, headers: new Headers(small ? { 'X-Instar-Media-Variant': 'preview' } : {}),
+        arrayBuffer: async () => new Uint8Array(size).buffer,
+        json: async () => {
+          if (!error) throw new SyntaxError('Incomplete reply');
+          return { error };
+        },
+      });
+      try {
+        v.media.clear();
+        await page.fetchMedia(v, { whole, a: { ...attachment, savedId: row.id }, box: document.createElement('div'), btn: document.createElement('button') });
+        await v.pictureWrite;
+        expect(signed).toHaveBeenCalledTimes(1);
+      } finally { signed.mockRestore(); }
+    };
+    return { a, b, row, read, save, fetch, page, idb };
+  }
+
+  it('keeps a marked preview and skips an unmarked image above the size limit', async () => {
+    const { a, b, read, fetch } = await pictureHistory();
+    await fetch(a, 200, true);
+    await fetch(b, 200, false, { size: 200_001 });
+    const files = (await read())?.rows[0].attachments || [];
+    expect(files.map((file: any) => file.preview?.byteLength || 0)).toEqual([1, 0]);
+  });
+
+  it('keeps an unmarked image at the preview limit but never saves a tapped image', async () => {
+    const { a, b, read, fetch } = await pictureHistory();
+    await fetch(a, 200, false, { size: 200_000 });
+    await fetch(b, 200, false, { whole: true });
+    const files = (await read())?.rows[0].attachments || [];
+    expect(files.map((file: any) => file.preview?.byteLength || 0)).toEqual([200_000, 0]);
+  });
+
+  it('keeps previews through temporary and unreadable errors but removes missing and gone images', async () => {
+    const { a, b, read, fetch } = await pictureHistory();
+    await fetch(a, 200, true);
+    await fetch(b, 200, true);
+    const sizes = async () => ((await read())?.rows[0].attachments || []).map((file: any) => file.preview?.byteLength || 0);
+    await fetch(a, 404, false, { error: 'media-unavailable' });
+    await fetch(b, 404, false);
+    expect(await sizes()).toEqual([1, 1]);
+    await fetch(a, 404, false, { error: 'not-found' });
+    expect(await sizes()).toEqual([0, 1]);
+    await fetch(b, 410, false, { error: 'media-unavailable' });
+    expect(await sizes()).toEqual([0, 0]);
+  });
+
+  it('removes a refused preview and drops the other when its message disappears', async () => {
+    const { a, b, row, read, fetch, save, idb } = await pictureHistory();
+    await fetch(a, 200, true);
+    await fetch(b, 200, true);
+    const sizes = async () => ((await read())?.rows[0].attachments || []).map((file: any) => file.preview?.byteLength || 0);
+    expect(await sizes()).toEqual([1, 1]);
+    await fetch(a, 403, false);
+    expect(await sizes()).toEqual([0, 1]);
+    await save([{ ...row, id: 'replacement' }]);
+    expect(await sizes()).toEqual([0, 0]);
+    const records = [...idb.databases.get('instar-chat-outbox').stores.get('epochs').values()];
+    expect(records.flatMap(r => r.pictures || [])).toHaveLength(0);
+  });
+
+  it('releases a visible preview and erases its encrypted row at sign-out', async () => {
+    const { a, read, fetch, page, idb } = await pictureHistory();
+    await fetch(a, 200, true);
+    const { savedThread } = await import('../../dashboard/console/saved-chats.js');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
+    try {
+      const snapshot = await read();
+      expect(snapshot?.rows?.[0]?.id).toBe('hill');
+      const { messages } = savedThread(snapshot, true, () => {}, page.saved);
+      const src = messages[0].querySelector('img')?.src;
+      expect(src).toMatch(/^blob:/);
+      const { retireHistory } = await import('../../dashboard/console/chat-outbox.js');
+      await retireHistory();
+      expect(revoke).toHaveBeenCalledWith(src);
+      expect(savedCount(idb)).toBe(0);
+    } finally { revoke.mockRestore(); }
+  });
+
   it('keeps only the latest 50 confirmed text rows and labels the last successful read', async () => {
     const rows = Array.from({ length: 52 }, (_, i) => ({
       eventId: String(i), text: 'Row ' + i, role: 'agent', at: new Date(1_600_000_000_000 + i * 1000).toISOString(),

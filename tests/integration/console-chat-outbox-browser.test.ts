@@ -48,6 +48,125 @@ describe.skipIf(!HAS_CHROME)('browser pending-send IndexedDB — real isolated C
     return { browser, dir };
   }
 
+  it('accepts a late picture only while the newest saved message still contains it', async () => {
+    const { browser } = await open();
+    const result = await browser.runInPage<any>(`(async()=>{
+      const store=await o.history(session,actor,['fixture'],()=>true);
+      const ref='ridge',digest='e'.repeat(64);
+      const photo={id:'peak',attachments:[{display:'image',sha256:digest}]};
+      const next={id:'trail',text:'Trail'};
+      const save=async rows=>{
+        const ticket=await store.begin(ref);
+        await store.commit(ticket,{ref,rows,title:'Ridge',at:new Date().toISOString()});
+        return ticket;
+      };
+      const first=await save([photo]);
+      const late=await store.begin(ref);
+      const second=await save([photo,next]);
+      await store.picture?.(late,digest,new Uint8Array([1]),first,'peak');
+      const kept=(await store.read(ref)).rows[0].attachments[0].preview?.byteLength || 0;
+      const pending=await store.begin(ref);
+      await save([next]);
+      await store.picture?.(pending,digest,new Uint8Array([2]),second,'peak');
+      await save([photo,next]);
+      const gone=(await store.read(ref)).rows[0].attachments[0].preview?.byteLength || 0;
+      return {kept,gone};
+    })()`);
+    expect(result).toEqual({ kept: 1, gone: 0 });
+  }, 60_000);
+
+  it('leaves an existing picture slot untouched on a second successful fetch', async () => {
+    const { browser } = await open();
+    const result = await browser.runInPage<any>(`(async()=>{
+      const store=await o.history(session,actor,['fixture'],()=>true);
+      const ref='orchard',digest='f'.repeat(64),snapshot=await store.begin(ref);
+      await store.commit(snapshot,{ref,title:'Orchard',at:new Date().toISOString(),rows:[
+        {id:'pear',attachments:[{display:'image',sha256:digest}]},
+      ]});
+      const put=IDBObjectStore.prototype.put;
+      let writes=0;
+      try {
+        IDBObjectStore.prototype.put=function(row,...args){
+          if(this.name==='epochs' && row.pictures?.length) writes++;
+          return put.call(this,row,...args);
+        };
+        for(const n of [1,2]) await store.picture?.(await store.begin(ref),digest,new Uint8Array(n),snapshot,'pear');
+      } finally { IDBObjectStore.prototype.put=put; }
+      return {writes,size:(await store.read(ref)).rows[0].attachments[0].preview?.byteLength || 0};
+    })()`);
+    expect(result).toEqual({ writes: 1, size: 1 });
+  }, 60_000);
+
+  it('rejects late media after a refusal and retries a full history write without pictures', async () => {
+    const { browser } = await open();
+    const result = await browser.runInPage<any>(`(async()=>{
+      const store=await o.history(session,actor,['fixture'],()=>true);
+      const ref='forest',digest='c'.repeat(64);
+      const snapshot=await store.begin(ref);
+      const copy={ref,title:'Forest',at:new Date().toISOString(),rows:[
+        {id:'path',text:'Trail',attachments:[{display:'image',sha256:digest}]},
+      ]};
+      await store.commit(snapshot,copy);
+      const save=async ticket=>store.picture?.(ticket,digest,new Uint8Array([1]),snapshot,'path');
+      const size=async()=> (await store.read(ref)).rows[0].attachments[0].preview?.byteLength || 0;
+      const late=await store.begin(ref);
+      await store.picture?.(await store.begin(ref),digest,null);
+      await save(late);
+      const refused=await size();
+      await save(await store.begin(ref));
+      const restored=await size();
+      const put=IDBObjectStore.prototype.put;
+      let full=false;
+      try {
+        IDBObjectStore.prototype.put=function(row,...args){
+          if(this.name==='epochs' && row.pictures?.length){
+            full=true;
+            throw new DOMException('Full','QuotaExceededError');
+          }
+          return put.call(this,row,...args);
+        };
+        copy.rows[0].text='Bridge';
+        await store.commit(await store.begin(ref),copy);
+      } finally { IDBObjectStore.prototype.put=put; }
+      return {refused,restored,full,after:await size(),text:(await store.read(ref)).rows[0].text};
+    })()`);
+    expect(result).toEqual({ refused: 0, restored: 1, full: true, after: 0, text: 'Bridge' });
+  }, 60_000);
+
+  it('keeps a version-one tab open and its saved text when encrypted previews cross the browser limit', async () => {
+    const { browser } = await open();
+    const result = await browser.runInPage<any>(`(async()=>{
+      const db=await new Promise((resolve,reject)=>{
+        const r=indexedDB.open(mod.CHAT_OUTBOX_DB,1);
+        r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+      });
+      let closed=false;
+      db.onversionchange=()=>{closed=true;db.close()};
+      try {
+        const store=await o.history(session,actor,['fixture'],()=>true);
+        const digest='d'.repeat(64);
+        const save=async(ref,photo)=>{
+          const ticket=await store.begin(ref);
+          const row={id:'hill',text:ref};
+          if(photo) row.attachments=[{display:'image',sha256:digest}];
+          await store.commit(ticket,{ref,rows:[row],at:new Date().toISOString(),title:'Hills'});
+          if(photo) await store.picture?.(await store.begin(ref),digest,new Uint8Array(10000000),ticket,'hill');
+        };
+        const read=async ref=>{
+          const row=(await store.read(ref)).rows[0];
+          return [row.text,row.attachments?.[0].preview?.byteLength || 0];
+        };
+        await save('older',false);
+        await save('west',true);
+        const first=await read('west');
+        await save('east',true);
+        return {closed,first,older:await read('older'),west:await read('west'),east:await read('east')};
+      } finally { db.close(); }
+    })()`);
+    expect(result).toEqual({ closed: false, first: ['west', 10000000], older: ['older', 0],
+      west: ['west', 0], east: ['east', 10000000] });
+  }, 60_000);
+
   it('allows an older version-one writer to send after a history save and retains its encrypted pending message', async () => {
     const { browser } = await open(undefined, setup.split('window.session =')[0]);
     const result = await browser.runInPage<any>(`(async()=>{

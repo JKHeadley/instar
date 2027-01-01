@@ -2,7 +2,7 @@
 import { getChatOutbox, HISTORY_FENCE, recoverHistory, retireHistory } from './chat-outbox.js';
 import { readAllRecords, readRecord, sameDeviceIdentity } from './browser-device.js';
 import { LINKED_KEY, TOKEN_KEY } from './linked-dashboard.js';
-import { hashFor, messageTime, parseConversationRef } from './chats-model.js';
+import { hashFor, humanSize, messageTime, parseConversationRef } from './chats-model.js';
 import { el, setKids } from './ui.js';
 
 const LOGOUT = 'instar_console_logout_fence';
@@ -11,8 +11,13 @@ const sameLogin = (a, b) => a.every((v, i) => v === b[i]);
 const ignoreStorageFailure = () => null; // The live signed path always runs without the optional copy.
 
 export function savedRows(bubbles) {
-  return bubbles.filter(b => !b.id.startsWith('local:') && typeof b.text === 'string' && b.text)
-    .slice(-50).map(({ id, who, side, at, text }) => ({ id, who, side, at, text }));
+  return bubbles.filter(b => !b.id.startsWith('local:') && ((typeof b.text === 'string' && b.text) || b.attachments?.length))
+    .slice(-50).map(({ id, who, side, at, text, attachments }) => {
+      const row = { id, who, side, at, text: typeof text === 'string' ? text : '' };
+      if (attachments?.length) row.attachments = attachments.map(({ filename, display, kind, size, width, height, sha256 }) =>
+        ({ filename, display, kind: kind || display, size, width, height, sha256 }));
+      return row;
+    });
 }
 
 export function savedWords(at, failed, offline) {
@@ -38,7 +43,21 @@ export function savedChats(onEnd) {
     try { return !ended && !!login && sameLogin(login, currentLogin()) && Date.now() < expiry(login[0]); }
     catch { return false; }
   }
+  const urls = new Set();
+  function releasePictures() {
+    for (const url of urls) URL.revokeObjectURL(url);
+    urls.clear();
+  }
+  function pictureUrl(bytes) {
+    if (!current()) return null;
+    try {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+      urls.add(url);
+      return url;
+    } catch { return null; } // @silent-fallback-ok: keep the filename when object URLs are unavailable.
+  }
   function dispose() {
+    releasePictures();
     ended = true;
     clearTimeout(timer);
     window.removeEventListener('instar-history-ended', check);
@@ -139,20 +158,51 @@ export function savedChats(onEnd) {
         const state = await pending;
         if (!state || !await verified() || !this.latest()) return;
         const rows = savedRows(bubbles);
-        await state.store.commit(state.ticket, rows.length ? { ref, title, at, rows } : null);
+        if (await state.store.commit(state.ticket, rows.length ? { ref, title, at, rows } : null)) return state.ticket;
       },
     };
   }
-  return { current, disposed: () => ended, dispose, end, begin, read, list, matches: record => !active || sameDeviceIdentity(active, record) };
+  function media(record, ref, digest, messageId) {
+    const pending = open(record).then(async store => store && ({ store, ticket: await store.begin(ref) }))
+      .catch(ignoreStorageFailure); // @silent-fallback-ok: media is still available online.
+    return async (bytes, saved) => {
+      const state = await pending;
+      const snapshot = bytes ? await saved : null;
+      if (!state || !await verified()) return;
+      const data = bytes instanceof Blob ? await bytes.arrayBuffer() : bytes;
+      await state.store.picture(state.ticket, digest, data, snapshot, messageId);
+    };
+  }
+  return { media, pictureUrl, releasePictures, current, disposed: () => ended, dispose, end, begin, read, list, matches: record => !active || sameDeviceIdentity(active, record) };
 }
 
-export function savedThread(snapshot, failed, retry) {
+function savedAttachment(a, owner) {
+  const label = a.filename + (Number.isFinite(a.size) ? ' · ' + humanSize(a.size) : '');
+  const hint = el('div', { class: 'chat-muted', role: 'status', text: 'Needs a connection', hidden: true });
+  const button = el('button', { type: 'button', class: 'btn-quiet', 'aria-label': label,
+    onclick: () => { hint.hidden = false; } });
+  const url = a.display === 'image' && a.preview && owner?.pictureUrl(a.preview);
+  if (url) {
+    const ratio = a.width && a.height ? a.width / a.height : 1;
+    const width = Math.max(1, Math.round(160 * Math.min(1, ratio)));
+    const height = Math.max(1, Math.round(160 * Math.min(1, 1 / ratio)));
+    const image = el('img', { alt: a.filename, width, height, src: url });
+    image.style.objectFit = 'contain';
+    button.className = 'chat-img-open';
+    button.append(image);
+  } else button.textContent = label;
+  return el('div', { class: 'chat-file' }, button, hint);
+}
+
+export function savedThread(snapshot, failed, retry, owner) {
+  owner?.releasePictures();
   const line = el('p', { class: 'card-line chat-muted saved-when', role: 'status',
     text: savedWords(snapshot.at, failed, navigator.onLine === false) });
   const button = el('button', { class: 'btn-quiet', type: 'button', text: 'Try again', onclick: retry, hidden: !failed });
   const messages = snapshot.rows.map(b => el('div', { class: 'chat-bubble chat-' + b.side, 'data-saved-id': b.id },
     el('div', { class: 'chat-who', text: b.who || (b.side === 'right' ? 'You' : 'Agent') }),
     el('div', { class: 'chat-text', text: b.text }),
+    b.attachments?.length ? el('div', { class: 'chat-files' }, b.attachments.map(a => savedAttachment(a, owner))) : null,
     el('div', { class: 'chat-meta' }, el('span', { class: 'chat-time', text: messageTime(b.at) }))));
   return { line, button, messages };
 }
@@ -170,7 +220,7 @@ export function restorePosition(log, anchor, node) {
   else log.scrollTop = node ? log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - anchor.delta : anchor.scroll;
 }
 
-export function savedPage(main, titles, ref, snapshot, failed, retry) {
+export function savedPage(main, titles, ref, snapshot, failed, retry, owner) {
   const anchor = savedPosition(main.querySelector('.saved-chats .chat-messages'));
   const back = el('a', { class: 'btn-quiet chat-back', href: hashFor(null), text: 'Back to saved chats' });
   const links = titles.map(({ ref, title, at }) => el('a', { class: 'chat-row', href: hashFor(parseConversationRef(ref)) },
@@ -180,7 +230,7 @@ export function savedPage(main, titles, ref, snapshot, failed, retry) {
     links, el('button', { class: 'btn-quiet', text: 'Try again', onclick: retry }));
   const view = el('div', { class: 'chat-view' });
   if (ref && snapshot) {
-    const { line, button, messages } = savedThread(snapshot, failed, retry);
+    const { line, button, messages } = savedThread(snapshot, failed, retry, owner);
     const log = el('div', { class: 'chat-messages', role: 'log', tabindex: '0' }, messages);
     view.append(el('div', { class: 'chat-open' }, back, el('h2', { class: 'chat-title', text: snapshot.title }), line, button, log));
   } else if (ref) {
