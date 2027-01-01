@@ -1,0 +1,117 @@
+{
+  "ts": "2027-01-01T15:49:21.734Z",
+  "slug": "group-a-letter-that-stopped-waiting-is-sent-again-or-its-sender-is-told",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 36,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/messaging/DeliveryRetryManager.ts"
+    ],
+    "addedLines": 35,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2be0d9adf9bcbe54c845e7264a1fa76909327002281786551f7706aa6b4746ed",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One question before an existing check, three small places in the code. No new setting, no new permission, undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T15-48-56-353Z-group-a-letter-that-stopped-waiting-is-sent-again-or-its-sender-is-told-77425cb5.json",
+      "hash": "802e7c18bbe1bbb9c21b9b62045da57fb9ccc1a3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-letter-that-stopped-waiting-is-sent-again-or-its-sender-is-told.md",
+      "hash": "d9bbbe488c917a135d85cc2f0317063075a74239",
+      "stagedHash": "d9bbbe488c917a135d85cc2f0317063075a74239"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 227
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 154
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 169
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 256
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 54
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 135
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 51
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1010
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "f7a3ba3ca86a8629559901dde95fc6cfe13554df",
+        "stagedBlob": "8cb4ef54b4e650b1657eb7b6953aaff574a3f53b"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "f2c152af318d05796c203f8bfc9b3113dd4322ea",
+        "stagedBlob": "f2640b2bbfe07dc300f4bc9959321474a6a39148"
+      },
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 27,
+        "deleted": 1,
+        "baseBlob": "52969872035f237d4b7e798d21bb56e9fd7b051e",
+        "stagedBlob": "80980e57161fe06bfe25c68b497e804c60d48acc"
+      }
+    ]
+  }
+}

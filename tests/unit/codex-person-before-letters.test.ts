@@ -188,6 +188,23 @@ describe('a message for a Codex session at work', () => {
     expect(s.typed()).toEqual([letter(1), person('the red boat')]);
   });
 
+  it('counts as held for its own session until it is typed or closed, after a server restart too', async () => {
+    const s = boot();
+    const held = (manager = s.manager) => manager.holdsTextFor(PANE);
+    s.leftOver();
+    s.send(letter(1));
+    await vi.waitFor(() => expect(held()).toBe(false)); // typed, and the row of another session does not count
+    s.send(letter(2));
+    expect(held()).toBe(true);
+    s.readTyped(); s.drain();
+    expect(s.typed()).toEqual([letter(1), letter(2)]);
+    await vi.waitFor(() => expect(held()).toBe(false));
+    s.send(letter(3));
+    expect([held(), held(s.restart().manager)]).toEqual([true, true]);
+    s.db.prepare("UPDATE inbound_delivery SET transport_state = 'dispatch-failed' WHERE transport_state = 'prepared'").run();
+    expect(held()).toBe(false);
+  });
+
   it('finds a place when no more letters are taken', () => {
     const s = boot();
     s.send(letter(1));

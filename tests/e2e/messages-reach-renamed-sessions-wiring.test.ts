@@ -53,6 +53,10 @@ describe('messages-reach-renamed-sessions wiring', () => {
     expect(retryBlock).toMatch(/isPinnedSessionLive: \(tmuxSession, sessionId\) =>\s*sessionManager\.listRunningSessions\(\)\.some\(\(s\) => s\.tmuxSession === tmuxSession && s\.id === sessionId\)/);
   });
 
+  it('a letter that waits is asked about at the sessions that hold it', () => {
+    expect(retryBlock).toMatch(/stillHeld: \(envelope\) => sessionManager\.holdsTextFor\(envelope\.delivery\.resolvedSession \?\? envelope\.message\.to\.session\)/);
+  });
+
   it('the notifier types through the real delivery path and flushes pending notices at boot', () => {
     expect(src).toMatch(/const senderNotifier = new SenderNotifier\(\{/);
     expect(src).toMatch(/const r = await messageDelivery\.deliverToSession\(session, notice\);/);
