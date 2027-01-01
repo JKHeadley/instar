@@ -10,6 +10,11 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
+import fs from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { createHash } from 'node:crypto';
+import { signInAtBoot } from '../../dashboard/console/ticket-model.js';
+import { savedChats } from '../../dashboard/console/saved-chats.js';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,12 +26,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
 
 interface TestServer { url: string; close: () => Promise<void>; }
-function boot(): Promise<TestServer> {
+function boot(offlineConsole = true): Promise<TestServer> {
   const app = express();
   app.use(dashboardSecurityHeaders);
   // The shipped entry routes (dashboard-console-default-and-pair-page §3.1): /dashboard → console,
   // the legacy page at /dashboard/legacy.
-  mountDashboardEntryRoutes(app, { dashboardDir: DASHBOARD_DIR });
+  const options = { dashboardDir: DASHBOARD_DIR, offlineConsole };
+  mountDashboardEntryRoutes(app, options);
   app.use('/dashboard', express.static(DASHBOARD_DIR, DASHBOARD_STATIC_OPTIONS));
   return new Promise((resolve) => {
     const srv = app.listen(0, () => {
@@ -156,5 +162,180 @@ describe('console served beside the legacy dashboard', () => {
     expect(res.status).toBe(200);
     expect(res.body).toContain('href="/dashboard/console/"');
     expect(res.headers['x-frame-options']).toBe('DENY');
+  });
+});
+
+const consolePath = '/dashboard/console/';
+async function worker(enabled = true) {
+  server = await boot(enabled);
+  const origin = server.url;
+  const script = await get(origin, consolePath + 'offline.js');
+  const handlers: Record<string, (event: object) => void> = {};
+  const stored = new Map<string, string>();
+  const keys = new Set(['instar-console-page-old', 'other']);
+  let batch: Request[] = [];
+  let unregistered = false;
+  let immediate = false;
+  let network = async () => new Response('live', { status: 502 });
+  let timer: (() => void) | undefined;
+  let delay = 0;
+  const self = {
+    location: { origin },
+    addEventListener: (name: string, handler: (event: object) => void) => { handlers[name] = handler; },
+    skipWaiting: async () => { immediate = true; },
+    registration: { unregister: async () => { unregistered = true; } },
+  };
+  const caches = {
+    keys: async () => [...keys],
+    delete: async (key: string) => keys.delete(key),
+    open: async (name: string) => ({
+      addAll: async (requests: Request[]) => {
+        batch = requests;
+        keys.add(name);
+        for (const req of requests) {
+          const file = new URL(req.url).pathname.slice('/dashboard/'.length);
+          stored.set(name + req.url, fs.readFileSync(path.join(DASHBOARD_DIR, file), 'utf8'));
+        }
+      },
+    }),
+    match: async (url: string, options: { cacheName: string }) => {
+      const data = stored.get(options.cacheName + url);
+      return data === undefined ? undefined : new Response(data);
+    },
+  };
+  if (script.status === 200) runInNewContext(script.body, {
+    self, caches, Headers, Request, Response, URL, fetch: () => network(),
+    setTimeout: (fn: () => void, ms: number) => { timer = fn; delay = ms; },
+    clearTimeout: () => { timer = undefined; },
+  });
+  for (const name of ['install', 'activate']) {
+    let work: Promise<unknown> | undefined;
+    handlers[name]?.({ waitUntil: (promise: Promise<unknown>) => { work = promise; } });
+    await work;
+  }
+  function visit(target = consolePath, mode = 'navigate', method = 'GET') {
+    let answer: Promise<Response> | undefined;
+    handlers.fetch?.({
+      request: { url: new URL(target, origin).href, method, mode, headers: new Headers() },
+      respondWith: (value: Promise<Response>) => { answer = value; },
+    });
+    return answer;
+  }
+  return { visit, batch, keys, unregistered, immediate, origin,
+    connect: (fn: () => Promise<Response>) => { network = fn; },
+    expire: () => { timer?.(); return delay; } };
+}
+
+describe('console page saved on this browser', () => {
+  it('leaves pairing, PIN confirmation, documents and non-console addresses alone', async () => {
+    const w = await worker();
+    for (const route of ['/dashboard', '/dashboard/pair', '/dashboard/service-yes', '/dashboard/legacy',
+      '/dashboard/project-app', '/view/example', consolePath + '?a=b', 'https://elsewhere.invalid' + consolePath]) {
+      expect(w.visit(route)).toBeUndefined();
+    }
+    expect(w.visit(consolePath, 'navigate', 'POST')).toBeUndefined();
+    expect((await w.visit())?.status).toBe(200);
+  });
+
+  it('stores only the complete credential-free console import graph and never an API answer', async () => {
+    const w = await worker();
+    for (const target of ['/sessions', '/dashboard/unlock-check', '/dashboard/console/preview.json', '/pictures/a.png']) {
+      expect(w.visit(target, 'cors')).toBeUndefined();
+    }
+    const graph = new Set([consolePath + 'index.html']);
+    for (const asset of graph) {
+      const bytes = fs.readFileSync(path.join(DASHBOARD_DIR, asset.slice('/dashboard/'.length)));
+      const req = w.batch.find(item => item.url === w.origin + asset);
+      expect(req?.integrity, asset).toBe('sha256-' + createHash('sha256').update(bytes).digest('base64'));
+      expect(req?.credentials).toBe('omit');
+      expect(req?.method).toBe('GET');
+      expect(req?.cache, asset).toBe('no-cache');
+      if (!/\.(html|css|js)$/.test(asset)) continue;
+      // Include literal assets in DOM properties, templates and URL constructors as
+      // well as module imports, markup and CSS. The worker is served separately.
+      const refs = bytes.toString().matchAll(/(?:["'`]|\burl\(\s*|\b(?:href|src)\s*=\s*)([^"'`()\s?#<>]+\.(?:[cm]?js|css|woff2?|ttf|otf|eot|png|apng|jpe?g|gif|webp|svg|ico|avif|bmp|tiff?))(?=["'`)\s?#>])/gi);
+      for (const [, ref] of refs) {
+        const url = new URL(ref, w.origin + asset);
+        if (url.origin !== w.origin || !url.pathname.startsWith('/dashboard/') ||
+            url.pathname === consolePath + 'offline.js') continue;
+        const file = path.join(DASHBOARD_DIR, url.pathname.slice('/dashboard/'.length));
+        if (!fs.existsSync(file)) continue;
+        // Only the entry document rewrites absolute paths for a saved release.
+        if (!asset.endsWith('.html')) expect(ref, asset).not.toMatch(/^\//);
+        graph.add(url.pathname);
+      }
+    }
+    expect(new Set(w.batch.map(req => new URL(req.url).pathname))).toEqual(graph);
+  });
+
+  it('shows the server restart page instead of opening saved chats during a restart', async () => {
+    const w = await worker();
+    const restart = new Response('Restart in progress', { status: 503 });
+    w.connect(async () => restart);
+    expect(await w.visit()).toBe(restart);
+  });
+
+  it('uses a saved page for tunnel outages or five seconds of silence and preserves denials', async () => {
+    const w = await worker();
+    for (const status of [200, 401, 403, 404, 500, 519, 531]) {
+      w.connect(async () => new Response('live', { status }));
+      expect((await w.visit())?.status).toBe(status);
+    }
+    for (const status of [502, 504, 520, 530]) {
+      w.connect(async () => new Response('down', { status }));
+      expect(await (await w.visit())?.text()).toContain('Opening your dashboard');
+    }
+    w.connect(() => new Promise<Response>(() => {}));
+    const opening = w.visit();
+    expect(w.expire()).toBe(5000);
+    expect(await (await opening)?.text()).toContain('Opening your dashboard');
+  });
+
+  it('keeps all saved imports on one release when a newer server comes back', async () => {
+    const w = await worker();
+    const html = await (await w.visit())?.text() ?? '';
+    const entry = /import\('([^']+\/console\.js)'\)/.exec(html)?.[1] ?? '';
+    expect(entry).toMatch(/^\/dashboard\/console\/saved\/[a-f0-9]{64}\/dashboard\/console\/console\.js$/);
+    const prefix = entry.slice(0, -'/dashboard/console/console.js'.length);
+    for (const dependency of ['console.css', 'linked-dashboard.js', 'browser-device.js', 'fonts/inter-latin-wght-normal.woff2']) {
+      expect(html).toContain(prefix + consolePath + dependency);
+    }
+    expect(html).toContain(prefix + '/dashboard/favicon.png');
+    w.connect(async () => new Response('new release'));
+    for (const req of w.batch) {
+      const asset = new URL(req.url).pathname;
+      if (asset.endsWith('.html')) continue;
+      const remembered = await w.visit(prefix + asset, 'cors');
+      expect(await remembered?.text(), asset).toBe(fs.readFileSync(path.join(DASHBOARD_DIR, asset.slice('/dashboard/'.length)), 'utf8'));
+    }
+    expect(await (await w.visit())?.text()).toBe('new release');
+    expect(w.immediate).toBe(false);
+    expect(w.keys.has('instar-console-page-old')).toBe(false);
+  });
+
+  it('reopens the signed-out shell without a previous chat title or login', async () => {
+    const w = await worker();
+    w.connect(async () => { throw new Error('Disconnected'); });
+    const html = await (await w.visit())?.text() ?? '';
+    const bootScript = /<script type="module">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+    const loads: string[] = [];
+    const load = async (url: string) => { loads.push(url); return { goToCodeFirst: async () => false }; };
+    const document = { head: { append() {} }, createElement: () => ({}) };
+    new Function('load', 'document', 'localStorage', 'setTimeout', bootScript.replaceAll('import(', 'load('))(
+      load, document, { getItem: () => null }, () => {});
+    expect(loads[0] ?? '').toMatch(/\/linked-dashboard\.js$/);
+    expect(await signInAtBoot({ storedToken: '', ticket: '', fetchFn: async () => { throw new Error('Offline'); } }))
+      .toEqual({ token: '', via: 'pin' });
+    expect(await savedChats(() => {}).list()).toEqual([]);
+    expect(w.visit('/sessions', 'cors')).toBeUndefined();
+  });
+
+  it('retires only the console stores and unregisters on rollback', async () => {
+    const w = await worker(false);
+    expect(w.unregistered).toBe(true);
+    expect(w.immediate).toBe(true);
+    expect(w.batch).toEqual([]);
+    expect([...w.keys]).toEqual(['other']);
+    expect(w.visit()).toBeUndefined();
   });
 });
