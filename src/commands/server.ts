@@ -463,7 +463,7 @@ import type { TmuxOperations } from '../messaging/MessageDelivery.js';
 import { createMessageDeliveryTmuxOps } from '../messaging/messageDeliveryTmuxOps.js';
 import { MessageRouter } from '../messaging/MessageRouter.js';
 import { resolveSessionTarget, topicListedAs } from '../messaging/sessionAddressResolver.js';
-import { MessageWaker, OperatorStopTimes, savedStopHolds } from '../messaging/wakeForMessage.js';
+import { MessageWaker, OperatorStopTimes, conversationElsewhere, savedStopHolds } from '../messaging/wakeForMessage.js';
 import { stopSlackConversation } from '../core/slackConversationStop.js';
 import { emergencyStopUserMessage } from '../messaging/shared/emergencyStopUserMessage.js';
 import { SenderNotifier } from '../messaging/SenderNotifier.js';
@@ -23446,6 +23446,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     });
     const messageRouter = new MessageRouter(messageStore, messageDelivery, {
       waker: messageWaker,
+      conversationOn: (target) => conversationElsewhere({
+        topicForListedName, operatorWroteAt, lastStop: (topicId) => operatorStopTimes.lastStop(topicId),
+        ownerUp: (topicId) => {
+          const held = sessionOwnershipRegistry?.read(String(topicId));
+          return held?.status === 'active' && isOwnerReachableShared(held.ownerMachineId) ? held.ownerMachineId : null;
+        },
+      }, target),
       // Minutes a report waits at most for the next letter to its running session; 0 types it at once.
       reportHoldMinutes: () => liveConfig.get<number>('messages.reportHoldMinutes', 60),
       // SEC-164 §3.5: masks live keys in a new same-agent message before it is saved or signed.

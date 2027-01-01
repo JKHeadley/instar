@@ -574,14 +574,29 @@ describe('a message starts a conversation that was not closed on purpose', () =>
       expect(starts).toHaveLength(0);
     });
 
-    it('an ordinary message for such a conversation starts nobody and waits the usual few minutes', async () => {
+    it('an ordinary message for such a conversation starts nobody, waits, and is typed once when it runs', async () => {
       listed['demo-part-607'] = 607;
       const sent = await send('demo-part-607');
       expect(sent.phase).toBe('received');
-      await passes(8 * MINUTE);
+      expect(sent.notice).toContain('It waits and is delivered when the conversation runs again');
+      await passes(HOUR);
+      expect(given).toEqual([]);
+      running(607, 'demo-part-607');
+      await passes(5 * MINUTE);
+      expect(typed.map((x) => x.to)).toEqual(['demo-part-607']);
       expect(starts).toHaveLength(0);
-      expect(given).toHaveLength(1);
       expect((await send('demo-stranger')).phase).toBe('failed');
+    });
+
+    it('and is given up at its own time limit with one notice when the conversation never runs', async () => {
+      listed['demo-part-617'] = 617;
+      await send('demo-part-617');
+      stops.record(617);
+      await passes(9 * HOUR);
+      expect(given).toHaveLength(1);
+      expect(given[0]).toContain('the conversation did not run again before its time ran out');
+      expect(starts).toHaveLength(0);
+      expect(typed).toHaveLength(0);
     });
 
     it('an ordinary message whose conversation runs again late in the few minutes is typed once, not given up', async () => {

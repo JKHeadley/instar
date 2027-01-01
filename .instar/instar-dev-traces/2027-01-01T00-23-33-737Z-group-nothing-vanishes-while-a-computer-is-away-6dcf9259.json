@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-nothing-vanishes-while-a-computer-is-away",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T00:23:33.737Z",
+  "artifactPath": "upgrades/side-effects/group-nothing-vanishes-while-a-computer-is-away.md",
+  "artifactSha256": "47b907d730fbc0000dabc763434863ecc8a1981617a8aab871f3037d8e022ac9",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "dashboard/console/net-state.js",
+    "src/commands/server.ts",
+    "src/messaging/CrossMachineRelayQueue.ts",
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/types.ts",
+    "src/messaging/wakeForMessage.ts",
+    "tests/e2e/messages-reach-renamed-sessions-wiring.test.ts",
+    "tests/integration/message-starts-closed-conversation.test.ts",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/console-net-state.test.ts",
+    "tests/unit/messages-cross-machine-relay.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrections of paths that exist. The chat list shows rows that the server already holds for the signed-in reader, with their time. Each project gets one row with an arrow for its other chats, from the reads the page already makes. A letter between sessions waits in the store that exists and goes on under its signature. No access token is read or sent anew, no setting is added, and no person or session gets a new authority.",
+  "eli16Path": "upgrades/side-effects/nothing-vanishes-while-a-computer-is-away.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-nothing-vanishes-while-a-computer-is-away.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e7e552da63adbada2bea1c2c0214444773a70e73a837d487fac30ffcdafa2b97",
+    "excludedPaths": [],
+    "withheldPathCount": 23,
+    "checkedAt": "2027-01-01T00:23:35.290Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One early request in an ordinary round and the look at waiting letters that exists already."
+  }
+}

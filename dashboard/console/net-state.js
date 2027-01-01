@@ -107,7 +107,7 @@ export function lineText(state, now) {
       : `Connecting… Showing what I had at ${whenWords(state.shownAt, now)}.`;
   }
   return offline
-    ? 'Waiting for network… Nothing saved on this device yet. I’ll load it when the connection is back.'
+    ? 'Waiting for network… I’ll keep trying.'
     : 'Connecting… Still trying to reach the agent.';
 }
 

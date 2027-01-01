@@ -390,7 +390,7 @@ export class DeliveryRetryManager {
         if (phase !== 'read' && phase !== 'dead-lettered' && phase !== 'failed' && phase !== 'expired') {
           await this.store.deadLetter(messageId, 'TTL expired');
           expired++;
-          if (local && !wasEverTyped(envelope)) this.notifyDeadLetter(envelope, envelope.delivery.waitsForPlace ? `${envelope.message.report ? 'the conversation did not run again before its time ran out' : 'there was no room until its time ran out'}: ${envelope.delivery.refusalDetail}` : 'TTL expired');
+          if (local && !wasEverTyped(envelope)) this.notifyDeadLetter(envelope, envelope.delivery.waitsForPlace ? `${envelope.message.report || envelope.delivery.waitsForSession ? 'the conversation did not run again before its time ran out' : 'there was no room until its time ran out'}: ${envelope.delivery.refusalDetail}` : 'TTL expired');
 
           // Escalate critical/alert to callback
           const priority = envelope.message.priority;
