@@ -8019,6 +8019,8 @@ export interface MonitoringConfig {
    * Registered in DEV_GATED_FEATURES; GET /pool/failover-gap.
    */
   singleMachineFailoverGap?: {
+    /** Give a repair session an hour before opening the owner notice. */
+    reader?: { session: string; machine: string };
     enabled?: boolean;
     dryRun?: boolean;
   };

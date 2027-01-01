@@ -48,6 +48,7 @@ function mkStateDir(tmpDir: string, name: string): string {
 
 function buildDetector(): SingleMachineFailoverGapDetector {
   return makeSingleMachineFailoverGapDetector({
+    ...{ reader: () => ({ session: 'fixture-reader', machine: 'fixture-peer' }) },
     enabled: () => true,
     dryRun: () => true, // dry-run first — a harmless tick raises nothing
     leads: () => true,
@@ -105,6 +106,11 @@ describe('single-machine failover-gap route E2E (feature is alive)', () => {
     expect(r.body.lastTickAt).not.toBeNull();
     expect(r.body).toMatchObject({ leads: true, machines: [], openGapMode: 'one-machine' });
     expect(typeof r.body.counters.ticks).toBe('number');
+  });
+
+  it('shows the configured reader and empty delivery times before a warning', async () => {
+    const r = await request(enabledApp).get('/pool/failover-gap').set(auth());
+    expect(r.body).toMatchObject({ reader: true, letterAt: null, ownerAt: null, ownerUnavailable: false });
   });
 
   it('(b) DARK: GET /pool/failover-gap → 503 (strict no-op)', async () => {
