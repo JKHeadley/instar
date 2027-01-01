@@ -36,6 +36,7 @@ import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
 import { stopSlackConversation } from '../core/slackConversationStop.js';
 import { commandsLeftSentence } from '../core/stoppedCommands.js';
+import { machinesWithoutQuotedReplies } from './chatPlacementServer.js';
 import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
 const stampNotification = notificationStamper('src/server/AgentServer.ts');
 const stampSpendNotification = notificationStamper('src/server/AgentServer.ts', 'spend-alert-dispatcher');
@@ -508,7 +509,7 @@ import { AuthCallerRecord, collectRouteHeads } from './authCallerRecord.js';
 import { RouteStartRecord, RouteTemplateIndex, buildRouteTemplateIndex, routePattern } from '../monitoring/RouteStartRecord.js';
 import { MobilePerformance } from '../monitoring/MobilePerformance.js';
 import { APP_WAITS_DIR, AppWaitRecord, appWaitCaller, isAppPath } from '../monitoring/AppWaitRecord.js';
-import { PlatformMediaForSession, getPlatformMediaForSession, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
+import { PlatformMediaForSession, getPlatformMediaForSession, setAnsweredHistory, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
 import { telegramDownloadDirs } from './forwardedInboundMedia.js';
 import { CapabilityRegistryReceiver, setActiveCapabilityRegistryReceiver } from '../core/CapabilityRegistry.js';
 import { sendMentorVisibleEcho, type MentorVisibleEchoOptions } from '../core/MentorVisibleEcho.js';
@@ -8901,6 +8902,7 @@ export class AgentServer {
         credentialNotice: (input) => routeCtx.appCredentialNotice?.(input),
         mediaEnabled: isMobileMediaEnabled(options.config),
         machineId: () => this.appConversations?.deps.machineId() ?? 'local',
+        quotedReplies: () => machinesWithoutQuotedReplies(this.docPoolRegistry?.getCapacities() ?? null, this.meshSelfId ?? null)?.length === 0,
         sentinel: options.sentinel ?? null,
         // `?scope=pool` on the list and browse reads (§4.8): the same peer fan-out other pool reads use.
         pool: routeCtx,
@@ -9214,6 +9216,7 @@ export class AgentServer {
           }),
         });
         setPlatformMediaForSession(pm);
+        setAnsweredHistory(() => routeCtx.topicMemory);
         this.platformMedia = pm;
         routeCtx.platformMedia = pm;
         pm.start();
@@ -11682,7 +11685,7 @@ export class AgentServer {
     this.appConversations?.stop();
     if (this.platformMedia) {
       this.platformMedia.stop();
-      if (getPlatformMediaForSession() === this.platformMedia) setPlatformMediaForSession(null);
+      if (getPlatformMediaForSession() === this.platformMedia) { setPlatformMediaForSession(null); setAnsweredHistory(null); }
     }
     this.desktopMeshBroker?.close();
     this.directDesktopAccess?.killSwitch();
