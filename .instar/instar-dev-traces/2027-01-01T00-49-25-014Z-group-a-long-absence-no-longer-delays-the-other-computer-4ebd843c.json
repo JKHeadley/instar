@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-a-long-absence-no-longer-delays-the-other-computer",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T00:49:25.014Z",
+  "artifactPath": "upgrades/side-effects/group-a-long-absence-no-longer-delays-the-other-computer.md",
+  "artifactSha256": "4e1003d1c19454b1969ee67bb34b24f6b68aa37a1bef7fc2efdf276f777e28c3",
+  "coveredFiles": [
+    "src/core/LeaseContinuity.ts",
+    "src/core/LeaseCoordinator.ts",
+    "tests/unit/LeaseContinuity.test.ts",
+    "tests/unit/LeaseCoordinator-plannedRestartContinuity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two conditions in the calculation of one time. No route, no setting, no stored format.",
+  "eli16Path": "upgrades/side-effects/a-long-absence-no-longer-delays-the-other-computer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-long-absence-no-longer-delays-the-other-computer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "188c23182037fe9ca28671404417071c44db20e67001046c2cc0c06ad086642d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T00:49:25.385Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
