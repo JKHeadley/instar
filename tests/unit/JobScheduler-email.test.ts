@@ -19,6 +19,7 @@ import { JobRunHistory } from '../../src/scheduler/JobRunHistory.js';
 import { createTempProject, createMockSessionManager, createSampleJobsFile } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
 import type { JobDefinition } from '../../src/core/types.js';
+import { TelegramOriginHoldError } from '../../src/messaging/telegram-origin/types.js';
 
 const job = (over: Partial<JobDefinition>): JobDefinition => ({
   slug: 'daily-report', name: 'Daily Report', description: 'd', schedule: '0 9 * * *', priority: 'medium',
@@ -228,5 +229,26 @@ describe('JobScheduler → email reports', () => {
     expect(j.topicId).toBe(77);
     scheduler.setTelegram({ sendToTopic: async () => { throw new Error('down'); }, findOrCreateForumTopic: async () => { throw new Error('down'); } } as any);
     expect(await scheduler.deliverJobReport(j, 'copy')).toEqual({ ok: false });
+  });
+
+  it('a report nobody knows the fate of goes out once, and one letter asks the job\u2019s own session to look', async () => {
+    setUp([job({ tags: ['owner:example-owner'] })]);
+    project.state.set('agent-attention-topic', 9); // a job without its own topic reports there
+    const told: Array<{ session: string; body: string }> = [];
+    scheduler.setFailureOwnerNotifier({ fallbackSession: () => 'example-fallback', send: async (session, _subject, body) => { told.push({ session, body }); return true; } });
+    const messenger = vi.fn(async () => undefined);
+    scheduler.setMessenger({ send: messenger } as any);
+    const sendToTopic = vi.fn(async () => { throw new TelegramOriginHoldError('example-cut', 'op-example-1', 'outcome-unknown'); });
+    scheduler.setTelegram({ sendToTopic, findOrCreateForumTopic: async () => ({ topicId: 77 }) } as any);
+    await complete('daily-report', { output: '[ATTENTION] The pond is low.' });
+    await vi.waitFor(() => expect(told).toHaveLength(1));
+    expect(sendToTopic).toHaveBeenCalledTimes(1);
+    expect(messenger).not.toHaveBeenCalled();
+    expect(told[0].session).toBe('example-owner');
+    expect(told[0].body).toContain('/telegram/origins/operations/op-example-1/outcome');
+    expect(told[0].body).toContain('Do not send it again');
+    // The email fallback keeps its own repeats, so it gets the answer and no letter goes out.
+    expect(await scheduler.deliverJobReport(scheduler.getJobs()[0], 'copy')).toEqual({ ok: false, unknown: 'op-example-1' });
+    expect(told).toHaveLength(1);
   });
 });
