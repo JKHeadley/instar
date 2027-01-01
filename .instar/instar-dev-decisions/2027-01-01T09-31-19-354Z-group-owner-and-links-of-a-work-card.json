@@ -1,0 +1,159 @@
+{
+  "ts": "2027-01-01T09:31:19.354Z",
+  "slug": "group-owner-and-links-of-a-work-card",
+  "headCommit": "3a6a638a2b09e4dc817571a3b21a570509db50b9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 223,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/work.js",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/workBoardViews.ts",
+      "src/data/awareness/card-dependencies.md",
+      "src/data/awareness/card-owner.md",
+      "src/server/everydayPhoneTap.ts",
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 210,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "85bc915920d5e29519c6ad929bfe22a7c95fd7091963b7a4786647f6f6003a0b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One line and two lists are read when a card is opened."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two additions to the record of a work card that only inform. One names who answers for a card, the other links a card to the cards it waits for. Neither sends a message, starts or stops work, changes an approval or gives a right, and the part that decides what may run never reads them. Who may see and hand on a card follows from the access rules that exist. No secret store is touched.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T09-30-51-942Z-group-owner-and-links-of-a-work-card-611a2a2a.json",
+      "hash": "1f6817028637f44eb8b600573559677a32a2b6f2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-owner-and-links-of-a-work-card.md",
+      "hash": "a1f2ee619e764ce3a127539774499a32597f3820",
+      "stagedHash": "a1f2ee619e764ce3a127539774499a32597f3820"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 128
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1602
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1890
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/work.js",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "e0905e030f231b3cad424acce83dee1332fa0820",
+        "stagedBlob": "4bbb8047d3d2defa9ea56d885879baec8f7e5a90"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 111,
+        "deleted": 5,
+        "baseBlob": "cc3051e051db485f15d9c10ca8184cc5510702eb",
+        "stagedBlob": "c4631094820876e6e7f845f61666686f7bebb1b3"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "b25e17d56d6c71edfd2e4afced3bf02eefb76b98",
+        "stagedBlob": "d770042af9a521e933985115496c99e573836c45"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "e0e3780f1536ba7d03e869064f2b61debc6e6bd2",
+        "stagedBlob": "c33d1193a4b0e5efdf877b97b7e5e4e3edfcf13e"
+      },
+      {
+        "path": "src/data/awareness/card-dependencies.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "98669ea87e13659606403e092efbb985c8aebc53"
+      },
+      {
+        "path": "src/data/awareness/card-owner.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "65ac9706c8f6149294626371afa7a7245f41b960"
+      },
+      {
+        "path": "src/server/everydayPhoneTap.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "f53849a176d3e50315854e04bece61e27dc9f326",
+        "stagedBlob": "8fef7406bc332294fa337d1d671f64b2c91ae4c8"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "5dfe6e9ae458031d95236ecc5c32b8e6cc0c73e3",
+        "stagedBlob": "63d52436be78897af29c758a5f2c5fd0e1ac5f14"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "974c6315022e3a8fdd7a79902d951900a5775a1b",
+        "stagedBlob": "3a3c3c46dc4caa5196a686f2e04d7c5664ee1eba"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 27,
+        "deleted": 3,
+        "baseBlob": "8cedb866622b9cdc8f3a66f98df2b18c1104e602",
+        "stagedBlob": "d5ccac0892b59be94948e6b45d1cc513ffd76f68"
+      }
+    ]
+  }
+}

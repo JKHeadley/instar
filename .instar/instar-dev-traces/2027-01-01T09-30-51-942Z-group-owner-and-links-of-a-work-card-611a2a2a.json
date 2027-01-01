@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-owner-and-links-of-a-work-card",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T09:30:51.942Z",
+  "artifactPath": "upgrades/side-effects/group-owner-and-links-of-a-work-card.md",
+  "artifactSha256": "7ef26c4158e440024451e4a4947b8af1fefb27d93b4ef93f09276a9f33c080d4",
+  "coveredFiles": [
+    "dashboard/console/work.js",
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/core/workBoardViews.ts",
+    "src/data/awareness/card-dependencies.md",
+    "src/data/awareness/card-owner.md",
+    "src/server/everydayPhoneTap.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "src/server/routes.ts",
+    "src/server/workBoardRoutes.ts",
+    "tests/e2e/work-board-alive.test.ts",
+    "tests/integration/team-access-status-table.test.ts",
+    "tests/integration/work-board-routes.test.ts",
+    "tests/unit/WorkBoardService.test.ts",
+    "tests/unit/mobile-app-people-roles.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two additions to the record of a work card that only inform. One names who answers for a card, the other links a card to the cards it waits for. Neither sends a message, starts or stops work, changes an approval or gives a right, and the part that decides what may run never reads them. Who may see and hand on a card follows from the access rules that exist. No secret store is touched.",
+  "eli16Path": "upgrades/side-effects/owner-and-links-of-a-work-card.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-owner-and-links-of-a-work-card.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "85bc915920d5e29519c6ad929bfe22a7c95fd7091963b7a4786647f6f6003a0b",
+    "excludedPaths": [],
+    "withheldPathCount": 17,
+    "checkedAt": "2027-01-01T09:30:53.400Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One line and two lists are read when a card is opened."
+  }
+}

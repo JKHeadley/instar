@@ -35,6 +35,8 @@ import { workCardJournalFiles } from '../../src/core/BackupManager.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
+import { deviceKeyHashOf, identityKeyLookup, loadMachineSigner, signReceipt } from '../../src/core/AppRecordSignatures.js';
+import { MobileDeviceKeyLedger } from '../../src/core/MobileDeviceKeyLedger.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { presenceMessage } from '../../src/server/mobileConsoleTicket.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
@@ -309,6 +311,87 @@ describe('Work Board E2E (feature is alive)', () => {
     } finally { clock.mockRestore(); await server.stop(); rig.runtime.stop(); rig.journal.close(); }
   });
 
+  it('a signed member can pass a card only while both people retain conversation access', async () => {
+    const { config, stateDir } = mkConfig(true);
+    const host = 'card-team.example.test';
+    Object.assign(config, { developmentAgent: true, mobilePairing: { multiRoute: { enabled: false } },
+      tunnel: { enabled: true, type: 'named', token: 'x', hostname: host } });
+    await new MachineIdentityManager(stateDir).generateIdentity({ name: 'board fixture' });
+    const rig = mkRuntime(stateDir); rig.runtime.start();
+    const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: 'https://' + host, on: () => undefined } as never;
+    const sessionManager = { ...(sm() as object), on: () => undefined,
+      memoryPrivacyStatus: () => ({ enabled: true, sandboxReady: true, ownerUserId: 'owner' }) } as never;
+    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), tunnel,
+      workBoard: () => rig.runtime, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null } });
+    try {
+      const pairing = server.mobilePairing!;
+      const signer = loadMachineSigner(stateDir)!;
+      pairing.keyLedger ??= new MobileDeviceKeyLedger({ stateDir, signer, keyLookup: identityKeyLookup(stateDir) });
+      const pair = (userId?: string) => {
+        const dev = makeDevice();
+        const pending = pairing.devices.createPending({ deviceName: 'phone', label: null, host, publicKey: dev.publicKey,
+          ...(userId ? { role: 'team' as const, userId } : {}) });
+        if (!pending.ok) throw new Error('pairing');
+        const id = pending.device.id;
+        pairing.devices.applyConfirm(id, { ok: true });
+        pairing.keyLedger!.recordActivation(pairing.devices.get(id)!, 'telegram-dm', new Date().toISOString());
+        return { id, dev };
+      };
+      const owner = pair();
+      const log = pairing.teamLog()!;
+      const svc = rig.runtime.svc;
+      const made = svc.createCard({ kind: 'agent' }, { title: 'Pack the samples', need: 'Choose packaging',
+        doneWhen: [{ id: 'd1', text: 'Packed' }], outward: true, recommendation: 'Use foam.', whyYou: 'You know the sizes.' });
+      if (!made.ok) throw new Error('create');
+      const ref = made.conversationKey;
+      const keyHash = deviceKeyHashOf(owner.dev.publicKey);
+      log.appendMachineEvents([{ type: 'phone-bind', keyHash, deviceId: owner.id, boundTo: 'owner' }]);
+      // Seed verified team rows. The board must resolve each person and grant again on every request.
+      for (const personKey of ['reader-a', 'reader-b']) {
+        const body = JSON.stringify({ events: [
+          ...(personKey === 'reader-a' ? [{ type: 'team-on' }, { type: 'owner-pin', personKey: 'owner' }] : []),
+          { type: 'person-add', personKey, name: personKey, role: 'member' }, { type: 'grant', personKey, ref, access: 'read' },
+        ] });
+        const receivedAt = new Date().toISOString();
+        const timeMs = String(Date.parse(receivedAt));
+        const pathWithQuery = '/mobile/team/invites';
+        const signedOrigin = { deviceId: owner.id, host, method: 'POST' as const, pathWithQuery, timeMs, keyHash,
+          publicKey: owner.dev.publicKey, bodyB64: Buffer.from(body).toString('base64'), bodySha256: sha256Hex(body),
+          sig: owner.dev.sign(canonicalString(owner.id, host, 'POST', pathWithQuery, timeMs, Buffer.from(body))) };
+        log.appendSignedRequest({ receivedAt, signedOrigin, receipt: signReceipt(signer, signedOrigin, receivedAt) });
+        expect(pairing.teamStanding(personKey)?.tier).toBe('member');
+        expect(log.grantOf(personKey, ref)).toBe('read');
+      }
+      const first = pair('reader-a'), second = pair('reader-b');
+      const path = '/mobile/work-board/cards/' + made.cardId + '/owner';
+      let tick = Date.now();
+      const pass = (phone: typeof owner, previous: string | null, to: unknown) => {
+        const body = JSON.stringify({ previous, to });
+        const time = String(++tick);
+        return request(server.getApp()).post(path).set('Host', host).set('Content-Type', 'application/json')
+          .set('X-Instar-Device', phone.id).set('X-Instar-Device-Time', time)
+          .set('X-Instar-Device-Sig', phone.dev.sign(canonicalString(phone.id, host, 'POST', path, time, Buffer.from(body)))).send(body);
+      };
+      const start = await pass(owner, null, { personKey: 'reader-a' });
+      expect(start.status).toBe(200);
+      const moved = await pass(first, start.body.recordId, { personKey: 'reader-b' });
+      expect(moved.status).toBe(200);
+      expect(svc.assignment(made.cardId)).toMatchObject({ id: moved.body.recordId, to: { personKey: 'reader-b' },
+        by: { kind: 'person', personKey: 'reader-a', isOwner: false, proof: 'device' } });
+      const count = svc.totalRecords();
+      log.appendMachineEvents([{ type: 'lower', personKey: 'reader-a', ref }]);
+      const denied = await pass(second, moved.body.recordId, { personKey: 'reader-a' });
+      expect(denied.status).toBe(403);
+      expect(denied.body.error).toBe('owner-access-required');
+      expect(svc.totalRecords()).toBe(count);
+      log.appendMachineEvents([{ type: 'lower', personKey: 'reader-b', ref }]);
+      const hidden = await pass(second, moved.body.recordId, 'agent');
+      expect(hidden.status).toBe(404);
+      expect(hidden.body).toEqual({ error: 'not-found' });
+      expect(svc.totalRecords()).toBe(count);
+    } finally { await server.stop(); rig.runtime.stop(); rig.journal.close(); }
+  });
+
   it('a card proposed, approved, briefed, asked, evidenced, finished and reopened through the real routes', async () => {
     const { config, stateDir } = mkConfig(true);
     const rig = mkRuntime(stateDir);
@@ -348,6 +431,11 @@ describe('Work Board E2E (feature is alive)', () => {
       expect(source.body.nextPage).toBeNull();
       const otherSource = await request(app).get('/work-board?sourceConversationKey=telegram%3A4').set(auth());
       expect(otherSource.status).toBe(200); expect(otherSource.body.cards).toEqual([]);
+
+      const assigned = await request(app).post(`/work-board/cards/${id}/records`).set(auth()).send({ kind: 'owner', previous: null, to: 'owner', pin: PIN });
+      expect(assigned.status).toBe(200);
+      const owned = await request(app).get(`/work-board/cards/${id}`).set(auth());
+      expect(owned.body.card).toMatchObject({ ownerRevision: assigned.body.recordId, cardOwner: { personKey: expect.any(String) }, approved: false });
 
       // It is in the owner's first lane, and nothing was handed over.
       const board = await request(app).get('/work-board').set(auth());
@@ -400,6 +488,12 @@ describe('Work Board E2E (feature is alive)', () => {
       const leaked = await request(app).post(`/work-board/cards/${id}/records`).set(auth()).send({ kind: 'evidence', itemId: 'd1', text: 'key sk-ant-abcdefghijklmnop' });
       expect(leaked.status).toBe(422); expect(leaked.body.error).toBe('credential-refused');
 
+      const waitPath = `/work-board/cards/${inward.body.cardId}`;
+      const link = await request(app).post(`${waitPath}/records`).set(auth()).send({ kind: 'blocked-by', blockerCardId: id });
+      expect(link.status).toBe(200);
+      const waitingFor = async () => (await request(app).get(waitPath).set(auth())).body.card.blockedBy;
+      expect(await waitingFor()).toEqual([{ cardId: id, title: created.body.card.title }]);
+
       // Evidence, claim, confirm.
       const ev = await request(app).post(`/work-board/cards/${id}/records`).set(auth()).send({ kind: 'evidence', itemId: 'd1', text: 'Booked venue B, confirmation 4471' });
       expect(ev.status).toBe(200);
@@ -410,6 +504,8 @@ describe('Work Board E2E (feature is alive)', () => {
       const confirmed = await request(app).post(`/work-board/cards/${id}/tap`).set(auth()).send({ action: 'confirm-done', claimId: claim.body.claimId, materialHash: hash, titleHash: created.body.card.titleHash, pin: PIN });
       expect(confirmed.status).toBe(200);
       expect(confirmed.body.card.status).toBe('done');
+      expect(await waitingFor()).toBeUndefined();
+      expect(confirmed.body.card.blocks).toBeUndefined();
 
       // The agent cannot unfinish it; the owner reopens it.
       const sneaky = await request(app).post(`/work-board/cards/${id}/records`).set(auth()).send({ kind: 'edited', need: 'Changed after the fact' });
@@ -417,6 +513,7 @@ describe('Work Board E2E (feature is alive)', () => {
       const reopened = await request(app).post(`/work-board/cards/${id}/tap`).set(auth()).send({ action: 'reopen', claimId: claim.body.claimId, pin: PIN });
       expect(reopened.status).toBe(200);
       expect(reopened.body.card.status).not.toBe('done');
+      expect(await waitingFor()).toEqual([{ cardId: id, title: created.body.card.title }]);
 
       // An unknown card does not exist.
       expect((await request(app).get('/work-board/cards/wc_ffffffffffffffff').set(auth())).status).toBe(404);
