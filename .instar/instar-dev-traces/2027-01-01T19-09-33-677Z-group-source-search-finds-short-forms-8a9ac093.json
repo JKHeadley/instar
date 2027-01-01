@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-source-search-finds-short-forms",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T19:09:33.677Z",
+  "artifactPath": "upgrades/side-effects/group-source-search-finds-short-forms.md",
+  "artifactSha256": "de07fcc85321e6218cc2bc89a10bfbd8867b61c52a81c2a6dc1e6c67c4df47a2",
+  "coveredFiles": [
+    "src/core/attribution/sourceLookup.ts",
+    "tests/integration/attribution-routes.test.ts",
+    "tests/unit/attribution/findSources.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes one answer of a search that only reads. Nothing is stored, sent or stopped, and who may see a message is not touched.",
+  "eli16Path": "upgrades/side-effects/source-search-finds-short-forms.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-source-search-finds-short-forms.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "63e4253c9c963560976178ff0ea768d02761a5cec00a8889ceea34be43632e5d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T19:09:33.960Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
