@@ -9,7 +9,7 @@ export const PROJECT_STATE_WORDS: Record<ProjectState, string> = {
   moving: 'Moving',
   stalled: 'Stalled',
   drifting: 'Drifting',
-  'stopped-retrying': 'I stopped retrying: needs a look',
+  'stopped-retrying': 'I stopped retrying',
   quiet: 'Quiet',
   unknown: 'Not known yet',
 };
