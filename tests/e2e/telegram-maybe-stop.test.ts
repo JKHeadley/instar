@@ -4,6 +4,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { SpawningTopicsRegistry } from '../../src/core/SpawningTopicsRegistry.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { EmergencyStopClaim } from '../../src/messaging/EmergencyStopOutcomeStore.js';
 import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLedger.js';
@@ -12,7 +13,8 @@ import { buildEmergencyStopJudge, messagesBefore } from '../../src/core/emergenc
 import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import { ownerOrderBeforeStop } from '../../src/core/ownerOrderBeforeStop.js';
 import type { IntelligenceOptions } from '../../src/core/types.js';
-import { wireTelegramRouting } from '../../src/commands/server.js';
+import { createDeliverMessageHandler } from '../../src/core/DeliverMessageHandler.js';
+import { forwardedTelegramDelivery, spawnSessionForTopic, wireTelegramRouting } from '../../src/commands/server.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
 import type { ConversationStopCommand } from '../../src/core/ConversationStopElsewhere.js';
 import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
@@ -20,6 +22,15 @@ import { connectConversationStop, conversationStopHandler } from '../../src/serv
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createRoutes } from '../../src/server/routes.js';
+
+vi.mock('../../src/messaging/shared/telegramInboundFiles.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../src/messaging/shared/telegramInboundFiles.js')>()),
+  getTelegramInboundDir: () => path.join(stateDir, 'inbound'),
+}));
+vi.mock('../../src/core/IdentityRenderer.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../src/core/IdentityRenderer.js')>()),
+  ensureFrameworkIdentityFile: vi.fn(() => null),
+}));
 
 const { getKey } = vi.hoisted(() => ({ getKey: vi.fn() }));
 vi.mock('../../src/core/SecretStore.js', () => ({
@@ -47,6 +58,211 @@ afterEach(async () => {
   ProcessIntegrity.reset();
   ledger.close();
   SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'possible-stop:cleanup' });
+});
+
+function ownerDelivery(leased = false) {
+  telegram = new TelegramAdapter({ token: '', chatId: '-42', ownerUserId: 1 } as never, stateDir, { suppressLifelineAutoCreate: true });
+  const notice = vi.spyOn(telegram, 'sendToTopic').mockResolvedValue({ topicId: 42, messageId: 9 });
+  const mark = vi.fn();
+  const report = vi.fn();
+  const key = 'telegram:42:7';
+  const policy = { exactlyOnceIngress: true, holdsLease: () => leased, ledger: () => ledger, stopped: (): boolean => false };
+  const starts = new SpawningTopicsRegistry();
+  const accepted = vi.fn(() => {
+    ledger.claimForwardedInbound(key, '42', 'Find the blue kite.', 0);
+    return forwardedTelegramDelivery(telegram, 42, '7', 'Find the blue kite.', policy, starts, mark, report);
+  });
+  const receive = createDeliverMessageHandler({
+    ownerEpochOf: () => 1,
+    recordReceipt: (id, topic) => ledger.record(id, { platform: 'mesh', topic }).firstSeen,
+    onAccepted: accepted,
+  });
+  const command = { type: 'deliverMessage', session: '42', messageId: '7', payload: 'Find the blue kite.', ownershipEpoch: 1 } as const;
+  const forward = () => receive(command, 'router', {
+    sender: 'router', recipient: 'owner', command, epoch: 1, nonce: 'kite', timestamp: Date.now(), signature: 'fixture',
+  });
+  expect(forward()).toMatchObject({ accepted: 'queued' });
+  const delivery = accepted.mock.results[0].value as ReturnType<typeof forwardedTelegramDelivery>;
+  return { delivery, forward, accepted, policy, mark, report, starts, notice, key };
+}
+
+it('waits for the forwarded bootstrap handoff and ignores a second receipt', async () => {
+  const { delivery, forward, accepted, mark, notice } = ownerDelivery();
+  let handoff: (() => void) | undefined;
+  const manager = {
+    listRunningSessions: () => [], registerMemoryInboundFile: () => {}, memoryAudienceKind: () => 'owner',
+    spawnInteractiveSession: async (prompt: string, _name: string,
+      options: NonNullable<Parameters<SessionManager['spawnInteractiveSession']>[2]>) => {
+      expect(prompt).toContain('kite-bot');
+      expect(options.onFirstMessage).toBeTypeOf('function');
+      options.onFirstMessage?.(Promise.resolve());
+      expect(options.startupDelivery?.recovery()).toBe(false);
+      expect(forward()).toMatchObject({ accepted: 'duplicate' });
+      expect(accepted).toHaveBeenCalledOnce();
+      expect(mark).not.toHaveBeenCalled();
+      handoff = options.onBootstrapHandoff;
+      return 'kite';
+    },
+  };
+  await spawnSessionForTopic(manager as unknown as SessionManager, telegram, 'kite', 42, 'Find the blue kite.',
+    undefined, undefined, 'A windy day.', undefined, { ...delivery.start, firstMessageLabel: { signedByAgent: 'kite-bot' } });
+  expect(mark).not.toHaveBeenCalled();
+  handoff?.();
+  expect(mark).toHaveBeenCalledOnce();
+  expect(notice).not.toHaveBeenCalled();
+});
+
+it('reports a second owner startup death once without confirming delivery', async () => {
+  const { delivery, starts, mark, notice, key } = ownerDelivery();
+  const startup = delivery.start.startupDelivery;
+  const release = startup.holdTopic();
+  startup.holdTopic()();
+  expect(starts.has(42)).toBe(true);
+  expect(startup.recovery()).toBe(false);
+  await startup.failed();
+  await startup.failed(false);
+  release();
+  expect(starts.has(42)).toBe(false);
+  expect(mark).not.toHaveBeenCalled();
+  expect(notice).toHaveBeenCalledOnce();
+  expect(ledger.get(key)?.state).toBe('abandoned');
+});
+
+it('closes a rejected owner bootstrap without replaying an uncertain write', async () => {
+  const { delivery, notice, mark, key, report } = ownerDelivery(true);
+  delivery.start.onFirstMessage(Promise.reject(new Error('submit interrupted')));
+  await vi.waitFor(() => expect(notice).toHaveBeenCalledOnce());
+  expect(mark).not.toHaveBeenCalled();
+  expect(report).toHaveBeenCalledOnce();
+  expect(ledger.get(key)?.state).toBe('abandoned');
+});
+
+it('retries a refused forward once and waits for the queued submit', async () => {
+  const { delivery, notice, mark } = ownerDelivery();
+  let submit!: () => void;
+  const manager = {
+    consumeRefusedBeforeTyping: () => true,
+    followAcceptedMessage: () => new Promise<'submitted'>(resolve => { submit = () => resolve('submitted'); }),
+  };
+  const send = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  expect(delivery.inject(manager, 'kite', send)).toBe(true);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(mark).not.toHaveBeenCalled();
+  submit();
+  await Promise.resolve();
+  expect(mark).toHaveBeenCalledOnce();
+  expect(notice).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['keeps an uncertain forward out of recovery', false, false, 'abandoned', 1],
+  ['leaves a leased refusal to recovery', true, false, 'processing', 1],
+  ['respects a stop between forwarded attempts', true, true, 'processing', 0],
+] as const)('%s', async (_title, refused, stop, state, notices) => {
+  const { delivery, policy, notice, mark, key } = ownerDelivery(!stop);
+  const send = vi.fn(() => {
+    policy.stopped = () => stop;
+    return false;
+  });
+  expect(delivery.inject({ consumeRefusedBeforeTyping: () => refused, followAcceptedMessage: vi.fn() }, 'kite', send)).toBe(false);
+  expect(send).toHaveBeenCalledOnce();
+  await Promise.resolve();
+  expect(notice).toHaveBeenCalledTimes(notices);
+  expect(mark).not.toHaveBeenCalled();
+  expect(ledger.get(key)?.state).toBe(state);
+});
+
+it('keeps another start marked when the startup retry releases the topic', async () => {
+  telegram = new TelegramAdapter({ token: '', chatId: '-1001', ownerUserId: 1 } as never, stateDir, { suppressLifelineAutoCreate: true });
+  vi.spyOn(telegram, 'getSessionForTopic').mockReturnValue(null);
+  vi.spyOn(telegram, 'resolveTopicName').mockResolvedValue('Lantern walk');
+  vi.spyOn(telegram, 'registerTopicSession').mockImplementation(() => {});
+  vi.spyOn(telegram, 'sendToTopic').mockResolvedValue({ topicId, messageId: 12 });
+  const marks = vi.spyOn(SpawningTopicsRegistry.prototype, 'add');
+  let held: boolean | undefined;
+  const manager = {
+    listRunningSessions: () => [], registerMemoryInboundFile: () => {}, memoryAudienceKind: () => 'owner',
+    spawnInteractiveSession: async (_prompt: string, _name: string, opts: { startupDelivery?: { holdTopic(): () => void } }) => {
+      // The outer cold start still owns the topic when the death handler takes and releases its hold.
+      const release = opts.startupDelivery?.holdTopic();
+      release?.();
+      held = !!release && (marks.mock.contexts[0] as SpawningTopicsRegistry).has(topicId);
+      return 'lantern';
+    },
+  };
+  wireTelegramRouting(telegram, manager as unknown as SessionManager);
+  await (telegram as unknown as { processUpdate(u: unknown): Promise<void> }).processUpdate({
+    update_id: 8, message: { message_id: 43, message_thread_id: topicId, text: 'Where is the lantern?', date: Math.floor(Date.now() / 1000),
+      from: { id: 1, first_name: 'Sender' }, chat: { id: -1001, type: 'supergroup' } },
+  });
+  await vi.waitFor(() => expect(held).toBeDefined());
+  expect(held).toBe(true);
+  expect(marks).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['reports a refusal before the stop reader is ready', true, false, 'boot', 1, 0],
+  ['reports a refusal while shutting down', true, false, 'shutdown', 1, 0],
+  ['retries when the ledger could not open', true, false, 'missing', 2, 0],
+  ['retries when the ledger has no matching row', true, false, 'empty', 2, 0],
+  ['retries here when a processing row has no local lease', true, false, 'no-lease', 2, 0],
+  ['retries a definite refusal once', true, true, false, 2, 1],
+  ['reports two refusals once', true, false, false, 2, 0],
+  ['never repeats an uncertain write', false, false, false, 1, 0],
+  ['leaves the retry to ingress recovery', true, false, true, 1, 0],
+  ['prevents recovery from repeating an uncertain write', false, false, true, 1, 0],
+] as const)('%s', async (_title, certain, succeeds, mode, attempts, accepted) => {
+  const recovery = mode === true;
+  const unavailable = mode === 'boot' || mode === 'shutdown';
+  telegram = new TelegramAdapter({ token: '', chatId: '-1001', ownerUserId: 1 } as never, stateDir, { suppressLifelineAutoCreate: true });
+  vi.spyOn(telegram, 'getSessionForTopic').mockReturnValue('lantern');
+  const track = vi.spyOn(telegram, 'trackMessageInjection').mockImplementation(() => {});
+  const send = vi.spyOn(telegram, 'sendToTopic').mockResolvedValue({ topicId, messageId: 12 });
+  const inject = vi.fn().mockReturnValueOnce(false).mockReturnValue(succeeds);
+  const manager = {
+    listRunningSessions: () => [], isSessionAlive: () => true, requiresCodexGenerationRespawn: () => false,
+    injectTelegramMessage: inject, consumeRefusedBeforeTyping: () => certain,
+  };
+  const key = `telegram:${topicId}:43`;
+  if (recovery || mode === 'no-lease') {
+    ledger.record(key, { platform: 'telegram', topic: String(topicId) });
+    ledger.beginProcessing(key, 1);
+  }
+  const args = [telegram, manager, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, {
+      exactlyOnceIngress: recovery || mode === 'no-lease' || mode === 'missing' || mode === 'empty',
+      holdsLease: () => mode !== 'no-lease',
+      ledger: () => mode === 'missing' ? undefined : ledger,
+      stopped: () => mode === 'boot' ? undefined : false, shuttingDown: () => mode === 'shutdown',
+    }] as unknown as Parameters<typeof wireTelegramRouting>;
+  wireTelegramRouting(...args);
+  await (telegram as unknown as { processUpdate(u: unknown): Promise<void> }).processUpdate({
+    update_id: 8, message: { message_id: 43, message_thread_id: topicId, text: 'Where is the lantern?', date: Math.floor(Date.now() / 1000),
+      from: { id: 1, first_name: 'Sender' }, chat: { id: -1001, type: 'supergroup' } },
+  });
+  expect(inject).toHaveBeenCalledTimes(attempts);
+  if (attempts === 2) expect(inject.mock.calls[1].slice(0, 7)).toEqual(inject.mock.calls[0].slice(0, 7));
+  expect(track).toHaveBeenCalledTimes(accepted);
+  if (!accepted) {
+    if (mode === 'no-lease') expect(ledger.get(key)?.state).toBe('abandoned');
+    if (recovery) expect(ledger.get(key)?.state).toBe(certain ? 'processing' : 'abandoned');
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][1]).toBe(!certain ? "I'm not sure your message arrived. If you don't get an answer in the next few minutes, please send it again."
+      : recovery ? "Your message hasn't gone through yet. I'll try again in a few minutes, so you don't need to resend it."
+      : unavailable ? "I couldn't deliver your message, so please send it again." : "I couldn't deliver your message after two tries, so please send it again.");
+    if (recovery && certain) {
+      ledger.beginProcessing(key, 2);
+      await telegram.onTopicMessage?.({
+        id: `replay-${key}`, userId: '1', content: 'Where is the lantern?',
+        channel: { type: 'telegram', identifier: String(topicId) }, receivedAt: new Date().toISOString(),
+        metadata: { messageThreadId: topicId, telegramUserId: 1, firstName: 'Sender', replay: true, viaLifeline: true },
+      });
+      expect(inject).toHaveBeenCalledTimes(2);
+      expect(ledger.get(key)?.state).toBe('abandoned');
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[1][1]).toBe("I couldn't deliver your message after two tries, so please send it again.");
+    }
+  }
 });
 
 describe.each(['poll', 'forward'])('%s possible stop', road => {

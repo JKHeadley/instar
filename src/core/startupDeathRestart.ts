@@ -68,6 +68,7 @@ export class StartupDeathRetryBudget {
 export const STARTUP_DEATH_REASON = 'process-exited-during-startup';
 
 interface ExitedSession {
+  id?: string;
   name: string;
   tmuxSession: string;
   startedAt?: string;
@@ -91,6 +92,8 @@ export interface StartupDeathRestartDeps {
   operatorStoppedSince(topicId: number, sinceIso: string): boolean;
   /** True when the topic's conversation now lives on another machine. */
   isStandingDown(topicId: number): boolean;
+  /** A first-message retry may have taken over since the exit was observed. */
+  startupRetryTaken?(sessionId: string): boolean;
   /** Restart through the existing topic respawn path. */
   respawn(tmuxSession: string, topicId: number): Promise<void>;
   /** Raise the one attention item after the last restart also died. */
@@ -145,6 +148,7 @@ export function wireStartupDeathRestart(emitter: StartupDeathEmitter, deps: Star
         pending.delete(topicId);
         if (disposed) return;
         try {
+          if (e.session.id && deps.startupRetryTaken?.(e.session.id)) return;
           if (deps.operatorStoppedSince(topicId, sinceIso)) { log.log(`[startup-death-restart] topic ${topicId}: the operator stopped it — not restarting`); return; }
           if (deps.isStandingDown(topicId)) { log.log(`[startup-death-restart] topic ${topicId}: standing down to another machine — not restarting`); return; }
           if (deps.hasLiveSessionForTopic(topicId)) { log.log(`[startup-death-restart] topic ${topicId}: already has a running session — not restarting`); return; }

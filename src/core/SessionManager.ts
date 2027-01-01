@@ -1706,7 +1706,7 @@ export class SessionManager extends EventEmitter {
   private placesPerConversation = 10;
   private menuHeldInstance?: MenuHeldMessages;
   /** Session id → until when its first message counts as on its way ('refused' = it was not submitted). */
-  private readonly firstMessageStates = new Map<string, number | 'refused'>();
+  private readonly firstMessageStates = new Map<string, number | 'refused' | 'retried'>();
   /** True once the waiting first messages of the previous server process were gone through. */
   private pendingInjectsSwept = false;
   /** Sessions whose latest message was refused before anything was typed (CMT-2792). */
@@ -8217,21 +8217,25 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /** Note how far a session's first message is. 'refused' = not submitted, a waiting message need not wait on. */
-  private noteFirstMessage(sessionId: string | undefined, state: number | 'refused'): void {
+  private noteFirstMessage(sessionId: string | undefined, state: number | 'refused' | 'retried'): void {
     if (!sessionId || !this.firstMessageStates) return; // narrow harnesses build this class without its fields
     for (const [id, until] of this.firstMessageStates) {
-      if (until !== 'refused' && until < Date.now()) this.firstMessageStates.delete(id);
+      if (typeof until === 'number' && until < Date.now()) this.firstMessageStates.delete(id);
     }
-    if (state === 'refused') for (const [id, old] of this.firstMessageStates) {
-      if (old === 'refused' && !this.state.getSession(id)) this.firstMessageStates.delete(id);
+    if (typeof state === 'string') for (const [id, old] of this.firstMessageStates) {
+      if (typeof old === 'string' && !this.state.getSession(id)) this.firstMessageStates.delete(id);
     }
-    this.firstMessageStates.set(sessionId, state);
+    if (!this.startupRetryTaken(sessionId)) this.firstMessageStates.set(sessionId, state);
+  }
+
+  startupRetryTaken(sessionId: string): boolean {
+    return this.firstMessageStates?.get(sessionId) === 'retried';
   }
 
   /** The session's first message is waiting to be typed again after a restart, being typed, or just submitted. */
   private firstMessageUnderway(session: Session, now: number): boolean {
     const state = this.firstMessageStates?.get(session.id);
-    if (state !== undefined) return state !== 'refused' && now < state;
+    if (state !== undefined) return typeof state === 'number' && now < state;
     return !this.pendingInjectsSwept && this.pendingInjects.hasReplayablePendingInject(session.tmuxSession);
   }
 
@@ -11237,6 +11241,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { conversationLockHeld?: boolean; telegramPrivacyChecked?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string; /** D47: the server confirmed this is the owner's bound topic session, started/resumed by an inbound OWNER message (only then lane 'session'). */ agyOwnerInbound?: boolean; /** D106: this spawn replays held messages (a re-wall keeps them held, never re-holds). */ agyReplay?: boolean;
+    startupDelivery?: {
+      recovery: () => boolean;
+      available?: () => boolean;
+      shuttingDown?: () => boolean;
+      holdTopic?: () => () => void;
+      replay?: boolean;
+      current: () => boolean;
+      failed: (certain?: boolean) => void | Promise<void>;
+      retryOf?: string;
+    };
     /** The validated copy for a pending Codex move, including after a restart. */
     codexMoveHome?: string;
     /** durable-conversation-identity §7: the authenticated bootstrap
@@ -11300,6 +11314,21 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const tmuxSession = sanitized
       ? this.nameKeptForTopic(sanitized, this.tmuxNameFor(sanitized, { topicId: options?.telegramTopicId }), options?.telegramTopicId)
       : `${projectBase}-interactive-${Date.now()}`;
+
+    // Recheck inside the conversation lock. A resend or a boot sweep may have
+    // taken the record while this retry waited behind another launch.
+    const delivery = options?.startupDelivery;
+    if (delivery?.retryOf) {
+      const pending = this.pendingInjects.list().records.find(r => r.tmuxSession === tmuxSession
+        && r.telegramSessionId === delivery.retryOf && r.retryPending && !r.tombstone);
+      if (!pending) return tmuxSession;
+      if (!delivery.current() || delivery.available?.() === false || this.tmuxSessionExists(tmuxSession)) {
+        this.pendingInjects.record({ ...pending, retryPending: false });
+        if (delivery.current()) await delivery.failed(false);
+        return tmuxSession;
+      }
+      this.noteFirstMessage(delivery.retryOf, 'retried');
+    }
 
     // Prevent injection into protected sessions (e.g., the server itself)
     if (this.config.protectedSessions.includes(tmuxSession)) {
@@ -12056,6 +12085,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.log(`[SessionManager] Spawning interactive session "${tmuxSession}" (framework: ${framework})`);
       }
 
+      if (delivery?.retryOf && (!delivery.current() || delivery.available?.() === false)) throw new Error('The topic stopped or the message was replaced before launch');
       if (!telegramAudienceStillCurrent()) throw new MemoryPrivacyUnavailableError('Telegram privacy changed during startup');
       this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
       if (options?.thinkingMode === 'persistent') {
@@ -12158,12 +12188,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // unconsumed, the operator waited on nothing). Record the pending inject
       // BEFORE the wait; handleReadyAndInject clears it only after the inject
       // actually runs; recoverPendingInjects sweeps survivors at boot.
-      if (options?.answerTap) tapBootstrapId = session.id;
+      if (options?.answerTap || delivery?.retryOf) tapBootstrapId = session.id;
       this.pendingInjects.record({
         tmuxSession,
         // SEC-137: record the text exactly as rawInject will type it, so the
         // Stage-B first-message match compares like with like.
         initialMessage: sanitizeTypedText(effectiveInitialMessage),
+        ...(delivery && !delivery.recovery() && !delivery.replay ? { startupDelivery: true } : {}),
         telegramTopicId: options?.telegramTopicId,
         ...(session.telegramTopicId !== undefined ? { telegramSessionId: session.id } : {}),
         conversationId: options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
@@ -12189,7 +12220,63 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const assertBootstrapAudience = memoryPlan && memoryPlaceInput.telegramTopicId !== undefined
         ? () => this.assertTelegramBootstrapAudience(session, tmuxSession, memoryPlaceInput.telegramTopicId!, memoryPlaceInput)
         : undefined;
-      const injectOptions = assertBootstrapAudience ? { ...options, assertBootstrapAudience } : options;
+      const onStartupDeath = delivery && !options?.resumeSessionId ? async () => {
+        if (delivery.shuttingDown?.() && delivery.current()) return;
+        const retryPending = delivery.current() && delivery.available?.() !== false
+          && !delivery.replay && !delivery.retryOf && !delivery.recovery();
+        const release = retryPending ? delivery.holdTopic?.() : undefined;
+        try {
+          const owns = () => this.pendingInjects.list().records.find(r => r.tmuxSession === tmuxSession
+            && r.telegramSessionId === session.id && !r.tombstone);
+          const record = owns();
+          if (!record) {
+            if (delivery.current() && this.state.findSessionByTmux(tmuxSession)?.id === session.id) await delivery.failed(false);
+            return;
+          }
+          if (record.doNotReplay) return;
+          this.pendingInjects.record({ ...record, doNotReplay: true, retryPending });
+          const saved = owns();
+          if (!saved?.doNotReplay || (retryPending && !saved.retryPending)) {
+            if (delivery.current()) await delivery.failed(false);
+            return;
+          }
+          // Leave the original session visible to the exit monitor when ingress
+          // owns delivery. Its normal restart supplies no second copy of the text.
+          if (!retryPending && !delivery.retryOf && !delivery.replay) {
+            if (delivery.current()) await delivery.failed();
+            return;
+          }
+          if (delivery.retryOf || delivery.replay) this.noteFirstMessage(session.id, 'retried');
+          const old = this.state.getSession(session.id);
+          if (old?.status === 'running') {
+            old.status = 'failed';
+            old.endedAt = new Date().toISOString();
+            this.state.saveSession(old);
+          }
+          this.releaseAdmissionFor(tmuxSession);
+          if (!delivery.current()) return;
+          if (!retryPending) { await delivery.failed(); return; }
+          const retryOptions = {
+            ...options, startupDelivery: { ...delivery, holdTopic: undefined, retryOf: session.id },
+            awaitInitialInjection: true, telegramPrivacyChecked: false,
+          };
+          try {
+            // A caller waiting for this injection still holds the conversation lock.
+            if (options?.awaitInitialInjection) await this.spawnInteractiveSessionUnlocked(initialMessage, name, retryOptions);
+            else await this.spawnInteractiveSession(initialMessage, name, retryOptions);
+          } catch (err) {
+            console.error('[SessionManager] First message retry failed', err instanceof Error ? err.name : 'unknown');
+            // A thrown submit can be an uncertain write. Never type it again.
+            const pending = owns();
+            if (pending?.retryPending) this.pendingInjects.record({ ...pending, retryPending: false });
+            if (delivery.current()) await delivery.failed(false);
+          }
+        } finally {
+          release?.();
+        }
+      } : undefined;
+      const injectOptions = { ...options, ...(assertBootstrapAudience ? { assertBootstrapAudience } : {}),
+        ...(onStartupDeath ? { onStartupDeath, deliverySession: session.id } : {}) };
       // Only the resume of an account move (its caller names the login): its text is our own. An ordinary start's
       // text is a person's message and must still reach the session, whichever start that is.
       const startedFor = options?.configHome && options.resumeSessionId ? { startedFor: session.id } : {};
@@ -12309,10 +12396,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
       strictCodexResume?: boolean;
       /** The record this resume of an account move belongs to: a later start under the same name has its own wait and text. */
       startedFor?: string;
+      deliverySession?: string;
+      onStartupDeath?: () => Promise<void>;
+      startupDelivery?: { retryOf?: string; current: () => boolean };
       assertBootstrapAudience?: () => void;
     },
   ): Promise<void> {
     const replaced = (): boolean => {
+      if (options?.deliverySession) {
+        const record = this.pendingInjects.list().records.find(r => r.tmuxSession === tmuxSession);
+        if (record?.telegramSessionId === options.deliverySession && options.startupDelivery?.retryOf
+          && !options.startupDelivery.current()) {
+          this.pendingInjects.record({ ...record, doNotReplay: true });
+          return true;
+        }
+        if (record ? record.telegramSessionId !== options.deliverySession || record.tombstone || record.doNotReplay
+          : this.state.findSessionByTmux(tmuxSession)?.id !== options.deliverySession) return true;
+      }
       const holders = options?.startedFor ? this.state.listSessions({ status: 'running' }).filter(s => s.tmuxSession === tmuxSession) : [];
       if (holders.length === 0 || holders.some(s => s.id === options?.startedFor)) return false;
       console.log(`[SessionManager] "${tmuxSession}" was started again meanwhile; the wait of the earlier start ends without typing or stopping anything.`);
@@ -12329,6 +12429,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // first painted). Require the prompt again, read from one capture, before queueing;
       // the write itself checks once more (promptGate).
       await this.awaitFirstMessagePrompt(tmuxSession, 'after the settle wait');
+      if (replaced()) return;
       // First-party provenance (F7): this initial message is instar's OWN
       // composed bootstrap (session context + the MANDATORY Telegram-relay
       // instructions). Marking it here covers every spawn lane that funnels
@@ -12480,6 +12581,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // the prompt; anything else (a menu, an unrecognised dialog, an unreadable pane)
       // is refused, reported, and the message kept as a pending inject.
       await this.awaitFirstMessagePrompt(tmuxSession, 'after the readiness timeout');
+      if (replaced()) return;
       console.log(`[SessionManager] Session "${tmuxSession}" reads as ready on a fresh check after the readiness timeout — injecting`);
       // Same instar-composed bootstrap as the ready path above — first-party (F7).
       options?.assertBootstrapAudience?.();
@@ -12491,11 +12593,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // tmux dead AND not a resume case — fresh spawn that crashed during startup.
-    // No fallback (no UUID to blame); surface as a degradation so the bridge can
-    // notice. The bridge already retries on the next inbound message.
-    // (The pending-inject record is deliberately NOT cleared here — the boot
-    // sweep reports the loss loudly instead of letting it vanish.)
-    console.error(`[SessionManager] Session not ready in "${tmuxSession}" — tmux died during fresh startup. Message NOT injected.`);
+    // Ordinary live messages have a single recovery owner. Other callers
+    // keep their existing degradation report and tap outcome.
     if (paneDead) {
       // Remove the dead session so the next inbound message spawns cleanly
       // instead of reusing a pane with no process (spec §3.2).
@@ -12503,6 +12602,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         await execFileAsync(this.config.tmuxPath, ['kill-session', '-t', `=${tmuxSession}`]);
       } catch { /* @silent-fallback-ok — already gone */ }
     }
+    if (options?.onStartupDeath) return options.onStartupDeath();
     DegradationReporter.getInstance().report({
       feature: 'SessionManager.handleReadyAndInject',
       primary: 'Wait for session ready, inject initial message',
@@ -12537,9 +12637,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * At-least-once by design: server death between inject and clear means one
    * duplicate on the next boot, which beats a silent drop.
    */
-  async recoverPendingInjects(): Promise<{ redelivered: string[]; expired: string[]; deadSession: string[]; failed: string[] }> {
+  async recoverPendingInjects(interruptedRetry?: (topic: number, since: string) => Promise<void>, topicHistory?: (topic: number) => ReadonlyArray<{ timestamp: string }>): Promise<{ redelivered: string[]; expired: string[]; deadSession: string[]; failed: string[] }> {
     this.menuHeld()?.start(); // what an open menu held back when the last server process ended
     const result = await sweepPendingInjects(this.pendingInjects, {
+      interruptedRetry, topicHistory,
       sessionAlive: (tmux) => this.tmuxSessionExists(tmux),
       redeliver: async (record) => {
         console.log(`[SessionManager] Recovering orphaned pending inject for "${record.tmuxSession}" (queued ${record.createdAt})`);
