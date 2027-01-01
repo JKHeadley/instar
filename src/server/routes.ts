@@ -21505,7 +21505,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return false;
       }
     },
-    clearStuck: (service) => { void ctx.telegram?.updateAttentionStatus(`recommended-service-setup:${service}`, 'DONE', { silent: true }).catch((err) => { DegradationReporter.getInstance().report({ feature: 'RecommendedServices.setup', primary: `Close the stopped notice for ${service}`, fallback: 'The notice stays open.', reason: err instanceof Error ? err.message : String(err), impact: 'An old notice may still show.' }); }); },
+    clearStuck: (service) => { void ctx.telegram?.updateAttentionStatus(`recommended-service-setup:${service}`, 'DONE', { silent: true, closedBy: 'cause-cleared' }).catch((err) => { DegradationReporter.getInstance().report({ feature: 'RecommendedServices.setup', primary: `Close the stopped notice for ${service}`, fallback: 'The notice stays open.', reason: err instanceof Error ? err.message : String(err), impact: 'An old notice may still show.' }); }); },
     tellOwner: (text) => {
       const topicId = ctx.telegram?.getLifelineTopicId?.();
       if (topicId !== undefined) void withNotificationEnvelope(stampNotification(), async () => ctx.telegram?.sendToTopic(topicId, text)).catch((err) => { DegradationReporter.getInstance().report({ feature: 'RecommendedServices.setup', primary: 'Tell the owner about a service (already working, switched off, or stopped working)', fallback: 'The dashboard row still shows the state.', reason: err instanceof Error ? err.message : String(err), impact: 'The person was not told by message.' }); });
@@ -29267,6 +29267,32 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ ...item, delivery: ctx.telegram.attentionDelivery?.(item.id) });
   });
 
+  function attentionCloser(req: ExpressRequest, via: 'page' | 'app') {
+    if (via === 'app') {
+      if (ownerDeviceOf(req)) return { closedBy: 'operator', closedVia: 'app' } as const;
+    } else {
+      // A remote topic identifies a relay, never the person who acted.
+      if (req.get('X-Instar-Remote-Ack')) return { closedBy: 'agent' } as const;
+      const token = req.get('X-Instar-Operator-Session');
+      if (token && ctx.verifyDashboardOperatorSession?.(token) === true) {
+        return { closedBy: 'operator', closedVia: 'page' } as const;
+      }
+    }
+    const name = req.get('X-Session-Name');
+    const bound = name && bindCaller(req.get('X-Instar-Session-Id'), name, runningSessionRefs());
+    return { closedBy: 'agent', ...(bound ? { closedBySession: name } : {}) } as const;
+  }
+
+  async function applyAttentionStatus(
+    id: string, status: NonNullable<ReturnType<typeof normalizeAttentionStatus>>,
+    resolution: string | undefined, req: ExpressRequest, via: 'page' | 'app',
+  ) {
+    const closer = status === 'DONE' || status === 'WONT_DO' ? attentionCloser(req, via) : undefined;
+    const note = via === 'app' && closer?.closedBy === 'agent'
+      ? (status === 'DONE' ? 'Marked done by the agent.' : 'Ignored by the agent.') : resolution;
+    return ctx.telegram!.updateAttentionStatus(id, status, { ...closer, ...(note === undefined ? {} : { resolution: note }) });
+  }
+
   router.patch('/attention/:id', async (req, res) => {
     if (!ctx.telegram && !ctx.localAttention) {
       res.status(503).json({ error: 'Telegram not configured' });
@@ -29329,7 +29355,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     }
 
-    const success = await ctx.telegram.updateAttentionStatus(req.params.id, status, resolution === undefined ? undefined : { resolution });
+    const success = await applyAttentionStatus(req.params.id, status, resolution, req, 'page');
     if (!success) {
       res.status(404).json({ error: 'Attention item not found' });
       return;
@@ -29434,7 +29460,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
 
     // Soft-delete: mark as DONE
-    await ctx.telegram.updateAttentionStatus(req.params.id, 'DONE');
+    await ctx.telegram.updateAttentionStatus(req.params.id, 'DONE', attentionCloser(req, 'page'));
 
     // Security log
     try {
@@ -40566,7 +40592,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     } else if (action === 'resolve') {
       // Nothing left to report: close the item on the sink (silently) and the episode in the ledger.
-      try { await ctx.telegram?.updateAttentionStatus?.(PASSKEY_HEALTH_DIGEST_KEY, 'DONE', { silent: true }); }
+      try { await ctx.telegram?.updateAttentionStatus?.(PASSKEY_HEALTH_DIGEST_KEY, 'DONE', { silent: true, closedBy: 'cause-cleared' }); }
       catch (err) { console.warn(`[passkeys] health digest resolve failed: ${err instanceof Error ? err.message : String(err)}`); } // @silent-fallback-ok — logged; the ledger still resolves so the next real condition is a NEW episode (buzz), never a swallowed one
       ledger.record(digest, 'resolve'); delivered = 'resolved';
     }
@@ -49352,8 +49378,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       } catch { return { status: 0, body: null }; } // @silent-fallback-ok — status 0 is worded as "couldn't be reached" by each control
     };
     // Done and Ignore for a Needs-you item from the owner's phone (docs/specs/mobile-attention-choices.md):
-    // the dashboard's own PATCH /attention/:id, over loopback.
-    mountMobileAttentionChoiceRoutes(router, { call: (m, p, b) => sessionControlCall(m, p, b), bearerOk: (req) => bearerMatches(req, ctx.config.authToken) });
+    // Keep the authenticated principal in process. A loopback bearer cannot prove a phone tap.
+    mountMobileAttentionChoiceRoutes(router, {
+      bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
+      call: async (method, path, choice, req) => {
+        if (!ctx.telegram) return sessionControlCall(method, path, choice);
+        const admission = ctx.writeAdmission?.guardRouteWrite(method, path);
+        if (admission?.action === 'refuse') return { status: admission.status, body: admission.refusal };
+        const ok = await applyAttentionStatus(String(req.params.id), choice.status, choice.resolution, req, 'app');
+        return { status: ok ? 200 : 404, body: null };
+      },
+    });
     mountMobileSessionControlsRoutes(router, {
       call: sessionControlCall,
       actions: (req) => mobileActionsState(req, { pairing: () => ctx.mobilePairingService ?? null, config: () => ctx.config }),

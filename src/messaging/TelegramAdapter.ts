@@ -548,14 +548,16 @@ export interface AttentionItem {
   lastSeenAt?: string;
   /** Bumped each time a closed row is reopened by a new observation. */
   episode?: number;
-  /** Who closed it. Absent on rows closed before this field existed. */
-  closedBy?: 'operator' | 'cause-cleared' | 'superseded' | 'expired';
+  /** `agent` = no verified owner action. Older rows may omit the closer. An old operator entry without closedVia proves no owner action. */
+  closedBy?: 'agent' | 'operator' | 'cause-cleared' | 'superseded' | 'expired';
+  closedVia?: 'app' | 'page' | 'chat';
+  closedBySession?: string;
   /** Never closed by the system (expiry, supersession, cause-clear) — only the operator. */
   sticky?: boolean;
 }
 
 /** Fields a writer may set on an observation (everything the store derives is excluded). */
-export type AttentionObservation = Omit<AttentionItem, 'createdAt' | 'updatedAt' | 'status' | 'topicId' | 'aliases' | 'occurrences' | 'lastSeenAt' | 'episode' | 'closedBy' | 'outageSent'>;
+export type AttentionObservation = Omit<AttentionItem, 'createdAt' | 'updatedAt' | 'status' | 'topicId' | 'aliases' | 'occurrences' | 'lastSeenAt' | 'episode' | 'closedBy' | 'closedVia' | 'closedBySession' | 'outageSent'>;
 
 /** One row the reconciliation pass closed (or would close). */
 export interface AttentionLifecycleAction {
@@ -2029,7 +2031,7 @@ export class TelegramAdapter implements MessagingAdapter {
     this.sharedCommandRouter.addInterceptor(async (ctx) => {
       const topicId = parseInt(ctx.channelId, 10);
       if (this.isAttentionTopic(topicId)) {
-        return this.handleAttentionCommand(topicId, ctx.rawText);
+        return this.handleAttentionCommand(topicId, ctx.rawText, ctx.metadata?.directSender === true ? Number(ctx.userId) : undefined);
       }
       return false;
     });
@@ -5105,7 +5107,7 @@ export class TelegramAdapter implements MessagingAdapter {
   /**
    * Process Telegram commands. Returns true if the message was a command.
    */
-  public async handleCommand(text: string, topicId: number, userId: number, source?: { privateChatId: number }): Promise<boolean> {
+  public async handleCommand(text: string, topicId: number, userId: number, source?: { privateChatId: number }, directSender = false): Promise<boolean> {
     const command = text.trim().toLowerCase();
     if (source && (command === '/conversations' || command.startsWith('/conversations '))) {
       // This coordinate comes only from authenticated Telegram ingress. Never
@@ -5121,7 +5123,7 @@ export class TelegramAdapter implements MessagingAdapter {
         text,
         topicId.toString(),
         userId.toString(),
-        { telegramUserId: userId, topicId },
+        { telegramUserId: userId, topicId, directSender },
       );
     }
 
@@ -5136,7 +5138,7 @@ export class TelegramAdapter implements MessagingAdapter {
 
     // Attention topic commands — intercept before general commands
     if (this.isAttentionTopic(topicId)) {
-      const handled = await this.handleAttentionCommand(topicId, text);
+      const handled = await this.handleAttentionCommand(topicId, text, directSender ? userId : undefined);
       if (handled) return true;
     }
 
@@ -6614,7 +6616,7 @@ export class TelegramAdapter implements MessagingAdapter {
       updatedAt: new Date().toISOString(),
       lastSeenAt: new Date().toISOString(),
       occurrences: (existing.occurrences ?? 1) + 1,
-      ...(wasClosed ? { episode: (existing.episode ?? 1) + 1, closedBy: undefined, resolution: undefined } : {}),
+      ...(wasClosed ? { episode: (existing.episode ?? 1) + 1, closedBy: undefined, closedVia: undefined, closedBySession: undefined, resolution: undefined } : {}),
     });
     this.saveAttentionItems();
 
@@ -7046,7 +7048,7 @@ export class TelegramAdapter implements MessagingAdapter {
   /**
    * Update attention item status. Called by /ack, /done, /wontdo, /reopen commands.
    */
-  async updateAttentionStatus(itemId: string, status: AttentionItem['status'], opts?: { silent?: boolean; resolution?: string; closedBy?: AttentionItem['closedBy'] }): Promise<boolean> {
+  async updateAttentionStatus(itemId: string, status: AttentionItem['status'], opts?: { silent?: boolean; resolution?: string; closedBy?: AttentionItem['closedBy']; closedVia?: AttentionItem['closedVia']; closedBySession?: string }): Promise<boolean> {
     const item = this.resolveAttentionRow(itemId);
     if (!item) return false;
     itemId = item.id;
@@ -7054,9 +7056,19 @@ export class TelegramAdapter implements MessagingAdapter {
 
     item.status = status;
     if (opts?.resolution !== undefined) item.resolution = opts.resolution;
-    // Who closed it: a producer/sweep names itself; a PATCH or /done is the operator.
-    if (status === 'DONE' || status === 'WONT_DO') item.closedBy = opts?.closedBy ?? 'operator';
-    else if (status === 'OPEN') { delete item.closedBy; }
+    // A second close replaces the entire attribution. A new episode inherits none of it.
+    delete item.closedBy;
+    delete item.closedVia;
+    delete item.closedBySession;
+    if (status === 'DONE' || status === 'WONT_DO') {
+      if (opts?.closedBy === 'operator' && opts.closedVia) {
+        item.closedBy = 'operator';
+        item.closedVia = opts.closedVia;
+      } else {
+        item.closedBy = opts?.closedBy && opts.closedBy !== 'operator' ? opts.closedBy : 'agent';
+        if (item.closedBy === 'agent' && opts?.closedBySession) item.closedBySession = opts.closedBySession;
+      }
+    }
     item.updatedAt = new Date().toISOString();
     this.saveAttentionItems();
 
@@ -7205,6 +7217,8 @@ export class TelegramAdapter implements MessagingAdapter {
       status: 'OPEN' as const, updatedAt: nowIso, episode: (row.episode ?? 1) + 1,
     });
     delete row.closedBy;
+    delete row.closedVia;
+    delete row.closedBySession;
     delete row.resolution;
     delete row.outageSent;
     this.attentionHubLastPost.delete(row.id);
@@ -7439,7 +7453,7 @@ export class TelegramAdapter implements MessagingAdapter {
    * Handle commands in attention topics (/ack, /done, /wontdo, /reopen).
    * Returns true if handled, false if not an attention command.
    */
-  async handleAttentionCommand(topicId: number, text: string): Promise<boolean> {
+  async handleAttentionCommand(topicId: number, text: string, senderId?: number): Promise<boolean> {
     const itemId = this.attentionTopicToItem.get(topicId);
     if (!itemId) return false;
 
@@ -7453,7 +7467,8 @@ export class TelegramAdapter implements MessagingAdapter {
     };
 
     if (cmd in statusMap) {
-      await this.updateAttentionStatus(itemId, statusMap[cmd]);
+      const owner = senderId !== undefined && senderId === this.getVerifiedOwner();
+      await this.updateAttentionStatus(itemId, statusMap[cmd], owner ? { closedBy: 'operator', closedVia: 'chat' } : undefined);
       return true;
     }
 
@@ -7913,8 +7928,11 @@ export class TelegramAdapter implements MessagingAdapter {
 
     // Check for commands first
     if (text.startsWith('/')) {
+      const origin = msg as unknown as Record<string, unknown>;
+      const directSender = this.matchesStopSource(msg.chat.id, numericTopicId) && !msg.from.is_bot && !origin.sender_chat && !origin.via_bot
+        && !origin.forward_origin && !origin.forward_from && !origin.forward_date;
       const handled = await this.handleCommand(text, numericTopicId, msg.from.id,
-        msg.chat.type === 'private' ? { privateChatId: msg.chat.id } : undefined);
+        msg.chat.type === 'private' ? { privateChatId: msg.chat.id } : undefined, directSender);
       if (handled) return tap ? 'handled' : undefined;
     }
 
