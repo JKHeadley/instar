@@ -4960,6 +4960,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
         ...(opts?.via ? { via: opts.via } : {}),
         ...(reason === 'age-limit' && opts?.seenWorkingPastAgeLimit ? { seenWorkingPastAgeLimit: true } : {}),
       });
+      if (reason === 'boot-purge-dead' && !this.listenerCount('conversationEnded')) {
+        this.bootEnds.push(endedSession);
+      } else {
+        this.#emitListenersIsolated('conversationEnded', endedSession, origin === 'operator' && reason === 'operator-kill');
+      }
       this.idlePromptSince.delete(session.id);
       this.reapingSessions.delete(session.id);
       return { terminated: true };
@@ -5011,6 +5016,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * when one observer throws. `rawListeners` preserves EventEmitter's `once`
    * wrapper semantics while direct invocation lets us isolate each callback.
    */
+  // Startup purges dead panes before the tracker and its route listeners exist.
+  private readonly bootEnds: Session[] = [];
+
+  replayBootEnds(): void {
+    for (const session of this.bootEnds.splice(0)) this.#emitListenersIsolated('conversationEnded', session, false);
+  }
+
   #emitListenersIsolated(eventName: string, ...args: unknown[]): void {
     for (const listener of this.rawListeners(eventName)) {
       try {
@@ -5612,6 +5624,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           session.status = 'completed';
           session.endedAt = new Date().toISOString();
           this.state.saveSession(session);
+          this.#emitListenersIsolated('conversationEnded', session, false);
           this.revokeOriginSession(session.id);
           this.emit('sessionComplete', session);
           continue;
@@ -8712,6 +8725,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       this.reapingSessions.delete(session.id);
       // Emitted AFTER the pane is destroyed. The topic→session binding stays: a
       // stopped conversation is found again by it (SessionRefresh.deadBoundTopic).
+      // Only the deliberate stop (including a project pause) carries this flag.
+      this.#emitListenersIsolated('conversationEnded', session, !!opts.endCommands);
       this.emit('sessionKilled', session);
       return true;
     } finally {
@@ -10564,6 +10579,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       : failedJobExit ? 'job-pane-exited-nonzero'
       : duringStartup ? 'process-exited-during-startup' : 'process-exited';
     this.state.saveSession(fresh);
+    this.#emitListenersIsolated('conversationEnded', fresh, false);
     console.warn(
       `[SessionManager] Session "${fresh.name}" (${fresh.framework ?? 'unknown framework'}) exited on its own` +
       `${uptimeSeconds !== undefined ? ` after ${uptimeSeconds}s` : ''} — not killed by instar.` +
@@ -10928,6 +10944,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         session.status = 'completed';
         session.endedAt = new Date().toISOString();
         this.state.saveSession(session);
+        this.#emitListenersIsolated('conversationEnded', session, false);
         reaped.push(session.id);
 
         // Kill the tmux session if it's still hanging around
@@ -11324,6 +11341,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           stale.status = 'failed';
           stale.endedAt = new Date().toISOString();
           this.state.saveSession(stale);
+          this.#emitListenersIsolated('conversationEnded', stale, false);
         }
       } catch { /* @silent-fallback-ok — state cleanup is best-effort; the monitor also ends the record */ }
       try {
@@ -12382,6 +12400,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           failed.status = 'failed';
           failed.endedAt = new Date().toISOString();
           this.state.saveSession(failed);
+          this.#emitListenersIsolated('conversationEnded', failed, false);
         }
       } catch { /* state cleanup is best-effort */ }
       this.releaseAdmissionFor(tmuxSession); // the fresh respawn below re-admits on its own
