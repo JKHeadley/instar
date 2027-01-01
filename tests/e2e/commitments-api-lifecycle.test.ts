@@ -3,6 +3,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CommitmentReplicaStore, type ReplicatedCommitment } from '../../src/core/CommitmentsSync.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
@@ -19,6 +20,8 @@ describe('Commitments API lifecycle', () => {
   let stateDir: string;
   let tracker: CommitmentTracker;
   let server: AgentServer;
+  let replicas: CommitmentReplicaStore;
+  let stopped = false;
   let app: ReturnType<AgentServer['getApp']>;
   const AUTH = 'test-commitments-lifecycle-e2e';
 
@@ -44,7 +47,9 @@ describe('Commitments API lifecycle', () => {
     } as InstarConfig;
 
     tracker = new CommitmentTracker({ stateDir, liveConfig: new LiveConfig(stateDir) });
+    replicas = new CommitmentReplicaStore({ stateDir });
     server = new AgentServer({
+      commitmentReplicaStore: replicas,
       config,
       sessionManager: createMockSessionManager() as any,
       state: new StateManager(stateDir),
@@ -55,7 +60,7 @@ describe('Commitments API lifecycle', () => {
   });
 
   afterAll(async () => {
-    await server.stop();
+    if (!stopped) await server.stop();
     tracker.stop();
     SafeFsExecutor.safeRmSync(tmpDir, {
       recursive: true,
@@ -216,5 +221,19 @@ describe('Commitments API lifecycle', () => {
         followThroughOptOutReason: 'Blocked on an explicit user authorization decision.',
       })
       .expect(400);
+  });
+
+  it('saves pending replica rows when the server stops', async () => {
+    const read = () => new CommitmentReplicaStore({ stateDir }).cursorFor('m_peer').sinceSeq;
+    for (const seq of [1, 2]) {
+      const row = { id: 'item-' + seq, originMachineId: 'm_peer', lastMutatedSeq: seq } as ReplicatedCommitment;
+      replicas.applyPage('m_peer', { incarnation: 'first', replicationSeq: seq, records: [row], nextSinceSeq: seq, done: true });
+    }
+    const beforeStop = read();
+    await server.stop();
+    stopped = true;
+    expect(beforeStop).toBe(1);
+    expect(read()).toBe(2);
+    expect(new CommitmentReplicaStore({ stateDir }).allReplicas()[0].records).toHaveLength(2);
   });
 });
