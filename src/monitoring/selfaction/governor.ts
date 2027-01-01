@@ -160,6 +160,64 @@ interface ErroredEpisode {
   openedMs: number;
 }
 
+interface ObservationDay {
+  day: number;
+  admits: number;
+  wouldDeny: number;
+}
+
+interface Observation {
+  days: ObservationDay[];
+  criterionMetSinceMs: number | null;
+  floodReported: boolean;
+  promotionReported: boolean;
+}
+
+const DAY_MS = 86_400_000;
+
+function emptyObservation(): Observation {
+  return { days: [], criterionMetSinceMs: null, floodReported: false, promotionReported: false };
+}
+
+// A snapshot can predate daily counts. Never assign its lifetime totals to today.
+function restoreObservation(saved: Observation | undefined, nowMs: number): Observation {
+  if (!saved || !Array.isArray(saved.days) || saved.days.length > OBSERVE_LIMBO_DAYS ||
+      typeof saved.floodReported !== 'boolean' || typeof saved.promotionReported !== 'boolean' ||
+      (saved.criterionMetSinceMs !== null &&
+        (!Number.isFinite(saved.criterionMetSinceMs) || saved.criterionMetSinceMs > nowMs))) return emptyObservation();
+  let previous = -Infinity;
+  for (const row of saved.days) {
+    if (!row || !Number.isSafeInteger(row.day) || row.day <= previous ||
+        !Number.isSafeInteger(row.admits) || row.admits <= 0 ||
+        !Number.isSafeInteger(row.wouldDeny) || row.wouldDeny < 0 || row.wouldDeny > row.admits) return emptyObservation();
+    previous = row.day;
+  }
+  return saved;
+}
+
+// Age the evidence before a new day's first request as well as on idle ticks.
+// A burst immediately after downtime must not inherit an expired episode.
+function observationStatus(obs: Observation, today: number) {
+  let total = 0, held = 0, recent = 0, recentHeld = 0;
+  obs.days = obs.days.filter(row => row.day <= today && today - row.day < OBSERVE_LIMBO_DAYS);
+  for (const row of obs.days) {
+    total += row.admits;
+    held += row.wouldDeny;
+    if (today - row.day < 7) {
+      recent += row.admits;
+      recentHeld += row.wouldDeny;
+    }
+  }
+  const flood = recent >= 100 && recentHeld / recent > 0.25;
+  const qualifies = total >= 100 && held / total < 0.01;
+  if (!flood) obs.floodReported = false;
+  if (!qualifies) {
+    obs.criterionMetSinceMs = null;
+    obs.promotionReported = false;
+  }
+  return { flood, qualifies };
+}
+
 interface ClassState {
   policy: ControllerPolicy;
   mode: GovernorClassMode;
@@ -195,8 +253,7 @@ interface ClassState {
   /** True when the current window includes rehydrated pre-restart admissions. */
   rehydratedWindow: boolean;
   /** FD12 observe-limbo bookkeeping. */
-  criterionMetSinceMs: number | null;
-  limboNudged: boolean;
+  observation: Observation;
   overridden: { ratio: number } | null;
   /** Dead-letter shed coalescing per window. */
   shedThisWindow: { count: number; classes: Set<string>; oldestMs: number; noticed: boolean };
@@ -288,8 +345,7 @@ function freshClassState(policy: ControllerPolicy, nowMs: number): ClassState {
     counters: { admits: 0, coalesces: 0, queues: 0, wouldDeny: 0, denies: 0, erroredOpens: 0 },
     bySubMechanism: new Map(),
     rehydratedWindow: false,
-    criterionMetSinceMs: null,
-    limboNudged: false,
+    observation: emptyObservation(),
     overridden: null,
     shedThisWindow: { count: 0, classes: new Set(), oldestMs: 0, noticed: false },
   };
@@ -706,7 +762,7 @@ export class SelfActionGovernorCore {
       // real debt the class must still carry when it is re-promoted — keep
       // charging them, so re-promotion cannot admit a fresh burst at once.
       if (cls.mode === 'demoted') this.recordAdmit(cls, target, nowMs, sub);
-      else this.recordWouldDeny(cls, sub);
+      else this.recordWouldDeny(cls, sub, nowMs);
       const carry = this.inRehydratedWindow(cls, nowMs) ? ' (rehydrated-window)' : '';
       return this.allow(cls.policy.controllerId, target, nowMs, 'observe-would-deny', `${sub}: ${detail}${carry}`);
     }
@@ -1094,8 +1150,23 @@ export class SelfActionGovernorCore {
    *  so a storm cannot push other features' rows out (the sampling key is unchanged, so
    *  the ladder's ratio reads the same way it always has). The deciding layer rides on
    *  every held row so would-denies can be classified from the raw log. */
-  private recordEvidence(cls: ClassState, sub: SubMechanism | null): void {
+  private recordEvidence(cls: ClassState, sub: SubMechanism | null, nowMs: number): void {
     const wouldDeny = sub !== null;
+    if (cls.mode === 'observe') {
+      const obs = cls.observation;
+      const day = Math.floor(nowMs / DAY_MS);
+      let row = obs.days[obs.days.length - 1];
+      if (row?.day !== day) {
+        observationStatus(obs, day);
+        row = obs.days[obs.days.length - 1];
+        if (row?.day !== day) {
+          row = { day, admits: 0, wouldDeny: 0 };
+          obs.days.push(row);
+        }
+      }
+      row.admits++;
+      if (wouldDeny) row.wouldDeny++;
+    }
     featureEvidence.recordAtMostEvery('intelligence.selfActionGovernor', `${cls.policy.controllerId}|${wouldDeny}`, 1_000, {
       kind: wouldDeny ? 'held' : 'fired',
       reason: wouldDeny ? 'would deny' : 'admitted',
@@ -1106,14 +1177,14 @@ export class SelfActionGovernorCore {
   /** Observe/demoted would-deny: the action still runs (FD1), so it counts as an
    *  admit for the posture counters and the evidence row, but it is NOT charged to
    *  the window, per-target map or rate bucket (shadow accounting — see nonAllow). */
-  private recordWouldDeny(cls: ClassState, sub: SubMechanism): void {
+  private recordWouldDeny(cls: ClassState, sub: SubMechanism, nowMs: number): void {
     cls.counters.admits += 1;
-    this.recordEvidence(cls, sub);
+    this.recordEvidence(cls, sub, nowMs);
   }
 
   private recordAdmit(cls: ClassState, target: DerivedTarget, nowMs: number, heldBy: SubMechanism | null = null): void {
     cls.counters.admits += 1;
-    this.recordEvidence(cls, heldBy);
+    this.recordEvidence(cls, heldBy, nowMs);
     cls.window.buckets[cls.window.head] += 1;
     cls.windowTotal += 1;
     const key = target.keyIsVolatile ? `class:${target.classId}` : target.key;
@@ -1320,36 +1391,39 @@ export class SelfActionGovernorCore {
   // ── FD12 observe-limbo (+ INVERSE storm nudge) ───────────────────────────
 
   private checkObserveLimbo(nowMs: number): void {
-    const limboMs = OBSERVE_LIMBO_DAYS * 86_400_000;
-    const limboIds: string[] = [];
+    const floods: string[] = [];
+    const promotions: string[] = [];
     for (const [id, cls] of this.state.classes) {
-      if (cls.mode !== 'observe' || cls.limboNudged) continue;
-      const total = cls.counters.admits;
-      const wouldDenyRate = total > 0 ? cls.counters.wouldDeny / total : 0;
-      const criterionMet = total >= 100 && wouldDenyRate < 0.01;
-      if (criterionMet && cls.criterionMetSinceMs === null) cls.criterionMetSinceMs = nowMs;
-      if (!criterionMet) cls.criterionMetSinceMs = null;
-      if (cls.criterionMetSinceMs !== null && nowMs - cls.criterionMetSinceMs > limboMs) {
-        limboIds.push(id);
-        cls.limboNudged = true;
+      if (cls.mode !== 'observe') {
+        cls.observation = emptyObservation();
+        continue;
       }
-      // INVERSE nudge (ADV9-3): sustained would-deny ABOVE the flip floor on a
-      // controller with no bespoke brake — "this class would be denying —
-      // brake it or flip it."
-      if (total >= 100 && wouldDenyRate > 0.25 && !cls.limboNudged) {
-        limboIds.push(id);
-        cls.limboNudged = true;
+      const obs = cls.observation;
+      const { flood, qualifies } = observationStatus(obs, Math.floor(nowMs / DAY_MS));
+      if (flood && !obs.floodReported) {
+        floods.push(id);
+        obs.floodReported = true;
+      }
+      if (qualifies) {
+        obs.criterionMetSinceMs ??= nowMs;
+        if (!obs.promotionReported && nowMs - obs.criterionMetSinceMs >= OBSERVE_LIMBO_DAYS * DAY_MS) {
+          promotions.push(id);
+          obs.promotionReported = true;
+        }
       }
     }
-    if (limboIds.length > 0) {
-      for (const id of limboIds) {
-        this.audit({ ts: this.nowIso(), type: 'observe-limbo', controllerId: id });
+    for (const [reason, ids] of [['flood', floods], ['promotion', promotions]] as const) {
+      if (!ids.length) continue;
+      for (const id of ids) {
+        this.audit({ ts: this.nowIso(), type: 'observe-limbo', controllerId: id, detail: reason });
       }
-      // ONE coalesced routine item enumerating the limbo controllers.
+      const names = ids.sort().join(', ');
       this.notify({
-        id: `agent:self-action-governor:limbo:${limboIds.sort().join(',')}`,
-        title: 'Self-action classes in observe limbo',
-        body: `These classes have either met their promotion criterion for ${OBSERVE_LIMBO_DAYS}+ days without an enforce flip, or are storming in observe (sustained would-deny): ${limboIds.join(', ')}. The flip stays the operator's; "measured forever, enforcing never" must not drift silently (Close the Loop).`,
+        id: `agent:self-action-governor:limbo:${reason}:${ids.join(',')}:${nowMs}`,
+        title: reason === 'flood' ? 'Request flood detected' : 'Observed actions are ready for promotion',
+        body: reason === 'flood'
+          ? `Over the last 7 days, the limits would have blocked more than a quarter of requests for ${names}. Observation continues.`
+          : `For ${OBSERVE_LIMBO_DAYS} days, ${names} met the criteria for enforcing limits. You decide whether to turn enforcement on.`,
         priority: 'LOW',
         sourceContext: 'self-action-governor',
       });
@@ -1438,6 +1512,10 @@ export class SelfActionGovernorCore {
       // Age every class's ring to NOW before persisting it: an idle class
       // never runs evaluate(), so without this its window would never roll.
       if (cls.policy.lane !== 'respawn-recovery') this.rollWindow(cls, nowMs);
+      const days = cls.observation.days;
+      if (days.length && Math.floor(nowMs / DAY_MS) - days[0].day >= OBSERVE_LIMBO_DAYS) {
+        observationStatus(cls.observation, Math.floor(nowMs / DAY_MS));
+      }
       classes[id] = {
         windowTotal: this.windowCount(cls),
         windowMs: cls.policy.windowMs,
@@ -1451,6 +1529,7 @@ export class SelfActionGovernorCore {
         breaker: cls.breaker,
         demote: { demoted: cls.demote.demoted, episodeId: cls.demote.episodeId, failedCooldowns: cls.demote.failedCooldowns },
         counters: cls.counters,
+        observation: cls.observation,
         queuePopulation: cls.queue.size,
         mode: cls.mode,
       };
@@ -1534,7 +1613,7 @@ export class SelfActionGovernorCore {
       this.state.firstPostRehydrateFlushDone = false;
       return;
     }
-    let parsed: { flushedAtMs?: number; cleanShutdown?: boolean; classes?: Record<string, { windowTotal?: number; windowMs?: number; buckets?: unknown; bucketStartMs?: number; bySubMechanism?: Record<string, number>; perTarget?: Array<{ k: string; c: number; l: number; f?: number }>; breaker?: BreakerState; demote?: { demoted: boolean; episodeId: string | null; failedCooldowns: number }; counters?: ClassState['counters']; queuePopulation?: number }> } | null = null;
+    let parsed: { flushedAtMs?: number; cleanShutdown?: boolean; classes?: Record<string, { windowTotal?: number; windowMs?: number; buckets?: unknown; bucketStartMs?: number; bySubMechanism?: Record<string, number>; perTarget?: Array<{ k: string; c: number; l: number; f?: number }>; breaker?: BreakerState; demote?: { demoted: boolean; episodeId: string | null; failedCooldowns: number }; counters?: ClassState['counters']; observation?: Observation; queuePopulation?: number }> } | null = null;
     try {
       parsed = JSON.parse(raw);
     } catch {
@@ -1553,6 +1632,11 @@ export class SelfActionGovernorCore {
       const cls = this.classFor(id, nowMs);
       const windowMs = cls.policy.windowMs;
       const age = nowMs - flushedAtMs;
+      // The admission ring below can expire in an hour. Observation spans days.
+      if (cls.mode === 'observe') {
+        cls.observation = restoreObservation(snap.observation, nowMs);
+        observationStatus(cls.observation, Math.floor(nowMs / DAY_MS));
+      }
       queuePopulation += snap.queuePopulation ?? 0;
       if (age > windowMs) {
         // Recency validation: state older than the class window is dropped.

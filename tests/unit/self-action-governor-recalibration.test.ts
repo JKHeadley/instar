@@ -373,3 +373,108 @@ describe('evidence rows name the deciding layer', () => {
     expect(fired?.context?.subMechanism).toBeUndefined();
   });
 });
+
+describe('observation notices across restarts', () => {
+  const day = 24 * HOUR;
+  const id = 'age-kill-backoff';
+  let notices: string[];
+
+  function boot() {
+    resetSelfActionGovernorModuleForTest();
+    resetAnchorForTest();
+    return initSelfActionGovernor(deps({
+      emitAttention: item => {
+        if (item.id.includes(':limbo:')) notices.push(item.title);
+      },
+    }));
+  }
+
+  beforeEach(() => { notices = []; });
+
+  function burst(gov: SelfActionGovernorCore, count: number) {
+    const handle = gov.for(id);
+    for (let i = 0; i < count; i++) expect(handle.admitSync(session('busy')).outcome).toBe('allow');
+  }
+
+  it('ignores undated totals after a restart', () => {
+    fs.mkdirSync(path.join(tmp, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'state', 'self-action-governor.json'), JSON.stringify({
+      flushedAtMs: vnow, cleanShutdown: true,
+      classes: { [id]: { counters: { admits: 120, wouldDeny: 90 } } },
+    }));
+    boot().runSlowTickForTest();
+    expect(notices).toEqual([]);
+  });
+
+  it('drops a week-old flood even when the snapshot was just refreshed', () => {
+    const gov = boot();
+    burst(gov, 120);
+    vnow += 7 * day;
+    boot().runSlowTickForTest();
+    expect(notices).toEqual([]);
+  });
+
+  it('combines sixty requests on each side of downtime longer than the admission window', () => {
+    let gov = boot();
+    burst(gov, 60);
+    gov.runSlowTickForTest();
+    expect(notices).toEqual([]);
+    gov.dispose();
+    vnow += 6 * day;
+    gov = boot();
+    burst(gov, 60);
+    gov.runSlowTickForTest();
+    expect(notices).toEqual(['Request flood detected']);
+  });
+
+  it('does not repeat a continuing flood at the second restart', () => {
+    let gov = boot();
+    burst(gov, 60);
+    gov = boot();
+    burst(gov, 60);
+    gov.runSlowTickForTest();
+    expect(notices).toHaveLength(1);
+    boot().runSlowTickForTest();
+    expect(notices).toHaveLength(1);
+  });
+
+  it('reports a new flood once after the first one expires', () => {
+    const gov = boot();
+    const handle = gov.for(id);
+    for (let episode = 0; episode < 2; episode++) {
+      for (let i = 0; i < 120; i++) handle.admitSync(session('busy'));
+      gov.runSlowTickForTest();
+      gov.runSlowTickForTest();
+      expect(notices).toHaveLength(episode + 1);
+      vnow += 7 * day;
+      gov.runSlowTickForTest();
+      expect(notices).toHaveLength(episode + 1);
+    }
+  });
+
+  it('reports promotion once after thirty qualifying days spanning a restart', () => {
+    let gov = boot();
+    function qualifyingDay() {
+      const handle = gov.for(id);
+      for (let batch = 0; batch < 2; batch++) {
+        if (batch) vnow += 2 * HOUR;
+        for (let i = 0; i < 50; i++) expect(wouldDeny(handle.admitSync(session(String(i))))).toBe(false);
+      }
+      gov.runSlowTickForTest();
+    }
+    qualifyingDay();
+    const start = vnow;
+    gov.dispose();
+    vnow = start + 15 * day;
+    gov = boot();
+    qualifyingDay();
+    vnow = start + 30 * day - 1;
+    gov.runSlowTickForTest();
+    expect(notices).toEqual([]);
+    vnow++;
+    gov.runSlowTickForTest();
+    expect(notices).toEqual(['Observed actions are ready for promotion']);
+    boot().runSlowTickForTest();
+    expect(notices).toHaveLength(1);
+  });
+});
