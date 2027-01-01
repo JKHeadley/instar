@@ -283,6 +283,48 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
     })()`);
   };
 
+  it('keeps request links and their states inside the phone after expansion', async () => {
+    const result = await browser.runInPage<any>(`(async () => {
+      const f = document.createElement('iframe');
+      f.style.cssText = 'border:0;width:390px;height:844px';
+      const loaded = new Promise(resolve => f.onload = resolve);
+      f.srcdoc = '<!doctype html><link rel="stylesheet" href="/dashboard/console/console.css"><main></main>' +
+        '<script type="module">import { projectsSection } from "/dashboard/console/projects.js";' +
+        'window.projectsSection = projectsSection;</script>';
+      document.body.replaceChildren(f);
+      await loaded;
+      const w = f.contentWindow, doc = f.contentDocument;
+      const key = 'telegram:42';
+      const board = { viewer: { role: 'owner' }, projects: [{ key, title: 'Garden', conversationName: 'Spring' + 'x'.repeat(90) }] };
+      const source = { kind: 'new-request', at: '2026-06-04T12:00:00Z', sourceKey: 's', conversationKey: key };
+      const r = { id: 'a', createdAt: source.at, link: { project: key }, state: 'done', requesterRole: 'owner', sources: [source] };
+      w.fetch = async url => new Response(JSON.stringify(url === '/projects' ? { items: [], count: 0 }
+        : url === '/work/projects' ? board : url.startsWith('/intent/requests?') ? { count: 1, requests: [r] }
+        : url === '/intent/requests/a' ? { request: { ...r, sources: [{ ...source, words: { quotes: ['W'.repeat(300)] } }] } } : {}));
+      const section = w.projectsSection(board, { openKey: key });
+      doc.querySelector('main').append(section);
+      await doc.fonts.ready;
+      const frame = () => new Promise(resolve => w.requestAnimationFrame(resolve));
+      await frame();
+      await frame();
+      const summary = section.querySelector('.rq-fold > summary');
+      if (!summary) return { found: false };
+      summary.click();
+      for (let i = 0; i < 60 && !section.querySelector('.rq-excerpt'); i++) {
+        section.querySelector('.rq-row')?.scrollIntoView();
+        await frame();
+      }
+      const link = section.querySelector('a.rq-row'), excerpt = section.querySelector('.rq-excerpt');
+      if (!link || !excerpt) return { expanded: false };
+      return { open: section.querySelector('.project-row').open,
+        fits: doc.documentElement.scrollWidth <= doc.documentElement.clientWidth,
+        taps: summary.offsetHeight >= 44 && link.offsetHeight >= 44,
+        below: link.querySelector('.rq-state').getBoundingClientRect().top >= link.querySelector('small').getBoundingClientRect().bottom,
+        clamped: excerpt.clientHeight > 0 && excerpt.clientHeight <= 2 * parseFloat(w.getComputedStyle(excerpt).lineHeight) + 1 && excerpt.scrollHeight > excerpt.clientHeight };
+    })()`);
+    expect(result).toEqual({ open: true, fits: true, taps: true, below: true, clamped: true });
+  }, 60_000);
+
   it('wraps the linked condition inside a phone without exposing the check key', async () => {
     const result = await measureMilestone(390, '', `
       const condition = section.querySelector('.milestone-condition');
