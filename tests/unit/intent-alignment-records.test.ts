@@ -231,6 +231,28 @@ describe('sealed words', () => {
 });
 
 describe('IntentStore', () => {
+  it('resolves competing verdicts before coverage expires and keeps the ledger on ties', () => {
+    let now = Date.parse('2026-04-01T00:00:00Z');
+    const open = () => new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
+    const writer = open();
+    const rows = ['older', 'equal', 'newer'].map((sourceKey) => receipt({ sourceKey }));
+    const cover = (row: ReceiptRecord) => writer.put({ ...row, status: 'judged', asks: [{ kind: 'conversation' }] });
+    cover(rows[0]);
+    now++;
+    for (const row of rows) writer.put(row);
+    cover(rows[1]);
+    now++;
+    cover(rows[2]);
+    const fresh = open();
+    expect(rows.map(r => fresh.ownRecord('receipt', recordKeyOf(r))?.status)).toEqual(['pending', 'pending', 'judged']);
+    expect(fresh.fold(false).receipts.find(r => r.sourceKey === 'equal')?.status).toBe('pending');
+    now += 46 * 86_400_000;
+    const expired = open();
+    expect(expired.fold(false).receipts.map(r => r.sourceKey).sort()).toEqual(['equal', 'older']);
+    expired.compact();
+    expect(open().ownRecord('receipt', recordKeyOf(rows[2]))).toBeNull();
+  });
+
   it('persists own records, survives a restart, keeps latest per key and emits to the journal', () => {
     const emitted: Array<[string, string]> = [];
     const s = new IntentStore({ stateDir: dir, machineId: 'm1', emit: (store, key) => { emitted.push([store, key]); return { outcome: 'emitted' }; } });

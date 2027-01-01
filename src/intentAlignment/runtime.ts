@@ -89,7 +89,11 @@ export function projectViews(registry: unknown, work: unknown, isConfined: (conv
     const topic = typeof it.topicId === 'number' ? it.topicId : typeof it.telegramTopicId === 'number' ? it.telegramTopicId : null;
     const ck = typeof it.conversationKey === 'string' ? it.conversationKey : topic !== null ? `telegram:${topic}` : null;
     const home = ck ?? (typeof it.telegramTopicId === 'string' && /^-?\d+$/.test(it.telegramTopicId) ? `telegram:${it.telegramTopicId}` : null);
-    out.push({ key: String(it.id ?? it.slug ?? it.title ?? ''), title: String(it.title ?? it.name ?? it.id ?? ''), conversationKey: ck, home, goal: goalOf(it.description, it.title, home), session: typeof it.sessionName === 'string' ? it.sessionName : null, priority: typeof it.priority === 'number' ? it.priority : it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.status === undefined || it.status === 'active' || it.status === 'in-progress' });
+    // The same single registry reference used by the Work list. Keep the target
+    // even when closed so the old project is not offered again.
+    const targets: string[] = (Array.isArray(it.links) ? it.links : []).flatMap((link) =>
+      typeof link?.ref === 'string' && link.ref.startsWith('now-part-of:') ? [link.ref.slice('now-part-of:'.length)] : []);
+    out.push({ ...(targets.length === 1 && targets[0] ? { partOf: targets[0] } : {}), key: String(it.id ?? it.slug ?? it.title ?? ''), title: String(it.title ?? it.name ?? it.id ?? ''), conversationKey: ck, home, goal: goalOf(it.description, it.title, home), session: typeof it.sessionName === 'string' ? it.sessionName : null, priority: typeof it.priority === 'number' ? it.priority : it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.status === undefined || it.status === 'active' || it.status === 'in-progress' });
   }
   for (const it of ((work as { projects?: Row[] })?.projects ?? [])) {
     // A row without actions is a registry project nobody tracks: the first list holds it already.
@@ -113,6 +117,7 @@ export interface RuntimeDeps {
   appStore?: {
     addAppendListener: (fn: (ev: never, how: { replicated: boolean }) => void) => () => void;
     messageIndexPage?: (beforeRow: number | null, limit: number) => Array<{ row: number; canonicalKey: string; eventId: string }>;
+    getMessageEvent?: (conversationKey: string, messageId: string) => { eventId: string } | null;
     getEvent?: (conversationKey: string, eventId: string) => unknown;
   } | null;
   identity: IdentifyDeps;
@@ -227,11 +232,16 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
 
   // Cached snapshots refreshed before each pass (the review's seams are synchronous).
   let projects: ProjectView[] = []; let commitments: { rows: CommitmentView[]; fresh: boolean } = { rows: [], fresh: false };
-  const cards = new Map<string, { state: string | null; carrier: string | null }>();
+  const cards = new Map<string, { state: string | null; carrier: string | null; project?: string }>();
+  let projectListStatus = { registry: 0, work: 0 };
   const refresh = async () => {
+    projectListStatus = { registry: 0, work: 0 };
     try {
       const [p, w] = await Promise.all([getLocal('/projects'), getLocal('/work/projects')]);
-      projects = projectViews(p.body, w.body, d.isConfined);
+      const registry = Array.isArray((p.body as { items?: unknown })?.items) ? p.status : 0;
+      const work = Array.isArray((w.body as { projects?: unknown })?.projects) ? w.status : 0;
+      projects = projectViews(registry === 200 ? p.body : null, work === 200 ? w.body : null, d.isConfined);
+      projectListStatus = { registry, work };
     } catch { /* @silent-fallback-ok — keep the previous project list; the watch list reports what it has */ }
     try {
       const c = await getLocal('/commitments?scope=mesh');
@@ -244,7 +254,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
         const v = await getLocal(`/work-board/cards/${encodeURIComponent(r.cardId)}`);
         const card = (v.body as { card?: Record<string, unknown> })?.card;
         const carrier = card ? ((card.carrier as { session?: string } | undefined)?.session ?? (typeof card.carrierSession === 'string' ? card.carrierSession : null)) : null;
-        cards.set(r.cardId, { state: card ? String(card.state ?? card.status ?? card.column ?? 'unknown') : null, carrier });
+        cards.set(r.cardId, { state: card ? String(card.state ?? card.status ?? card.column ?? 'unknown') : null, carrier, ...(typeof card?.projectKey === 'string' ? { project: card.projectKey } : {}) });
       } catch { cards.set(r.cardId, { state: null, carrier: null }); }
     }
   };
@@ -262,10 +272,13 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   const review = new IntentReview({
     store, intake, keys, reads, ask, now, repo, enabled,
     holdsLease: () => (seams ? seams.holdsLease() : true),
+    appEventId: (key, id) => d.appStore?.getMessageEvent?.(key, id)?.eventId,
+    appMessageId: (key, id) => (d.appStore?.getEvent?.(key, id) as { messageId?: string } | null | undefined)?.messageId,
     commitments: () => commitments,
-    projects: () => projects,
+    projects: () => projects, projectListStatus: () => projectListStatus,
     sessionFor,
     cardCarrier: (id) => cards.get(id)?.carrier ?? null,
+    cardProject: (id) => cards.get(id)?.project ?? null,
     cardState: (id) => cards.get(id)?.state ?? null,
     chiefOfStaffSession: () => d.chiefOfStaffSession?.() ?? null,
     chiefOfStaffChat: () => d.chiefOfStaffChat?.() ?? null,
